@@ -145,6 +145,22 @@ reads the key from curl's config on standard input (`curl -K -`), never from its
 second run is `changed=0`. Nothing about a key crosses the network and no certificate has to be
 trusted. Rotating a key is changing the secret and running again.
 
+### Warning lists
+
+The application ships its warning lists (known public resolvers, popular domains and so on) and has
+all of them switched off. `misp_warninglists_enabled` is a list of exact list names. When it is not
+empty, the role makes those lists on and **every other list off**, also one a person switched on in
+the UI. When it is empty (the default) the role does not touch the lists, so emptying it switches
+nothing off. A name the platform does not have fails the run.
+
+```yaml
+misp_warninglists_enabled:
+  - <exact name from the platform's Warninglists page>
+```
+
+A list that is on also shows a warning on matching values in the platform's own pages. The
+[retro job](../../docs/retro.md) does not search a value on a list of the category `false_positive`.
+
 ## Hooks
 
 | Hook | What it checks or does |

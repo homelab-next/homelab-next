@@ -5,11 +5,12 @@ agent_facts_token_file: "{{ agent_facts_config_dir }}/read-token"
 # --check creates no group and no account: nothing is handed to one that does not exist yet (chgrp and chown would fail).
 agent_facts_file_group: "{{ omit if (ansible_check_mode and agent_facts_group_made is changed) else agent_facts_group }}"
 agent_facts_file_owner: "{{ omit if (ansible_check_mode and agent_facts_user_made is changed) else agent_facts_user }}"
-# The two optional keys are written only when set: an installed release that does not know them refuses the file.
+# The optional keys are written only when set: an installed release that does not know them refuses the file.
 agent_facts_settings: >-
   {{ agent_facts_settings_base
      | combine({'board_file': agent_facts_board_file} if agent_facts_board_file else {})
-     | combine({'names_file': agent_facts_names_file} if agent_facts_names_file else {}) }}
+     | combine({'names_file': agent_facts_names_file} if agent_facts_names_file else {})
+     | combine({'fleet_record_file': agent_facts_fleet_record_file} if agent_facts_fleet_record_file else {}) }}
 agent_facts_settings_base:
   listen_host: "{{ agent_facts_listen_host }}"
   listen_port: "{{ agent_facts_listen_port | int }}"

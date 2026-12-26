@@ -8,9 +8,19 @@
         that:
           - llamacpp_target_image is match(llamacpp_ref_pattern)
           - llamacpp_target_image.split('@')[0].rsplit(':', 1)[0] == llamacpp_repository
-          - llamacpp_target_image.split('@')[0].rsplit(':', 1)[1] is match('^' ~ llamacpp_tag_prefix[llamacpp_backend] ~ 'b[0-9]{1,6}\Z')
-          - llamacpp_target_image.split('@')[0].rsplit(':', 1)[1].rsplit('b', 1)[1] | int > llamacpp_tag.rsplit('b', 1)[1] | int
-        fail_msg: "llamacpp: the target must be {{ llamacpp_repository }}:{{ llamacpp_tag_prefix[llamacpp_backend] }}b<N>@sha256:<64 hex>, a build newer than {{ llamacpp_tag }}"
+          - llamacpp_target_image.split('@')[0].rsplit(':', 1)[1] is match(llamacpp_tag_pattern)
+          - >-
+            llamacpp_program != 'llama-server'
+            or llamacpp_target_image.split('@')[0].rsplit(':', 1)[1].rsplit('b', 1)[1] | int > llamacpp_tag.rsplit('b', 1)[1] | int
+          # the second program's builds have no number: another digest, of a version that is not older
+          - >-
+            llamacpp_program != 'sensenova-decision'
+            or (llamacpp_target_image.split('@')[1] != llamacpp_digest
+                and llamacpp_target_image.split('@')[0].rsplit(':', 1)[1].split('-')[2] is version(llamacpp_tag.split('-')[2], '>='))
+        fail_msg: >-
+          llamacpp: the target must be {{ llamacpp_repository }}:<tag>@sha256:<64 hex>, for llama-server
+          {{ llamacpp_tag_prefix[llamacpp_backend] | default('server-') }}b<N> newer than {{ llamacpp_tag }}, for
+          sensenova-decision sensenova-vulkan-<version>-<commit12> of another digest and a version not older
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
     - name: Build the application spec

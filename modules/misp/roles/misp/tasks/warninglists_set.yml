@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Switch the lists misp_wl_set.ids to misp_wl_set.enabled. The API answers 200 also when it saved
+# nothing ({"saved": false, ...}), so the body says whether it did.
+- name: Ask the API to switch the lists
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_stdin_script }}"]
+    stdin: "{{ lookup('hnx_secret', misp_admin_key_ref) }}\n{{ {'id': misp_wl_set.ids, 'enabled': misp_wl_set.enabled} | to_json }}"
+    expand_argument_vars: false
+  environment:
+    HNX_PATH: /warninglists/toggleEnable
+  register: misp_wl_toggle
+  when: not ansible_check_mode
+  changed_when: misp_wl_toggle.rc == 0 and '"saved":true' in misp_wl_toggle.stdout | replace(' ', '')
+  failed_when: false
+  no_log: true
+
+- name: The API saved them
+  ansible.builtin.assert:
+    that:
+      - misp_wl_toggle.rc == 0
+      - (misp_wl_toggle.stdout | from_json).saved is sameas true
+    fail_msg: >-
+      misp: POST /warninglists/toggleEnable did not save (some lists may be switched already; run again) (exit {{ misp_wl_toggle.rc }}:
+      {{ misp_wl_toggle.stdout | default('') | truncate(300) }})
+  when: not ansible_check_mode

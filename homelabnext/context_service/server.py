@@ -229,7 +229,7 @@ def make_server(routes: Routes, bind: str, port: int) -> ThreadingHTTPServer:
                     raw = self.rfile.read(n) if n else b"{}"
                     try:
                         body = json.loads(raw.decode("utf-8"))
-                    except (UnicodeDecodeError, ValueError) as exc:
+                    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
                         raise ApiError(400, "the body is not JSON") from exc
                     if not isinstance(body, dict):
                         raise ApiError(400, "the body is a JSON object")

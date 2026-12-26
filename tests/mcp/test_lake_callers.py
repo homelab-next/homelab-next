@@ -14,6 +14,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -95,7 +96,8 @@ def doc(tmp_path: Path, **over) -> Path:
 
 class Served:
     def __init__(self, tmp_path, **over):
-        self.settings = load_settings(doc(tmp_path, **over))
+        # port 0 is a free one: two runs on one machine must not meet
+        self.settings = replace(load_settings(doc(tmp_path, **over)), listen_port=0)
         self.engine = Engine()
         self.uid = 1001
         self.srv = mcp_http.make_server(
@@ -161,7 +163,7 @@ def served(tmp_path):
 
 
 def test_settings_without_callers_have_none_and_the_http_server_has_no_login(tmp_path):
-    s = load_settings(doc(tmp_path, callers=None))
+    s = replace(load_settings(doc(tmp_path, callers=None)), listen_port=0)
     assert s.callers is None
     engine = Engine()
     srv = mcp_http.make_server(s, LakeReader(engine, s), lookup=lambda p, lo: pytest.fail("lookup"))

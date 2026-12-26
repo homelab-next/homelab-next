@@ -337,7 +337,7 @@ class DnsStats:
             raise ToolError(f"{who}: the answer is over {self.s.max_bytes} bytes")
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError(f"{who} did not answer JSON") from None
 
     def _top(self, rows: Any) -> list[dict[str, Any]]:

@@ -89,7 +89,7 @@ human approve of every one, flatter and stricter than this per-field tier. For *
 modules, which this repository's pull requests review, `homelabnext.modules.review_tier`
 classifies every changed path under `modules/` and `examples/modules/` by the table above: a
 change is **human-approve** when it reaches anything the table gives an approver other than the
-module's owner (`credentials`, `control_plane`, `egress`, `data`, `lifecycle`, `interfaces`, an
+module's owner (`credentials`, `control_plane`, `egress`, `data`, `not_state`, `lifecycle`, `interfaces`, an
 agent (its definition, or `needs` that grow), roles, entry points, fleet units, service rows, MCP
 records, `shared_config`, preflight hooks and workflow packs, a privileged slot it provides,
 requires, prefers or falls back to, `requires.hosts` (which host roles its roles run on as root,

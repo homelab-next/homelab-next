@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from homelabnext import _paths
 from homelabnext._http import ResponseTooLarge, read_bounded, safe_urlopen
 from homelabnext.registry.model import Registry
 
@@ -188,11 +189,9 @@ class HttpJsonCollector:
 
 
 def _inside(root: Path, rel: str) -> Path:
-    base = root.resolve()
-    p = (base / rel).resolve()
-    if p != base and base not in p.parents:
+    if _paths.escape(root, rel):
         raise CollectError(f"{rel}: resolves outside the status root")
-    return p
+    return (root.resolve() / rel).resolve()
 
 
 def _load_records(path: Path) -> dict[str, list[dict[str, Any]]]:

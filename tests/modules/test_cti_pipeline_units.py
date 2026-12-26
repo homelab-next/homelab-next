@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from homelabnext import prompt_egress as pe
 from homelabnext.modules import loader as ld
 
 jinja2 = pytest.importorskip("jinja2")
@@ -307,7 +308,7 @@ def test_the_wrapper_runs_the_guard_in_front_of_the_real_cli_and_holds_no_secret
     text = render("guard-wrapper.sh.j2", ctx)
     assert text.splitlines()[0] == "#!/bin/sh"
     assert text.count("exec /opt/hnx/bin/hnx prompt-check exec") == 1
-    assert "--settings /etc/hnx/intel/prompt-check.json" in text
+    assert '--settings "/etc/hnx/intel/prompt-check-${HNX_LANE:-unknown}.json"' in text
     assert "--provider claude-cli" in text
     assert "/var/lib/hnx-modules/intel/${HNX_LANE:-unknown}/hnx-prompt-check/records.jsonl" in text
     assert text.rstrip().endswith('-- /usr/local/bin/claude "$@"')
@@ -333,7 +334,7 @@ def test_a_declared_cli_with_the_guard_off_fails_validation_which_readiness_runs
     assert "'mode' not in cti_pipeline_prompt_guard_settings" in that
     readiness = (ROLE / "tasks" / "readiness.yml").read_text()
     assert "include_tasks: validate.yml" in readiness
-    assert "prompt-check, exec, --help" in readiness
+    assert "prompt-check, release, --help" in readiness
 
 
 def test_the_modes_default_is_enforce_and_the_guard_defaults_on():
@@ -341,3 +342,51 @@ def test_the_modes_default_is_enforce_and_the_guard_defaults_on():
     assert defaults["cti_pipeline_prompt_guard"] is True
     assert defaults["cti_pipeline_prompt_guard_mode"] == "enforce"
     assert defaults["cti_pipeline_prompt_guard_settings"] == {}
+
+
+def _tasks(name: str) -> dict:
+    tasks = ld.load_yaml(ROLE / "tasks" / name)
+    return {t["name"]: t for x in tasks for t in (x.get("block") or [x])}
+
+
+def test_each_lane_holds_its_own_prompts_and_only_root_writes_a_release(guarded):
+    ctx, _ = guarded
+    assert "hnx-prompt-held" in ctx["cti_pipeline_lane_dirs"]
+    assert "hnx-prompt-held" not in ctx["cti_pipeline_state_dirs"]
+    lane_dirs = _tasks("dirs.yml")[
+        "Create each lane's root and its working directories (the lane's user's alone)"
+    ]
+    assert lane_dirs["ansible.builtin.file"]["mode"] == "0700"
+    releases = _tasks("dirs.yml")[
+        "Create the folders of the operator's prompt releases (root's; the lanes read them)"
+    ]
+    made = releases["ansible.builtin.file"]
+    assert made["mode"] == "0755" and made["owner"] == "{{ cti_pipeline_owner }}"
+    assert ctx["cti_pipeline_guard_release_dir"] == "/etc/hnx/intel/releases"
+    assert ctx["cti_pipeline_guard_operator_uids"] == [0]
+
+
+def test_each_lanes_guard_settings_name_its_folders_and_the_guard_reads_them(guarded, tmp_path):
+    ctx, _ = guarded
+    task = _tasks("config.yml")[
+        "Write each lane's guard settings (root's; the mode is the role's variable)"
+    ]
+    env = _env(native=True)
+    env.filters["to_nice_json"] = json.dumps
+    env.filters["int"] = int
+    for lane in ("real", "shadow"):
+        text = env.from_string(task["ansible.builtin.copy"]["content"]).render(**ctx, item=lane)
+        path = tmp_path / f"{lane}.json"
+        path.write_text(text if isinstance(text, str) else json.dumps(text))
+        got = pe.Settings.load(path)
+        assert got.hold_dir == f"/var/lib/hnx-modules/intel/{lane}/hnx-prompt-held"
+        assert got.release_dir == f"/etc/hnx/intel/releases/{lane}"
+        assert got.operator_uids == (0,) and got.hold_max_items == 50 and got.mode == "enforce"
+
+
+def test_a_site_cannot_set_who_releases_or_where():
+    that = " ".join(" ".join(x.split()) for x in _validate_assertions())
+    assert (
+        "intersect(['hold_dir', 'hold_max_items', 'release_dir', 'operator_uids']) | length == 0"
+        in that
+    )

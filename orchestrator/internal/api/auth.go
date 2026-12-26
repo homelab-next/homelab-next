@@ -33,6 +33,7 @@ import (
 //     run id is a 404.
 //   - read: a read-only view of the fleet for dashboards: GET /jobs over every caller's jobs
 //     (summaries only) and GET /admin/queue-summary.
+//   - status: GET /admin/queue-summary only: the counts, no job's summary.
 //   - metrics: GET /metrics.
 //   - admin: everything above for every caller's jobs, plus /admin/* and /debug/pprof/* (when
 //     served at all).
@@ -48,6 +49,7 @@ const (
 	ScopeMetrics Scope = "metrics"
 	ScopeAdmin   Scope = "admin"
 	ScopeRead    Scope = "read"
+	ScopeStatus  Scope = "status"
 )
 
 // scopeOpen marks a route that needs no token.
@@ -154,10 +156,10 @@ func parseTokensFile(path string) ([]credential, error) {
 		scopes := map[Scope]bool{}
 		for _, s := range t.Scopes {
 			switch Scope(s) {
-			case ScopeJobs, ScopeMetrics, ScopeAdmin, ScopeRead:
+			case ScopeJobs, ScopeMetrics, ScopeAdmin, ScopeRead, ScopeStatus:
 				scopes[Scope(s)] = true
 			default:
-				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, metrics or admin)", path, t.Caller, s)
+				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, status, metrics or admin)", path, t.Caller, s)
 			}
 		}
 		out = append(out, credential{caller: t.Caller, digest: d, scopes: scopes})
@@ -248,12 +250,18 @@ func RouteScope(method, path string) Scope {
 	return ScopeAdmin
 }
 
-// readOnlyRoute reports whether a read-scope token may call the route.
-func readOnlyRoute(method, path string) bool {
+// allowsReadOnly reports whether a read or status scope lets the credential call the route.
+func (c *credential) allowsReadOnly(method, path string) bool {
 	if method != http.MethodGet && method != http.MethodHead {
 		return false
 	}
-	return path == "/jobs" || path == "/admin/queue-summary"
+	switch path {
+	case "/jobs":
+		return c.scopes[ScopeRead]
+	case "/admin/queue-summary":
+		return c.scopes[ScopeRead] || c.scopes[ScopeStatus]
+	}
+	return false
 }
 
 type callerKey struct{}
@@ -348,7 +356,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "invalid bearer token", http.StatusUnauthorized)
 			return
 		}
-		if !c.allows(need) && !(c.scopes[ScopeRead] && readOnlyRoute(r.Method, route)) {
+		if !c.allows(need) && !c.allowsReadOnly(r.Method, route) {
 			log.Printf("api: caller %q lacks scope %s for %q %q", c.caller, need, r.Method, r.URL.Path)
 			http.Error(w, fmt.Sprintf("the token lacks the %s scope", need), http.StatusForbidden)
 			return

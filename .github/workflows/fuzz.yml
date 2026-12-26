@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 name: fuzz
 
-# Random-input tests of the Go code (ADR-0048 decision 1; tools/fuzz_targets.py). `go test` already
+# Random-input tests (ADR-0048 decision 1). The Python property tests run in ci.yml with the same
+# examples every time; the nightly run here searches ten times as many new ones (job `properties`,
+# tests/hypothesis_profiles.py), and a failing one is kept as the artifact `property-failures`.
+# The Go code (tools/fuzz_targets.py): `go test` already
 # runs every target's seeds in ci.yml's go job; this workflow is what searches beyond them.
 # A pull request that changes Go code runs the targets the change reaches, 30 seconds each, at most
 # 12 (six minutes of fuzzing). One that changes none of the paths below starts no job here. The
@@ -65,9 +68,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  properties:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: test
+      - name: property tests, ten times the examples
+        env:
+          HNX_HYPOTHESIS_PROFILE: nightly
+          HNX_HYPOTHESIS_DATABASE: ${{ runner.temp }}/property-failures/examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/property-failures"
+          mapfile -t files < <(git ls-files 'tests/*_properties.py')
+          [ "${#files[@]}" -gt 0 ]
+          python -m pytest -q "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/property-failures/pytest.log"
+      - name: keep the minimised examples
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: property-failures
+          path: ${{ runner.temp }}/property-failures/
+          if-no-files-found: ignore
+          retention-days: 30
+
   # a pull request shows its own red; a night has nobody watching it
   report:
-    needs: fuzz
+    needs: [fuzz, properties]
     if: >-
       always() && github.event_name != 'pull_request' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -82,7 +119,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RESULT: ${{ needs.fuzz.result }}
+          RESULT: ${{ needs.fuzz.result == 'success' && needs.properties.result == 'success' && 'success' || 'failure' }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -105,6 +142,6 @@ jobs:
             gh issue comment "$number" --repo "$REPO" --body "Red again: $RUN"
           else
             body=$(printf '%s\nThe nightly random-input tests failed: %s\n\n%s\n' '<!-- hnx:fuzz-nightly -->' "$RUN" \
-              'The log names the target and how to run it locally; a failing input is in the fuzz-inputs artifact.')
+              'The log names what failed and how to run it locally; a failing input is in the fuzz-inputs or property-failures artifact.')
             gh issue create --repo "$REPO" --title "Nightly random-input tests are red" --body "$body"
           fi

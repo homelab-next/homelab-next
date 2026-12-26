@@ -8,7 +8,7 @@ import pytest
 import schema_check as sc
 
 ROOT = Path(__file__).resolve().parents[2]
-OWNED_DIRS = ["ids", "events", "records", "registers", "platform", "ocsf", "status"]
+OWNED_DIRS = ["ids", "events", "records", "registers", "platform", "ocsf", "status", "exercise"]
 EXCLUDED = {"platform/service.json"}  # owned by the registry task
 REGISTRY = sc.build_registry(ROOT)
 SCHEMAS = [
@@ -21,6 +21,7 @@ IDS = [p.relative_to(ROOT / "schemas").as_posix() for p in SCHEMAS]
 EXPECTED = {
     "ids/logical-id.schema.json",
     "ids/common.schema.json",
+    "exercise/chain.schema.json",
     "events/envelope.schema.json",
     "events/alert.created.schema.json",
     "events/case.opened.schema.json",

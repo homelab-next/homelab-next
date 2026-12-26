@@ -354,6 +354,10 @@ class Fleet:
     #: (:func:`homelabnext.compute.loader.registry_stateful`); a hypervisor that holds one cannot
     #: opt out of backup (ADR-0042 decision 1)
     stateful: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    #: guest name -> its place in the start order after a power cut
+    #: (:func:`homelabnext.recovery.graph.machine_tiers`, ADR-0042 decision 7); a guest not named,
+    #: or an empty mapping, gets none
+    start_order: Mapping[str, int] = field(default_factory=dict)
 
     def node_firewall(self, node: str) -> bool:
         """Whether the node (hypervisor) itself enforces a firewall.  Unlisted = yes (safe default)."""

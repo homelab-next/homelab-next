@@ -17,6 +17,7 @@ description: Fills the lake-query slot with Trino, a single-node SQL engine run 
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -104,6 +105,9 @@ contributes:
     - {role: role:trino, hook: readiness}
   docs:
     - file: README.md
+not_state:
+  - {id: scratch, path: node, reason: "the engine's scratch directory"}
+  - {id: maintenance, path: /var/lib/hnx-modules/trino-maintenance, reason: "the maintenance timer's record of compacted days; without it a day is compacted again"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, then it converges; the engine holds no data of its own"}

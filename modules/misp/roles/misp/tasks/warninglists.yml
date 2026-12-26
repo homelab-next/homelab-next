@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+# Make exactly the warning lists named in misp_warninglists_enabled on and every other one off,
+# through the application's own API as the administrator. The application ships its lists switched
+# off; a list that is on flags the values it matches, in the platform's own pages and in the API.
+# A list is switched by the id found for its exact name: the API's `name` is a SQL LIKE pattern.
+# The key is on standard input of the one command, never an argument or in its environment.
+- name: Read the warning lists
+  ansible.builtin.include_tasks: warninglists_read.yml
+
+# a dry run of a platform that does not accept the key yet (a real run sets it first) reads nothing
+- name: Refuse to go on when the lists could not be read
+  ansible.builtin.assert:
+    that: misp_wl_read.rc == 0 or ansible_check_mode
+    fail_msg: "misp: the warning lists could not be read (GET /warninglists/index as the administrator)"
+
+- name: Say that a dry run did not read the lists
+  ansible.builtin.debug:
+    msg: "misp: the warning lists were not read, so this dry run says nothing about them"
+  when: misp_wl_read.rc != 0
+
+- name: Bring the lists to the chosen set
+  when: misp_wl_read.rc == 0
+  block:
+    - name: Check the reply's shape
+      ansible.builtin.assert:
+        that:
+          - misp_wl_reply is mapping
+          - misp_wl_reply.Warninglists is defined
+          - >-
+            misp_wl_reply.Warninglists | selectattr('Warninglist.id', 'defined')
+            | selectattr('Warninglist.name', 'defined') | selectattr('Warninglist.enabled', 'defined')
+            | list | length == misp_wl_reply.Warninglists | length
+          - >-
+            misp_wl_reply.Warninglists | map(attribute='Warninglist.enabled')
+            | reject('in', misp_wl_on + misp_wl_off) | list | length == 0
+        fail_msg: "misp: the reply of /warninglists/index is not a list of warning lists with id, name and enabled"
+
+    - name: Refuse a name the platform does not have
+      ansible.builtin.assert:
+        that: misp_wl_missing | length == 0
+        fail_msg: >-
+          misp: the platform has no warning list named {{ misp_wl_missing | map('to_json') | join(', ') }}
+          (it holds {{ misp_wl_all | length }} lists; names must match exactly; a platform that holds
+          none has not loaded them yet: "Update warninglists" on its Warninglists page)
+      vars:
+        misp_wl_missing: "{{ misp_warninglists_enabled | difference(misp_wl_all | map(attribute='name') | list) }}"
+
+    - name: Work out which lists to switch
+      ansible.builtin.set_fact:
+        misp_wl_switch_on: >-
+          {{ misp_wl_all | selectattr('name', 'in', misp_warninglists_enabled)
+             | selectattr('enabled', 'in', misp_wl_off) | map(attribute='id') | map('int') | list }}
+        misp_wl_switch_off: >-
+          {{ misp_wl_all | rejectattr('name', 'in', misp_warninglists_enabled)
+             | selectattr('enabled', 'in', misp_wl_on) | map(attribute='id') | map('int') | list }}
+
+    - name: Report what changes
+      ansible.builtin.debug:
+        msg: >-
+          misp: warning lists to switch on: {{ misp_wl_all | selectattr('id', 'in', misp_wl_switch_on_ids)
+          | map(attribute='name') | sort | list }}; to switch off: {{ misp_wl_all
+          | selectattr('id', 'in', misp_wl_switch_off_ids) | map(attribute='name') | sort | list }}
+      vars:
+        # the reply's ids may be strings
+        misp_wl_switch_on_ids: "{{ misp_wl_switch_on + (misp_wl_switch_on | map('string') | list) }}"
+        misp_wl_switch_off_ids: "{{ misp_wl_switch_off + (misp_wl_switch_off | map('string') | list) }}"
+      changed_when: ansible_check_mode and (misp_wl_switch_on + misp_wl_switch_off) | length > 0
+
+    - name: Switch the lists
+      ansible.builtin.include_tasks: warninglists_set.yml
+      loop:
+        - {enabled: 1, ids: "{{ misp_wl_switch_on }}"}
+        - {enabled: 0, ids: "{{ misp_wl_switch_off }}"}
+      loop_control:
+        loop_var: misp_wl_set
+        label: "enabled={{ misp_wl_set.enabled }}"
+      when: not ansible_check_mode and misp_wl_set.ids | length > 0
+
+    # "saved" is true when at least one of the ids was saved: only a second read says all were
+    - name: Read the warning lists again
+      ansible.builtin.include_tasks: warninglists_read.yml
+      when: not ansible_check_mode and (misp_wl_switch_on + misp_wl_switch_off) | length > 0
+
+    - name: The lists that are on are the chosen ones
+      ansible.builtin.assert:
+        that:
+          - misp_wl_read.rc == 0
+          - >-
+            misp_wl_all | selectattr('enabled', 'in', misp_wl_on) | map(attribute='name') | unique
+            | symmetric_difference(misp_warninglists_enabled) | length == 0
+        fail_msg: "misp: after switching, the lists that are on are not the ones in misp_warninglists_enabled (some may be switched already; run again)"
+      when: not ansible_check_mode

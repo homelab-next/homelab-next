@@ -184,7 +184,7 @@ def _execute_client(args) -> int:
         return 2
     try:
         params = json.loads(sys.stdin.read())
-    except ValueError:
+    except (ValueError, RecursionError):
         print("hnx codemode execute-client: stdin is not JSON", file=sys.stderr)
         return 2
     try:

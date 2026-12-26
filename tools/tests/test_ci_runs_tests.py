@@ -1094,6 +1094,7 @@ def test_an_analysis_step_narrowed_to_go_is_caught():
         ("orchestrator/a.go", True, "true"),
         ("orchestrator/go.mod", True, "true"),
         ("orchestrator/go.sum", True, "true"),
+        ("tools/codeql.baseline.json", True, "true"),
         (".github/workflows/codeql.yml", True, "true"),
         ("docs/a.md", False, "true"),  # a push to main or the weekly run: no base
         ("docs/a.md", "0" * 40, "true"),  # a base git cannot read: analyse

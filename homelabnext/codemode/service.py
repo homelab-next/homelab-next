@@ -344,7 +344,7 @@ class RunnerService:
         try:
             raw = read_line(conn, self.max_line_bytes, self.timeout_s, self.monotonic)
             request = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             return _refusal("request-malformed", "one JSON object on one line")
         if not (
             isinstance(request, dict)

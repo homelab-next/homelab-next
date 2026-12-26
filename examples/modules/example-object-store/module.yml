@@ -13,6 +13,7 @@ description: Fills the object-store slot with Northwind Objects, an S3-compatibl
 owner: platform-team
 author: agent:example-builder
 status: draft
+state: git
 version: 0.2.0
 origin: {kind: in-tree}
 product:

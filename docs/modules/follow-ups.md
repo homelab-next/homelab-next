@@ -208,7 +208,7 @@ Still open:
   moving them (their clients, the lake adapter's `trino_catalog`, and the rules denying them the
   writable catalog) is open, with the writers and the maintenance user keeping `iceberg`.
 - **ADR-0049, accepted with parts not built** (2026-12-19): decision 7's criterion mechanism
-  (invariant schema 1.1, cadences, `hnx scripts run`, `hnx modules render`); the three intel
+  (`hnx modules render`, the loader's refusal of other observable forms, the human review tier for `cadence`, `runs_on`, `observable` and a low `evidence_tlp`); positive controls for the module criteria in `tools/positive_control.allow.yml`; the three intel
   contracts of step 11; the family-by-family port of step 14; a criterion that runs the manager
   error burst clusterer; criteria from the sensor modules; the move of the SIEM agent role, the
   sensor enroll role and the SIEM backend out of the core into their modules (steps 6a and 10);

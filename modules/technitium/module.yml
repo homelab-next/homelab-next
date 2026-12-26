@@ -15,6 +15,7 @@ description: Fills the dns slot with Technitium DNS Server, run as one compose_a
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -66,10 +67,13 @@ contributes:
 data:
   - id: zones
     kind: state
+    paths: [config]
     description: Every primary zone as a zone file, with settings.zip (the server's own settings backup, without the accounts) and a listing of sizes, sha256 and each zone's record count.
     export: {formats: [zone-file], via: role:technitium}
     import: {formats: [zone-file], via: role:technitium}
     retention: {keep: forever}
+not_state:
+  - {id: logs, path: log, reason: "the application's logs"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, the zones are exported, then it converges"}

@@ -752,6 +752,77 @@ def test_trino_main_names_a_catalog_that_serves_its_api_under_a_path_by_warehous
     )  # the engine keeps its own key
 
 
+IDP_URL = "https://idp.example.com/token"
+TRINO_CLIENT = {
+    "trino_catalog_oauth2_" + "token_url": IDP_URL,
+    "trino_catalog_oauth2_client_id": "lake-engine",
+    "trino_catalog_oauth2_secret_ref": "secret:trino/catalog-client-secret",
+}
+CLIENT_VALUE = "v" * 24
+
+
+def test_trino_signs_in_to_the_catalog_only_when_asked_and_keeps_the_secret_in_its_env_file(
+    tmp_path,
+):
+    cat = tmp_path / "app" / "etc" / "catalog" / "iceberg.properties"
+    r = run_role(tmp_path, TRINO, "main", trino_vars(tmp_path), env=TRINO_SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    before = cat.read_text()
+    env_file = tmp_path / "app" / "secrets" / "trino.env"
+    assert "oauth2" not in before and "CATALOG" not in env_file.read_text()
+    env = {**TRINO_SECRETS, "HNX_SECRET_TRINO_CATALOG_CLIENT_SECRET": CLIENT_VALUE}
+    v = trino_vars(tmp_path, **TRINO_CLIENT, trino_catalog_oauth2_scope="lake-catalog")
+    r = run_role(tmp_path, TRINO, "main", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = cat.read_text()
+    lines = text.splitlines()
+    assert "iceberg.rest-catalog.security=OAUTH2" in lines
+    assert f"iceberg.rest-catalog.oauth2.server-uri={IDP_URL}" in lines
+    assert (
+        "iceberg.rest-catalog.oauth2.credential=lake-engine:${ENV:TRINO_CATALOG_CLIENT_SECRET}"
+        in lines
+    )
+    assert "iceberg.rest-catalog.oauth2.scope=lake-catalog" in lines
+    start = text.index("# the catalog takes tokens")
+    end = text.index("\n", text.index("token-exchange-enabled")) + 1
+    assert text[:start] + text[end:] == before  # nothing else changed
+    given = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+    assert given["TRINO_CATALOG_CLIENT_SECRET"].strip("'") == CLIENT_VALUE
+    assert oct(env_file.stat().st_mode & 0o777) == "0o600"
+    for f in tmp_path.rglob("*"):
+        if f.is_file() and f != env_file:
+            assert CLIENT_VALUE.encode() not in f.read_bytes(), f
+    assert CLIENT_VALUE not in r.stdout + r.stderr
+
+
+def test_trinos_readiness_sends_the_token_to_no_proxy_and_no_other_address():
+    text = (ROOT / "modules/trino/roles/trino/tasks/readiness.yml").read_text()
+    tasks = [t for b in yaml.safe_load(text) for t in b.get("block", [b])]
+    call = next(t["ansible.builtin.uri"] for t in tasks if "/v1/config" in str(t))
+    assert "Bearer" in call["headers"]
+    assert call["use_proxy"] == "{{ trino_catalog_oauth2_client_id == '' }}"
+    assert "'none'" in call["follow_redirects"]
+
+
+@pytest.mark.parametrize(
+    "over, value",
+    [
+        ({"trino_catalog_oauth2_client_id": "lake-engine"}, CLIENT_VALUE),
+        (
+            {**TRINO_CLIENT, "trino_catalog_oauth2_token_url": "http://idp.example.com/t"},
+            CLIENT_VALUE,
+        ),
+        ({**TRINO_CLIENT, "trino_catalog_oauth2_client_id": "a:b"}, CLIENT_VALUE),
+        (TRINO_CLIENT, ""),
+    ],
+)
+def test_trino_refuses_a_partial_or_unsafe_catalog_sign_in(tmp_path, over, value):
+    env = {**TRINO_SECRETS, "HNX_SECRET_TRINO_CATALOG_CLIENT_SECRET": value}
+    r = run_role(tmp_path, TRINO, "main", trino_vars(tmp_path, **over), env=env)
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "app" / "etc" / "catalog" / "iceberg.properties").exists()
+
+
 def _first_trino_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
     return {
         "role": TRINO,

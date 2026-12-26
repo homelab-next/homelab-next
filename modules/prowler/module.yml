@@ -12,6 +12,7 @@ description: Security-audit module, lab-internal only (use outside the lab needs
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: cloud-posture}

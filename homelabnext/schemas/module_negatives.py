@@ -128,6 +128,12 @@ NEGATIVES: dict[str, tuple[str, Callable[[Doc], None], str]] = {
         "A manifest says which manifest schema version it is.",
     ),
     "without-author": (F, _pop(("author",)), "A manifest names who wrote it."),
+    "without-state": (F, _pop(("state",)), "Every module declares its state class (ADR-0040)."),
+    "state-unknown-class": (
+        F,
+        _set(("state",), "stateless"),
+        "The state class is one of none, git, platform and private.",
+    ),
     "reviews-inside-the-module": (
         F,
         _set(("reviews",), [{"by": "human:example-operator", "kind": "human", "role": "approve"}]),

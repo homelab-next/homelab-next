@@ -6,10 +6,10 @@
   "min_lines": 5
  },
  "summary": {
-  "clones": 60,
-  "duplicated_lines": 1008,
-  "total_lines": 337344,
-  "duplicated_percent": 0.3
+  "clones": 59,
+  "duplicated_lines": 982,
+  "total_lines": 337440,
+  "duplicated_percent": 0.29
  },
  "increases": [
   {
@@ -562,18 +562,6 @@
     "022d393a77",
     "0bbe163157",
     "1318a0c33e"
-   ]
-  },
-  "e3b08e58a3578b0a": {
-   "tokens": 50,
-   "lines": 13,
-   "count": 1,
-   "files": [
-    "homelabnext/retro/intel.py",
-    "modules/intel-ingest/roles/intel_ingest/files/hnx_intel_ingest.py"
-   ],
-   "fingerprints": [
-    "02ef85dda3"
    ]
   },
   "e436e0fb014ab108": {

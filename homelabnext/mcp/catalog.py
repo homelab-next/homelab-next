@@ -23,12 +23,13 @@ from __future__ import annotations
 import datetime as dt
 import inspect
 import json
-import os
 import re
 import warnings
 from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from homelabnext import _paths
 
 from .scope import in_any, intersect
 
@@ -168,15 +169,12 @@ def relpath(raw: str) -> str:
 def _no_symlink(base: Path, rel: str) -> Path:
     """``base/rel`` when no component of ``rel`` is a symbolic link and it resolves inside
     ``base``; else :class:`CatalogError`."""
-    cur = base
-    for part in PurePosixPath(rel).parts:
-        cur = cur / part
-        if os.path.islink(cur):
-            raise CatalogError("a path may not pass through a symbolic link")
-    full = cur.resolve()
-    if not full.is_relative_to(base.resolve()):
+    why = _paths.escape(base, rel, links=_paths.NO_LINKS)
+    if why == _paths.LINK:
+        raise CatalogError("a path may not pass through a symbolic link")
+    if why:
         raise CatalogError("a path must stay inside the checkout")
-    return full
+    return (base / rel).resolve()
 
 
 # --------------------------------------------------------------------------- the catalog

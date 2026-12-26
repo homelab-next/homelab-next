@@ -18,6 +18,7 @@ description: Fills the projects slot with OpenProject, its worker, PostgreSQL an
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -75,12 +76,15 @@ contributes:
 data:
   - id: database
     kind: database
+    paths: [pgdata]
+    recovery: db
     description: The PostgreSQL database - every project, work package, journal, account (with its password hash) and setting - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:openproject}
     import: {formats: [object-tree], via: role:openproject}
     retention: {keep: forever}
   - id: attachments
     kind: files
+    paths: [assets]
     prefix: openproject/assets/
     description: The attachments directory (the files people attached to work packages), as a tar archive listed beside the database dump.
     export: {formats: [object-tree], via: role:openproject}

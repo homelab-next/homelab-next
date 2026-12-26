@@ -1250,7 +1250,7 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   Off loopback, bearer tokens travel over plain HTTP unless a TLS proxy terminates in front of the
   controller: put one there. Tokens and scopes are the private
   controller's: `jobs` (one's own jobs), `read` (every caller's job summaries and the queue
-  summary), `metrics`, `admin`; `/healthz` and `GET /admin/backend-health` are open, the latter's
+  summary), `status` (the queue summary only), `metrics`, `admin`; `/healthz` and `GET /admin/backend-health` are open, the latter's
   error text for an admin token only. The tokens file is opened without following a link and
   without blocking and checked on the open descriptor: a regular file of at most 1 MiB, decoded
   strictly (an unknown key is refused), that no one but the controller or root owns or can write,

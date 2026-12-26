@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx scripts catalog [--check] | reality | runner-lint | list`` (checklist M-01, M-02, M-04).
+"""``hnx scripts catalog [--check] | reality | runner-lint | list | run`` (checklist M-01, M-02, M-04).
 
 Exit codes: 0 ok, 1 findings (an invalid or missing header, a stale catalog, a mismatch with
-reality, a check outside the runner), 2 usage error or an unreadable allowlist.
+reality, a check outside the runner), 2 usage error or an unreadable allowlist.  ``run`` exits
+with the check's own code, or 100 when it refuses (:mod:`homelabnext.scripts.run`).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import sys
 
 from .catalog import CATALOG_JSON, CATALOG_MD, build, check_current, tracked_files, write
 from .reality import ALLOW_FILE, AllowError, discover, load_allow, reality_problems, runner_problems
+from .run import run
 
 
 def _report(name: str, problems: list[str], ok: str) -> int:
@@ -37,14 +39,22 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("runner-lint", help="every check runs through the runner; no check timers")
     ls = sub.add_parser("list", help="print the catalog entries")
     ls.add_argument("--json", action="store_true")
+    rn = sub.add_parser("run", help="run one catalogued check by <component>/<script id>")
+    rn.add_argument("ref", metavar="COMPONENT/ID")
+    rn.add_argument("args", nargs=argparse.REMAINDER, help="passed to the script as they are")
+    raw = sys.argv[1:] if argv is None else list(argv)
     try:
-        ns = ap.parse_args(argv)
+        ns = ap.parse_args(raw)
     except SystemExit as exc:
         return 2 if exc.code else 0
     root = pathlib.Path(ns.root)
     files = tracked_files(root)
     cat = build(root, files)
 
+    if ns.cmd == "run":
+        # the words after the id as typed: argparse drops a `--` among them
+        at = next((i for i in range(len(raw) - 1) if raw[i : i + 2] == ["run", ns.ref]), None)
+        return run(root, cat, ns.ref, ns.args if at is None else raw[at + 2 :])
     if ns.cmd == "list":
         if ns.json:
             print(json.dumps(cat.entries, indent=2, sort_keys=True))

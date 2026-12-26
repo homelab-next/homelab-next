@@ -147,7 +147,16 @@ def _first(tmp_path):
     os.chmod(agent, 0o700)
     (agent / ".mcp.json").write_text(MCP_JSON)
     os.chmod(agent / ".mcp.json", 0o600)
+    # what the host persists: one module's folder; no container engine on this stand-in host
+    data = tmp_path / "hnx-modules"
+    (data / "alpha").mkdir(parents=True)
+    (tmp_path / "mountinfo").write_text("")
     v = {
+        "module_census_data_root": str(data),
+        "module_census_docker": str(tmp_path / "no-docker"),
+        "module_census_docker_socket": str(tmp_path / "no-docker.sock"),
+        "module_census_podman": str(tmp_path / "no-podman"),
+        "module_census_mountinfo": str(tmp_path / "mountinfo"),
         "module_census_dir": str(out),
         "module_census_systemctl_cli": _systemctl(tmp_path),
         "module_census_pairs_dir": str(pairs),  # broker's record present, status's absent
@@ -210,6 +219,11 @@ def test_module_census_writes_each_hosts_answer_and_gather_reads_it(first):
             "records": {"broker": {"text": text, "pid_started": started}, "status": None},
         },
         "listening": ["tcp/8443", "tcp/9000", "udp/53"],
+        "volumes": {
+            "found": [{"kind": "folder", "name": str(tmp_path / "hnx-modules" / "alpha")}],
+            "unused_anonymous": 0,
+            "unread": [],
+        },
         "agents": AGENTS.splitlines(),
         "mcp": [
             {
@@ -238,6 +252,14 @@ def test_module_census_writes_each_hosts_answer_and_gather_reads_it(first):
         "agents": ["core-staff-scorecard", "external-collector-analyst"],
         "mcp_servers": ["hnx-broker"],
         "tables": ["table:lab_own.x", "table:ocsf.authentication"],
+        "volumes": [
+            {
+                "host": "localhost",
+                "found": [{"kind": "folder", "name": str(tmp_path / "hnx-modules" / "alpha")}],
+                "unused_anonymous": 0,
+                "unread": [],
+            }
+        ],
         "not_gathered": ["rows", "sso_clients", "dns_records", "firewall_rules", "secrets"],
         "notify_pairs": [PAIR],
         "listening": [{"host": "localhost", "sockets": ["tcp/8443", "tcp/9000", "udp/53"]}],
@@ -508,6 +530,32 @@ def test_a_socket_bound_only_to_loopback_is_marked_and_a_bad_line_skipped(tmp_pa
     monkeypatch.setattr(mod, "MAX_SOCKETS", 4)
     with pytest.raises(mod.Refused, match="holds 5 sockets, over the 4 the census takes"):
         mod.sockets(str(d))
+
+
+@needs_ansible
+@pytest.mark.parametrize("become", [False, True])
+def test_module_census_lists_volumes_as_root_only_when_the_site_says_so(tmp_path, become):
+    case = _first(tmp_path)
+    v = {**case["extra_vars"], "module_census_broker_socket": "", "module_census_catalog_url": ""}
+    v |= {"module_census_catalog_token_file": "", "module_census_volumes_become": become}
+    r = run_role(tmp_path, "module_census", "main", v, env=case["env"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [c for c in calls(tmp_path) if c.startswith("sudo")] == ["sudo -u root"] * become
+
+
+@needs_ansible
+def test_a_volumes_reader_that_fails_is_answered_as_unread_and_stops_nothing(tmp_path):
+    case = _first(tmp_path)
+    v = {**case["extra_vars"], "module_census_data_root": "not/absolute"}
+    r = run_role(tmp_path, "module_census", "main", v, env=case["env"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    answer = json.loads((tmp_path / "census" / "localhost.json").read_text())
+    assert answer["volumes"] == {
+        "found": [],
+        "unused_anonymous": 0,
+        "unread": ["the census could not run its volumes reader on this host"],
+    }
+    assert answer["enabled"] == ENABLED.splitlines()
 
 
 @needs_ansible

@@ -36,14 +36,42 @@
           - lakekeeper_health.json.services.catalog | map(attribute='status') | unique | list == ['ok']
           - lakekeeper_health.json.services.secrets | map(attribute='status') | unique | list == ['ok']
         fail_msg: "lakekeeper: unhealthy: {{ lakekeeper_health.json | to_json | truncate(500) }}"
+    # a catalog that is meant to have a sign-in and answers a stranger is not healthy
+    - name: Ask without a token (with an OpenID provider)
+      ansible.builtin.uri:
+        url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}{{ item }}"
+        use_proxy: false
+        follow_redirects: none
+        status_code: 401
+        timeout: "{{ lakekeeper_health_timeout | int }}"
+      loop:
+        - /management/v1/warehouse
+        - "/catalog/v1/config?warehouse={{ lakekeeper_warehouse_name }}"
+      register: lakekeeper_anonymous
+      changed_when: false
+      failed_when: false
+      when: lakekeeper_openid_provider_uri != ''
+    - name: A call without a token is refused
+      ansible.builtin.assert:
+        that: lakekeeper_anonymous.results | map(attribute='status') | unique | list == [401]
+        fail_msg: >-
+          lakekeeper: an OpenID provider is set, yet a call without a token was not refused with 401
+          (got {{ lakekeeper_anonymous.results | map(attribute='status') | list }}): converge, so that
+          the running catalog has the provider
+      when: lakekeeper_openid_provider_uri != '' and not ansible_check_mode
+    - name: Sign in for the catalog calls (with an OpenID provider)
+      ansible.builtin.include_tasks: token.yml
     - name: Ask for the catalog's info and warehouses
       ansible.builtin.uri:
+        headers: "{{ lakekeeper_auth_headers }}"
+        use_proxy: false
         url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}{{ item }}"
         return_content: true
         timeout: "{{ lakekeeper_health_timeout | int }}"
       loop: [/management/v1/info, /management/v1/warehouse]
       register: lakekeeper_asked
       changed_when: false
+      no_log: "{{ lakekeeper_openid_provider_uri != '' }}"
     - name: The catalog is bootstrapped and the warehouse is as the module states it
       when: not ansible_check_mode
       ansible.builtin.assert:

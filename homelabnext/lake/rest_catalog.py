@@ -83,7 +83,7 @@ class RestCatalog:
         return f"RestCatalog(<endpoint>, warehouse={self.warehouse!r})"
 
     # ---------------------------------------------------------------- transport
-    def _call(self, method: str, path: str, body: Any = None) -> Any:
+    def _call(self, method: str, path: str, body: Any = None, *, renewed: bool = False) -> Any:
         headers = {"Accept": "application/json"}
         data = None
         if body is not None:
@@ -101,12 +101,19 @@ class RestCatalog:
                 if len(raw) > self.max_bytes:
                     raise ResponseTooLarge(_too_large(self.max_bytes, raw, path))
         except urllib.error.HTTPError as exc:
+            # a 401 was refused before it was acted on, so it is safe to send again, once, with a
+            # token fetched anew (an auth that can: client_credentials.ClientCredentials)
+            renew = getattr(self._auth, "renew", None)
+            if exc.code == 401 and renew is not None and not renewed:
+                exc.close()
+                renew()
+                return self._call(method, path, body, renewed=True)
             detail = exc.read(4000)
             msg = detail.decode("utf-8", "replace")[:300]
             try:
                 err = json.loads(detail).get("error") or {}
                 msg = f"{err.get('type', '')}: {err.get('message', '')}".strip(": ")
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, RecursionError):
                 pass
             bare = f"catalog {method} {path.split('?')[0]}: HTTP {exc.code}"
             cls = {404: UnknownTable, 409: CommitConflict}.get(exc.code, LakeError)
@@ -123,7 +130,7 @@ class RestCatalog:
             return None
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise LakeError("catalog reply is not JSON") from None
 
     @property

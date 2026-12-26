@@ -46,9 +46,20 @@ reports:
           ``write_text``/``write_bytes``, ``os.link``/``os.replace``/``os.rename``, a ``shutil``
           copy or move, ``write_exclusive``/``write_temp``)
           -> use ``homelabnext.records.inbox`` (``stamp`` + ``write_inbox``)
+  paths   a private path-containment helper (ADR-0048 decision 3): a function named
+          ``safe_join``, or ``inside``, ``within``, ``under`` or ``contained`` (with a leading
+          ``_``, ``is_`` or ``path_``, a trailing ``_root``, ``_dir``, ``_base`` or ``_tree``),
+          that asks the filesystem (``x.resolve()``, ``is_symlink``, ``islink``, ``lstat``,
+          ``is_relative_to``, ``relative_to``, ``relpath``, ``realpath``, ``commonpath``,
+          ``abspath`` with ``startswith``, or ``in x.parents`` of a path). Comparing names is
+          not one, nor is a lambda or a check written inline
+          -> use ``homelabnext._paths.escape``; a function that calls it is not a copy. A script
+          under a role's ``files/`` is out of scope (it runs on a guest with no homelabnext
+          package)
 
 The shared libraries own their seam (``homelabnext/notify``, ``homelabnext/state``,
-``homelabnext/lake``, ``homelabnext/grants.py``, ``homelabnext/schema_registry.py``, ``homelabnext/records``). Test code is out of scope (tests exercise the seams on purpose). Every other
+``homelabnext/lake``, ``homelabnext/grants.py``, ``homelabnext/schema_registry.py``, ``homelabnext/records``,
+``homelabnext/_paths.py``). Test code is out of scope (tests exercise the seams on purpose). Every other
 exemption is an entry in ``tools/shared_helpers.allow.yml`` naming the path, the rule and the
 reason, so the list is reviewed in one place; an entry that no longer matches anything is
 reported as stale.
@@ -84,6 +95,7 @@ RULES = {
     "records": "private records-inbox writer; use homelabnext.records.inbox (stamp + write_inbox)",
     "tiers": "private broker tier ranking; use homelabnext.grants (TIER_RANK, grant_for)",
     "schema": "private schema registry; use homelabnext.schema_registry",
+    "paths": "private path-containment helper; use homelabnext._paths.escape",
 }
 OWNERS = {
     "notify": ("homelabnext/notify/",),
@@ -92,7 +104,18 @@ OWNERS = {
     "records": ("homelabnext/records/",),
     "tiers": ("homelabnext/grants.py",),
     "schema": ("homelabnext/schema_registry.py",),
+    "paths": ("homelabnext/_paths.py",),
 }
+CONTAINMENT_NAME = re.compile(
+    r"_*(?:safe_join|(?:is_)?(?:path_)?(?:inside|within|under|contain|contained)"
+    r"(?:_root|_dir|_base|_tree)?)"
+)
+#: method or function names that ask about a path, whatever object they hang from
+CONTAINMENT_ASKS = frozenset(
+    {"is_symlink", "islink", "lstat", "is_relative_to", "relative_to", "relpath", "realpath",
+     "commonpath"}
+)  # fmt: skip
+PATH_TYPES = frozenset({"Path", "PurePath", "PurePosixPath"})
 SKIP_DIRS = {
     ".git",
     "node_modules",
@@ -283,6 +306,59 @@ def _writes_file(call: ast.Call, aliases: dict[str, str]) -> bool:
     return False
 
 
+def _parents_of_a_path(node: ast.AST) -> bool:
+    """``top in p.parents`` where ``p`` is a path: the function names a path type, or also asks
+    ``p == top``.  A graph's ``group in node.parents`` does neither."""
+    nodes = list(ast.walk(node))
+    typed = any(
+        (isinstance(n, ast.Name) and n.id in PATH_TYPES)
+        or (isinstance(n, ast.Attribute) and n.attr in PATH_TYPES)
+        for n in nodes
+    )
+    equal = {
+        frozenset(map(ast.dump, (n.left, n.comparators[0])))
+        for n in nodes
+        if isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.Eq | ast.NotEq)
+    }
+    return any(
+        isinstance(c, ast.Attribute)
+        and c.attr == "parents"
+        and (typed or frozenset(map(ast.dump, (n.left, c.value))) in equal)
+        for n in nodes
+        if isinstance(n, ast.Compare) and isinstance(n.ops[0], ast.In | ast.NotIn)
+        for c in n.comparators
+    )
+
+
+def _asks_the_filesystem(node: ast.AST, aliases: dict[str, str]) -> bool:
+    calls = [n for n in ast.walk(node) if isinstance(n, ast.Call)]
+    names = {_dotted(c.func, aliases) for c in calls}
+    attrs = {c.func.attr for c in calls if isinstance(c.func, ast.Attribute)}
+    last = attrs | {n.rsplit(".", 1)[-1] for n in names}
+    return bool(
+        last & CONTAINMENT_ASKS
+        # ``path.resolve()`` takes no positional argument; a name resolver's ``resolve(x)`` does
+        or any(
+            isinstance(c.func, ast.Attribute) and c.func.attr == "resolve" and not c.args
+            for c in calls
+        )
+        or ("os.path.abspath" in names and "startswith" in attrs)
+        or _parents_of_a_path(node)
+    )
+
+
+def _calls_the_shared_one(node: ast.AST, aliases: dict[str, str]) -> bool:
+    return any(
+        isinstance(n, ast.Call) and _dotted(n.func, aliases) == "homelabnext._paths.escape"
+        for n in ast.walk(node)
+    )
+
+
+def _installed_script(rel: str) -> bool:
+    parts = rel.split("/")[:-1]
+    return "roles" in parts and "files" in parts[parts.index("roles") + 2 :]
+
+
 def lint_source(source: str, rel: str = "<string>") -> list[Finding]:
     tree = ast.parse(source, filename=rel)
     aliases = _aliases(tree)
@@ -323,6 +399,16 @@ def lint_source(source: str, rel: str = "<string>") -> list[Finding]:
                 name.startswith("referencing.jsonschema.") and name.endswith(".create_resource")
             ):
                 found.append(Finding(rel, node.lineno, "schema", f"calls {name}"))
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and CONTAINMENT_NAME.fullmatch(node.name)
+            and _asks_the_filesystem(node, aliases)
+            and not _calls_the_shared_one(node, aliases)
+            and not _installed_script(rel)
+        ):
+            found.append(Finding(rel, node.lineno, "paths", f"{node.name}: judges a path itself"))
 
     for scope, nodes in _scopes(tree):
         calls = [n for n in nodes if isinstance(n, ast.Call)]

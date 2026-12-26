@@ -101,7 +101,8 @@ ends with `precheck: OK in Ns`, or `precheck: FAILED in Ns: <targets>` naming ea
 (each target's output is grouped above). The base is the merge base with `origin/main` (fetch
 first); `BASE=<rev>` overrides it, and with no `origin/main` the ratchets are skipped and it says
 so. Outside CI a machine takes one run per 16 CPUs at a time (at least one; `PRECHECK_SLOTS=N` sets
-another number, `0` does not wait), and the others wait and say so. Where that is more than one, each
+another number, `0` does not wait), and the others wait and say so. A machine with less than 12 GB of
+memory refuses (exit 3) unless you say `PRECHECK_SMALL_MACHINE=1`: when memory runs out the kernel ends other programs too. Where that is more than one, each
 run takes its share of the CPUs, both as `make`'s job count and as `PYTEST_XDIST_AUTO_NUM_WORKERS`
 (what `pytest -n auto` starts); `PRECHECK_JOBS` or a `PYTEST_XDIST_AUTO_NUM_WORKERS` of your own
 wins. `tools/install-prepush-hook.sh` installs a git pre-push hook that asks for a `tools/ci-local --fast` verdict
@@ -223,7 +224,8 @@ and an entry that no longer excuses anything fails the lint.
 - `tools/allowlist_ratchet.py`: the suppression lists only grow by a reviewed change. It counts
   the `allow:` globs of `tools/product_names.yml`, the entries of
   `tools/no_raw_endpoints.allow.yml` and of `tools/scripts.allow.yml`, the `allow:` entries of
-  the other gates' `tools/*.allow.yml` files (an absent one counts as empty), and the lines
+  the other gates' `tools/*.allow.yml` files (an absent one counts as empty), the accepted results of
+  `tools/codeql.baseline.json`, and the lines
   carrying a `scrub-allow` or an inline `no-raw-endpoint: allow` marker, and holds each count to
   `tools/allowlist_counts.yml`. A list above its count fails: raise the count in the same change
   (a code-owned file, so the raise is the code owner's to review). A list below its count fails
@@ -332,6 +334,32 @@ and an entry that no longer excuses anything fails the lint.
   once (the packaging builds do). Branch protection requires `test-ok`, the
   one stable check name. Locally, `make test` still runs the suite whole.
 
+## CodeQL results
+
+`codeql.yml` analyses Python, Go and the workflows, and `tools/sarif_gate.py` then fails the job on
+a new result: level `error`, or a `security-severity` of 4.0 or more (ADR-0048, decision 2). A
+result marked as suppressed in the SARIF counts like any other. A result is known by rule, path and
+CodeQL's line fingerprint, so a moved line is not new. The script that judges is the base commit's.
+Until the base has one, the run says that nothing is gated and passes.
+
+Fix the result if you can. To accept one instead (a false positive, or a risk taken on purpose):
+
+1. Copy the rule, path and fingerprint from the gate's `new:` line into
+   `tools/codeql.baseline.json`, and say why in `reason`, which may not be empty:
+
+   ```json
+   {"results": [{"rule": "py/example-rule", "path": "tools/example.py",
+                 "fingerprint": "0123456789abcdef:1", "reason": "why this is accepted"}]}
+   ```
+
+2. Run `make allowlist-counts` with `--grow`
+   (`python tools/allowlist_ratchet.py --update --grow .`), so that the code owner of
+   `tools/allowlist_counts.yml` sees the list grow.
+
+An entry whose result is gone fails the gate too: remove it, then run `make allowlist-counts`.
+Dismissing an alert on GitHub does not clear the gate: the analysis reports the result all the same.
+A result about a whole file has the fingerprint `file`.
+
 ## Random-input tests (fuzz)
 
 A Go function that takes input from outside the process has a fuzz target beside it
@@ -341,6 +369,20 @@ seeds on every pull request. The `fuzz` workflow (`tools/fuzz_targets.py`) searc
 30 seconds for each target a pull request's Go change reaches, five minutes for every target at
 night. It is not a required check. A failing input is kept as the run's `fuzz-inputs` artifact and
 the message names the command that runs it again; commit that input with the fix.
+
+A Python function of the same kind has a property test with Hypothesis (a test dependency only;
+nothing in `homelabnext/` imports it): a file named `test_*_properties.py` beside the module's
+tests, each test decorated with `PROFILE` of `tests/hypothesis_profiles.py`, with one test that
+shows the property fails against a deliberately wrong reference. Pull requests run the `ci`
+profile (100 examples, the same ones every time). The `fuzz` workflow's nightly run uses `nightly`
+(ten times as many, new ones): a failure prints its smallest example and the run keeps it as the
+`property-failures` artifact. Run it that way with `HNX_HYPOTHESIS_PROFILE=nightly`, and commit a
+failing input as an `@example` with the fix.
+
+Whether a path stays inside a folder is judged by `homelabnext/_paths.py` (`escape`), not by a
+helper of your own: `make helpers-lint` fails on a new one. Its verdicts are in
+`conformance/fixtures/path_containment_vectors.json`, which the Go test of `pathscope.Within`
+reads too.
 
 ## Keeping pins current
 

@@ -549,6 +549,102 @@ def test_the_deploy_time_run_keeps_what_the_timer_recorded(tmp_path):
     )
 
 
+def test_the_deploy_time_run_keeps_what_the_drill_itself_wrote_in_this_run(tmp_path):
+    """The drill command records the export restores and its time while the play runs: the play
+    must not put back the file it read before (ADR-0042, `drills check --rto` and `--exports`)."""
+    state = tmp_path / "var" / "drills.json"
+    state.parent.mkdir(parents=True)
+    old = {"last_verified": "2020-01-01T00:00:00Z", "snapshot": "old", "duration_s": 5}
+    state.write_text(
+        json.dumps({"guests": {"guest:app-a": old, "guest:app-b": old}, "services": {}})
+    )
+    cli = tmp_path / "drill-cli"
+    # app-a's drill writes the records as the shipped command does; app-b's only answers
+    cli.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        f"path = {str(state)!r}\n"
+        "gid = sys.argv[1]\n"
+        "if gid == 'guest:app-a':\n"
+        "    doc = json.load(open(path))\n"
+        "    doc['guests'][gid] = {'snapshot': 'new', 'duration_s': 42, "
+        "'last_verified': '2026-01-01T00:00:00Z'}\n"
+        "    doc['services'] = {'db': {'snapshot': 'new', 'guest': gid}}\n"
+        "    doc['runs'] = 1\n"
+        "    json.dump(doc, open(path, 'w'))\n"
+        "print(json.dumps({'snapshot': 'new', 'verified': True}))\n"
+    )
+    cli.chmod(0o755)
+    args = role_vars(
+        tmp_path,
+        restore_drill_timer=False,
+        restore_drill_run=True,
+        restore_drill_cli=str(cli),
+        restore_drill_now="2026-01-01T00:00:00Z",
+    )
+    r = run_role(tmp_path, "restore_drill", "main", args)
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads(state.read_text())
+    assert doc["services"] == {"db": {"snapshot": "new", "guest": "guest:app-a"}}
+    assert doc["runs"] == 1
+    a, b = doc["guests"]["guest:app-a"], doc["guests"]["guest:app-b"]
+    assert (a["snapshot"], a["duration_s"]) == ("new", 42)
+    # a time measured on an older snapshot is not the time of this one
+    assert b["snapshot"] == "new" and "duration_s" not in b
+
+
+def _play(tmp_path, body, check=False):
+    """A deploy-time run over one earlier record, with a drill command that runs ``body`` for
+    app-a, then answers verified for it and fails for app-b."""
+    state = tmp_path / "var" / "drills.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"guests": {}, "services": {"db": {"verified": True}}, "runs": 4}))
+    cli = tmp_path / "drill-cli"
+    fake(
+        cli,
+        "import json, os, sys\n"
+        f"path = {str(state)!r}\n"
+        "if sys.argv[1] != 'guest:app-a':\n"
+        "    sys.exit(1)\n"
+        f"{body}\n"
+        "print(json.dumps({'snapshot': 'new', 'verified': True}))\n",
+    )
+    args = role_vars(
+        tmp_path,
+        restore_drill_timer=False,
+        restore_drill_run=True,
+        restore_drill_cli=str(cli),
+        restore_drill_now="2026-01-01T00:00:00Z",
+    )
+    return run_role(tmp_path, "restore_drill", "main", args, check=check), state
+
+
+@pytest.mark.parametrize("bad", ["{", "[1]", '{"guests": []}', '{"guests": {"guest:app-a": 1}}'])
+def test_a_records_file_broken_during_the_run_keeps_the_results_and_ends_red(tmp_path, bad):
+    r, state = _play(tmp_path, f"open(path, 'w').write({bad!r})")
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "malformed" in out and "guest:app-b" in out, out
+    doc = json.loads(state.read_text())
+    assert doc["guests"]["guest:app-a"]["snapshot"] == "new"
+    assert doc["guests"]["guest:app-b"]["last_failure"] and doc["services"]
+    (kept,) = [p for p in state.parent.glob("drills.json.*") if p.is_file()]
+    assert kept.read_text() == bad
+
+
+def test_a_records_file_removed_during_the_run_keeps_what_was_read_before(tmp_path):
+    r, state = _play(tmp_path, "os.unlink(path)")
+    assert "was malformed" not in r.stdout
+    doc = json.loads(state.read_text())
+    assert doc["services"] == {"db": {"verified": True}} and doc["runs"] == 4
+
+
+def test_check_mode_says_no_drill_ran_and_reports_no_failure(tmp_path):
+    r, state = _play(tmp_path, "open(path, 'w').write('ran')", check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "no drill ran" in r.stdout
+    assert json.loads(state.read_text())["guests"] == {}
+
+
 # ------------------------------------------------------------------ hostile files inside the image (F19)
 CFG = {"max_export_age_h": 48}
 

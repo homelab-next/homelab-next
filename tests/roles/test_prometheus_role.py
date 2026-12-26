@@ -1357,6 +1357,21 @@ def test_the_probe_exclusion_and_alert_window_are_settings(tmp_path):
     assert by["ProbeDown"]["for"] == "7m"
 
 
+def test_a_service_without_a_metrics_path_is_left_out_of_the_scrape(tmp_path):
+    def services(root):
+        text = (root / "data/config/generated/scrape_configs.yml").read_text()
+        jobs = yaml.safe_load(text)["scrape_configs"]
+        return [j["static_configs"][0]["labels"]["service"] for j in jobs]
+
+    (tmp_path / "all").mkdir()
+    (tmp_path / "less").mkdir()
+    assert render(tmp_path / "all").returncode == 0
+    everything = services(tmp_path / "all")
+    r = render(tmp_path / "less", prometheus_scrape_exclude=[everything[0]])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert services(tmp_path / "less") == everything[1:]
+
+
 def test_turning_probes_off_again_removes_the_target_list(tmp_path):
     assert render(tmp_path, prometheus_probes_enabled=True).returncode == 0
     listing = tmp_path / "data/config/generated/probe_targets.yml"
@@ -1453,6 +1468,8 @@ def test_the_compose_file_has_the_exporter_by_digest_read_only_and_unpublished(f
         {"prometheus_probes_enabled": "maybe"},
         {"prometheus_probe_exclude": "idp"},
         {"prometheus_probe_exclude": ["Not A Row"]},
+        {"prometheus_scrape_exclude": "idp"},
+        {"prometheus_scrape_exclude": ["Not A Row"]},
         {"prometheus_probe_interval": "1h"},
         {"prometheus_probe_timeout": "0s"},
         {"prometheus_probe_timeout": "90s"},

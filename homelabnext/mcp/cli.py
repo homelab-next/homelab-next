@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         arguments = json.loads(args.args)
-    except ValueError:
+    except (ValueError, RecursionError):
         print("hnx mcp call: --args is not valid JSON", file=sys.stderr)
         return 2
     if not isinstance(arguments, dict):

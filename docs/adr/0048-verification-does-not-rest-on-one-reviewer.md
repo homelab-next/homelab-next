@@ -1,10 +1,13 @@
 ---
 summary: Parsers are fuzzed, Go gets CodeQL, cross-language rules share vectors, allowlists grow only by label, security changes get a second model.
-summary_of: outline:sha256:d352356126acf331
+summary_of: outline:sha256:4d90dbc350a91120
+build: partly
+build_done: 7
+build_total: 11
 ---
 # ADR-0048: Verification does not rest on one reviewer
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-25)
 - **Date:** 2026-11-07
 - **Related:** ADR-0005 (swap conformance), ADR-0011 decision 3 (the leak layers), ADR-0026 (the Go
   module `orchestrator/`), ADR-0027 (the product-name lint and its baseline), ADR-0028 (one source;
@@ -428,6 +431,13 @@ before every push.
    `tools/codeql.baseline.json` (added to `ratchets.yml`), and the required check. Tests prove the
    gate on recorded SARIF: a new error-level result fails, a baselined one passes, a moved line with
    the same fingerprint passes, a shrunk baseline passes.
+
+   *Note, 2026-12-25:* the gate and the baseline are built. The script that judges is the base
+   commit's; the baseline is the change's own, so a change can add an entry, and
+   `tools/allowlist_counts.yml` (the ratchet that stands where `ratchets.yml` was planned) shows the
+   growth to its code owner; no label is read. The first list holds the 36 results that had been
+   dismissed as alerts before, each with its reason. Making `analyze (go)` a required check is a ruleset
+   setting outside this repository's files.
 10. **The build-vs-buy ledger and fuzz coverage** (decisions 1 and 5): `docs/in-house.yml` (added
     to `tools/ratchets.yml` and to the leak-gates class of `review-tiers.yml`), the generated page,
     `in_house_check.py` under `tools/`, `fuzz_coverage.py` under `tools/` in the `schemas` job, and the nightly
@@ -448,6 +458,25 @@ before every push.
     fails as "family unknown"; a non-security pull request needs no second family; the sample picks
     the same pull requests on every run for a given week; the audit reports a mismatch on the
     author's claim and on the reviewer's.
+
+### Status of the build (2026-12-25)
+
+Plan steps against the tree on 2026-12-25. "Built" means present in homelab-next. The numbers are
+the steps above; the status line above is unchanged.
+
+| Step | State |
+|---|---|
+| 1 This ADR | Built: this file and its row in the ADR index |
+| 2 Allowlist ratchet | Built another way: `tools/allowlist_ratchet.py` holds each list to a reviewed count and digest in `tools/allowlist_counts.yml`, and growth is reviewed by a code owner. No `tools/ratchets.yml` and no `allowlist-growth` label |
+| 3 Event id vectors | Built: `conformance/fixtures/event_id_vectors.json` with refusals; `DeriveID` returns `(string, error)` and `events.New` returns `(Event, error)` (`orchestrator/internal/events/events.go`) |
+| 4 Schema validator and gateway vectors | Built: `orchestrator/internal/schematest`, `conformance/fixtures/gateway_config_vectors.json`. Not built: the schema validator half of `FuzzParseConfig` (`orchestrator/internal/gateway/fuzz_test.go`) |
+| 5 Go fuzz targets, first set | Built: `FuzzCheck`, `FuzzZones`, `FuzzDeriveID`, `FuzzSchemaSubset`, `FuzzJSONScan`, `FuzzSSE`, `FuzzParseConfig` |
+| 6 `safefs` and graph targets | Part: `safefs.FuzzOps` is built. Not built: `FuzzClipPath` (`pathscope` still has its own `clipPath`) and the graph, run token, traceparent and honeytoken targets |
+| 7 Fuzz CI | Built another way: one workflow, `.github/workflows/fuzz.yml` with `tools/fuzz_targets.py`, for pull requests and nights; it is not a required check |
+| 8 Python properties and containment | Built: Hypothesis in the `test` and `dev` extras, `tests/hypothesis_profiles.py`, the `test_*_properties.py` files, `homelabnext/_paths.py`, the `paths` rule of `tools/shared_helpers_lint.py` and `path_containment_vectors.json`. Open: the broker's `_inside` (`homelabnext/broker/service.py`), listed in `tools/shared_helpers.allow.yml` |
+| 9 CodeQL for Go and the SARIF gate | Built: `go` is in the matrix of `.github/workflows/codeql.yml`; `tools/sarif_gate.py` holds each analysis to `tools/codeql.baseline.json`. Making `analyze (go)` a required check is a ruleset setting outside this repository |
+| 10 Ledger and fuzz coverage | Not built: no `docs/in-house.yml`, `in_house_check.py` under `tools/` or `fuzz_coverage.py` under `tools/` |
+| 11 Cross-model review | Not built: no `.github/review-models.yml` |
 
 ## Alternatives
 

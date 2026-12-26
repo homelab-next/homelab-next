@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# The platform/lake_table record of soc.deployment, owned by lake-writer (the sole writer); the site stages its
+# batches from its own record of configuration runs (README "The tables").
+id: table:soc.deployment
+owner: lake-writer
+schema: roles/lake_writer/files/schemas/deployment.v1.json
+retention_days: 365
+tlp: red
+maintenance:
+  compact: true
+  expire_snapshots_days: 7
+freshness:
+  cadence: batch
+  stale_after_s: 172800

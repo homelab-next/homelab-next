@@ -97,6 +97,17 @@
       - cti_pipeline_claude_cli == '' or cti_pipeline_prompt_guard
       - cti_pipeline_prompt_guard_mode in ['enforce', 'observe']
       - cti_pipeline_prompt_guard_settings is mapping
+      # the folders and who may release are the role's
+      - >-
+        cti_pipeline_prompt_guard_settings.keys()
+        | intersect(['hold_dir', 'hold_max_items', 'release_dir', 'operator_uids']) | length == 0
+      - cti_pipeline_prompt_hold_subdir is match('^hnx-[a-z0-9]+(-[a-z0-9]+)*\Z')
+      - >-
+        cti_pipeline_prompt_hold_subdir not in cti_pipeline_state_dirs
+        + [cti_pipeline_runs_subdir, cti_pipeline_consumed_subdir, cti_pipeline_guard_records_subdir]
+      - cti_pipeline_prompt_release_subdir is match(cti_pipeline_slug_pattern)
+      - cti_pipeline_prompt_release_subdir not in ['jobs', 'credentials']
+      - cti_pipeline_prompt_hold_max_items | int >= 1 and cti_pipeline_prompt_hold_max_items | int <= 1000
       - "'mode' not in cti_pipeline_prompt_guard_settings"
       - cti_pipeline_prompt_guard_hnx is match(cti_pipeline_path_pattern)
     fail_msg: >-

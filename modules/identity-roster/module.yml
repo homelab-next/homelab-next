@@ -13,6 +13,7 @@ description: Daily counts of local accounts, never-used accounts and standing su
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 identifiers:

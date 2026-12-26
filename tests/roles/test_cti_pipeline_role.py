@@ -20,7 +20,8 @@ ROLE = str(ROOT / "modules" / "cti-pipeline" / "roles" / "cti_pipeline")
 @pytest.fixture
 def outside_home():
     """A directory outside /home (the role refuses a claude CLI the units' ProtectHome would hide)."""
-    d = Path(tempfile.mkdtemp(prefix="hnx-claude-"))
+    # not the default folder: a TMPDIR under /home would put it where the role refuses it
+    d = Path(tempfile.mkdtemp(prefix="hnx-claude-", dir="/var/tmp"))
     yield d
     shutil.rmtree(d, ignore_errors=True)
 

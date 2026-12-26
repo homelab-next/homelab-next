@@ -87,9 +87,11 @@
         dest: "{{ llamacpp_longcheck_bin }}"
         mode: "0755"
 
+# A site-built image is in no registry, so a missing one must stop the role here: later, the restart
+# would stop the running server for an image nothing can pull.
 - name: Load the pinned image from the local archive when the daemon lacks it
   ansible.builtin.include_tasks: image.yml
-  when: llamacpp_image_archive != ''
+  when: llamacpp_image_archive != '' or llamacpp_program == 'sensenova-decision'
 
 # The container is rendered but never started here: the unit below is its only starter.
 - name: Render the compose project

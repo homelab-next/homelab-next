@@ -965,9 +965,8 @@ def _strings(value: Any) -> list[str]:
 
 #: per-service keys the digest leaves out: read only by the status hub (ADR-0013), never by a
 #: generator, so registering a status source changes no generated file and no golden. The same for
-#: the 2.17 recovery block and start_without: no generator reads them yet (the boot-order generator
-#: of ADR-0042 decision 7 will, and takes start_without off this list when it does)
-_UNDIGESTED_SERVICE_KEYS = ("status_sources", "recovery", "start_without")
+#: the 2.17 recovery block, which no generator reads yet (start_without is read by the boot order)
+_UNDIGESTED_SERVICE_KEYS = ("status_sources", "recovery")
 
 
 def canonical_digest(doc: dict) -> str:

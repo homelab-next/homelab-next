@@ -9,6 +9,7 @@ description: Collects connection attempts and dropped files on an internet-facin
 owner: detection-team
 author: agent:example-builder
 status: retired
+state: platform
 version: 0.2.0
 origin:
   kind: in-tree

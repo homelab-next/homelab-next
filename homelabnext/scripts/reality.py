@@ -31,6 +31,10 @@ script's repository path, or not at all; ``hnx`` itself is the platform's entry 
 code, not a script).  An unresolved exec is a scheduled job nobody catalogued, unless the
 allowlist names it with a reason.
 
+For the positive-control rule (ADR-0049 decision 7) the modules' contributed criteria are read
+too: a criterion with a ``cadence`` has a ``positive_control``, and a fixture control names a
+script with ``fixture_arg``.  ``tools/positive_control.allow.yml`` lists the ones still without.
+
 Settings and the reviewed allowlist live in ``tools/scripts.allow.yml``; every allowlist entry
 needs a reason, and one that no longer matches anything is itself a finding.
 """
@@ -48,9 +52,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .catalog import Catalog
+from .run import Refused, parse_observable, resolve
 
 __all__ = [
     "ALLOW_FILE",
+    "CONTROL_ALLOW_FILE",
     "Allow",
     "AllowError",
     "Reality",
@@ -61,6 +67,10 @@ __all__ = [
 ]
 
 ALLOW_FILE = "tools/scripts.allow.yml"
+#: scheduled criteria that have no positive control yet; only ever shrinks
+CONTROL_ALLOW_FILE = "tools/positive_control.allow.yml"
+#: the manifests whose contributed criteria the control rule reads
+MODULE_MANIFESTS = ("modules/*/module.yml", "examples/modules/*/module.yml")
 DEFAULT_REGISTERS = ("examples/registers/invariants.yml",)
 DEFAULT_FLEET_SPECS = ("**/fleet_units.yml", "**/fleet_units/*.yml")
 TIMER_KINDS = ("fleet-unit", "timer")  # plus ci jobs of a scheduled workflow
@@ -95,26 +105,45 @@ class Allow:
     uncalled: dict[str, str] = field(default_factory=dict)
     not_in_runner: dict[str, str] = field(default_factory=dict)
     external_exec: dict[str, str] = field(default_factory=dict)
+    #: criterion id -> reason, from :data:`CONTROL_ALLOW_FILE`
+    no_control: dict[str, str] = field(default_factory=dict)
+
+
+def _load_no_control(root: pathlib.Path) -> dict[str, str]:
+    p = pathlib.Path(root) / CONTROL_ALLOW_FILE
+    if not p.is_file():
+        return {}
+    try:
+        doc = _yaml(p) or {}
+        entries = {e["id"]: e["reason"] for e in doc["allow"]} if doc else {}
+        if set(doc) - {"allow"} or not all(len(str(v).strip()) >= 10 for v in entries.values()):
+            raise ValueError
+    except Exception as exc:
+        raise AllowError(
+            f"{p.name}: must be `allow:`, a list of `id` and `reason` (a sentence)"
+        ) from exc
+    return entries
 
 
 def load_allow(root: pathlib.Path, path: str | None = None) -> Allow:
     import yaml
 
     p = pathlib.Path(root) / (path or ALLOW_FILE)
+    no_control = _load_no_control(root)
     if not p.is_file():
         if path:
             raise AllowError(f"{path}: not found")
-        return Allow()
+        return Allow(no_control=no_control)
     try:
         doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise AllowError(f"{p.name}: not YAML ({exc.__class__.__name__})") from exc
     if not isinstance(doc, dict):
         raise AllowError(f"{p.name}: must be a mapping")
-    unknown = set(doc) - set(Allow.__dataclass_fields__)
+    unknown = set(doc) - (set(Allow.__dataclass_fields__) - {"no_control"})
     if unknown:
         raise AllowError(f"{p.name}: unknown key(s) {sorted(unknown)}")
-    allow = Allow()
+    allow = Allow(no_control=no_control)
     for key in ("registers", "fleet_unit_specs", "fleet_unit_specs_exclude"):
         if key in doc:
             v = doc[key]
@@ -142,6 +171,8 @@ class Reality:
     uncatalogued: list[str] = field(default_factory=list)  # "<caller>: runs <file> (no header)"
     unresolved_exec: list[tuple[str, str]] = field(default_factory=list)  # (caller, exec)
     criterion_ids: set[str] = field(default_factory=set)
+    #: every criterion the control rule judges: the registers' and the modules', with their file
+    criteria: list[tuple[str, dict]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # sources that could not be read
     #: fleet_unit_specs_exclude globs that skipped at least one spec (the rest are stale)
     excludes_used: set[str] = field(default_factory=set)
@@ -512,6 +543,8 @@ def load_criteria(root: pathlib.Path, allow: Allow) -> tuple[list[dict], list[st
 def _invariants(real: Reality, idx: _Index, allow: Allow, plugin_registry=None) -> None:
     criteria, problems = load_criteria(idx.root, allow)
     real.problems += problems
+    real.criteria += [(", ".join(allow.registers), c) for c in criteria]
+    _module_criteria(real, idx)
     if plugin_registry is None and any(c.get("evidence") == "plugin" for c in criteria):
         from homelabnext.invariants import default_registry, load_entry_points
 
@@ -528,7 +561,30 @@ def _invariants(real: Reality, idx: _Index, allow: Allow, plugin_registry=None) 
         for t in texts:
             for p in idx.mentions(str(t)):
                 real.invariants[p].add(c["id"])
+            parsed = parse_observable(str(t)) if c.get("evidence") == "auto" else None
+            if parsed:
+                try:
+                    real.invariants[resolve(idx.cat, parsed[0])["path"]].add(c["id"])
+                except Refused as exc:
+                    real.problems.append(f"criterion {c['id']}: `scripts run` refuses, {exc}")
     real.criterion_ids = {c["id"] for c in criteria}
+
+
+def _module_criteria(real: Reality, idx: _Index) -> None:
+    for rel in sorted(idx.files):
+        if not any(
+            fnmatch.fnmatch(rel, g) and rel.count("/") == g.count("/") for g in MODULE_MANIFESTS
+        ):
+            continue
+        src = rel
+        try:
+            doc = _yaml(idx.root / rel) or {}
+            for e in (doc.get("contributes") or {}).get("invariants", []):
+                src = f"{rel.rsplit('/', 1)[0]}/{e['file']}"
+                for c in (_yaml(idx.root / src) or {}).get("criteria", []):
+                    real.criteria.append((src, {**c, "id": str(c["id"])}))
+        except Exception as exc:  # report, never guess
+            real.problems.append(f"{src}: unreadable ({exc.__class__.__name__})")
 
 
 def discover(
@@ -602,6 +658,41 @@ def reality_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:
     return out
 
 
+def _fixture_problem(cat: Catalog, criterion: dict) -> str | None:
+    """Why ``hnx invariants controls`` could not give this criterion's check its fixture."""
+    parsed = parse_observable(str(criterion.get("observable", "")))
+    if criterion.get("evidence") != "auto" or parsed is None:
+        return "its observable is not one `hnx scripts run` command"
+    try:
+        entry = resolve(cat, parsed[0])
+    except Refused as exc:
+        return str(exc)
+    return None if entry.get("fixture_arg") else f"{parsed[0]} declares no fixture_arg"
+
+
+def control_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:
+    """A scheduled criterion has a positive control, and a fixture control can be run."""
+    out, needed = [], set()
+    for src, c in real.criteria:
+        control = c.get("positive_control")
+        if c.get("cadence") and not control:
+            needed.add(c["id"])
+            if c["id"] not in allow.no_control:
+                out.append(
+                    f"{src}: {c['id']} has a cadence and no positive_control: nothing shows "
+                    f"that its check can fail"
+                )
+        elif isinstance(control, dict) and "fixture" in control:
+            why = _fixture_problem(cat, c)
+            if why:
+                out.append(f"{src}: {c['id']}: fixture control refused, {why}")
+    out += [
+        f"{CONTROL_ALLOW_FILE}: {i} is no scheduled criterion without a control (stale entry)"
+        for i in sorted(set(allow.no_control) - needed)
+    ]
+    return out
+
+
 def runner_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:
     """M-04: every check runs through the invariants runner; no standalone check timers."""
     out = list(real.problems)
@@ -647,4 +738,4 @@ def runner_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:
             out.append(f"{ALLOW_FILE}: not_in_runner {i} names no catalogued script (stale entry)")
         elif known[i]["kind"] != "check":
             out.append(f"{ALLOW_FILE}: not_in_runner {i} is not a check (stale entry)")
-    return out
+    return out + control_problems(cat, real, allow)

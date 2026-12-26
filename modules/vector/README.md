@@ -36,7 +36,7 @@ live only in the private overlay.
 
 1. **Receive** (Vector). Syslog on 514/udp (the router sends UDP only, decision D4), syslog over TLS
    on 6514/tcp, the sensors' vector protocol on 6000/tcp (TLS, optionally mutual), and the manager's
-   `alerts/alerts.json` and `archives/archives.json` under the manager's `logs` directory (mounted read-only, supplementary group 999, followed by inode across the daily rotation), tailed with checkpoints from the start of each file. Every
+   `alerts/alerts.json` and `archives/archives.json` under the manager's `logs` directory (mounted read-only, supplementary group 999, each file recognised by its first line, so a renamed file is the same file), tailed with checkpoints from the start of each file. Every
    listener is published on the guest's own address only; the guest's firewall file admits each
    one's senders and no one else.
 2. **Stamp** (Vector, one `remap` per input). Each event becomes an envelope
@@ -304,6 +304,21 @@ and the rule number stays in `finding_uid`: a detection id is never an engine ru
 - **Secrets** (by reference, all in the module's own namespace): `s3-access-key`, `s3-secret-key` (the staging
   bucket's key pair, in the 0600 env_file only), `tls-cert`, `tls-key` (the listener certificate, files
   the container reads; the key is 0640 `root:<gid>`, never in the compose file).
+
+## The manager renames its files
+
+A file is read only while its name matches. A manager that starts a new file by renaming the full one
+(`alerts.json` becomes `alerts.<time>.json`) loses lines when Vector is stopped at that moment: what was
+written to the old file after the stop is never read. Set a pattern, then the renamed file is read to its end:
+
+```yaml
+vector_siem_alerts_file: alerts/alerts*.json
+vector_siem_archives_file: archives/archives*.json
+```
+
+`*` is allowed in the file name only, and not as its first character. Checked with Vector 0.46.1, stopped, with
+two lines written and the file renamed before the next start: without the pattern both lines were missing, with
+it none, and nothing was read twice.
 
 ## Stale socket
 

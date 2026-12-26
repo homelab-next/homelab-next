@@ -554,3 +554,24 @@ def test_the_role_refuses_a_wrong_bundle_a_missing_one_and_bad_settings(tmp_path
     ):
         r = run_role(tmp_path, str(ROLE), "validate", role_vars(world, prefix, **bad))
         assert r.returncode != 0 and "agent-runtime-hermes:" in r.stdout + r.stderr, bad
+
+
+def test_the_copied_patch_library_loads_on_a_machine_without_homelabnext(tmp_path):
+    """A guest gets patches.py and _paths.py and nothing else of ours (-I -S: no path, no site packages)."""
+    for part in ("modules/patches.py", "_paths.py"):
+        (tmp_path / Path(part).name).write_bytes(
+            (Path(__file__).parents[2] / "homelabnext" / part).read_bytes()
+        )
+    code = (
+        "import importlib.util as u, sys\n"
+        "s = u.spec_from_file_location('hnx_patches', sys.argv[1]); m = u.module_from_spec(s); sys.modules['hnx_patches'] = m\n"
+        "s.loader.exec_module(m); print(m._paths.__file__)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", code, str(tmp_path / "patches.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == str(tmp_path / "_paths.py")

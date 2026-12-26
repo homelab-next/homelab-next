@@ -581,7 +581,7 @@ class BackupOutcomes:
             raise ToolError(f"{who}: the answer is over {self.s.max_bytes} bytes")
         try:
             doc = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError(f"{who} did not answer JSON") from None
         if not isinstance(doc, dict) or "data" not in doc:
             raise ToolError(f"{who} answered without a data member")

@@ -7,7 +7,7 @@ argument_specs:
       agent_facts_group: {type: str, default: hnx-facts, description: "The service account's group."}
       agent_facts_enable: {type: bool, default: false, description: "Install and run the server; false removes its unit, settings and token."}
       agent_facts_user: {type: str, default: hnx-facts, description: The service account.}
-      agent_facts_groups: {type: list, elements: str, default: [], description: "Existing groups that may read the vault snapshot and the repository mirror."}
+      agent_facts_groups: {type: list, elements: str, default: [], description: "Existing groups that may read the vault snapshot, the repository mirror and the fleet record."}
       agent_facts_listen_host: {type: str, default: "", description: One plain address of this host.}
       agent_facts_listen_port: {type: int, default: 0, description: "The TCP port (1024-65535)."}
       agent_facts_ip_allow: {type: list, elements: str, default: [], description: "Further addresses the unit may reach (the controller's, when it is not the listen address)."}
@@ -20,6 +20,7 @@ argument_specs:
       agent_facts_guest_nodes: {type: list, elements: str, default: [], description: "Nodes whose guests are counted; empty counts every node."}
       agent_facts_board_file: {type: str, default: "", description: Repository path of the kanban register; board_summary needs it.}
       agent_facts_names_file: {type: str, default: "", description: "Repository path of the agents' short names and replaced names (YAML)."}
+      agent_facts_fleet_record_file: {type: str, default: "", description: "This host's file of `hnx orchestration fleet-record fold` (absolute); fleet_record needs it."}
       agent_facts_controller_url: {type: str, default: "", description: The job controller's base URL.}
       agent_facts_read_cred: {type: str, default: "secret:agent-facts/read-token", description: The read-scope token by name.}
       agent_facts_callers: {type: list, elements: dict, default: [], description: "[{user, agent, tools}]: who may call which tool."}

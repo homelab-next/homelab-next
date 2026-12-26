@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/guest/1.12",
+  "$id": "https://schemas.example.internal/homelabnext/platform/guest/1.13",
   "title": "Guest (compute) descriptor",
   "description": "One VM, container or physical host, described in vendor-neutral values. Zones are referenced by id (a site model owns them); capabilities by cap: id. Generators render Terraform, libvirt, cloud-init, an Ansible inventory, registry hosts and backup jobs from a directory of these files.",
   "type": "object",
@@ -363,6 +363,7 @@
       "additionalProperties": false,
       "properties": {
         "on_boot": {"type": "boolean", "default": true},
+        "protection": {"type": "boolean", "default": false, "description": "(1.13) true sets the hypervisor's removal protection: while it is set, neither the guest nor one of its disks can be removed. Only for a VM or container with provisioning terraform; the Proxmox VE target renders it, the libvirt script has no such setting."},
         "requires_root_steps": {"type": "array", "items": {"type": "string", "minLength": 3}},
         "ignore_changes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}
       }

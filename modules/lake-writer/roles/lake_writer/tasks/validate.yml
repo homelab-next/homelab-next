@@ -20,6 +20,16 @@
       - lake_writer_s3_key_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
       - lake_writer_s3_id_ref != lake_writer_s3_key_ref
       - lake_writer_catalog_bearer_ref == '' or lake_writer_catalog_bearer_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      # the writer's own catalog client: all three or none, and not beside a fixed token
+      - >-
+        [lake_writer_catalog_token_url, lake_writer_catalog_client_id, lake_writer_catalog_client_secret_ref]
+        | select('equalto', '') | list | length in [0, 3]
+      - lake_writer_catalog_client_id == '' or lake_writer_catalog_bearer_ref == ''
+      - lake_writer_catalog_client_id == '' or lake_writer_catalog_client_id is match('^[A-Za-z0-9._@-]{1,128}\Z')
+      - lake_writer_catalog_token_url == '' or lake_writer_catalog_token_url is match('^https://[^ \r\n]+\Z')
+      - lake_writer_catalog_client_secret_ref == '' or lake_writer_catalog_client_secret_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - lake_writer_catalog_client_scope is match('^([A-Za-z0-9._:/-]+( [A-Za-z0-9._:/-]+)*)?\Z')
+      - lake_writer_catalog_client_audience is match('^[A-Za-z0-9._:/-]*\Z')
       - lake_writer_lake_ca_ref == '' or lake_writer_lake_ca_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
       - lake_writer_lake_query_url == '' or lake_writer_lake_query_url is match('^https://[^ ]+\Z')
       - lake_writer_lake_catalog_url == '' or lake_writer_lake_catalog_url is match('^https://[^ ]+\Z')
@@ -55,7 +65,9 @@
     fail_msg: >-
       lake-writer: an input is invalid (the instance id, the table list (known OCSF tables and the raw
       archive, each once), the staging bucket, the lake account and warehouse names, the object store's region, secret
-      references, the three services' registry rows or urls (the lake over https), the schedule, the
+      references, a catalog client that is a token URL (https), a client id and a secret reference
+      together and never beside a catalog token, the three services' registry rows or urls (the lake
+      over https), the schedule, the
       attempt and batch bounds and absolute paths of at least two components are all checked; the
       namespace is not an input)
   tags: [readiness, health, backup, export, restore, upgrade]

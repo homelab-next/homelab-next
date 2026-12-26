@@ -38,7 +38,9 @@ TABLES = {
     "github_audit",
     "authentication",
     "compliance_finding",
+    "deployment",
     "detection_finding",
+    "detection_finding_trial",
     "dns_activity",
     "file_activity",
     "http_activity",
@@ -98,8 +100,9 @@ def test_every_table_is_one_record_in_soc_owned_by_the_module_and_declared_once(
         assert rec["owner"] == "lake-writer" and rec["id"].startswith("table:soc.")
         assert rec["retention_days"] >= 1 and rec["freshness"]["stale_after_s"] >= 60
     assert sorted(ids) == sorted(f"table:soc.{t}" for t in TABLES) and len(set(ids)) == len(ids)
-    # github_audit is opt-in: a site that runs module github-audit adds it
-    assert set(DEFAULTS["lake_writer_tables"]) == TABLES - {"github_audit"}
+    # opt-in: a site that fills one of them adds it
+    opt_in = {"github_audit", "deployment", "detection_finding_trial"}
+    assert set(DEFAULTS["lake_writer_tables"]) == TABLES - opt_in
     assert set(VARS["lake_writer_known_tables"]) == TABLES
 
 

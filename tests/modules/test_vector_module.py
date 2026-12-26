@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import shutil
 import subprocess
 import sys
@@ -346,6 +347,37 @@ def test_the_manager_contract_defaults_are_pinned():
     cfg = render_config()
     inc = cfg["sources"]["siem_alerts"]["include"] + cfg["sources"]["siem_archives"]["include"]
     assert inc == ["/var/siem-logs/alerts/alerts.json", "/var/siem-logs/archives/archives.json"]
+
+
+def test_a_manager_that_renames_its_files_is_read_by_a_pattern():
+    cfg = render_config(vector_siem_alerts_file="alerts/alerts*.json")
+    assert cfg["sources"]["siem_alerts"]["include"] == ["/var/siem-logs/alerts/alerts*.json"]
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("alerts/alerts.json", True),
+        ("alerts/alerts*.json", True),
+        ("alerts/a*-*.json", True),
+        ("alerts.json", True),
+        ("*/alerts.json", False),
+        ("al*/alerts.json", False),
+        ("alerts/*.json", False),
+        ("alerts/**", False),
+        ("alerts/a**.json", False),
+        ("../alerts.json", False),
+        ("/alerts.json", False),
+        ("alerts/a, b", False),
+        ("alerts/a]", False),
+        ("alerts/a.json\n", False),
+    ],
+)
+def test_the_file_names_the_role_accepts(name, ok):
+    text = (ROLE / "tasks" / "validate.yml").read_text()
+    for var in ("vector_siem_alerts_file", "vector_siem_archives_file"):
+        rule = re.search(rf"{var} is match\('(.+)'\)", text)[1]
+        assert bool(re.match(rule, name)) is ok
 
 
 def test_the_staging_layout_is_one_helper_and_the_sink_renders_it():

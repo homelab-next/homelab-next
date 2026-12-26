@@ -115,6 +115,30 @@ argument_specs:
         type: str
         description: 'secret: reference of the lake key''s secret.'
         default: secret:lakekeeper/s3-secret-key
+      lakekeeper_openid_provider_uri: &id101
+        type: str
+        description: "The OpenID provider's issuer URL; empty: the catalog has no sign-in."
+        default: ''
+      lakekeeper_openid_audience: &id102
+        type: str
+        description: "The audience the catalog requires of a token (required with a provider)."
+        default: ''
+      lakekeeper_token_url:
+        type: str
+        description: "The provider's token endpoint, for the role's own catalog calls."
+        default: ''
+      lakekeeper_client_id: &id104
+        type: str
+        description: "The role's own client id at the provider."
+        default: ''
+      lakekeeper_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      lakekeeper_client_scope: &id106
+        type: str
+        description: "The scope the role's client asks for; empty: none."
+        default: ''
       lakekeeper_mem_limit: &id028
         type: str
         description: The catalog container's memory limit, like 512m.
@@ -145,6 +169,18 @@ argument_specs:
       lakekeeper_encryption_key_ref: *id004
       lakekeeper_access_key_ref: *id005
       lakekeeper_signing_ref: *id006
+      lakekeeper_openid_provider_uri: *id101
+      lakekeeper_openid_audience: *id102
+      lakekeeper_token_url:
+        type: str
+        description: "The provider's token endpoint, for the role's own catalog calls."
+        default: ''
+      lakekeeper_client_id: *id104
+      lakekeeper_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      lakekeeper_client_scope: *id106
   health:
     short_description: Fail unless both containers are healthy, the database answers, the catalog is ok
       and bootstrapped and the warehouse is as the module states it.
@@ -186,6 +222,18 @@ argument_specs:
       lakekeeper_encryption_key_ref: *id004
       lakekeeper_access_key_ref: *id005
       lakekeeper_signing_ref: *id006
+      lakekeeper_openid_provider_uri: *id101
+      lakekeeper_openid_audience: *id102
+      lakekeeper_token_url:
+        type: str
+        description: "The provider's token endpoint, for the role's own catalog calls."
+        default: ''
+      lakekeeper_client_id: *id104
+      lakekeeper_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      lakekeeper_client_scope: *id106
       lakekeeper_mem_limit: *id028
       lakekeeper_db_mem_limit: *id029
       lakekeeper_start: *id030
@@ -225,6 +273,18 @@ argument_specs:
       lakekeeper_encryption_key_ref: *id004
       lakekeeper_access_key_ref: *id005
       lakekeeper_signing_ref: *id006
+      lakekeeper_openid_provider_uri: *id101
+      lakekeeper_openid_audience: *id102
+      lakekeeper_token_url:
+        type: str
+        description: "The provider's token endpoint, for the role's own catalog calls."
+        default: ''
+      lakekeeper_client_id: *id104
+      lakekeeper_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      lakekeeper_client_scope: *id106
       lakekeeper_mem_limit: *id028
       lakekeeper_db_mem_limit: *id029
       lakekeeper_start: *id030

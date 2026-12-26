@@ -9,6 +9,7 @@ description: Fills the siem-source, hot-index, detections and notify slots with 
 owner: detection-team
 author: agent:example-builder
 status: draft
+state: git
 version: 0.2.0
 origin:
   kind: in-tree

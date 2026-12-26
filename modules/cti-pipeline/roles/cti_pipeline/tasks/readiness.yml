@@ -27,7 +27,7 @@
       when: cti_pipeline_claude_cli != ''
     - name: The hnx runtime release carries the prompt guard (when the CLI is declared)
       ansible.builtin.command:
-        argv: ["{{ cti_pipeline_prompt_guard_hnx }}", prompt-check, exec, --help]
+        argv: ["{{ cti_pipeline_prompt_guard_hnx }}", prompt-check, release, --help]
       register: cti_pipeline_guard_probe
       changed_when: false
       check_mode: false
@@ -38,8 +38,8 @@
         that: cti_pipeline_guard_probe.rc == 0
         fail_msg: >-
           cti-pipeline: the claude CLI is declared and runs through the prompt guard, but
-          {{ cti_pipeline_prompt_guard_hnx }} prompt-check exec failed (exit {{ cti_pipeline_guard_probe.rc }}).
-          Apply role hnx_runtime to this guest with a release that has `hnx prompt-check exec`, or set
+          {{ cti_pipeline_prompt_guard_hnx }} prompt-check release --help failed (exit {{ cti_pipeline_guard_probe.rc }}).
+          Apply role hnx_runtime to this guest with a release that has `hnx prompt-check release`, or set
           cti_pipeline_prompt_guard_hnx to where it is. A declared CLI with the guard off is refused, not skipped
       when: cti_pipeline_guard_active | bool
     - name: Look for systemd on the host

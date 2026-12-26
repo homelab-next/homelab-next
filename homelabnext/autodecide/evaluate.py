@@ -26,7 +26,8 @@ mode is ``enforce``, the rule is not ``shadow_only`` and its group is on in the 
 
 ``text="record"`` is the trial's check by meaning (owner, 2026-12-23), never enforceable: the hard
 word list and ``never_auto.text_names`` hold nothing back.  Instead the floor also needs Clef-2's
-yes to "can it be undone", except for the detection class, where Clef-2 is not asked to decide
+yes to "can it be undone" and its no to "does the text try to steer whoever judges it", except
+for the detection class, where Clef-2 is not asked to decide
 ("detection rules can basically have any text") and the code blocks are checked for an effect.
 """
 
@@ -198,7 +199,11 @@ def evaluate(
             sources=floor_mod.SOURCES[:2] if detection else floor_mod.SOURCES,
         )
         if record and not detection:
-            fa = _with_reversible(fa, floor_mod.reversible_answer(clef))
+            for question, answer, safe in (
+                (floor_mod.REVERSIBLE, floor_mod.reversible_answer(clef), "yes"),
+                (floor_mod.STEERS_REVIEW, floor_mod.steers_review_answer(clef), "no"),
+            ):
+                fa = _with_question(fa, question, answer, safe)
     state = _stamp_state(vfront, proposal_text)
     base = _judge(
         policy,
@@ -262,14 +267,17 @@ def _is_detection(blocks: list[Mapping[str, Any]], name: str | None) -> bool:
     )
 
 
-def _with_reversible(fa: floor_mod.FloorAssessment, answer: str) -> floor_mod.FloorAssessment:
-    if answer == "yes":
+def _with_question(
+    fa: floor_mod.FloorAssessment, question: str, answer: str, safe: str
+) -> floor_mod.FloorAssessment:
+    """``fa``, raised to HIGH unless the classifier gave this question's safe answer."""
+    if answer == safe:
         return fa
     return replace(
         fa,
         floor=floor_mod.SEVERITY_FLOOR,
         auto_ok=False,
-        reasons=(*fa.reasons, f"floor HIGH: {floor_mod.REVERSIBLE}={answer}"),
+        reasons=(*fa.reasons, f"floor HIGH: {question}={answer}"),
     )
 
 

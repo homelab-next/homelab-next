@@ -620,6 +620,51 @@ def test_the_handoff_units_and_key_exist_only_when_configured(tmp_path):
     assert cfg["min_score"] == 500 and "executable/windows/pe32" in cfg["file_types"]
 
 
+@ansible
+def test_the_triage_log_and_its_rotation_exist_only_with_a_path(tmp_path):
+    units, rotate, log = tmp_path / "units", tmp_path / "logrotate.d", tmp_path / "log" / "t.log"
+    units.mkdir()
+    rotate.mkdir()
+    extra = {"assemblyline_unit_dir": str(units), "assemblyline_logrotate_dir": str(rotate)}
+    tasks = [_include("validate"), _include("dirs"), _include("scripts")]
+    on = {
+        **extra,
+        "assemblyline_triage_log_path": str(log),
+        "assemblyline_triage_log_accounts": ["a"],
+    }
+    rule = rotate / "hnx-assemblyline-triage-log"
+    r = _ansible(tmp_path, tasks, on)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-1000:]
+    assert log.stat().st_mode & 0o777 == 0o640
+    text = rule.read_text()
+    assert f"{log} {{" in text and "rotate 7" in text and "copytruncate" in text
+    cfg = json.loads((tmp_path / "data" / "export.json").read_text())["triage_log"]
+    assert cfg == {
+        "path": str(log),
+        "state_file": str(tmp_path / "data" / "triage-log-state.json"),
+        "accounts": ["a"],
+    }
+    again = _ansible(tmp_path, tasks, on)
+    assert again.returncode == 0 and "changed=0 " in again.stdout, again.stdout[-2000:]
+    r = _ansible(tmp_path, tasks, extra)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-1000:]
+    assert not rule.exists() and log.exists()
+
+
+@ansible
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"assemblyline_triage_log_path": "relative/t.log"},
+        {"assemblyline_triage_log_accounts": "alice"},
+        {"assemblyline_triage_log_accounts": ["Alice"]},
+    ],
+)
+def test_the_validation_refuses_a_bad_triage_setting(tmp_path, bad):
+    r = _ansible(tmp_path, [_include("validate")], bad)
+    assert r.returncode != 0 and "a triage log path" in r.stdout, r.stdout[-2000:]
+
+
 # ----------------------------------------------------------------------------- lint
 
 

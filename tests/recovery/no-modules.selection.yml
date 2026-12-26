@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# a selection that picks no module: it only asks for the start order
+profile: no-modules
+hosts: {}
+slots: {}

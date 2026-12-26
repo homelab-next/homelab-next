@@ -108,6 +108,11 @@ assemblyline_export_cfg:
   port: "{{ assemblyline_ghidra_handoff.port | default(22) | int }}"
   key_file: "{{ assemblyline_data_root }}/handoff/handoff-key"
   known_hosts: "{{ assemblyline_data_root }}/handoff/known_hosts"
+  # the state file is outside results/: everything *.json there is a summary and goes into the exit copy
+  triage_log:
+    path: "{{ assemblyline_triage_log_path }}"
+    state_file: "{{ assemblyline_data_root }}/triage-log-state.json"
+    accounts: "{{ assemblyline_triage_log_accounts }}"
 # The filestore's image and the names its container reads its root account from: the product defines
 # them (they are not settings of this module), so they sit in this one file. Upstream publishes only a
 # moving latest tag, which compose_app refuses: the digest is the pin and the tag is a label.

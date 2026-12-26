@@ -10,12 +10,37 @@
       ansible.builtin.include_tasks: credentials.yml
     - name: Resolve the addresses
       ansible.builtin.include_tasks: endpoint.yml
+    - name: Sign in to the catalog's OpenID provider (only with a catalog sign-in)
+      ansible.builtin.uri:
+        url: "{{ trino_catalog_oauth2_token_url }}"
+        method: POST
+        body_format: form-urlencoded
+        body: >-
+          {{ {'grant_type': 'client_credentials', 'client_id': trino_catalog_oauth2_client_id,
+              'client_secret': lookup('hnx_secret', trino_catalog_oauth2_secret_ref)}
+             | combine({'scope': trino_catalog_oauth2_scope if trino_catalog_oauth2_scope != '' else 'catalog'}) }}
+        return_content: true
+        follow_redirects: none
+        use_proxy: false
+        timeout: "{{ trino_health_timeout | int }}"
+      register: trino_catalog_token
+      changed_when: false
+      check_mode: false
+      when: trino_catalog_oauth2_client_id != ''
+      no_log: true
     - name: The catalog answers its config
       ansible.builtin.uri:
+        headers: >-
+          {{ {'Authorization': 'Bearer ' ~ trino_catalog_token.json.access_token}
+             if trino_catalog_oauth2_client_id != '' else {} }}
         url: "{{ trino_catalog_endpoint }}{{ trino_catalog_path }}/v1/config?warehouse={{ trino_warehouse | urlencode }}"
         status_code: 200
+        # with a token in the header: straight to the catalog, to no proxy and no other address
+        use_proxy: "{{ trino_catalog_oauth2_client_id == '' }}"
+        follow_redirects: "{{ 'safe' if trino_catalog_oauth2_client_id == '' else 'none' }}"
         timeout: "{{ trino_health_timeout | int }}"
       changed_when: false
+      no_log: "{{ trino_catalog_oauth2_client_id != '' }}"
     - name: The object store answers (200, or 403 to an unsigned request)
       ansible.builtin.uri:
         url: "{{ trino_s3_endpoint }}/"

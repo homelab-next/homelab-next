@@ -35,6 +35,7 @@ is refused.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import re
 import stat
@@ -43,6 +44,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+try:
+    from homelabnext import _paths
+except ImportError:  # copied alone to a guest (agent-runtime-hermes), which has no homelabnext: _paths.py lies beside this file
+    _spec = importlib.util.spec_from_file_location(
+        "hnx_paths", Path(__file__).with_name("_paths.py")
+    )
+    _paths = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_paths)
 
 __all__ = [
     "PATCH_DIR",
@@ -372,12 +382,12 @@ def _apply_hunks(name: str, original: list[bytes], hunks: list[tuple[int, list[b
 
 def _inside(root: Path, rel: str) -> Path:
     """``root/rel``, refused when any directory on the way, or the file itself, is a link."""
-    p = root
-    for part in PurePosixPath(rel).parts:
-        p = p / part
-        if p.is_symlink():
-            raise PatchError(f"{rel}: the patch reaches it through a symbolic link")
-    return p
+    why = _paths.escape(root, rel, links=_paths.NO_LINKS)
+    if why == _paths.LINK:
+        raise PatchError(f"{rel}: the patch reaches it through a symbolic link")
+    if why:  # _name refuses these first
+        raise PatchError(f"a patch names the path {rel!r}, which is not inside the tree")
+    return root / PurePosixPath(rel)
 
 
 def apply_patch(root: str | Path, patch: bytes) -> list[str]:

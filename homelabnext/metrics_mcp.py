@@ -271,7 +271,7 @@ class MetricsStore:
             raise ToolError(f"the answer is over {self.s.max_bytes} bytes: narrow the query")
         try:
             doc = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError("the metrics store did not answer JSON") from None
         if not isinstance(doc, dict) or doc.get("status") != "success":
             err = doc.get("error") if isinstance(doc, dict) else None
@@ -510,7 +510,7 @@ def make_http_server(
                 return self._refuse(413)
             try:
                 msg = json.loads(self.rfile.read(n))
-            except ValueError:
+            except (ValueError, RecursionError):
                 return self._send(400, json.dumps(_rpc_error(None, -32700, "parse error")).encode())
             if isinstance(msg, list):
                 return self._send(

@@ -8,7 +8,8 @@
 # client configurations the host lists (module_census_mcp_configs, read in one step), and on a lake
 # catalog host (module_census_catalog_url set) the tables its Iceberg REST catalog lists (hnx
 # modules catalog-tables: GET only, to a loopback address, the token read on the host and never
-# returned; as root when a token file is named).  The answers are written on the controller
+# returned; as root when a token file is named), and the names of what it persists under the
+# module data root and as container volumes (data_volumes, as root only with module_census_volumes_become).  The answers are written on the controller
 # (delegate_to: localhost, never as root), where hnx modules gather parses them strictly; the
 # binding of a unit to a module is its name, decided by the loader, never by anything written here.
 - name: Validate the inputs
@@ -129,6 +130,22 @@
     tables: "{{ module_census_socket_tables }}"
   register: module_census_listening
 
+# Names only (library/data_volumes.py): the folders and mount points under the module data root,
+# the writable binds containers take from it and the named volumes, never what any of them holds.
+# It becomes root only where the site sets module_census_volumes_become: otherwise what the
+# connection user may not read or ask is answered as unread.  A module that fails outright is answered so too, without stopping the other kinds.
+- name: List what this host persists, by name
+  data_volumes:
+    data_root: "{{ module_census_data_root }}"
+    docker: "{{ module_census_docker }}"
+    socket: "{{ module_census_docker_socket | default(omit) }}"  # a test's; else the module's own
+    podman: "{{ module_census_podman }}"
+    mountinfo: "{{ module_census_mountinfo }}"
+  register: module_census_volumes
+  failed_when: false
+  become: "{{ module_census_volumes_become | bool }}"
+  become_user: root
+
 # The broker answers a peer its manifest lists in operators (homelabnext.broker.server, manifest
 # 1.8): the agent keys it serves, one per line, and nothing else.  This one task runs as root, the
 # identity the census host's manifest lists; the others stay unprivileged.  A broker that does not
@@ -177,11 +194,15 @@
 
 - name: Write this host's answer on the controller
   ansible.builtin.copy:
-    content: "{{ ({'host': inventory_hostname, 'enabled': module_census_units.stdout_lines, 'active': module_census_active.stdout_lines, 'pairs': module_census_pairs_found, 'listening': module_census_listening.sockets} | combine({'agents': module_census_agents.stdout_lines} if module_census_broker_socket != '' else {}) | combine({'mcp': module_census_mcp.configs} if module_census_mcp_configs | length > 0 else {}) | combine({'tables': module_census_tables.stdout | from_json} if module_census_catalog_url != '' else {})) | to_json }}\n"
+    content: "{{ ({'host': inventory_hostname, 'enabled': module_census_units.stdout_lines, 'active': module_census_active.stdout_lines, 'pairs': module_census_pairs_found, 'listening': module_census_listening.sockets, 'volumes': module_census_volumes_found} | combine({'agents': module_census_agents.stdout_lines} if module_census_broker_socket != '' else {}) | combine({'mcp': module_census_mcp.configs} if module_census_mcp_configs | length > 0 else {}) | combine({'tables': module_census_tables.stdout | from_json} if module_census_catalog_url != '' else {})) | to_json }}\n"
     dest: "{{ module_census_dir }}/{{ inventory_hostname }}.json"
     mode: "0600"
   no_log: true  # the answer is names only, but never shown in a diff or a callback either
   vars:
+    module_census_volumes_found: >-
+      {{ {'found': module_census_volumes.found, 'unused_anonymous': module_census_volumes.unused_anonymous, 'unread': module_census_volumes.unread}
+         if module_census_volumes.found is defined else
+         {'found': [], 'unused_anonymous': 0, 'unread': ['the census could not run its volumes reader on this host']} }}
     # the host's boot id and clock, and per owner the record's text and whether its process runs
     module_census_pairs_found: "{{ {'boot_id': module_census_pairs.boot_id, 'now': module_census_pairs.now, 'records': module_census_pairs.records} }}"
   delegate_to: localhost  # workstation-ref: allow the census is the deploy run's own (the runner), never a runtime dependency

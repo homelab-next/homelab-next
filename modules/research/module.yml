@@ -20,6 +20,7 @@ description: Fills the research slot with Local Deep Research, one compose_app c
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -81,6 +82,7 @@ contributes:
 data:
   - id: accounts
     kind: database
+    paths: [state/data]
     description: Every account's encrypted database (research history, reports, settings, the document library and its search index), the account registry, the instance's session key and the journal-quality data, as the data directory's own tree.
     export: {formats: [object-tree], via: role:research}
     import: {formats: [object-tree], via: role:research}

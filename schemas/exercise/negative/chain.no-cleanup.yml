@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: hnx-exercise-chain/v1
+id: range-basics
+title: Two local steps on a range guest
+step_timeout_seconds: 60
+run_timeout_seconds: 600
+steps:
+  - define:
+      name: comment-only cron file
+      command: printf "# hnx exercise\\n" > /tmp/hnx-exercise-marker
+    technique: T1053.003
+    tactic: persistence
+    platform: linux
+    local_only: true

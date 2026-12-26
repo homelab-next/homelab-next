@@ -798,10 +798,14 @@ def probe(
         return ProbeResult(
             model.role, model.model_id, st, detail=str(exc), expected_context=want_ctx
         )
-    if status != 200 or not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
+    # {"data": [{"id"}]} is OpenAI's shape; a decision server may answer {"models": [{"name"}]}
+    listed, key = None, "id"
+    if status == 200 and isinstance(doc, dict):
+        listed, key = (doc["data"], "id") if "data" in doc else (doc.get("models"), "name")
+    if not isinstance(listed, list):
         return ProbeResult(model.role, model.model_id, "error", detail=f"HTTP {status}, bad body",
                            expected_context=want_ctx)  # fmt: skip
-    entries = {str(m.get("id")): m for m in doc["data"] if isinstance(m, dict)}
+    entries = {str(m.get(key)): m for m in listed if isinstance(m, dict)}
     served = tuple(sorted(entries))
     if model.model_id not in served:
         detail = f"alias binds {model.model_id!r} but backend serves {list(served)}"

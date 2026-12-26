@@ -1412,7 +1412,7 @@ class _Relay:
         else:
             try:
                 msg = json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
+            except (UnicodeDecodeError, ValueError, RecursionError):
                 msg = None
             reply = self.runner.serve_call(self.run, msg)
         if reply is None:  # dropped unanswered

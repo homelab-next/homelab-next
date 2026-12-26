@@ -1,5 +1,5 @@
 ---
-summary: 'Module manifest reference: what the census gathers from hosts (agents, MCP servers, lake tables, service rows) and why other kinds are not gathered.'
+summary: 'Module manifest reference: what the census gathers from hosts (agents, MCP servers, lake tables, service rows, volumes) and why other kinds are not gathered.'
 summary_of: outline:sha256:38552004d519beca
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
@@ -193,6 +193,48 @@ record's data, a write and a setting are out of reach, and only names and labels
 A reader client of the
 IdP also needs the client scope `kc-admin-api`: since Keycloak 26.8.2 the admin API answers 401 to a token
 without it. Wiring the hooks into the roles and the `firewall_rules` and `secrets` adapters follow.
+
+**Mounts and volumes (ADR-0040 plan step 4).** A module's roles are read before a deploy
+([what is checked](data.md)); this is the check on the running host. Each host's answer carries
+`volumes`, **names only**: no file in a data root is opened, and no content leaves the host. The
+role's `data_volumes` module lists:
+
+| Kind | What it is | Accounted for when |
+|---|---|---|
+| `folder` | a folder or link directly in `/var/lib/hnx-modules` | it is a selected module's data root, or a declared path lies under it |
+| `mount` | a mount point under that root | it lies in a declared path or a selected module's `export` folder, or is a selected module's data root itself (its disk cap) |
+| `bind` | the source of a container's writable bind mount from that root | it lies in a declared path, or a selected module's `export` folder |
+| `volume` | a named container volume | a declared dataset or `not_state` entry names it (for a compose volume, also by its short name, in the module its project is bound to; a project bound to no module must be declared by the full name), or it is a bind of a declared path |
+| `anonymous` | an anonymous volume a running or stopped container uses, named `anonymous:<project>/<service>:<path>` (or `<image>:<path>`) | its compose project is a selected module's (by name, hyphens aside): then it is noted (container, module and path: name it or declare it), not a problem |
+
+"Declared" means a `files`, `database` or `state` dataset or a `not_state` entry of a selected
+module. A mount listed as a known gap (`mount:` in `tools/module_state.allow.yml`) is noted, not
+reported. Anonymous volumes that no container uses are only counted: their names are random.
+
+To keep something no module declares, list it in the selection, exactly as the check prints it
+(the change is human-approve):
+
+```yaml
+lab_volumes:
+  - {name: scratch_data, why: "a volume made by hand"}
+```
+
+**A host is not clean because nothing came back.** The module runs as the connection user. What
+it may not read or ask it lists as `unread` with a reason, and the check notes each one as not
+compared. In particular, asking the container engine needs access to its socket, which an ordinary
+user does not have: on such a host folders and mount points are still judged, and volumes and
+binds are not. A site that wants them sets `module_census_volumes_become: true`, and this one task
+runs as root. A census answer from an older role has no `volumes`: that host is not gathered. When
+no answer carries any, `volumes` is in `not_gathered`.
+
+One name over 512 characters leaves out its item only, and one host's answer is held to 4,096 items
+and 128 KiB; the fleet's items are held to 500,000 bytes of the inventory, each host an equal share
+of what the smaller ones leave. Whatever is left out is counted in that host's `unread`.
+
+Not seen: folders below the first level that nothing mounts, writable binds outside the data root,
+and Podman (its presence is reported as not gathered). Nor is a bind that reaches the data root
+through a link elsewhere, another engine or user's engine, or which host a module is placed on (a
+selected module's data on any host is accepted).
 
 **Why the other kinds are not gathered.** The census lists only what a host, or a query the runner
 can make without new credentials, reports truthfully and in full; a kind it cannot measure stays in

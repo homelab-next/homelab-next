@@ -359,7 +359,7 @@ class CaseStore:
             raise ToolError(f"{path}: the answer is over {self.s.max_bytes} bytes")
         try:
             doc = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError(f"{path} did not answer JSON") from None
         if not isinstance(doc, dict) or doc.get("status") != "success":
             msg = _text(doc.get("message"), 120) if isinstance(doc, dict) else ""

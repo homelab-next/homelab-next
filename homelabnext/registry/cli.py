@@ -157,6 +157,13 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
             "--node-exporter-port",
         )
         p.add_argument(
+            "--scrape-exclude",
+            action="append",
+            default=None,
+            metavar="ROW",
+            help="a service row with a metrics block that gets no scrape job (repeatable)",
+        )
+        p.add_argument(
             "--probe-targets",
             action="store_true",
             help="the metrics generator also renders the HTTP(S) probe target list: every row "
@@ -272,6 +279,7 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
                     "module_rows": module_rows,
                     "node_targets": node_targets,
                     "probe_targets": probe_targets,
+                    "scrape_exclude": args.scrape_exclude,
                 },
             )
         )

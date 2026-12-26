@@ -37,3 +37,49 @@
     group: "{{ assemblyline_root_group }}"
     mode: "0640"
   tags: [backup, export]
+
+# The triage results log (off while its path is empty): the file from the first day, and its rotation.
+- name: The directory of the triage results log
+  ansible.builtin.file:
+    path: "{{ assemblyline_triage_log_path | dirname }}"
+    state: directory
+  when: assemblyline_triage_log_path | length > 0
+  tags: [backup, export]
+
+- name: The triage results log
+  ansible.builtin.file:
+    path: "{{ assemblyline_triage_log_path }}"
+    state: touch
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0640"
+    access_time: preserve
+    modification_time: preserve
+  when: assemblyline_triage_log_path | length > 0
+  tags: [backup, export]
+
+# copytruncate keeps the file and its mode, so logrotate ignores `create` here
+- name: Rotate the triage results log
+  ansible.builtin.copy:
+    dest: "{{ assemblyline_logrotate_dir }}/hnx-assemblyline-triage-log"
+    content: |
+      # Managed by Ansible (module assemblyline). Do not edit.
+      {{ assemblyline_triage_log_path }} {
+          rotate 7
+          missingok
+          notifempty
+          copytruncate
+          create 0640 {{ assemblyline_root_owner }} {{ assemblyline_root_group }}
+      }
+    owner: "{{ assemblyline_root_owner }}"
+    group: "{{ assemblyline_root_group }}"
+    mode: "0644"
+  when: assemblyline_triage_log_path | length > 0
+  tags: [backup, export]
+
+- name: No rotation rule without a triage results log
+  ansible.builtin.file:
+    path: "{{ assemblyline_logrotate_dir }}/hnx-assemblyline-triage-log"
+    state: absent
+  when: assemblyline_triage_log_path | length == 0
+  tags: [backup, export]

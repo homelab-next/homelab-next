@@ -24,6 +24,8 @@ them while the debt they excuse was being paid down elsewhere.  This check count
 * ``scripts-allow``: every entry of every section of ``tools/scripts.allow.yml``;
 * one list per other gate's ``tools/*.allow.yml`` file (:data:`GATE_ALLOW_FILES`, named after
   the file): its ``allow:`` entries;
+* ``codeql-baseline``: the accepted results of ``tools/codeql.baseline.json``
+  (``tools/sarif_gate.py``);
 * ``scrub-allow-markers``: the lines carrying a leak-scan suppression marker, as
   ``tools/leak_scan.py`` reads them (its own ``SUPPRESS_RE``, its own file walk);
 * ``rl009-floating-markers``: the role-file lines carrying ``# rl009-floating: <reason>``, which
@@ -36,7 +38,7 @@ What is deliberately not counted, and why, is :data:`NOT_RATCHETED`.
 
 **The counts are what is ratcheted, plus a digest of each entry list.**  An entry edited in place
 (a glob widened to ``**``, a path swapped for another) keeps the count, so each list kept in a file
-(:data:`ENTRY_LISTS`: the first three, and the other gates' ``allow:`` files) also has the ``sha256`` of its sorted entries, reasons
+(:data:`ENTRY_LISTS`) also has the ``sha256`` of its sorted entries, reasons
 included, in the counts file; an edit that changes it fails until the digest is recorded there
 (``--update``, which needs no ``--grow`` for it).  A marker kind has no digest: what is counted is
 the number of marked lines, and a marked line edited in place (another endpoint added beside the
@@ -186,6 +188,14 @@ def _gate_allow(rel: str) -> Callable[[Path], list[str]]:
     return lambda root: read(root) if (root / rel).is_file() else []
 
 
+CODEQL_BASELINE = "tools/codeql.baseline.json"
+
+
+def _codeql_baseline(root: Path) -> list[str]:
+    read = _section(CODEQL_BASELINE, "results")
+    return read(root) if (root / CODEQL_BASELINE).is_file() else []
+
+
 @dataclass
 class Markers:
     """The suppression-marker lines of the tree, counted once for both marker kinds."""
@@ -244,6 +254,7 @@ ENTRY_LISTS: dict[str, Callable[[Path], list[str]]] = {
     "no-raw-endpoints-allow": _every_section("tools/no_raw_endpoints.allow.yml"),
     "scripts-allow": _every_section("tools/scripts.allow.yml"),
     **{name: _gate_allow(rel) for name, rel in GATE_ALLOW_FILES.items()},
+    "codeql-baseline": _codeql_baseline,
 }
 
 #: what the ratchet deliberately does not count, and why; tools/tests/test_allowlist_ratchet.py

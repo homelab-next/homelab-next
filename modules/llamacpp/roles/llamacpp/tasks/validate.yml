@@ -6,10 +6,15 @@
     that:
       - llamacpp_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
       - llamacpp_backend in llamacpp_backends
+      - llamacpp_program in llamacpp_programs
+      - llamacpp_max_inflight | string is match('^[1-9][0-9]?\Z') and llamacpp_max_inflight | int <= 64
+      - llamacpp_program == 'sensenova-decision' or llamacpp_max_inflight | int == 8
+      - llamacpp_image_archive_sha256 == '' or llamacpp_image_archive_sha256 is match('^[0-9a-f]{64}\Z')
       - llamacpp_mode in llamacpp_modes
       - llamacpp_image is match(llamacpp_ref_pattern)
       # the image is the backend's own build: server-vulkan-b<N> for vulkan, server-cuda-b<N> for cuda ...
-      - llamacpp_tag is match('^' ~ llamacpp_tag_prefix[llamacpp_backend] ~ 'b[0-9]{1,6}\Z')
+      # ... and for the second program the site's own build: sensenova-vulkan-<version>-<commit12>
+      - llamacpp_tag is match(llamacpp_tag_pattern)
       - llamacpp_image_archive == '' or llamacpp_image_archive is match(llamacpp_path_pattern)
       # an IPv4 address in dotted form (the guest's): a hostname and all interfaces are refused
       - llamacpp_bind is match('^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\Z')
@@ -130,7 +135,9 @@
     fail_msg: >-
       llamacpp: a registry id, a mode (generate or decision), a backend (vulkan, sycl, cuda or cpu) with that backend's image
       pinned by tag (server-vulkan-b<N>, server-intel-b<N>, server-cuda-b<N>, server-b<N>) and
-      digest, the guest's IPv4 address to publish on (not all interfaces), an unprivileged port,
+      digest (llamacpp_program llama-server or sensenova-decision, the second with the tag
+      sensenova-vulkan-<version>-<commit12>; llamacpp_max_inflight 1 to 64, only for the second; an
+      archive's sha256 as 64 hex), the guest's IPv4 address to publish on (not all interfaces), an unprivileged port,
       a container uid and gid of 1000 or more, canonical absolute paths, a model repository, a
       .gguf file relative to the entry (a subdirectory allowed; no absolute path, no . or .. segment;
       a split model by its first shard -00001-of-0000M), a store id and the entry's sha256 digest, a served model id, a context of 256
@@ -146,6 +153,30 @@
       batch_size, ubatch_size, kv_unified, the long-context settings and the speculative settings in generate mode only and split_mode and tensor_split on a GPU
       backend only, group ids that are not 0, a power limit of 200 W at most (the operator's rule: a setting can only tighten it) and the hwmon attributes
       that carry it
+  tags: [health, backup, restore, export, upgrade]
+
+# The second program takes none of llama-server's settings: a value that would be ignored is refused.
+- name: Validate the second program's settings (sensenova-decision)
+  when: llamacpp_program == 'sensenova-decision'
+  ansible.builtin.assert:
+    that:
+      - llamacpp_mode == 'decision'
+      - llamacpp_backend == 'vulkan'
+      - llamacpp_served_model_name == llamacpp_sensenova_model_name
+      # the program is given one file
+      - llamacpp_split | length == 0
+      - llamacpp_extra_args | length == 0
+      - llamacpp_n_gpu_layers | string == '99'
+      - llamacpp_flash_attn == 'auto'
+      - llamacpp_parallel | int == 2
+      - llamacpp_startup_log_checks | length == 0
+      - llamacpp_image_archive == '' or llamacpp_image_archive_sha256 != ''
+    fail_msg: >-
+      llamacpp: llamacpp_program sensenova-decision needs llamacpp_mode decision, llamacpp_backend vulkan,
+      llamacpp_served_model_name {{ llamacpp_sensenova_model_name }} and one model file (not a split series);
+      llamacpp_extra_args, llamacpp_n_gpu_layers, llamacpp_flash_attn, llamacpp_parallel and
+      llamacpp_startup_log_checks are llama-server's and stay at their defaults; llamacpp_image_archive
+      needs llamacpp_image_archive_sha256
   tags: [health, backup, restore, export, upgrade]
 
 # Advisory, never an error: more threads than the placement's vCPUs only contend inside the module's own

@@ -12,6 +12,7 @@ description: Lab-internal audit and research module (external or third-party use
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

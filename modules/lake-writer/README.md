@@ -17,14 +17,14 @@ store, catalog and query service are the site's selection.
 | Needs | `cap:secrets`, `cap:object-store`, `cap:lake-catalog`, `cap:lake-query`; prefers `cap:log-pipeline` (the producer of the batches) |
 | Host role | `writer`: kind `vm`, baseline `base`, 2 vCPU, 2 GB, 10 GB. Place it where the object store and the lake answer |
 | Role | `lake_writer`: one script, one template service and one template timer (an instance is a table) |
-| Config secrets | the lake password and the object store key pair (names in `module.yml`); an optional catalog token and CA by role variable |
+| Config secrets | the lake password and the object store key pair (names in `module.yml`); an optional catalog token or catalog client, and CA, by role variable |
 | Egress | none declared |
 | Registry rows | none: the module listens on nothing (like `honeypot` and `intel-ingest`) |
 | Host precondition | the homelab-next runtime release (`hnx_runtime`), whose interpreter the script runs under |
 
 ## The tables
 
-Eleven tables, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
+Fourteen tables, eleven of them written by default, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
 old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and stays in the archive):
 
 | Table | Class | Pinned in |
@@ -34,6 +34,8 @@ old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and st
 | `raw_archive` | none (the platform's own, class uid 0): every event the SIEM manager archived, before the remap | this module |
 | `agent_audit` | none (the platform's own, class uid 0): one AI-agent tool call per row, tagged with its ATT&CK tactic and technique; staged by the [`audit-trail`](../audit-trail/README.md) module's receiver | this module |
 | `github_audit` | none (the platform's own, class uid 0): one event of an organization's GitHub audit log, a closed list of fields; staged by the [`github-audit`](../github-audit/README.md) module. Not in the default table list: a site that runs that module adds it to `lake_writer_tables` | this module |
+| `deployment` | none (the platform's own, class uid 0): one configuration run on one host, a closed list of fields (when, playbooks, tags, commits, result; no task, variable or command line). No module stages it: a site that keeps a record of its runs turns it into rows. Not in the default table list | this module |
+| `detection_finding_trial` | OCSF 2004, the columns of `detection_finding` under a name of its own: the findings of a SIEM on trial, which nothing that reads `detection_finding` sees. Not in the default table list | the core's `schemas/ocsf` |
 
 `vulnerability_finding` (schema 1.2) is also fed by the [`vulnerability-intake`](../vulnerability-intake/README.md)
 module's receiver, which stages the Trivy scans of the guests (one row per host, image, CVE, package and version).
@@ -88,7 +90,7 @@ lost checkpoint, the same events under another batch name).
   (`_ns`), and `open_lake` before a client is built. The refusal names the protected namespaces (the
   imported and migrated ones: CTI, risk, sandbox, honeypot, archive, OCSF, observability); every
   other namespace, case, padding or qualified name is refused alike. Exit 2, nothing read or written.
-* **Only its own tables.** A table name outside the ten, or any qualified name, is refused.
+* **Only its own tables.** A table name outside the list above, or any qualified name, is refused.
 * **One writer per table.** One timer per table, a per-table lock taken without waiting (a run that
   finds it held does nothing and exits 0), one checkpoint and source (`lake-writer/<table>`) per table.
   Split the tables over guests with `lake_writer_tables`; the loader refuses a second owner of a table.
@@ -235,7 +237,28 @@ hook), and `hnx-lake-writer verify-metadata` runs the integrity check by hand (e
 
 Required: `lake_writer_logical_id`, `lake_writer_lake_user`, `lake_writer_lake_warehouse`, `lake_writer_s3_region`, and for each
 of the lake query service, the catalog and the object store either its registry id or its URL. Everything
-else has a default in `defaults/main.yml`. The query service is reached over https only and verified; the catalog too when a catalog token goes to it (a catalog without sign-in, network-only, may be plain http: it is sent no credential).
+else has a default in `defaults/main.yml`. The query service is reached over https only and verified; the catalog too when a catalog token or client is set (a catalog without sign-in, network-only, may be plain http: it is sent no credential).
+
+## A catalog with a sign-in (off by default)
+
+A fixed token (`lake_writer_catalog_bearer_ref`) ends. With the writer's own client at the OpenID
+provider instead, the writer fetches a token (client credentials), keeps it in memory only, renews it
+before it ends and once after a 401, and never logs it. No token, no commit: the batches wait staged,
+as when the catalog is away.
+
+```yaml
+lake_writer_catalog_token_url: https://idp.example.com/realms/lab/protocol/openid-connect/token
+lake_writer_catalog_client_id: lake-writer-siem
+lake_writer_catalog_client_secret_ref: secret:lake-writer/catalog-client-secret
+lake_writer_catalog_client_scope: lake-catalog       # optional
+lake_writer_catalog_client_audience: lake-catalog    # optional, for a provider that takes the parameter
+lake_writer_lake_catalog_url: https://lake-catalog.example.com   # https: required with a client
+```
+
+The token endpoint and the catalog are https; `lake_writer_lake_ca_ref`, when set, is the CA both are
+verified with (so it must hold the provider's CA too). The guest's runtime release must be current
+(`readiness` checks it). With the catalog's sign-in on, every accepted token may do everything
+([lakekeeper, "Sign-in"](../lakekeeper/README.md#sign-in-off-by-default)).
 
 ## What the overlay must add
 

@@ -72,6 +72,17 @@ misp_api_body_script: |
 misp_api_post_script: |
   set -eu
   { if [ -n "${HNX_KEY:-}" ]; then printf 'header = "Authorization: %s"\n' "$HNX_KEY"; fi; printf 'header = "Accept: application/json"\nheader = "Content-Type: application/json"\n'; } | curl -ks --max-time 120 -X POST -d '{}' -o /dev/null -w '%{http_code}' -K - "https://localhost${HNX_PATH}"
+# one API call whose key is on standard input: the first line is the key, what follows is the body of a
+# POST (none: a GET). Prints the reply's body; an HTTP error status fails the command (curl -f).
+misp_api_stdin_script: |
+  set -eu
+  IFS= read -r key
+  body=$(cat)
+  if [ -n "$body" ]; then set -- -X POST -H 'Content-Type: application/json' -d "$body"; fi
+  printf 'header = "Authorization: %s"\nheader = "Accept: application/json"\n' "$key" | curl -ksf --max-time 120 "$@" -K - "https://localhost${HNX_PATH}"
+# the values the API may give a warning list's "enabled"
+misp_wl_on: [true, "1"]
+misp_wl_off: [false, "0"]
 # set one account's API key from the environment (the account must exist). The key is never an
 # argument: the console command takes its arguments from argv, so a wrapper builds them from the
 # environment inside the interpreter (a process's argv is readable by every user of the container)
@@ -105,3 +116,5 @@ misp_audit_export_unit_dir: /etc/systemd/system
 misp_audit_export_bin_dir: /usr/local/libexec/homelabnext
 misp_audit_export_entry_pattern: '^[A-Za-z_]{1,20}:[A-Za-z0-9_]{1,80}(:[0-9]+(,[0-9]+)*)?\Z'
 misp_audit_export_group_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
+# every warning list of the last read, as the API gives them
+misp_wl_all: "{{ misp_wl_reply.Warninglists | map(attribute='Warninglist') | list }}"

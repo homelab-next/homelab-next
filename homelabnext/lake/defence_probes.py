@@ -83,7 +83,7 @@ def extract(probe: Mapping[str, Any], body: str, headers: Mapping[str, str]) -> 
         return _clean(m.group(1)) if m else ""
     try:
         node: Any = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     for part in str(probe["json"]).split("."):
         if isinstance(node, Mapping) and part in node:
@@ -173,7 +173,10 @@ def _label(value: Any) -> str:
 def inventory_rows(spec: Mapping[str, Any], body: str) -> list[dict[str, str]]:
     """``{name, product, version}`` per series of a Prometheus instant query reply; ``ValueError``
     when the reply is not one.  A version that does not look like a version is left empty."""
-    doc = json.loads(body)
+    try:
+        doc = json.loads(body)
+    except RecursionError:
+        raise ValueError("not a query reply") from None
     if not isinstance(doc, Mapping):
         raise ValueError("not a query reply")
     data = doc.get("data")

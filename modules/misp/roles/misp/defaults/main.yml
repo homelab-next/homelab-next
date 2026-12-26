@@ -63,6 +63,9 @@ misp_redis_mem_limit: 1g
 # objects, galaxy_clusters, feeds, users to a count; empty: not checked). After an import set it to
 # the source's, so a platform that lost its data is never "healthy" empty.
 misp_expected_min_counts: {}
+# the warning lists to have switched on, by exact name; every other list is then switched off.
+# Empty: the role does not touch the lists (the application ships them all off).
+misp_warninglists_enabled: []
 misp_start: true
 misp_validate_with_docker: true
 misp_health_timeout: 15

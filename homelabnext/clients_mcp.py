@@ -317,7 +317,7 @@ class ClientTable:
             raise ToolError(f"the answer is over {self.s.max_bytes} bytes")
         try:
             return json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ToolError("the controller did not answer JSON") from None
 
     def site_id(self) -> str:

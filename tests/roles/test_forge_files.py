@@ -700,7 +700,7 @@ def test_a_swap_that_is_cut_off_at_any_step_is_undone(tmp_path, data, monkeypatc
     assert step > 6  # every rename of the swap was a cut point
 
 
-def test_a_restore_leaves_the_owners_and_modes_it_always_left(tmp_path, data):
+def test_a_restore_leaves_these_owners_and_modes(tmp_path, data):
     old = os.umask(0o022)
     try:
         restore.restore(cfg(data, make_dump(tmp_path / "d.zip")))
@@ -708,7 +708,7 @@ def test_a_restore_leaves_the_owners_and_modes_it_always_left(tmp_path, data):
         os.umask(old)
     got = {k: (stat.S_IMODE(m), u, g) for k, (m, u, g, _) in _tree(data).items()}
     me = (os.getuid(), os.getgid())
-    assert got[f"{P}.db"] == (0o644, *me)
+    assert got[f"{P}.db"] == (0o600, *me)
     assert got["avatars/a.png"] == (0o600, *me)
     assert got["git"] == (0o750, *me)
     assert got["git/repositories"] == (0o755, *me)

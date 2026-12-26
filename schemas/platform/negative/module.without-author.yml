@@ -8,6 +8,7 @@ description: Collects connection attempts and dropped files on an internet-facin
   lands sessions in the lake, offers files to a sandbox and keeps one agent that reports on them.
 owner: detection-team
 status: draft
+state: platform
 version: 0.2.0
 origin:
   kind: in-tree

@@ -18,6 +18,7 @@ description: Receives the SIEM's alert.created events over an authenticated webh
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: detect-respond}

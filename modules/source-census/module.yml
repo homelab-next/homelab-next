@@ -18,6 +18,7 @@ description: Daily criteria over the lake-query slot that flag a log source sile
 owner: platform-team
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

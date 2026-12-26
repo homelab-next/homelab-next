@@ -54,6 +54,19 @@ a real host, address, VM id or secret value.
   names its warehouses (the lake-catalog provider `lakekeeper`), set `trino_catalog_path`
   (`/catalog`) and `trino_warehouse` to the warehouse's **name**; the defaults keep the reference
   catalog's shape (no path, `s3://<bucket>/`).
+- **A catalog with a sign-in** (off by default): with a client id set, the engine signs in to the
+  catalog with OAuth2 client credentials. The secret reaches it through the 0600 env_file, never the
+  catalog file. The provider puts the audience the catalog asks for into the client's token (the engine
+  cannot ask for one). An empty scope makes the engine ask for the scope `catalog`, which the provider
+  must know, or name another. A provider with a private CA must be in the engine's trust store, which
+  this module does not change. `readiness` signs in and reads the catalog's config with the token.
+
+  ```yaml
+  trino_catalog_oauth2_token_url: https://idp.example.com/realms/lab/protocol/openid-connect/token
+  trino_catalog_oauth2_client_id: lake-engine
+  trino_catalog_oauth2_secret_ref: secret:trino/catalog-client-secret
+  trino_catalog_oauth2_scope: lake-catalog
+  ```
 - **Pinned behaviour the old lake learned the hard way**: the session time zone is forced to UTC
   server-side (LL-392), a per-query memory bound keeps a runaway query from taking the JVM down
   (`ExitOnOutOfMemoryError` kills every in-flight query), and the retention floors below.

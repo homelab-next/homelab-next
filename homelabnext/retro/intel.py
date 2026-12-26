@@ -19,9 +19,15 @@ A client that gives up does not stop the search: it goes on in the platform's da
 The key comes from an owner-only file and never appears in an error text; the platform is reached
 over verified https, no redirect followed, no proxy.
 
-The platform's warning lists are not read yet (the reply's shape for a flagged value is not
-recorded anywhere in this repository), so :meth:`IntelReader.page` always returns
-``warning=None``.
+**Warning lists.**  The search asks the platform to say which of its switched-on warning lists
+match (``includeWarninglistHits``), and does not ask it to enforce them: an enforced value is taken
+out of the reply without a trace.  A matched attribute carries ``warnings``; one that no list matches
+has no such key.  The shape was read from the platform's own program (MISP 2.5.44,
+``app/Model/Warninglist.php``, ``attachWarninglistToAttributes``).  A list has one of two categories.
+``false_positive`` says the value is not a usable indicator: :class:`Attribute` names that list, and
+the job does not search the value.  ``known`` (the platform's words: "Known identifier") says only
+that the value is recognised, not that it is wrong, so it is searched.  The platform's own
+enforcement does not make this difference.  No list is matched when none is switched on there.
 """
 
 from __future__ import annotations
@@ -43,6 +49,7 @@ from homelabnext.lake.errors import LakeError
 __all__ = ["PAGE_SIZE", "Attribute", "IntelError", "IntelReader", "IntelTimeout", "Page"]
 
 PAGE_SIZE = 1000
+_DO_NOT_SEARCH, _CATEGORIES = "false_positive", ("false_positive", "known")
 #: one field alone would leave rows of the same second in no fixed order
 ORDER = "Attribute.timestamp asc,Attribute.id asc"
 #: seconds one search may take; an honest one takes under a second
@@ -54,6 +61,7 @@ _LEAN = {
     "includeEventUuid": 0,
     "metadata": 0,
     "enforceWarninglist": 0,
+    "includeWarninglistHits": 1,
     "includeCorrelations": 0,
     "includeSightingdb": 0,
     "includeFullModel": 0,
@@ -77,7 +85,7 @@ class Attribute(NamedTuple):
     id: int
     type: str
     value: str
-    warning: str | None  # the warning list that flags it; always None until that is read
+    warning: str | None  # the first false-positive warning list of the reply that matches it
     at: int  # the platform's time of the attribute's last change, unix seconds
 
 
@@ -188,7 +196,11 @@ class IntelReader:
             try:
                 rows.append(
                     Attribute(
-                        int(r["id"]), str(r["type"]), str(r["value"]), None, int(r["timestamp"])
+                        int(r["id"]),
+                        str(r["type"]),
+                        str(r["value"]),
+                        _warning(r),
+                        int(r["timestamp"]),
                     )
                 )
             except (KeyError, TypeError, ValueError):
@@ -218,6 +230,29 @@ class IntelReader:
                 f"{body['limit']} are needed; lift the result limit of the account's role"
             )
         self._allowed = count
+
+
+def _warning(row: dict[str, Any]) -> str | None:
+    """The name of the list that says not to search this attribute, if any.  Every entry is
+    checked: a shape that is not the known one must not read as "not flagged"."""
+    if "warnings" not in row:
+        return None
+    hits = row["warnings"]
+    if not (
+        isinstance(hits, list)
+        and hits
+        and all(
+            isinstance(h, dict)
+            and isinstance(h.get("warninglist_name"), str)
+            and h["warninglist_name"].strip()
+            and h.get("warninglist_category") in _CATEGORIES
+            for h in hits
+        )
+    ):
+        raise IntelError("an attribute in the reply has warnings of an unknown shape")
+    return next(
+        (h["warninglist_name"] for h in hits if h["warninglist_category"] == _DO_NOT_SEARCH), None
+    )
 
 
 def _whole(text: str | None) -> int | None:

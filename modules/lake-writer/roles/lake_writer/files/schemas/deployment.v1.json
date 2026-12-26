@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/lake-writer/deployment/1.0",
+  "title": "Deployment",
+  "description": "One configuration run on one host: when, which playbooks and tags, from which commits, and how it ended. A closed list of fields: no task, no variable, no output, no command line. Staged by the site from its own record of runs. Not an OCSF class (class uid 0: the platform's own).",
+  "x-lake": {
+    "table": "deployment",
+    "ocsf_class": "deployment",
+    "ocsf_class_uid": 0,
+    "ocsf_version": "1.3.0",
+    "key": [
+      "uid"
+    ],
+    "time_column": "time",
+    "partition": "day(time)"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "uid",
+    "time",
+    "host_name"
+  ],
+  "properties": {
+    "uid": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "A digest of the recorded run on this host; the idempotency (content) key."
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the run ended, stored as UTC."
+    },
+    "tlp": {
+      "type": "string",
+      "enum": [
+        "clear",
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ],
+      "description": "The row's TLP 2.0 label, set from the staged line's labels.hnx_tlp; the lake refuses a row without one."
+    },
+    "run_id": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The run: one id for every host of one command."
+    },
+    "host_name": {
+      "type": "string",
+      "maxLength": 253,
+      "description": "The host the run was on."
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the run began, stored as UTC."
+    },
+    "changed": {
+      "type": "boolean",
+      "description": "The run changed something on this host."
+    },
+    "failed": {
+      "type": "boolean",
+      "description": "The run failed on any of its hosts, or did not reach one (null: not recorded)."
+    },
+    "partial": {
+      "type": "boolean",
+      "description": "The run began at a later task than the first (the task's name is not kept)."
+    },
+    "playbooks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,127}$"
+      },
+      "description": "The playbooks' file names, without their folders."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,127}$"
+      },
+      "description": "The tags the run was limited to (all: not limited)."
+    },
+    "skip_tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,127}$"
+      },
+      "description": "The tags the run left out."
+    },
+    "site_commit": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The commit of the site's own repository the run came from (null: not known)."
+    },
+    "platform_commit": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "The commit of the platform the run came from (null: not known)."
+    },
+    "approver": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Who asked for the run: a role or the id of an approved request, never a person's name."
+    },
+    "reconstructed": {
+      "type": "boolean",
+      "description": "The row was made afterwards from logs, not recorded by the run itself."
+    }
+  }
+}

@@ -21,6 +21,10 @@ appear in the lab registry **identically, as the site binds it**
 - a provider's row is keyed by its slot and becomes one row per instance the site selects of that
   provider for that slot, named by the instance, with `version` the provider's `product.version`
   (a provider's row never repeats it); a feature's or core module's row keeps its name;
+- an instance that runs another version of the product than the module's says so in the selection,
+  `product_version: "<version>"` on its slot choice (never on a feature or core entry): the rows of
+  that instance alone are then compared with it. The module's own version is allowed too, and a
+  difference in `version` names which of the two the expected value came from;
 - `host` is the module's host role in the contributed row; in the registry it is where the site
   places that role: the guest's name for a host that references a guest
   (`hosts.<name>.guest: guest:<id>` gives `<id>`, the key the guest registry fragment uses), else
@@ -66,8 +70,8 @@ appear in the lab registry **identically, as the site binds it**
   `/realms/:realm/.well-known/openid-configuration`, and the realm is the site's): the lab
   registry's path must be the same path with each such segment filled by one segment of its own
   (not left as the parameter); the rest of `health` is compared as any other field;
-- a provider's row never sets `version` (the loader refuses one that does), so the product's
-  version is the only one there is;
+- a provider's row never sets `version` (the loader refuses one that does): the version is the
+  module's product's, or the instance's `product_version`;
 - a host role the site places on no host is a problem of its own (the registry's `host` cannot be
   judged); the row's other fields are still compared. A `version` is compared as text, so an
   unquoted YAML version equals its quoted form.

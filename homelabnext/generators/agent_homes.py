@@ -44,7 +44,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from homelabnext import endpoints_scan
+from homelabnext import _paths, endpoints_scan
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.registry.models import RoleTable, RoleTableError
 
@@ -147,16 +147,14 @@ def parse_controller(raw: Any, base: Path, problems: list[str]) -> ControllerRef
     if not isinstance(cfg, str) or not cfg:
         problems.append("controller.config: the controller's config file is required")
         return None
-    root = base.resolve()
 
-    def inside(where: str, rel: str) -> Path | None:
-        path = (base / rel).resolve()
-        if not path.is_relative_to(root):
+    def under_spec(where: str, rel: str) -> Path | None:
+        if _paths.escape(base, rel):
             problems.append(f"{where}: {rel} leaves the spec's directory")
             return None
-        return path
+        return (base / rel).resolve()
 
-    config = inside("controller.config", cfg)
+    config = under_spec("controller.config", cfg)
     homes: dict[str, Path] = {}
     raw_homes = raw.get("homes") or {}
     if not isinstance(raw_homes, Mapping):
@@ -166,7 +164,7 @@ def parse_controller(raw: Any, base: Path, problems: list[str]) -> ControllerRef
         if not isinstance(d, str) or not d:
             problems.append(f"controller.homes.{name}: a HERMES_HOME directory")
             continue
-        home = inside(f"controller.homes.{name}", d)
+        home = under_spec(f"controller.homes.{name}", d)
         if home is not None:
             homes[str(name)] = home
     if config is None or url_problem:

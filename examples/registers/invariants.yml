@@ -83,6 +83,40 @@ criteria:
     query the backup system for the newest recovery point of each guest (< 24 h), the newest
     offsite or immutable copy (< 7 days), and attempt a delete with the automation identity
   remediation: Investigate the failing job; an unrecoverable backup is no backup.
+- id: F-10
+  statement: Restores are proven.
+  evidence: server
+  deferred: true
+  why: >-
+    The command exists, but the drill records it reads are written on a running backup host, so a
+    checkout has nothing to judge. The runner never runs a `server` criterion; a lab runs the
+    command below.
+  observable: >-
+    on the backup host, `hnx recovery drills check --records
+    /var/lib/homelabnext/restore-drill/drills.json --max-age 90d --require GUEST-IDS` exits 0:
+    every guest verified in a drill within 90 days and none failed since; exit 1 names the guest
+    (or says that nothing was ever drilled), exit 2 that the records cannot be read
+  remediation: >-
+    Run the drill for the named guest and fix what it reports; a backup that was never restored is
+    not known to work.
+- id: F-14
+  statement: Recovery targets are defined and met.
+  evidence: server
+  deferred: true
+  why: >-
+    The command exists, but the drill records and the registry it reads are those of a running lab, so a
+    checkout has nothing to judge. The runner never runs a `server` criterion; a lab runs the
+    command below.
+  observable: >-
+    on the backup host, `hnx recovery drills check --records
+    /var/lib/homelabnext/restore-drill/drills.json --rto services.yml` exits 0: every `recovery`
+    entry of the registry names its export job, a drill restored that export within 90 days, and
+    the drill's measured time is within the entry's `rto`. The drill restores the guest image and
+    checks the export but starts no service, so a pass says the `rto` was not already missed by
+    that much; an entry with no record or no measured time exits 1
+  remediation: >-
+    Drill the guest that holds the row; if the restore is slower than the `rto`, make it faster or
+    change the target in the registry to what the lab can really do.
 - id: F-18
   statement: The public tree contains no private identifiers.
   evidence: auto
@@ -1593,12 +1627,15 @@ criteria:
   evidence: server
   deferred: true
   why: >-
-    No check exists yet: it needs restore-drill records from the running platform (F-10) to read,
-    and there is no record format for a drill's export-hook run. Until one exists, the runner does
-    not run it; the `X-07` plugin only ever reported skip.
+    The command exists, but the drill records and the registry it reads are those of a running lab, so a
+    checkout has nothing to judge. The runner never runs a `server` criterion; a lab runs the
+    command below.
   observable: >-
-    for each stateful product, the newest restore drill (<= 90 days) restored the product's export
-    made by its export hook, and the drill record names the export
+    on the backup host, `hnx recovery drills check --records
+    /var/lib/homelabnext/restore-drill/drills.json --exports services.yml` exits 0: for every
+    `recovery` entry of the registry, a restore drill (<= 90 days) found the application's export
+    in the restored guest and verified it, and the guest has not failed a drill since; an entry
+    with no such record exits 1
   remediation: Run a restore drill for the product; a hook that was never exercised is a liability.
 - id: X-08
   statement: Cutover commits are audited.

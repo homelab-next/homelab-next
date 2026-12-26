@@ -16,6 +16,7 @@ description: Runs AssemblyLine 4 from upstream's compose appliance as one compos
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 identifiers:

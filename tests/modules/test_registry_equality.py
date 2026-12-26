@@ -125,8 +125,61 @@ def test_a_provider_row_takes_the_product_version():
     got = problems(registry=reg)
     assert got == [
         f'services.samples.version: {STORE} (instance samples) contributes "{STORE_VERSION}" '
-        '(its row object-store), the lab registry has "0.0.1"'
+        '(its row object-store) (from the module\'s product.version), the lab registry has "0.0.1"'
     ]
+
+
+def _says_version(version: str) -> dict:
+    site = copy.deepcopy(SITE)
+    site["slots"]["object-store"][0]["product_version"] = version
+    return site
+
+
+def test_an_instance_s_product_version_replaces_the_module_s():
+    site = _says_version("9.8.7")
+    reg = lab_registry()
+    reg["services"]["samples"]["version"] = "9.8.7"
+    assert problems(site, reg) == []
+    assert problems(site) == [
+        f'services.samples.version: {STORE} (instance samples) contributes "9.8.7" (its row '
+        "object-store) (from the site's selection, product_version), the lab registry has "
+        f'"{STORE_VERSION}"'
+    ]
+
+
+def test_an_instance_may_say_the_module_s_own_version():
+    assert problems(_says_version(STORE_VERSION)) == []
+
+
+def test_a_product_version_is_the_instance_s_alone():
+    site = _says_version("9.8.7")
+    site["slots"]["object-store"].append(
+        {"provider": STORE, "instance": "archive", "placement": {"store": "core"}}
+    )
+    reg = lab_registry()
+    reg["services"]["archive"] = {**reg["services"]["samples"], "host": "core"}
+    reg["services"]["samples"]["version"] = "9.8.7"
+    assert problems(site, reg) == []
+
+
+@pytest.mark.parametrize(
+    ("section", "value"),
+    [("slot", ""), ("slot", 2.5), ("slot", "1 2"), ("features", "1.0"), ("core", "1.0")],
+)
+def test_a_product_version_is_refused_where_it_cannot_be(section, value):
+    site = copy.deepcopy(SITE)
+    if section == "slot":
+        site["slots"]["object-store"][0]["product_version"] = value
+    elif section == "features":
+        site["features"]["external-collector"]["product_version"] = value
+    else:
+        site["core"] = {"example-platform": {"product_version": value}}
+    report = ld.check(TREE, slots=SLOTS, roles={}, in_tree_roots=(EXAMPLES,), core=CORE, site=site)
+    got = [p.message for p in report.problems if p.where == "site"]
+    assert got and all(m.startswith("schema:") for m in got), got
+    # a slot's lines are one of three shapes, so its message names the slot, not the key
+    where = "slots/object-store" if section == "slot" else "product_version"
+    assert any(where in m for m in got), got
 
 
 @pytest.mark.static

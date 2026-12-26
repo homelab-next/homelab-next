@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every warning list with its state (misp_wl_reply). The API pages nothing for a REST caller.
+- name: Ask the API for the warning lists
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_stdin_script }}"]
+    stdin: "{{ lookup('hnx_secret', misp_admin_key_ref) }}"
+    expand_argument_vars: false
+  environment:
+    HNX_PATH: /warninglists/index
+  register: misp_wl_read
+  changed_when: false
+  failed_when: false
+  check_mode: false  # read-only
+  no_log: true
+
+- name: Read the reply
+  ansible.builtin.set_fact:
+    misp_wl_reply: "{{ misp_wl_read.stdout | from_json }}"
+  when: misp_wl_read.rc == 0

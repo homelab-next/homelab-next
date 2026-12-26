@@ -22,6 +22,7 @@
           {{ prometheus_hnx_cli + ['registry', 'generate', prometheus_registry, prometheus_scratch.path,
              '--only', 'prometheus', '--node-exporter-port', (prometheus_node_exporter_port | int | string)]
              + (prometheus_node_exporter_exclude | map('regex_replace', '^', '--node-exporter-exclude=') | list)
+             + (prometheus_scrape_exclude | map('regex_replace', '^', '--scrape-exclude=') | list)
              + (['--probe-targets'] if prometheus_probes_enabled | bool else [])
              + (prometheus_probe_exclude | map('regex_replace', '^', '--probe-exclude=') | list if prometheus_probes_enabled | bool else []) }}
       delegate_to: localhost

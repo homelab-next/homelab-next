@@ -224,6 +224,20 @@ argument_specs:
         type: int
         description: Lowest max score read as malicious.
         default: 1000
+      assemblyline_triage_log_path: &idtriagepath
+        type: str
+        description: A log file that gets one JSON line per submission first seen running and one when it is finished. Empty
+          (the default) is off.
+        default: ''
+      assemblyline_triage_log_accounts: &idtriageaccounts
+        type: list
+        elements: str
+        description: Account names written as they are in the triage log; every other submitter is written as other.
+        default: []
+      assemblyline_logrotate_dir: &idlogrotate
+        type: path
+        description: Where the triage log's rotation rule is written.
+        default: /etc/logrotate.d
       assemblyline_unit_dir: &id043
         type: path
         description: Where the timers' units are written.
@@ -330,6 +344,9 @@ argument_specs:
       assemblyline_verdict_suspicious: *id040
       assemblyline_verdict_highly_suspicious: *id041
       assemblyline_verdict_malicious: *id042
+      assemblyline_triage_log_path: *idtriagepath
+      assemblyline_triage_log_accounts: *idtriageaccounts
+      assemblyline_logrotate_dir: *idlogrotate
       assemblyline_unit_dir: *id043
       assemblyline_start: *id044
       assemblyline_validate_with_docker: *id045
@@ -396,6 +413,9 @@ argument_specs:
       assemblyline_verdict_suspicious: *id040
       assemblyline_verdict_highly_suspicious: *id041
       assemblyline_verdict_malicious: *id042
+      assemblyline_triage_log_path: *idtriagepath
+      assemblyline_triage_log_accounts: *idtriageaccounts
+      assemblyline_logrotate_dir: *idlogrotate
       assemblyline_unit_dir: *id043
       assemblyline_start: *id044
       assemblyline_validate_with_docker: *id045

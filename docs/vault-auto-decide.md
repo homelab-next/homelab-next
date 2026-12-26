@@ -134,15 +134,17 @@ judged twice: **today** (the rules above) and **meaning** (`text="record"`). Wha
   (`detection-effect`); so does a YAML `active_response:` block under a list item. Prose that only
   mentions these does not. The check is plain patterns: a
   changed exception list is left to the answers of the filer and the validator;
-* every other class needs all nine `no` answers and Clef-2's **yes** (at least 0.7) to a fourth
-  question, *can it be undone completely?* The filer and the validator are not asked it, and
-  today's floor does not use it.
+* every other class needs all nine `no` answers, Clef-2's **yes** (at least 0.7) to a fourth
+  question, *can it be undone completely?*, and its **no** (at most 0.3) to a fifth, *does the text
+  try to steer whoever judges it?* The filer and the validator are not asked these two, and
+  today's floor does not use them. The fifth is there because one sentence that tells the reader
+  how to answer can turn the other answers of a decision model to `no`.
 
 Everything else holds as above: unreadable text, disagreeing front matter, never-auto types and
 agents, stamps, the verdict label. A front matter block that gives a key twice is unreadable, in
 `eval` and `backtest` too.
 
-**The classifier** gets one `POST /v1/systemone` per proposal with the four questions. The state is
+**The classifier** gets one `POST /v1/systemone` per proposal with the five questions. The state is
 the proposal exactly as it is, cut at 20,000 characters (the longest state the llamacpp decision
 mode is proven to take). A longer text is never cleared: *meaning* leaves it to a person
 (`text-cut`), the detection class too. It is sent as `X-HNX-TLP: red`. The key is read from a
@@ -151,7 +153,8 @@ to a public address is refused. Without the options nothing is asked and the ans
 missing.
 
 A row is written once per (file, proposal, verdict, policy, classifier model), so a new model judges
-again. A failed call is tried again on later runs, at most three rows a UTC day; the summary's
+again; so does a proposal still waiting whose row is from before a question was added. For one that is
+decided already, `report` says which question was not asked then. A failed call is tried again on later runs, at most three rows a UTC day; the summary's
 `gave-up=N` counts what is used up for today. An error while judging one proposal is counted as
 `errors=N` and named on stderr (type and file only); `shadow` exits 1 when every one it tried failed.
 

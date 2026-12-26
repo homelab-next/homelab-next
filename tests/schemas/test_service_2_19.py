@@ -22,10 +22,9 @@ FROZEN_219 = json.loads((ROOT / "schemas/_frozen/2.19/platform/service.json").re
 DOC = yaml.safe_load((ROOT / "examples/services.yml").read_text())
 
 
-def test_version_is_2_19_frozen_and_additive():
-    assert CURRENT["$id"].endswith("/platform/service/2.19")
-    assert FROZEN_219 == CURRENT
-    assert sc.is_additive(FROZEN_217, CURRENT) == []
+def test_2_19_is_additive_over_2_17():
+    assert FROZEN_219["$id"].endswith("/platform/service/2.19")
+    assert sc.is_additive(FROZEN_217, FROZEN_219) == []
 
 
 def _errors(details):

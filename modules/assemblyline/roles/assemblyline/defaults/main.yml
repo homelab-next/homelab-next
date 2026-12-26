@@ -109,6 +109,14 @@ assemblyline_results_lookback_days: 7
 assemblyline_verdict_suspicious: 100
 assemblyline_verdict_highly_suspicious: 500
 assemblyline_verdict_malicious: 1000
+# triage results log: one JSON line per submission a run first sees running and one when it is finished.
+# Empty path = off; nothing else changes for anyone who leaves it empty.
+assemblyline_triage_log_path: ""
+# the accounts named here appear verbatim in a line; every other account name becomes "other" (a submitter
+# that is not of an account name's form gets no line and is counted as dropped)
+assemblyline_triage_log_accounts: []
+# where the log's rotation rule is written (only an unprivileged test sets this)
+assemblyline_logrotate_dir: /etc/logrotate.d
 # the account that owns what ROOT executes as a unit: the export script, its configuration and the units
 # (never the application owner); only an unprivileged test sets these
 assemblyline_root_owner: root

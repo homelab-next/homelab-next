@@ -15,8 +15,13 @@
   delay: 3
   changed_when: false
 
+- name: Sign in for the catalog calls (with an OpenID provider)
+  ansible.builtin.include_tasks: token.yml
+
 - name: Ask whether the catalog is bootstrapped
   ansible.builtin.uri:
+    headers: "{{ lakekeeper_auth_headers }}"
+    use_proxy: false
     url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/info"
     return_content: true
     timeout: "{{ lakekeeper_health_timeout | int }}"
@@ -26,9 +31,12 @@
   # install the catalog is not there or not bootstrapped yet
   check_mode: false
   failed_when: not ansible_check_mode and lakekeeper_info.status | default(-1) != 200
+  no_log: "{{ lakekeeper_openid_provider_uri != '' }}"
 
 - name: Bootstrap the catalog (once)
   ansible.builtin.uri:
+    headers: "{{ lakekeeper_auth_headers }}"
+    use_proxy: false
     url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/bootstrap"
     method: POST
     body_format: json
@@ -36,9 +44,12 @@
     status_code: [200, 204]
     timeout: "{{ lakekeeper_health_timeout | int }}"
   when: not ansible_check_mode and not (lakekeeper_info.json.bootstrapped | bool)
+  no_log: "{{ lakekeeper_openid_provider_uri != '' }}"
 
 - name: List the warehouses
   ansible.builtin.uri:
+    headers: "{{ lakekeeper_auth_headers }}"
+    use_proxy: false
     url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/warehouse"
     return_content: true
     timeout: "{{ lakekeeper_health_timeout | int }}"
@@ -48,9 +59,12 @@
   # install the catalog is not there or not bootstrapped yet
   check_mode: false
   failed_when: not ansible_check_mode and lakekeeper_warehouses.status | default(-1) != 200
+  no_log: "{{ lakekeeper_openid_provider_uri != '' }}"
 
 - name: Create the warehouse (the bucket root, access-key credential, remote signing, soft deletes)
   ansible.builtin.uri:
+    headers: "{{ lakekeeper_auth_headers }}"
+    use_proxy: false
     url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/warehouse"
     method: POST
     body_format: json
@@ -80,6 +94,8 @@
 
 - name: List the warehouses again
   ansible.builtin.uri:
+    headers: "{{ lakekeeper_auth_headers }}"
+    use_proxy: false
     url: "http://{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}/management/v1/warehouse"
     return_content: true
     timeout: "{{ lakekeeper_health_timeout | int }}"
@@ -89,6 +105,7 @@
   # install the catalog is not there or not bootstrapped yet
   check_mode: false
   failed_when: not ansible_check_mode and lakekeeper_warehouses.status | default(-1) != 200
+  no_log: "{{ lakekeeper_openid_provider_uri != '' }}"
 
 - name: The warehouse is as configured
   ansible.builtin.include_tasks: warehouse_check.yml

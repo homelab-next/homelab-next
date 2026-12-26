@@ -1,0 +1,220 @@
+{
+  "results": [
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "conformance/fakes/agent_runner_unit.py",
+      "fingerprint": "c09569a79b0425c6:1",
+      "reason": "Test fixture: the mode is required by the conformance check."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "conformance/suites/agent_runner.py",
+      "fingerprint": "cad37f98eadec9b5:1",
+      "reason": "The conformance suite's own temporary folder. Several test accounts must write in it, that is what the suite checks. It holds made-up keys and is sticky (1777) as /tmp is."
+    },
+    {
+      "rule": "py/clear-text-logging-sensitive-data",
+      "path": "examples/private-overlay/bin/vault-pass-client.py",
+      "fingerprint": "ae79125b88b47472:1",
+      "reason": "An Ansible vault password client: Ansible reads the password from its standard output, so printing it is the job."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "homelabnext/_tempfile.py",
+      "fingerprint": "38cf0da415c780c8:1",
+      "reason": "The helper sets exactly the mode its caller passes; the default is 0600. Callers that pass 0640 write records for a reader in the same group."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "homelabnext/agent_watch/store.py",
+      "fingerprint": "6f99f42e07803819:1",
+      "reason": "The findings are appended 0640 on purpose, instead of the umask's 0644: the owner writes, the log agent's group reads, others have no access."
+    },
+    {
+      "rule": "py/clear-text-logging-sensitive-data",
+      "path": "homelabnext/decommission/export.py",
+      "fingerprint": "7509d62016bb16d8:1",
+      "reason": "The line prints the NAME of the environment variable that should hold the password, and only when that variable is empty. The password itself is never printed."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "homelabnext/invariants/runner.py",
+      "fingerprint": "7ccaed9fe2af3533:1",
+      "reason": "A node-exporter textfile that the exporter's own user must read. It holds criterion ids with 0 or 1 and one time stamp; no statement, evidence, host or owner."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "homelabnext/status/sender.py",
+      "fingerprint": "275562da85f65145:1",
+      "reason": "A listening Unix socket: its group must be able to write to connect. Others get nothing, and the peer's user id is checked for every connection."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/files/hnx-cti-run",
+      "fingerprint": "d4164a687b038bc0:1",
+      "reason": "Handed-off files are 0640 in the lane's own output group; that is how the publishing user reads them. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/cti-pipeline/roles/cti_pipeline/files/hnx-cti-run",
+      "fingerprint": "f1a881f58a76a711:1",
+      "reason": "Handed-off files are 0640 in the lane's own output group; that is how the publishing user reads them. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/github-audit/roles/github_audit/files/hnx_github_audit.py",
+      "fingerprint": "4282e68702cafa2:1",
+      "reason": "Root copies the module's gauges (counts, times) into the node exporter's directory, where the exporter's own user must read them. No token and no event content is in that file."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/lake-writer/roles/lake_writer/files/hnx_lake_writer.py",
+      "fingerprint": "46b84acc2e77aae2:1",
+      "reason": "The lake writer's run record is 0640 in a 0750 directory so the health export reads it through the group; it holds table names, counts and a shortened error text. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/lake-writer/roles/lake_writer/files/hnx_lake_writer.py",
+      "fingerprint": "7f95168842c7d66d:1",
+      "reason": "The lake writer's run record is 0640 in a 0750 directory so the health export reads it through the group; it holds table names, counts and a shortened error text. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/lake-writer/roles/lake_writer/files/hnx_lake_writer.py",
+      "fingerprint": "c9c4fc3d2932eb30:1",
+      "reason": "The lake writer's run record is 0640 in a 0750 directory so the health export reads it through the group; it holds table names, counts and a shortened error text. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/lake-writer/roles/lake_writer/files/hnx_lake_writer.py",
+      "fingerprint": "ff51c04f79f47445:1",
+      "reason": "The lake writer's run record is 0640 in a 0750 directory so the health export reads it through the group; it holds table names, counts and a shortened error text. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/misp/roles/misp/files/hnx_misp_audit_export.py",
+      "fingerprint": "463616b67f55279e:1",
+      "reason": "The audit export is appended 0640 so that the log agent's group can read it. Only root writes it; others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/misp/roles/misp/files/hnx_misp_audit_export.py",
+      "fingerprint": "4a892b402a81ea4f:1",
+      "reason": "The only caller with a world-readable mode writes node-exporter gauges (run time, last id, row counts), which another user must read. The state file is 0600."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/raptor/roles/raptor/files/hnx_raptor.py",
+      "fingerprint": "d7ea03382531267f:1",
+      "reason": "The file is a published scan rule, meant to be readable."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/raptor/roles/raptor/files/hnx_raptor_analyse.py",
+      "fingerprint": "bca75fe12f9b3dc3:1",
+      "reason": "Group read is intended: the owner writes, one group reads, others get nothing."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/research-intake/roles/research_intake/files/hnx_research_intake.py",
+      "fingerprint": "7e4c3455d65e9752:1",
+      "reason": "Group read is intended: the owner writes, one group reads, others get nothing."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/research-intake/roles/research_intake/files/hnx_research_intake.py",
+      "fingerprint": "a3ec0b24115c3808:1",
+      "reason": "Group read is intended: the owner writes, one group reads, others get nothing."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/searxng/roles/searxng/files/hnx-search-canary",
+      "fingerprint": "d7122982b6ce9000:1",
+      "reason": "A metrics textfile read by the node exporter under its own user; it holds counts and times only. Same ruling as the other textfiles."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/vulnerability-scanner/roles/vulnerability_scanner/files/vs.py",
+      "fingerprint": "901537ee688a11e2:1",
+      "reason": "The scanner's findings are appended 0640 on purpose, instead of the umask's 0644: only the owner and its group read them, others have no access."
+    },
+    {
+      "rule": "go/incorrect-integer-conversion",
+      "path": "orchestrator/internal/gateway/budget.go",
+      "fingerprint": "7a53672db11b60c:1",
+      "reason": "The value is converted only when it is below the key's own budget, which is an int, and jsonInt refuses anything under 0: it always fits."
+    },
+    {
+      "rule": "go/log-injection",
+      "path": "orchestrator/internal/gateway/call.go",
+      "fingerprint": "b6ec59b6d4c12609:1",
+      "reason": "The model name is a key of the configured roles at this point (any other name was answered with model not found), so no free text reaches the log."
+    },
+    {
+      "rule": "py/incomplete-url-substring-sanitization",
+      "path": "tests/hunt/test_hunt_build.py",
+      "fingerprint": "3896bfd46b05ca7c:1",
+      "reason": "The test looks for a name in our own list of texts; no address is filtered with it."
+    },
+    {
+      "rule": "py/cookie-injection",
+      "path": "tests/modules/cti_research_front.py",
+      "fingerprint": "4185646bb95f9d94:1",
+      "reason": "A fake server on loopback inside the test puts the test's own user name into its cookie."
+    },
+    {
+      "rule": "py/http-response-splitting",
+      "path": "tests/modules/cti_research_front.py",
+      "fingerprint": "4185646bb95f9d94:1",
+      "reason": "A fake server on loopback inside the test puts the test's own user name into its cookie."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "tests/modules/test_cti_pipeline_handoff.py",
+      "fingerprint": "f7f139da1cad010b:1",
+      "reason": "A pytest temporary directory gets the production lane's group mode to reproduce it."
+    },
+    {
+      "rule": "py/jinja2/autoescape-false",
+      "path": "tests/modules/test_raptor_module.py",
+      "fingerprint": "d276a5af7c05918b:1",
+      "reason": "The template is a role's package list, not a page; escaping would change it."
+    },
+    {
+      "rule": "py/jinja2/autoescape-false",
+      "path": "tests/modules/test_searxng_engines.py",
+      "fingerprint": "e3ee19604c87dbd2:1",
+      "reason": "The test renders a YAML settings template, no HTML and no outside input."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "tests/publishing/test_publishing_live_source.py",
+      "fingerprint": "8d9960b0c8342dc9:1",
+      "reason": "The test sets this mode on purpose in pytest's temporary directory to check how the code treats it."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "tests/publishing/test_publishing_live_source.py",
+      "fingerprint": "c8de72c8354b5ce3:1",
+      "reason": "The test sets this mode on purpose in pytest's temporary directory to check how the code treats it."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "tests/roles/test_publishing_role.py",
+      "fingerprint": "f1eb1642ae07cc73:1",
+      "reason": "The test sets this mode on purpose in pytest's temporary directory to check how the code treats it."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "tests/roles/test_publishing_role.py",
+      "fingerprint": "fcdd7f5da6e01ecc:1",
+      "reason": "The test sets this mode on purpose in pytest's temporary directory to check how the code treats it."
+    },
+    {
+      "rule": "py/bad-tag-filter",
+      "path": "tests/status/test_approvals_outcome.py",
+      "fingerprint": "ac1c5f8474ad8dda:1",
+      "reason": "The test cuts the script out of our own generated page, which writes <script> in lower case; nothing foreign is filtered with it."
+    }
+  ]
+}

@@ -287,6 +287,94 @@ egress canary (`docs/compute-model.md`, "The egress canary"), so `make models-ev
 the live report that lands the role (an `add` leg, `docs/modules/swap-flow.md`). The inference
 conformance suite (chat, streaming, determinism) does not apply to a decision instance.
 
+## A second program: SenseNova-Decision (`llamacpp_program: sensenova-decision`)
+
+**What.** [SenseNova-Decision](https://github.com/OpenSenseNova/SenseNova-Decision) 4B is a decision
+model whose GGUF file the public llama.cpp cannot load: its maker ships a llama.cpp fork with a small
+program (`sensenova-decision-infer`) and a Python server around it. The option runs those instead of
+`llama-server`. **Why** an option and not a second module: everything around the program is the same
+(unit, port, power-cap and byte checks before every start, own uid and groups, the shader cache, the
+decision probe, the long-state start check).
+
+It is accepted only with `llamacpp_mode: decision`, `llamacpp_backend: vulkan`,
+`llamacpp_served_model_name: SenseNova-Decision` and one model file that holds the language and the
+vision weights (the program is given one file: a release that ships the vision projector as a second
+file, or a split series, cannot be served). `llamacpp_context_size` is the most one question may hold
+(`SENSENOVA_DECISION_MAX_CTX`; 16384 is what was tested, on an Intel Arc B60 with Vulkan).
+`llamacpp_max_inflight` (default 8) is how many requests may be in hand before it answers 503.
+llama-server's settings are refused when changed: `llamacpp_extra_args`, `llamacpp_n_gpu_layers`,
+`llamacpp_flash_attn`, `llamacpp_parallel`, `llamacpp_startup_log_checks`.
+
+### The image
+
+No registry publishes it, so the site builds it. `image-sensenova/Dockerfile` takes upstream commit
+`757d60d89cd1759679ca64eee1ab281520644e58` (version 1.0.2; the upstream has no tags, the build refuses
+any other commit) on a pinned `ubuntu:26.04`, builds the program with Vulkan, and copies only what the
+server imports for a GGUF file. The maker's copy of llama.cpp has no Vulkan backend: that one folder
+comes from the public llama.cpp at the commit the copy was made from (`LLAMACPP_COMMIT`). A newer
+version of the program needs that commit looked up again. One line of the maker's server is added: a
+chat call gets 501, as from `llama-server` in decision mode, because the canary of a swap cannot judge
+the maker's 404. No weights, no NVIDIA runtime, no root. The build needs the network (GitHub and the
+Ubuntu archive); running it does not. Two builds are not equal byte for byte (the apt packages carry no
+pin): pin the archive you built and keep it.
+
+```bash
+docker buildx create --name hnx-sensenova --driver docker-container   # once: the default driver cannot write an OCI archive
+cd modules/llamacpp
+SOURCE_DATE_EPOCH=1798084466 docker buildx build --builder hnx-sensenova -f image-sensenova/Dockerfile \
+  --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH=1798084466 \
+  --output type=oci,dest=hnx-sensenova-decision-1.0.2-757d60d89cd1.oci.tar,name=localhost/hnx-sensenova-decision:sensenova-vulkan-1.0.2-757d60d89cd1,rewrite-timestamp=true,oci-mediatypes=true,compression=gzip \
+  .
+# the pin: the OCI manifest digest (index.json), and the archive's own sha256 (checked before it is loaded)
+tar -xOf hnx-sensenova-decision-1.0.2-757d60d89cd1.oci.tar index.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["manifests"][0]["digest"])'
+sha256sum hnx-sensenova-decision-1.0.2-757d60d89cd1.oci.tar
+```
+
+Copy the archive to the guest, then set (every value in `<>` is the site's):
+
+```yaml
+llamacpp_program: sensenova-decision
+llamacpp_mode: decision
+llamacpp_backend: vulkan
+llamacpp_served_model_name: SenseNova-Decision
+llamacpp_context_size: 16384
+llamacpp_image: "localhost/hnx-sensenova-decision:sensenova-vulkan-1.0.2-757d60d89cd1@sha256:<manifest digest>"
+llamacpp_image_archive: /var/lib/hnx-images/hnx-sensenova-decision-1.0.2-757d60d89cd1.oci.tar
+llamacpp_image_archive_sha256: "<sha256 of the archive>"
+llamacpp_model_repo: <org>/<name>
+llamacpp_model_file: <file>.gguf
+llamacpp_model_store_id: <store-id>
+llamacpp_model_digest: "sha256:<the entry's digest>"
+```
+
+The upgrade playbook takes a target with another digest and a version not older; move the archive and
+its sha256 in the same change.
+
+### What differs from llama-server
+
+- **No `/metrics`.** Health does not ask for it. The module's registry row still names
+  `metrics: /metrics`, and the lab registry must carry the row as it is, so a site **must leave this
+  instance out of its metrics scrape** (module `prometheus`: `prometheus_scrape_exclude: [<the row>]`)
+  **and of dashboards built on those series**, or the target reads down.
+- **No context length in `/v1/models`** (it answers `{"models":[{"name": ...}]}`). Health and the K-14
+  serving probe check the name. The long-state start check proves a state of
+  `llamacpp_decision_state_chars` characters (20,000 by default) and nothing above it. A role that
+  declares `max_context_tokens` for this backend reads as a mismatch, because the length cannot be read.
+- **The image must be on the guest first**: in the daemon, or as `llamacpp_image_archive`. Without
+  either the role stops before it touches the running server.
+- **While the model loads, `/health` hangs** (llama-server answers 503); the health hook asks with a
+  short timeout and still gives up after `llamacpp_load_timeout`.
+- **On the CPU without a word.** The program does not say where it runs. The starter refuses when no
+  render node may be opened; a driver that finds no usable device is not caught, so after the first
+  start look at the card's memory (the model takes about 9 GiB).
+- **One request at a time**, others wait; past `llamacpp_max_inflight`, 503.
+- **No pictures or video by path**: `--media-root` is an empty, read-only folder of the image. A
+  request may be at most 1 MiB.
+- If the program dies, its server stays up and answers 503: the container turns unhealthy and the
+  health hook fails, but the unit does not restart it (`systemctl restart hnx-llamacpp`).
+- The container has a read-only root and an init process (the server handles no signal until the model
+  is loaded).
+
 ## Health and readiness
 
 `readiness` (preflight, before `main`): the container engine is ready, the weights file and the

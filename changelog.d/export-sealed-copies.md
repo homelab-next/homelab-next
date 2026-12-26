@@ -1,0 +1,4 @@
+---
+group: Added
+---
+`compose_app_export_files` takes a job kind `sealed` for state that holds passwords or keys: the export timer streams the named paths through `age` to one public key (`compose_app_export_recipient`) and writes no clear copy anywhere. SQLite files are copied through the online backup API and checked in memory; `quiet: true` takes files that belong together only while none of them changes, and `stop_service: true` stops the running services of the compose project while they are read and starts those again, after a kill too. A missing or malformed key is refused before anything is read. `tools/sealed_copy.py` is for the holder of the private key: `check` proves that a copy opens and is whole, `restore` puts its files into a new folder. The export watch reports a sealed copy as missing when it is shorter than it was made or than its job list allows.

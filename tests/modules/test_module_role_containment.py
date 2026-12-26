@@ -33,6 +33,7 @@ MANIFEST = {
     "owner": "platform-team",
     "author": "agent:example-builder",
     "status": "draft",
+    "state": "git",
     "version": "0.1.0",
     "origin": {"kind": "in-tree"},
     "product": {"name": "demo-relay", "display": "Demo Relay", "version": "1.0.0"},

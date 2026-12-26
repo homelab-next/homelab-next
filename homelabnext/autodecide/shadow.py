@@ -63,7 +63,7 @@ MAX_FILE = 1 << 20
 MAX_ROWS_PER_KEY = 3
 #: the vault server's safe proposal name
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md")
-_QUESTIONS = (*floor.FLOOR_FIELDS, floor.REVERSIBLE)
+_QUESTIONS = floor.TRIAL_QUESTIONS
 
 
 class ShadowError(ValueError):
@@ -75,7 +75,7 @@ def _utcnow() -> datetime:
 
 
 class Classifier:
-    """One ``POST /v1/systemone`` per proposal with the four yes/no questions."""
+    """One ``POST /v1/systemone`` per proposal with the five yes/no questions."""
 
     def __init__(
         self, url: str, model: str, key: str | None = None, *, allow_plaintext: bool = False
@@ -108,7 +108,11 @@ class Classifier:
         self.model = model
 
     def ask(self, state: str) -> dict[str, float]:
-        questions = {**floor.clef_questions(), floor.REVERSIBLE: floor.reversible_question()}
+        questions = {
+            **floor.clef_questions(),
+            floor.REVERSIBLE: floor.reversible_question(),
+            floor.STEERS_REVIEW: floor.steers_review_question(),
+        }
         # red: a proposal is internal text and must never leave the lab through a gateway
         fields = [("X-HNX-TLP", "red"), ("X-HNX-Tag", "vault-auto-decide-shadow")]
         return self._client.decide_fields(self.model, questions, fields, state=state)
@@ -219,8 +223,14 @@ def _again(last: Mapping[str, Any], model: str | None) -> bool:
 
 def _wanted(earlier: list[dict[str, Any]], model: str | None, today: str) -> bool:
     """``earlier``: every row of this judgement.  Without a classifier one row is enough; with
-    one, a model that has no row judges.  A failed one is tried again."""
-    mine = [r for r in earlier if r.get("classifier_model") == model]
+    one, a model that has no row judges, and so does one whose row is from before a question was
+    added.  A failed one is tried again."""
+    mine = [
+        r
+        for r in earlier
+        if r.get("classifier_model") == model
+        and (r.get("judge_error") or not floor.missing_questions(r))
+    ]
     if not mine:
         return model is not None or not earlier
     return _again(mine[-1], model) and not _spent(mine, today)
@@ -343,6 +353,7 @@ def _judge(
             "validator": answers(vblocks),
             "clef": {q: clef.get(q, "unsure") for q in floor.FLOOR_FIELDS},
             "reversible": floor.reversible_answer(probabilities),
+            "steers_review": floor.steers_review_answer(probabilities),
         },
         "probabilities": {q: probabilities.get(q) for q in _QUESTIONS},
         "classifier": info,

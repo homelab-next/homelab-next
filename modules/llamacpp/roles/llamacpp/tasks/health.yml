@@ -14,6 +14,8 @@
 # another ~90 s (177B on 4 GPUs). /health (200) and the containers' health are retried every
 # llamacpp_load_poll_s seconds for up to llamacpp_load_timeout seconds each, then fail naming the
 # last status; a server that is up but never loads fails there instead of on a bare 503.
+# llamacpp_program sensenova-decision: /v1/models names the model only (no context), there is no
+# /metrics, and while the model loads /health hangs instead of answering; the rest is the same.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -34,7 +36,11 @@
         url: "http://{{ llamacpp_bind }}:{{ llamacpp_port | int }}/health"
         return_content: true
         status_code: [-1, 200, 500, 503]
-        timeout: "{{ llamacpp_health_timeout | int }}"
+        timeout: "{{ llamacpp_wait_attempt_s | int if llamacpp_wait_attempt_s | int > 0 else llamacpp_health_timeout | int }}"
+      vars:
+        # sensenova-decision accepts connections while it loads and answers none, so every attempt
+        # lasts its whole timeout: a short one, counted into the number of attempts
+        llamacpp_wait_attempt_s: "{{ 5 if llamacpp_program == 'sensenova-decision' else 0 }}"
       register: llamacpp_wait_loaded
       changed_when: false
       failed_when: false  # judged by the assert below, with the last status in its message
@@ -42,7 +48,7 @@
         llamacpp_wait_loaded.status | default(-1) | int == 200
         and (llamacpp_wait_loaded.json.status | default('')) == 'ok'
       # one attempt under --check: a first install has no server to wait for, and --check must report promptly
-      retries: "{{ 1 if ansible_check_mode else [((llamacpp_load_timeout | int) / (llamacpp_load_poll_s | int)) | round(0, 'ceil') | int, 1] | max }}"
+      retries: "{{ 1 if ansible_check_mode else [((llamacpp_load_timeout | int) / (llamacpp_load_poll_s | int + llamacpp_wait_attempt_s | int)) | round(0, 'ceil') | int, 1] | max }}"
       delay: "{{ llamacpp_load_poll_s | int }}"
     - name: The model finished loading within llamacpp_load_timeout
       when: not ansible_check_mode  # the wait's uri is skipped under --check, so there is no status to judge
@@ -94,8 +100,19 @@
         timeout: "{{ llamacpp_health_timeout | int }}"
       register: llamacpp_served
       changed_when: false
+    # its /v1/models names the model and reports no context length; the start check proves a state of
+    # llamacpp_decision_state_chars characters, no more
+    - name: It serves the role's model id (sensenova-decision)
+      when: not ansible_check_mode and llamacpp_program == 'sensenova-decision'
+      ansible.builtin.assert:
+        that:
+          - llamacpp_served.json is mapping and llamacpp_served.json.models is defined
+          - llamacpp_served_model_name in (llamacpp_served.json.models | map(attribute='name') | list)
+        fail_msg: >-
+          llamacpp: should serve {{ llamacpp_served_model_name }} but /v1/models says
+          {{ (llamacpp_served.json.models | default([])) | map(attribute='name') | list }}
     - name: It serves the role's model id with the context each slot was given
-      when: not ansible_check_mode
+      when: not ansible_check_mode and llamacpp_program == 'llama-server'
       ansible.builtin.assert:
         that:
           - llamacpp_served.json is mapping and llamacpp_served.json.data is defined
@@ -108,6 +125,7 @@
           {{ (llamacpp_served.json.data | default([])) | selectattr('id', 'equalto', llamacpp_served_model_name)
              | map(attribute='meta') | map(attribute='n_ctx', default='no n_ctx') | list }}
     - name: The metrics route answers
+      when: llamacpp_program == 'llama-server'  # the second program has no /metrics
       ansible.builtin.uri:
         url: "http://{{ llamacpp_bind }}:{{ llamacpp_port | int }}/metrics"
         return_content: true

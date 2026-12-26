@@ -46,7 +46,7 @@ def _post(cfg: Config, path: str, env: Mapping[str, str], timeout: float) -> tup
     except urllib.error.HTTPError as exc:
         try:
             return exc.code, json.loads(exc.read().decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             return exc.code, {}
 
 
@@ -89,7 +89,7 @@ def main(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
     path = "/v1/reindex" if argv[0] == "reindex" else "/v1/check"
     try:
         status, doc = _post(cfg, path, env, timeout)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print(json.dumps({"ok": False, "error": f"unreachable ({type(exc).__name__})"}))
         return 2
     print(json.dumps(doc, sort_keys=True))

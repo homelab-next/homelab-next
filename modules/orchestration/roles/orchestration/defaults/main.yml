@@ -240,12 +240,13 @@ orchestration_findings_check: record
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host
 # only as its sha256. The scopes are the controller's: jobs (one's own jobs), read (every caller's
-# summaries), metrics (GET /metrics), admin (everything).
+# summaries), status (the queue's counts only), metrics (GET /metrics), admin (everything).
 orchestration_admin_ref: secret:orchestration/admin-token
 orchestration_jobs_ref: secret:orchestration/jobs-token
 orchestration_status_ref: secret:orchestration/status-token
 orchestration_metrics_ref: secret:orchestration/metrics-token
-# further callers: [{name, secret, scopes}]
+# further callers: [{name, secret, scopes}]. A page that shows only the queue's counts needs no more
+# than scopes: [status] (a controller older than that scope refuses the tokens file)
 orchestration_extra_callers: []
 
 # --- telemetry -------------------------------------------------------------------------------------

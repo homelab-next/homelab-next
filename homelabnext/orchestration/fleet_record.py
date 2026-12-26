@@ -72,6 +72,7 @@ __all__ = [
     "job_rows",
     "main",
     "read_jobs",
+    "time_of",
 ]
 
 SCHEMA = "homelabnext.fleet_record/1"
@@ -158,7 +159,7 @@ def _digest(value: Any) -> str:
     return "x-" + hashlib.sha256(repr(value).encode("utf-8", "replace")).hexdigest()[:12]
 
 
-def _time(value: Any) -> str | None:
+def time_of(value: Any) -> str | None:
     """``value`` to the second in UTC, or as the plain date it is; None when it is no time."""
     if not isinstance(value, str):
         return None
@@ -188,7 +189,7 @@ def _row(section: str, raw: Any, latest: str) -> dict[str, Any]:
     for name, form in SECTIONS[section].items():
         value = raw.get(name)
         if form == "time":
-            at = _time(value)
+            at = time_of(value)
             row[name] = at if at and at <= latest else None
         elif form == "slug":
             row[name] = (
@@ -241,7 +242,7 @@ def fold(
         feeds, given = source.get("feeds"), source.get("rows")
         if not isinstance(feeds, list) or not feeds or any(f not in CUT_ORDER for f in feeds):
             raise ValueError(f"source {name}: feeds lists the sections it fills")
-        read_at[name] = _time(source.get("last_good" if given is None else "read_at"))
+        read_at[name] = time_of(source.get("last_good" if given is None else "read_at"))
         if given is None:
             for section in feeds:
                 missing[section][name] = read_at[name]

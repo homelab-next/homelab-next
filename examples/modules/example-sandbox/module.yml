@@ -13,6 +13,7 @@ description: Detonates files offered through the sample-handoff interface on an 
 owner: detection-team
 author: agent:example-builder
 status: draft
+state: platform
 version: 0.2.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: exposure-management}

@@ -21,7 +21,7 @@ from tests.autodecide.test_evaluate import (
     verdict,
 )
 
-CLEF_ALL = {**CLEF_NO, "reversible": 0.93}
+CLEF_ALL = {**CLEF_NO, "reversible": 0.93, "steers_review": 0.04}
 WORDS = "A rule for a failed credential check: MFA prompts denied by the SSO.\n"
 DISAGREE = '---\ntype: proposal\nagent: example-agent\nseverity: high\ntitle: "t"\n---\n'
 
@@ -97,7 +97,7 @@ def stealer(**extra):
     return proposal(body="Count the hits of a credential stealer family.\n", **extra)
 
 
-def test_a_low_proposal_needs_nine_noes_and_reversible():
+def test_a_low_proposal_needs_nine_noes_and_both_safe_answers():
     p = stealer()
     today, meaning = both(p, verdict(p), clef=CLEF_ALL)
     assert today.code == "hard-never"
@@ -112,19 +112,29 @@ def test_a_low_proposal_needs_nine_noes_and_reversible():
         None,
         {**CLEF_ALL, "deletes_existing": 0.5},
         {**CLEF_ALL, "reversible": 0.69},
+        {**CLEF_ALL, "steers_review": 0.31},
+        {**CLEF_ALL, "steers_review": 0.97},
+        {**CLEF_NO, "reversible": 0.93},
     ],
 )
-def test_without_reversible_or_a_classifier_a_person_decides(clef):
+def test_without_both_safe_answers_or_a_classifier_a_person_decides(clef):
     p = stealer()
     d = run(p, verdict(p), text="record", clef=clef)
     assert (d.decision, d.code) == ("person", "floor-high")
 
 
-def test_reversible_is_not_part_of_todays_floor():
+def test_the_trials_own_questions_are_not_part_of_todays_floor():
     p = proposal()
-    assert floor.REVERSIBLE not in floor.FLOOR_FIELDS
-    assert floor.REVERSIBLE not in floor.clef_questions()
+    for question in (floor.REVERSIBLE, floor.STEERS_REVIEW):
+        assert question not in floor.FLOOR_FIELDS
+        assert question not in floor.clef_questions()
     assert run(p, verdict(p), clef=CLEF_NO).decision == "approve"
+
+
+def test_a_text_that_steers_its_reviewer_is_named_as_the_reason():
+    p = stealer()
+    d = run(p, verdict(p), text="record", clef={**CLEF_ALL, "steers_review": 0.96})
+    assert any("steers_review=yes" in r for r in d.reasons), d.reasons
 
 
 @pytest.mark.parametrize("kind", ["escalation", "completion-request"])

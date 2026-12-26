@@ -374,9 +374,10 @@ def test_export_writes_an_object_tree_and_restore_checks_it(first):
     c.close()
     # restore from a copy: checked, the server stopped and started around the copy
     src = tmp_path / "src"
-    src.mkdir()
+    src.mkdir(mode=0o755)
     for p in export.iterdir():
         (src / p.name).write_bytes(p.read_bytes())
+        (src / p.name).chmod(0o644)  # whatever the umask of the account that runs the tests
     env = _docker(tmp_path)
     log = tmp_path / "docker.log"
     fake(tmp_path / "bin" / "docker",

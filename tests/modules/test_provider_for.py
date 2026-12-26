@@ -50,6 +50,34 @@ def test_a_slot_instance_resolves_to_its_provider_product_and_licence(mods):
     assert (p.module, p.licence) == ("example-object-store", "open-source Apache-2.0")
 
 
+def test_an_instance_s_product_version_is_the_one_listed_and_said(mods, tmp_path, capsys):
+    site = _site()
+    own = mods["other-object-store"]["product"]["version"]
+    line = next(c for c in site["slots"]["object-store"] if c["instance"] == "samples")
+    path = tmp_path / "site.yml"
+    args = ["providers", "--root", str(ROOT), "--examples", "--site", str(path)]
+    name = _product(mods, "other-object-store")
+    for said, shown, note in (
+        ("9.8.7", "9.8.7", f" (the site's product_version; the module's is {own})"),
+        (own, own, ""),
+    ):
+        line["product_version"] = said
+        p = provider_for(site, mods, "object-store", "samples")
+        assert (p.version, p.module_version) == (shown, own)
+        path.write_text(yaml.safe_dump(site, sort_keys=False), encoding="utf-8")
+        assert mcli.main(args) == 0
+        assert (
+            f"object-store/samples: other-object-store ({name} {shown}{note}; licence subscription)"
+        ) in capsys.readouterr().out.splitlines()
+        assert mcli.main([*args, "--json"]) == 0
+        row = next(
+            r
+            for r in json.loads(capsys.readouterr().out)["providers"]
+            if r["instance"] == "samples"
+        )
+        assert (row["version"], row.get("module_version")) == (shown, own if note else None)
+
+
 def test_one_instance_needs_no_name_and_none_resolves_to_nothing(mods):
     assert provider_for(_site(), mods, "secrets").module == "example-platform"
     assert provider_for(_site(), mods, "cases") is None  # the site selects none

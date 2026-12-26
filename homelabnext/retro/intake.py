@@ -100,6 +100,7 @@ class IntakeResult:
     known: int = 0
     search: int = 0
     never_searched: int = 0
+    flagged: int = 0  # of ``read``: those a warning list says not to search
     by_reason: dict[str, int] = field(default_factory=dict)
     started_at: dict[str, str] = field(default_factory=dict)
     types_unfinished: list[str] = field(default_factory=list)
@@ -307,6 +308,7 @@ class _Walk:
         """Write the rows of one page and return the queue entries of its batches.  The batches
         are named in the state before the first row is written."""
         self.res.read += len(taken)
+        self.res.flagged += sum(a.warning is not None for a in taken)
         if not taken:
             return []
         kind, seen_day = KIND_OF_TYPE[taken[0].type], f"{self.day[0]:%Y-%m-%d}"

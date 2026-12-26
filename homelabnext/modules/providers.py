@@ -19,6 +19,7 @@ from typing import Any
 __all__ = [
     "Provider",
     "ProviderLookupError",
+    "instance_version",
     "licence_text",
     "provider_for",
     "providers",
@@ -44,10 +45,20 @@ class Provider:
     aliases: tuple[str, ...]
     licence_kind: str
     licence_spdx: str | None
+    #: the module's ``product.version``; ``version`` is what the site's instance runs
+    module_version: str
 
     @property
     def licence(self) -> str:
         return licence_text(self.licence_kind, self.licence_spdx)
+
+
+def instance_version(line: Doc, product: Doc) -> tuple[str, bool]:
+    """The version the selected instance ``line`` runs, and whether the site's selection says it
+    (``product_version``) rather than the module (``product.version``)."""
+    if "product_version" in line:
+        return str(line["product_version"]), True
+    return str(product.get("version", "")), False
 
 
 def licence_text(kind: str, spdx: str | None) -> str:
@@ -66,7 +77,8 @@ def _provider(slot: str, line: Doc, mods: dict[str, Doc]) -> Provider:
         instance=line["instance"],
         module=mid,
         product=product.get("name", ""),
-        version=product.get("version", ""),
+        version=instance_version(line, product)[0],
+        module_version=product.get("version", ""),
         aliases=tuple(product.get("aliases", [])),
         licence_kind=licence.get("kind", ""),
         licence_spdx=licence.get("spdx"),

@@ -77,11 +77,11 @@ argument_specs:
         default: 999
       vector_siem_alerts_file:
         type: str
-        description: "The manager's alert stream file name."
+        description: "The manager's alert stream file name; `*` is allowed in the name (alerts/alerts*.json) for a manager that renames its files."
         default: alerts/alerts.json
       vector_siem_archives_file:
         type: str
-        description: "The manager's archive stream file name."
+        description: "The manager's archive stream file name; `*` as for the alerts."
         default: archives/archives.json
       vector_siem_syslog_host:
         type: str

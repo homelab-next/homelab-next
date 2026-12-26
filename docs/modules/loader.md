@@ -60,7 +60,8 @@ there is a usage error); with `--json`, a generator's refusal is the output's `e
    fallback data naming an own dataset of that preference, in the fallback slot's export formats;
    interface schemas with the owner's `$id`; slot registry agreement (declared slots, provisional
    only without a contract, never for a privileged slot, migration iff stateful); enum defaults
-   within values.
+   within values; the `state` class agrees with `data:`
+   ([state class](data.md#state-class)).
 2. **Across manifests**: one owner per interface id (every version), no reference without a
    definition; every bound name belongs to the longest module id it is named under; unique names
    (the list above); no data prefix or records write prefix overlap; **no module id, and no
@@ -116,7 +117,7 @@ there is a usage error); with `--json`, a generator's refusal is the output's `e
    named field by field
    ([registry rows](registry-rows.md)).
 4. **Two-way, against what runs**: every contributed file, and every lifecycle playbook
-   (`lifecycle.install|upgrade|remove.playbook`, what the apply path runs as root), exists, is a
+   (`lifecycle.install|upgrade|backup|restore|remove.playbook`, what the apply path runs as root), exists, is a
    regular file inside the
    module (no symbolic link on the way, realpath containment) with a single link (a hard link
    could alias a file outside it), and is read only then. A contributed role is a **directory**,

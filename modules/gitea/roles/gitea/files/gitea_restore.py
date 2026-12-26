@@ -244,7 +244,9 @@ def place(data: Path, dump, database, facts: dict, stamp: str, allow_empty: bool
             raise RestoreError(
                 "the dump's database lists no repository: refusing a vacuous restore"
             )
-        fd = os.open(stage / "gitea.db", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        fd = os.open(
+            stage / "gitea.db", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+        )  # it holds the accounts
         with os.fdopen(fd, "wb") as out:
             shutil.copyfileobj(database, out, 1 << 20)
         items = ["gitea.db"]

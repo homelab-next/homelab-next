@@ -21,7 +21,16 @@ OWNED = "*  @owner\n/tools/  @owner\n"
 
 
 def _tree(
-    tmp_path: Path, *, globs=2, endpoints=1, scripts=1, scrub=1, inline=1, owners=OWNED, gate=None
+    tmp_path: Path,
+    *,
+    globs=2,
+    endpoints=1,
+    scripts=1,
+    scrub=1,
+    inline=1,
+    owners=OWNED,
+    gate=None,
+    codeql=0,
 ):
     root = tmp_path / "repo"
     (root / "tools").mkdir(parents=True)
@@ -41,6 +50,8 @@ def _tree(
     (root / "tools/scripts.allow.yml").write_text(
         f"registers: []\nuncalled:\n{keys}" if scripts else "registers: []\n"
     )
+    accepted = ",".join(f'{{"rule": "py/r", "path": "p{i}", "reason": "r"}}' for i in range(codeql))
+    (root / "tools/codeql.baseline.json").write_text(f'{{"results": [{accepted}]}}\n')
     (root / "src.txt").write_text("".join(f"x = 1  # {SCRUB}\n" for _ in range(scrub)) + "plain\n")
     (root / "other.txt").write_text("".join(f"y = 2  # {ENDPOINT}\n" for _ in range(inline)))
     if owners is not None:
@@ -68,6 +79,7 @@ def test_every_list_at_its_count_passes(tmp_path):
         "scripts-allow": 1,
         **dict.fromkeys(ar.GATE_ALLOW_FILES, 0),
         "credential-headers-allow": 1,
+        "codeql-baseline": 0,
         "scrub-allow-markers": 2,
         "no-raw-endpoint-markers": 1,
         "rl009-floating-markers": 0,
@@ -87,6 +99,7 @@ GROW = {
         name: {"gate": {name: 2 if name == "credential-headers-allow" else 1}}
         for name in ar.GATE_ALLOW_FILES
     },
+    "codeql-baseline": {"codeql": 1},
     "scrub-allow-markers": {"scrub": 2},
     "no-raw-endpoint-markers": {"inline": 2},
 }
@@ -390,6 +403,7 @@ def test_every_allowlist_and_baseline_file_is_ratcheted_or_excluded_with_a_reaso
         "tools/no_raw_endpoints.allow.yml",
         "tools/scripts.allow.yml",
         *ar.GATE_ALLOW_FILES.values(),
+        ar.CODEQL_BASELINE,
     }
     assert tracked
     outside = sorted(set(tracked) - counted - set(ar.NOT_RATCHETED))

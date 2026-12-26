@@ -85,9 +85,17 @@ address", reserved, "on the ignore list", an unstored hash type, a value that is
 address, SHA-256 or URL, "type says X, value reads as Y", and "a big public resolver" (a short list
 in the code of the addresses and names half the Internet asks; a URL on one of them is still
 searched). Content delivery networks are not listed: add their addresses or names to the ignore
-settings if they make noise; until then one value costs at most one noisy row per table and column. The platform's warning lists are **not
-read yet** (nothing in this repository records how it flags a value): the summary says
-`"warning_lists": "not read yet"` and no value is stored for that reason.
+settings if they make noise; until then one value costs at most one noisy row per table and column.
+
+**The platform's warning lists.** Every search asks which switched-on lists match. A value on a list
+of the category `false_positive` is stored as never searched, with the reason `on a warning list:
+NAME` (the first such list of the reply, cut at 200 characters). A list of the category `known` (a
+"known identifier") does not stop the search. The summary's `warning_lists` says how many of the
+values read are on a `false_positive` list. Zero can also mean that no list is switched on: the platform ships them off
+(the [misp module](../modules/misp/README.md) can switch chosen ones on). A value that was searched
+before its list was switched on is not taken back. Choose the lists with care: a list of host names
+that also covers the type `url` stops every URL on those hosts from being searched, and lists of
+cloud ranges, link shorteners or popular sites hold what attackers use too.
 
 ## Bounds
 

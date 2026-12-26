@@ -7,6 +7,8 @@ build: partly
 
 - **Status:** accepted (2026-12-07, by the operator)
 - **Date:** 2026-12-07
+- **Amended:** 2026-12-23 by the operator (no failover to Claude; see the amendment under
+  decision 12)
 - **Related:** ADR-0006 (detections as code), ADR-0022 (the gateway's locality rule), ADR-0030
   (agents act only through the broker), ADR-0033 (TLP; model-role ceilings, decisions 10 and 11),
   ADR-0036 (novelty findings are advisory), ADR-0038 (the lab's own gateway), ADR-0044 (the
@@ -22,9 +24,8 @@ from a map of the lab kept in the lake (what is reachable, what is logged, which
 search the last 30 days of logs, and draft the fix: a new detection rule with its tests, or a
 configuration change. Nothing they draft runs by itself: it becomes a proposal, and risky changes
 wait for you through the vault and the action gate. Reading and searching are free. Every model call
-goes to our own local models; Claude is used only when every local model is down, only for public
-(`clear`) material, through the Claude CLI on a small dedicated VM, and you are told when that
-happens. RAPTOR comes back as a code-checking worker on its own VM in the contained research zone.
+goes to our own local models; when every local model is down, the agents wait (amended
+2026-12-23). RAPTOR comes back as a code-checking worker on its own VM in the contained research zone.
 Self-validation against our own lab targets waits until drills resume.
 
 ## Context
@@ -214,6 +215,12 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
     - Every failover is a gateway turn record with `failed_over: true`; more than 5 in 3 hours sends
       ntfy, more than 60 minutes of continuous failover pages, and a lab check fails while it lasts
       (decision D3). While failover is sustained, non-urgent research jobs pause.
+
+    *Amendment (2026-12-23, by the operator):* the failover is dropped and is not built. When every
+    local model is down, the agents wait. This also ends requirement 2's failover half, phase 4 and
+    decisions D1 to D3. Decision D5 falls with it: the CTI pipeline keeps its in-app fallback
+    to a hosted model, behind the prompt check of ADR-0061. The text above stays as the design to
+    take up again if that is ever wanted.
 13. **RAPTOR's model config is proved, not assumed.** Its VM has no route to any cloud model API;
     an attempt fails closed and is logged. Phase 5 tests every RAPTOR model call site (primary, fast
     tier, fallback list: LL-110, LL-112) against the gateway records. Any new local model passes the
@@ -274,7 +281,7 @@ LL-452, LL-460 and LL-494 (RAPTOR's lake writer reported wrong or duplicated row
 | 1 | Threat-research LDR job (concurrent change) writes `cti.threat_lead` with `matches_our_stack` | nightly rows for 7 days; `matches_our_stack` computed locally (no product name in any web query, checked in LDR logs); a research with zero successful model calls is recorded failed (LL-655); recall check against KEV and CVSS >= 9 NVD entries for our products (LL-540) |
 | 2 | Defence graph v1 | every registry service has an exposure row, every census source a telemetry row, every `det:` rule a coverage row; the gap view answers "internet-reachable assets with no telemetry" in one query; a lab check fails when a table is older than 26 h |
 | 3 | Planner v1, lead-triggered, local models only, shadow (proposals land in the vault marked shadow) | replay of three recorded leads (a product we run, one we do not, one malicious package) gives the expected verdicts; every proposal has evidence; zero failovers in the gateway records; a budget overrun closes `inconclusive` |
-| 4 | `claude-failover` role and per-request failover | in the gateway conformance target (not live): all local deployments down -> a `clear` request is served by the failover and recorded; a `red`, an `amber` and an unlabelled request are queued then refused, never forwarded; the alert fires after the threshold; the canary fails on a logged-out CLI |
+| 4 | **Dropped 2026-12-23** (decision 12's amendment): `claude-failover` role and per-request failover | in the gateway conformance target (not live): all local deployments down -> a `clear` request is served by the failover and recorded; a `red`, an `amber` and an unlabelled request are queued then refused, never forwarded; the alert fires after the threshold; the canary fails on a logged-out CLI |
 | 5 | RAPTOR as a defensive worker on its own VM | a non-allowlisted command is refused; every model call appears in the gateway records as local; a cloud API probe from the VM fails; `/sca` on a pinned fixture repository writes exactly the expected lake rows (LL-452, LL-460, LL-494) |
 | 6 | Alert-triggered cases | replay of recorded alerts: coalescing holds, own-infrastructure noise is closed by triage, a seeded true positive opens `suspected_compromise` and pages |
 | 7 | Per-action gate rules (ADR-0054) for the blue verbs | each blue verb has a manifest score; the canary shows a blue `exposure_fix` held for approval; live use leaves shadow only after the ADR-0054 shadow period |
@@ -305,25 +312,25 @@ The operator accepted the recommended answer to each open question on 2026-12-07
 - **D4. RAPTOR placement:** a new VM in the contained research zone planned for file analysis
   (ADR-0052 in PR #691), sharing its network controls.
 - **D5. CTI fallback:** the CTI pipeline's in-app Claude fallback is retired once the gateway
-  failover exists; the gateway handles failover for every caller.
+  failover exists; the gateway handles failover for every caller. *Amended 2026-12-23:* it stays,
+  as the gateway failover will not exist.
 - **D6. Drafted detections that name our own products or hosts** go to the private overlay
   repository, never the public homelab-next tree. Generic rules may go to the public tree.
 - **D7. Velociraptor collections:** light, read-only collections from the allowlist run without
   approval. Heavy collections (for example full filesystem scans) run and notify the operator
   ("run and tell" under ADR-0054).
 - **D8. Alert-case budget:** 30 alert cases a day after coalescing, to start. Excess goes to the
-  digest as `deferred`.
+  digest as `deferred`. *State 2026-12-25:* not built; the planner has a limit per run
+  (`max_cases_per_run`) and none per day.
 
 ## Consequences
 
 - The lab gets a standing, queryable answer to "are we exposed, would we see it, did it happen" for
   each new threat, and every detection or fix arrives with evidence and tests.
 - New things to maintain: the `blue` lake namespace and its daily builders, `schemas/blue/`, the
-  planner and five workers, a RAPTOR VM, the `claude-cli` adapter and failover semantics in the
-  gateway, the blue verbs in the broker manifest, and a digest.
-- Failover is narrower than "Claude is the failover" may suggest: it is capped at `clear`
-  (decision D1), so case work on our own data stops when all local backends are down. That is
-  intended.
+  planner and five workers, a RAPTOR VM, the blue verbs in the broker manifest, and a digest.
+- There is no failover (decision 12's amendment): case work stops when all local backends are
+  down, and goes on when one is back. That is intended.
 - Drafted Sigma rules can reveal what we run. Where a rule names our products or hosts it belongs in
   the private overlay, not the public tree (decision D6).
 

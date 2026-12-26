@@ -48,6 +48,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from homelabnext import _paths
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.registry.model import secret_env_name
 
@@ -1061,14 +1062,14 @@ def _inside(root: Path, rel: Any, what: str) -> Path:
     """``root / rel`` for a path the render writes (or splices): relative, not a symlink, and
     still under ``root`` once resolved."""
     raw = Path(str(rel))
-    if raw.is_absolute():
+    why = _paths.escape(root, raw, links=_paths.NOT_LAST)
+    if why == _paths.ABSOLUTE:
         raise RenderError([f"{what}: an absolute path (write it relative to {root})"])
-    p = root / raw
-    if p.is_symlink():
+    if why == _paths.LINK:
         raise RenderError([f"{what}: a symlink (the render never writes through one)"])
-    if not p.resolve().is_relative_to(root.resolve()):
+    if why:
         raise RenderError([f"{what}: outside {root}"])
-    return p
+    return root / raw
 
 
 def render_spec(

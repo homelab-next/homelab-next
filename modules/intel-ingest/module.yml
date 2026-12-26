@@ -14,6 +14,7 @@ description: Runs a daily job that pulls the threat-intel platform's actionable 
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: threat-intel}

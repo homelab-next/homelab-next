@@ -5,6 +5,15 @@
 # sha256 per file) and are mounted read-only; nothing is downloaded at start.
 # llamacpp_logical_id (required): the instance's registry id, e.g. inference-small
 
+# the program that serves: llama-server (default, a published llama.cpp image) or sensenova-decision
+# (the SenseNova-Decision program and its Python server, an image the site builds from
+# modules/llamacpp/image-sensenova; only with llamacpp_mode decision and llamacpp_backend vulkan).
+# README.md, "A second program".
+llamacpp_program: llama-server
+# sensenova-decision only: it answers one request at a time, others wait; past this many in hand it
+# answers 503
+llamacpp_max_inflight: 8
+
 # the engine's backend: vulkan (Mesa, the Intel Arc B60 and any GPU with a Vulkan driver), sycl
 # (Intel's oneAPI build), cuda (NVIDIA, through the container toolkit's CDI devices) or cpu. The
 # image must be that backend's: the tag is server-vulkan-b<N>, server-intel-b<N>, server-cuda-b<N>
@@ -12,8 +21,12 @@
 llamacpp_backend: vulkan
 llamacpp_image: "ghcr.io/ggml-org/llama.cpp:server-vulkan-b12033@sha256:421137599beb2135a9e1d664fa8991a3f4f5f953440a9d7622c7a61b63185fe8"
 # a local `docker save` of the pinned image (guest path), loaded when the daemon lacks the digest: a
-# model runtime's egress is default-deny, so it cannot pull from the registry; empty: pull
+# model runtime's egress is default-deny, so it cannot pull from the registry; empty: pull (for
+# sensenova-decision there is no registry: empty means the image is already in the guest's daemon)
 llamacpp_image_archive: ""
+# the sha256 of that archive file, checked before anything is loaded. Optional for llama-server,
+# required with an archive for sensenova-decision (a site-built image has no registry that vouches for it)
+llamacpp_image_archive_sha256: ""
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # guest firewall admits the gateway and the metrics scraper only
 llamacpp_bind: "{{ ansible_host }}"

@@ -12,6 +12,7 @@ description: Takes a file with its origin from a listed sender over TLS, stores 
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 identifiers:

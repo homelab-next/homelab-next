@@ -53,7 +53,7 @@ def _recipes(tmp_path: Path, how: list[str]) -> Counter:
         shim.write_text(f'#!/bin/sh\nexec {real.stdout.strip()} -n "$@"\n')
         shim.chmod(0o755)
         env |= {"PATH": f"{shim.parent}{os.pathsep}{env['PATH']}", "PRECHECK_PART": how[1]}
-        env["BASE"] = "HEAD"
+        env |= {"BASE": "HEAD", "PRECHECK_SMALL_MACHINE": "1", "PRECHECK_SLOTS": "0"}  # a dry run
         command = ["bash", str(ROOT / "tools/precheck.sh")]
     run = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr

@@ -18,6 +18,7 @@ description: The first-party read-only MCP server over the orchestration control
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

@@ -71,7 +71,15 @@ compose_app_export_engines: {}
 # SQLite or plain files. A name is also the directory it is written to, so it must not be a service name.
 # A tree may also take pre_exec, stop_service and newest (meta/argument_specs.yml); with newest, pre_exec.finish
 # {file, wait_s} waits for a SQLite snapshot the server goes on writing after the command has given up.
+# {name, kind: sealed, path, take: [paths below it]} is for state that holds passwords or keys: encrypted while it
+# is read to compose_app_export_recipient, the one age public key ("age1...") whose private half stands on no
+# machine of the lab; refused without it, never a clear copy. Optional: exclude, quiet (files that belong together
+# and have no copy command: taken only while none of them changes), stop_service (the running services of the
+# compose project stand still while they are read), compress (true), min_files, min_bytes. The holder of the private
+# key opens such a copy with tools/sealed_copy.py. An empty package name leaves installing age to the site.
 compose_app_export_files: []
+compose_app_export_recipient: ""
+compose_app_export_age_package: age
 # 07:30 UTC is 01:30 to 02:30 in the lab's zone, before the 04:30 (America/Chicago) image backup
 compose_app_export_calendar: "*-*-* 07:30:00 UTC"
 compose_app_export_script: /usr/local/libexec/homelabnext/hnx-export-run

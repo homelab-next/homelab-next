@@ -8,6 +8,7 @@ description: The staff agents every lab runs, starting with the weekly scorecard
 owner: platform-team
 author: agent:example-builder
 status: retired
+state: git
 version: 0.1.0
 origin:
   kind: in-tree

@@ -19,6 +19,7 @@ description: Fills the inference slot with Strata (C++/CUDA), which serves one m
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.2.0
 origin: {kind: in-tree}
 product:

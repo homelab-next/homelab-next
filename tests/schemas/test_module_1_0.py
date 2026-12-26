@@ -155,6 +155,8 @@ NEGATIVES = {
     "tooling-contribution": "contributes",
     "unknown-contribution": "contributes",
     "without-author": "$",
+    "without-state": "$",
+    "state-unknown-class": "state",
     "without-manifest-version": "$",
 }
 

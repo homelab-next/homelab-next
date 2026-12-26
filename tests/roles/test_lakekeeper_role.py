@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import threading
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -109,6 +110,8 @@ def test_main_renders_both_containers_pinned_with_no_secret_in_the_compose_file(
     assert "sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628" in text
     assert "sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317" in text
     assert svcs["lakekeeper"]["command"] == ["serve"]
+    assert svcs["lakekeeper"]["environment"] == {"RUST_LOG": "warn"}  # no sign-in by default
+    assert "OPENID" not in text
     assert svcs["lakekeeper"]["ports"] == [GUEST + ":8181:8181"]  # the guest's address, never all
     assert "ports" not in svcs["postgres"]  # the database is on the project's own network only
     assert svcs["lakekeeper"]["depends_on"] == {"postgres": {"condition": "service_healthy"}}
@@ -184,6 +187,8 @@ class _Api(http.server.ThreadingHTTPServer):
     def __init__(self, bootstrapped=False, warehouses=None):
         super().__init__((LOOPBACK, 0), _Handler)
         self.bootstrapped, self.warehouses, self.calls = bootstrapped, list(warehouses or []), []
+        # set: the token every catalog call must carry; forms: what the token endpoint was sent
+        self.token, self.forms = None, []
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -198,8 +203,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _signed_in(self):
+        """A catalog with a sign-in takes only the token its provider issued (``/health`` is open)."""
+        want = self.server.token and f"Bearer {self.server.token}"
+        if not want or self.path == "/health" or self.headers.get("Authorization") == want:
+            return True
+        self._send(401)
+        return False
+
     def do_GET(self):
         self.server.calls.append(("GET", self.path, None))
+        if not self._signed_in():
+            return None
         if self.path == "/health":
             ok = [{"name": "read_pool", "status": "ok"}, {"name": "write_pool", "status": "ok"}]
             return self._send(200, {"health": "ok", "services": {"catalog": ok, "secrets": ok}})
@@ -210,6 +225,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(404)
 
     def do_POST(self):
+        if self.path == "/token":
+            raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.server.forms.append(dict(urllib.parse.parse_qsl(raw)))
+            return self._send(200, {"access_token": ISSUED, "expires_in": 300})
+        if not self._signed_in():
+            return None
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"null")
         self.server.calls.append(("POST", self.path, body))
         if self.path == "/management/v1/bootstrap":
@@ -360,6 +381,105 @@ def test_a_dry_run_still_refuses_a_warehouse_that_differs(tmp_path):
     r = _dry_run(tmp_path, api)
     assert r.returncode != 0
     assert "differs from the module's settings" in r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------------- sign-in
+
+ISSUED = "-".join(["t0ken"] * 4)
+CLIENT_VALUE = "v" * 24
+
+
+def _sign_in(api) -> dict:
+    url = f"http://{LOOPBACK}:{api.server_address[1]}"
+    return {
+        "lakekeeper_openid_provider_uri": url + "/realms/lab",
+        "lakekeeper_openid_audience": "lake-catalog",
+        "lakekeeper_token_url": url + "/token",
+        "lakekeeper_client_id": "lake-admin",
+        "lakekeeper_client_secret_ref": "secret:lakekeeper/client-secret",
+    }
+
+
+def _signed_run(tmp_path, api, tasks_from, v):
+    env = {**SECRETS, "HNX_SECRET_LAKEKEEPER_CLIENT_SECRET": CLIENT_VALUE}
+    env.update(_docker(tmp_path, True))
+    fake(
+        tmp_path / "dbin" / "docker",
+        "import json, sys\n"
+        "if 'ps' in sys.argv:\n"
+        "    print(json.dumps([{'Service': s, 'State': 'running', 'Health': 'healthy'}\n"
+        "                      for s in ('postgres', 'lakekeeper')]))\n",
+    )
+    t = threading.Thread(target=api.serve_forever, daemon=True)
+    t.start()
+    try:
+        return run_role(tmp_path, ROLE, tasks_from, v, env=env)
+    finally:
+        api.shutdown()
+
+
+def test_with_a_provider_the_catalog_gets_it_and_the_roles_own_calls_carry_a_token(tmp_path):
+    api = _Api()
+    api.token = ISSUED
+    v = role_vars(tmp_path, lakekeeper_start=True, lakekeeper_bind=LOOPBACK,
+                  lakekeeper_port=api.server_address[1], **_sign_in(api))  # fmt: skip
+    r = _signed_run(tmp_path, api, "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [p for m, p, _ in api.calls if m == "POST"] == [
+        "/management/v1/bootstrap",
+        "/management/v1/warehouse",
+    ]
+    assert api.forms == [{"grant_type": "client_credentials", "client_id": "lake-admin",
+                          "client_secret": CLIENT_VALUE}]  # fmt: skip
+    svc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())["services"]
+    env = svc["lakekeeper"]["environment"]
+    assert env["LAKEKEEPER__OPENID_PROVIDER_URI"] == v["lakekeeper_openid_provider_uri"]
+    assert env["LAKEKEEPER__OPENID_AUDIENCE"] == "lake-catalog"
+    for f in (tmp_path / "app", tmp_path / "data"):
+        for p in f.rglob("*"):
+            if p.is_file():
+                assert CLIENT_VALUE.encode() not in p.read_bytes(), p
+    assert CLIENT_VALUE not in r.stdout + r.stderr and ISSUED not in r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("anonymous_answered", [False, True])
+def test_health_fails_when_a_catalog_with_a_sign_in_answers_a_stranger(
+    tmp_path, anonymous_answered
+):
+    role_vars(tmp_path)  # writes the registry the object store's address is read from
+    made = {"name": "lake", "storage-profile": {
+        "type": "s3", "bucket": "iceberg-warehouse", "key-prefix": None, "region": "garage",
+        "endpoint": _store_url(tmp_path) + "/", "path-style-access": True, "sts-enabled": False,
+        "remote-signing-enabled": True}, "delete-profile": {"type": "soft"}}  # fmt: skip
+    api = _Api(bootstrapped=True, warehouses=[made])
+    api.token = None if anonymous_answered else ISSUED
+    v = role_vars(tmp_path, lakekeeper_bind=LOOPBACK, lakekeeper_port=api.server_address[1],
+                  **_sign_in(api))  # fmt: skip
+    r = _signed_run(tmp_path, api, "health", v)
+    if anonymous_answered:
+        assert r.returncode != 0
+        assert "was not refused with 401" in r.stdout + r.stderr
+    else:
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "lakekeeper_openid_audience",
+        "lakekeeper_token_url",
+        "lakekeeper_client_id",
+        "lakekeeper_client_secret_ref",
+    ],
+)
+def test_a_provider_without_the_rest_of_the_sign_in_is_refused(tmp_path, missing):
+    api = _Api()
+    api.server_close()
+    over = {**_sign_in(api), missing: ""}
+    env = {**SECRETS, "HNX_SECRET_LAKEKEEPER_CLIENT_SECRET": CLIENT_VALUE}
+    r = run_role(tmp_path, ROLE, "main", role_vars(tmp_path, **over), env=env)
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
 
 
 # ----------------------------------------------------------------------------- backup and restore

@@ -33,7 +33,11 @@ names a real host, address, VM id or secret value; those live only in the privat
   secret store, group-readable by the container, and removed again when the registry stops naming
   it), and every host of the registry is a host-exporter target on the one port. The lab's registry
   holds the new lab only, so no other lab's host can become a target. An appliance with no exporter
-  is named in `prometheus_node_exporter_exclude`, never left to alert as down.
+  is named in `prometheus_node_exporter_exclude`, never left to alert as down. A row whose program has no
+  metrics path on this site (the row is a module's and names its default program's) is named in
+  `prometheus_scrape_exclude`. Then no alert that reads the row's own metrics can fire for it: an
+  up/down probe (below) is what watches it, and only with `prometheus_probes_enabled` on and a row
+  that is published at the edge or declares an http health endpoint.
 - **The service scrapes itself inside its own container.** The generated job for the instance's
   own row targets port 9090 on `localhost` inside the container (no round trip through the guest's address),
   with the `instance` label kept as the registry's address, so series, dashboards and alerts do not
@@ -918,7 +922,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 5. **The role's variables** (`group_vars/mod_prometheus_server.yml`): `prometheus_logical_id:
    <instance>`, `prometheus_registry: <absolute path of lab/services.yml on the controller>`,
    `prometheus_node_exporter_port: 9100`, `prometheus_network_subnet: <a CIDR of the site's own>` (and the guest's rule for it, above), and the `hnx` command (`prometheus_hnx_cli`, default
-   `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_retention_time`,
+   `[hnx]`), optionally `prometheus_node_exporter_exclude`, `prometheus_scrape_exclude`, `prometheus_retention_time`,
    `prometheus_notify_id`/`prometheus_notify_topic`, `prometheus_heartbeat_topic`/`prometheus_heartbeat_every_minutes`, `prometheus_alert_readonly_ignore`, `prometheus_alert_schedule` (every minute, or every 30 seconds), `prometheus_alert_routes` (above), `prometheus_notify_quiet_topic` with `prometheus_alert_quiet` (above), `prometheus_event_intake_url` (alert events, above) and `prometheus_notify_allow_plain_http: true`
    while the notify service has no TLS (LAN only; the role says so in the run).
    **The dead-man's other half is in the notify module's variables** (`group_vars/mod_ntfy_server.yml`):

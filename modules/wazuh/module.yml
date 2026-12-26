@@ -23,6 +23,7 @@ description: Fills the siem-source and hot-index slots with the Wazuh manager, i
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:

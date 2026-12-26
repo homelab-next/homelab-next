@@ -278,7 +278,7 @@ def _lines(directory: str, name: str, cap: int) -> Iterator[dict[str, Any]]:
                 continue
             try:
                 row = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(row, dict):
                 yield row
@@ -294,7 +294,7 @@ def _json_file(directory: str, name: str) -> dict[str, Any] | None:
         return None
     try:
         doc = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return doc if isinstance(doc, dict) else None
 

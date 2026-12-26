@@ -19,6 +19,7 @@ description: The static-analysis stage of the lab's AssemblyLine self-audit pipe
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

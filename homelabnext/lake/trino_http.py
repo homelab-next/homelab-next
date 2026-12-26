@@ -365,7 +365,7 @@ class TrinoHTTP:
                 ) from None
         try:
             doc = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise LakeError("Trino reply is not JSON") from None
         if not isinstance(doc, dict):
             raise LakeError("Trino reply is not an object")

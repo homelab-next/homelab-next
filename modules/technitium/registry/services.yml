@@ -18,4 +18,7 @@ services:
     tls: none
     auth: none
     tags: [dns]
+    # after a power cut the secret store waits for DNS, not DNS for it: the password is read on the server's first start only
+    start_without:
+      - {capability: secrets, degraded: serves-static, reason: its zones and accounts lie on its own disk; the store is read at an install only}
     description: Technitium DNS Server; recursive resolver and primary for the lab's zones, answering on the guest's address. The admin API and console are on 5380, for the operator only.
