@@ -98,7 +98,7 @@ jobs:
         with:
           go-version-file: orchestrator/go.mod
           cache: false  # a cached package is not compiled, and what is not compiled is not analysed
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
           languages: ${{ matrix.language }}
@@ -116,7 +116,7 @@ jobs:
           mods=$(git ls-files -- '*go.mod' ':(exclude,glob)**/tools/go.mod')
           [ -n "$mods" ]
           for m in $mods; do (cd "$(dirname "$m")" && go build ./...); done
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         if: needs.lane.outputs.docs_only != 'true' && (matrix.language != 'go' || needs.lane.outputs.go != 'false')
         with:
           category: /language:${{ matrix.language }}
