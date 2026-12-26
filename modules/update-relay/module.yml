@@ -18,6 +18,7 @@ description: A Squid forward proxy that lets named guests in a zone with no inte
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

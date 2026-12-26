@@ -17,6 +17,7 @@ description: Installs the RAPTOR self-assessment framework from a pinned commit,
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.4.0
 origin: {kind: in-tree}
 identifiers:

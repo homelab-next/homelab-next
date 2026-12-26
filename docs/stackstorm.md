@@ -840,7 +840,7 @@ the choice of *which* pending, approved request of the actor runs, or suppressin
 controller's `POST /jobs` (the params' `idempotency_key` also as the `Idempotency-Key` header),
 whose URL the broker resolves by name like a secret
 (`ORCHESTRATOR_JOBS_URL`), so no endpoint is in the tree. The controller authenticates `POST /jobs`
-with a bearer token when its opt-in auth is on (scopes `jobs`, `read`, `metrics`, `admin`; the token
+with a bearer token when its opt-in auth is on (scopes `jobs`, `read`, `status`, `metrics`, `admin`; the token
 is read only from the `Authorization` header): the handler sends `Authorization: Bearer` with the second secret it declares,
 `ORCHESTRATOR_JOBS_TOKEN`, resolved by the broker the same way (with the default resolver, the
 broker's `HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_TOKEN`). Issue it with the `jobs` scope and nothing

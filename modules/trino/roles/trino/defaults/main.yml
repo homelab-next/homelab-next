@@ -26,6 +26,13 @@ trino_warehouse: s3://iceberg-warehouse/
 # /catalog for a catalog that serves it there)
 trino_catalog_path: ""
 trino_region: garage
+# for a catalog that takes an OpenID provider's tokens (client credentials): off while the client id is
+# empty; the token URL (https), the client id and the secret reference go together. An empty scope makes
+# the client library ask for the scope "catalog", which the provider must then know (README).
+trino_catalog_oauth2_token_url: ""
+trino_catalog_oauth2_client_id: ""
+trino_catalog_oauth2_secret_ref: ""
+trino_catalog_oauth2_scope: ""
 # the lake-catalog and object-store rows' registry ids; their urls are resolved from the registry
 # unless trino_catalog_url / trino_s3_url is set (scheme://host:port)
 trino_catalog_id: lake-catalog

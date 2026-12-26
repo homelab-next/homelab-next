@@ -15,6 +15,7 @@ description: Reads the lake's detection findings into a local ledger, proves whi
 owner: platform-team
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: detect-respond}

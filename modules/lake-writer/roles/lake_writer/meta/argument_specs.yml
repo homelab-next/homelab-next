@@ -109,6 +109,26 @@ argument_specs:
         description: 'secret:<name> of the catalog''s bearer token, when it asks for one; empty: it does
           not.'
         default: ''
+      lake_writer_catalog_token_url:
+        type: str
+        description: "The provider's token endpoint (https) the writer's catalog client asks; empty: no client."
+        default: ''
+      lake_writer_catalog_client_id:
+        type: str
+        description: "The writer's catalog client id; empty: no client."
+        default: ''
+      lake_writer_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      lake_writer_catalog_client_scope:
+        type: str
+        description: "The scope the client asks for; empty: none."
+        default: ''
+      lake_writer_catalog_client_audience:
+        type: str
+        description: "The audience parameter the client sends, for a provider that takes one; empty: none."
+        default: ''
       lake_writer_lake_ca_ref:
         type: str
         description: 'secret:<name> holding the CA (PEM) the lake services are verified with; empty: the

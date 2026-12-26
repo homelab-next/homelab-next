@@ -17,10 +17,10 @@ FROZEN_112 = json.loads((ROOT / "schemas/_frozen/1.12/platform/guest.schema.json
 FIXTURE = Path(__file__).parent / "fixtures" / "guest.1_12.disk-backup.yml"
 
 
-def test_version_is_1_12_and_frozen():
-    assert CURRENT["$id"].endswith("/platform/guest/1.12")
-    assert sc.same_version_problems(FROZEN_112, CURRENT) == []
-    assert sc.is_additive(FROZEN_111, CURRENT) == []
+def test_1_12_is_frozen_and_current_is_additive_over_it():
+    assert FROZEN_112["$id"].endswith("/platform/guest/1.12")
+    assert sc.is_additive(FROZEN_111, FROZEN_112) == []
+    assert sc.is_additive(FROZEN_112, CURRENT) == []
 
 
 @pytest.mark.static

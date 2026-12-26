@@ -1,9 +1,9 @@
 ---
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
-summary_of: outline:sha256:61edf436f798ba33
+summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 1
-build_total: 11
+build_done: 6
+build_total: 14
 ---
 # ADR-0040: Make modules replaceable by construction
 
@@ -409,26 +409,33 @@ nothing implements it.
     `rebuild_from`, `recovery: rebuild`, and the swap gate on a completed rebuild. Proves: a view's
     replacement passes only with `start_empty` and a finished rebuild.
 
-### Status of the build (2026-12-19)
+### Status of the build (2026-12-25)
 
-Plan steps against the tree on 2026-12-19. "Built" means present in homelab-next. The numbers are
-the steps above; the status line above is unchanged.
+Plan steps against the tree. Rows 2, 3, 4, 5, 7, 9, 10, 13 and 16 were checked on 2026-12-25, the others
+on 2026-12-19. "Built" means present in homelab-next. The numbers are the steps above; the status
+line above is unchanged.
 
 | Step | State |
 |---|---|
 | 1 This ADR and the `Amended-by` lines | Built |
-| 2 State class in the schema | Not built. The module manifest and `schemas/platform/module.schema.json` have no top-level `state`; what exists is the dataset kinds and an agent's state files. `homelabnext/modules/rules.py` has no `state_problems`. 63 module folders are in `modules/` |
-| 3, 4 Undeclared volumes and census `volumes` | Not built. The census kinds are `units`, `rows`, `mcp_servers`, `agents` and `tables` (`homelabnext/modules/loader.py`) |
-| 5 Status hub through a status source | Not built. `--orchestration DB` opens the store directly (`homelabnext/status/cli.py`) |
+| 2 State class in the schema | Built. Every manifest declares `state`, `homelabnext/modules/rules.py` has `state_problems`, and `hnx modules check` runs it. What modules still owe (datasets with no recovery entry, no lifecycle backup or restore playbook) is counted in `tools/module_state.allow.yml`, which cannot grow without a reviewed count. It also names three modules that keep data no dataset declares (`undeclared:`) |
+| 3 Undeclared volumes and the backup manifest clause | Built. `hnx modules check` reads the roles (`homelabnext/modules/mounts.py`); what they miss today is counted as `mount:` entries in `tools/module_state.allow.yml`. What it does not see is listed under "Not seen" in docs/modules/data.md. `compose_app`'s manifest names named volumes; some roles that write their own manifest leave paths outside the data root out of it |
+| 4 Census `volumes` | Built. `module_census` lists names (the role's `data_volumes` module) and `hnx modules check --running` flags what no selected module declares. It runs as root only with `module_census_volumes_become`; without it a host whose connection user may not ask the container engine reports its volumes and binds as not gathered. Docs: docs/modules/census.md |
+| 5 Status hub through a status source | Built. `hnx orchestration status-source` writes the file and `hnx status serve --orchestration-source` reads it; `--orchestration` is the deprecated alias, and `tests/status/test_status_no_foreign_sqlite.py` is the guard |
 | 6 Cross-module storage rules | Not built |
-| 7, 8 Export and import on the stateful protocols | Not built on any core protocol; only `conformance/protocols/migration.py` has them. Three portable fakes exist beside the protocols (`conformance/fakes/portable.py`: cases, projects, records). `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks most slots "reference" |
-| 9, 10 Label carriers and their census | Not built. There is no labels module under `homelabnext/modules/`; a single sign-on client carries only `owner <owner>` as its description (`homelabnext/generators/builtin.py`) |
+| 7 Export and import on records, cases, secrets and projects | Partly built. Records, cases and projects have portable fakes (`conformance/fakes/portable.py`) that the `migration` suite round-trips. Their protocols have no `export` or `import_` of their own; secrets has none, and there is no encrypted export and no coverage test |
+| 8 Export and import on the remaining stateful protocols | Not built. `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks most slots "reference" |
+| 9 Label carriers | Partly built. `homelabnext/modules/labels.py` names the carriers and reserved labels, the loader refuses an authored label, and the realm generator and the egress ruleset stamp theirs. Nothing writes the DNS ownership marker or the secret metadata key; dashboards and alert rules wait for a first provider |
+| 10 Census of labelled kinds | Partly built. `hnx modules check --running` judges labelled SSO clients, DNS records, firewall rules and secrets, and there are read adapters for the IdP and DNS providers (`modules/*/census/`). No role runs an adapter, and firewall and secrets have none |
 | 11 The `contributions` plane | Not built. The loader accepts the name and no plane audits it (`AUDIT_EXTRA_PLANES` in `homelabnext/modules/loader.py`); `hnx decommission` takes a guest name only (`homelabnext/decommission/cli.py`) |
 | 12, 14, 15 `hnx modules remove` and `replace` | Not built. `hnx modules` has check, render, gather, providers, catalog-tables, review-tier, swap-check, tlp-backfill, patch-build and swap-gate (`homelabnext/modules/cli.py`). Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
-| 13 Identifier lint | Not built. `tools/product_name_lint.py` has no `--identifiers` option |
-| 16 Views and rebuilds | Not built. No module declares a view |
+| 13 Identifier lint | Built. `tools/product_name_lint.py --identifiers` runs in `make gates`, with its reviewed list in `tools/identifier_names.allow.yml`, counted by the allowlist ratchet. The overlay's own job is not in this repository |
+| 16 Views and rebuilds | Not built. A dataset can declare `view_of`, `rebuild_from` and `recovery: rebuild`; no module declares a view and no swap waits for a rebuild |
 
 Text that has moved on:
+
+- Decision 1 names a data root layout of one directory per dataset. Most modules do not have it, so a
+  dataset may list its `paths`, and what is not state is listed in the manifest's `not_state`.
 
 - Decision 5 says the swap record "stays at 1.1" until the module ADR is accepted. That ADR is
   accepted and `platform/swap_record` is 1.2; the module swap record is still its own draft

@@ -882,10 +882,10 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-export-run",
       "kind": "job",
       "language": "python",
-      "outputs": "<export dir>/<service>/<database>.dump or all-databases.sql (for a sqlite job <name>/<file>.sqlite, for a tree job <name>/<name>.tar.gz), <export dir>/listing.sha256 and manifest.json (mode 0600, directories 0700); the previous dump of a service is kept once as <service>.prev",
+      "outputs": "<export dir>/<service>/<database>.dump or all-databases.sql (for a sqlite job <name>/<file>.sqlite, for a tree job <name>/<name>.tar.gz, for a sealed job <name>/<name>.tar.age and <name>.tar.age.json), <export dir>/listing.sha256 and manifest.json (mode 0600, directories 0700); the previous dump of a service is kept once as <service>.prev",
       "owner": "platform",
       "path": "ansible/roles/compose_app/files/hnx-export-run.py",
-      "purpose": "Take the application-consistent dump of every database engine a compose application runs, and a consistent copy of its SQLite files and state trees (ADR-0042 decision 2, ADR-0008 decision 1), into the application's export directory, where the guest's image backup picks it up.",
+      "purpose": "Take the application-consistent dump of every database engine a compose application runs, and a consistent copy of its SQLite files and state trees, or an encrypted copy of state that holds secrets (ADR-0042 decision 2, ADR-0008 decision 1), into the application's export directory, where the guest's image backup picks it up.",
       "status": "active",
       "trigger": [
         "role:compose_app",
@@ -1048,7 +1048,7 @@
         "3": "the prompt or the call shape was refused; the client was not started"
       },
       "id": "cti-pipeline-prompt-guard",
-      "inputs": "the prompt on stdin and the client's arguments; the guard's settings file",
+      "inputs": "the prompt on stdin and the client's arguments; the lane's guard settings file",
       "kind": "tool",
       "language": "shell",
       "outputs": "the real client's output and exit code; one record line per call (no prompt text)",
@@ -1136,6 +1136,24 @@
       "status": "active",
       "trigger": [
         "role:cti_research"
+      ]
+    },
+    {
+      "exit": {
+        "0": "answered; what could not be read is listed under unread, never reported as empty",
+        "1": "the arguments are not absolute paths"
+      },
+      "id": "data-volumes",
+      "inputs": "the module data root, the container engine's command and socket, the kernel's mount table",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "per item its kind and name, a count of unused anonymous volumes, and what could not be read and why (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/module_census/library/data_volumes.py",
+      "purpose": "List the names of what a host persists under the module data root (folders, mount points, writable container binds) and its container volumes, never contents, for the module census.",
+      "status": "active",
+      "trigger": [
+        "role:module_census"
       ]
     },
     {
@@ -2495,6 +2513,24 @@
     },
     {
       "exit": {
+        "0": "the program stopped cleanly",
+        "1": "no render node this user may open"
+      },
+      "id": "llamacpp-sensenova-starter",
+      "inputs": "SENSENOVA_DECISION_MODEL (the model file); /dev/dri/renderD*",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the program's own answers on stdout",
+      "owner": "platform",
+      "path": "modules/llamacpp/image-sensenova/run.sh",
+      "purpose": "Start the SenseNova-Decision program on a graphics card it may open, never on the CPU.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "every named line appeared and every occurrence of it matched",
         "1": "a named line did not appear within its timeout, an occurrence did not match, the journal could not be read, or the server exited first",
         "2": "usage error, an unreadable configuration or a pattern that is not a regular expression"
@@ -3278,6 +3314,25 @@
     },
     {
       "exit": {
+        "0": "written, or the file, the table and the rule agree",
+        "1": "they disagree",
+        "2": "usage error"
+      },
+      "id": "prompt-egress-vectors",
+      "inputs": "the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress",
+      "kind": "check",
+      "language": "python",
+      "outputs": "the vectors file (--write); one line per disagreement (--check)",
+      "owner": "maintainers",
+      "path": "tools/prompt_egress_vectors.py",
+      "purpose": "Write the shared test vectors of the prompt check, or fail when the file, this table and the rule disagree.",
+      "status": "active",
+      "trigger": [
+        "make:gates"
+      ]
+    },
+    {
+      "exit": {
         "0": "scanned, findings written",
         "1": "the scan failed or produced no usable report (the previous findings are left as they were)",
         "2": "refused before any scan (a missing credential, an unsafe path)"
@@ -3505,6 +3560,25 @@
         "code:homelabnext/cli.py",
         "make:schemas",
         "script:product-name-lint"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every copy opened and is what its manifest says (or was put back)",
+        "1": "a copy did not open, or is not what its manifest says",
+        "2": "bad arguments, a missing program, or a folder that is there already"
+      },
+      "id": "sealed-copy",
+      "inputs": "<name>.tar.age and the <name>.tar.age.json beside it; the private key from a file (--key) or typed",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per copy (never a file's content or name); restore also a new folder, mode 0700",
+      "owner": "maintainers",
+      "path": "tools/sealed_copy.py",
+      "purpose": "For the holder of the private key - prove that an encrypted export (a sealed job of hnx-export-run) opens and is whole, or put its files into a new folder; one file that needs only python3 and age.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {

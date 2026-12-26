@@ -19,6 +19,7 @@ description: Fills the context slot with a hybrid (BM25 + dense) index over the 
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 # The product is this repository's own service (as the orchestration module's controller is): its index

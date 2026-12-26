@@ -146,7 +146,7 @@ services:
     backup_job: daily-core
     # the catalog's database, dumped by the row's export job (ADR-0042 decision 2)
     recovery:
-      catalog-db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h}
+      catalog-db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h, dump: {app: lakekeeper, job: postgres, image: lakekeeper}}
     tags: [data, catalog]
 
   lake-query:
@@ -258,7 +258,7 @@ services:
     tags: [compute, agents]
     status_sources:
       # the controller's queue summary (GET /admin/queue-summary), which needs a token with the
-      # job API's read scope (the summary and job summaries, nothing else); its liveness is the
+      # job API's status scope (these counts, nothing else); its liveness is the
       # row's health check (GET /healthz), and a failed poll here is the reading (on_error: fail)
       - id: orchestrator-queues
         kind: poll-http-json

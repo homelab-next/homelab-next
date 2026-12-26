@@ -293,7 +293,7 @@ CLI ([egress](../../docs/modules/egress.md), "Prompt check"):
   the first days on real prompts, to see the false-refusal rate). `cti_pipeline_prompt_guard_settings`
   carries the other settings (`max_bytes`, `raw_log_max_lines`, `raw_log_max_share`,
   `raw_log_share_min_lines`, `denylist_file`, `allow`; never `mode`), written to
-  `<config>/prompt-check.json`. A call whose arguments are not the allowed shape (print mode, `--model`,
+  `<config>/prompt-check-<lane>.json`, one per lane. A call whose arguments are not the allowed shape (print mode, `--model`,
   `--output-format`, `--max-turns`, an empty `--tools=`, `--strict-mcp-config`) is refused in `enforce`; in `observe` it is recorded and the call goes, with the content classes recorded too. In `observe` a prompt the check could not read or finish is recorded with `checked: false`, never as clean.
 - Each call adds one JSON line to `<lane root>/hnx-prompt-check/records.jsonl` (lane user's, 0600):
   time, caller (`<id>:<job>`), provider and model name, the prompt's SHA-256 and size, the verdict,
@@ -301,10 +301,39 @@ CLI ([egress](../../docs/modules/egress.md), "Prompt check"):
   The file is not exported or restored and is not pruned: lines are a few hundred bytes.
 - **Readiness fails** when the CLI is declared and `cti_pipeline_prompt_guard` is `false`, or when
   `cti_pipeline_prompt_guard_hnx` (default `/opt/hnx/bin/hnx`, the runtime release) does not carry
-  `prompt-check exec`. A site that declares no CLI has no wrapper and none is left behind.
+  `prompt-check release` (and so `exec`); the converge refuses such a release too. A site that declares no CLI has no wrapper and none is left behind.
 - Limits: the guard bounds, it does not prove. The app could call the real CLI by its full path (it
   looks it up by name today); a secret with no recognisable shape passes. The wrapper's and the
   settings' owner is root, so a job cannot change them.
+
+## Releasing a held prompt
+
+In `enforce`, a prompt refused for what it holds (or because it could not be read) is kept in
+`<lane root>/hnx-prompt-held/<sha256>` (lane user's, 0600; `cti_pipeline_prompt_hold_max_items` per
+lane, default 50, oldest dropped). An operator, meaning root through `sudo`, can let exactly those
+bytes through once. Nothing to set: this is on whenever the guard is.
+
+```sh
+S=/etc/hnx/<id>/prompt-check-real.json      # or -shadow
+sudo /opt/hnx/bin/hnx prompt-check held --settings $S             # digests, times, sizes, classes
+sudo /opt/hnx/bin/hnx prompt-check show <sha256> --settings $S    # read the text before releasing it
+sudo /opt/hnx/bin/hnx prompt-check release <sha256> --by NAME --settings $S
+```
+
+`withdraw <sha256> --settings $S` takes an unused release back.
+
+- The next call with the same bytes runs; its record says `allowed`, the classes found, the
+  `release_id` and `released_by`. The call after it is refused again. To allow one more, release again.
+- Only the same bytes: a job that puts the time or newer articles in its prompt sends another
+  prompt, with another digest, and is refused again.
+- A release file that is not a regular file of root's, is writable by others or names another digest
+  is ignored; the record says why in one word (`release_ignored`).
+- Never releasable, and not held: a call shape the guard does not allow, and a fault in the check.
+  A prompt over 10 MB is not held; its digest is in the record.
+- A held file is the refused text itself, any secret in it included, and is in the guest's disk backups.
+- **The limit.** The marker that says a release was used lives in the hold folder, which the job's own
+  account can delete. "One use" protects against accident and shows in the records (two lines with one
+  `release_id`), not against a hostile job.
 
 ## What the overlay sets
 
@@ -386,7 +415,7 @@ What the module needs on the guest and no module provides, with the check that f
 | the `claude` CLI (the app's in-job fallback, D1: local model first) | **no module**: the site installs it | readiness, when `cti_pipeline_claude_cli` names a path: it must exist and `--version` must exit 0, and the prompt guard must be on (`cti_pipeline_prompt_guard`, see "The prompt guard"); the message says how to supply it. The path must be outside `/home` and `/root` (the units use `ProtectHome=yes`). Empty: the site does not declare the fallback |
 | distribution packages a job runs (`ffmpeg` for the podcast) | this role, from `cti_pipeline_host_packages` | the job fails with the app's own message when one is missing (the podcast: `ffmpeg normalization failed`) |
 | node, npm, wrangler | not needed here | the Pages deploy is the publishing module's, and only in `live` |
-| the `hnx` runtime release | not needed for the jobs; needed for the prompt guard when the claude CLI is declared | readiness: `<cti_pipeline_prompt_guard_hnx> prompt-check exec --help` must exit 0 |
+| the `hnx` runtime release | not needed for the jobs; needed for the prompt guard when the claude CLI is declared | readiness: `<cti_pipeline_prompt_guard_hnx> prompt-check release --help` must exit 0 |
 
 ## Known limits (stated, not hidden)
 

@@ -9,3 +9,10 @@ module_census_mcp_max_bytes: 1048576
 # the kernel's socket tables (library/listening_sockets.py); a role var, so an inventory's
 # group_vars cannot repoint it (a test overrides it with an extra var)
 module_census_socket_tables: /proc/net
+# what the data_volumes module reads: the module data root (homelabnext.modules.limits.DATA_ROOT),
+# the container engine's command and the kernel's mount table; role vars, like the socket tables
+# (the system engine's socket is the module's own default)
+module_census_data_root: /var/lib/hnx-modules
+module_census_docker: docker
+module_census_podman: podman
+module_census_mountinfo: /proc/self/mountinfo

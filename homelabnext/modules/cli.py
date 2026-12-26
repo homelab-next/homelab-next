@@ -588,6 +588,11 @@ def _providers(args: argparse.Namespace) -> int:
                     "module": p.module,
                     "product": p.product,
                     "version": p.version,
+                    **(
+                        {"module_version": p.module_version}
+                        if p.version != p.module_version
+                        else {}
+                    ),
                     "licence": {"kind": p.licence_kind, "spdx": p.licence_spdx},
                 }
                 for p in rows
@@ -599,7 +604,15 @@ def _providers(args: argparse.Namespace) -> int:
         print(json.dumps(doc, indent=2))
         return 0
     for p in rows:
-        print(f"{p.slot}/{p.instance}: {p.module} ({p.product} {p.version}; licence {p.licence})")
+        note = (
+            f" (the site's product_version; the module's is {p.module_version})"
+            if p.version != p.module_version
+            else ""
+        )
+        print(
+            f"{p.slot}/{p.instance}: {p.module} "
+            f"({p.product} {p.version}{note}; licence {p.licence})"
+        )
     for slot, v in unserved.items():
         print(f"{slot}: {v}")
     for slot, svc in incumbents.items():

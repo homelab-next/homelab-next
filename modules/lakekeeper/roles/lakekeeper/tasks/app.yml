@@ -48,7 +48,7 @@
             command: [serve]
             user: "{{ lakekeeper_uid | int }}:{{ lakekeeper_gid | int }}"
             depends_on: [postgres]
-            environment: "{{ lakekeeper_fixed_env }}"
+            environment: "{{ lakekeeper_environment }}"
             ports: ["{{ lakekeeper_bind }}:{{ lakekeeper_port | int }}:{{ lakekeeper_container_port }}"]
             mem_limit: "{{ lakekeeper_mem_limit }}"
             healthcheck:

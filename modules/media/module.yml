@@ -17,6 +17,7 @@ description: Fills the media slot with Jellyfin, a self-hosted media server, run
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -67,10 +68,13 @@ contributes:
 data:
   - id: config
     kind: state
+    paths: [config]
     description: The server's configuration and data directory - the server id (data/device.txt), settings (config/*.xml), libraries (root/), users, devices, watch state and metadata (the databases and metadata/). The library files are not here; they are the site's.
     export: {formats: [object-tree], via: role:media}
     import: {formats: [object-tree], via: role:media}
     retention: {keep: forever}
+not_state:
+  - {id: restoring, path: config.restoring, reason: "a restore's staging directory, gone when the restore ends"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, the config is exported, then it converges (the server migrates its own databases on first start with a newer version)"}

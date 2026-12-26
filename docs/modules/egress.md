@@ -199,17 +199,27 @@ refuses in either mode. The
 cti-pipeline module installs it ([the prompt
 guard](../../modules/cti-pipeline/README.md#the-prompt-guard)).
 
-In `mode: observe` the check never blocks: a would-be refusal, a call shape the table does not
-know (its content classes are recorded too) and a prompt it could not read (`unscannable`) or a
-fault inside it (`error`) are all `observed` and the call goes through. Every record carries
-`checked`: `false` means the check could not read or finish the prompt, which is never the same as
-clean. `hnx prompt-check observe [--settings FILE] [--caller C] [--provider P] [--model M]
-[--record-file F]` is the record-only door for a caller that starts its own cloud client with
-arguments the guard's shape does not allow (an agentic build run, for instance): it reads the
-prompt on stdin, always checks in observe mode whatever the settings' `mode` says, writes one
-record line and exits 0 (4 when the line could not be written to `--record-file`; it then went to
-stderr). It cannot refuse and cannot turn enforcement on. Hold, release and notification
-come in a later slice; the gateway door (Go) waits for the first cloud binding.
+In `mode: observe` the check never blocks: a would-be refusal, a call shape the table does not know
+(its content classes are recorded too) and a prompt it could not read (`unscannable`) or a fault
+inside it (`error`) are all `observed` and the call goes through. Every record carries `checked`:
+`false` means the check could not read or finish the prompt, which is never the same as clean. `hnx
+prompt-check observe [--settings FILE] [--caller C] [--provider P] [--model M] [--record-file F]` is
+the record-only door for a caller that starts its own cloud client with arguments the guard's shape
+does not allow: it reads the prompt on stdin, always checks in observe mode whatever the settings'
+`mode` says, writes one record line and exits 0 (4 when the line could not be written to
+`--record-file`; it then went to stderr). It cannot refuse and cannot turn enforcement on.
+
+**An operator's release** (`homelabnext.prompt_release`, ADR-0061 decision 9). With the setting
+`hold_dir` alone (and `hold_max_items`, default 50), `exec` keeps a prompt it refused for a content
+class or `unscannable` as `<hold_dir>/<sha256>` (0600). A release needs `release_dir` and
+`operator_uids` too. `hnx prompt-check held`, `show <sha256>`, `release <sha256> --by NAME` and
+`withdraw <sha256>` (each with `--settings`) do it; `show` and `release` run only as an id in
+`operator_uids`. A release lets exactly those bytes through once: a regular file of one of those
+ids, writable by no other, naming that digest; its used marker is written before the client starts.
+`call-shape` and `error` are never released. The marker is the guard account's own, so "one use"
+does not hold against a hostile job ([cti-pipeline's
+settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). Not built: a notice of a
+refusal, and the gateway door (Go), which waits for the first cloud binding.
 
 ### Developer follow-ups
 

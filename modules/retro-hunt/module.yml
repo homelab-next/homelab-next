@@ -14,6 +14,7 @@ description: Reads what is new or changed among the threat-intel platform's indi
 owner: platform-team
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: threat-intel}

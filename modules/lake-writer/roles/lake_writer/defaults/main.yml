@@ -22,7 +22,8 @@ lake_writer_group: "hnx-{{ lake_writer_logical_id }}"
 lake_writer_manage_accounts: true
 
 # the tables this instance writes (a subset splits the writers over guests; each table has one writer).
-# github_audit is NOT in the default: a site that runs module github-audit adds it here.
+# NOT in the default, a site that fills one adds it here (the whole list): github_audit (module github-audit),
+# deployment (the site stages its own record of configuration runs), detection_finding_trial (a SIEM on trial).
 lake_writer_tables:
   - agent_audit
   - authentication
@@ -51,6 +52,14 @@ lake_writer_lake_catalog_url: ""
 lake_writer_lake_login_ref: secret:lake-writer/lake-password
 # the catalog's bearer token, when it asks for one (empty: it does not)
 lake_writer_catalog_bearer_ref: ""
+# or, for a catalog that takes an OpenID provider's tokens: the writer's own client, which fetches and
+# renews its token (client credentials). All three together, never with the fixed token above; the
+# token endpoint and the catalog are then https. Scope and audience: what the provider asks for.
+lake_writer_catalog_token_url: ""
+lake_writer_catalog_client_id: ""
+lake_writer_catalog_client_secret_ref: ""
+lake_writer_catalog_client_scope: ""
+lake_writer_catalog_client_audience: ""
 lake_writer_lake_ca_ref: ""
 # the object store's staging bucket: a key pair that may read, list and delete in it and nothing else
 lake_writer_object_store_id: ""

@@ -567,7 +567,7 @@ change until its ADR is accepted):
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
-| `platform/guest` | 1.12 | `schemas/platform/guest.schema.json` | stable |
+| `platform/guest` | 1.13 | `schemas/platform/guest.schema.json` | stable |
 | `platform/interface` | 1.0 | `schemas/platform/interface.schema.json` | draft |
 | `platform/lake_table` | 1.0 | `schemas/platform/lake_table.schema.json` | draft |
 | `platform/mcp_server` | 1.4 | `schemas/platform/mcp_server.schema.json` | stable |
@@ -582,8 +582,8 @@ change until its ADR is accepted):
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
-| `platform/script_header` | 1.0 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.19 | `schemas/platform/service.json` | stable |
+| `platform/script_header` | 1.1 | `schemas/platform/script_header.schema.json` | stable |
+| `platform/service` | 2.20 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
@@ -593,7 +593,7 @@ change until its ADR is accepted):
 | `registers/cutover_revocation` | 1.0 | `schemas/registers/cutover_revocation.schema.json` | draft |
 | `registers/cutover_row` | 1.0 | `schemas/registers/cutover_row.schema.json` | draft |
 | `registers/decision_spec` | 1.3 | `schemas/registers/decision_spec.json` | stable |
-| `registers/invariant` | 1.0 | `schemas/registers/invariant.schema.json` | stable |
+| `registers/invariant` | 1.1 | `schemas/registers/invariant.schema.json` | stable |
 | `registers/kanban_item` | 1.1 | `schemas/registers/kanban_item.schema.json` | stable |
 | `registers/lesson` | 2.2 | `schemas/registers/lesson.schema.json` | stable |
 | `registers/register_event` | 1.3 | `schemas/registers/register_event.schema.json` | stable |

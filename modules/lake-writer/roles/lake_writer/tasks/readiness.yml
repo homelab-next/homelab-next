@@ -25,6 +25,11 @@
       register: lake_writer_runtime_probe
       changed_when: false
       failed_when: false
+    - name: The runtime release's lake client can sign in to the catalog
+      ansible.builtin.command:
+        argv: ["{{ lake_writer_runtime_python }}", -I, -c, "import inspect; from homelabnext.conform.adapters.lake import make_clients; assert 'catalog_token_url' in inspect.signature(make_clients).parameters"]
+      changed_when: false
+      when: lake_writer_catalog_client_id != '' and not ansible_check_mode
     - name: It can
       when: not ansible_check_mode
       ansible.builtin.assert:

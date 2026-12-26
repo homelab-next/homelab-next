@@ -19,7 +19,10 @@ or handed over as ``password_reader`` by a caller that reads it from a file:
 the reader's password in the engine's per-reader password file.  The engine client sends it as
 HTTP Basic for the reader's login (:func:`homelabnext.lake.trino_http.engine_login`;
 :func:`reader_secret` is the conventional name).  ``catalog_credential`` is a second secret
-reference, the catalog's bearer token, when the catalog asks for one.  With a credential, both
+reference, the catalog's bearer token, when the catalog asks for one.  For a catalog that takes
+tokens of an OpenID provider, ``catalog_token_url``, ``catalog_client_id`` and
+``catalog_client_secret`` (a reference) make the catalog client fetch and renew its own
+(:class:`homelabnext.lake.client_credentials.ClientCredentials`).  With a credential, both
 clients send through :func:`homelabnext._http.credential_opener` (``ca_file`` for a private CA):
 no redirect is followed and no proxy is used, so the credential reaches only the endpoint.  A
 credential goes over https only, ``allow_plaintext`` or not, except to loopback; a catalog token
@@ -40,6 +43,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from homelabnext._http import check_plaintext, credential_opener, is_loopback
+from homelabnext.lake.client_credentials import ClientCredentials
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.rest_catalog import RestCatalog
 from homelabnext.lake.trino_http import TrinoHTTP, engine_login, password_auth
@@ -122,6 +126,11 @@ def make_clients(
     credential: str | None = None,
     password_reader: Callable[[], str] | None = None,
     catalog_credential: str | None = None,
+    catalog_token_url: str | None = None,
+    catalog_client_id: str | None = None,
+    catalog_client_secret: str | None = None,
+    catalog_client_scope: str = "",
+    catalog_client_audience: str = "",
     ca_file: str | None = None,
     engine_options: Mapping[str, Any] | None = None,
     catalog_max_bytes: int | None = None,
@@ -144,6 +153,13 @@ def make_clients(
     unknown = sorted(set(extra) - ENGINE_OPTIONS)
     if unknown:
         raise AdapterConfigError(f"engine_options: not an engine setting {unknown}")
+    signs = (catalog_token_url, catalog_client_id, catalog_client_secret)
+    if any(signs) and (not all(signs) or catalog_credential is not None):
+        raise AdapterConfigError(
+            "a catalog client is catalog_token_url, catalog_client_id and catalog_client_secret "
+            "together, in place of catalog_credential"
+        )
+    catalog_signs_in = catalog_credential is not None or any(signs)
     wh = warehouse or os.environ.get(warehouse_env, "")
     if not wh:
         raise LookupError(f"no warehouse: pass warehouse= or set {warehouse_env}")
@@ -155,17 +171,17 @@ def make_clients(
         resolver,
         domain,
         allow_plaintext,
-        credentials=catalog_credential is not None,
+        credentials=catalog_signs_in,
     )
     if credential is None and not is_loopback(urllib.parse.urlsplit(query_url).hostname):
         raise LakeError(
             f"lake-query endpoint is not loopback, so {user!r} must sign in to the engine: pass "
             f"credential= (a secret reference, conventionally {reader_secret(user)})"
         )
-    signed_in = credential is not None or catalog_credential is not None
+    signed_in = credential is not None or catalog_signs_in
     sends = (
         ("lake-query", query_url, credential is not None),
-        ("lake-catalog", catalog_url, catalog_credential is not None),
+        ("lake-catalog", catalog_url, catalog_signs_in),
     )
     for capability, url, sent in sends:
         parts = urllib.parse.urlsplit(url)
@@ -186,6 +202,15 @@ def make_clients(
     if catalog_credential is not None:
         token, ref = _secret(catalog_credential, "catalog_credential"), catalog_credential
         bearer = lambda: f"Bearer {_header_safe(token(), ref)}"  # noqa: E731
+    elif catalog_token_url:
+        bearer = ClientCredentials(
+            catalog_token_url,
+            catalog_client_id,
+            _secret(catalog_client_secret, "catalog_client_secret"),
+            scope=catalog_client_scope,
+            audience=catalog_client_audience,
+            ca_file=ca_file,
+        )
     engine = TrinoHTTP(query_url, user=user, auth=auth, opener=opener, **extra)
     catalog = RestCatalog(
         catalog_url,

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# fixture_arg is the option's name, without its value
+id: example-lint
+kind: check
+purpose: Fail when a tracked file breaks the example rule.
+owner: maintainers
+trigger: [make:example-lint]
+inputs: the tracked tree
+outputs: one line per finding on stdout
+exit: {"0": clean, "1": findings}
+fixture_arg: --input PATH
