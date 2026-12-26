@@ -16,6 +16,8 @@ COPY modules/tts/image/requirements-${BACKEND}.txt /tmp/requirements.txt
 RUN python -m pip install --require-hashes --no-deps --only-binary=:all: --no-binary=docopt -r /tmp/requirements.txt && rm /tmp/requirements.txt
 WORKDIR /app
 COPY homelabnext/tts_service /app/tts_service
+# the one module outside the service that it imports (the request-length rule it shares with stt)
+COPY homelabnext/_http_body.py /app/homelabnext/_http_body.py
 # nothing may be downloaded at run time, and every writable path is the one /cache mount (USER: the
 # container runs as an id with no account, and torch asks for a user name to name its cache directory)
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HOME=/cache/home XDG_CACHE_HOME=/cache/xdg \

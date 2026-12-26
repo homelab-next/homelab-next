@@ -202,6 +202,36 @@ def test_the_dockerfile_pins_its_base_by_digest_and_installs_only_hashed_require
         assert all(x.rstrip().endswith("\\") or "--hash=sha256:" in x for x in pins)
 
 
+@pytest.mark.static
+def test_the_server_starts_from_the_files_the_image_copies(tmp_path):
+    """The image holds only what the Dockerfile copies, so an import the server gained outside the
+    copied folder is a container that cannot start; the test suite, run from the repository, sees none
+    of that. The copied files are laid out as in the image and the server is imported from there."""
+    root = MODULE.parents[1]
+    ignore = (MODULE / "image" / "Dockerfile.dockerignore").read_text().split()
+    app = tmp_path / "app"
+    for line in (MODULE / "image" / "Dockerfile").read_text().splitlines():
+        if not line.startswith("COPY homelabnext/"):
+            continue
+        _, src, dest = line.split()
+        assert f"!{src}" in ignore, f"the build context leaves out {src}"
+        target = app / Path(dest).relative_to("/app")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if (root / src).is_dir():
+            shutil.copytree(root / src, target, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copy(root / src, target)
+    # -S: no site-packages, so an installed homelabnext cannot stand in for a file the image lacks
+    code = "import sys; sys.path.insert(0, sys.argv[1]); import tts_service.server"
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", code, str(app)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+
+
 # ----------------------------------------------------------------------------- an overlay
 
 
