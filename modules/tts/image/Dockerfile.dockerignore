@@ -2,4 +2,5 @@
 !modules/tts/image/requirements-cpu.txt
 !modules/tts/image/requirements-cuda.txt
 !homelabnext/tts_service
+!homelabnext/_http_body.py
 **/__pycache__

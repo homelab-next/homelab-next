@@ -17,7 +17,7 @@ VM id or secret value.
 |---|---|
 | Slot | `tts` (provisional: no contract yet; the contract is the one below), stateful (the voice) |
 | Adapter | `homelabnext.conform.adapters.tts:make`, a read-only probe (health, readiness, one render when asked) |
-| Product | `coqui-tts` 0.28.0 (the maintained engine library, MPL-2.0) on `transformers` 5.22 (the 4.x line has open advisories) running the XTTS-v2 model (product version `2.0.0` is the model's major) |
+| Product | `coqui-tts` 0.29.0 (the maintained engine library, MPL-2.0) on `transformers` 5.25 (the 4.x line has open advisories) running the XTTS-v2 model (product version `2.0.0` is the model's major) |
 | Host role | `server`: kind `vm`, baseline `server`, 8 vCPU, 12 GiB, 20 GB; on `cuda` the card is handed over by its CDI device |
 | Role | `tts` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | the voice model in the model store (role `model_store`), the container engine, the operator's recordings in the data root |

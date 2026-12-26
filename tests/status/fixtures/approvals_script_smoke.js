@@ -25,6 +25,8 @@ async function main() {
   const d = w.document;
   const out = {};
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // until the page shows it, at most 20 s: a fixed wait was too short on a busy machine
+  const until = async (seen) => { for (let i = 0; i < 400 && !seen(); i++) await wait(50); };
   out.cnt_before = d.querySelector(".cnt").textContent;
   out.cards_before = d.querySelectorAll(".pane").length;
   out.history_before = w.history.length;
@@ -32,6 +34,7 @@ async function main() {
   // 1. a chip swaps the board in place and replaces (not pushes) the history entry
   const chip = [...d.querySelectorAll(".chips a")].find((a) => /sort=oldest/.test(a.href));
   chip.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+  await until(() => /sort=oldest/.test(w.location.search));
   await wait(400);
   out.after_chip_url = w.location.pathname + w.location.search;
   out.history_after_chip = w.history.length;
@@ -51,6 +54,7 @@ async function main() {
   form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
   // jsdom gives no submitter on a synthetic event: use the real path
   approve.click();
+  await until(() => card.querySelector(".state") && !card.querySelector("form"));
   await wait(600);
   out.card_text = card.querySelector(".state") ? card.querySelector(".state").textContent : null;
   out.text.after = [above(card.querySelector(".state")), title.open, shown()];
