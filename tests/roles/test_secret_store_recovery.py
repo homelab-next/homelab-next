@@ -148,8 +148,8 @@ def test_root_token_is_regenerated_from_the_shares_after_the_initial_root_is_rev
     assert code == 200 and who["data"]["policies"] == ["root"]
 
     # ADR-0042 decision 6: the initial root token is revoked, so nothing authenticates as root.
-    code, _ = call(sock, "POST", "auth/token/revoke-self", token=first_root)
-    assert code in (200, 204)
+    code, answer = call(sock, "POST", "auth/token/revoke-self", token=first_root)
+    assert code in (200, 204), answer  # a 500 seen once in CI (2026-12-26) left no reason behind
     code, _ = call(sock, "GET", "auth/token/lookup-self", token=first_root)
     assert code == 403
 
