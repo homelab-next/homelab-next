@@ -35,6 +35,7 @@ from homelabnext.status.approvals import ApprovalsSite
 from homelabnext.status.approved import ApprovedSite
 from homelabnext.status.brief import BriefSite
 from homelabnext.status.changes import ChangesSite
+from homelabnext.status.file_results_page import FileResultsSite
 from homelabnext.status.hud import HudSite
 from homelabnext.status.maps import MapSite, assets
 from homelabnext.status.model import iso
@@ -42,6 +43,7 @@ from homelabnext.status.registers import RegistersSite
 from homelabnext.status.render import render_html
 from homelabnext.status.serve import make_server
 from homelabnext.status.views import PAGE_PANELS, WITHHELD_ROUTES
+from homelabnext.status.work_page import WorkSite
 from homelabnext.strategy.pages import StrategySite
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,6 +129,8 @@ def served(tmp_path, clock):
                 "brief": BriefSite(empty, clock=clock),
                 "changes": ChangesSite(empty, clock=clock),
                 "approved": ApprovedSite(empty, clock=clock),
+                "work": WorkSite(empty, clock=clock),
+                "file_results": FileResultsSite(empty, clock=clock),
             }
 
         def document():

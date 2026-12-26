@@ -226,6 +226,18 @@
       status_hub: status_hub_approved_dir is an absolute path without "//", "." or ".." parts
   when: status_hub_approved_dir | length > 0
 
+- name: Validate the folders of the fleet record and the file results
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.vars', item) is match('^/[A-Za-z0-9._/-]+\Z')
+      - lookup('ansible.builtin.vars', item) is not search('//|(^|/)\.\.?(/|$)')
+    fail_msg: >-
+      status_hub: {{ item }} is an absolute path without "//", "." or ".." parts
+  when: lookup('ansible.builtin.vars', item) | length > 0
+  loop:
+    - status_hub_fleet_record_dir
+    - status_hub_file_results_dir
+
 - name: Validate the folder of what a sent agent found
   ansible.builtin.assert:
     that:

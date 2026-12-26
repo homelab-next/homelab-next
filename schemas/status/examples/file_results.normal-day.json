@@ -1,0 +1,46 @@
+{
+  "schema": "homelabnext.file_results/1",
+  "written_at": "2027-01-15T08:00:00Z",
+  "lines": [
+    {
+      "sha12": "1a1b2c3d4e5f",
+      "sid": "1ExampleSubmissionId",
+      "score": 0,
+      "verdict": "informative",
+      "submitted_utc": "2027-01-15T07:58:00Z",
+      "completed_utc": null,
+      "running": true,
+      "account": "analyst"
+    },
+    {
+      "sha12": "2a1b2c3d4e5f",
+      "sid": "2ExampleSubmissionId",
+      "score": 1500,
+      "verdict": "malicious",
+      "submitted_utc": "2027-01-15T07:30:00Z",
+      "completed_utc": "2027-01-15T07:41:00Z",
+      "running": false,
+      "account": "analyst"
+    },
+    {
+      "sha12": "3a1b2c3d4e5f",
+      "sid": "3ExampleSubmissionId",
+      "score": 0,
+      "verdict": "informative",
+      "submitted_utc": "2027-01-15T06:10:00Z",
+      "completed_utc": "2027-01-15T06:11:10Z",
+      "running": false,
+      "account": "other"
+    },
+    {
+      "sha12": "4a1b2c3d4e5f",
+      "sid": "4ExampleSubmissionId",
+      "score": -50,
+      "verdict": "safe",
+      "submitted_utc": "2027-01-14T18:00:00Z",
+      "completed_utc": "2027-01-14T18:00:40Z",
+      "running": false,
+      "account": "analyst"
+    }
+  ]
+}

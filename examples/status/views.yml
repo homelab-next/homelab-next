@@ -223,6 +223,18 @@ menu:
     panel: approved
     group: private
     tlp: red
+  # who works on what (listed as unavailable without --fleet-record) and the files handed to the
+  # malware sandbox (without --file-results)
+  - id: work
+    title: Who works on what
+    panel: work
+    group: private
+    tlp: red
+  - id: file-results
+    title: Files handed in
+    panel: file-results
+    group: private
+    tlp: red
   # guest baselines (docs/compute-model.md; listed as unavailable without --guests)
   - id: baselines
     title: Baselines

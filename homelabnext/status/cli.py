@@ -21,6 +21,7 @@
                      [--orchestration-source FILE]
                      [--registers DIR] [--briefs DIR] [--applies DIR]
                      [--approved DIR]
+                     [--fleet-record DIR] [--file-results DIR]
                      [--guests DIR --guests-site SITE [--guests-registry FILE]]
                      [--maps ROOT] [--invariants-results FILE] [--roster FILE]
                      [--mcp-catalog DIR]
@@ -158,7 +159,14 @@ def _document(args, reg, specs, views, clock, site=None, *, approvals=False, map
         brief=bool(getattr(args, "briefs", None)),
         changes=bool(getattr(args, "applies", None)),
         approved=bool(getattr(args, "approved", None)),
+        delivered=_delivered_panels(args),
     )
+
+
+def _delivered_panels(args) -> frozenset[str]:
+    """The pages over a delivered file whose folder is given."""
+    given = {"work": "fleet_record", "file-results": "file_results"}
+    return frozenset(panel for panel, flag in given.items() if getattr(args, flag, None))
 
 
 def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.time) -> int:
@@ -483,6 +491,16 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--approved",
         help="the folder the builder's approved-items.json is delivered into: serve the page of "
         "approved items that wait (docs/status.md, section 'Approved, not done yet page')",
+    )
+    p.add_argument(
+        "--fleet-record",
+        help="the folder fleet-record.json is delivered into: serve the page of who works on what "
+        "(docs/status.md, section 'Who works on what page')",
+    )
+    p.add_argument(
+        "--file-results",
+        help="the folder file-results.json is delivered into: serve the page of files handed to "
+        "the malware sandbox (docs/status.md, section 'Files handed in page')",
     )
     map_opts(p)
     agents_opt(p)
@@ -832,6 +850,8 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
             brief=brief,
             changes=_changes_site(args, clock),
             approved=_approved_site(args, clock),
+            work=_work_site(args, registers, clock),
+            file_results=_file_results_site(args, clock),
             baselines=_baseline_site(args),
             approvals=approvals,
             settings=settings,
@@ -1046,6 +1066,26 @@ def _approved_site(args, clock: Callable[[], float]):
     from .approved import ApprovedSite
 
     return ApprovedSite(args.approved, clock=clock)
+
+
+def _work_site(args, registers, clock: Callable[[], float]):
+    """The page of who works on what for ``--fleet-record DIR``, or None; the board register,
+    when it is served, names its steps."""
+    if not getattr(args, "fleet_record", None):
+        return None
+    from .work_page import WorkSite
+
+    names = registers.step_names if registers is not None else None
+    return WorkSite(args.fleet_record, clock=clock, names=names)
+
+
+def _file_results_site(args, clock: Callable[[], float]):
+    """The page of files handed in for ``--file-results DIR``, or None."""
+    if not getattr(args, "file_results", None):
+        return None
+    from .file_results_page import FileResultsSite
+
+    return FileResultsSite(args.file_results, clock=clock)
 
 
 def _registers_site(args, clock: Callable[[], float]):

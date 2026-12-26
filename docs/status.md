@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
-summary_of: outline:sha256:29c4461cc6dff1ec
+summary_of: outline:sha256:1ca438ee0762c83c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -1062,6 +1062,53 @@ To turn it on, in this order:
 3. Set `status_hub_approved_dir` to that folder and deploy the hub.
 4. Add the menu entry to `views.yml`:
    `{id: approved, title: "Approved, not done yet", panel: approved, group: private, tlp: red}`.
+
+### Who works on what page
+
+`hnx status serve --fleet-record DIR` adds `/work`, in the private tier only (the `work` panel,
+`tlp: red`; role variable `status_hub_fleet_record_dir`). It draws `DIR/fleet-record.json`, the
+[fleet record](orchestration-telemetry.md) (`hnx orchestration fleet-record fold`,
+[`schemas/status/fleet_record.schema.json`](../schemas/status/fleet_record.schema.json)): what waits
+for you, what is being worked on, what else is blocked, what is ready, handed over and ended, the
+runs of each agent, and when each source was read. It only reads.
+
+- A part that was not measured says so, with the time its source was last read; it never reads as
+  "nothing". Rows the record had to cut are counted.
+- A source read more than 30 minutes ago is marked old. When all are, the page says that it shows
+  how things stood then.
+- A board step (`PRJ-001.2`) shows its title and links to the card when the hub has the board
+  register (`--registers`); other ids are shown short.
+- A file that is missing, not a plain file, larger than 256 KiB, not of the schema or from the
+  future gives one sentence that says which.
+
+### Files handed in page
+
+`hnx status serve --file-results DIR` adds `/file-results` (the `file-results` panel, `tlp: red`;
+role variable `status_hub_file_results_dir`): one card for each submission of the malware sandbox,
+newest first, at most 50. It reads `DIR/file-results.json`
+([`schemas/status/file_results.schema.json`](../schemas/status/file_results.schema.json), draft),
+whose `lines` are the `hnx_triage` objects of the AssemblyLine module's triage log. For example
+(`triage.log.1` is the part before the last rotation, once there is one):
+
+```sh
+jq -s '{schema: "homelabnext.file_results/1", written_at: (now | todate),
+        lines: [.[-500:][].hnx_triage]}' triage.log.1 triage.log > file-results.json
+```
+
+- **The file is untrusted.** Each line is checked field by field; a line that fails, or that has a
+  time still to come, is dropped and counted, and nothing of it is shown.
+- The verdict word is computed from the score: 1000 malicious, 500 highly suspicious, 100
+  suspicious, 0 informative, below 0 safe. These are the module's defaults; a changed
+  `assemblyline_verdict_*` does not reach the page.
+- The page says when the file was last delivered; one delivered or written more than an hour ago is
+  marked old. A short job may never be seen as running. A sandbox that stopped writing its log
+  looks like one that got no file.
+
+To turn either page on: install a release that has it (an older one refuses the `panel:`), deliver
+the file into a folder the hub's group can read (an entry of `status_hub_pulls` can fetch it), set
+the role variable, and add the menu entry to `views.yml`:
+`{id: work, title: Who works on what, panel: work, group: private, tlp: red}` or
+`{id: file-results, title: Files handed in, panel: file-results, group: private, tlp: red}`.
 
 ### Baselines page
 

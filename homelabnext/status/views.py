@@ -107,6 +107,10 @@ PAGE_PANELS = {
     "changes": "/changes",
     # the approved items that wait (homelabnext.status.approved), served with ``--approved DIR``
     "approved": "/approved",
+    # who works on what (homelabnext.status.work_page), served with ``--fleet-record DIR``, and the
+    # malware sandbox's submissions (.file_results_page), with ``--file-results DIR``
+    "work": "/work",
+    "file-results": "/file-results",
 }
 STRATEGY_PANELS = frozenset({"strategy", "requirements", "objectives", "rfis"})
 MAP_PANELS = frozenset({"topology", "dataflow", "architecture", "roadmap"})
@@ -117,6 +121,7 @@ REGISTER_PANELS = frozenset({"kanban", "lessons", "runbooks", "invariants"})
 BRIEF_PANELS = frozenset({"brief"})
 CHANGES_PANELS = frozenset({"changes"})
 APPROVED_PANELS = frozenset({"approved"})
+DELIVERED_PANELS = frozenset({"work", "file-results"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -141,6 +146,7 @@ WITHHELD_PANELS = (
     | BRIEF_PANELS
     | CHANGES_PANELS
     | APPROVED_PANELS
+    | DELIVERED_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -665,7 +671,10 @@ def _page_available(
     brief: bool = False,
     changes: bool = False,
     approved: bool = False,
+    delivered: frozenset[str] = frozenset(),
 ) -> bool:
+    if panel in DELIVERED_PANELS:
+        return panel in delivered
     if panel in APPROVED_PANELS:
         return approved
     if panel in CHANGES_PANELS:
@@ -707,6 +716,7 @@ def build_status(
     brief: bool = False,
     changes: bool = False,
     approved: bool = False,
+    delivered: Iterable[str] = (),
 ) -> dict[str, Any]:
     """The ``status.json`` document (see the module docstring).  ``agents``: the summary tier's
     sessions (``{"sessions", "counts"}``) when an activity store is configured, else None.
@@ -717,7 +727,8 @@ def build_status(
     ``projects``: the Projects page is served (a projects directory is configured);
     ``orchestration``: the Orchestration page is served (a telemetry store is configured);
     ``registers``: the register pages (Kanban, Lessons, Runbooks, Invariants) are served (a
-    register directory is configured)."""
+    register directory is configured);
+    ``delivered``: the pages of :data:`DELIVERED_PANELS` whose file's folder is configured."""
     if capability_pages is None:
         from homelabnext.conform.registry import CAPABILITIES
 
@@ -727,6 +738,7 @@ def build_status(
     modules = _modules(specs, obs, sources, capability_pages)
     menu, panels = [], {}
     served_maps = frozenset(maps)
+    with_file = frozenset(delivered)
     for v in views["menu"]:
         if v.get("panel") in PAGE_PANELS:
             entry = {
@@ -748,6 +760,7 @@ def build_status(
                     brief=brief,
                     changes=changes,
                     approved=approved,
+                    delivered=with_file,
                 ),
             }
             if v.get("group"):

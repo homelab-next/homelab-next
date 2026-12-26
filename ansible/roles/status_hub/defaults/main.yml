@@ -160,6 +160,14 @@ status_hub_applies_dir: ""
 # serves the page "Approved, not done yet"; empty: no page. As above, the menu entry (views.yml,
 # panel: approved) only once a release that knows this variable is installed.
 status_hub_approved_dir: ""
+# the folder the fleet record is delivered into (fleet-record.json, schemas/status/fleet_record,
+# readable by the hub's user): serves the page "Who works on what"; empty: no page. The menu entry
+# (views.yml, panel: work) only once a release that knows this variable is installed.
+status_hub_fleet_record_dir: ""
+# the folder file-results.json is delivered into (schemas/status/file_results, made from the
+# AssemblyLine module's triage log): serves the page "Files handed in"; empty: no page. The menu
+# entry (panel: file-results) as above.
+status_hub_file_results_dir: ""
 # the HUD's value history (one SQLite file the collector writes and the hub reads); empty: no history
 status_hub_hud_history: ""
 # the lab's own views (a file on the controller replacing the built-in two-entry menu)

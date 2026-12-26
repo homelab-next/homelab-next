@@ -173,6 +173,12 @@ def _t(v: Any, limit: int = MAX_TEXT) -> str:
     return s if len(s) <= limit else s[:limit] + " ... (truncated)"
 
 
+def _words(v: Any) -> str:
+    """A title as one short line of plain words: the board's few tags taken out, not drawn."""
+    text = " ".join(html.unescape(_ALLOWED_TAG.sub("", _t(v, 200))).split())
+    return text if len(text) <= 90 else text[:89] + "\u2026"
+
+
 def _inline(v: Any) -> str:
     """Escaped text that keeps a fixed list of formatting tags (``<code>`` ``<strong>`` ``<b>``
     ``<em>`` ``<i>``, no attributes); links lose their tag and keep their text, and every other
@@ -771,6 +777,26 @@ class RegistersSite:
         if isinstance(hit[1], RegisterError):
             raise hit[1]
         return hit[1]
+
+    def step_names(self) -> dict[str, tuple[str, str]]:
+        """Step id (``PRJ-001.2``) to its title in a few words and the card ``/kanban?id=`` opens:
+        the step's own card, else its project.  Empty when the board cannot be read."""
+        try:
+            rows = self._load("/kanban").rows
+        except RegisterError:
+            return {}
+        out: dict[str, tuple[str, str]] = {}
+        own: dict[str, tuple[str, str]] = {}
+        for r in rows:
+            cid = _t(r.d.get("id"), 40)
+            if not cid:
+                continue
+            if _STEP_ID.fullmatch(cid):
+                own[cid] = (_words(r.d.get("short") or r.d.get("title")), cid)
+            for s in _steps_of(r.d):
+                if n := _t(s.get("n"), 6):
+                    out[f"{cid}.{n}"] = (_words(s.get("short") or s.get("text")), cid)
+        return {k: v for k, v in (out | own).items() if v[0]}
 
     def criterion_titles(self) -> dict[str, str]:
         """Criterion id to its title in words (its statement when it has none); empty when the
