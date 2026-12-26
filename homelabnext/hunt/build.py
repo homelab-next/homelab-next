@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from homelabnext.detections.attack import KnownIdSnapshot
@@ -35,6 +35,9 @@ _LEAD_KEYS = frozenset(
     {"topic", "summary", "attack_techniques", "detection_logic", "telemetry_needed"}
 )
 _ENTRY_KEYS = frozenset({"behavior", "observable"})
+#: a field's name as a producer writes it: no address, path or file, so nothing the lead names
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
+_NUMBER = re.compile(r"[-+]?\d+(?:\.\d+)?%?\Z")
 #: the planner reads this much of one text
 _PLANNER_CUT = 4000
 _SPAN = re.compile(r"`([^`]*)`")
@@ -49,6 +52,7 @@ _IGNORABLE = re.compile(
     "\U000e0000-\U000e0fff]"
 )
 _MAX_LINES = 60
+_MAX_NUMBERS = 20
 
 
 def _visible(text: str) -> str:
@@ -81,7 +85,7 @@ def _strings(value: Any) -> list[str]:
         elif isinstance(v, Mapping):
             for k, x in v.items():
                 stack.append(x)
-                if k not in _ENTRY_KEYS:
+                if not _FIELD_NAME.match(str(k)):
                     stack.append(str(k))
         elif isinstance(v, list | tuple):
             stack += v
@@ -96,9 +100,10 @@ def _plain_token(token: str) -> str:
 
 def _unread(lead: Mapping[str, Any], searched: set[str]) -> list[str]:
     """A line for each thing the lead's texts name that no read searches for: a backticked span, or
-    a word that looks like an address, a path, a name with a dot, a switch or a number; and a line
-    for a text the planner cut."""
+    a word that looks like an address, a path, a name with a dot or a switch; one line for all bare
+    numbers; and a line for a text the planner cut.  A field's own name is not something named."""
     lines: dict[str, None] = {}
+    numbers: dict[str, None] = {}
     for key, value in lead.items():
         if key in _NOT_TEXT:
             continue
@@ -109,7 +114,7 @@ def _unread(lead: Mapping[str, Any], searched: set[str]) -> list[str]:
             ]
         texts = _strings(value)
         if key not in _LEAD_KEYS:
-            texts = [str(key), *texts] if texts else []
+            texts = [*([] if _FIELD_NAME.match(str(key)) else [str(key)]), *texts] if texts else []
         for text in texts:
             if len(text) > _PLANNER_CUT:
                 lines[f"{key}: text past {_PLANNER_CUT} characters was not read"] = None
@@ -120,8 +125,16 @@ def _unread(lead: Mapping[str, Any], searched: set[str]) -> list[str]:
                 if len(word) > 1 and _THING.search(word) and word.lower() not in _NOT_THINGS:
                     named.append(word)
             for name in named:
-                if name and _plain_token(name) not in searched:
+                if not name or _plain_token(name) in searched:
+                    continue
+                if _NUMBER.match(name):
+                    numbers[name[:20]] = None
+                else:
                     lines[f"{bp.clean(name, 80)}: named, not searched for"] = None
+    if numbers:
+        some = list(numbers)[:_MAX_NUMBERS]
+        more = f" and {len(numbers) - len(some)} more" if len(numbers) > len(some) else ""
+        lines = {f"bare numbers ({', '.join(some)}{more}): named, not searched for": None, **lines}
     return list(lines)
 
 
@@ -245,14 +258,16 @@ def build_cards(
     leads: Sequence[Any], known: KnownIdSnapshot, **settings: Any
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """The cards of ``leads`` and, per reason, how many leads made none."""
+    return _collect(leads, lambda lead: build_card(lead, known, **settings), "not a lead")
+
+
+def _collect(
+    documents: Sequence[Any], one: Callable[[Mapping[str, Any]], tuple], not_one: str
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
     cards: dict[str, dict[str, Any]] = {}
     without: dict[str, int] = {}
-    for lead in leads:
-        card, why = (
-            build_card(lead, known, **settings)
-            if isinstance(lead, Mapping)
-            else (None, "not a lead")
-        )
+    for doc in documents:
+        card, why = one(doc) if isinstance(doc, Mapping) else (None, not_one)
         if card is None:
             without[why] = without.get(why, 0) + 1
         else:

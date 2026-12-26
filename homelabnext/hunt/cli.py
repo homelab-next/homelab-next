@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx hunt propose --leads-file F --attack-snapshot F [--config F] [--days N] --json``
+"""``hnx hunt propose [--leads-file F] [--report-file F ...] --attack-snapshot F [--config F] [--days N]
+--json``
 ``hnx hunt run --hypothesis FILE --config FILE --print [--now T]``
 
 ``propose`` prints the hypothesis cards of the leads in F (a JSON list, or a mapping with
-``leads``) and how many leads made none, and why.  It reads no lake and stores nothing.
+``leads``) and how many leads made none, and why.  A report file is one research record
+(``hnx-cti-research/1``); its cards are in the same list and the reports without one are counted by
+reason under ``reports_without_a_card``.  It reads no lake and stores nothing.
 
 ``run`` hunts one card, read-only, and prints the result with its one verdict.  It files nothing
 and asks nobody: whoever runs it has decided to.  The config is one YAML or JSON file::
@@ -35,7 +38,7 @@ from homelabnext.lake.ceiling import CeilingError
 from homelabnext.lake.errors import LakeError
 from homelabnext.retro.model import RetroError
 
-from . import build, model
+from . import build, model, report
 from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, READER, red_grant, run_card
 
 __all__ = ["main"]
@@ -105,7 +108,10 @@ def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="hnx hunt", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("propose", help="print the hypothesis cards of some leads; stores nothing")
-    p.add_argument("--leads-file", required=True)
+    p.add_argument("--leads-file")
+    p.add_argument(
+        "--report-file", action="append", default=[], help="one research record (repeatable)"
+    )
     p.add_argument("--config", help="for hunt.ignore_domains and hunt.ignore_networks")
     p.add_argument(
         "--attack-snapshot", required=True, help="the known technique ids (detections.attack)"
@@ -122,20 +128,28 @@ def _parser() -> argparse.ArgumentParser:
 
 def _propose(ns: argparse.Namespace) -> dict[str, Any]:
     hunt = _config(ns.config, lake=False)[1] if ns.config else {}
-    doc = _json(ns.leads_file)
+    if not ns.leads_file and not ns.report_file:
+        raise _Usage("give --leads-file, --report-file or both")
+    doc = _json(ns.leads_file) if ns.leads_file else []
     leads = doc.get("leads") if isinstance(doc, dict) else doc
     if not isinstance(leads, list):
         raise _Usage("the leads file is a list, or a mapping with a leads list")
     if not 1 <= ns.days <= model.MAX_DAYS:
         raise _Usage(f"--days is 1 to {model.MAX_DAYS}")
+    known = load_snapshot(ns.attack_snapshot)
     cards, without = build.build_cards(
         leads,
-        load_snapshot(ns.attack_snapshot),
+        known,
         ignore_domains=hunt.get("ignore_domains") or (),
         ignore_networks=hunt.get("ignore_networks") or (),
         days=ns.days,
     )
-    return {"cards": cards, "without_a_card": without}
+    if not ns.report_file:
+        return {"cards": cards, "without_a_card": without}
+    more, reports = report.build_report_cards(
+        [_json(f) for f in ns.report_file], known, days=ns.days
+    )
+    return {"cards": cards + more, "without_a_card": without, "reports_without_a_card": reports}
 
 
 def _run(

@@ -1,14 +1,15 @@
 ---
 summary: "Intel to hunts: the hypothesis card of a threat lead (`hnx hunt propose`), the read-only hunt of one card (`hnx hunt run`) and its verdicts."
-summary_of: outline:sha256:ab7ca6964c72bde3
+summary_of: outline:sha256:df51ce69de6331b1
 ---
 # Intel to hunts
 
-One threat lead becomes one **hypothesis card**; a person reads it; the card is hunted, read-only.
+One threat lead, or one research report, becomes one **hypothesis card**; a person reads it; the card is hunted, read-only.
 This first part is the card and the hunt. It files nothing, stores nothing and schedules nothing.
 
 ```
 hnx hunt propose --leads-file examples/hunt/leads.json --attack-snapshot examples/hunt/attack-ids.yml --json
+hnx hunt propose --report-file examples/hunt/report.json --attack-snapshot examples/hunt/attack-ids.yml --json
 hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
 ```
 
@@ -25,13 +26,31 @@ hnx hunt run --hypothesis card.json --config examples/hunt/config.yml --print
   and shown only as quoted lines.
 - `not_hunted` lists what the lead named and no read covers: everything the planner leaves out, an
   md5 or sha1 (no table holds one), an unknown technique id, a cut text, and any backticked span or
-  address-, path- or number-like word in the lead's texts that is not searched for. `dropped` is the
+  address- or path-like word in the lead's texts that is not searched for. Bare numbers share one
+  line, and the names of the lead's fields are not listed. `dropped` is the
   entries the planner and the technique check left out, with their reasons.
 - `coverage` and `already_checked` are taken from the lead document when it carries them,
   otherwise every technique is `unknown`.
 - `plan` is what a hunt reads: technique ids (and their parents), and one read per observable, table
   and way to match. It has a digest. `run` rebuilds the plan from the card and refuses a card whose
   plan differs, so a card cannot name a table or a column of its own.
+
+## A card from a research report
+
+`--report-file` takes one record of module `cti-research` (`hnx-cti-research/1`). The report is text a
+model wrote from web pages and nobody has reviewed, so little of it is used:
+
+- Only a run that ended `ok`, marked `amber` or lower.
+- A technique counts when its id stands in a sentence of the report (its source lists are left out),
+  the ATT&CK snapshot knows it, and that sentence cites a page by number which the report's appended
+  source list and the record's `sources` both hold. Those pages are the card's `source.urls`.
+- Confidence is always `low`: the record states none. The reasons say that the report is unreviewed,
+  and when every cited page is MITRE ATT&CK's own, that the use of the technique is the report's claim.
+- The sentences are shown as quoted lines. Nothing named in them is searched for, so a hunt of such a
+  card reads only the findings tagged with its techniques, and a clean negative is weak.
+- The id comes from the report's run id, so one report never makes a second card.
+
+A report without a card is counted by reason under `reports_without_a_card`. That is not an error.
 
 ## The hunt
 

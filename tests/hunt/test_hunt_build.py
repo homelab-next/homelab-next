@@ -379,6 +379,23 @@ def test_numbers_and_keys_inside_a_lead_are_read(over, named):
     assert any(named in line for line in card(**over)["not_hunted"])
 
 
+def test_bare_numbers_share_one_line_and_field_names_are_no_things():
+    c = card(
+        detection_logic=["seen 15 times on port 4444, +2.1, 0.70 and 90%"],
+        selection_score=9.5,
+        affected_products=[{"product_name": "x", "fixed_in": "build 7.x"}],
+    )
+    said = c["not_hunted"]
+    [line] = [x for x in said if x.startswith("bare numbers (")]
+    for number in ("15", "4444", "+2.1", "0.70", "90%", "9.5"):
+        assert number in line
+    assert sum("4444" in x for x in said) == 1
+    assert not any(name in x for x in said for name in ("selection_score", "product_name"))
+    assert any(x.startswith("7.x:") for x in said)
+    many = card(detection_logic=[" ".join(str(n) for n in range(100, 150))])["not_hunted"]
+    assert any("and 30 more)" in x for x in many)
+
+
 def test_a_list_column_of_nulls_is_not_a_value_in_the_engines_dialect():
     at = datetime(2026, 1, 1, tzinfo=UTC)
     sql = plan.window_sql(
