@@ -48,7 +48,9 @@ from typing import Any
 try:
     from homelabnext import _paths
 except ImportError:  # copied alone to a guest (agent-runtime-hermes), which has no homelabnext: _paths.py lies beside this file
-    _spec = importlib.util.spec_from_file_location("hnx_paths", Path(__file__).with_name("_paths.py"))
+    _spec = importlib.util.spec_from_file_location(
+        "hnx_paths", Path(__file__).with_name("_paths.py")
+    )
     _paths = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_paths)
 
