@@ -112,11 +112,9 @@ def test_the_lab_targets_pass_every_check_against_a_conforming_gateway(monkeypat
         assert run.error is None, run.error
         assert sorted(r.check for r in run.results if not r.ok) == []
         assert {r.check for r in run.results} >= set(GATEWAY_CHECKS)
-        # nothing skipped but the turn-records checks (the lab targets name no window known to
-        # hold turns yet; follow-up: a recorded call per lab run, docs/orchestration-telemetry.md),
-        # the tlp-ceiling check (the lab's gateway has no role that leaves the lab) and the
-        # tlp-admit checks (LiteLLM cannot read a request's X-HNX-TLP label), and the Messages
-        # route's (anthropic-messages, anthropic-tools: only the lab's own gateway serves it)
+        # nothing skipped but what the lab-in-a-box target does not declare: the turn-records
+        # checks (its spec has no telemetry reader), the tlp-ceiling and tlp-admit checks (no role
+        # leaves the lab) and the Messages route's. inference-own-gateway.yml covers them all
         skipped = {r.check for r in run.results if r.status != "pass"}
         assert {r.status for r in run.results if r.check in skipped} <= {"skip"}
         assert skipped == {

@@ -77,7 +77,8 @@ LAB_PATHS: tuple[str, ...] = (
     "schemas/",
     "profiles/",
     "examples/",
-    "orchestrator/",  # the controller image's Go module (compose/lab-in-a-box/orchestrator)
+    "orchestrator/",  # the Go module of the controller and gateway images
+    "modules/gateway/image/",  # the gateway profile's Dockerfile (and its .dockerignore)
     "pyproject.toml",
     "constraints/",
     # step-level inputs (hand-listed: see above): the editable install and the capability registry

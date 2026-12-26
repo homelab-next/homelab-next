@@ -69,8 +69,6 @@ Filled from [the template](_template.md).
   processes would each allow the full budget, so a restart loop is a limit bypass.
 - **Usage records can be lost** (low): a full queue drops records (counted and logged), a write
   failure loses the group and a crash loses the queue; no rotation, and the file is on the same host.
-- **LiteLLM is still in the test stack** (low): the lab-in-a-box `gateway` profile and CI's
-  `lab-gateway` job run the third-party proxy, which this model does not cover.
 - **A role's `max_context_tokens` is carried but not enforced** (low): the backend enforces its own limit.
 - **The example unit is not a deployment** (low): nothing in this repository checks that the lab's
   private unit keeps the same hardening.
