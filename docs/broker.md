@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:80bf0633debac431
+summary_of: outline:sha256:8b150b32721abc8f
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
