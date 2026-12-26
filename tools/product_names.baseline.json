@@ -240,9 +240,9 @@
    "trino": 1
   },
   "compose/lab-in-a-box/smoke_checks.py": {
-   "iceberg": 8,
+   "iceberg": 2,
    "prometheus": 5,
-   "trino": 14,
+   "trino": 5,
    "uptime-kuma": 1
   },
   "compose/lab-in-a-box/targets/lake-catalog.yml": {

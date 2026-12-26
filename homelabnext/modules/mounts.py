@@ -26,6 +26,7 @@ What is not read is listed under "Not seen" in docs/modules/data.md.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import posixpath
 import re
@@ -39,7 +40,7 @@ import yaml
 from homelabnext._yaml import BudgetedLoader, ExpansionRefused, expanded_cost
 from homelabnext.modules.limits import DATA_ROOT
 
-__all__ = ["Found", "data_roots", "declared", "judge", "scan"]
+__all__ = ["Found", "data_roots", "declared", "judge", "scan", "timer_names"]
 
 #: an unresolvable expression and a path nothing names are two kinds of problem
 UNRESOLVED = "cannot be resolved"
@@ -453,9 +454,11 @@ def _reduce(text: str, role: _Role, local: dict, depth: int) -> list[Any]:
 # --- reading a role --------------------------------------------------------------------------
 
 
+@functools.lru_cache(maxsize=4096)
 def _load(text: str) -> Any:
     """YAML with libyaml where there is one (these are megabytes of task files), held to the
-    shared expansion budget: an alias or merge bomb is refused before it is constructed."""
+    shared expansion budget: an alias or merge bomb is refused before it is constructed.  The
+    mount and the storage rule read the same files, so a document is kept: nothing changes one."""
     if text.count("[") + text.count("{") > 20_000 or re.search(r"^[ \t-]{200}", text, re.M):
         raise ExpansionRefused(problem="nested too deeply")
     loader = getattr(yaml, "CSafeLoader", BudgetedLoader)(text)
@@ -533,8 +536,10 @@ def _unit_text(text: str) -> bool:
 
 
 class _Scan:
-    def __init__(self, module: str, mod_dir: Path) -> None:
+    def __init__(self, module: str, mod_dir: Path, texts: dict[Path, str] | None = None) -> None:
         self.module, self.dir = module, mod_dir
+        #: files already read in this run, shared with the storage rule
+        self.texts = {} if texts is None else texts
         self.role = _Role(module)
         self.mounts: set[Found] = set()
         self.readonly: set[str] = set()
@@ -797,7 +802,8 @@ class _Scan:
 
     # the role
 
-    def run(self, role_dir: Path) -> None:
+    def load_role(self, role_dir: Path) -> tuple[list, list[tuple[str, dict]]]:
+        """The role's documents and tasks, its names defined for the evaluator."""
         self.role = _Role(self.module)
         docs: list[tuple[str, str, Any]] = []
         for part in ("defaults", "vars", "tasks", "handlers"):
@@ -831,6 +837,10 @@ class _Scan:
         ):
             if name not in self.role.scope:
                 self.role.define(name, value)
+        return docs, tasks
+
+    def run(self, role_dir: Path) -> None:
+        docs, tasks = self.load_role(role_dir)
         for part, file, doc in docs:
             if part in ("defaults", "vars"):
                 for node in _walk(doc):
@@ -930,11 +940,14 @@ class _Scan:
     def read(self, path: Path, file: str) -> str | None:
         from homelabnext.modules.loader import Unreadable, read_bytes
 
+        if path in self.texts:
+            return self.texts[path]
         try:
             data = read_bytes(path, follow=False)
             if len(data) > _MAX_FILE:
                 raise Unreadable("too large")
-            return data.decode("utf-8")
+            text = self.texts[path] = data.decode("utf-8")
+            return text
         except (OSError, Unreadable, UnicodeDecodeError) as exc:
             self.problems.add(f"{file}: {UNRESOLVED}: not read ({exc.__class__.__name__})")
             return None
@@ -959,10 +972,12 @@ def _exempt(path: str, roots: Iterable[str]) -> bool:
     )
 
 
-def scan(module: str, mod_dir: Path) -> tuple[list[Found], list[str], int]:
+def scan(
+    module: str, mod_dir: Path, texts: dict[Path, str] | None = None
+) -> tuple[list[Found], list[str], int]:
     """The persistent mounts the module's roles make (one per path, with the first file that makes
     it), what could not be read or resolved, and the number of roles read."""
-    s = _Scan(module, mod_dir)
+    s = _Scan(module, mod_dir, texts)
     roles_dir = mod_dir / "roles"
     roles = sorted(p for p in roles_dir.iterdir() if p.is_dir()) if roles_dir.is_dir() else []
     for role_dir in roles:
@@ -993,6 +1008,68 @@ def scan(module: str, mod_dir: Path) -> tuple[list[Found], list[str], int]:
         if not _exempt(f.path, roots):
             first.setdefault(f.path, f)
     return list(first.values()), sorted(s.problems), len(roles)
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    for child in (
+        value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    ):
+        yield from _strings(child)
+
+
+def timer_names(module: str, mod_dir: Path, role: str) -> tuple[set[str], bool]:
+    """The timers (names without ``.timer``) a role names: its unit files and templates, the
+    ``.timer`` strings of its defaults, vars and tasks, and the names its systemd tasks render;
+    and whether some such text cannot be resolved.  A ``state: absent`` task installs nothing."""
+    s = _Scan(module, mod_dir)
+    role_dir = mod_dir / "roles" / role
+    docs, tasks = s.load_role(role_dir)
+    names = {
+        p.name.removesuffix(".j2").removesuffix(".timer")
+        for p in role_dir.rglob("*")
+        if p.name.removesuffix(".j2").endswith(".timer")
+    }
+    unread = bool(s.problems)
+
+    def add(text: str, bindings: list[dict]) -> set[str]:
+        nonlocal unread
+        out: set[str] = set()
+        for local in bindings:
+            try:
+                out |= {_text(v) for v in _template(text, s.role, local)}
+            except (Unresolved, RecursionError):
+                unread = True
+        names.update(
+            posixpath.basename(v).removesuffix(".timer") for v in out if v.endswith(".timer")
+        )
+        return out
+
+    for part, _, doc in docs:
+        if part in ("defaults", "vars"):
+            for text in _strings(doc):
+                if ".timer" in text:
+                    add(text, [{}])
+    for _, task in tasks:
+        # every mapping is walked, so a module's arguments are seen on their own too
+        if any((_params(v) or {}).get("state") == "absent" for v in (task, *task.values())):
+            continue
+        try:
+            bindings = _bind(task, s.role)
+        except (Unresolved, RecursionError):
+            bindings = [{}]
+        # a block's own tasks are walked on their own
+        own = {k: v for k, v in task.items() if k not in ("block", "rescue", "always")}
+        for text in _strings(own):
+            # "name.{{ item }}" renders a unit pair from one line
+            if ".timer" in text or ".{{" in text:
+                add(text, bindings)
+        unit = _module_action(task, "systemd", "systemd_service", "service")
+        name = unit.get("name") if isinstance(unit, dict) else None
+        if isinstance(name, str) and "{{" in name and not add(name, bindings):
+            unread = True
+    return names, unread
 
 
 def _declared(module: str, path: str) -> list[str]:

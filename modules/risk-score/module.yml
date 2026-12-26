@@ -42,6 +42,7 @@ contributes:
     - file: roles/risk_score
   scheduler_jobs:
     - timer: timer:risk_score/risk-score-run
+      unit: hnx-risk-score-run
   preflight:
     - {role: role:risk_score, hook: readiness}
   docs:

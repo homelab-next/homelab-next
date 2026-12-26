@@ -44,7 +44,9 @@ def test_the_public_tree_loads_clean_with_it(capsys):
 def test_its_files_are_what_the_manifest_contributes():
     c = DOC["contributes"]
     assert [e["file"] for e in c["roles"]] == ["roles/risk_score"]
-    assert c["scheduler_jobs"] == [{"timer": "timer:risk_score/risk-score-run"}]
+    assert c["scheduler_jobs"] == [
+        {"timer": "timer:risk_score/risk-score-run", "unit": "hnx-risk-score-run"}
+    ]
     for e in c["docs"]:
         assert (MODULE / e["file"]).is_file(), e
     for hook in ("install", "upgrade", "remove"):

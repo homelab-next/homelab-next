@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
 
 // Zones is a tree's own layout, from configuration (the controller's scope block). Nothing here
@@ -116,11 +118,11 @@ func (z Zones) Validate() (Zones, error) {
 			return Zones{}, fmt.Errorf("denied root: %w", err)
 		}
 		if strings.Contains(strings.TrimSuffix(r, "/"), "/") {
-			return Zones{}, fmt.Errorf("%w: denied root %q must be one top-level directory", ErrBadPrefix, clipPath(r))
+			return Zones{}, fmt.Errorf("%w: denied root %q must be one top-level directory", ErrBadPrefix, pathin.ClipPath(r))
 		}
 		key := strings.ToLower(strings.TrimSuffix(r, "/"))
 		if seen[key] {
-			return Zones{}, fmt.Errorf("%w: denied root %q is listed twice", ErrBadPrefix, clipPath(r))
+			return Zones{}, fmt.Errorf("%w: denied root %q is listed twice", ErrBadPrefix, pathin.ClipPath(r))
 		}
 		seen[key] = true
 	}
@@ -136,7 +138,7 @@ func (z Zones) Validate() (Zones, error) {
 	}
 	for _, n := range z.ReservedNames {
 		if n == "" || n != strings.TrimSpace(n) || strings.Contains(n, "/") {
-			return Zones{}, fmt.Errorf("%w: reserved name %q must be a plain non-empty name", ErrBadPrefix, clipPath(n))
+			return Zones{}, fmt.Errorf("%w: reserved name %q must be a plain non-empty name", ErrBadPrefix, pathin.ClipPath(n))
 		}
 	}
 	z.sealed = v
@@ -165,7 +167,7 @@ func (z *zoneSet) prefix(prefix string, writable bool) error {
 		first, _, _ := strings.Cut(strings.TrimSuffix(prefix, "/"), "/")
 		for _, r := range z.deniedRoots {
 			if strings.EqualFold(first, strings.TrimSuffix(r, "/")) {
-				return fmt.Errorf("%w: %q is in the %s/ zone, which is never writable", ErrBadPrefix, clipPath(prefix), strings.TrimSuffix(r, "/"))
+				return fmt.Errorf("%w: %q is in the %s/ zone, which is never writable", ErrBadPrefix, pathin.ClipPath(prefix), strings.TrimSuffix(r, "/"))
 			}
 		}
 	}
@@ -200,17 +202,17 @@ func (z Zones) ValidateVerdictPrefix(prefix string) error {
 		return errNotValidated
 	}
 	if v.findingsRoot == "" {
-		return fmt.Errorf("%w: verdict directory %q: no findings root is configured", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: verdict directory %q: no findings root is configured", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	if err := v.dirPrefix(prefix); err != nil {
 		return err
 	}
 	if prefix == v.findingsRoot || !Within(prefix, []string{v.findingsRoot}) {
-		return fmt.Errorf("%w: verdict directory %q must lie under %s", ErrBadPrefix, clipPath(prefix), v.findingsRoot)
+		return fmt.Errorf("%w: verdict directory %q must lie under %s", ErrBadPrefix, pathin.ClipPath(prefix), v.findingsRoot)
 	}
 	for _, s := range v.sharedWrite {
 		if Within(prefix, []string{s}) || Within(s, []string{prefix}) {
-			return fmt.Errorf("%w: verdict directory %q overlaps %q, which every lane writes", ErrBadPrefix, clipPath(prefix), s)
+			return fmt.Errorf("%w: verdict directory %q overlaps %q, which every lane writes", ErrBadPrefix, pathin.ClipPath(prefix), s)
 		}
 	}
 	return nil

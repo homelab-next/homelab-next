@@ -78,6 +78,10 @@ How to read it:
   can be tied to gets none of its requirements. Notes say so, in the output and in
   `boot-order.json` (`notes`), which also names the inputs the run was not given.
 
+The lab-in-a-box rehearses this order every night, after a clean stop and after a kill
+([the cold start](architecture.md), `smoke.sh --cold-start` and `--power-cut`; a pull request does not run them). It rehearses the
+reference stack, not your lab.
+
 A cycle means two or more things each wait for the other, and there is no order. The output names
 the cycle and why each edge exists. To break it, pick the row that can really start without the
 other and declare it on that row in `services.yml`:

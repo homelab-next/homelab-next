@@ -53,6 +53,10 @@ from pathlib import Path
 from typing import Any
 
 TIMEOUT = 20
+#: the lake catalog of the query engine's configuration
+CATALOG = "iceberg"
+#: the table the cold-start rehearsal writes before a stop and reads after the restart
+MARKER = f"{CATALOG}.coldstart.marker"
 USER = {"X-Trino-User": "lab-smoke"}
 
 
@@ -90,7 +94,7 @@ def expect(status: int, ok: tuple[int, ...], what: str, out: Any = None) -> None
         raise CheckError(f"{what}: HTTP {status} {str(out)[:200]}")
 
 
-def trino_run(base: str, sql: str) -> list[list[Any]]:
+def query_run(base: str, sql: str) -> list[list[Any]]:
     """Run one statement to completion through the REST protocol and return its rows."""
     status, doc = http("POST", f"{base}/v1/statement", raw=sql.encode(), headers=USER)
     expect(status, (200,), f"trino submit {sql[:40]!r}", doc)
@@ -110,6 +114,18 @@ def trino_run(base: str, sql: str) -> list[list[Any]]:
         expect(status, (200,), "trino poll", doc)
 
 
+def write_marker(base: str, token: str) -> None:
+    """One row: its table's metadata lives in the database, its data in the object store."""
+    query_run(base, f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.coldstart")
+    query_run(base, f"DROP TABLE IF EXISTS {MARKER}")
+    query_run(base, f"CREATE TABLE {MARKER} (token varchar)")
+    query_run(base, f"INSERT INTO {MARKER} VALUES ('{token}')")
+
+
+def read_marker(base: str) -> list[list[Any]]:
+    return query_run(base, f"SELECT token FROM {MARKER}")
+
+
 def check_object_store(b: Mapping[str, str]) -> str:
     status, out = http("GET", f"{b['object-store-admin']}/health")
     expect(status, (200,), "object-store admin health", out)
@@ -126,20 +142,20 @@ def check_lake_catalog(b: Mapping[str, str]) -> str:
 
 def check_lake_query(b: Mapping[str, str]) -> str:
     base = b["lake-query"]
-    if trino_run(base, "SELECT 1") != [[1]]:
+    if query_run(base, "SELECT 1") != [[1]]:
         raise CheckError("SELECT 1 did not return 1")
     # end to end: engine -> REST catalog -> object store, then clean up
-    trino_run(base, "CREATE SCHEMA IF NOT EXISTS iceberg.smoke")
+    query_run(base, f"CREATE SCHEMA IF NOT EXISTS {CATALOG}.smoke")
     try:
-        trino_run(base, "DROP TABLE IF EXISTS iceberg.smoke.t")
-        trino_run(base, "CREATE TABLE iceberg.smoke.t (id integer, label varchar)")
-        trino_run(base, "INSERT INTO iceberg.smoke.t VALUES (1, 'a'), (2, 'b')")
-        got = trino_run(base, "SELECT count(*) FROM iceberg.smoke.t")
+        query_run(base, f"DROP TABLE IF EXISTS {CATALOG}.smoke.t")
+        query_run(base, f"CREATE TABLE {CATALOG}.smoke.t (id integer, label varchar)")
+        query_run(base, f"INSERT INTO {CATALOG}.smoke.t VALUES (1, 'a'), (2, 'b')")
+        got = query_run(base, f"SELECT count(*) FROM {CATALOG}.smoke.t")
         if got != [[2]]:
             raise CheckError(f"round trip returned {got}, expected [[2]]")
     finally:
-        trino_run(base, "DROP TABLE IF EXISTS iceberg.smoke.t")
-        trino_run(base, "DROP SCHEMA IF EXISTS iceberg.smoke")
+        query_run(base, f"DROP TABLE IF EXISTS {CATALOG}.smoke.t")
+        query_run(base, f"DROP SCHEMA IF EXISTS {CATALOG}.smoke")
     return "SELECT 1 and an Iceberg create/insert/count round trip"
 
 

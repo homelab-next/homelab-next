@@ -83,7 +83,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
@@ -115,9 +114,6 @@ var ErrTooLarge = errors.New("file larger than the allowed size")
 // tmpPrefix names the temporary files of a write in flight. Listings skip it, so a concurrent
 // list never shows a half-written file under its temporary name.
 const tmpPrefix = ".safefs-tmp-"
-
-// maxEchoedPath bounds the caller-supplied path echoed into any error.
-const maxEchoedPath = 256
 
 // testHook, when non-nil, is called at the named race windows: "read-opened" (the final file is
 // open, not yet fstat-ed), "read-done" (its content is read, not yet re-verified),
@@ -171,19 +167,6 @@ func (f FS) errUnsafe(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", f.unsafeErr(), fmt.Sprintf(format, a...))
 }
 
-// ClipPath bounds a caller-supplied path for an error message: at most maxEchoedPath bytes, cut
-// on a rune boundary, with a marker giving the full length.
-func ClipPath(rel string) string {
-	if len(rel) <= maxEchoedPath {
-		return rel
-	}
-	cut := maxEchoedPath
-	for cut > 0 && !utf8.RuneStart(rel[cut]) {
-		cut--
-	}
-	return fmt.Sprintf("%s...[%d bytes]", rel[:cut], len(rel))
-}
-
 // relErr drops the absolute path a *PathError or *LinkError carries and labels the bare errno
 // with the caller's relative path.
 func (f FS) relErr(op, rel string, err error) error {
@@ -195,7 +178,7 @@ func (f FS) relErr(op, rel string, err error) error {
 	if errors.As(err, &le) {
 		err = le.Err
 	}
-	return fmt.Errorf("%s %s %s: %w", f.label(), op, ClipPath(rel), err)
+	return fmt.Errorf("%s %s %s: %w", f.label(), op, pathin.ClipPath(rel), err)
 }
 
 // split cleans rel (a leading "/" removed, then path.Clean) and returns its components. Root
@@ -203,7 +186,7 @@ func (f FS) relErr(op, rel string, err error) error {
 func (f FS) split(rel string) ([]string, error) {
 	clean, ok := pathin.Clean(rel)
 	if !ok {
-		return nil, fmt.Errorf("%s path %q is not a path inside the %s", f.label(), ClipPath(rel), f.label())
+		return nil, fmt.Errorf("%s path %q is not a path inside the %s", f.label(), pathin.ClipPath(rel), f.label())
 	}
 	return strings.Split(clean, "/"), nil
 }
@@ -290,11 +273,11 @@ func (f FS) openDirs(dirs []string, rel string, create bool) (*dirChain, error) 
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
 			c.close()
-			return nil, f.errUnsafe("%s has a symlink component (%s); the %s refuses to traverse symlinks", ClipPath(rel), ClipPath(name), f.label())
+			return nil, f.errUnsafe("%s has a symlink component (%s); the %s refuses to traverse symlinks", pathin.ClipPath(rel), pathin.ClipPath(name), f.label())
 		}
 		if !fi.IsDir() {
 			c.close()
-			return nil, fmt.Errorf("%s open %s: %s is not a directory", f.label(), ClipPath(rel), ClipPath(name))
+			return nil, fmt.Errorf("%s open %s: %s is not a directory", f.label(), pathin.ClipPath(rel), pathin.ClipPath(name))
 		}
 		next, err := cur.OpenRoot(name)
 		if err != nil {
@@ -305,12 +288,12 @@ func (f FS) openDirs(dirs []string, rel string, create bool) (*dirChain, error) 
 		if err != nil || !os.SameFile(fi, got) {
 			next.Close()
 			c.close()
-			return nil, f.errUnsafe("%s: directory %s changed while it was being opened", ClipPath(rel), ClipPath(name))
+			return nil, f.errUnsafe("%s: directory %s changed while it was being opened", pathin.ClipPath(rel), pathin.ClipPath(name))
 		}
 		if !m.same(c.mount) {
 			next.Close()
 			c.close()
-			return nil, f.errUnsafe("%s: directory %s is a mount point (bind or other mount); the %s refuses to cross mounts", ClipPath(rel), ClipPath(name), f.label())
+			return nil, f.errUnsafe("%s: directory %s is a mount point (bind or other mount); the %s refuses to cross mounts", pathin.ClipPath(rel), pathin.ClipPath(name), f.label())
 		}
 		c.roots = append(c.roots, next)
 	}
@@ -320,13 +303,13 @@ func (f FS) openDirs(dirs []string, rel string, create bool) (*dirChain, error) 
 // checkRegular applies the rules for the final object to an fstat of the opened descriptor.
 func (f FS) checkRegular(rel string, pre, got fs.FileInfo) error {
 	if !got.Mode().IsRegular() {
-		return fmt.Errorf("%s open %s: not a regular file", f.label(), ClipPath(rel))
+		return fmt.Errorf("%s open %s: not a regular file", f.label(), pathin.ClipPath(rel))
 	}
 	if pre != nil && !os.SameFile(pre, got) {
-		return f.errUnsafe("%s changed while it was being opened", ClipPath(rel))
+		return f.errUnsafe("%s changed while it was being opened", pathin.ClipPath(rel))
 	}
 	if n := nlink(got); n > 1 {
-		return f.errUnsafe("%s has %d hard links; the %s refuses multiply-linked files", ClipPath(rel), n, f.label())
+		return f.errUnsafe("%s has %d hard links; the %s refuses multiply-linked files", pathin.ClipPath(rel), n, f.label())
 	}
 	return nil
 }
@@ -389,13 +372,13 @@ func (f FS) readOnce(c *dirChain, dir *os.Root, name, rel string, maxBytes int64
 		return nil, false, f.relErr("read", rel, err)
 	}
 	if pre.Mode()&fs.ModeSymlink != 0 {
-		return nil, false, f.errUnsafe("%s is a symlink, refusing to read through it", ClipPath(rel))
+		return nil, false, f.errUnsafe("%s is a symlink, refusing to read through it", pathin.ClipPath(rel))
 	}
 	if pre.IsDir() {
-		return nil, false, fmt.Errorf("%s read %s: is a directory, use list instead", f.label(), ClipPath(rel))
+		return nil, false, fmt.Errorf("%s read %s: is a directory, use list instead", f.label(), pathin.ClipPath(rel))
 	}
 	if !pre.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%s read %s: not a regular file", f.label(), ClipPath(rel))
+		return nil, false, fmt.Errorf("%s read %s: not a regular file", f.label(), pathin.ClipPath(rel))
 	}
 	// O_NONBLOCK: a FIFO swapped in after the Lstat must not hang the open (the fstat below then
 	// refuses it as not regular)
@@ -410,16 +393,16 @@ func (f FS) readOnce(c *dirChain, dir *os.Root, name, rel string, maxBytes int64
 		return nil, false, f.relErr("read", rel, err)
 	}
 	if got.Mode().IsRegular() && !os.SameFile(pre, got) && nlink(got) <= 1 {
-		return nil, true, f.errUnsafe("%s changed while it was being opened", ClipPath(rel))
+		return nil, true, f.errUnsafe("%s changed while it was being opened", pathin.ClipPath(rel))
 	}
 	if err := f.checkRegular(rel, pre, got); err != nil {
 		return nil, false, err
 	}
 	if m, err := fileMount(fh); err != nil || !m.same(c.mount) {
-		return nil, false, f.errUnsafe("%s is on a different mount than the %s root", ClipPath(rel), f.label())
+		return nil, false, f.errUnsafe("%s is on a different mount than the %s root", pathin.ClipPath(rel), f.label())
 	}
 	if maxBytes > 0 && got.Size() > maxBytes {
-		return nil, false, fmt.Errorf("%w: %s is %d bytes (limit %d)", f.tooLargeErr(), ClipPath(rel), got.Size(), maxBytes)
+		return nil, false, fmt.Errorf("%w: %s is %d bytes (limit %d)", f.tooLargeErr(), pathin.ClipPath(rel), got.Size(), maxBytes)
 	}
 	limit := got.Size() + 1
 	if maxBytes > 0 && limit > maxBytes+1 {
@@ -430,14 +413,14 @@ func (f FS) readOnce(c *dirChain, dir *os.Root, name, rel string, maxBytes int64
 		return nil, false, f.relErr("read", rel, err)
 	}
 	if maxBytes > 0 && int64(len(data)) > maxBytes {
-		return nil, false, fmt.Errorf("%w: %s grew past %d bytes while being read", f.tooLargeErr(), ClipPath(rel), maxBytes)
+		return nil, false, fmt.Errorf("%w: %s grew past %d bytes while being read", f.tooLargeErr(), pathin.ClipPath(rel), maxBytes)
 	}
 	hook("read-done", rel)
 	if err := VerifyOpened(dir, name, fh); err != nil {
 		if errors.Is(err, ErrReplaced) {
-			return nil, true, f.errUnsafe("%s kept being replaced while it was being read; refusing what was read", ClipPath(rel))
+			return nil, true, f.errUnsafe("%s kept being replaced while it was being read; refusing what was read", pathin.ClipPath(rel))
 		}
-		return nil, false, f.errUnsafe("%s changed while it was being read (%v); refusing what was read", ClipPath(rel), err)
+		return nil, false, f.errUnsafe("%s changed while it was being read (%v); refusing what was read", pathin.ClipPath(rel), err)
 	}
 	return data, false, nil
 }
@@ -504,7 +487,7 @@ func (f FS) write(rel string, content []byte, noClobber bool) error {
 	defer c.close()
 	dir, name := c.last(), parts[len(parts)-1]
 	if strings.HasPrefix(name, tmpPrefix) {
-		return fmt.Errorf("%s write %s: reserved name", f.label(), ClipPath(rel))
+		return fmt.Errorf("%s write %s: reserved name", f.label(), pathin.ClipPath(rel))
 	}
 	f.sweepStaleTemps(dir, path.Join(parts[:len(parts)-1]...))
 
@@ -512,16 +495,16 @@ func (f FS) write(rel string, content []byte, noClobber bool) error {
 	switch {
 	case err == nil:
 		if pre.Mode()&fs.ModeSymlink != 0 {
-			return f.errUnsafe("%s already exists as a symlink, refusing to write through it", ClipPath(rel))
+			return f.errUnsafe("%s already exists as a symlink, refusing to write through it", pathin.ClipPath(rel))
 		}
 		if !pre.Mode().IsRegular() {
-			return fmt.Errorf("%s write %s: exists and is not a regular file", f.label(), ClipPath(rel))
+			return fmt.Errorf("%s write %s: exists and is not a regular file", f.label(), pathin.ClipPath(rel))
 		}
 		if n := nlink(pre); n > 1 {
-			return f.errUnsafe("%s has %d hard links; the %s refuses multiply-linked files", ClipPath(rel), n, f.label())
+			return f.errUnsafe("%s has %d hard links; the %s refuses multiply-linked files", pathin.ClipPath(rel), n, f.label())
 		}
 		if noClobber {
-			return fmt.Errorf("%s write %s: %w", f.label(), ClipPath(rel), fs.ErrExist)
+			return fmt.Errorf("%s write %s: %w", f.label(), pathin.ClipPath(rel), fs.ErrExist)
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return f.relErr("write", rel, err)

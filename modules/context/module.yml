@@ -83,7 +83,7 @@ contributes:
   services:
     - file: registry/services.yml
   scheduler_jobs:
-    - {timer: timer:context/reindex}
+    - {timer: timer:context/reindex, unit: hnx-context-reindex}
   preflight:
     - {role: role:context, hook: readiness}
   docs:

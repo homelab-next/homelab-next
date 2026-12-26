@@ -151,7 +151,9 @@ def test_the_trino_retention_values_are_the_lakes():
 @pytest.mark.static
 def test_the_timer_is_a_scheduler_job_of_the_role_that_installs_it():
     m = manifest("trino")
-    assert m["contributes"]["scheduler_jobs"] == [{"timer": "timer:trino/lake-maintenance"}]
+    assert m["contributes"]["scheduler_jobs"] == [
+        {"timer": "timer:trino/lake-maintenance", "unit": "hnx-lake-maintenance"}
+    ]
     assert {"cap:notify", "cap:lake-catalog", "cap:object-store"} <= {
         c["cap"] for c in m["requires"]["capabilities"]
     }

@@ -32,7 +32,7 @@ grants:     {publish: [...], egress: {<module>: {<host role>: [internet|external
              internet_facing: {<module>: [<host role>]}, secrets: {<reader>: [secret:...]},
              public_routes: {<module>: [<row>]}, shared_config: {<module>: [cap:idp|cap:edge|cap:remote-admin]},
              units: {<module>: [<unit>]}, upstreams: {<module>: [cap:broker|cap:idp|cap:remote-admin]},
-             cloud_models: {<module>: [mdl:<role>]}}
+             cloud_models: {<module>: [mdl:<role>]}, storage: {<module>: [{what, why}]}}   # storage.md
 scope:      {trusted: {wan, nets, tooling}, target, exclude: {unattended_mutation, offensive}}
 lab_table_namespaces: [{namespace, why}]          # the lake namespaces that are the lab's own
 lab_volumes: [{name, why}]                        # mounts and volumes the lab keeps (census)

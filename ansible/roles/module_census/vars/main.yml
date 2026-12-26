@@ -16,3 +16,21 @@ module_census_data_root: /var/lib/hnx-modules
 module_census_docker: docker
 module_census_podman: podman
 module_census_mountinfo: /proc/self/mountinfo
+# the readers of the labelled kinds: a role var, so an inventory cannot repoint one (a test
+# overrides these paths with extra vars); the settings and references are the site's (defaults)
+module_census_modules_dir: "{{ role_path }}/../../../modules"
+module_census_secrets_reader_file: "{{ role_path }}/../{{ module_census_secrets_reader }}/files/census_read.py"
+module_census_nft: nft
+module_census_readers:
+  - kind: sso_clients
+    file: "{{ module_census_modules_dir }}/{{ module_census_sso_reader }}/census/{{ module_census_sso_reader }}_read.py"
+    settings: "{{ module_census_sso_settings }}"
+    ref: "{{ module_census_sso_secret_ref }}"
+  - kind: dns_records
+    file: "{{ module_census_modules_dir }}/{{ module_census_dns_reader }}/census/{{ module_census_dns_reader }}_read.py"
+    settings: "{{ module_census_dns_settings }}"
+    ref: "{{ module_census_dns_secret_ref }}"
+  - kind: secrets
+    file: "{{ module_census_secrets_reader_file }}"
+    settings: "{{ module_census_secrets_settings }}"
+    ref: "{{ module_census_secrets_secret_ref }}"

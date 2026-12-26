@@ -195,6 +195,45 @@ caller with the header above, and `alert-intake` also refuses an event whose `so
 instance's. The canary rule's alerts carry `det:` canary ids; the intake closes those itself and
 they never page.
 
+### The alert sender
+
+A manager release that starts no integration script (5.0 has neither the daemon nor its directory) leaves the
+webhook above with nobody to run it. `wazuh_alert_sender_enabled: true` (default false; it needs
+`wazuh_alert_forward_url` and `wazuh_textfile_dir`) installs `hnx-wazuh-alert-sender.service` instead. It follows
+`manager/logs/alerts/alerts.json`, one alert a line in the 4.x form, so on such a release something has to write that
+stream. The lines go through the same `custom-hnx-alert.py`: the same event, the same event id, the same level and
+rule list. Were both on, the intake would record each alert once.
+
+- **Place.** The file (known by a digest of its first line) and the byte after the last line read. A stream that is
+  rolled by renaming it to `alerts-<time>.json` in the same directory is followed through every file; names must sort
+  by time. The product's own daily rotation (`alerts/<year>/...`) is not followed. A renamed file that ends inside a
+  line is not left until nothing changed in it for 10 seconds, so a writer still at work can finish it; then the
+  half line counts in `..._unreadable_total` and the next file is read.
+- **Nothing lost.** An event is on disk in the outbox before the place moves on, and leaves it when the intake
+  answered. At 500 waiting events reading stops until the intake is back; the stream keeps the rest, so nothing is
+  evicted. A new alert is tried at once, the waiting ones after 2 to 60 seconds.
+- **Nothing twice.** The ids of the last 5000 sent events are kept. If the machine dies between the intake's answer and
+  the note of it, the event goes again under the same id and the intake answers *duplicate*.
+- **Refused for good** (a 4xx that is not held): the event stays as `outbox/<event id>.refused` and is counted until a
+  person deletes it.
+- **An alert without a level** is sent as level 12 and counted: nobody knows how serious it is.
+- **The first start** begins with the oldest line there is. `wazuh_alert_sender_from_end: true` begins after what the
+  stream holds at that moment, for example the alerts of rule tests before a cutover. Later starts never look at it.
+
+It runs as its own user with no way to write anything but its state (`/var/lib/hnx-wazuh-alert-sender`) and its
+metrics file, and with no access to the host's logs (the number of the manager's group may be another group's there); the `Authorization` value is a systemd credential from a root-only file. It needs the runtime release at
+`/opt/hnx/current` (role `hnx_runtime`) and verifies the intake's certificate against the **host's** trust store
+(`wazuh_alert_forward_ca_file` is a path inside the manager's container and does not apply). Switched off again, all of
+it goes except the state directory. The role refuses that while the outbox still holds alerts: nothing else would send
+or show them.
+
+It writes `siem_alert_sender.prom`: `siem_alert_sender_checked_timestamp_seconds` (when the stream could last be read),
+`..._last_sent_timestamp_seconds`, `..._waiting`, `..._oldest_waiting_age_seconds`, `..._refused`, `..._unread_bytes`, and
+the totals `..._lines_total`, `..._sent_total`, `..._repeated_total`, `..._unreadable_total`, `..._without_level_total`,
+`..._gaps_total`. The liveness timer reads both outboxes, the webhook's and the sender's, so `SiemAlertDeliveryStalled` goes on
+working and an alert the webhook left behind at the change stays visible. `SiemAlertSenderStopped`, `SiemAlertSenderRefused`
+and `SiemAlertSenderLoss` ([prometheus](../prometheus/README.md)) watch the sender itself.
+
 ## Native rules
 
 ADR-0006 decision 4 and ADR-0049 decision 2: a detection is Sigma unless Sigma cannot carry it, and a

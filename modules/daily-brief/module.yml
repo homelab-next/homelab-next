@@ -39,6 +39,7 @@ contributes:
     - file: roles/daily_brief
   scheduler_jobs:
     - timer: timer:daily_brief/daily-brief-run
+      unit: hnx-daily-brief-run
   preflight:
     - {role: role:daily_brief, hook: readiness}
   docs:

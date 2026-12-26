@@ -10,8 +10,10 @@
 package pathin
 
 import (
+	"fmt"
 	"path"
 	"strings"
+	"unicode/utf8"
 )
 
 // Climbs reports whether a cleaned relative path (path.Clean's result) leaves the folder it is
@@ -53,4 +55,22 @@ func IsDots(name string) bool { return name == "." || name == ".." }
 // "a/bc"). Both are cleaned paths of the same kind (both absolute, or both relative to one folder).
 func Under(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// maxEchoedPath bounds a caller's path quoted back in an error, so a huge path does not become a
+// huge error on every call.
+const maxEchoedPath = 256
+
+// ClipPath bounds a caller's path for an error message; it does not clean it. A path of at most
+// maxEchoedPath bytes comes back as it is. A longer one is cut there, on a rune boundary, with a
+// marker giving its full length; bytes that are no UTF-8 cost at most the length of one rune.
+func ClipPath(p string) string {
+	if len(p) <= maxEchoedPath {
+		return p
+	}
+	cut := maxEchoedPath
+	for cut > maxEchoedPath-utf8.UTFMax && !utf8.RuneStart(p[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s...[%d bytes]", p[:cut], len(p))
 }

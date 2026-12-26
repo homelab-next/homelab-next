@@ -177,6 +177,13 @@ MAX_SOCKETS = 16384
 #: the name of a labelled object as its system holds it (a client id, a DNS name, a rule comment,
 #: a secret path): printable ASCII, never a control character or a space
 OBJECT_NAME_RE = re.compile(r"[A-Za-z0-9*_][A-Za-z0-9._:/@*+=-]{0,252}")
+#: the role setting that turns on the reader of each labelled kind
+LABELLED_SETTINGS = {
+    "sso_clients": "module_census_sso_reader",
+    "dns_records": "module_census_dns_reader",
+    "firewall_rules": "module_census_firewall_become",
+    "secrets": "module_census_secrets_reader",
+}
 #: the most labelled objects one kind may list (across every host)
 MAX_LABELLED = 65536
 #: one lake table as the catalog listing reports it, ``<namespace>.<name>`` (the inventory's
@@ -617,6 +624,7 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
     tables: set[str] = set()
     labelled: dict[str, dict[str, str | None]] = {}
     labelled_hosts = 0
+    ruleset_unread: list[str] = []
     catalogs = 0
     tables_left = 0
     volumes: list[dict[str, Any]] = []
@@ -662,11 +670,16 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             mcp |= found_mcp
             stale_notes += absent
             mcp_hosts += 1
+        if "firewall_rules" not in doc.get("labelled", {}):
+            ruleset_unread.append(host)
         if "labelled" in doc:
             labelled_hosts += 1
-            for kind, held in parse_labelled(doc["labelled"], host).items():
+            found_labelled = parse_labelled(doc["labelled"], host)
+            for kind, held in found_labelled.items():
+                # read and found empty is read: the kind is there with nothing in it
+                seen = labelled.setdefault(kind, {})
                 for name, label in held.items():
-                    if labelled.setdefault(kind, {}).setdefault(name, label) != label:
+                    if seen.setdefault(name, label) != label:
                         raise CensusError(
                             f"{host}: {kind} {ld._shown(name)} is labelled differently by "
                             "another host"
@@ -717,10 +730,16 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             f"read labelled objects ({', '.join(sorted(labelled))}) on {labelled_hosts} host(s): "
             f"{sum(map(len, labelled.values()))} object(s)"
         )
-    unread = [k for k in ld.LABELLED_KINDS if k not in labelled]
-    if unread:
+    notes += [
+        f"no host's census read {k} (labelled objects; {LABELLED_SETTINGS[k]}): not gathered"
+        for k in ld.LABELLED_KINDS
+        if k not in labelled
+    ]
+    partly = "firewall_rules" in labelled and bool(ruleset_unread)
+    if partly:
         notes.append(
-            "no host's census read " + ", ".join(unread) + " (labelled objects): not gathered"
+            f"firewall rules were read on {len(hosts) - len(ruleset_unread)} of {len(hosts)} "
+            "host(s): the other hosts' rules are not compared"
         )
     if volume_hosts:
         fit_volumes(volumes)
@@ -763,6 +782,10 @@ def gather(directory: str | Path) -> tuple[dict[str, Any], list[str]]:
             if kind in labelled
         }
     inventory["not_gathered"] = [k for k in ld.GATHERABLE_KINDS if k not in gathered]
+    if partly:
+        inventory["partly_read"] = {
+            "firewall_rules": {"hosts": len(hosts), "not_read": ruleset_unread}
+        }
     inventory["listening"] = listening
     if volume_hosts:
         inventory["volumes"] = volumes

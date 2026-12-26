@@ -387,6 +387,26 @@ Then, in this order, with the root token still set:
 5. **Revoke the root token**: `bao token revoke -self`. A later repair that needs root generates
    one from the shares through the admin socket (next section) and revokes it afterwards.
 
+## The census reader
+
+`hnx modules check --running` can judge the secrets the lab holds
+([what the census gathers](../../../docs/modules/census.md)). Its identity lists names and reads
+metadata, never a value: the policy is [`files/census-policy.hcl`](files/census-policy.hcl), for
+[`files/census_read.py`](files/census_read.py).
+An operator with a root token applies it (from the root of this repository):
+
+```sh
+bao policy write hnx-census ansible/roles/openbao/files/census-policy.hcl
+bao write auth/approle/role/hnx-census token_policies=hnx-census \
+  token_ttl=5m token_max_ttl=10m token_type=service secret_id_ttl=720h
+bao read -field=role_id auth/approle/role/hnx-census/role-id     # role_id in the census settings
+bao write -f -field=secret_id auth/approle/role/hnx-census/secret-id \
+  | bao kv put -mount=secret openbao/census-secret-id value=-
+```
+
+The `secret_id` expires: rotate it like the snapshot principal's, and give the deploy's policy
+`read` on `secret/data/openbao/census-secret-id`, since the census looks it up as the deploy.
+
 ## A new root token (the admin socket)
 
 Since OpenBao 2.5.3 the unauthenticated `/sys/generate-root/*` endpoints are disabled on every

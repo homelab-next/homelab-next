@@ -100,8 +100,11 @@ def test_units_are_the_union_of_what_every_host_reports_enabled(tmp_path):
         "no host lists an installed MCP client configuration (module_census_mcp_configs): "
         "MCP servers not gathered",
         "no host's census listed a lake catalog (module_census_catalog_url): tables not gathered",
-        "no host's census read sso_clients, dns_records, firewall_rules, secrets (labelled "
-        "objects): not gathered",
+        *(
+            f"no host's census read {k} (labelled objects; {census.LABELLED_SETTINGS[k]}): "
+            "not gathered"
+            for k in LABELLED
+        ),
         "no host's census listed what it persists: volumes not gathered",
     ]
     # what it writes is a valid inventory
