@@ -699,7 +699,7 @@ derives the engine from the runtime or the model's name: without either it is no
 summary tier only. `runs.json` is a list of runs: `now` (everything heard in the last 6 hours),
 `w:<run>` for each workflow run and `s:<session>` for each session outside one. `events.json` gives
 one run (`run`, `agents`, `events`), `next` (send it as `after`), `more` (ask again at once),
-`reset` (the cursor was not known: these events are from the start) and `truncated` (a cap cut
+`reset` (the cursor's event is gone: these events are from the start) and `truncated` (a cap cut
 something). Unknown run: `404`; a bad parameter: `400`. An agent's `state` is the session state
 above; `engine` and `model` read `not reported` when nobody said, and `run.tokens` is `null`. Caps
 and the run rules: ADR-0067. Code: `homelabnext.status.agents.board`.

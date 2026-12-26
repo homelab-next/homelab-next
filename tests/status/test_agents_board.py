@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 
 import pytest
 from agent_helpers import (
@@ -98,6 +99,7 @@ def test_signed_in_gets_json_that_is_never_stored(served, store):
         ("run=now&run=now", 400),
         ("run=now&after=-1", 400),
         ("run=now&after=x", 400),
+        ("run=now&after=12", 400),
     ],
 )
 def test_bad_and_unknown_requests(served, store, query, code):
@@ -203,10 +205,10 @@ def test_a_hostile_agent_id_gives_a_safe_session_of_its_own(agent_id):
         return got[0]["session_id"]
 
     sid = child(agent_id)
-    assert sid.startswith("main-1:a-") and len(sid) <= 128
+    assert sid.startswith("main-1:a-") and len(sid) <= 80  # the longest id a public page shows
     assert sid != child(f"{agent_id}-other")
     long = "s" * 128
-    assert len(child(agent_id, long)) <= 128
+    assert len(child(agent_id, long)) <= 80
     assert child(agent_id, long) != child("b", long)
 
 
@@ -258,7 +260,40 @@ def test_the_cursor_gives_late_events_and_bounds_an_answer(store, site, monkeypa
     store.add([summary(4, t=T0 - 60)], via="test")  # older than all, arriving last
     late = site.events("now", rest["next"])
     assert [e["t"] for e in late["events"]] == [int((T0 - 60) * 1000)] and late["reset"] is False
-    assert site.events("now", 10**12)["reset"] is True
+    lost = site.events("now", "999999.00000000")
+    assert lost["reset"] is True and len(lost["events"]) == 2 and lost["more"] is True
+
+
+def test_a_number_used_again_after_a_purge_or_in_a_new_store_is_noticed(store, site):
+    store.add([summary(1)], via="test")
+    store.add([summary(2, session="late", t=T0 - 60)], via="test")
+    cursor = site.events("now")["next"]
+    with store._db() as db:  # what a purge of the late batch leaves
+        db.execute("DELETE FROM summary WHERE session_id = 'late'")
+    store.add([summary(3, session="new")], via="test")
+    said = site.events("now", cursor)
+    assert said["reset"] is True and {e["who"] for e in said["events"]} == {"s-1", "new"}
+    assert site.events("now", said["next"])["reset"] is False
+
+
+def test_a_long_chain_of_parents_is_walked_once(store, site):
+    n = 5000
+    rows = {
+        f"s{i}": {"parent_session_id": f"s{i + 1}" if i + 1 < n else None, "workflow": None}
+        for i in range(n)
+    }
+    rows[f"s{n - 2}"]["workflow"] = WF
+    started = time.process_time()
+    found = board._families(rows)
+    assert time.process_time() - started < 1
+    assert found["s0"] == (f"s{n - 1}", WF) and found[f"s{n - 1}"] == (f"s{n - 1}", None)
+    circle = {"b": {"parent_session_id": "c"}, "c": {"parent_session_id": "b"},
+              "d": {"parent_session_id": "c"}}  # fmt: skip
+    got = board._families({k: {**v, "workflow": None} for k, v in circle.items()})
+    assert {root for root, _ in got.values()} == {"b"}
+    assert board._families({"x": {"parent_session_id": "gone", "workflow": WF}}) == {
+        "x": ("gone", WF)
+    }
 
 
 def test_the_lanes_of_one_answer_are_bounded(store, site, monkeypatch):

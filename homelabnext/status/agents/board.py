@@ -10,8 +10,11 @@ viewer, MIT or Apache-2.0; no code of it is here).
 ``GET /board/events.json?run=<id>&after=<cursor>``
     the run, all its agents, and its events that arrived after ``cursor`` (``0``: from the start),
     at most :data:`MAX_EVENTS` in one answer; ``next`` is the cursor for the next request and
-    ``more`` says whether it is worth asking at once.  ``404`` for a run that is not there,
-    ``400`` for a parameter that is not one.
+    ``more`` says whether it is worth asking at once.  The cursor names the event it stands at, so
+    one whose event is gone (purged, or a store that was made again) is noticed: the answer then
+    starts from the beginning and says ``reset``.  An agent that is new in an answer may have older
+    events behind the cursor: ask again from ``0``.  ``404`` for a run that is not there, ``400``
+    for a parameter that is not one.
 
 Only the summary tier is read: this module never asks the store for a detail record, so no prompt,
 command, input or output can be in an answer.  Every value is data in JSON, never markup.  States
@@ -23,6 +26,8 @@ are withheld (:data:`~homelabnext.status.views.BOARD_ROUTES`)."""
 
 from __future__ import annotations
 
+import bisect
+import hashlib
 import json
 import re
 import threading
@@ -47,7 +52,9 @@ MAX_LANES = 24
 MAX_AGENTS = 200
 MAX_EVENTS = 2000
 _JSON = "application/json"
-_CURSOR = re.compile(r"[0-9]{1,18}")
+_CURSOR = re.compile(r"0|[0-9]{1,18}\.[0-9a-f]{8}")
+#: a session's state is worked out again this often while no event arrives
+_STATE_BUCKET_S = 5.0
 _RUN = re.compile(r"now|w:[A-Za-z0-9][A-Za-z0-9._:-]{0,63}|s:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 #: tool name -> (event kind, board part, phrase).  Exact names only; a name that is not here is
@@ -117,6 +124,46 @@ def wave_event(ev: Mapping[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def _families(rows: Mapping[str, dict]) -> dict[str, tuple[str, Mapping[str, str] | None]]:
+    """session_id -> its topmost parent (heard of or not) and the nearest workflow above it, its own
+    first.  Every session is walked once, whatever the chains look like; the sessions of a circle
+    share the first name in it."""
+    done: dict[str, tuple[str, Mapping[str, str] | None]] = {}
+    for sid in rows:
+        path: dict[str, None] = {}
+        at = sid
+        while at in rows and at not in done and at not in path:
+            path[at] = None
+            at = rows[at]["parent_session_id"] or at
+        if at in done:
+            root, workflow = done[at]
+        elif at in path:  # no parent, or a circle
+            circle = list(path)[list(path).index(at) :]
+            root, workflow = min(circle), None
+        else:
+            root, workflow = at, None
+        for s in reversed(path):
+            workflow = rows[s]["workflow"] or workflow
+            done[s] = (root, workflow)
+    return done
+
+
+def _mark(number: int, event_id: str) -> str:
+    """The cursor that stands at this event."""
+    return f"{number}.{hashlib.sha256(event_id.encode('utf-8', 'replace')).hexdigest()[:8]}"
+
+
+def _after(numbered: list[tuple[int, dict[str, Any]]], cursor: str) -> int | None:
+    """How many of the events lie at or before ``cursor``; None when its event is not there."""
+    if cursor == "0":
+        return 0
+    number = int(cursor.partition(".")[0])
+    i = bisect.bisect_left(numbered, number, key=lambda e: e[0])
+    if i == len(numbered) or _mark(number, numbered[i][1]["event_id"]) != cursor:
+        return None
+    return i + 1
+
+
 def _sessions(events: list[dict[str, Any]], now: float, store: ActivityStore) -> dict[str, dict]:
     """session_id -> the hub's session row (:func:`derive_sessions`) plus what the board adds:
     ``engine``, ``workflow`` (the newest of each), ``root`` and ``run``/``lane`` (its own, else
@@ -131,16 +178,12 @@ def _sessions(events: list[dict[str, Any]], now: float, store: ActivityStore) ->
                 r[k] = ev[k]
         if "tokens_in" in ev or "tokens_out" in ev:
             r["costed"] = True
-    for sid, r in rows.items():
-        seen, at, inherited = {sid}, sid, r["workflow"]
-        while (up := (rows.get(at) or {}).get("parent_session_id")) and up not in seen:
-            seen.add(up)
-            at = up
-            if inherited is None and up in rows:
-                inherited = rows[up]["workflow"]
-        r["root"] = at
-        r["run"] = inherited["run"] if inherited else None
-        r["lane"] = inherited.get("lane") if inherited else None
+    for sid, (root, workflow) in _families(rows).items():
+        rows[sid].update(
+            root=root,
+            run=workflow["run"] if workflow else None,
+            lane=workflow.get("lane") if workflow else None,
+        )
     return rows
 
 
@@ -249,6 +292,7 @@ class BoardSite:
         self.clock = clock
         self._lock = threading.Lock()
         self._memo: tuple[Any, list[tuple[int, dict[str, Any]]]] | None = None
+        self._rows: tuple[Any, dict[str, dict]] | None = None
 
     def _numbered(self) -> list[tuple[int, dict[str, Any]]]:
         """The store's newest events, read again only when the store changed (a board that is
@@ -258,6 +302,16 @@ class BoardSite:
             if self._memo is None or self._memo[0] != token:
                 self._memo = (token, self.store.numbered_events(limit=SCAN_LIMIT))
             return self._memo[1]
+
+    def _read(self) -> tuple[list[tuple[int, dict[str, Any]]], dict[str, dict]]:
+        """The events and the sessions made of them, both read only."""
+        token = self.store.state_token(_STATE_BUCKET_S)
+        numbered = self._numbered()
+        with self._lock:
+            if self._rows is None or self._rows[0] != token:
+                rows = _sessions([e for _, e in numbered], self.clock(), self.store)
+                self._rows = (token, rows)
+            return numbered, self._rows[1]
 
     def handle(self, route: str, query: str) -> tuple[int, str, bytes, dict[str, str]] | None:
         """The answer for :data:`RUNS` or :data:`EVENTS`, or None for another route."""
@@ -274,7 +328,7 @@ class BoardSite:
             return self._reply(400, {"error": "run: one run id from /board/runs.json"})
         if len(after) != 1 or not _CURSOR.fullmatch(after[0]):
             return self._reply(400, {"error": "after: the number a previous answer gave as next"})
-        said = self.events(run[0], int(after[0]))
+        said = self.events(run[0], after[0])
         if said is None:
             return self._reply(404, {"error": "unknown run"})
         return self._reply(200, said)
@@ -286,7 +340,7 @@ class BoardSite:
 
     def runs(self) -> list[dict[str, Any]]:
         now = self.clock()
-        rows = _sessions([e for _, e in self._numbered()], now, self.store)
+        rows = self._read()[1]
         ids = dict.fromkeys(
             f"w:{r['run']}" if r["run"] is not None else f"s:{r['root']}"
             for r in sorted(rows.values(), key=lambda r: r["last_seen"], reverse=True)
@@ -295,30 +349,29 @@ class BoardSite:
         found.sort(key=lambda r: (-r["start"], r["id"]))
         return [_board(rows, NOW, now)[0], *found]
 
-    def events(self, run: str, after: int = 0) -> dict[str, Any] | None:
+    def events(self, run: str, after: str = "0") -> dict[str, Any] | None:
         """One run's answer, or None when no event of it is on the board (``now`` always is)."""
         now = self.clock()
-        numbered = self._numbered()
-        rows = _sessions([e for _, e in numbered], now, self.store)
+        numbered, rows = self._read()
         info, agents, cut = _board(rows, run, now)
         if not agents and run != NOW:
             return None
-        newest = numbered[-1][0] if numbered else 0
-        reset = after > newest  # the store began again: the cursor means nothing any more
-        if reset:
-            after = 0
+        # numbers are used again after a purge or in a new store; the event at one is not
+        start = _after(numbered, after)
+        reset = start is None
         wanted = {a["id"] for a in agents}
         events: list[dict[str, Any]] = []
-        cursor, more = after, False
-        for n, ev in numbered:
-            if n <= after:
-                continue
+        cursor, more = "0" if reset else after, False
+        last = None
+        for n, ev in numbered[start or 0 :]:
             if len(events) >= MAX_EVENTS:
                 more = True
                 break
-            cursor = n
+            last = n, ev["event_id"]
             if ev["session_id"] in wanted and (shown := wave_event(ev)):
                 events.append(shown)
+        if last:
+            cursor = _mark(*last)
         events.sort(key=lambda e: e["t"])  # stable: arrival order within one second
         return {
             "run": info,

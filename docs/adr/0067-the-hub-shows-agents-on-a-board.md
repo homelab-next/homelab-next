@@ -60,7 +60,7 @@ does its thinking, and the difference between two subagents of one type.
     as not used.
 11. **Bounded answers:** the newest 50 000 events, at most 100 runs, 24 lanes, 200 agents and
     2 000 events an answer. The cursor is the store's order of arrival, so a batch that arrives
-    late is not skipped.
+    late is not skipped, and it names its event, so a purge or a new store is noticed.
 
 ### Status of the build (2026-12-26)
 

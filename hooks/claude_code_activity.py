@@ -184,10 +184,10 @@ def child_session(session: str, agent_id: Any) -> str:
     if not _AGENT_ID.fullmatch(raw):
         part = "a-" + hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()[:24]
     child = f"{session}:{part}"
-    if len(child) <= 128:
+    if len(child) <= 80:  # the longest id a public page shows; past it two would look alike
         return child
     digest = hashlib.sha256(f"{session}\n{part}".encode()).hexdigest()[:32]
-    return f"{session[:80]}:{digest}"
+    return f"{session[:40]}:{digest}"
 
 
 def map_event(
