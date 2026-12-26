@@ -100,7 +100,7 @@ the control node:
 |---|---|
 | the interpreter's archive | `interpreter.sha256`, before it is unpacked; then the version it reports |
 | the source archive | `archive.sha256` (the patches' `applies_to`), before it is unpacked |
-| each patch, and the tree after it | the manifest's `sha256` and `patched_sha256`, by the module's own build (`homelabnext/modules/patches.py`, copied beside the helper) |
+| each patch, and the tree after it | the manifest's `sha256` and `patched_sha256`, by the module's own build (`homelabnext/modules/patches.py`, copied beside the helper with the `_paths.py` it imports) |
 | each wheel | its hash in `requirements.txt`, by pip (`--no-index --require-hashes --only-binary :all:`), into an environment of its own |
 | the runner body, the plugin, `requirements.txt` | the sha256 of each file as it is on the control node |
 

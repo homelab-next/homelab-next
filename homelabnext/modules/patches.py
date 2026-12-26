@@ -35,6 +35,7 @@ is refused.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import os
 import re
 import stat
@@ -44,7 +45,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from homelabnext import _paths
+try:
+    from homelabnext import _paths
+except ImportError:  # copied alone to a guest (agent-runtime-hermes), which has no homelabnext: _paths.py lies beside this file
+    _spec = importlib.util.spec_from_file_location("hnx_paths", Path(__file__).with_name("_paths.py"))
+    _paths = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_paths)
 
 __all__ = [
     "PATCH_DIR",

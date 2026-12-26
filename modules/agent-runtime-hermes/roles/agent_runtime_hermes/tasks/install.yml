@@ -23,6 +23,8 @@
   loop:
     - {src: hnx_agent_runtime_install.py, dest: "{{ agent_runtime_hermes_helper }}"}
     - {src: "{{ agent_runtime_hermes_patch_lib }}", dest: "{{ agent_runtime_hermes_helper_lib }}"}
+    # patches.py imports it; a guest has no homelabnext
+    - {src: "{{ agent_runtime_hermes_patch_lib | dirname | dirname }}/_paths.py", dest: "{{ agent_runtime_hermes_helper_lib | dirname }}/_paths.py"}
   loop_control:
     label: "{{ item.dest | basename }}"
 
