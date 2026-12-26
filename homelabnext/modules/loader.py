@@ -55,7 +55,7 @@ from typing import Any
 
 import yaml
 
-from homelabnext import paths, tlp
+from homelabnext import _paths, paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
@@ -620,11 +620,9 @@ def contributed_files(doc: Doc) -> Iterator[tuple[str, str]]:
 
 def _contained(mod_dir: Path, rel: str) -> str | None:
     """Why ``rel`` is not a contained regular file of the module, or None."""
-    parts = Path(rel).parts
-    for i in range(len(parts)):
-        hop = mod_dir.joinpath(*parts[: i + 1])
-        if hop.is_symlink():
-            return "reached through a symbolic link"
+    why = _paths.escape(mod_dir, rel, links=_paths.NO_LINKS)
+    if why == _paths.LINK:
+        return "reached through a symbolic link"
     p = mod_dir / rel
     try:
         st = p.lstat()
@@ -634,7 +632,7 @@ def _contained(mod_dir: Path, rel: str) -> str | None:
         return "not a regular file in the module"
     if st.st_nlink > 1:
         return "a hard link (it may alias a file outside the module)"
-    if not p.resolve().is_relative_to(mod_dir.resolve()):
+    if why:
         return "outside the module"
     return None
 

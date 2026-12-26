@@ -215,18 +215,20 @@ class FakeIntel(IntelReader):
         cut = rows[(page - 1) * limit : page * limit]
         count = len(cut) if 0 < len(cut) < limit else len(cut) + 1
         return Reply(
-            {
-                "response": {
-                    "Attribute": [
-                        {"id": str(a.id), "type": a.type, "value": a.value, "timestamp": str(a.at)}
-                        for a in cut
-                        if a.value not in self.allowed
-                    ]
-                }
-            },
+            {"response": {"Attribute": [_as_sent(a) for a in cut if a.value not in self.allowed]}},
             **({"X_Result_Count": count} if self.count_header else {}),
             **({"Date": format_datetime(self.clock, usegmt=True)} if self.clock else {}),
         )
+
+
+def _as_sent(a: Attribute) -> dict:
+    """The attribute as the platform sends it; one on a warning list carries ``warnings``."""
+    row = {"id": str(a.id), "type": a.type, "value": a.value, "timestamp": str(a.at)}
+    if a.warning:
+        row["warnings"] = [
+            {"warninglist_name": a.warning, "warninglist_category": "false_positive"}
+        ]
+    return row
 
 
 def write_settings(tmp_path: Path, *, retro: dict | None = None, **over) -> str:

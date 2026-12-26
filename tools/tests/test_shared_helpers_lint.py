@@ -204,3 +204,49 @@ def test_stale_entry_and_missing_reason(tmp_path, capsys):
 @pytest.mark.static
 def test_the_repository_has_no_private_helpers():
     assert lint.main([str(REPO)]) == 0
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "def _inside(root, rel):\n    return (root / rel).resolve().is_relative_to(root)\n",
+        "def _under(p, top):\n    return p == top or top in p.parents\n",
+        "def within(p: Path, top):\n    return top in p.parents\n",
+        "import os\ndef is_within(p, top):\n    return os.path.realpath(p).startswith(top)\n",
+        "def _contained(d, rel):\n    return (d / rel).is_symlink()\n",
+        "def _inside_root(p, r):\n    return p.resolve().is_relative_to(r)\n",
+        "def _within_root(p, r):\n    return p.resolve(strict=True)\n",
+        "def _is_path_inside(p, r):\n    return p.is_relative_to(r)\n",
+        "import os\ndef _safe_join(r, p):\n    return os.path.realpath(os.path.join(r, p))\n",
+        "import os\ndef _inside(p, r):\n    return os.path.abspath(p).startswith(r)\n",
+        "import os\ndef _inside(p, r):\n    return os.path.relpath(p, r)[:2] != '..'\n",
+        "from os.path import islink\ndef _inside(p, r):\n    return islink(p)\n",
+        "import os\ndef _inside(p, r):\n    return os.lstat(p)\n",
+    ],
+)
+def test_a_new_containment_helper_fails(src):
+    assert [f.rule for f in lint.lint_source(src, "homelabnext/x.py")] == ["paths"]
+
+
+@pytest.mark.parametrize(
+    "src,rel",
+    [
+        ("def _under(route, roots):\n    return route.startswith(roots)\n", "homelabnext/x.py"),
+        ("def within(resolver, name):\n    return resolver.resolve(name)\n", "homelabnext/x.py"),
+        ("def within(node, group):\n    return group in node.parents\n", "homelabnext/x.py"),
+        (
+            "from homelabnext import _paths\ndef _inside(r, p):\n"
+            "    _paths.escape(r, p)\n    return (r / p).resolve()\n",
+            "homelabnext/x.py",
+        ),
+        ("def _inside(p, t):\n    return t in p.parents\n", "modules/m/roles/r/files/x.py"),
+    ],
+)
+def test_what_is_not_a_private_copy(src, rel):
+    assert lint.lint_source(src, rel) == []
+
+
+def test_the_one_open_copy_is_the_brokers():
+    src = (Path(__file__).resolve().parents[2] / "homelabnext/broker/service.py").read_text()
+    found = lint.lint_source(src, "homelabnext/broker/service.py")
+    assert [f.detail for f in found if f.rule == "paths"] == ["_inside: judges a path itself"]

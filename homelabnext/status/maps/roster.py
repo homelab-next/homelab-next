@@ -30,7 +30,7 @@ from typing import Any
 
 import yaml
 
-from homelabnext import paths
+from homelabnext import _paths, paths
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.status.model import parse_iso
 
@@ -69,8 +69,8 @@ def _read(path: Path) -> Any:
 
 def _inside(root: Path, base: Path, f: Path) -> Path:
     """``f``, when it resolves inside ``root`` (``..`` and a symlink included)."""
-    top, real = root.resolve(), f.resolve()
-    if real != top and top not in real.parents:
+    # ``f`` is already joined to ``base``; the roster schema refuses an absolute pattern
+    if _paths.escape(root, f.absolute(), absolute=True):
         raise ValueError(f"{os.path.relpath(f, base)}: resolves outside {root}")
     return f
 

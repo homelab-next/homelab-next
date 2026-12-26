@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from homelabnext import _paths
 from homelabnext.reviews import Policy, evaluate, identity, missing_message
 
 __all__ = [
@@ -154,12 +155,8 @@ def lock_entry(module_dir: str | Path, manifest: Mapping[str, Any]) -> Doc:
 
 
 def _under(path: Path, roots: tuple[Path, ...]) -> bool:
-    real = os.path.realpath(path)
-    for r in roots:
-        base = os.path.realpath(r).rstrip("/")
-        if real == base or real.startswith(base + "/"):
-            return True
-    return False
+    full = Path(path).absolute()  # the loader's own directory, not a name from a manifest
+    return any(_paths.escape(r, full, absolute=True) is None for r in roots)
 
 
 def _review_problems(mid: str, reviews: Any, pinned: str) -> list[str]:

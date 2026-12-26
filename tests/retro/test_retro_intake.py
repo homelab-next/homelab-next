@@ -491,38 +491,101 @@ def test_ignore_list_values_are_stored_never_searched_with_the_reason(tmp_path):
     assert rows["bad.example.com"]["status"] == "search"
 
 
-_FLAGGED = {
-    "response": {
-        "Attribute": [
-            {
-                "id": "5",
-                "type": "domain",
-                "value": "a.example.com",
-                "timestamp": "5",
-                "Warninglist": [{"name": "x"}],
-            }
-        ]
+# The shape of a flagged attribute is read from the platform's own program (MISP 2.5.44,
+# app/Model/Warninglist.php, attachWarninglistToAttributes); the values here are made up.
+def _hit(name, category="false_positive"):
+    return {
+        "value": "a.example.com",
+        "match": "example.com",
+        "warninglist_id": "83",
+        "warninglist_name": name,
+        "warninglist_category": category,
     }
-}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="waiting on H1: no recorded reply shows how the platform flags a value, so the reader "
-    "returns warning=None and the lists are not read (docs/retro.md); when a real reply is "
-    "recorded this test is rewritten to it and the xfail removed",
+def _warned(warnings):
+    [a] = _answer([{**_raw(5, 5), "warnings": warnings}]).page("domain", since=1, until=9).rows
+    return a.warning
+
+
+@pytest.mark.parametrize(
+    ("hits", "name"),
+    [
+        ([_hit("List of x")], "List of x"),
+        ([{**_hit("List of x"), "comment": "a note"}], "List of x"),
+        ([_hit("Second by name"), _hit("First by name")], "Second by name"),
+        ([_hit("Known ones", "known")], None),
+        ([_hit("Known ones", "known"), _hit("List of x")], "List of x"),
+    ],
+    ids=["one", "with-comment", "two-takes-the-first", "known", "known-and-false-positive"],
 )
-def test_warning_list_values_are_stored_never_searched_with_the_list_name():
-    [a] = _answer(_FLAGGED["response"]["Attribute"]).page("domain", since=1, until=9).rows
-    assert a.warning == "x"
+def test_a_flagged_attribute_carries_the_name_of_its_first_false_positive_list(hits, name):
+    assert _warned(hits) == name
 
 
-def test_the_warning_lists_are_not_claimed_to_be_read(tmp_path):
+def test_an_attribute_without_warnings_is_not_flagged():
+    [a] = _answer([_raw(5, 5)]).page("domain", since=1, until=9).rows
+    assert a.warning is None
+
+
+@pytest.mark.parametrize(
+    "warnings",
+    [
+        None,
+        [],
+        {},
+        "List of x",
+        ["List of x"],
+        [{"warninglist_category": "false_positive"}],
+        [_hit("")],
+        [_hit(7)],
+        [_hit("List of x", "other")],
+        [{k: v for k, v in _hit("x").items() if k != "warninglist_category"}],
+        [_hit("List of x"), "more"],
+    ],
+)
+def test_warnings_of_an_unknown_shape_are_refused(warnings):
+    with pytest.raises(IntelError, match="warnings of an unknown shape"):
+        _warned(warnings)
+
+
+def test_every_search_asks_for_the_hits_and_does_not_enforce_the_lists():
+    sent = []
+
+    def opener(req, timeout):
+        sent.append(json.loads(req.data))
+        return Reply({"response": {"Attribute": []}})
+
+    IntelReader("https://intel.example.com", "k", "ca", opener=opener).page(
+        "domain", since=1, until=2
+    )
+    assert sent[0]["includeWarninglistHits"] == 1 and sent[0]["enforceWarninglist"] == 0
+
+
+def test_warning_list_values_are_stored_never_searched_with_the_list_name(tmp_path):
     s, eng, intel = _setup(tmp_path)
+    _go(s, eng, intel)
+    long_name = "List of " + "x" * 300
+    intel.add("domain", 1, "listed.example.com", warning="List of x")
+    intel.add("domain", 2, "long.example.com", warning=long_name)
+    intel.add("domain", 3, "other.example.com")
     out = _go(s, eng, intel)
-    assert out.as_dict()["warning_lists"] == "not read yet"
-    [a] = _answer(_FLAGGED["response"]["Attribute"]).page("domain", since=1, until=9).rows
-    assert a.warning is None  # the reader does not guess the reply's shape
+    rows = _rows(eng)
+    assert rows["listed.example.com"]["status"] == "never_searched"
+    assert rows["listed.example.com"]["reason"] == "on a warning list: List of x"
+    assert rows["long.example.com"]["reason"] == f"on a warning list: {long_name}"[:200]
+    assert rows["other.example.com"]["status"] == "search"
+    assert (
+        out.as_dict()["warning_lists"] == "2 of 3 values read are on a false-positive warning list"
+    )
+
+
+def test_no_flagged_value_does_not_claim_that_the_lists_are_on(tmp_path):
+    s, eng, intel = _setup(tmp_path)
+    assert _go(s, eng, intel).as_dict()["warning_lists"] == (
+        "0 of 0 values read are on a false-positive warning list"
+        " (also when no list is switched on in the platform)"
+    )
 
 
 def test_a_never_searched_value_is_never_in_a_statement(tmp_path):

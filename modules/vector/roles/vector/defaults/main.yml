@@ -29,6 +29,7 @@ vector_gid: 61005
 # and the group that can read them inside the container
 vector_siem_logs_dir: ""
 vector_siem_logs_gid: 999
+# a manager that renames its files needs a pattern (alerts/alerts*.json): see README "The manager renames its files"
 vector_siem_alerts_file: alerts/alerts.json
 vector_siem_archives_file: archives/archives.json
 # where the raw syslog goes on: the manager's syslog input (the module's address, never the 514 the

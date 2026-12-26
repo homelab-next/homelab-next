@@ -44,6 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from homelabnext import _paths
+
 __all__ = [
     "PATCH_DIR",
     "PATCH_SUFFIXES",
@@ -372,12 +374,12 @@ def _apply_hunks(name: str, original: list[bytes], hunks: list[tuple[int, list[b
 
 def _inside(root: Path, rel: str) -> Path:
     """``root/rel``, refused when any directory on the way, or the file itself, is a link."""
-    p = root
-    for part in PurePosixPath(rel).parts:
-        p = p / part
-        if p.is_symlink():
-            raise PatchError(f"{rel}: the patch reaches it through a symbolic link")
-    return p
+    why = _paths.escape(root, rel, links=_paths.NO_LINKS)
+    if why == _paths.LINK:
+        raise PatchError(f"{rel}: the patch reaches it through a symbolic link")
+    if why:  # _name refuses these first
+        raise PatchError(f"a patch names the path {rel!r}, which is not inside the tree")
+    return root / PurePosixPath(rel)
 
 
 def apply_patch(root: str | Path, patch: bytes) -> list[str]:
