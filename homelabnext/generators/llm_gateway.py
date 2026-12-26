@@ -524,13 +524,13 @@ def spec_from_dict(
     svc_label = str(doc.get("svc_label") or (registry.svc_label if registry else "svc"))
     service_domain = f"{svc_label}.{domain}".lower()
     if registry is not None:
-        for field, ours, theirs in (
+        for key, ours, theirs in (
             ("domain", domain, registry.domain),
             ("svc_label", svc_label, registry.svc_label),
         ):
             if str(ours).lower() != str(theirs).lower():
                 problems.append(
-                    f"{source}: {field} {ours!r} differs from the registry's {theirs!r}; "
+                    f"{source}: {key} {ours!r} differs from the registry's {theirs!r}; "
                     "the service domain comes from the registry"
                 )
     if _under_cloud_api(service_domain):
