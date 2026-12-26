@@ -26,6 +26,11 @@ them while the debt they excuse was being paid down elsewhere.  This check count
   the file): its ``allow:`` entries;
 * ``codeql-baseline``: the accepted results of ``tools/codeql.baseline.json``
   (``tools/sarif_gate.py``);
+* ``in-house-waivers``: the entry points ``docs/in-house.yml`` waives from fuzzing, reasons
+  included;
+* ``in-house-ledger``: one entry, that ledger's rows with their paths, the functions each fuzz
+  target covers, their vectors and revisit dates, so a removed row, a shrunk path, a cover dropped
+  or moved to another target, or a moved date changes its digest;
 * ``scrub-allow-markers``: the lines carrying a leak-scan suppression marker, as
   ``tools/leak_scan.py`` reads them (its own ``SUPPRESS_RE``, its own file walk);
 * ``rl009-floating-markers``: the role-file lines carrying ``# rl009-floating: <reason>``, which
@@ -247,6 +252,52 @@ def markers(root: Path) -> Markers:
     return Markers(scrub, endpoint, floating)
 
 
+IN_HOUSE = "docs/in-house.yml"
+
+
+def _ledger_rows(root: Path) -> list[dict]:
+    if not (root / IN_HOUSE).is_file():
+        return []
+    rows = _doc(root, IN_HOUSE).get("rows")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise RatchetError(f"{IN_HOUSE}: expected rows: a list of mappings")
+    return rows
+
+
+def _in_house_waivers(root: Path) -> list[str]:
+    return [
+        _canonical("waived", [r.get("id"), w])
+        for r in _ledger_rows(root)
+        for w in _entries_of(r, "waived")
+    ]
+
+
+def _in_house_ledger(root: Path) -> list[str]:
+    """One entry for the whole of what must not weaken unseen: an added row raises no count (it is
+    no exemption), and any change of these parts changes the digest."""
+    held = [
+        [
+            r.get("id"),
+            sorted(map(str, _entries_of(r, "paths"))),
+            sorted(
+                [str(t.get("target")), sorted(map(str, _entries_of(t, "covers")))]
+                for t in _entries_of(r, "fuzz")
+            ),
+            sorted(map(str, _entries_of(r, "vectors"))),
+            str(r.get("revisit")),
+        ]
+        for r in _ledger_rows(root)
+    ]
+    return [_canonical("rows", sorted(held, key=str))] if held else []
+
+
+def _entries_of(row: Any, key: str) -> list:
+    value = row.get(key) if isinstance(row, dict) else None
+    if not isinstance(value, list):
+        raise RatchetError(f"{IN_HOUSE}: {key!r} must be a list")
+    return value
+
+
 #: the lists kept in a file of entries: each is counted and digested (its sorted entries), so an
 #: entry edited in place (a glob widened, a path swapped) changes the counts file like a new one
 ENTRY_LISTS: dict[str, Callable[[Path], list[str]]] = {
@@ -255,6 +306,8 @@ ENTRY_LISTS: dict[str, Callable[[Path], list[str]]] = {
     "scripts-allow": _every_section("tools/scripts.allow.yml"),
     **{name: _gate_allow(rel) for name, rel in GATE_ALLOW_FILES.items()},
     "codeql-baseline": _codeql_baseline,
+    "in-house-waivers": _in_house_waivers,
+    "in-house-ledger": _in_house_ledger,
 }
 
 #: what the ratchet deliberately does not count, and why; tools/tests/test_allowlist_ratchet.py

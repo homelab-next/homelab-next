@@ -1,0 +1,693 @@
+# SPDX-License-Identifier: Apache-2.0
+# The security-relevant code this repository maintains itself instead of buying (ADR-0048
+# decision 5).  docs/in-house.md is generated from this file; tools/in_house_check.py holds it to
+# the tree and tools/fuzz_coverage.py holds its entry points to a fuzz target or a waiver.
+# An entry point is a function that takes text, bytes or a reader from outside the process.
+# Changing a path, a covered function, a waiver or a date shows in tools/allowlist_counts.yml.
+rows:
+  - id: gateway
+    paths:
+      - orchestrator/internal/gateway/anthropic.go
+      - orchestrator/internal/gateway/budget.go
+      - orchestrator/internal/gateway/call.go
+      - orchestrator/internal/gateway/counters.go
+      - orchestrator/internal/gateway/errors.go
+      - orchestrator/internal/gateway/fit.go
+      - orchestrator/internal/gateway/inflight.go
+      - orchestrator/internal/gateway/limits.go
+      - orchestrator/internal/gateway/messages.go
+      - orchestrator/internal/gateway/replyread.go
+      - orchestrator/internal/gateway/route.go
+      - orchestrator/internal/gateway/secrets.go
+      - orchestrator/internal/gateway/server.go
+      - orchestrator/internal/gateway/stream.go
+      - orchestrator/internal/gateway/stream_anthropic.go
+      - orchestrator/internal/gateway/stream_openai.go
+      - orchestrator/internal/gateway/tier.go
+      - orchestrator/internal/gateway/upstream.go
+      - orchestrator/internal/gateway/upstream_error.go
+      - orchestrator/internal/gateway/usage.go
+      - orchestrator/internal/gateway/watermark.go
+      - orchestrator/cmd/gateway
+      - orchestrator/internal/gatewaytag
+    does: Answers model requests under role names, with per-key scope, limits, failover and a usage log.
+    owner: '@PeteSampras'
+    why: The lab needs a small part of a general gateway, and admission by TLP label on each request.
+    alternative:
+      name: LiteLLM
+      lacks: no admission code, so it cannot read a request's TLP label; it needs a database, a salt key
+        and a provisioning step
+    entrypoints:
+      - orchestrator/internal/gateway/messages.go:chatToMessages
+      - orchestrator/internal/gateway/messages.go:messagesToChat
+      - orchestrator/internal/gateway/upstream_error.go:readUpstreamError
+      - orchestrator/internal/gateway/call.go:decodeBody
+      - orchestrator/internal/gateway/upstream.go:relayOpenAIReply
+      - orchestrator/internal/gateway/stream_openai.go:openAIStream.chunk
+      - orchestrator/internal/gatewaytag/gatewaytag.go:Valid
+      - orchestrator/internal/gatewaytag/gatewaytag.go:ValidRunID
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/gateway/messages.go:chatToMessages
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/messages_test.go
+      - entrypoint: orchestrator/internal/gateway/messages.go:messagesToChat
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/messages_test.go
+      - entrypoint: orchestrator/internal/gateway/upstream_error.go:readUpstreamError
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/upstream_error_test.go
+      - entrypoint: orchestrator/internal/gateway/call.go:decodeBody
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/server_test.go
+      - entrypoint: orchestrator/internal/gateway/upstream.go:relayOpenAIReply
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/server_test.go
+      - entrypoint: orchestrator/internal/gateway/stream_openai.go:openAIStream.chunk
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/stream_test.go
+      - entrypoint: orchestrator/internal/gatewaytag/gatewaytag.go:Valid
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gatewaytag/gatewaytag_test.go
+      - entrypoint: orchestrator/internal/gatewaytag/gatewaytag.go:ValidRunID
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gatewaytag/gatewaytag_test.go
+    vectors: []
+    adr:
+      - 0038
+    revisit: '2027-12-20'
+  - id: gateway-config
+    paths:
+      - orchestrator/internal/gateway/config.go
+      - orchestrator/internal/gateway/validate.go
+    does: Loads and checks the gateway's rendered configuration.
+    owner: '@PeteSampras'
+    why: It holds rules the configuration's JSON Schema cannot say, and only our gateway reads it.
+    alternative:
+      name: none-known
+      looked_at: the JSON Schema alone; the shared vectors name each rule the loader holds beyond it
+    entrypoints:
+      - orchestrator/internal/gateway/config.go:ParseConfig
+    fuzz:
+      - target: orchestrator/internal/gateway:FuzzParseConfig
+        covers:
+          - orchestrator/internal/gateway/config.go:ParseConfig
+    waived: []
+    vectors:
+      - conformance/fixtures/gateway_config_vectors.json
+    adr:
+      - 0038
+      - 0048
+    revisit: '2027-12-20'
+  - id: gateway-scanners
+    paths:
+      - orchestrator/internal/gateway/jsonscan.go
+      - orchestrator/internal/gateway/sse.go
+    does: Finds top-level keys of a JSON body without decoding it, and reads upstream event streams.
+    owner: '@PeteSampras'
+    why: A request body is forwarded with a few values replaced, and a stream is relayed with a bound
+      on each line.
+    alternative:
+      name: none-known
+      looked_at: the Go standard library's encoding/json, which decodes a whole document
+    entrypoints:
+      - orchestrator/internal/gateway/jsonscan.go:topLevel
+      - orchestrator/internal/gateway/sse.go:newSSEReaderSize
+    fuzz:
+      - target: orchestrator/internal/gateway:FuzzJSONScan
+        covers:
+          - orchestrator/internal/gateway/jsonscan.go:topLevel
+      - target: orchestrator/internal/gateway:FuzzSSE
+        covers:
+          - orchestrator/internal/gateway/sse.go:newSSEReaderSize
+    waived: []
+    vectors: []
+    adr:
+      - 0038
+      - 0048
+    revisit: '2027-12-20'
+  - id: tlp
+    paths:
+      - homelabnext/tlp.py
+      - homelabnext/tlp_egress.py
+      - orchestrator/internal/gateway/tlp.go
+    does: Reads TLP labels and decides what each reader and each way out may carry.
+    owner: '@PeteSampras'
+    why: The rule is the lab's own policy, held equal in Python and Go.
+    alternative:
+      name: none-known
+      looked_at: ADR-0033's alternatives, which are about the labels and their defaults, not another product
+    entrypoints:
+      - homelabnext/tlp.py:read
+      - homelabnext/tlp.py:parse
+      - homelabnext/tlp.py:read_stored
+      - homelabnext/tlp.py:parse_stored
+      - homelabnext/tlp.py:markers
+      - orchestrator/internal/gateway/tlp.go:ReadTLP
+      - orchestrator/internal/gateway/tlp.go:ParseCanonical
+      - orchestrator/internal/gateway/tlp.go:Admit
+    fuzz:
+      - target: tests/tlp/test_tlp_read_properties.py:test_every_input_reads_as_an_accepted_label_or_red
+        covers:
+          - homelabnext/tlp.py:read
+    waived:
+      - entrypoint: homelabnext/tlp.py:parse
+        reason: no fuzz target yet; reached by the example tests in tests/tlp/test_tlp.py
+      - entrypoint: homelabnext/tlp.py:read_stored
+        reason: no fuzz target yet; reached by the example tests in tests/tlp/test_tlp_corpus.py
+      - entrypoint: homelabnext/tlp.py:parse_stored
+        reason: no fuzz target yet; reached by the example tests in tests/tlp/test_tlp_corpus.py
+      - entrypoint: homelabnext/tlp.py:markers
+        reason: no fuzz target yet; reached by the example tests in tests/tlp/test_tlp_corpus.py
+      - entrypoint: orchestrator/internal/gateway/tlp.go:ReadTLP
+        reason: no Go fuzz target yet; reached by the example tests in orchestrator/internal/gateway/tlp_test.go
+      - entrypoint: orchestrator/internal/gateway/tlp.go:ParseCanonical
+        reason: no Go fuzz target yet; reached by the example tests in orchestrator/internal/gateway/tlp_test.go
+      - entrypoint: orchestrator/internal/gateway/tlp.go:Admit
+        reason: no Go fuzz target yet; reached by the example tests in orchestrator/internal/gateway/tlp_test.go
+    vectors:
+      - conformance/fixtures/tlp_admit_vectors.json
+    adr:
+      - '0033'
+    revisit: '2027-12-20'
+  - id: safefs
+    paths:
+      - orchestrator/internal/safefs
+    does: Reads, lists and writes files under one root, so the object reached is the one the path names.
+    owner: '@PeteSampras'
+    why: Paths come from a model; links, mounts and swapped components must not move an operation.
+    alternative:
+      name: none-known
+      looked_at: the Go standard library's os.Root alone, which ADR-0048 names; no ADR says what it lacks
+    entrypoints:
+      - orchestrator/internal/safefs/safefs.go:FS.ReadFile
+      - orchestrator/internal/safefs/safefs.go:FS.ListFiles
+      - orchestrator/internal/safefs/safefs.go:FS.WriteFile
+      - orchestrator/internal/safefs/safefs.go:FS.CreateFile
+      - orchestrator/internal/safefs/safefs.go:FS.Exists
+    fuzz:
+      - target: orchestrator/internal/safefs:FuzzOps
+        covers:
+          - orchestrator/internal/safefs/safefs.go:FS.ReadFile
+          - orchestrator/internal/safefs/safefs.go:FS.ListFiles
+          - orchestrator/internal/safefs/safefs.go:FS.WriteFile
+          - orchestrator/internal/safefs/safefs.go:FS.CreateFile
+    waived:
+      - entrypoint: orchestrator/internal/safefs/safefs.go:FS.Exists
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/safefs/safefs_test.go
+    vectors: []
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: pathscope
+    paths:
+      - orchestrator/internal/pathscope
+    does: Decides whether a relative path is inside an agent's writable and readable prefixes.
+    owner: '@PeteSampras'
+    why: The zones and the hidden-segment rules are this platform's own.
+    alternative:
+      name: none-known
+      looked_at: ADR-0048's decision on fuzzing and containment; it names no library for scope decisions
+    entrypoints:
+      - orchestrator/internal/pathscope/pathscope.go:CheckWrite
+      - orchestrator/internal/pathscope/pathscope.go:CheckRead
+      - orchestrator/internal/pathscope/zones.go:Zones.NewScope
+      - orchestrator/internal/pathscope/zones.go:Zones.ValidatePrefix
+      - orchestrator/internal/pathscope/zones.go:Zones.ValidateDirPrefix
+      - orchestrator/internal/pathscope/zones.go:Zones.ValidateVerdictPrefix
+      - orchestrator/internal/pathscope/pathscope.go:Within
+    fuzz:
+      - target: orchestrator/internal/pathscope:FuzzCheck
+        covers:
+          - orchestrator/internal/pathscope/pathscope.go:CheckWrite
+          - orchestrator/internal/pathscope/pathscope.go:CheckRead
+      - target: orchestrator/internal/pathscope:FuzzZones
+        covers:
+          - orchestrator/internal/pathscope/zones.go:Zones.NewScope
+          - orchestrator/internal/pathscope/zones.go:Zones.ValidatePrefix
+          - orchestrator/internal/pathscope/zones.go:Zones.ValidateDirPrefix
+          - orchestrator/internal/pathscope/zones.go:Zones.ValidateVerdictPrefix
+    waived:
+      - entrypoint: orchestrator/internal/pathscope/pathscope.go:Within
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/pathscope/containment_vectors_test.go
+    vectors:
+      - conformance/fixtures/path_containment_vectors.json
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: path-containment
+    paths:
+      - orchestrator/internal/pathin
+      - homelabnext/_paths.py
+    does: The one rule, in each language, for whether a path stays inside a folder.
+    owner: '@PeteSampras'
+    why: It takes the place of private helpers that each handled links and dot-dot in their own way.
+    alternative:
+      name: none-known
+      looked_at: ADR-0048's decision to collapse the private helpers into one; it names no library
+    entrypoints:
+      - orchestrator/internal/pathin/pathin.go:Clean
+      - orchestrator/internal/pathin/pathin.go:Under
+      - orchestrator/internal/pathin/pathin.go:Below
+      - orchestrator/internal/pathin/pathin.go:ClipPath
+      - homelabnext/_paths.py:escape
+      - orchestrator/internal/pathin/pathin.go:HasDotDot
+    fuzz:
+      - target: orchestrator/internal/pathin:FuzzClean
+        covers:
+          - orchestrator/internal/pathin/pathin.go:Clean
+      - target: orchestrator/internal/pathin:FuzzInside
+        covers:
+          - orchestrator/internal/pathin/pathin.go:Under
+          - orchestrator/internal/pathin/pathin.go:Below
+      - target: orchestrator/internal/pathin:FuzzClipPath
+        covers:
+          - orchestrator/internal/pathin/pathin.go:ClipPath
+      - target: tests/modules/test_path_containment_properties.py:test_escape_agrees_with_the_filesystem
+        covers:
+          - homelabnext/_paths.py:escape
+    waived:
+      - entrypoint: orchestrator/internal/pathin/pathin.go:HasDotDot
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/pathin/pathin_test.go
+    vectors:
+      - conformance/fixtures/path_containment_vectors.json
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: prompt-check
+    paths:
+      - orchestrator/internal/promptegress
+      - orchestrator/internal/gateway/promptcheck.go
+      - homelabnext/prompt_egress.py
+      - homelabnext/prompt_release.py
+    does: Refuses a prompt that would carry a secret or an internal name to a model outside the lab.
+    owner: '@PeteSampras'
+    why: The rule is this repository's own, and the command and the gateway have to give one verdict.
+    alternative:
+      name: none-known
+      looked_at: ADR-0061's alternatives, which weigh other places and ways to check; they name no product
+    entrypoints:
+      - orchestrator/internal/promptegress/promptegress.go:Check
+      - orchestrator/internal/promptegress/settings.go:Parse
+      - orchestrator/internal/promptegress/release.go:Settings.Find
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/promptegress/promptegress.go:Check
+        reason: no fuzz target yet; reached by the shared vectors in orchestrator/internal/promptegress/vectors_test.go
+      - entrypoint: orchestrator/internal/promptegress/settings.go:Parse
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/promptegress/guard_test.go
+      - entrypoint: orchestrator/internal/promptegress/release.go:Settings.Find
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/promptegress/guard_test.go
+    vectors:
+      - conformance/fixtures/prompt_egress_vectors.json
+    adr:
+      - '0061'
+    revisit: '2027-12-20'
+  - id: run-token
+    paths:
+      - orchestrator/internal/trace
+      - homelabnext/orchestration/trace.py
+    does: Mints and checks the signed token that binds a trace and a budget to one run, and reads the trace header.
+    owner: '@PeteSampras'
+    why: A budget has to be enforced where its spend passes, by a verifier that shares only a key.
+    alternative:
+      name: OpenTelemetry SDK and collector
+      lacks: it would end the gateway's standard-library-only rule, its span attributes are open-ended,
+        and it adds a second telemetry pipeline (ADR-0047's alternatives)
+    entrypoints:
+      - orchestrator/internal/trace/runtoken.go:VerifyRunToken
+      - orchestrator/internal/trace/trace.go:ParseTraceparent
+    fuzz:
+      - target: orchestrator/internal/trace:FuzzRunToken
+        covers:
+          - orchestrator/internal/trace/runtoken.go:VerifyRunToken
+      - target: orchestrator/internal/trace:FuzzTraceparent
+        covers:
+          - orchestrator/internal/trace/trace.go:ParseTraceparent
+    waived: []
+    vectors:
+      - conformance/fixtures/run_token_vectors.json
+      - conformance/fixtures/trace_context_vectors.json
+    adr:
+      - '0047'
+    revisit: '2027-12-20'
+  - id: event-ids
+    paths:
+      - orchestrator/internal/events
+      - homelabnext/events/envelope.py
+    does: Derives event ids the same way in Python and Go, and publishes from an outbox.
+    owner: '@PeteSampras'
+    why: The id rule is this repository's own contract, and both languages have to give the same bytes.
+    alternative:
+      name: none-known
+      looked_at: ADR-0048's decision to hold both implementations to one set of vectors; it names no library
+    entrypoints:
+      - orchestrator/internal/events/events.go:DeriveID
+      - orchestrator/internal/events/events.go:asciiJSON
+      - homelabnext/events/envelope.py:derive_event_id
+      - orchestrator/internal/events/events.go:New
+    fuzz:
+      - target: orchestrator/internal/events:FuzzDeriveID
+        covers:
+          - orchestrator/internal/events/events.go:DeriveID
+          - orchestrator/internal/events/events.go:asciiJSON
+      - target: tests/events/test_event_id_properties.py:test_the_id_is_deterministic_and_the_reference_gives_it
+        covers:
+          - homelabnext/events/envelope.py:derive_event_id
+    waived:
+      - entrypoint: orchestrator/internal/events/events.go:New
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/events/events_test.go
+    vectors:
+      - conformance/fixtures/event_id_vectors.json
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: schema-subset
+    paths:
+      - orchestrator/internal/schematest
+    does: Validates JSON against this repository's schemas, for the Go tests only.
+    owner: '@PeteSampras'
+    why: The tests of what the Go module emits are held to the schemas with no dependency.
+    alternative:
+      name: a JSON Schema library
+      lacks: nothing the tests need; it would be one more dependency of the module, for its tests alone
+    entrypoints:
+      - orchestrator/internal/schematest/schematest.go:Validator.Validate
+      - orchestrator/internal/schematest/schematest.go:ReadJSON
+    fuzz:
+      - target: orchestrator/internal/schematest:FuzzSchemaSubset
+        covers:
+          - orchestrator/internal/schematest/schematest.go:Validator.Validate
+    waived:
+      - entrypoint: orchestrator/internal/schematest/schematest.go:ReadJSON
+        reason: 'test helper: it reads only this repository''s own files'
+    vectors: []
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: redirects
+    paths:
+      - homelabnext/_http.py
+    does: Opens HTTP connections that keep credentials to one origin and bound what they read.
+    owner: '@PeteSampras'
+    why: The standard handler does not keep a credential to the origin it was given for.
+    alternative:
+      name: none-known
+      looked_at: the standard library's redirect handler, which these classes subclass
+    entrypoints:
+      - homelabnext/_http.py:SameOriginRedirectHandler.redirect_request
+      - homelabnext/_http.py:_NoRedirect.redirect_request
+      - homelabnext/_http.py:read_bounded
+      - homelabnext/_http.py:content_length
+    fuzz:
+      - target: tests/http/test_http_redirect_properties.py:test_a_followed_redirect_keeps_the_origin
+        covers:
+          - homelabnext/_http.py:SameOriginRedirectHandler.redirect_request
+      - target: tests/http/test_http_redirect_properties.py:test_no_redirect_never_follows
+        covers:
+          - homelabnext/_http.py:_NoRedirect.redirect_request
+    waived:
+      - entrypoint: homelabnext/_http.py:read_bounded
+        reason: no fuzz target yet; reached by the example tests in tests/http/test_http_guards.py
+      - entrypoint: homelabnext/_http.py:content_length
+        reason: no fuzz target yet; reached by the example tests in tests/status/test_agents_ingest.py
+    vectors: []
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: egress
+    paths:
+      - homelabnext/modules/egress.py
+    does: Turns each module's declared egress into the firewall rules of its host.
+    owner: '@PeteSampras'
+    why: The declarations are this platform's module manifests.
+    alternative:
+      name: none-known
+      looked_at: ADR-0027's alternatives; rules that each module ships itself were rejected there
+    entrypoints: []
+    fuzz: []
+    waived: []
+    vectors: []
+    adr:
+      - '0027'
+    revisit: '2027-12-20'
+  - id: approval-digest
+    paths:
+      - homelabnext/broker/__init__.py
+    does: Binds an approval to the exact request, and to the approver's changed text.
+    owner: '@PeteSampras'
+    why: The fields an approval binds to are the broker's own contract.
+    alternative:
+      name: none-known
+      looked_at: ADR-0030's alternatives, which are about who may act, not how an approval is bound
+    entrypoints:
+      - homelabnext/broker/__init__.py:modified_text_problem
+      - homelabnext/broker/__init__.py:modified_text_digest
+    fuzz: []
+    waived:
+      - entrypoint: homelabnext/broker/__init__.py:modified_text_problem
+        reason: no fuzz target yet; reached by the example tests in tests/broker/test_broker_modified_approval.py
+      - entrypoint: homelabnext/broker/__init__.py:modified_text_digest
+        reason: no fuzz target yet; reached by the example tests in tests/broker/test_broker_modified_approval.py
+    vectors: []
+    adr:
+      - '0030'
+    revisit: '2027-12-20'
+  - id: codemode
+    paths:
+      - homelabnext/codemode
+    does: Runs an agent's short program in a sandbox that reaches only the broker.
+    owner: '@PeteSampras'
+    why: Programs must run on the lab's own host and call the lab's own tools.
+    alternative:
+      name: programmatic tool calling
+      lacks: it is one vendor's, runs off-site and does not take MCP tools
+    entrypoints:
+      - homelabnext/codemode/service.py:read_line
+    fuzz: []
+    waived:
+      - entrypoint: homelabnext/codemode/service.py:read_line
+        reason: no fuzz target yet; reached by the example tests in tests/codemode/test_service.py
+    vectors: []
+    adr:
+      - '0031'
+    revisit: '2027-12-20'
+  - id: ssh-ca
+    paths:
+      - homelabnext/sshca.py
+    does: Renders the secrets store's SSH user-certificate configuration from one file, with limits.
+    owner: '@PeteSampras'
+    why: The limits on principals, lifetimes and extensions are the lab's own.
+    alternative:
+      name: none-known
+      looked_at: ADR-0045's alternatives; the certificate authority itself is the secrets store, not this
+        code
+    entrypoints:
+      - homelabnext/sshca.py:load
+    fuzz: []
+    waived:
+      - entrypoint: homelabnext/sshca.py:load
+        reason: no fuzz target yet; reached by the example tests in tests/sshca/test_ssh_ca.py
+    vectors: []
+    adr:
+      - '0045'
+    revisit: '2027-12-20'
+  - id: scanners
+    paths:
+      - tools/leak_scan.py
+      - tools/product_name_lint.py
+    does: Refuse private data and fixed product names before they reach the public repository.
+    owner: '@PeteSampras'
+    why: The shapes and the exemptions are this repository's own.
+    alternative:
+      name: none-known
+      looked_at: gitleaks, which also runs here as the secret scan; no ADR says what it lacks for these
+        two
+    entrypoints:
+      - tools/leak_scan.py:scan_text
+      - tools/leak_scan.py:decode
+      - tools/product_name_lint.py:parse_baseline
+    fuzz: []
+    waived:
+      - entrypoint: tools/leak_scan.py:scan_text
+        reason: no fuzz target yet; reached by the example tests in tools/tests/test_leak_scan.py
+      - entrypoint: tools/leak_scan.py:decode
+        reason: no fuzz target yet; reached by the example tests in tools/tests/test_leak_scan.py
+      - entrypoint: tools/product_name_lint.py:parse_baseline
+        reason: no fuzz target yet; reached by the example tests in tools/tests/test_product_name_lint.py
+    vectors: []
+    adr:
+      - '0011'
+      - '0027'
+    revisit: '2027-12-20'
+  - id: controller
+    paths:
+      - orchestrator/cmd/controller
+      - orchestrator/internal/api
+      - orchestrator/internal/backends
+      - orchestrator/internal/config
+      - orchestrator/internal/inference
+      - orchestrator/internal/queue
+      - orchestrator/internal/store
+    does: Queues agent jobs, admits them to local model backends, and serves the job API.
+    owner: '@PeteSampras'
+    why: It is the lab's existing controller, moved into this repository.
+    alternative:
+      name: none-known
+      looked_at: ADR-0026's alternatives, which are about where this code lives and its language, not
+        a product that replaces it
+    entrypoints:
+      - orchestrator/internal/queue/events.go:JobFinishedEvent
+      - orchestrator/internal/queue/events.go:TurnExitToken
+      - orchestrator/internal/api/handlers.go:decodeSubmit
+      - orchestrator/internal/config/config.go:Parse
+      - orchestrator/internal/config/siterenames.go:ParseSiteRenames
+    fuzz:
+      - target: orchestrator/internal/queue:FuzzJobFinishedFitsSchema
+        covers:
+          - orchestrator/internal/queue/events.go:JobFinishedEvent
+          - orchestrator/internal/queue/events.go:TurnExitToken
+    waived:
+      - entrypoint: orchestrator/internal/api/handlers.go:decodeSubmit
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/api/handlers_test.go
+      - entrypoint: orchestrator/internal/config/config.go:Parse
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/config
+      - entrypoint: orchestrator/internal/config/siterenames.go:ParseSiteRenames
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/config
+    vectors: []
+    adr:
+      - '0026'
+    revisit: '2027-12-20'
+  - id: prompt-and-profiles
+    paths:
+      - orchestrator/internal/accept
+      - orchestrator/internal/lessons
+      - orchestrator/internal/profile
+      - orchestrator/internal/prompt
+    does: Loads agent profiles, builds each job's prompt and judges its output.
+    owner: '@PeteSampras'
+    why: The registers and contracts read here are this platform's own.
+    alternative:
+      name: none-known
+      looked_at: ADR-0026's alternatives, which are about where this code lives and its language, not
+        a product that replaces it
+    entrypoints:
+      - orchestrator/internal/accept/verify.go:DecodeRecord
+      - orchestrator/internal/accept/verify.go:Verdict
+      - orchestrator/internal/accept/contract.go:Parse
+      - orchestrator/internal/profile/aliases.go:ParseKeyAliases
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/accept/verify.go:DecodeRecord
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/accept/accept_test.go
+      - entrypoint: orchestrator/internal/accept/verify.go:Verdict
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/accept/accept_test.go
+      - entrypoint: orchestrator/internal/accept/contract.go:Parse
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/accept/accept_test.go
+      - entrypoint: orchestrator/internal/profile/aliases.go:ParseKeyAliases
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/profile
+    vectors: []
+    adr:
+      - '0026'
+    revisit: '2027-12-20'
+  - id: grants
+    paths:
+      - orchestrator/internal/grants
+    does: Checks and renders the MCP servers a job is given.
+    owner: '@PeteSampras'
+    why: The catalog and its limits are this platform's own.
+    alternative:
+      name: none-known
+      looked_at: ADR-0030's alternatives, which keep direct servers as an exception; none is a product
+        for this
+    entrypoints:
+      - orchestrator/internal/grants/grants.go:ParseCatalog
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/grants/grants.go:ParseCatalog
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/grants/grants_test.go
+    vectors: []
+    adr:
+      - '0030'
+    revisit: '2027-12-20'
+  - id: runner
+    paths:
+      - orchestrator/internal/runner
+    does: Runs one agent session as its own process and classifies how it ended.
+    owner: '@PeteSampras'
+    why: The sandbox units and the failure classes are the controller's own contract.
+    alternative:
+      name: none-known
+      looked_at: 'ADR-0051''s alternatives: an in-process interface, a runner service and a setuid helper'
+    entrypoints:
+      - orchestrator/internal/runner/agent/stream.go:parseStream
+      - orchestrator/internal/runner/agent/agent.go:readRecord
+      - orchestrator/internal/runner/agent/unit.go:Runner.decodeSpec
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/runner/agent/stream.go:parseStream
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runner/agent/agent_test.go
+      - entrypoint: orchestrator/internal/runner/agent/agent.go:readRecord
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runner/agent/agent_test.go
+      - entrypoint: orchestrator/internal/runner/agent/unit.go:Runner.decodeSpec
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runner/agent/unit_test.go
+    vectors: []
+    adr:
+      - '0051'
+    revisit: '2027-12-20'
+  - id: credential-mask
+    paths:
+      - orchestrator/internal/credmask
+      - homelabnext/credential_mask.py
+    does: Masks credentials in text before a model sees it.
+    owner: '@PeteSampras'
+    why: One pattern list serves Python and Go, held to shared vectors.
+    alternative:
+      name: none-known
+      looked_at: ADR-0048's rule of one set of vectors for two languages; no ADR names a library for masking
+    entrypoints:
+      - orchestrator/internal/credmask/credmask.go:Masker.Text
+      - orchestrator/internal/credmask/credmask.go:Masker.Field
+      - homelabnext/credential_mask.py:mask_text
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/credmask/credmask.go:Masker.Text
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/credmask/credmask_test.go
+      - entrypoint: orchestrator/internal/credmask/credmask.go:Masker.Field
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/credmask/credmask_test.go
+      - entrypoint: homelabnext/credential_mask.py:mask_text
+        reason: no fuzz target yet; reached by the example tests in tests/credential_mask/test_credential_mask.py
+    vectors:
+      - conformance/fixtures/credential_mask_vectors.json
+    adr:
+      - 0048
+    revisit: '2027-12-20'
+  - id: metrics
+    paths:
+      - orchestrator/internal/metrics
+      - orchestrator/internal/scrape
+    does: Writes the controller's metrics and reads a backend's.
+    owner: '@PeteSampras'
+    why: A few gauges and one bounded read need no client library.
+    alternative:
+      name: none-known
+      looked_at: a metrics client library; one more dependency, for a few gauges and one bounded read
+    entrypoints:
+      - orchestrator/internal/scrape/scrape.go:Parse
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/scrape/scrape.go:Parse
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/scrape/scrape_test.go
+    vectors: []
+    adr:
+      - '0026'
+    revisit: '2027-12-20'
+  - id: go-test-helpers
+    paths:
+      - orchestrator/internal/errtext
+      - orchestrator/internal/fuzzseed
+    does: A check that no decision is made on error text, and what the fuzz targets share.
+    owner: '@PeteSampras'
+    why: Both state rules of this module.
+    alternative:
+      name: none-known
+      looked_at: ADR-0048's fuzzing decision; it names no library for these
+    entrypoints: []
+    fuzz: []
+    waived: []
+    vectors: []
+    adr:
+      - 0048
+    revisit: '2027-12-20'

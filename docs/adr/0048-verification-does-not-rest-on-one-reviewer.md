@@ -1,8 +1,8 @@
 ---
 summary: Parsers are fuzzed, Go gets CodeQL, cross-language rules share vectors, allowlists grow only by label, security changes get a second model.
-summary_of: outline:sha256:4d90dbc350a91120
+summary_of: outline:sha256:8a785809a505b552
 build: partly
-build_done: 7
+build_done: 8
 build_total: 11
 ---
 # ADR-0048: Verification does not rest on one reviewer
@@ -459,9 +459,9 @@ before every push.
     the same pull requests on every run for a given week; the audit reports a mismatch on the
     author's claim and on the reviewer's.
 
-### Status of the build (2026-12-25)
+### Status of the build (2026-12-26)
 
-Plan steps against the tree on 2026-12-25. "Built" means present in homelab-next. The numbers are
+Plan steps against the tree on 2026-12-26. "Built" means present in homelab-next. The numbers are
 the steps above; the status line above is unchanged.
 
 | Step | State |
@@ -475,7 +475,7 @@ the steps above; the status line above is unchanged.
 | 7 Fuzz CI | Built another way: one workflow, `.github/workflows/fuzz.yml` with `tools/fuzz_targets.py`, for pull requests and nights; it is not a required check |
 | 8 Python properties and containment | Built: Hypothesis in the `test` and `dev` extras, `tests/hypothesis_profiles.py`, the `test_*_properties.py` files, `homelabnext/_paths.py`, the `paths` rule of `tools/shared_helpers_lint.py` and `path_containment_vectors.json`. Open: the broker's `_inside` (`homelabnext/broker/service.py`), listed in `tools/shared_helpers.allow.yml` |
 | 9 CodeQL for Go and the SARIF gate | Built: `go` is in the matrix of `.github/workflows/codeql.yml`; `tools/sarif_gate.py` holds each analysis to `tools/codeql.baseline.json`. Making `analyze (go)` a required check is a ruleset setting outside this repository |
-| 10 Ledger and fuzz coverage | Not built: no `docs/in-house.yml`, `in_house_check.py` under `tools/` or `fuzz_coverage.py` under `tools/` |
+| 10 Ledger and fuzz coverage | Built another way: `docs/in-house.yml`, the generated `docs/in-house.md`, `tools/in_house_check.py` and `tools/fuzz_coverage.py` (both in `make schemas`) and the `in-house-revisit` job of the nightly workflow. Growth shows in `tools/allowlist_counts.yml` (no `tools/ratchets.yml`). `.github/review-tiers.yml` does not exist: the check covers every package under `orchestrator/internal/` and `orchestrator/cmd/` now, and the tier paths when that file exists. Many entry points are waived, not yet fuzzed |
 | 11 Cross-model review | Not built: no `.github/review-models.yml` |
 
 ## Alternatives

@@ -155,6 +155,8 @@ hermetic-lint:
 schemas:
 	$(PY) $(SCHEMA_CHECK) --strict $(if $(BASE),--base $(BASE))
 	$(PY) -m homelabnext.schemas --check
+	$(PY) tools/in_house_check.py $(if $(BASE),--base $(BASE))
+	$(PY) tools/fuzz_coverage.py
 
 # endpoints come from the registry; role and playbook rules come from the role interface;
 # `custom check` fails on an unowned or expired customization; the system and capability pages

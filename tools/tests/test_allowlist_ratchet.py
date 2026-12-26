@@ -80,6 +80,8 @@ def test_every_list_at_its_count_passes(tmp_path):
         **dict.fromkeys(ar.GATE_ALLOW_FILES, 0),
         "credential-headers-allow": 1,
         "codeql-baseline": 0,
+        "in-house-waivers": 0,
+        "in-house-ledger": 0,
         "scrub-allow-markers": 2,
         "no-raw-endpoint-markers": 1,
         "rl009-floating-markers": 0,

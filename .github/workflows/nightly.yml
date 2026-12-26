@@ -11,6 +11,11 @@ name: nightly
 # on a pull request.
 # The secret-store-recovery job is ci.yml's, run whatever changed.
 #
+# The in-house-revisit job reads docs/in-house.yml (ADR-0048 decision 5): a row past its revisit
+# date fails it and opens, or rewrites, the one issue labelled in-house-revisit; a night with none
+# closes it.  A pull request fails on a passed date only when it touches the row's paths
+# (tools/in_house_check.py --base).
+#
 # Two suites ci.yml leaves to the nightly (operator 2026-11-25, speed first): the whole suite on
 # Python 3.11, the public package's requires-python floor, with only the test extra (the lake and
 # MCP SDK tests must skip cleanly without theirs), in eight shards; and the `perf` tests, whose
@@ -209,3 +214,73 @@ jobs:
           extras: test,lake,mcp,ansible
       - name: the perf tests, serially
         run: python -m pytest -q -rs -m "perf and not live and not experimental"
+
+  in-house-revisit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # open, edit or close the one issue
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: core
+      - name: look at the revisit dates
+        id: dates
+        run: |
+          set -uo pipefail
+          code=0
+          python tools/in_house_check.py --expired >"$RUNNER_TEMP/expired.md" || code=$?
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/expired.md"
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+      # the issue is found by the marker it starts with, among the issues workflows opened, so a
+      # person's issue is never touched
+      - name: update the tracking issue
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CODE: ${{ steps.dates.outputs.code }}
+        run: |
+          set -euo pipefail
+          # any other code, or a 1 that names no row (a crash ends with 1 too), means the ledger was
+          # not read: leave the issue as it is; the last step still fails the job
+          if [ "$CODE" != 0 ] && [ "$CODE" != 1 ]; then exit 0; fi
+          if [ "$CODE" = 1 ] && [ ! -s "$RUNNER_TEMP/expired.md" ]; then exit 0; fi
+          # shellcheck disable=SC2016
+          numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { number body author { __typename login } } } } }' \
+            --jq '.data.repository.issues.nodes[]
+              | select(.author.__typename == "Bot" and .author.login == "github-actions")
+              | select(.body | startswith("<!-- hnx:in-house-revisit -->")) | .number')
+          number=$(head -n1 <<<"$numbers")
+          if [ "$CODE" = 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$REPO" --comment "No row is past its date."
+            fi
+            exit 0
+          fi
+          {
+            printf '%s\n' '<!-- hnx:in-house-revisit -->'
+            printf '%s\n\n' 'Rows of docs/in-house.yml past their revisit date. Re-decide each: renew the date with a sentence of why, or file the replacement as a swap.'
+            cat "$RUNNER_TEMP/expired.md"
+          } >"$RUNNER_TEMP/issue.md"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh label create in-house-revisit --repo "$REPO" --force
+            gh issue create --repo "$REPO" --title "In-house ledger: rows past their revisit date" \
+              --label in-house-revisit --body-file "$RUNNER_TEMP/issue.md"
+          fi
+      - name: fail while a row is past its date
+        env:
+          CODE: ${{ steps.dates.outputs.code }}
+        run: test "$CODE" = 0

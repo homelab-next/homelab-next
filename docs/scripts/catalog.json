@@ -1524,6 +1524,25 @@
     },
     {
       "exit": {
+        "0": "every entry point is covered or waived",
+        "1": "an entry point that does not exist, or is neither covered nor waived, or is both; or a fuzz target that does not exist",
+        "2": "the ledger or the tree cannot be read"
+      },
+      "id": "fuzz-coverage",
+      "inputs": "docs/in-house.yml and the tracked tree",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per problem; then, as advice only, functions that might be entry points",
+      "owner": "maintainers",
+      "path": "tools/fuzz_coverage.py",
+      "purpose": "Fail unless every entry point of docs/in-house.yml is covered by a fuzz target of its row or waived with a reason (ADR-0048 decision 1).",
+      "status": "active",
+      "trigger": [
+        "make:schemas"
+      ]
+    },
+    {
+      "exit": {
         "0": "every selected target ran its time without a failure (or the change reaches none)",
         "1": "a target failed",
         "2": "the targets could not be listed or selected"
@@ -2017,6 +2036,26 @@
         "ci:image-pin-liveness/check",
         "manual",
         "code:homelabnext/recovery/eol.py"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the ledger and the page are right (with --expired, no row is past its date)",
+        "1": "a problem, or with --expired a row past its date",
+        "2": "usage error, or the ledger, the tiers file or the base cannot be read"
+      },
+      "id": "in-house-check",
+      "inputs": "docs/in-house.yml, docs/in-house.md, the tracked tree, .github/CODEOWNERS (the base's with --base), .github/review-tiers.yml when it exists",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line per problem; --write rewrites the page's generated block; --expired prints the rows past their date",
+      "owner": "maintainers",
+      "path": "tools/in_house_check.py",
+      "purpose": "Hold docs/in-house.yml, the ledger of security-relevant code this repository maintains itself (ADR-0048 decision 5), to the tree, and docs/in-house.md to the ledger.",
+      "status": "active",
+      "trigger": [
+        "make:schemas",
+        "ci:nightly/in-house-revisit"
       ]
     },
     {

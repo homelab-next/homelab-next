@@ -93,6 +93,7 @@ tools/tests/test_experimental.py
 tools/tests/test_fix_has_test.py
 tools/tests/test_generated_files_have_checks.py
 tools/tests/test_go_modules.py
+tools/tests/test_in_house_check.py
 tools/tests/test_lab_paths.py
 tools/tests/test_licence_policy.py
 tools/tests/test_pin_consistency.py

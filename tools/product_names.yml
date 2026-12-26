@@ -34,6 +34,8 @@ products:
   - {name: vllm, why: an inference server product}
   - {name: agentmetry, why: the agent telemetry product}
 allow:
+  - path: "docs/in-house.yml"
+    reason: "the build-versus-buy ledger (ADR-0048 decision 5): a row names the product it was weighed against and lists this repository's own file paths, so the names are its data"
   - path: "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2"
     reason: "the alert forwarder's never-muted list: it matches the security monitoring by the product names that appear in alert labels (a stopped SIEM or sensor part must still ring), so the names are its data; the role, its variables and every other file of the module name slots only"
   - path: "modules/core-recovery/data/end-of-life.yml"
