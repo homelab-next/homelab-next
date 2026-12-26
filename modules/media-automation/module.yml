@@ -80,10 +80,10 @@ contributes:
   services:
     - file: registry/services.yml
   scheduler_jobs:
-    - {timer: timer:media_automation/cleanup-downloads}
-    - {timer: timer:media_automation/stalled-repair}
-    - {timer: timer:media_automation/rename-cleanup}
-    - {timer: timer:media_automation/qbittorrent-ban-reset}
+    - {timer: timer:media_automation/cleanup-downloads, unit: hnx-media-automation-cleanup-downloads}
+    - {timer: timer:media_automation/stalled-repair, unit: hnx-media-automation-stalled-repair}
+    - {timer: timer:media_automation/rename-cleanup, unit: hnx-media-automation-rename-cleanup}
+    - {timer: timer:media_automation/qbittorrent-ban-reset, unit: hnx-media-automation-qbittorrent-ban-reset}
   preflight:
     - {role: role:media_automation, hook: readiness}
   docs:

@@ -100,7 +100,7 @@ contributes:
   services:
     - file: registry/services.yml
   scheduler_jobs:
-    - {timer: timer:trino/lake-maintenance}
+    - {timer: timer:trino/lake-maintenance, unit: hnx-lake-maintenance}
   preflight:
     - {role: role:trino, hook: readiness}
   docs:

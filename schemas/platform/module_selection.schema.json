@@ -774,6 +774,52 @@
           },
           "description": "Granted credentials (holder: granted) a module may read."
         },
+        "storage": {
+          "type": "object",
+          "propertyNames": {
+            "allOf": [
+              {
+                "type": "string",
+                "maxLength": 48,
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)"
+              },
+              {
+                "not": {
+                  "pattern": "-shadow$"
+                }
+              }
+            ],
+            "description": "A module id."
+          },
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "what",
+                "why"
+              ],
+              "properties": {
+                "what": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 540,
+                  "description": "Exactly as the check names it: a path, exec <target> or client <host>."
+                },
+                "why": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "description": "Why this module has to."
+                }
+              }
+            },
+            "minItems": 1
+          },
+          "description": "Another module's storage a module may reach (ADR-0040 decision 2)."
+        },
         "public_routes": {
           "type": "object",
           "propertyNames": {

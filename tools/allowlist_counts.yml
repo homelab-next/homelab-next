@@ -7,9 +7,9 @@
 # digests: the sha256 of each entry list's sorted entries, so an entry edited in place (a glob
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
-  product-names-allow: 148
+  product-names-allow: 149
   no-raw-endpoints-allow: 91
-  scripts-allow: 42
+  scripts-allow: 43
   caddy-lint-allow: 4
   credential-headers-allow: 1
   identifier-names-allow: 26
@@ -22,14 +22,14 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 52
-  codeql-baseline: 36
+  codeql-baseline: 41
   scrub-allow-markers: 94
   no-raw-endpoint-markers: 425
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:4bd2802c67646c87367eebd3624182f985b3e65ad631574ceb4b685f56c3132c
+  product-names-allow: sha256:1ac4c730d39d04abde9affde84d4852b32440631434dbca23687e598bd47e250
   no-raw-endpoints-allow: sha256:0f32e902a500aef7b37c7e2c48895287722378fa64680300a3d7157607d3c6e2
-  scripts-allow: sha256:ecdcd6d17365c200d65a2e865abd90054daaf054df42e965e263bea2bf929bd1
+  scripts-allow: sha256:47d3465b4416de4ebb6c1d8b54e77f325bd2bfbbac531d77fd5bce7291d9182e
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56
@@ -42,4 +42,4 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:efc83f88ce7abea0c7e7b37f84bdf9b1ab41dcb56bec6ca6ff33dd296054c887
   yaml-loader-allow: sha256:b1868fa91fa08eed5370660b2c0c039d9db8862907915a7b995152a5987be441
-  codeql-baseline: sha256:84d4de86d9e46ce1c312b0e58a96d9d59b870bf87ee720877680a385564cb2b4
+  codeql-baseline: sha256:30df5430f3e5d0b49ba280efac774340fe5fe2518f81bcd4d7f27483285ffef5

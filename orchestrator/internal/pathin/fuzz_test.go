@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/fuzzseed"
 )
@@ -102,4 +103,68 @@ func TestFuzzCleanPropertyCanFail(t *testing.T) {
 		return func(a []any) error { return cleanProperty(c, a[0].(string)) }
 	}
 	fuzzseed.HoldsAndCanFail(t, seeds, with(Clean), with(textOnly))
+}
+
+// FuzzClipPath (ADR-0048 decision 1). The property, in words: A SHORT PATH COMES BACK AS IT IS, A
+// LONG ONE AS ITS OWN BEGINNING AND ITS TRUE LENGTH, AND NO CHARACTER IS SPLIT. onBytes is the
+// deliberately wrong implementation (it cuts wherever the limit falls).
+
+type clipper func(p string) string
+
+func clipProperty(clip clipper, p string) error {
+	got := clip(p)
+	if len(p) <= maxEchoedPath {
+		if got != p {
+			return fmt.Errorf("%d bytes fit and come back as %q", len(p), got)
+		}
+		return nil
+	}
+	kept, ok := strings.CutSuffix(got, fmt.Sprintf("...[%d bytes]", len(p)))
+	if !ok {
+		return fmt.Errorf("%d bytes were cut and %q does not end in their number", len(p), got)
+	}
+	if !strings.HasPrefix(p, kept) || len(kept) > maxEchoedPath || len(kept) < maxEchoedPath-utf8.UTFMax {
+		return fmt.Errorf("%d bytes were cut to %d, which is not their beginning up to the limit", len(p), len(kept))
+	}
+	if utf8.ValidString(p) && !utf8.ValidString(got) {
+		return fmt.Errorf("a character is split: %q", got[max(0, len(kept)-utf8.UTFMax):])
+	}
+	return nil
+}
+
+func onBytes(p string) string {
+	if len(p) <= maxEchoedPath {
+		return p
+	}
+	return fmt.Sprintf("%s...[%d bytes]", p[:maxEchoedPath], len(p))
+}
+
+var clipSeeds = []string{
+	"", "a/b", strings.Repeat("a", maxEchoedPath), strings.Repeat("a", maxEchoedPath+1),
+	strings.Repeat("a", maxEchoedPath-1) + "\u00e9", strings.Repeat("a", maxEchoedPath-2) + "\u20ac/x",
+	strings.Repeat("a", maxEchoedPath-1) + "\U0001f600", strings.Repeat("\U0001f600", 100),
+	"a" + strings.Repeat("\u20ac", 5000), strings.Repeat("\x80", 300), strings.Repeat("\xff", 300),
+	strings.Repeat("a", 250) + "...[257 bytes]",
+}
+
+func FuzzClipPath(f *testing.F) {
+	for _, s := range clipSeeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, p string) {
+		if err := clipProperty(ClipPath, p); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestFuzzClipPathPropertyCanFail(t *testing.T) {
+	seeds := slices.Clone(fuzzseed.Corpus(t, "FuzzClipPath"))
+	for _, s := range clipSeeds {
+		seeds = append(seeds, []any{s})
+	}
+	with := func(c clipper) func([]any) error {
+		return func(a []any) error { return clipProperty(c, a[0].(string)) }
+	}
+	fuzzseed.HoldsAndCanFail(t, seeds, with(ClipPath), with(onBytes))
 }

@@ -271,6 +271,34 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} SIEM alert delivery is not measured (no siem_alert_outbox_files series): a stall would be silent; check the SIEM guest's liveness timer and its textfile"
 {% endraw %}
+      # The alert sender (the SIEM module's service for a manager that starts no webhook): a stopped one leaves
+      # an empty outbox, which looks healthy to the rules above. The time is that of the last look at the alert
+      # stream, so a sender that runs but cannot read the stream counts as stopped.
+      - alert: SiemAlertSenderStopped
+        expr: time() - siem_alert_sender_checked_timestamp_seconds > 600
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the SIEM's alert sender has not read the alert stream for over 10 minutes: no alert reaches the case store; look at the journal of its service"
+{% endraw %}
+      - alert: SiemAlertSenderRefused
+        expr: siem_alert_sender_refused > 0
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the case store refused {{ $value }} SIEM alert(s) for good and nobody was told of them; read the .refused files in the sender's outbox, then delete them"
+{% endraw %}
+      - alert: SiemAlertSenderLoss
+        expr: increase(siem_alert_sender_gaps_total[1d]) > 0 or increase(siem_alert_sender_unreadable_total[1d]) > 0
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the SIEM's alert sender met a line it could not read or lost its place in the alert stream: an alert may be missing in the case store; its journal says which"
+{% endraw %}
   # Retro hunt (module retro-hunt, textfile metrics hnx_retro_*): a value that became known late was found in what
   # already happened. A thing to look at, not caught at the time; a site decides who hears it (seat-only alerts).
   - name: hnx-retro-hunt

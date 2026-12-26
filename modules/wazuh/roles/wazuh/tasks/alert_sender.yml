@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: Apache-2.0
+# The alert sender (README, "The alert sender"): a service that follows the alert stream and posts what the
+# integration would, for a manager release that starts no integration script.  Off by default; switched off again,
+# everything goes except its state directory, which may hold alerts that intake has not taken.
+- name: Install the alert sender
+  when: wazuh_alert_sender_enabled | bool
+  block:
+    - name: The runtime release has what the sender imports
+      ansible.builtin.command:
+        argv: ["{{ wazuh_runtime_python }}", -I, -c, "from homelabnext.state import StateError, StateStore, atomic_write_text, file_lock"]
+      changed_when: false
+      check_mode: false
+
+    - name: Create the sender's group
+      ansible.builtin.group:
+        name: "{{ wazuh_alert_sender_user }}"
+        system: true
+
+    # systemd takes no group number that has no name, and on many hosts another group has this number already
+    - name: Give the number of the manager's group a name
+      ansible.builtin.group:
+        name: "{{ wazuh_alert_stream_group }}"
+        gid: "{{ wazuh_manager_gid | int }}"
+        non_unique: true
+
+    - name: Create the sender's user (no home, no shell)
+      ansible.builtin.user:
+        name: "{{ wazuh_alert_sender_user }}"
+        group: "{{ wazuh_alert_sender_user }}"
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
+    - name: Create the directories for the scripts and for the sender's credential
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /usr/local/libexec/homelabnext, mode: "0755"}
+        - {path: "{{ wazuh_alert_sender_dir }}", mode: "0700"}
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Install the sender and the integration's script, which makes and posts the event
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/usr/local/libexec/homelabnext/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - {src: hnx_wazuh_alert_sender.py, dest: hnx-wazuh-alert-sender}
+        - {src: custom-hnx-alert.py, dest: hnx-wazuh-alert-builder.py}
+      loop_control:
+        label: "{{ item.dest }}"
+      register: wazuh_alert_sender_scripts
+
+    - name: Write the sender's settings (no secret)
+      ansible.builtin.copy:
+        content: >-
+          {{ {'url': wazuh_alert_forward_url, 'level': wazuh_alert_forward_level | int,
+              'rule_ids': wazuh_alert_forward_rule_ids | map('string') | list, 'source': wazuh_alert_source,
+              'tlp': wazuh_alert_tlp, 'detections': wazuh_detection_ids,
+              'from_end': wazuh_alert_sender_from_end | bool} | to_nice_json(sort_keys=true) }}
+        dest: "{{ wazuh_alert_sender_dir }}/config.json"
+        owner: root
+        group: root
+        mode: "0600"
+      register: wazuh_alert_sender_config
+
+    - name: Write the Authorization header value (root's; the unit is given it as a credential)
+      ansible.builtin.copy:
+        content: "{{ lookup('hnx_secret', wazuh_alert_auth_ref) }}\n"
+        dest: "{{ wazuh_alert_sender_dir }}/intake-auth"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      register: wazuh_alert_sender_auth
+
+    # not empty: a sender that never comes up leaves these figures, and the monitoring rules read them as stopped
+    - name: Make the metrics file the sender writes (counts and times only, so anyone may read it)
+      ansible.builtin.copy:
+        content: |
+          siem_alert_sender_checked_timestamp_seconds 0
+          siem_alert_sender_gaps_total 0
+          siem_alert_sender_unreadable_total 0
+        dest: "{{ wazuh_textfile_dir }}/siem_alert_sender.prom"
+        owner: "{{ wazuh_alert_sender_user }}"
+        group: "{{ wazuh_alert_sender_user }}"
+        mode: "0644"
+        force: false
+
+    - name: Write the sender's unit
+      ansible.builtin.template:
+        src: hnx-wazuh-alert-sender.service.j2
+        dest: "{{ wazuh_unit_dir }}/hnx-wazuh-alert-sender.service"
+        owner: root
+        group: root
+        mode: "0644"
+      register: wazuh_alert_sender_unit
+
+    - name: Start the sender, anew when anything of it changed
+      when: wazuh_start | bool and not ansible_check_mode
+      block:
+        - name: Reload systemd (unit changed)
+          ansible.builtin.command:
+            argv: [systemctl, daemon-reload]
+          when: wazuh_alert_sender_unit is changed
+          changed_when: true
+
+        - name: Enable and start the sender
+          ansible.builtin.command:
+            argv: [systemctl, enable, --now, hnx-wazuh-alert-sender.service]
+          changed_when: wazuh_alert_sender_unit is changed
+
+        - name: Restart the sender
+          ansible.builtin.command:
+            argv: [systemctl, restart, hnx-wazuh-alert-sender.service]
+          when: >-
+            wazuh_alert_sender_unit is changed or wazuh_alert_sender_scripts is changed
+            or wazuh_alert_sender_config is changed or wazuh_alert_sender_auth is changed
+          changed_when: true
+
+- name: Remove the alert sender when it is not wanted
+  when: not (wazuh_alert_sender_enabled | bool)
+  block:
+    - name: Is a sender installed
+      ansible.builtin.stat:
+        path: "{{ wazuh_unit_dir }}/hnx-wazuh-alert-sender.service"
+      register: wazuh_alert_sender_unit_file
+
+    - name: Look for alerts that the intake has not taken
+      ansible.builtin.find:
+        paths: "{{ wazuh_alert_sender_state_dir }}/outbox"
+        patterns: ["*.json", "*.refused"]
+      when: wazuh_alert_sender_unit_file.stat.exists
+      register: wazuh_alert_sender_left
+
+    - name: Refuse to switch the sender off while it holds alerts (nothing else would send or show them)
+      ansible.builtin.assert:
+        that: wazuh_alert_sender_left.matched | default(0) == 0
+        fail_msg: >-
+          siem: {{ wazuh_alert_sender_left.matched | default(0) }} alerts wait in {{ wazuh_alert_sender_state_dir }}/outbox;
+          let the sender deliver them, or move the files away once somebody has read them (README, "The alert sender")
+
+    - name: Stop and disable the sender
+      ansible.builtin.command:
+        argv: [systemctl, disable, --now, hnx-wazuh-alert-sender.service]
+      when: wazuh_alert_sender_unit_file.stat.exists and not ansible_check_mode
+      changed_when: true
+
+    - name: Remove the unit, the scripts, the credential and the metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ [wazuh_unit_dir ~ '/hnx-wazuh-alert-sender.service',
+            '/usr/local/libexec/homelabnext/hnx-wazuh-alert-sender',
+            '/usr/local/libexec/homelabnext/hnx-wazuh-alert-builder.py', wazuh_alert_sender_dir]
+           + ([wazuh_textfile_dir ~ '/siem_alert_sender.prom'] if wazuh_textfile_dir | length > 0 else []) }}

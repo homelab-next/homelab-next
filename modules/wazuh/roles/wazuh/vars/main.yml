@@ -77,3 +77,10 @@ wazuh_bs: "\\"
 wazuh_liveness_interval: "*-*-* *:0/1:00 UTC"
 wazuh_software_inventory_interval: "*-*-* *:17:00 UTC"
 wazuh_unit_dir: /etc/systemd/system
+# the alert sender: its account, a name for the manager's group (wazuh_manager_gid), the directory with its credential and settings (root's, 0700), its state, and the
+# interpreter (role hnx_runtime puts the release there)
+wazuh_alert_sender_user: hnx-alert-sender
+wazuh_alert_stream_group: hnx-siem-stream
+wazuh_alert_sender_dir: /etc/hnx-wazuh-alert-sender
+wazuh_alert_sender_state_dir: /var/lib/hnx-wazuh-alert-sender
+wazuh_runtime_python: /opt/hnx/current/bin/python

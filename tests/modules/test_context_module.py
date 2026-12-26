@@ -144,7 +144,9 @@ def test_the_manifest_declares_the_slot_its_secrets_its_egress_and_no_data():
     assert "provisional" not in slot and "migration" not in slot  # a contract; stateless
     assert "data" not in m and m["lifecycle"]["remove"]["export_first"] is False
     assert [e["to"] for e in m["egress"]] == [["internet"]]  # the git sources only
-    assert m["contributes"]["scheduler_jobs"] == [{"timer": "timer:context/reindex"}]
+    assert m["contributes"]["scheduler_jobs"] == [
+        {"timer": "timer:context/reindex", "unit": "hnx-context-reindex"}
+    ]
     assert SLOTS["context"] == {"stage": None, "contract": "context.py", "stateful": False}
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["context"]
     assert row["auth"] == "own" and row["port"] == DEFAULTS["context_port"] == 8094

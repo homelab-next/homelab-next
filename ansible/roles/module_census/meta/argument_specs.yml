@@ -48,6 +48,46 @@ argument_specs:
         type: str
         description: "A file in /etc/homelabnext on the catalog host (a plain name, set only with module_census_catalog_url) holding the bearer token the catalog wants, root's alone (mode 0600, a single link, never through a link): the listing task becomes root to read it, and the token goes only to the loopback address, never to the controller. Empty: the catalog takes no token, and the task does not become."
         default: ""
+      module_census_sso_reader:
+        type: str
+        description: "The id of the SSO provider module whose read adapter lists the SSO clients (modules/<id>/census/<id>_read.py), run on this host. Empty: this host reads none."
+        default: ""
+      module_census_sso_settings:
+        type: dict
+        description: "That reader's settings, none secret: address, port, server_name, cafile (on this host), realm and client_id (the service account whose only role may view clients)."
+        default: {}
+      module_census_sso_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret, resolved on the controller and sent on the reader's stdin. Set together with module_census_sso_reader."
+        default: ""
+      module_census_dns_reader:
+        type: str
+        description: "The id of the DNS provider module whose read adapter lists the records, run on this host. Empty: this host reads none."
+        default: ""
+      module_census_dns_settings:
+        type: dict
+        description: "That reader's settings: address, the API's URL as this host reaches it: https, or http to a loopback address only (the token is in the request). A server that speaks plain HTTP only is read on its own host, over a loopback address its admin port listens on."
+        default: {}
+      module_census_dns_secret_ref:
+        type: str
+        description: "secret:<name> of the API token of a user who may only view zones. Set together with module_census_dns_reader."
+        default: ""
+      module_census_secrets_reader:
+        type: str
+        description: "The name of the secret store's role, whose files/census_read.py lists the secret names. Empty: this host reads none."
+        default: ""
+      module_census_secrets_settings:
+        type: dict
+        description: "The secret-store reader's settings: address (https), cafile (on this host), mount (default secret), role_id, and namespaces ({<namespace>: hnx:core or hnx:site})."
+        default: {}
+      module_census_secrets_secret_ref:
+        type: str
+        description: "secret:<name> of the secret_id of an AppRole that may list and read metadata only (census-policy.hcl beside the reader). Set together with module_census_secrets_reader."
+        default: ""
+      module_census_firewall_become:
+        type: bool
+        description: "true: list this host's nftables ruleset as root, the names of its per-module chains and hnx: rule comments only. false: the rules are not read."
+        default: false
   health:
     short_description: Fail unless the host answers systemctl --version.
     options:

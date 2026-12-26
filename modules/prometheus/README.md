@@ -486,6 +486,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `GuestDown` | a hypervisor guest set to start at boot is not running | 5m | critical |
 | `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
 | `SiemAlertDeliveryStalled` | a SIEM alert has waited over 30 minutes for the case store, or delivery is not measured (see SIEM alert delivery below) | 10m / 15m | critical |
+| `SiemAlertSenderStopped` / `SiemAlertSenderRefused` / `SiemAlertSenderLoss` | the SIEM module's alert sender has not read the alert stream for over 10 minutes / it holds an alert the case store refused for good / in the last day it met an unreadable line or lost its place ([wazuh](../wazuh/README.md#the-alert-sender)) | 5m / 0 / 0 | critical / critical / warning |
 | `JobLastRunFailed`, `JobNotRunRecently`, `JobNeverRan` | a scheduled job failed, missed its next run, or never ran (see Scheduled job alerts below) | | warning |
 | `AgentJobFailed` | a job the orchestration controller ran ended failed, by agent (see Dispatched job alerts below) | 0 | warning |
 | `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |

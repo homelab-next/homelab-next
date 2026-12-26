@@ -758,7 +758,12 @@ def _defs() -> dict[str, Any]:
                             "timer:[a-z][a-z0-9_]*/" + SLUG,
                             "A timer of one of the module's OWN roles (timer:<role>/<name>).",
                             128,
-                        )
+                        ),
+                        "unit": pat(
+                            r"hnx-[a-z0-9]+(?:-[a-z0-9]+)*",
+                            "The systemd timer's name without .timer, as the role installs it.",
+                            128,
+                        ),
                     },
                     ["timer"],
                 ),
@@ -1044,7 +1049,7 @@ def _defs() -> dict[str, Any]:
                         ),
                         "audit": arr(
                             ref("slug"),
-                            "Decommission planes (homelabnext/decommission/planes.py's registry) plus the contributions plane (specified, not implemented: no decommission plane reads it yet); the loader refuses any other name.",
+                            "Decommission planes (homelabnext/decommission/planes.py's registry) plus the contributions plane, whose target is a module (hnx decommission check --module); the loader refuses any other name.",
                             1,
                         ),
                     },
@@ -1642,6 +1647,19 @@ def module_selection_schema() -> dict[str, Any]:
             ),
             "secrets": by_module(
                 pat(SECRET, None, 128), "Granted credentials (holder: granted) a module may read."
+            ),
+            "storage": by_module(
+                obj(
+                    {
+                        "what": text(
+                            540,
+                            "Exactly as the check names it: a path, exec <target> or client <host>.",
+                        ),
+                        "why": text(200, "Why this module has to."),
+                    },
+                    ["what", "why"],
+                ),
+                "Another module's storage a module may reach (ADR-0040 decision 2).",
             ),
             "public_routes": by_module(
                 pat(SLUG, None, 64), "Service rows that may carry a public_hostname."

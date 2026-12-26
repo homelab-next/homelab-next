@@ -330,6 +330,67 @@ def test_an_export_that_misses_a_job_or_comes_from_the_future_is_not_there(env, 
     assert present(env, config(env, watched(out))) == ("0", None)
 
 
+def waits(env, cfg, at):
+    """What the report says of the export's first copy; it is never counted as there."""
+    assert present(env, cfg, at)[0] == "0"
+    return samples(env).get('hnx_export_waits_for_first_copy{guest="g1",export="app"}')
+
+
+def list_changed(env, at, *more):
+    """The job list with these parts beside ``db``, last written at ``at``."""
+    path = env / "job-list.json"
+    doc = json.loads(path.read_text())
+    doc["jobs"] += [{"service": name, "engine": "tree"} for name in more]
+    path.write_text(json.dumps(doc))
+    os.utime(path, (at, at))
+
+
+def test_a_part_added_after_the_last_run_waits_for_the_next_one_and_no_longer(env):
+    out = export(env)  # made at NOW
+    cfg = config(env, watched(out))
+    list_changed(env, NOW + 3600, "files")
+    assert waits(env, cfg, NOW + 7200) == "1"
+    assert waits(env, cfg, NOW + 3600 + 26 * 3600) == "1"
+    assert waits(env, cfg, NOW + 3601 + 26 * 3600) is None  # the daily run did not bring it
+    assert waits(env, cfg, NOW - 7200) is None  # a list dated ahead of the clock
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        lambda out: rewrite(out, lambda d: d.update(created="2027-01-15T09:30:00Z")),
+        lambda out: (out / "db" / "appdb.dump").write_bytes(b""),
+        lambda out: (out / "manifest.json").write_text("[]"),
+        lambda out: (out / "manifest.json").unlink(),
+    ],
+    ids=["a later run missed it", "another part is damaged", "no manifest", "manifest gone"],
+)
+def test_any_other_fault_beside_a_new_part_does_not_wait(env, fault):
+    out = export(env)
+    list_changed(env, NOW + 3600, "files")
+    fault(out)
+    assert waits(env, config(env, watched(out)), NOW + 7200) is None
+
+
+def test_a_changed_list_without_a_new_part_excuses_nothing(env):
+    out = export(env)
+    list_changed(env, NOW + 3600)
+    (out / "db" / "appdb.dump").unlink()
+    assert waits(env, config(env, watched(out)), NOW + 7200) is None
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_an_export_that_is_itself_new_waits_for_its_first_run(env, folder):
+    out = export(env)
+    list_changed(env, NOW + 3600)
+    new = env / "exports" / "new"
+    if folder:
+        new.mkdir()
+    cfg = config(env, {**watched(out), "dir": str(new)})
+    assert waits(env, cfg, NOW + 7200) == "1"
+    assert waits(env, cfg, NOW + 3601 + 26 * 3600) is None
+
+
 def test_without_its_own_job_list_an_export_is_not_reported_at_all(env):
     out = export(env)
     (env / "job-list.json").chmod(0o666)  # anybody could write it: not root's word

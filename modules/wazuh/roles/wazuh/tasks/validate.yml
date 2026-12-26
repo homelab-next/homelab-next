@@ -82,6 +82,8 @@
       - wazuh_alert_forward_ca_file == '' or wazuh_alert_forward_ca_file is match(wazuh_path_pattern)
       - wazuh_alert_source is match(wazuh_source_pattern)
       - wazuh_alert_tlp in ['clear', 'green', 'amber', 'amber+strict', 'red']
+      # a sender needs somewhere to send to, and metrics: one that fails unseen is worse than none
+      - not (wazuh_alert_sender_enabled | bool) or (wazuh_alert_forward_url != '' and wazuh_textfile_dir != '')
       - wazuh_index_retention_days | int >= 1 and wazuh_index_retention_days | int <= 3650
     fail_msg: >-
       siem: a registry id, three images of one release pinned by tag (X.Y.Z) and digest, the guest's
@@ -92,5 +94,5 @@
       digits, space and - / _ . ( ), 128 characters at most), at most 16 distinct Windows watched folders
       (like C:\Example\Folder: no bare drive, wildcard, %, comma, quote, .., / or trailing \, 200
       characters at most), an absolute native-rules directory (or empty), distinct absolute Sigma roots (a list, maybe empty), the hnx command as a non-empty list, detection ids as {"<rule number>": "det:<slug>"}, an http(s) forwarder URL (or empty),
-      a level of 1 to 15, at most 32 distinct rule numbers to forward below it (no range, no wildcard; only with a forwarder URL), an empty or absolute alert CA file path, an svc: source, a TLP label and a retention of 1 to 3650 days
+      a level of 1 to 15, at most 32 distinct rule numbers to forward below it (no range, no wildcard; only with a forwarder URL), an empty or absolute alert CA file path, an svc: source, a TLP label, an alert sender only with a forwarder URL and a textfile directory, and a retention of 1 to 3650 days
   tags: [health, backup, restore, export, upgrade]

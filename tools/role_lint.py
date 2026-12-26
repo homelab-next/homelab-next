@@ -26,6 +26,7 @@ Every finding has a stable rule id (RLnnn for roles, PBnnn for playbooks).
 from __future__ import annotations
 
 import argparse
+import functools
 import ipaddress
 import json
 import re
@@ -58,6 +59,8 @@ RULES = {
     "RL014": "a privileged container, a container-runtime socket mount or an interpolated bind source appears in defaults/vars/templates",
     "RL015": "a role runs a known database image but declares no <role>_recovery entry (ADR-0042)",
     "RL016": "a task creates the shared textfile folder without first finding it missing",
+    "RL017": "a module's role runs a command in another module's container, or a database client "
+    "against another host (ADR-0040 decision 2)",
     "PB001": "a playbook targets a hostname instead of a capability group",
     "PB002": "a playbook has no hosts: pattern",
 }
@@ -664,7 +667,35 @@ def lint_role(role: Path) -> list[Finding]:
     _check_container_escape(role, defaults, findings)
     _check_recovery(role, defaults, findings)
     _check_textfile_dirs(role, findings)
+    _check_storage(role, findings)
     return findings
+
+
+@functools.cache
+def _crossings(modules: Path) -> dict:
+    """Every module's crossings (homelabnext.modules.storage) of one ``modules/`` directory."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from homelabnext.modules import storage
+
+    dirs = {p.parent.name: p.parent for p in modules.glob("*/module.yml")}
+    mods = {n: yaml.safe_load((d / "module.yml").read_text("utf-8")) for n, d in dirs.items()}
+    return storage.scan(mods, dirs)
+
+
+def _check_storage(role: Path, findings: list[Finding]) -> None:
+    """RL017, on a role of a module.  The path half, and a site's ``grants.storage``, are
+    ``hnx modules check``'s: only it knows the site."""
+    role = role.resolve()
+    module = role.parent.parent
+    if role.parent.name != "roles" or not (module / "module.yml").is_file():
+        return
+    allow = module.parent.parent / "tools" / "module_state.allow.yml"
+    entries = yaml.safe_load(allow.read_text("utf-8"))["allow"] if allow.is_file() else []
+    listed = {e.get("crossing") for e in entries if e["module"] == module.name}
+    for c in _crossings(module.parent).get(module.name, []):
+        mine = c.file.startswith(f"roles/{role.name}/") and c.what not in listed
+        if mine and c.what.startswith(("exec ", "client ")):
+            findings.append(Finding("RL017", str(module / c.file), f"{c.what}: {c.why}"))
 
 
 def _inventory_hosts(inv: Path) -> tuple[set[str], set[str]]:

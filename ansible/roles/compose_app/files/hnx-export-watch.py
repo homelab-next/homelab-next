@@ -25,7 +25,8 @@ it chooses a path, an image or a job.
 ``report`` writes what it finds of every expected export as a textfile: an export that is not there, or
 misses a job, or whose encrypted copy is shorter than it was made or than its job list allows, is
 ``hnx_export_present 0``; a job the last run could not take again (``stale``) makes the export as old as
-that job's last good copy.
+that job's last good copy.  When the only fault is a part added to the job list after the last run,
+``hnx_export_waits_for_first_copy 1`` stands beside it, for as long as the next daily run may take.
 
 ``load`` takes the loadable export whose last try is oldest among those that are due, starts a
 container of the image the export's manifest names (never pulled; no network, no capabilities, not
@@ -65,6 +66,9 @@ DUMP_FACTOR = 15  # a custom-format dump grows about tenfold once loaded and ind
 ROOM_MARGIN = 1 << 30
 ROOM_FLOOR = 5 << 30  # and a fifth of the file system, whichever is more, stays free at all times
 DISK_EVERY_S = 5
+FIRST_COPY_S = (
+    26 * 3600
+)  # a daily run and its random delay: later a new part's missing copy is a fault
 SLACK_S = 3600  # how far ahead of this clock a written time may be before it is not believed
 DEFAULTS = {"mode": "load", "every_days": 1, "timeout_s": 3600, "memory": "2g", "cpus": 2}
 COUNTS = (
@@ -295,6 +299,31 @@ def export_age(item, expected, at, least=None):
     return created
 
 
+def waits_for_first_copy(item, expected, at, least):
+    """Whether an export that is not all there lacks only parts its job list gained after the last run."""
+    try:
+        changed = os.stat(item["job_list"], follow_symlinks=False).st_mtime
+    except OSError:
+        return False
+    if not -SLACK_S <= at - changed <= FIRST_COPY_S:
+        return False
+    try:
+        with folder(item["dir"]) as export_fd:
+            if not os.listdir(export_fd):
+                return True  # the export itself is new
+            manifest = export_manifest(export_fd)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    created = created_of(manifest or {})
+    jobs = manifest.get("jobs") if manifest else None
+    if created is None or created >= changed or not isinstance(jobs, dict):
+        return False
+    known = [name for name in expected if name in jobs]
+    return len(known) < len(expected) and export_age(item, known, at, least) is not None
+
+
 def write_atomic(path, text, mode):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"  # the report and a load write at the same time
@@ -324,6 +353,8 @@ def metrics(cfg, state, at, left=None):
             lines.append(f"hnx_export_present{labels} {0 if created is None else 1}")
             if created is not None:
                 lines.append(f"hnx_export_created_timestamp_seconds{labels} {int(created)}")
+            elif waits_for_first_copy(item, listed[0], at, listed[2]):
+                lines.append(f"hnx_export_waits_for_first_copy{labels} 1")
         if not item.get("load"):
             continue
         last = state.get(item["name"], {})

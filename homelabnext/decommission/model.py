@@ -63,6 +63,9 @@ class Result:
     status: Status
     detail: str = ""
     items: list[str] = field(default_factory=list)
+    #: what of this plane's subject could not be looked at, beside what the status says
+    #: (module audit only, homelabnext.decommission.contributions)
+    partial: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -81,6 +84,12 @@ class Report:
     @property
     def remnants(self) -> list[Result]:
         return [r for r in self.results if r.status is Status.REMNANT]
+
+    @property
+    def not_proven(self) -> list[str]:
+        """Planes that were skipped although the target is known to leave something there
+        (a module audit, homelabnext.decommission.contributions); a guest audit has none."""
+        return []
 
     @property
     def measured(self) -> int:

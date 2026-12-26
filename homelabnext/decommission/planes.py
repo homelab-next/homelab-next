@@ -20,6 +20,9 @@ from .model import Result, Status, Target, Unreachable, term_pattern
 
 Probe = Callable[[Target, Adapters], Result]
 PLANES: dict[str, Probe] = {}
+#: planes whose target is a module, not a guest: ``hnx decommission check --module ID`` runs them
+#: (homelabnext.decommission.contributions); a manifest's ``lifecycle.remove.audit`` may name them
+MODULE_PLANES = frozenset({"contributions"})
 
 # A mention in these is history, not live config: a human decides, the audit does not fail.
 NARRATIVE_SUFFIXES = (".md", ".rst", ".txt", ".adoc")

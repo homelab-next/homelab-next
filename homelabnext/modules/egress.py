@@ -78,6 +78,7 @@ from homelabnext.generators.fleet_units import PREFIX as UNIT_PREFIX
 from homelabnext.modules import labels, limits
 from homelabnext.modules.rules import _hosts, _placed, selected
 from homelabnext.modules.scope import EMBEDDED_V4, ScopeMissing, _part_networks, _v6
+from homelabnext.modules.storage import database_row
 
 __all__ = ["METADATA", "NOT_INTERNET", "PROTOCOLS", "RELOAD_S", "EgressError", "render", "write"]
 
@@ -313,10 +314,18 @@ class _Site:
         ]
 
     def slot(
-        self, where: str, slot: str, instance: str | None = None, *, dns: bool = False
+        self,
+        where: str,
+        slot: str,
+        instance: str | None = None,
+        *,
+        dns: bool = False,
+        required: bool = True,
     ) -> list[Allow]:
         """What reaching ``slot`` (one instance, or every selected one) allows.  ``dns``: a
-        provider without rows is reached on port 53 only."""
+        provider without rows is reached on port 53 only.  ``required`` is false for a ``svc:``
+        target: a database's port is opened only along a requires or prefers edge (ADR-0040
+        decision 2)."""
         out: list[Allow] = []
         for c in self.choices.get(slot, []):
             if instance and c["instance"] != instance:
@@ -327,7 +336,12 @@ class _Site:
                 if isinstance(r, dict) and r.get("capability") == slot
             ]  # fmt: skip
             if rows:
-                for r in rows:
+                api = [r for r in rows if required or not database_row(r)]
+                if not api:
+                    raise EgressError(
+                        f"{where}: {slot} of {prov} is a database's port: require the capability"
+                    )
+                for r in api:
                     out += self._row_allows(where, prov, inst, r)
                 continue
             if not _hosts(self.sel[prov]):
@@ -339,21 +353,40 @@ class _Site:
                 )
             for host in sorted(set(hosts.values())):
                 for a in self.host_addresses(where, host):
+                    if not dns and self._database_port_open(prov):
+                        raise EgressError(
+                            f"{where}: {prov} has a database port and contributes no service row "
+                            f"for {slot}, so every port would be opened, that one too: add a row "
+                            "for the slot's API"
+                        )
                     if dns:
                         out += [_allow(a, "udp", 53), _allow(a, "tcp", 53)]
                     else:
                         out.append(_allow(a, None, None))
         return out
 
+    def _database_port_open(self, prov: str) -> bool:
+        """Whether "every port" of ``prov`` would take in a database's: it has a database's row, or
+        keeps a database and names no port at all.  A provider with rows for other slots has said
+        which ports are what, and a row is owed to the site's registry, so none is asked for."""
+        rows = self.rows.get(prov, {}).values()
+        if any(database_row(r) for r in rows):
+            return True
+        return not rows and any(d.get("kind") == "database" for d in self.sel[prov].get("data", []))
+
     def service(self, where: str, name: str) -> list[Allow]:
         if name in self.choices:
-            return self.slot(where, name)
+            return self.slot(where, name, required=False)
         for slot, cs in self.choices.items():
             if any(c["instance"] == name for c in cs):
-                return self.slot(where, slot, name)
+                return self.slot(where, slot, name, required=False)
         for mod in sorted(self.rows):
             row = self.rows[mod].get(name)
             if row is not None and self.sel[mod]["kind"] != "provider":
+                if database_row(row):
+                    raise EgressError(
+                        f"{where}: svc:{name} is a database's port: require the capability"
+                    )
                 return self._row_allows(where, mod, None, row)
         raise EgressError(f"{where}: svc:{name} is no selected slot, instance or row")
 

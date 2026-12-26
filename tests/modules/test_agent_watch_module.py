@@ -23,7 +23,9 @@ BROKER = yaml.safe_load((ROOT / "ansible/roles/broker/defaults/main.yml").read_t
 
 def test_the_module_has_one_timer_and_nothing_that_pages():
     assert DOC["kind"] == "feature" and DOC["egress"] == "none" and "provides" not in DOC
-    assert DOC["contributes"]["scheduler_jobs"] == [{"timer": "timer:agent_watch/agent-watch"}]
+    assert DOC["contributes"]["scheduler_jobs"] == [
+        {"timer": "timer:agent_watch/agent-watch", "unit": "hnx-agent-watch"}
+    ]
     assert "OnFailure" not in SERVICE and SERVICE.count("--job timer:agent_watch/agent-watch") == 2
     timer = (ROLE / "templates" / "agent-watch.timer.j2").read_text()
     assert "OnCalendar=" in timer and "Persistent=true" in timer and "OnUnit" not in timer

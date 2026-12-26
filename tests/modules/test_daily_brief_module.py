@@ -23,7 +23,9 @@ def test_the_module_is_a_feature_with_one_timer_and_no_notify_slot():
     assert DOC["kind"] == "feature" and DOC["egress"] == "none" and "provides" not in DOC
     caps = {r["cap"] for r in DOC["requires"]["capabilities"]}
     assert caps == {"cap:lake-query", "cap:lake-catalog", "cap:secrets"}
-    assert DOC["contributes"]["scheduler_jobs"] == [{"timer": "timer:daily_brief/daily-brief-run"}]
+    assert DOC["contributes"]["scheduler_jobs"] == [
+        {"timer": "timer:daily_brief/daily-brief-run", "unit": "hnx-daily-brief-run"}
+    ]
     assert (
         "OnFailure" not in SERVICE and SERVICE.count("--job timer:daily_brief/daily-brief-run") == 2
     )
