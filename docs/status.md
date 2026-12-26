@@ -1,6 +1,6 @@
 ---
 summary: 'The status hub, read-only but for a few writes: sources, views, collector, mTLS edge, Approvals, messages, registers, phone app, sending an agent and Dismiss.'
-summary_of: outline:sha256:1ca438ee0762c83c
+summary_of: outline:sha256:58bf7fb3f40f2bd2
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status hub: one read-only place for activity and status
@@ -492,7 +492,7 @@ Each sits in the `private` group at `red` (`WITHHELD_PANELS` in `homelabnext/sta
 | `links`, `schedule`, `roster`, `mcp-servers` | `group: directory` | the service directory and its sign-ins, every scheduled job, the agent roster (which reads the sessions unfiltered) and the MCP servers with their grants |
 
 `hnx status serve` judges their routes (`WITHHELD_ROUTES`: each page's path, anything below it,
-the phone app and its data under `/app`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
+the phone app and its data under `/app`, the agent board under `/board`, and the maps' script) before any site does any work: `403` to anyone not through the trusted
 front door, the same `403` whether or not that site is configured, and always when no activity
 store with a front door is configured; a request that passes is access-logged like every private
 view. They get the full document, since only the
@@ -535,7 +535,7 @@ decision: ADR-0013 "Stage 1b".
 
 | Tier | Schema | Holds | Where it goes |
 |---|---|---|---|
-| summary | `schemas/status/agent_activity.schema.json` | `event_id`, `session_id`, `parent_session_id`, `runtime`, `surface` (local, cloud), `host`, `project`, `model`, `agent`, `time`, `kind`, `tool` (name only), `outcome`, `tokens_in`, `tokens_out`, `cost_usd`, `has_detail` | stored at `red`; the hub pages, `status.json` (`agents`) and CSV/JSONL export show only what their release transforms keep (`host`, `project` and `model` are withdrawn: [TLP ceilings and release transforms](#tlp-ceilings-and-release-transforms)); the bus (`homelabnext.agent.activity`) carries all of it, unreleased, so the bus is a `red` reader until its egress check exists ([modules](modules/egress.md#egress-points-adr-0033-decision-13)) |
+| summary | `schemas/status/agent_activity.schema.json` | `event_id`, `session_id`, `parent_session_id`, `runtime`, `surface` (local, cloud), `host`, `project`, `model`, `agent`, `engine` (claude, local, codex), `workflow` (`run`, `lane`, `role`, `lens`, `phase`), `time`, `kind`, `tool` (name only), `outcome`, `tokens_in`, `tokens_out`, `cost_usd`, `has_detail` | stored at `red`; the hub pages, `status.json` (`agents`) and CSV/JSONL export show only what their release transforms keep (`host`, `project`, `model`, `engine` and `workflow` are withdrawn: [TLP ceilings and release transforms](#tlp-ceilings-and-release-transforms)); the bus (`homelabnext.agent.activity`) carries all of it, unreleased, so the bus is a `red` reader until its egress check exists ([modules](modules/egress.md#egress-points-adr-0033-decision-13)) |
 | detail | `schemas/status/agent_activity_detail.schema.json` | `prompt`, `command`, `tool_input`, `tool_output`, `error`, `approval` (`decision`, `payload`), plus `truncated` and `redactions` set by the hub | the activity store and the private pages; never the bus, never `status.json` |
 
 Both schemas are closed: a summary event that carries a detail field is refused everywhere
@@ -655,7 +655,9 @@ crosses the network in clear).
 
 `hooks/claude_code_activity.py` (standard library only; copy it anywhere) maps SessionStart,
 SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse (outcome from the tool response),
-PermissionRequest, Notification, Stop and SubagentStop to both tiers. It prints nothing (some
+PermissionRequest, Notification, Stop, SubagentStart and SubagentStop to both tiers. An event
+with an `agent_id` (from inside a subagent) is reported as a session of its own whose
+`parent_session_id` is the session, and its SubagentStop ends it. It prints nothing (some
 hook events feed stdout back into the agent's context) and always exits 0. With `--spool` it
 writes the detail only after redacting it with the shared screener, and drops the detail when
 the screener is not importable. In `~/.claude/settings.json` (or a project's
@@ -671,6 +673,7 @@ the screener is not importable. In `~/.claude/settings.json` (or a project's
     "PostToolUse":      [{"matcher": "*", "hooks": [{"type": "command", "command": "python3 /opt/hnx/hooks/claude_code_activity.py --post https://status-ingest.lab.example/ingest/agent-activity", "timeout": 5}]}],
     "Notification":     [{"hooks": [{"type": "command", "command": "python3 /opt/hnx/hooks/claude_code_activity.py --post https://status-ingest.lab.example/ingest/agent-activity", "timeout": 5}]}],
     "Stop":             [{"hooks": [{"type": "command", "command": "python3 /opt/hnx/hooks/claude_code_activity.py --post https://status-ingest.lab.example/ingest/agent-activity", "timeout": 5}]}],
+    "SubagentStart":    [{"hooks": [{"type": "command", "command": "python3 /opt/hnx/hooks/claude_code_activity.py --post https://status-ingest.lab.example/ingest/agent-activity", "timeout": 5}]}],
     "SubagentStop":     [{"hooks": [{"type": "command", "command": "python3 /opt/hnx/hooks/claude_code_activity.py --post https://status-ingest.lab.example/ingest/agent-activity", "timeout": 5}]}]
   }
 }
@@ -685,6 +688,22 @@ without the screener no detail is sent. On the
 hub's own host use `--spool build/status/agent-spool` instead of `--post`. `--surface` overrides
 the local/cloud guess (`CLAUDE_CODE_REMOTE=true` reads as cloud); `--runtime codex` reports a
 CLI with the same hook shape; `--no-detail` never sends the private tier.
+
+`--engine claude|local|codex` says whose model does the thinking. Whatever starts the program on
+another model (a local one behind the same CLI) sets `HNX_ACTIVITY_ENGINE`, which wins. Nothing
+derives the engine from the runtime or the model's name: without either it is not reported.
+
+### The agent board's data (ADR-0067)
+
+`/board/runs.json` and `/board/events.json?run=<id>&after=<cursor>` answer the board (its page is
+not built yet). They are withheld (`403` without the front door), never cached, and read the
+summary tier only. `runs.json` is a list of runs: `now` (everything heard in the last 6 hours),
+`w:<run>` for each workflow run and `s:<session>` for each session outside one. `events.json` gives
+one run (`run`, `agents`, `events`), `next` (send it as `after`), `more` (ask again at once),
+`reset` (the cursor was not known: these events are from the start) and `truncated` (a cap cut
+something). Unknown run: `404`; a bad parameter: `400`. An agent's `state` is the session state
+above; `engine` and `model` read `not reported` when nobody said, and `run.tokens` is `null`. Caps
+and the run rules: ADR-0067. Code: `homelabnext.status.agents.board`.
 
 ### Strategy pages
 

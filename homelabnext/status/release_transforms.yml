@@ -168,5 +168,7 @@ transforms:
       has_detail: bool
     withdraw:
       - {field: host, why: "names a lab machine"}
+      - {field: engine, why: "which provider received the lab's prompts, as model says"}
+      - {field: workflow, why: "names the lab's runs, lanes and steps"}
       - {field: project, why: "names the repository or work a session ran in, which can be private"}
       - {field: model, why: "which model, and so which provider, received the lab's prompts"}

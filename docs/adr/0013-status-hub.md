@@ -17,7 +17,9 @@ build: built
   payloads are dropped; see ADR-0050 decision 3)
 - **Amended:** 2026-12-24 by ADR-0065 (decision 1: four more writes, each behind the Approvals
   page's own door; built)
-- **Amended-by:** ADR-0017, ADR-0033, ADR-0050, ADR-0065
+- **Amended:** 2026-12-26 by ADR-0067 (one more page with a packaged script, the agent board;
+  proposed)
+- **Amended-by:** ADR-0017, ADR-0033, ADR-0050, ADR-0065, ADR-0067
 - **Related:** ADR-0017, ADR-0033, ADR-0002, ADR-0003, ADR-0009, ADR-0010, `schemas/status/`, `schemas/platform/service.json` (2.1), [status hub guide](../status.md)
 
 ## Context

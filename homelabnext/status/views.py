@@ -157,6 +157,8 @@ HUD_SECTIONS = (
 HUD_ROUTES = ("/hud",)
 #: the signed-in pages as data for the phone app (:mod:`homelabnext.status.app`)
 APP_ROUTES = ("/app",)
+#: the agent board and its data (:mod:`homelabnext.status.agents.board`, ADR-0067)
+BOARD_ROUTES = ("/board",)
 #: the routes of the withheld pages, the maps' shared script and the web app's files: a route
 #: that is one of them or below one (``/orchestration/job``) is served only through the trusted
 #: front door
@@ -164,6 +166,7 @@ WITHHELD_ROUTES = (
     *sorted(PAGE_PANELS[p] for p in WITHHELD_PANELS),
     *HUD_ROUTES,
     *APP_ROUTES,
+    *BOARD_ROUTES,
     "/static/maps.js",
     # the web app's manifest and icons (homelabnext.status.webapp)
     *webapp.ROUTES,

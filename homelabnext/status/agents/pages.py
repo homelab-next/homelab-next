@@ -38,7 +38,6 @@ import copy
 import csv
 import io
 import json
-import os
 import re
 import threading
 import time
@@ -51,6 +50,7 @@ from .. import release
 from ..render import _e, nav_html, shell_html
 from ..views import AGENT_ROUTES
 from .auth import AccessLog, Decision, authorize
+from .board import BoardSite
 from .config import FrontDoor
 from .model import DETAIL_TEXT, SESSION_STATES, state_counts
 from .store import ActivityStore
@@ -125,14 +125,6 @@ def _csv_cell(v: Any) -> str:
 READ_MEMO_BUCKET_S = 5.0
 
 
-def _file_key(path: os.PathLike[str] | str) -> tuple:
-    try:
-        st = os.stat(path)
-    except OSError:
-        return (None,)
-    return (st.st_ino, st.st_mtime_ns, st.st_size)
-
-
 class PublicActivity:
     """The summary tier as a public reader may see it: the one read path of the summary pages and
     exports (ADR-0033 decision 6).  Every session and event it returns has been through its
@@ -150,12 +142,7 @@ class PublicActivity:
         """``build()`` reused while the store's files are unchanged inside one clock bucket, so a
         burst of page reads cannot each load, parse and release every stored event.  Each caller
         gets its own copy."""
-        store = self._store
-        token = (
-            int(store.clock() // READ_MEMO_BUCKET_S),
-            getattr(store, "writes", 0),
-            *(_file_key(f"{store.path}{suffix}") for suffix in ("", "-wal")),
-        )
+        token = self._store.state_token(READ_MEMO_BUCKET_S)
         with self._memo_lock:
             hit = self._memo.get(key)
             if hit is not None and hit[0] == token:
@@ -484,6 +471,7 @@ class AgentSite:
         self.public = PublicActivity(store, self.releases)
         self.pages = SummaryPages(self.public)
         self.access_log = AccessLog(front_door.access_log, clock=clock) if front_door else None
+        self.board = BoardSite(store, clock=clock)  # served by serve.py behind the front door
 
     def authorize(self, client: str | None, headers: Any) -> Decision:
         return authorize(self.front_door, client, headers)

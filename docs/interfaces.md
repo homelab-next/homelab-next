@@ -528,7 +528,7 @@ change until its ADR is accepted):
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
 | `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
 | `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
-| `events/agent.activity` | 1.2 | `schemas/events/agent.activity.schema.json` | stable |
+| `events/agent.activity` | 1.3 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
 | `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
@@ -601,7 +601,7 @@ change until its ADR is accepted):
 | `runner/grants` | 1.0 | `schemas/runner/grants.schema.json` | stable |
 | `runner/session` | 1.0 | `schemas/runner/session.schema.json` | stable |
 | `runner/usage_record` | 1.1 | `schemas/runner/usage_record.schema.json` | stable |
-| `status/agent_activity` | 1.0 | `schemas/status/agent_activity.schema.json` | stable |
+| `status/agent_activity` | 1.1 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
 | `status/agent_answers` | 1.0 | `schemas/status/agent_answers.schema.json` | draft |
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |

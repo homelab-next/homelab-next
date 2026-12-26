@@ -838,7 +838,7 @@
         "0": "always -- a reporting failure never blocks or alters the agent"
       },
       "id": "claude-code-activity-hook",
-      "inputs": "one hook event as JSON on stdin (SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification, Stop, SubagentStop)",
+      "inputs": "one hook event as JSON on stdin (SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification, Stop, SubagentStart, SubagentStop)",
       "kind": "tool",
       "language": "python",
       "outputs": "one record file in the spool directory (--spool) or one POST to the hub's ingest (--post); nothing on stdout",

@@ -7,7 +7,7 @@
 #   purpose: Report Claude Code (or a CLI with the same hook shape) session activity to the status hub, both tiers.
 #   owner: status-hub
 #   trigger: [manual]
-#   inputs: one hook event as JSON on stdin (SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification, Stop, SubagentStop)
+#   inputs: one hook event as JSON on stdin (SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification, Stop, SubagentStart, SubagentStop)
 #   outputs: one record file in the spool directory (--spool) or one POST to the hub's ingest (--post); nothing on stdout
 #   exit:
 #     "0": always -- a reporting failure never blocks or alters the agent
@@ -30,8 +30,21 @@ Notification         approval_request if   ``approval`` (ask + the message) for 
                      it asks permission,   prompt; nothing otherwise
                      else notification
 Stop                 stop                  --
-SubagentStop         subagent_stop         --
+SubagentStart        session_start         --
+SubagentStop         session_end if it     --
+                     names its agent,
+                     else subagent_stop
 ==================== ===================== ===================================================
+
+**Subagents.**  An event that carries ``agent_id`` happened inside a subagent.  It is reported as
+a session of its own whose ``parent_session_id`` is the session, so two subagents of one type stay
+two.  The child's id is the session's plus the agent's id, or plus a hash of it when the agent's id
+is not a short plain name.
+
+**Engine.**  ``--engine claude|local|codex`` says whose model does the thinking;
+``HNX_ACTIVITY_ENGINE``, set by whatever starts the program on another model, wins over it.  Nothing
+derives it: without either, or with any other word, no engine is reported.  Do not put ``--engine``
+into settings that are also used with another provider's model unless that start sets the variable.
 
 **Where it goes.**  ``--post URL`` sends it to the hub's push ingest with the bearer token from
 the environment variable ``--token-env`` names (the hub redacts and caps before storing); the URL
@@ -73,6 +86,9 @@ _ID_BAD = re.compile(r"[^A-Za-z0-9._:-]")
 _NAME_BAD = re.compile(r"[^A-Za-z0-9._@-]")
 _TOOL_BAD = re.compile(r"[^A-Za-z0-9._:/-]")
 _MODEL_BAD = re.compile(r"[^A-Za-z0-9._:/@-]")
+_AGENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+ENGINES = ("claude", "local", "codex")
+ENGINE_ENV = "HNX_ACTIVITY_ENGINE"
 
 
 def _iso(ts: float) -> str:
@@ -159,6 +175,21 @@ def _output(response: Any, screen: Screen | None = None) -> str | None:
     return _text(response, screen)
 
 
+def child_session(session: str, agent_id: Any) -> str:
+    """The session id of the subagent ``agent_id`` inside ``session``: valid for the schema
+    whatever the agent's id holds, and different for different agents (a hash, never a cut, when
+    the id is long or not plain)."""
+    raw = agent_id if isinstance(agent_id, str) else json.dumps(agent_id, default=str)
+    part = raw
+    if not _AGENT_ID.fullmatch(raw):
+        part = "a-" + hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+    child = f"{session}:{part}"
+    if len(child) <= 128:
+        return child
+    digest = hashlib.sha256(f"{session}\n{part}".encode()).hexdigest()[:32]
+    return f"{session[:80]}:{digest}"
+
+
 def map_event(
     data: Mapping[str, Any],
     *,
@@ -167,6 +198,7 @@ def map_event(
     host: str | None = None,
     now: float,
     screen: Screen | None = None,
+    engine: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
     """One hook payload -> ``(summary, detail or None)``; None for an unknown event.  ``screen``
     redacts each detail field in full before it is cut (see :func:`_text`)."""
@@ -174,6 +206,9 @@ def map_event(
     session = _clean(data.get("session_id"), _ID_BAD, 128)
     if not session:
         return None
+    parent = None
+    if data.get("agent_id") not in (None, ""):
+        parent, session = session, child_session(session, data.get("agent_id"))
     tool = _clean(data.get("tool_name"), _TOOL_BAD, 128)
     tin = data.get("tool_input")
     command = tin.get("command") if isinstance(tin, Mapping) else None
@@ -208,8 +243,11 @@ def map_event(
             kind, outcome = "notification", "info"
     elif hook == "Stop":
         kind = "stop"
+    elif hook == "SubagentStart" and parent:
+        kind, outcome = "session_start", "info"
     elif hook == "SubagentStop":
-        kind = "subagent_stop"
+        # a subagent that is named is over; an unnamed stop is only a note on its parent
+        kind, outcome = ("session_end", "info") if parent else ("subagent_stop", None)
     else:
         return None
     when = _iso(now)
@@ -224,6 +262,8 @@ def map_event(
         "kind": kind,
     }
     optional = {
+        "parent_session_id": parent,
+        "engine": engine if engine in ENGINES else None,
         "surface": surface,
         "host": _clean((host or "").split(".")[0], _NAME_BAD, 63),
         "project": _clean(Path(str(data.get("cwd") or "")).name, _NAME_BAD, 63),
@@ -344,6 +384,8 @@ def main(
     ap = argparse.ArgumentParser(prog="claude_code_activity.py")
     ap.add_argument("--runtime", default="claude-code")
     ap.add_argument("--surface", choices=["local", "cloud"])
+    # no choices=: a typing mistake must not stop the reporting, only leave the engine unsaid
+    ap.add_argument("--engine", help="claude, local or codex: whose model this program runs on")
     where = ap.add_mutually_exclusive_group(required=True)
     where.add_argument("--spool", help="spool directory of the hub's agent-spool source")
     where.add_argument("--post", help="the hub's ingest URL (.../ingest/agent-activity)")
@@ -369,6 +411,7 @@ def main(
             host=socket.gethostname(),
             now=now,
             screen=screen,
+            engine=environ.get(ENGINE_ENV) or args.engine,
         )
         if mapped is None:
             return 0

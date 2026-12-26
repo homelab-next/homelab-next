@@ -14,7 +14,8 @@ Read-only by construction: the handler answers ``GET`` and ``HEAD`` (every other
   never does;
 - **withheld** (:data:`~homelabnext.status.views.WITHHELD_ROUTES`, ``red``): the strategy,
   projects, orchestration, baselines, map and directory pages, the HUD's lists (``/hud``) and the
-  maps' script, the web app's manifest and icons (:mod:`homelabnext.status.webapp`) and the
+  maps' script, the agent board's data (:mod:`homelabnext.status.agents.board`), the web app's
+  manifest and icons (:mod:`homelabnext.status.webapp`) and the
   phone app (``/app``: its page and files, :mod:`homelabnext.status.appshell`, and its data,
   :mod:`homelabnext.status.app`), ``403`` unless the request passes the trusted front door, judged
   before any site does any work, and access-logged;
@@ -806,6 +807,10 @@ def make_server(
                 if decision is None or not decision.allowed:
                     plain = 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
                     return appshell.refused(route) or plain
+                if agents is not None and (hit := agents.board.handle(route, query)):
+                    if agents.access_log is not None:  # polled: one line an hour
+                        agents.access_log.append_throttled(decision.user or "", "board")
+                    return hit
                 if app is not None:
                     log = agents.access_log if agents else None
                     if hit := app.handle(
