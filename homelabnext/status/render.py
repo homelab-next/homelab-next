@@ -99,7 +99,8 @@ padding:.5rem;border-radius:.3rem;font-size:.82rem;max-height:30rem;overflow:aut
 .map .f-untested{fill:var(--unknown);fill-opacity:.35}
 .maptable{margin:0 0 1.25rem}.maptable caption{text-align:left;font-weight:600;padding:.3rem 0}
 .aps{border:1px solid rgba(251,191,36,.4);background:rgba(251,191,36,.06);border-radius:.5rem;
-margin:0 0 1rem}.aps-h{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.6rem 1rem;
+margin:0 0 1rem}.aps>.tools{padding:.5rem 1rem 0}.aps>.muted{padding:0 1rem}
+.aps-h{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.6rem 1rem;
 border-bottom:1px solid rgba(251,191,36,.2)}.aps-h b{color:var(--ap-amber);font-size:1rem}
 .cnt{color:var(--ap-amber);background:rgba(251,191,36,.2);border-radius:1rem;padding:0 .55rem;
 font-size:.8rem;font-weight:600}.aps-h .sp{flex:1}
@@ -110,6 +111,7 @@ padding:0}.aps .pane:first-of-type{border-top:0}.aps .pane+.pane{margin-top:0}
 .ap.r-medium{border-left-color:var(--ap-med)}.ap.r-low{border-left-color:var(--ap-low)}
 .ap summary{list-style:none;cursor:pointer}.ap summary::-webkit-details-marker{display:none}
 .ap summary::before{content:"\\25B8 ";color:var(--mute)}.ap details[open]>summary::before{content:"\\25BE "}
+.ap>details:first-child:not([open])~.aptext{display:none}.aptext{margin-top:.6rem}
 .ap .t{font-weight:600;overflow-wrap:anywhere}.ap .sm{font-style:italic;color:var(--ap-note);
 margin-top:.15rem;font-size:.88rem;overflow-wrap:anywhere}
 .ap .meta{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;margin-top:.3rem;
@@ -161,6 +163,8 @@ font-size:.85rem}.flt>span{color:var(--mute);min-width:3.6rem}.flt .chips{margin
 .act input[type=text]{flex:1 1 14rem;min-width:0;min-height:2.4rem}
 .act .btns{display:flex;gap:.5rem}
 .btn{min-height:2.4rem;padding:.35rem 1rem;font-weight:600}
+a.btn{display:inline-flex;align-items:center;background:var(--panel);color:var(--ink);
+border:1px solid var(--line);border-radius:.3rem;text-decoration:none}a.btn:hover{border-color:var(--mute)}
 .btn.approve{color:var(--ap-low);background:rgba(74,222,128,.15);border-color:rgba(74,222,128,.4)}
 .btn.deny{color:var(--ap-crit);background:rgba(248,113,113,.1);border-color:rgba(248,113,113,.4)}
 .ap .body{margin-top:.6rem;padding:.4rem .75rem;background:var(--bg);border-radius:.3rem;

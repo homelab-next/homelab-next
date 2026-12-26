@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import json
 import logging
 import math
@@ -40,7 +39,7 @@ from homelabnext.agent.envelope import wrap_untrusted
 from homelabnext.broker.server import peer_credentials
 from homelabnext.state import StateError, StateStore
 
-from .dispatch import MAX_NOTE, REQUEST_KEYS, occurrence_of
+from .dispatch import MAX_NOTE, REQUEST_KEYS, occurrence_of, sent_key
 from .hub import PREFIX, effective_state
 from .hud_store import item_id
 from .model import SourceSpec, iso
@@ -114,6 +113,14 @@ def _plain(value: Any, limit: int) -> str:
     return text
 
 
+#: said only where it is so: the hub has a folder that the answers are delivered into
+_SHOWN = (
+    "The page of this item shows what you write down in this run: the title first, then the text. "
+    "Let the title say in one plain sentence what is wrong with this item, and begin the text with "
+    "it. Name no person and no personal device."
+)
+
+
 def build_task(
     spec: SourceSpec,
     words: Mapping[str, Any],
@@ -124,9 +131,11 @@ def build_task(
     person: str,
     note: str,
     now: float,
+    answers_shown: bool = False,
 ) -> str:
     """The job's task.  What a reading carried from outside stands only inside the untrusted-data
-    envelope; the person's note stands outside it, marked as theirs."""
+    envelope; the person's note stands outside it, marked as theirs.  ``answers_shown``: the hub
+    shows on the item's page what the agent writes down."""
     latest = record["latest"]
     name = f"{latest['module']}/{latest['item']}"
     said = words.get("title") or spec.id
@@ -167,6 +176,7 @@ def build_task(
             "",
             "Look for the cause. Check the reading yourself first. If a fix is needed, propose it "
             "as a request for a person to approve.",
+            *([_SHOWN] if answers_shown else []),
             "Do not say that it is solved: only the item's own reading decides that.",
         ]
     )
@@ -216,8 +226,10 @@ class Sender:
         max_per_hour: int = DEFAULT_MAX_PER_HOUR,
         hold_s: int = DEFAULT_HOLD_S,
         action: str = DEFAULT_ACTION,
+        answers_shown: bool = False,
         clock: Callable[[], float] = time.time,
     ) -> None:
+        self.answers_shown = answers_shown
         self.specs = {s.id: s for s in specs}
         self.state = Path(state)
         self.views = Path(views)
@@ -286,7 +298,7 @@ class Sender:
         agent = words.get("agent")
         if not isinstance(agent, str) or not _AGENT.fullmatch(agent):
             return _answer("no-agent")
-        key = "hub-" + hashlib.sha256(f"{item}\n{occurrence}".encode()).hexdigest()
+        key = sent_key(item, occurrence)
         sent = self._ledger().items()
         row = sent.get(key)
         if row and row["run_id"]:
@@ -327,6 +339,7 @@ class Sender:
                 person=person,
                 note=note,
                 now=now,
+                answers_shown=self.answers_shown,
             )
         except (KeyError, TypeError, ValueError) as exc:
             _log.error("the sender could not write the task of an item: %s", type(exc).__name__)

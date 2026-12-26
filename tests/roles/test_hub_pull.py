@@ -94,6 +94,17 @@ def test_the_client_pins_the_host_key_and_sends_no_command(tmp_path):
     assert argv[-2:] == ["--", "producer"]
 
 
+def test_an_asked_record_is_one_word_after_the_destination(tmp_path):
+    ssh = _fake_ssh(tmp_path, DOC)
+    cfg = _cfg(tmp_path, ssh, ask="agent-answers")
+    assert helper.main(["hnx-hub-pull", "--config", str(cfg)]) == 0
+    argv = json.loads((tmp_path / "argv.json").read_text())
+    assert argv[-3:] == ["--", "producer", "agent-answers"]
+    for bad in ("two words", "-x", "a;b", ""):
+        cfg = _cfg(tmp_path, ssh, ask=bad)
+        assert helper.main(["hnx-hub-pull", "--config", str(cfg)]) == 2
+
+
 @pytest.mark.parametrize(
     ("body", "rc"),
     [("not json", 0), ("[1, 2]", 0), ("{}", 0), (DOC, 255)],

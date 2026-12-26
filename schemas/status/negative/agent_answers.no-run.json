@@ -1,0 +1,14 @@
+{
+  "schema": "homelabnext.agent_answers/1",
+  "agent": "host-health",
+  "read_at": "2026-09-21T14:12:00Z",
+  "answers": [
+    {
+      "state": "here",
+      "written_at": "2026-09-21T14:06:31Z",
+      "title": "Card 1 answers again; it was the driver, not the card.",
+      "text": "MEASURED\n- card 1 reads 61 C at [address]\n\nNEXT\n- nothing for a person",
+      "cut": false
+    }
+  ]
+}

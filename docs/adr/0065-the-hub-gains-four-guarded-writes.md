@@ -62,11 +62,19 @@ blocks or decides anything.
      shorter recovery is the same occurrence.
    - *One store.* Dismissals live in the hub's item store, the same store the hub's planned item
      model uses. There is no second store for the app.
-   *Added while building, 2026-12-24, not yet confirmed by the owner:*
+   *Added while building, 2026-12-24, confirmed by the owner 2026-12-25:*
    - A value that is an age has no step: it grows without anything new. Only the state and the time
      end such a dismissal.
    - Two choices instead of three, because the default ends after seven days at most as well.
+
+   *Added while building, 2026-12-24, not yet confirmed by the owner:*
    - `security` may name single alerts (decision 5).
+
+   *Added 2026-12-25, confirmed by the owner the same day:*
+   - A dismissed item an agent is on stays off the person's lists until the agent asks for an
+     approval, needs their hands or gives up. What they had already seen when they dismissed it does
+     not count, so each turn of the agent brings the item back once. Not knowing what became of the
+     agent brings nothing back.
 4. **Undo** removes one dismissal of the person's own, from the card or from the list. It is the
    only write that deletes, and it deletes only that.
 5. **Security alerts follow their own rule.** The Dismiss of decision 3 is not offered for a

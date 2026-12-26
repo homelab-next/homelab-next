@@ -63,7 +63,8 @@
            'name': item.name,
            'address': status_hub_registry_hosts[item.host | string].address | string,
            'user': item.user}
-           | combine({'dest': item.dest} if item.dest is defined else {'bundle': item.bundle})] }}
+           | combine({'dest': item.dest} if item.dest is defined else {'bundle': item.bundle})
+           | combine({'ask': item.ask} if item.ask is defined else {})] }}
   loop: "{{ status_hub_pulls }}"
   loop_control:
     label: "{{ item.name }}"

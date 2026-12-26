@@ -751,7 +751,10 @@ def make_server(
                         reply = hud.panels(document(), at=route)
                     else:
                         actor = hud.actor(client, self.headers, user)
-                        reply = hud.root(query, document(), user, actor=actor)
+                        may = sender is not None and sender.approvals.may_decide(
+                            client, self.headers, user
+                        )
+                        reply = hud.root(query, document(), user, actor=actor, may_send=may)
                     if agents.access_log is not None:
                         agents.access_log.append_throttled(user, "index.html" if named else "hud")
                     self._reply(*reply)

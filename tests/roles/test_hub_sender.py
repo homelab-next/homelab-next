@@ -101,3 +101,69 @@ def test_a_restore_gives_the_sender_its_state_file_back():
 ])  # fmt: skip
 def test_the_settings_are_checked(tmp_path, bad):
     _refusals(tmp_path, "status_hub", ON, [bad])
+
+
+# ---------------------------------------------------------------- what the sent agent found
+PULL = {
+    "name": "agent-answers",
+    "host": "mon-core",
+    "user": "reader",
+    "host_key": "ssh-ed25519 " + "A" * 68,
+    "dest": "agent-answers/agent-answers.json",
+    "ask": "agent-answers",
+}
+PULLS = {**ON, "status_hub_pull_key_ref": "secret:status/hub-pull-key"}
+
+
+def test_the_answers_of_the_agent_are_off_and_need_the_sender(tmp_path):
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["status_hub_agent_answers_dir"] == ""
+    folder = "/var/lib/hnx-hub/files/agent-answers"
+    on = _render(tmp_path / "on", "status_hub", {**ON, "status_hub_agent_answers_dir": folder})
+    off = _render(tmp_path / "off", "status_hub", ON)
+    # the hub shows it and the agent is told so, or neither
+    for unit, flag in (
+        ("hnx-hub.service", f" --agent-answers {folder}"),
+        ("hnx-hub-sender.service", " --answers-shown"),
+    ):
+        assert on[unit].replace(flag, "") == off[unit] != on[unit]
+        assert flag not in off[unit]
+    _refusals(tmp_path, "status_hub", {**ON, "status_hub_agent_answers_dir": folder}, [
+        {"status_hub_sender": False},
+        {"status_hub_agent_answers_dir": "/var/lib//hnx-hub/x"},
+        {"status_hub_agent_answers_dir": "/var/lib/hnx-hub/files/../.."},
+        {"status_hub_agent_answers_dir": "/var/lib/x --plain-http"},
+        {"status_hub_agent_answers_dir": "agent-answers"},
+    ])  # fmt: skip
+
+
+def test_a_pull_asks_for_one_record_by_one_word(tmp_path):
+    bundle = {k: v for k, v in PULL.items() if k != "dest"}
+    bundle["bundle"] = {"dir": "answers", "modules": ["a"]}
+    _refusals(tmp_path, "status_hub", {**PULLS, "status_hub_pulls": [PULL]}, [
+        {"status_hub_pulls": [{**PULL, "ask": word}]} for word in ("a b", "-oProxyCommand=x", "../x", "")
+    ] + [{"status_hub_pulls": [bundle]}])  # fmt: skip
+
+
+def test_the_collector_judges_the_agents_with_what_its_account_may_read_already(tmp_path):
+    """Dismissed items (status_hub_item_store): the ledger, the reports and the waiting requests,
+    from where the page has them; no new user, group or secret."""
+    store = {"status_hub_item_store": True, "status_hub_person_store": "/var/lib/hnx-hub/p.sqlite"}
+    files = _render(tmp_path, "status_hub", {**ON, **store})
+    unit = _directives(files["hnx-hub-collect.service"])
+    page = _directives(files["hnx-hub.service"])["ExecStart"][0].split()
+    argv = unit["ExecStart"][0].split()
+    for flag, of_page in (("--sender-ledger",) * 2, ("--agent-reports", "--agents")):
+        assert argv[argv.index(flag) + 1] == page[page.index(of_page) + 1]
+    agents = yaml.safe_load(files["agents.yml"])
+    assert argv[argv.index("--broker-socket") + 1] == agents["approvals"]["socket"]
+    plain = _directives(_render(tmp_path / "off", "status_hub", {**ON, "status_hub_sender": False,
+                                **store})["hnx-hub-collect.service"])  # fmt: skip
+    assert {k: v for k, v in unit.items() if k != "ExecStart"} == {
+        k: v for k, v in plain.items() if k != "ExecStart"
+    }
+    alone = _directives(_render(tmp_path / "alone", "status_hub", ON)["hnx-hub-collect.service"])
+    for other in (plain, alone):
+        assert not {"--sender-ledger", "--broker-socket", "--agent-reports"} & set(
+            other["ExecStart"][0].split()
+        )

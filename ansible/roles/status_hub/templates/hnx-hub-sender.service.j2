@@ -16,7 +16,8 @@ RuntimeDirectoryMode=0750
 StateDirectory=hnx-hub-sender
 # the hub is in this group: it reads the ledger of what was sent, and writes nothing
 StateDirectoryMode=0750
-ExecStart={{ status_hub_hnx_bin }} status sender --registry {{ status_hub_sender_config_dir }}/services.yml --views {{ status_hub_sender_config_dir }}/views.yml --state {{ status_hub_state_dir }}/state.json --socket /run/hnx-hub-sender/sender.sock --hub-user {{ status_hub_user }} --broker-socket {{ status_hub_sender_broker_socket }} --ledger /var/lib/hnx-hub-sender/sent.json --max-per-hour {{ status_hub_sender_max_per_hour | int }} --hold-s {{ status_hub_sender_hold_s | int }} --action {{ status_hub_sender_action }}
+ExecStart={{ status_hub_hnx_bin }} status sender --registry {{ status_hub_sender_config_dir }}/services.yml --views {{ status_hub_sender_config_dir }}/views.yml --state {{ status_hub_state_dir }}/state.json --socket /run/hnx-hub-sender/sender.sock --hub-user {{ status_hub_user }} --broker-socket {{ status_hub_sender_broker_socket }} --ledger /var/lib/hnx-hub-sender/sent.json --max-per-hour {{ status_hub_sender_max_per_hour | int }} --hold-s {{ status_hub_sender_hold_s | int }} --action {{ status_hub_sender_action }}{% if status_hub_agent_answers_dir %} --answers-shown{% endif %}
+
 {% if status_hub_runtime_release %}
 Environment=HNX_RUNTIME_RELEASE={{ status_hub_runtime_release }}
 {% endif %}

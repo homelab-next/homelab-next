@@ -1,10 +1,11 @@
 ---
 summary: Every stateful product ships an export hook that a restore drill exercises.
 summary_of: outline:sha256:2fdd5ae7b30885dd
+build: partly
 ---
 # ADR-0008: Every stateful product ships an export hook, exercised by the restore drill
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-25)
 - **Date:** 2026-10-15
 - **Related:** ADR-0004, ADR-0005
 - **Status note (2026-11-22):** decision 1's schedule and decision 2's drill now exist as code. `compose_app_export_timer`

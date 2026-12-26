@@ -11,8 +11,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import socket
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -25,17 +27,22 @@ from .products import reads_alerts
 __all__ = [
     "MAX_NOTE",
     "REQUEST_KEYS",
+    "SENT_KEY",
     "UNREACHABLE",
     "UNSENT",
     "job_end",
     "lists_only",
     "occurrence_of",
     "send",
+    "sent_key",
 ]
 
 #: the closed request of the sender's socket
 REQUEST_KEYS = ("item", "occurrence", "person", "note")
 MAX_NOTE = 500
+#: the idempotency key of every job the sender asks for (:func:`sent_key`): it tells a run that a
+#: person sent an agent on from the agent's other runs
+SENT_KEY = re.compile(r"hub-[0-9a-f]{64}")
 #: with no report of a job at all for this long, it reads as given up (the item comes back)
 NO_REPORT_S = 6 * 3600
 UNREACHABLE = {
@@ -50,6 +57,11 @@ UNSENT = {
     "code": "sender-away",
     "message": "The service that sends agents did not answer, nothing was sent.",
 }
+
+
+def sent_key(item: str, occurrence: str) -> str:
+    """One job per item and occurrence."""
+    return "hub-" + hashlib.sha256(f"{item}\n{occurrence}".encode()).hexdigest()
 
 
 def lists_only(spec: SourceSpec) -> bool:
@@ -80,6 +92,29 @@ def occurrence_of(
         return str(latest["expires_at"])
     history = record.get("history") or [[latest["observed_at"], latest["state"]]]
     return str(record.get("since") or left_ok_at(history, interval_s))
+
+
+def last_was(
+    record: Mapping[str, Any],
+    occurrence: str,
+    sent_at: float,
+    interval_s: float,
+    *,
+    key: str = "",
+    episodes: Mapping[str, tuple[str, int]] | None = None,
+) -> bool:
+    """For an item that reads OK: whether its last failure is the one ``occurrence`` names, for
+    which an agent was sent at ``sent_at``.  False when it failed anew since, and when the item
+    store does not know the item."""
+    if episodes is not None:
+        ident = item_id(key)
+        row = episodes.get(ident)
+        return row is not None and occurrence == f"{ident}.{row[1]}"
+    failed = list(record.get("history") or [])
+    while failed and failed[-1][1] == "ok":
+        failed.pop()
+    began = record.get("since") or (left_ok_at(failed, interval_s) if failed else None)
+    return began is None or parse_iso(str(began)) <= sent_at
 
 
 def send(

@@ -602,6 +602,7 @@ change until its ADR is accepted):
 | `runner/usage_record` | 1.1 | `schemas/runner/usage_record.schema.json` | stable |
 | `status/agent_activity` | 1.0 | `schemas/status/agent_activity.schema.json` | stable |
 | `status/agent_activity_detail` | 1.0 | `schemas/status/agent_activity_detail.schema.json` | stable |
+| `status/agent_answers` | 1.0 | `schemas/status/agent_answers.schema.json` | draft |
 | `status/agents` | 1.4 | `schemas/status/agents.schema.json` | stable |
 | `status/app_brief` | 1.0 | `schemas/status/app_brief.schema.json` | draft |
 | `status/app_home` | 1.0 | `schemas/status/app_home.schema.json` | draft |

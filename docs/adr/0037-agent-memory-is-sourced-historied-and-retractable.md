@@ -27,7 +27,7 @@ build: built
 - **Amended:** 2026-11-06 (review 2: decision 17 covers the ledger's decisions 3 and 7 as well,
   whose warm and cold tiers are now live keys, so decision 6 needs no opt-out; see the amendment
   under it)
-- **Amended:** 2026-11-08 by ADR-0050, proposed (decisions 1, 2, 7, 12, 13, 15 and 16, for
+- **Amended:** 2026-11-08 by ADR-0050 (decisions 1, 2, 7, 12, 13, 15 and 16, for
   profiles that opt into consolidation: rungs, pending review, expiry and a pack `purpose`; for
   every profile, one update per key per checked batch; `retract` follows transcript exposure and
   restores; the text is ADR-0050 decision 9)

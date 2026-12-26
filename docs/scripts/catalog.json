@@ -1792,7 +1792,7 @@
         "2": "usage or configuration error"
       },
       "id": "hub-pull",
-      "inputs": "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest} or {name, address, user, bundle: {dir, modules}}]}",
+      "inputs": "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest, ask?: NAME} or {name, address, user, bundle: {dir, modules}}]}",
       "installs_to": "/usr/local/libexec/hnx-hub/hnx-hub-pull",
       "kind": "tool",
       "language": "python",
@@ -3530,18 +3530,18 @@
     },
     {
       "exit": {
-        "0": "the bundle was printed (possibly with no member)",
-        "2": "usage error or an unreadable directory"
+        "0": "the bundle was printed (possibly with no member), or the record",
+        "2": "usage error, an unreadable directory or record, or a name that is no record"
       },
       "id": "status-reader",
-      "inputs": "--dir DIR: the results directory (the forced command in the reader's authorized_keys fixes it; the client sends no argument)",
+      "inputs": "--dir DIR: the results directory, or --record NAME=FILE, repeatable: the records (the forced command in the reader's authorized_keys fixes them); with records, $SSH_ORIGINAL_COMMAND: the one word the client may send, the name of a record (none: the first)",
       "installs_to": "/usr/local/libexec/hnx-status/hnx-status-reader",
       "kind": "tool",
       "language": "python",
-      "outputs": "one JSON object on stdout, {\"files\": {\"<module>.<cadence>.json\": <document>}}; a file that is not a small JSON object is left out",
+      "outputs": "one JSON object on stdout, {\"files\": {\"<module>.<cadence>.json\": <document>}}; a file that is not a small JSON object is left out. With records: the asked record as it is",
       "owner": "platform",
       "path": "ansible/roles/criteria_runner/files/hnx-status-reader.py",
-      "purpose": "Print, read-only, every per-module verdict file (<module>.<cadence>.json) in one results directory as a single JSON bundle, so the status hub's pull account gets all of a host's criterion results through one forced command that names no path.",
+      "purpose": "Print, read-only, every per-module verdict file (<module>.<cadence>.json) in one results directory as a single JSON bundle, so the status hub's pull account gets all of a host's criterion results through one forced command that names no path; or print one of a few named records, each a file that the forced command names.",
       "status": "active",
       "trigger": [
         "role:criteria_runner"

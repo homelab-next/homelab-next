@@ -125,7 +125,10 @@ function look() {
   const session_ = {};
   for (let n = 0; n < win.sessionStorage.length; n += 1) session_[win.sessionStorage.key(n)] = win.sessionStorage.getItem(win.sessionStorage.key(n));
   const hold = d.querySelector("button.hold");
+  const about = hold && (hold.getAttribute("aria-describedby") || "").split(" ").map((id) => d.getElementById(id));
   return {
+    // the line above the buttons, and all that a screen reader says with the button
+    about: hold && d.querySelector("#bar #about") && words(d.querySelector("#bar #about")), described: about && about.map((n) => n && words(n)),
     posted: [...posted], session: session_,
     opens: [...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), n.open]),
     exacts: Object.fromEntries([...d.querySelectorAll("#view details.exact")].map((n) => [words(n.querySelector("summary")), words(n)])),

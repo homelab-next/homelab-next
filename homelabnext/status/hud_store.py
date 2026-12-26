@@ -10,6 +10,8 @@ moved), not a run of the collector.  ``item_events`` says what happened and is a
 ``dismissals`` holds one open row per person and item.  :func:`ended` says whether such a row has
 ended: a page asks it while it is drawn and writes nothing; the collector writes the return once,
 so a dismissal returns an item at most once.  :meth:`HudStore.undo` is the only thing that deletes.
+A dismissal also ends when the agent sent to its item hands it to the person (:func:`hands_over`):
+that ends the row of this item alone, every other reason ends the whole tap.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import hashlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any
 
 from .person_store import _SCHEMA as _SETTINGS
@@ -47,13 +50,20 @@ CREATE TABLE IF NOT EXISTS dismissals(
   item_id TEXT NOT NULL, member TEXT NOT NULL, card TEXT NOT NULL, folded INTEGER NOT NULL,
   occurrence INTEGER NOT NULL, state TEXT NOT NULL, value REAL, step REAL,
   below INTEGER NOT NULL, how TEXT NOT NULL, until TEXT NOT NULL, at TEXT NOT NULL,
-  returned_at TEXT, returned_why TEXT, beside INTEGER NOT NULL DEFAULT 0);
+  returned_at TEXT, returned_why TEXT, beside INTEGER NOT NULL DEFAULT 0,
+  turn TEXT NOT NULL DEFAULT '');
 CREATE UNIQUE INDEX IF NOT EXISTS dismissals_open ON dismissals(actor, item_id)
   WHERE returned_at IS NULL;
 COMMIT;
 """
 _ORDER = {"ok": 0, "warn": 1, "fail": 2}
 _BLIND = ("stale", "unknown")
+#: the state of an agent's turn (:attr:`.send_site.Sent.turn`) to why the dismissal ended
+TURNS = {
+    "asks-approval": "its agent asks for an approval",
+    "needs-hands": "its agent is done and it is still wrong",
+    "failed": "its agent gave up or failed",
+}
 
 
 def stamp(at: float) -> str:
@@ -94,9 +104,13 @@ class Dismissal:
     how: str
     until: str
     at: str
-    #: not dismissed: a reading that stood beside the folded card because an agent was sent to it.
-    #: It only keeps its return to the card from counting as a new member.
+    #: not dismissed: a reading that stood beside the folded card because an agent was sent to it,
+    #: or whose dismissal ended because of its agent.  It only keeps its return to the card from
+    #: counting as a new member.
     beside: bool = False
+    #: the agent's turns (:attr:`.send_site.Sent.turn`) the person had seen when they dismissed it,
+    #: at this press and at earlier ones; with ``beside``, the turn that brought the item back
+    turn: str = ""
 
 
 def episode(row: tuple[str, int] | None) -> int:
@@ -128,6 +142,13 @@ def ended(d: Dismissal, thing: Thing | None, now_episode: int, now: str) -> str 
     return None
 
 
+def hands_over(turn: str, seen: str) -> bool:
+    """Whether ``turn``, what the item's agent wants of the person now, is news to somebody who
+    dismissed the item having seen the turns ``seen``.  Each request that waits is a turn: one that
+    was not there is news, one that was decided meanwhile is not."""
+    return not set(turn.split()) <= set(seen.split())
+
+
 def _cut(text: str) -> str:
     return str(text)[:TEXT_MAX].encode("utf-8", "replace").decode("utf-8")
 
@@ -139,6 +160,20 @@ class HudStore(PersonStore):
 
     def __init__(self, path: str, *, clock: Callable[[], float]) -> None:
         super().__init__(path, clock=clock)
+
+    @staticmethod
+    def _has_turn(db: Any) -> bool:
+        """Whether the file's dismissals have the column ``turn``, which came later."""
+        return "turn" in {r[1] for r in db.execute("PRAGMA table_info(dismissals)")}
+
+    def _prepare(self, db: Any) -> None:
+        super()._prepare(db)
+        if self._has_turn(db):
+            return
+        db.execute("BEGIN IMMEDIATE")  # and look again: another writer may have been first
+        if not self._has_turn(db):
+            db.execute("ALTER TABLE dismissals ADD COLUMN turn TEXT NOT NULL DEFAULT ''")
+        db.execute("COMMIT")
 
     # ---------------------------------------------------------------- reads
     @staticmethod
@@ -152,14 +187,15 @@ class HudStore(PersonStore):
     def _items(db: Any) -> dict[str, tuple[str, int]]:
         return {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, phase, episodes FROM items")}
 
-    @staticmethod
-    def _open(db: Any) -> list[Dismissal]:
+    @classmethod
+    def _open(cls, db: Any) -> list[Dismissal]:
+        turn = "turn" if cls._has_turn(db) else "''"  # a reader changes no file
         rows = db.execute(
             "SELECT tap, actor, member, card, folded, occurrence, state, value, step, below, how, "
-            "until, at, beside FROM dismissals WHERE returned_at IS NULL ORDER BY seq"
+            f"until, at, beside, {turn} FROM dismissals WHERE returned_at IS NULL ORDER BY seq"
         )
         return [
-            Dismissal(*r[:4], bool(r[4]), *r[5:9], bool(r[9]), *r[10:13], bool(r[13]))  # type: ignore[call-arg]
+            Dismissal(*r[:4], bool(r[4]), *r[5:9], bool(r[9]), *r[10:13], bool(r[13]), r[14])  # type: ignore[call-arg]
             for r in rows
         ]
 
@@ -247,12 +283,14 @@ class HudStore(PersonStore):
         reads: Mapping[str, str],
         unmeasured: Iterable[str],
         judge: Callable[[Mapping[str, tuple[str, int]], list[Dismissal]], Mapping[str, str]],
+        turned: Mapping[tuple[str, str], str] = MappingProxyType({}),
     ) -> int:
         """One pass of the collector, one transaction.  ``bad``: every item that is not OK.
         ``reads``: source id to its last read that worked, for the sources that can be read now.
         ``unmeasured``: the sources whose readings cannot be judged (their readings are left as
-        they are).  ``judge``: given the items and the open dismissals, tap to why it ended.  The
-        number of dismissals that returned."""
+        they are).  ``judge``: given the items and the open dismissals, tap to why it ended.
+        ``turned``: ``(tap, member)`` to the agent's turn that ends this row alone, unless its tap
+        ended.  The number of dismissals that returned something."""
         with self._db(write=True) as db:
             seen = set()
             for t in bad:
@@ -289,15 +327,41 @@ class HudStore(PersonStore):
                     self._event(db, key, "system", "closed", "ok", title)
             open_rows = self._open(db)
             over = judge(self._items(db), open_rows)
+            returned = set()
+            for d in open_rows:
+                turn = turned.get((d.tap, d.member))
+                if turn and not d.beside and d.tap not in over:
+                    self._hand_over(db, d, turn)
+                    returned.add(d.tap)
             for tap, why in over.items():
                 for d in (d for d in open_rows if d.tap == tap and not d.beside):
                     self._event(db, d.member, "system", "dismissal-returned", d.state, d.actor, why)
+                    returned.add(tap)
                 db.execute(
                     "UPDATE dismissals SET returned_at = ?, returned_why = ? "
                     "WHERE tap = ? AND returned_at IS NULL",
                     (self._now(), why, tap),
                 )
-            return len(over)
+            return len(returned)
+
+    def _hand_over(self, db: Any, d: Dismissal, turn: str) -> None:
+        """End the row ``d`` alone.  What the item leaves is a row ``beside``: its agent may go, and
+        then it is back in a card this person dismissed, where it is no new member."""
+        why = TURNS[turn.partition(":")[0]]
+        self._event(db, d.member, "system", "dismissal-returned", d.state, d.actor, why)
+        row = (d.tap, item_id(d.member))
+        db.execute(
+            "UPDATE dismissals SET returned_at = ?, returned_why = ? "
+            "WHERE tap = ? AND item_id = ? AND returned_at IS NULL",
+            (self._now(), why, *row),
+        )
+        db.execute(
+            "INSERT INTO dismissals(tap, actor, item_id, member, card, folded, occurrence, state, "
+            "value, step, below, how, until, at, beside, turn) SELECT tap, actor, item_id, member, "
+            "card, folded, occurrence, state, NULL, NULL, 0, how, until, at, 1, ? FROM dismissals "
+            "WHERE tap = ? AND item_id = ? AND beside = 0",
+            (turn, *row),
+        )
 
     def dismiss(
         self,
@@ -310,13 +374,21 @@ class HudStore(PersonStore):
         until: str,
         tap: str,
         beside: Sequence[Thing] = (),
+        turns: Mapping[str, str] = MappingProxyType({}),
     ) -> None:
         """Dismiss the card ``card``, which stands for ``things``, for ``actor``.  An open row of
         the person's for one of them is replaced.  ``beside``: see :class:`Dismissal`; a person's
-        own open row for one of those stays."""
+        own open row for one of those stays.  ``turns``: member to what its agent wants now;
+        what the person had seen at an earlier press in this episode stays seen."""
         with self._db(write=True) as db:
             for t in things:
                 now_episode = self._bad(db, t, marks.get(t.member.split("/", 1)[0], ""))
+                last = db.execute(
+                    "SELECT turn FROM dismissals WHERE actor = ? AND item_id = ? AND "
+                    "occurrence = ? AND beside = 0 ORDER BY seq DESC LIMIT 1",
+                    (actor, item_id(t.member), now_episode),
+                ).fetchone()
+                seen = {*turns.get(t.member, "").split(), *(last[0] if last else "").split()}
                 db.execute(
                     "UPDATE dismissals SET returned_at = ?, returned_why = 'dismissed again' "
                     "WHERE actor = ? AND item_id = ? AND returned_at IS NULL",
@@ -324,11 +396,12 @@ class HudStore(PersonStore):
                 )
                 db.execute(
                     "INSERT INTO dismissals(tap, actor, item_id, member, card, folded, occurrence, "
-                    "state, value, step, below, how, until, at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "state, value, step, below, how, until, at, turn) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         tap, actor, item_id(t.member), t.member, card, len(things) > 1,
                         now_episode, t.state, t.value, t.step, t.below, how, until, self._now(),
+                        " ".join(sorted(seen)),
                     ),
                 )  # fmt: skip
                 self._event(db, t.member, actor, "dismissed", t.state, t.title, until or how)

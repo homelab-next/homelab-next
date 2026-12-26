@@ -226,6 +226,17 @@
       status_hub: status_hub_approved_dir is an absolute path without "//", "." or ".." parts
   when: status_hub_approved_dir | length > 0
 
+- name: Validate the folder of what a sent agent found
+  ansible.builtin.assert:
+    that:
+      - status_hub_sender | bool
+      - status_hub_agent_answers_dir is match('^/[A-Za-z0-9._/-]+\Z')
+      - status_hub_agent_answers_dir is not search('//|(^|/)\.\.?(/|$)')
+    fail_msg: >-
+      status_hub: status_hub_agent_answers_dir is an absolute path without "//", "." or ".." parts,
+      and needs status_hub_sender
+  when: status_hub_agent_answers_dir | length > 0
+
 # Pulled status files (ADR-0049 decision 7): every value lands in the helper's configuration, a
 # known_hosts file and an ssh argv, so each is checked; the host is a registry host (its address is
 # the registry's), the key is a secret: reference that is a file for the root-run helper only.
@@ -251,10 +262,13 @@
       - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='dir') | select('search', '(^|/)\.\.?(/|$)') | list | length == 0
       - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='modules') | map('length') | select('gt', 0) | list | length == status_hub_pulls | selectattr('bundle', 'defined') | list | length
       - status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='modules') | flatten | select('match', '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z') | list | length == status_hub_pulls | selectattr('bundle', 'defined') | map(attribute='bundle') | map(attribute='modules') | flatten | list | length
+      - status_hub_pulls | selectattr('ask', 'defined') | rejectattr('dest', 'defined') | list | length == 0
+      - status_hub_pulls | selectattr('ask', 'defined') | map(attribute='ask') | select('match', '^[a-z0-9][a-z0-9_-]{0,62}\Z') | list | length == status_hub_pulls | selectattr('ask', 'defined') | list | length
     fail_msg: >-
       status_hub: each pulled status file needs a unique name, a registry host, an account name, the
       host's SSH host key ("<type> <base64>"), and either a unique relative .json dest under the status root
       or a bundle {dir, modules} (a directory under it and the modules whose <module>.<cadence>.json files it may hold);
+      ask, with a dest only, is one word like a name;
       pulls need the collector and status_hub_pull_key_ref (a secret: reference not also in
       status_hub_secret_refs); the calendar is checked like the others
   when: status_hub_pulls | length > 0 or status_hub_pull_key_ref | length > 0

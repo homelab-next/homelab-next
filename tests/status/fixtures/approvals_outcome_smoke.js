@@ -74,6 +74,7 @@ async function run({ base, headers, scenario, arg }, io) {
   const look = () => ({
     there: d.contains(first),
     said: first.querySelector(".fb") ? first.querySelector(".fb").textContent : null,
+    above: first.querySelector(".fb") ? Boolean(first.querySelector(".fb").compareDocumentPosition(first.querySelector(".aptext")) & 4) : null,
     html: first.querySelector(".fb") ? first.querySelector(".fb").children.length : 0,
     buttons: first.querySelectorAll("button:not([disabled])").length,
     marked: first.hasAttribute("data-lost"),

@@ -40,12 +40,20 @@ async function main() {
   const card = d.querySelector(".pane");
   const approve = card.querySelector("form.act button.approve");
   const form = approve.closest("form");
+  // the text stands below the buttons, and the page's style alone shows it while the title is open
+  const text = card.querySelector(".aptext"), title = card.querySelector("details");
+  const shown = () => w.getComputedStyle(text).display !== "none";
+  const above = (n) => Boolean(n.compareDocumentPosition(text) & 4);
+  out.text = { above: above(form), shut: [title.open, shown()] };
+  title.open = true;
+  out.text.open = shown();
   form.querySelector("input[name=note]").value = "from jsdom";
   form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
   // jsdom gives no submitter on a synthetic event: use the real path
   approve.click();
   await wait(600);
   out.card_text = card.querySelector(".state") ? card.querySelector(".state").textContent : null;
+  out.text.after = [above(card.querySelector(".state")), title.open, shown()];
   out.card_buttons_after = card.querySelectorAll("button").length;
   out.card_forms_after = card.querySelectorAll("form").length;
   out.card_needs = card.getAttribute("data-needs");

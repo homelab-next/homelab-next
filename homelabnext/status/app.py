@@ -165,6 +165,20 @@ def _send(key: str, sent: Any, sending: Sending) -> dict[str, Any] | None:
     }
 
 
+def _found(sent: Any, ctx: H.Ctx, sending: Sending) -> dict[str, Any] | None:
+    """What the sent agent found, as words: its own only in ``title`` and ``text``."""
+    found = sending[0].found(sent, ctx.now) if sending is not None else None
+    if found is None:
+        return None
+    return {
+        "said": found.said,
+        "run": found.run_id,
+        "title": _or_none(found.title),
+        "text": _or_none(found.text),
+        "written": _or_none(found.written_at),
+    }
+
+
 def _item(i: H.Item, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     words = H.HudSite.card_words(i, ctx)
     r = ctx.readings.get(i.key) if i.kind == "status" else None
@@ -244,9 +258,13 @@ def _source(ctx: H.Ctx, s: Mapping[str, Any]) -> dict[str, Any]:
 
 def _told(t: H.Told, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     r = t.reading
-    send = _send(r.key, ctx.sent(r.key), sending) if ctx.sent else None
+    sent = ctx.sent(r.key) if ctx.sent else None
+    send = _send(r.key, sent, sending)
+    found = _found(sent, ctx, sending)
     return {
         **({"send": send} if send else {}),
+        # absent where nothing is said of an answer: the answer of a hub that gets none
+        **({"found": found} if found else {}),
         "id": r.key,
         "name": r.name,
         **_tag(r.state),
@@ -440,7 +458,8 @@ class AppSite:
             if route == HOME:
                 code, said = self._home(document, user, self._sending(client, headers, user), actor)
             elif route == READING:
-                code, said = self._reading(q, document, self._sending(client, headers, user), actor)
+                sending = self._sending(client, headers, user)
+                code, said = self._reading(q, document, user, sending, actor)
             elif route == BRIEF:
                 code, said = self._brief()
             elif route == SITE:
@@ -516,7 +535,7 @@ class AppSite:
         # asked for before the page takes its count: the time can be too old, never too new
         read = self.approvals.counted()[1] if self.approvals is not None else None
         doc = document()
-        home = self.hud.homepage(doc, actor)
+        home = self.hud.homepage(doc, actor, user)
         ctx = home.ctx
 
         def offer(i: H.Item) -> Any:
@@ -566,6 +585,7 @@ class AppSite:
         self,
         q: Mapping[str, str],
         document: Callable[[], Mapping[str, Any]],
+        user: str,
         sending: Sending,
         actor: str | None,
     ) -> Answer:
@@ -573,7 +593,7 @@ class AppSite:
         if self.hud is None or sid not in self.hud.specs or not item:
             why = NOT_CONNECTED if self.hud is None else NO_READING
             return 404, {**_EMPTY[READING], "why": why}
-        ctx, told = self.hud.told(document(), sid, item)
+        ctx, told = self.hud.told(document(), sid, item, user)
         row = next((s for s in ctx.sources if s["id"] == sid), {"id": sid, "state": "unknown"})
         gone = ctx.sent(f"{sid}/*/{item}") if not told and ctx.sent and sending else None
         facts, shown = self.hud._dismissals(ctx, actor)

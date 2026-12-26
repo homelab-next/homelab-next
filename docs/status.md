@@ -241,7 +241,9 @@ root-run timer (`hnx-hub-pull.timer`, every 5 minutes by default) dials each reg
 registry address) as `user` with the key `status_hub_pull_key_ref` (a root-only file, never in a unit's
 environment), checks the host against the pinned `host_key` (strict, no other key accepted) and sends
 **no command**: the producer's key line is `restrict` with a forced command that prints one file
-(lab-checks' `lab_checks_results_readers`). The answer must be a non-empty JSON object under a size cap;
+(lab-checks' `lab_checks_results_readers`). An account that serves a few files has a forced command
+that lists them, `hnx-status-reader --record NAME=FILE ...`; the pull then sends the one word `ask`,
+which that program compares with its own list and never runs or opens. The answer must be a non-empty JSON object under a size cap;
 it is written to `<status_hub_root_dir>/<dest>` (mode 0640, the hub's group) by rename, so a failed pull
 leaves the previous file, which then reads stale at the source's `stale_after_s`. The `dest` is the
 hub's own configuration for the host it dialled, never a name the stream supplies. The producer never
@@ -882,6 +884,7 @@ register is edited in its repository, the hub only shows a snapshot of it.
 | `scopes.yml` (optional) | `/lessons`, `/runbooks` | scope rules for the Lessons page (below). Missing: nothing is scoped. Malformed: a banner, and every record is shown |
 | `runbooks.yml` | `/runbooks` | a header line (how many runbooks of each kind) and one tile per kind (`?status=<kind>`, with its checklist-step count); per runbook, a coloured kind badge, step count and how many lessons apply (how many of them open), then summary, access, **gotchas** (the register's `gotchas` list, shown before the checklist), a checklist whose every step carries its own verify, key files, rollback, and every lesson sharing a systems tag (tags compared with `_` and `-` equal). 20 runbooks a page, so a page stays under 400 kB |
 | `invariants.yml`, `invariants.results.json` | `/invariants` | a header (*Now*, *Criteria*, *Checked*, *Worst pillar*) over one row per pillar (how many hold, fail, were never run) and one card per criterion, sorted broken, could not measure, never run, not checked yet, holding, on hold. A card shows the id with the criterion's `title` (without one: the first sentence of its statement), the verdict as a word and a colour, the statement, when it was measured and, for one that does not hold, the first line of its evidence; how it is checked and what to do fold away. A result's `checked_at` moves only when its verdict or evidence changes, so the card says "last run ..., the same result since ...". `?id=<criterion>` is the drill-down: statement, why it matters, observable, expected, last result, check, and what to do (or a loud "No remediation recorded" on a red). An `auto` criterion the last run brought no result for is `never-run`; without the results file the hub cannot tell, so it is `untested` and a banner says so |
+| `detection-checks.json` (optional) | `/invariants` | one more header line, *Alarm tests*: how many of the harmless tests raised their alarm, which did not, how many could not be measured, and whether the test that must stay silent (`dns-reserved`) did. The site collects this file from the results of `hnx exercise check`: `{"schema": "hnx-detection-results/v1", "rows": [...]}`, each row with `check`, `target`, `started_at`, `verdict` and, for a check with several entries, `entry`. The newest answer of each test counts; a later run that could not measure does not replace it. No file: no line. A file that cannot be read says so |
 | `rfi-feed.json` (optional) | `/kanban` | the board's first column, `rfi` ("Open RFIs/Tasks"): the vault's open tasks (soonest LTOV first) and approved items (oldest first), the count in the column head (below). Cards written by hand in that column are not shown |
 | `meta.json` | every page | `{"commit", "fetched_at"}`: the git commit the files are a snapshot of and when they were fetched |
 
@@ -1494,10 +1497,11 @@ created, digest, age) and the last 20 approvals and denials, with an approve/den
 request. `?request=ID` shows one request (the broker's notification links there). The page is laid out as the
 old approvals board: an amber "Needs your approval" panel with a count, a risk-coloured edge and
 badge per request (from the request's own `risk`/`severity`), a kind badge (the note `type`, else
-the action), summary, age, agent, and expandable details with the text as written, lightly styled (see *The text is shown as written*). The
+the action), summary, age and agent. **Approve and Deny stand under that title, above the text**, one set of
+them, so nobody scrolls past a text to decide; the text as written, lightly styled (see *The text is shown as written*), follows below. The
 query string drives `risk=`, `kind=`, `agent=`, `state=pending|approved`, `sort=queue|oldest|newest|risk`,
 `open=all` and `refresh=15|30|60` (opt-in meta refresh). **Nothing needs the Back button.** A card
-opens and closes with its native `<details>`; Approve, Deny and *Approve with changes* are plain forms
+opens and closes with the native `<details>` of its title, and the page's style shows the text while it is open; Approve, Deny and *Approve with changes* are plain forms
 and the filter and sort chips are plain links, so the page works with scripting off, where a decision
 answers `303` back to `/approvals?flash=...` (one sentence says what happened) instead of a result
 page. The page's one small inline script (allowed by its hash in the CSP, with `connect-src
@@ -1515,7 +1519,7 @@ to the broker, which binds the approval to the request digest **and** that sha25
 ([broker](broker.md#approval-with-changes)).
 
 **The broker's score.** With the [risk gate](broker.md#risk-gate) on, shadow or enforce, a card
-shows below the request's own text what the broker judged when the request was filed: "Broker's
+shows between its title and its buttons, outside the request's own text, what the broker judged when the request was filed: "Broker's
 score 7 of 12 when filed: waits for you" and the reasons in words (folded when more than two). The
 words follow the record's verdict: in shadow "would wait for you. The gate was only watching then", for a
 caller the policy does not apply to "The gate does not apply to this caller", and once approved no
@@ -1866,9 +1870,10 @@ ADR-0065 decision 6. A person asks that an agent looks at one item that is not O
 relays approvals never starts work, so a second small service does: `hnx status sender`, a user of
 its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`).
 
-**The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), and in
-the phone app on that reading and its card, when the reading is not OK, its source names an agent,
-none is on it, the person is an approver and the sender's socket is there. One press opens a confirm
+**The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), on its
+card on the home page, and in the phone app on that reading, its card under "Needs you now" and its
+line under "The lab is on it", when the reading is not OK, its source names an agent, none is on it,
+the person is an approver and the sender's socket is there. One press opens a confirm
 step that names the agent, says that it gets no new rights for this and that a repair comes as a
 request, and how many are sent an hour; a `GET` never sends. A card that stands for many readings has no button.
 
@@ -1880,13 +1885,39 @@ script answers `303` to the reading with the sender's sentence.
 
 **What a page says afterwards** comes from the sender's ledger, which the hub reads through the
 sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
-person's note nowhere. While the agent works the item stands under "The lab is on it". When it asks
+person's note nowhere. Who sent the agent is named; to that person it says "Sent by you". While the agent works the item stands under "The lab is on it". When it asks
 for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". "Solved"
 is said for a day, only when the reading itself is OK. A ledger that cannot be read is said so, and
 no button is drawn. The ledger of a stopped sender is still read. When the waiting requests or the
 agent reports cannot be read, the page says so and the item is with you. A request that is approved
 and not yet run keeps the item with the lab. A request the agent filed after its job ended is not
 taken for this item; which job filed an earlier one is not known.
+
+**What it found** (off by default: `status_hub_agent_answers_dir`, `--agent-answers DIR`). Under that
+sentence the page of the item, on the website and in the phone app, shows what the agent wrote down in
+**this** run: its own summary, when it wrote it, and the rest and the run's id to unfold. The home page
+does not. The hub reads one record, `agent-answers.json` (`schemas/status/agent_answers`), which the
+agent's host writes and a pull can fetch; it gets no way to the agent's notes themselves
+([orchestration-telemetry.md](orchestration-telemetry.md), "What a sent agent found"). An answer is
+shown only when the record names the run of the sender's ledger, and only for the failure that run was
+sent for: when the item has failed anew since, the page shows none. Everything else is said, never as
+if nothing had been found:
+
+| The page says | When |
+|---|---|
+| nothing | the agent is at work and has not answered, or it was sent for an earlier failure |
+| its answer is not here yet | it has ended and the record was read before that |
+| no answer was written for this run; that does not mean nothing is wrong | the run ended without a note, or was refused or cancelled before it began |
+| whose answer that is cannot be said | it wrote while another run of the same agent was at work |
+| it wrote an answer that cannot be read here | the note has another form, is too large, or is not of the time its file says |
+| it cannot be shown, and why | the record is missing, unreadable or of another agent, or does not name the run |
+| it cannot be shown, the record has not been renewed since | the record is older than half an hour and does not name the run, or has it still at work |
+
+An answer, and a final reason why there is none, is shown from a record of any age.
+
+The title and the text are an agent's words: escaped, cut at 300 and 12000 characters, without a
+link, with every unseen character written as its code. Nothing reads them to act. The page of a
+reading that its source no longer lists says that the item is solved, without the answer.
 
 **Request**, one JSON line, exactly these four strings (at most 8192 bytes):
 
@@ -1915,6 +1946,8 @@ The task holds the item's facts; everything a reading carried from outside stand
 untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+Where the page shows the answer (`--answers-shown`, set by the role with `status_hub_agent_answers_dir`), the
+task says so and asks for a title that says in one plain sentence what is wrong, and for no person's name.
 
 **An occurrence** starts when the item leaves OK. **With the item store** (`status_hub_item_store`,
 "Dismiss and Undo") it is `<item id>.<episode>`, and a new episode begins only after three reads of
@@ -1950,7 +1983,8 @@ name it in `status_hub_sender_action`. The broker host must have the account fir
 the sender on, the hub's state directory is `2710` and `state.json` `0640` in the sender's group;
 of that directory it can read that file and no other. The hub gets the flags that draw the button,
 and reads the ledger in the sender's directory (`0750`). Switching it off takes the button away and
-stops the unit. A state file that the hub had
+stops the unit. For the answers: the record on the agent's host first, then its `status_hub_pulls`
+entry, then `status_hub_agent_answers_dir`; emptying that takes the part off the page. A state file that the hub had
 to set aside as corrupt is written anew as `0600`: every request then answers `state-unreadable`
 until the role is applied again.
 
@@ -1981,13 +2015,28 @@ and an *Undo*. *Undo* removes only your own. The pages work without a script.
   does not count, and a run of the collector without a new read is no read;
 - a folded card gets a new member, or what it names is now marked `security`.
 
-**With "Send an agent".** A dismissed item an agent is on stays off your lists; its own page says
-what became of the agent, beside *Undo*, also when the agent asks or gives up. A reading that stood
-apart from a folded card because an agent was on it is not dismissed with that card: when it is back
-in the card, the card shows again until you dismiss it anew.
+**With "Send an agent".** A dismissed item an agent is on stays off your lists until the agent asks
+for an approval, needs your hands or gives up; what you had already seen when you dismissed it does
+not count. The card and the item's own page then say "Back on your list:" and why. Each turn of the
+agent counts once: dismissed again, the item stays away until the agent wants something new, such as
+a second request. Which job of an agent filed a request is not known: while it is on two items at
+once, its request brings back both. An item that reads OK does not come back for it, and neither does
+one of which it is not known what became of the agent (the waiting requests, the agent reports or the
+sender's ledger cannot be read); its own page says so, beside *Undo*. Of a folded card only this item
+comes back; the reasons above end the whole dismissal. A reading that stood apart from a folded card
+because an agent was on it is not dismissed with that card: when it is back in the card, the card
+shows again until you dismiss it anew.
 
 The pages work the end out as they are read; the collector writes it once, so a value at the edge
-does not flap. One dismissal brings an item back at most once.
+does not flap. One dismissal brings an item back at most once. For the ends that come from an agent
+the collector reads what the page reads: `hnx status collect --sender-ledger FILE --broker-socket PATH
+--agent-reports FILE` (the last is the file `serve` has as `--agents`; `--orchestration-source FILE`
+where `serve` has it). The role sets the first three with `status_hub_sender` and
+`status_hub_item_store`; the collector runs as the hub's user, so that is no new right: it asks the
+broker which requests wait, and nothing else. What it cannot read it says once in a pass, and no
+dismissal ends for it; the page goes on by its own reading, so such an item leaves the list again when
+its agent works again. A store from an older release gets the new column (what the person had seen of
+the agent) at the next write; an item whose agent needs you by then comes back once.
 
 **No Dismiss** on a security alert, a request that waits for a decision, or a source that was never
 connected. A source in `views.yml` says `security: true`, `false`, or a list of the alert names that
@@ -1998,7 +2047,8 @@ item store is on) refuses such a source without the word.
 **Messages.** A dismissed item sends nothing while every person the hub knows of has dismissed it:
 whoever saved settings and whoever holds a dismissal. A topic is shared, so one person alone cannot
 silence it for them. The hub does not know who follows a topic: somebody who never saved
-settings and never dismissed anything is not counted. Once it is back, what is still wrong is sent. The older `--notify-topic`
+settings and never dismissed anything is not counted. Once it is back, what is still wrong is sent;
+an agent's request may so ring twice, as the request and as the item. The older `--notify-topic`
 is unchanged.
 
 **When the store cannot be read**, every item is shown, the page says so, a write answers `503`, and
@@ -2017,7 +2067,7 @@ state, word and count comes from the function the page draws from.
 | Route | What it says |
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
-| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`) |
+| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`); `found` when there is something to say of what that agent found |
 | `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
@@ -2136,14 +2186,21 @@ The app is only stricter.
 - **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
   press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
   or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is
-  no hold.
-- **Locked until read.** For a `high` or `critical` risk, and for one that is unrated or unknown,
-  Approve waits until the end of the text has been on the screen. After a changed text, or a `409`,
-  every risk does, also for a person who left the request and came back.
+  no hold. Only time in which that text is on the screen counts, without a break: after the app was
+  out of sight, behind a screen without an answer, left, or switched to or from the box to edit in,
+  the 3 s start anew, and who reopens the request finds the notice again. What one person read does
+  not count for another who signs in under an open request.
+- **From the top, whatever the risk.** Approve and Deny stand at the bottom of the screen from the
+  moment a request opens, and nobody has to scroll for them. The line above them says what is about to
+  be approved: the risk in words ("High risk.", "Risk not rated."), whose word a medium or lower one is
+  when the broker did not judge it, and "There is more text below." until the end of the text has been
+  on the screen (under a box to edit in: when other texts are approved with it). It locks nothing; a
+  screen reader says it with the button.
 - **The exact text.** Under the rendered text stands the proposal's own, and every further text,
   folded.  The app compares the two character for character (a mark of a hidden character standing
   for that character); where they differ it stands open and Approve waits, for every risk, until its
-  end has been on the screen.
+  end has been on the screen. The hub's own rendering leaves nothing out, so this is the one case that
+  still asks for a scroll, and a rare one.
 - **What the card refuses.** While the card cannot show part of a request, the app offers no
   Approve and no edit, in no state and from no kept draft, and says why in the card's words; Deny
   stays.
@@ -2153,7 +2210,8 @@ The app is only stricter.
   for the first 0.6 s: two quick taps file nothing. While no box for a reason can be opened (below),
   *Deny without a reason* stands there instead: a denial needs no name. **Edit** puts the proposal
   text in a box, with the card's notes, every other parameter and every further text below it, and
-  is approved with the same hold; what has to be read first is read on the request's own view.
+  is approved with the same hold; an exact text that has to be read first is read on the request's own
+  view.
 - **What is sent is what stands there.** A box that does not show what would be sent sends nothing.
   While a reason or a changed text goes out there is no box and no button: the text stands there
   read-only, unless it is in doubt who is there, and while the person is on that request it is

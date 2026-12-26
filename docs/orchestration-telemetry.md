@@ -1,6 +1,6 @@
 ---
-summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, the fleet record, paging, recommendations.'
-summary_of: outline:sha256:a880c77a1743552e
+summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, fleet record, sent agents, paging, advice.'
+summary_of: outline:sha256:81b98842b8434a5a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Orchestration telemetry
@@ -450,6 +450,41 @@ tasking queue, its builder's ledger) as further *sources*; the module's docstrin
   counts what went.
 - **What may not be shown is left out by whoever writes the sources**, before the fold. The record
   cannot tell, and so cannot hint, that something is missing.
+
+## What a sent agent found
+
+`hnx orchestration agent-answers` makes the record that the status hub shows an answer from
+([status.md](status.md), "Send an agent"): what ONE agent wrote in the runs that the hub asked for. It
+is two steps, for two users, because each needs a right the other must not have:
+
+```sh
+hnx orchestration agent-answers runs --db controller.db --agent KEY --out runs.json
+hnx orchestration agent-answers record --runs runs.json --findings DIR --out agent-answers.json
+```
+
+- `runs` reads the controller's `jobs` table: when each run of that agent started and ended in the last
+  14 days, and the ids of those the hub asked for (their idempotency key has the sender's form,
+  `homelabnext.status.dispatch.sent_key`). No task, no answer, no other agent; of a run that somebody
+  else asked for only the times. Runs in the shadow lane are left out: they write into another folder.
+- `record` reads that and the agent's own findings folder. Give its user that folder and nothing else.
+
+**Which run a note belongs to is not the agent's word.** A note belongs to a run when it was written
+between the start and the end of that run, by the controller's times and the file's, and while no other
+run of the agent was at work. The last note of the run is the answer; if another run was at work when it
+was written, there is none to show, also when an earlier one was sure. A retry of the controller's own
+answers for the run it repeats. This holds where the controller and the server that writes the notes
+share a clock. That server puts its own time into each note, and a note whose file has another one (a
+copy that was put back later) is not shown, nor is a file with a second name (a hard link). In a lane that
+files verdicts the second verdict on one proposal takes the place of the first: it belongs to the later
+run, and the earlier one has no note any more. A run that began before the 14 days is named no more, since
+one that was at work beside it may be missing from the list.
+
+The record (`homelabnext.agent_answers/1`, `schemas/status/agent_answers.schema.json`) holds the newest
+40 runs, each with one word: `working`, `here`, `none`, `unclear` (two runs overlapped), `unreadable`. The
+text is screened for credentials and personal data (`homelabnext.agent.screen`), addresses are left out,
+and it is cut at 12000 characters. A name in plain words is not recognised. Its `read_at` is the time the
+runs were read, so a record that nobody renews can be told. A step that fails writes nothing, says why and
+exits 1.
 
 ## What the recommendation engine will consume
 

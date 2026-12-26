@@ -125,6 +125,7 @@ def test_long_markdown_renders_tables_and_code_safely_and_cards_expand_by_query(
     base, _ = served()
     html, _ = _get(base)
     assert "<details>" in html and "<details open>" not in html  # collapsed by default
+    assert ' style="' not in html  # the page's own policy blocks an inline style
     assert '<span class="mk">|</span> host <span class="mk">|</span> age' in html
     assert "<code>sudo rotate --all</code>" in html
     assert '<span class="mk">-</span> step one' in html and "show raw" in html
@@ -132,6 +133,18 @@ def test_long_markdown_renders_tables_and_code_safely_and_cards_expand_by_query(
     assert opened.count("<details open>") == 6 and "collapse all" in opened
     one, _ = _get(base, "?request=req-0000000000000003")
     assert one.count("<details open>") == 1
+
+
+@pytest.mark.parametrize("query", ["", "?open=all", "?request=req-0000000000000002"])
+@pytest.mark.parametrize("risk", ["critical", "high", "medium", "low", "info", None])
+def test_approve_and_deny_stand_under_the_title_and_the_text_below_them(served, board, query, risk):  # noqa: F811
+    text = f"---\ntitle: {'a long title ' * 15}\n{f'severity: {risk}' if risk else 'x: y'}\n---\n{LONG * 30}"
+    c = _card(_vget(served, board, [_row(1), _row(2, text=text)], query), 2)
+    order = ["</summary></details>", 'value="deny"', 'value="approve"', '<div class="aptext">']
+    assert [c.count(mark) for mark in order] == [1] * 4  # one set of buttons
+    head, _deny, _approve, end = (c.index(mark) for mark in order)
+    assert head < _deny < _approve < end and "sudo rotate --all" not in c[:head]
+    assert "sudo rotate --all" in c[end:] and "<dl>" in c[end:] and "<form" not in c[end:]
 
 
 def test_filters_and_sort_by_query_string(served, board):  # noqa: F811
@@ -371,7 +384,8 @@ def test_v2_header_title_agent_type_are_the_card_header(served, board):  # noqa:
     )
     assert "<strong>text</strong>" in c or "<b>text</b>" in c or "text" in c
     # the bridge header block is gone from the body; the file name is in the footer, once
-    assert "sha256:" not in c.split("<dl>")[0] and "Hermes vault proposal" not in c
+    body = c.split('<div class="aptext">')[1].split("<dl>")[0]
+    assert "sha256:" not in body and "Hermes vault proposal" not in c
     assert "<dt>file</dt><dd><code>2026-11-15-example-analyst-evidence-for-t1.md</code>" in c
     assert 'class="rid"' in c and "req-0000000000000001" in c
 

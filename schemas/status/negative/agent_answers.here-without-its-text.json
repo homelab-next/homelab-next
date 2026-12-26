@@ -1,0 +1,14 @@
+{
+  "schema": "homelabnext.agent_answers/1",
+  "agent": "host-health",
+  "read_at": "2026-09-21T14:12:00Z",
+  "answers": [
+    {
+      "run_id": "run-0001",
+      "state": "here",
+      "written_at": "2026-09-21T14:06:31Z",
+      "title": "Card 1 answers again; it was the driver, not the card.",
+      "cut": false
+    }
+  ]
+}

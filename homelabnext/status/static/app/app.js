@@ -4,8 +4,10 @@
 // decision on a request, posted as the website's own closed form to POST /approvals/decide.  No
 // answer of the hub is written anywhere.  Rules it keeps:
 //  * A decision is made from the opened request only, by a press that cannot happen by itself, on a
-//    copy of the text less than a minute old.  The app sends it once: it never queues it and never
-//    sends it again.  The browser may repeat it when the line breaks, and the hub files it once.
+//    copy of the text less than a minute old.  Nobody has to scroll for it, whatever the risk: the
+//    line above the buttons says the risk, and that there is more text below.  The app sends it once:
+//    it never queues it and never sends it again.  The browser may repeat it when the line breaks,
+//    and the hub files it once.
 //  * What became of it is read from the hub before it is said.
 //  * Every value goes in as text.  An attribute's name comes from ATTRS, a class from this file and
 //    never from data, a link from way() or out().  HTML becomes nodes in one function, rendered(),
@@ -52,8 +54,7 @@
   const ARM_MS = 5000; // the second press of a keyboard or a screen reader
   const FRESH_MS = OLD_MS; // an older copy of a text is read again before it can be approved
   const MAX_REASON = 500;
-  const SWAP_MS = 3000; // after the text on the screen changed, no hold: a finger may be coming down
-  const READ_MS = 3000; // a notice this long on a view counts as seen when the view is left
+  const READ_MS = 3000; // this long before the person, a notice was seen and a changed text may be approved
   const TAP_MS = 600; // a button that files by one press takes none this long after it appeared
   // What the hub's page marks (mdsafe.unseen): control, format, private and half characters, blanks
   // other than the plain space, separators, fillers and variation selectors, and a combining mark
@@ -61,8 +62,6 @@
   const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u2800\u3164\uffa0\ufe00-\ufe0f\ufff0-\ufff8\u{e0000}-\u{e0fff}]/u;
   // the broker's stand-in for a secret argument
   const KEYED = /^hmac-sha256:[0-9a-f]{64}$/;
-  // any other risk, and none, keeps Approve locked until the end of the text was on the screen
-  const FREE_RISKS = ["medium", "low", "info"];
   const DRAFT = "hubapp-draft:"; // in sessionStorage, for the trip to the sign-in only
 
   const byId = (id) => document.getElementById(id);
@@ -473,7 +472,7 @@
   }
 
   // ---------------------------------------------------------------- deciding
-  // the request on the screen: { id, digest, mode, seen, read, again, changed, swapped, before }
+  // the request on the screen: { id, digest, mode, seen, read, changed, wait, before }
   let form = null; // `seen`: the end was on the screen; `read`: the ends of which exact texts were
   // `since`: when which button that files a denial appeared
   let hold = null; // a finger on Approve: { node, key, op, pointer, timer }
@@ -489,6 +488,30 @@
   let kept = false; // all that was typed is in the tab's store, under a name
   const notices = new Map(); // request id -> { title, said, nameless, since }: what became of typing or a press
 
+  // An approval needs the present text to have stood before this person, in this view, for READ_MS
+  // when it changed under them.  `form.wait` is what still has to stand there: { since }, the
+  // monotonic time from which it did without a break, or null while it is out of sight.
+  // `changes`: request id -> { digest, lines, lost, since }, the waits for another text.  They
+  // outlive the view: who left too early and comes back is told, and waits, again.
+  const changes = new Map();
+  let wakes = null; // the timer that opens Approve
+  const stood = (w) => w.since !== null && performance.now() - w.since >= READ_MS;
+  /** The text goes off the screen, or stands in another view: a wait that is over is over, any other starts anew. */
+  function startAnew() {
+    if (form && form.wait && stood(form.wait)) form.wait = null;
+    for (const [id, w] of changes) if (stood(w)) changes.delete(id);
+    for (const w of [...changes.values(), form && form.wait]) if (w) w.since = null;
+  }
+  /** After each drawing: whether a person has the text of the request before them now. */
+  function watch(there) {
+    clearTimeout(wakes);
+    if (!there || document.hidden) startAnew();
+    else if (form.wait && !stood(form.wait)) {
+      if (form.wait.since === null) form.wait.since = performance.now();
+      wakes = setTimeout(show, READ_MS - (performance.now() - form.wait.since));
+    }
+  }
+
   const draftKey = (id, digest) => id + " " + digest;
   function draftOf(id, digest) {
     const key = draftKey(id, digest);
@@ -500,6 +523,7 @@
    *  True when something was. */
   function forget(id, but) {
     let lost = false;
+    changes.delete(id);
     for (const [key, d] of drafts) {
       if (!key.startsWith(id + " ") || key === draftKey(id, but)) continue;
       lost = lost || typed(d);
@@ -559,6 +583,7 @@
         release(); // what a finger is on is not what it was
         disarm();
         if (form && at === draftKey(form.id, form.digest)) { // what was opened meanwhile stays open
+          startAnew();
           form.mode = form.mode || drafts.get(at).mode;
           drafts.get(at).mode = form.mode;
         }
@@ -574,6 +599,15 @@
     for (const [key] of unsaid) {
       const id = key.split(" ")[0];
       notices.set(id, { title: titleOf(id), said: "What you had typed was not kept: the lab had not said who was signed in when you typed it." });
+    }
+    if (me && me !== user) { // what the other one had before them counts for nobody else
+      changes.clear();
+      release();
+      disarm();
+      if (form) {
+        Object.assign(form, { seen: false, read: new Set(), changed: null, wait: { since: null } });
+        toTop = true;
+      }
     }
     if (me ? me !== user : unsaid.length) {
       drafts.clear();
@@ -767,10 +801,13 @@
       return;
     }
     let differs = null; // the lines that changed, when this copy is another text than the last one
+    let left = null; // a change of this very text that was on the screen too shortly to be seen
     if (!form) {
+      left = changes.get(here.id);
+      if (left && left.digest !== r.digest) left = null;
       form = {
         id: here.id, digest: r.digest, mode: (drafts.get(draftKey(here.id, r.digest)) || {}).mode || "",
-        seen: false, read: new Set(), again: false, changed: null, swapped: null, before: null,
+        seen: false, read: new Set(), changed: null, wait: null, before: null,
         since: null,
       };
     } else if (form.digest !== r.digest) {
@@ -779,14 +816,16 @@
     }
     // another text of this request was on this screen before, however the person left it
     const earlier = [...drafts.keys()].some((k) => k.startsWith(here.id + " ") && k !== draftKey(here.id, r.digest));
-    if (differs || earlier) {
-      form.changed = { lines: differs && differs.lines, lost: forget(here.id, r.digest) };
-      Object.assign(form, { mode: "", seen: false, read: new Set(), swapped: clocks() });
+    if (differs || earlier || left) {
+      const lost = forget(here.id, r.digest);
+      form.changed = left || { digest: r.digest, lines: differs && differs.lines, lost: false, since: null };
+      form.changed.lost = form.changed.lost || lost;
+      changes.set(here.id, form.changed);
+      Object.assign(form, { mode: "", seen: false, read: new Set(), wait: form.changed });
       disarm();
       release();
       if (sent && sent.phase === "done") sends.delete(here.id);
       toTop = true;
-      setTimeout(show, SWAP_MS);
     }
     draftOf(here.id, r.digest); // remembers which text this was
     form.before = r;
@@ -800,9 +839,7 @@
   }
 
   const isFresh = (entry) => !entry.stale && ageOf({ at: entry.read }) < FRESH_MS;
-  const locked = (r) => unread(r).length > 0
-    || (!form.seen && (Boolean(form.changed) || form.again || !FREE_RISKS.includes(r.risk)));
-  const swapped = () => Boolean(form.swapped) && ageOf({ at: form.swapped }) < SWAP_MS;
+  const swapped = () => Boolean(form.wait) && !stood(form.wait);
   const sameText = (a, b) => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
   const canEdit = (r) => !lacking(r) && typeof r.modified_param === "string" && typeof r.proposal_text === "string";
 
@@ -836,6 +873,7 @@
     disarm();
     release();
     notices.delete(form.id);
+    startAnew();
     form.mode = mode;
     draftOf(form.id, form.digest).mode = mode;
     toTop = mode === "edit";
@@ -846,7 +884,7 @@
   }
 
   /** The decision as the website's form sends it.  Only from the opened request, only its own
-   *  text and token, and for an approval only a fresh copy whose end a high risk has seen. */
+   *  text and token, and for an approval only a fresh copy of which nothing is left out unread. */
   function submit(op, bare) { // bare: a denial without the box for a reason
     const here = place();
     const entry = form && held.get(requestData(form.id));
@@ -854,7 +892,7 @@
     if (!r || stopped || here.name !== "request" || here.id !== r.id || r.digest !== form.digest
       || !r.can_decide || !r.token || !["", "done"].includes((sends.get(r.id) || {}).phase || "")) return;
     if (op !== "deny" && (lacking(r) || swapped())) return;
-    if (op !== "deny" && (!isFresh(entry) || locked(r))) {
+    if (op !== "deny" && (!isFresh(entry) || unread(r).length)) {
       show();
       ask();
       return;
@@ -872,9 +910,8 @@
       if (!box) return;
       if (op === "deny" ? box.value !== d.note : !sameText(box.value, d.edit)) {
         claims += 1; // drawn again, from what would be sent
-        if (op === "modify") form.swapped = clocks();
+        if (op === "modify") form.wait = { since: null };
         nothingSent(r.id, titleOf(r.id), "the box did not show what would have been sent. It is drawn again: read it, then send.");
-        setTimeout(show, SWAP_MS);
         return;
       }
     }
@@ -1078,7 +1115,7 @@
         + "and it still waits. You can give your decision again.";
     }
     if (answer.status === 409 && !sent.decided && r && r.digest === sent.digest && form && form.id === id) {
-      Object.assign(form, { again: true, seen: false, read: new Set(), mode: "" });
+      Object.assign(form, { seen: false, read: new Set(), mode: "" });
       toTop = true;
     }
     if (made) forget(id);
@@ -1108,7 +1145,7 @@
       armed = { key, timer: setTimeout(() => { armed = null; show(); }, ARM_MS) };
       show();
     }, mute(el("i", "")), el("span", "", again ? "Press again to approve" : label));
-    set(node, ready ? { "aria-describedby": "holdhow" } : { "aria-describedby": "holdhow", disabled: "" });
+    set(node, ready ? { "aria-describedby": "about holdhow" } : { "aria-describedby": "about holdhow", disabled: "" });
     return keyed("hold " + key, node);
   }
 
@@ -1124,6 +1161,17 @@
   }
 
   const hint = (text) => (text ? keyed("hint", el("p", "hint", text)) : null);
+
+  /** What is about to be approved, in one line above the buttons.  It locks nothing.  A risk that
+   *  sounds harmless and is only the filer's word is said to be that, as on its tag.  Under a box to
+   *  edit in stands only what is approved beside it. */
+  function about(r) {
+    const below = form.mode !== "edit" || r.others.length + (r.also || []).length + (r.notes || []).length;
+    const known = RISKS.includes(r.risk);
+    const claimed = ["medium", "low", "info"].includes(r.risk) && !byBroker(r);
+    return keyed("about", set(el("p", "hint", known ? r.risk[0].toUpperCase() + r.risk.slice(1) + " risk" : "Risk not rated",
+      claimed ? ", the filer's own word." : ".", below && !form.seen ? " There is more text below." : ""), { id: "about" }));
+  }
 
   /** The buttons under a request: none for one who may not decide. */
   function decideBar(r, entry) {
@@ -1144,14 +1192,10 @@
     const wait = form.mode && unnamed() ? hint("Checking who is signed in\u2026") : null;
     const said = notices.has(r.id) ? noticed(r.id) : null;
     const as = me ? keyed("as", el("p", "hint", "You are signed in as ", oneLine(me))) : null;
-    const cancel = form.mode === "edit" ? "cancel, then " : "";
     const why = !isFresh(entry) ? "Reading the newest text from the lab\u2026"
       : unread(r).length ? "Parts of this text are not shown above. "
-        + (cancel ? "Cancel, then read" : "Read") + " the exact text to approve."
-        : !locked(r) ? (swapped() ? "The text has just changed. Approve opens in a moment." : "")
-          : (form.changed || form.again ? "Read it again: " : r.risk === "high" || r.risk === "critical"
-            ? (r.risk === "high" ? "High" : "Critical") + " risk: " : "The risk is not known or not rated: ")
-            + cancel + "scroll to the end of the text to approve.";
+        + (form.mode === "edit" ? "Cancel, then read" : "Read") + " the exact text to approve."
+        : swapped() ? (form.changed ? "The text has just changed. " : "") + "Approve opens in a moment." : "";
     if (form.mode === "deny") {
       // a button that files stands where a press was: a second quick one must not file, also not
       // after it changed its meaning.  Without a name there is no box for a reason, and a denial
@@ -1176,7 +1220,7 @@
     }
     if (form.mode === "edit" && canEdit(r)) {
       const changed = d.edit !== null && !sameText(d.edit, r.proposal_text);
-      return [said, wait || hint(why || (changed ? "" : "Change the text first.")), wait ? null : as, holdHow(),
+      return [said, about(r), wait || hint(why || (changed ? "" : "Change the text first.")), wait ? null : as, holdHow(),
         el("div", "btns", button("btn small", () => turn(""), "Cancel"),
           holdButton("modify", "Hold to approve with changes", !wait && !why && changed))];
     }
@@ -1184,7 +1228,7 @@
       return [said, keyed("why not", set(el("div", "say", whyNot(r)), { role: "status" })),
         el("div", "btns", button("btn no", () => turn("deny"), "Deny"))];
     }
-    return [said, hint(why), holdHow(), el("div", "btns", button("btn no", () => turn("deny"), "Deny"),
+    return [said, about(r), hint(why), holdHow(), el("div", "btns", button("btn no", () => turn("deny"), "Deny"),
       canEdit(r) ? button("btn small", () => turn("edit"), "Edit") : null,
       holdButton("approve", "Hold to approve", !why))];
   }
@@ -1316,6 +1360,17 @@
 
   const sentBox = (send) => (send && send.said
     ? el("div", send.state === "working" || send.state === "solved" ? "say g" : "say", el("b", "", send.said)) : null);
+
+  /** What the sent agent found: the hub's words, then the agent's own, which are text and nothing else. */
+  function foundBox(found, now) {
+    if (!found) return null;
+    const head = el("b", "", "What it found");
+    if (!found.title) return el("div", "card", head, el("p", "m", found.said));
+    return keyed("found " + found.run, el("div", "card", head, el("p", "", found.title),
+      el("p", "m", "Written " + stamp(found.written, now) + ". " + found.said),
+      el("details", "fold", el("summary", "", "The whole answer"), found.text ? el("pre", "own", found.text) : null,
+        el("p", "m", "From the run that this send started: ", el("code", "", found.run)))));
+  }
 
   /** The confirm step as a page of its own. */
   function confirmPage(back, url, one) {
@@ -1488,9 +1543,13 @@
   function lane({ id, title, count, calm, items }, now) {
     if (!count && !calm) return null;
     const more = count - items.length;
-    const list = id === "now" ? items.map((i) => card(i, now)) : rows(items.map((i) => keyed(i.id,
-      row(onward(i), i.title, joined(i.send && i.send.said ? i.send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
-        tag(i.tag, i.state)))));
+    const list = id === "now" ? items.map((i) => card(i, now)) : rows(items.map((i) => {
+      const send = i.send;
+      const line = row(onward(i), i.title, joined(send && send.said ? send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
+        tag(i.tag, i.state));
+      const may = id === "lab" && i.reading && send && send.ask; // a link holds no button: it stands below it
+      return keyed(i.id, may ? el("div", "rowed", line, el("div", "btns", askButton(i.reading))) : line);
+    }));
     return [heading(title, count), count ? list : el("div", "card", el("p", "", calm)),
       more > 0 ? out("/", "lnk", more + " more on the website") : null];
   }
@@ -1557,7 +1616,8 @@
   const homeWhy = (entry) => (entry.doc.why ? unmeasured(entry.doc.why) : null);
 
   // ---------------------------------------------------------------- the views
-  // Each gives { title, main, wait?, age?, back?, tab?, bar? }.  `wait`: there is no answer yet.
+  // Each gives { title, main, wait?, age?, back?, tab?, bar?, there? }.  `wait`: there is no answer
+  // yet; `there`: a request's text, whole, as it would be approved.
   const VIEWS = {
     now() {
       const page = { title: "Now", tab: "/app" };
@@ -1632,9 +1692,10 @@
         // every other text goes out with the change: it stands here as on the request's own view
         const further = [noteLines(r), alsoPart(r), otherTexts(r),
           exactTexts(r).filter((x) => x.label !== "Exact text").map(exactFold)];
+        const boxless = unnamed();
         return {
-          ...page, title: "Edit, then approve", bar, main: unnamed() ? further : [
-            el("p", "m gap", "You approve exactly the text in this box. The agent sees that you changed it."),
+          ...page, title: "Edit, then approve", bar, there: !boxless, main: boxless ? further : [
+            changedNote(r), el("p", "m gap", "You approve exactly the text in this box. The agent sees that you changed it."),
             set(el("label", "", "Proposal text"), { for: "edit" }),
             field("textarea", "edit", d.edit === null ? r.proposal_text : d.edit, { rows: "14", spellcheck: "false" }),
             unseen(d.edit === null ? r.proposal_text : d.edit), further],
@@ -1651,7 +1712,7 @@
       const filed = r.files_a_text;
       const title = el("h2", "t top", oneLine(r.title));
       return {
-        ...page, bar,
+        ...page, bar, there: true,
         main: [
           changedNote(r),
           approved ? el("p", "st waits", "Waiting for the lab to apply it") : null,
@@ -1897,7 +1958,7 @@
         }, "Send an agent") : null;
       const data = readingData(here.source, here.item);
       return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
-        sentBox(send), send ? readRequest(send, "btn wide") : null,
+        sentBox(send), send ? readRequest(send, "btn wide") : null, foundBox(one && one.found, now),
         doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null,
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null,
         list.map((one) => [reading(one, now), dismissPart(one, data)]), pinning] };
@@ -2119,8 +2180,10 @@
         disarm();
         for (const [id, sent] of sends) if (sent.phase === "done") sends.delete(id);
         if (form) {
-          Object.assign(form, { before: null, seen: false, read: new Set(), changed: form.changed && { ...form.changed, lines: null }, since: null });
+          Object.assign(form, { before: null, seen: false, read: new Set(), since: null });
+          if (form.changed) form.changed.lines = null;
         }
+        for (const change of changes.values()) change.lines = null;
         if (why === "out") stash();
         if (why === "out" || why === "denied") {
           doubt(); // another may sign in
@@ -2187,6 +2250,7 @@
       viewBox.scrollTop = 0;
       toTop = false;
     }
+    watch(Boolean(page.there));
     readEnd();
   }
 
@@ -2204,6 +2268,7 @@
       if (n.since && ageOf({ at: n.since }) >= READ_MS) notices.delete(id);
       else n.since = null;
     }
+    startAnew();
     disarm();
     release();
     if (asked && !asked.fresh) asked = null; // the step is left
@@ -2250,6 +2315,7 @@
   /** Out of sight, or back: a finger no longer counts and no copy of a text is fresh. */
   function interrupted() {
     for (const n of notices.values()) n.since = null; // out of sight is not read
+    startAnew();
     doubt();
     release();
     disarm();

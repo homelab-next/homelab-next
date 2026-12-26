@@ -277,7 +277,8 @@ def test_a_parameter_that_changes_under_an_open_page_is_marked(lab):
     after = asked(lab, row({"content": PLAN, "wait_s": 900}, digest=OTHER_DIGEST))
     seen = one(before, ["answers", after], ["tick", 90000], url=AT_REQUEST, endAt=LONG_TEXT)
     assert "New: parameter wait_s: 900" in seen["view"]
-    assert "Gone: parameter wait_s: 30" in seen["view"] and seen["hold"]["off"] is True
+    assert "Gone: parameter wait_s: 30" in seen["view"]
+    assert seen["scroll"] == 0 and seen["about"].endswith("There is more text below.")
     hidden = refusing(before, digest=OTHER_DIGEST)
     hidden["/app/requests.json"]["doc"]["requests"][0]["digest"] = OTHER_DIGEST
     seen = one(before, ["answers", hidden], ["tick", 90000], url=AT_REQUEST)

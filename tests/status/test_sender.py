@@ -485,11 +485,25 @@ def test_the_task_holds_the_facts(short, ready):
         assert line in task
 
 
+def test_the_task_speaks_of_the_page_only_where_it_shows_the_answer(short, broker, ready):
+    tasks = []
+    for shown in (False, True):
+        sender = _sender(short, broker.path, answers_shown=shown)
+        sender._submit = lambda _agent, _key, task: (tasks.append(task), ("refused", None))[1]
+        _post(sender)
+    off, on = (t.splitlines() for t in tasks)
+    (line,) = [x for x in on if x not in off]
+    assert line.startswith("The page of this item shows what you write down in this run")
+    assert [x for x in on if x != line] == off
+    assert on[-1].startswith("Do not say that it is solved")
+
+
 def test_the_longest_text_still_fits(short, ready):
     long = "<" * 20000
     name = "metrics-alerts/metrics/" + "<" * 400
     _write_state(short, _record(summary=long, item="<" * 400), item=name, error=long)
     _views(short, title="t" * 60, runbook="RB-123456")
+    ready.answers_shown = True
     out = _post(ready, item=name, person="p" * 128, note="{{<%" * 125)
     assert out["code"] == "sent", out
     assert len(_jobs(short)[0]["task_description"]) <= MAX_TASK
@@ -726,10 +740,11 @@ def test_the_command_hands_its_settings_on(short, monkeypatch):
         argv += [f"--{name}", str(short / {"views": "views.yml"}.get(name, name))]
     argv += ["--broker-socket", str(short / "b.sock")]
     assert cli.main(argv) == 0
-    assert cli.main([*argv, "--hold-s", "46800", "--action", "agent.job.send"]) == 0
-    assert [(s.hold_s, s.action) for s in got] == [
-        (3600, "agent.job.submit"),
-        (46800, "agent.job.send"),
+    more = ["--hold-s", "46800", "--action", "agent.job.send", "--answers-shown"]
+    assert cli.main([*argv, *more]) == 0
+    assert [(s.hold_s, s.action, s.answers_shown) for s in got] == [
+        (3600, "agent.job.submit", False),
+        (46800, "agent.job.send", True),
     ]
 
 

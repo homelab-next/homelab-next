@@ -186,60 +186,87 @@ def test_a_key_held_down_and_a_page_left_do_not_count_as_the_second_press(lab):
     assert seen["posted"] == [] and seen["hold"]["said"] == "Press again to approve"
 
 
-# ---------------------------------------------------------------- the lock
+# ---------------------------------------------------------------- from the top, whatever the risk
+MORE = " There is more text below."
+SWAPPED = "The text has just changed. Approve opens in a moment."
+RISKS = [
+    ("critical", "Critical risk."), ("high", "High risk."), (None, "Risk not rated."),
+    ("odd", "Risk not rated."), ("medium", "Medium risk, the filer's own word."),
+    ("low", "Low risk, the filer's own word."), ("info", "Info risk, the filer's own word."),
+]  # fmt: skip
+
+
 @in_jsdom
-@pytest.mark.parametrize(
-    "risk,locks", [("high", True), ("critical", True), (None, True), ("odd", True),
-                   ("medium", False), ("low", False), ("info", False)]
-)  # fmt: skip
-def test_a_long_text_locks_approve_for_a_high_or_unreadable_risk(lab, risk, locks):
-    before = rated(lab, risk)
-    answers = with_reply(before, {"fail": True})
-    first, tried, after = drive(
-        answers, "look", *held_down(), ["click", HOLD], ["click", "Press again" if not locks else HOLD],
-        "look", ["scroll", SEEN], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+@pytest.mark.parametrize("risk,said", RISKS)
+def test_a_long_text_is_approved_from_the_top_whatever_the_risk(lab, risk, said):
+    answers = with_reply(rated(lab, risk), {"fail": True})
+    first, tapped, held = drive(
+        answers, "look", ["tap", HOLD], ["tick", 2000], "look", *held_down("Keep holding"), "look",
+        url=AT_REQUEST, endAt=LONG_TEXT,
     )  # fmt: skip
-    assert first["hold"]["off"] is locks
-    assert ("scroll to the end of the text to approve" in first["bar"]) is locks
-    assert bool(tried["posted"]) is not locks
-    if locks:
-        assert after["hold"] == {"said": HOLD, "off": False, "on": False}
-        assert "scroll to the end" not in after["bar"] and after["posted"] == []
+    assert first["buttons"][-3:] == ["Deny", "Edit", HOLD] and first["scroll"] == 0
+    assert first["hold"] == {"said": HOLD, "off": False, "on": False}
+    assert first["about"] == said + MORE and "scroll" not in first["bar"]
+    assert tapped["posted"] == [] and len(held["posted"]) == 1  # a hold, never a tap
 
 
 @in_jsdom
-def test_a_text_shorter_than_the_screen_is_read_at_once(lab):
-    seen = one(rated(lab, "high"), url=AT_REQUEST, endAt=400)
-    assert seen["hold"]["off"] is False and "scroll to the end" not in seen["bar"]
+@pytest.mark.parametrize("risk,said", RISKS)
+def test_the_keyboard_and_a_screen_reader_approve_from_the_top(lab, risk, said):
+    answers = with_reply(rated(lab, risk), {"fail": True})
+    first, armed, done = drive(
+        answers, "look", ["click", HOLD], "look", ["tick", 3000], ["click", "Press again"], "look",
+        url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    # the button is heard with the risk, that there is more, and how to press it
+    assert first["described"] == [
+        said + MORE, "With a keyboard or a screen reader, press twice within 5 seconds."
+    ]  # fmt: skip
+    assert armed["posted"] == [] and len(done["posted"]) == 1
 
 
 @in_jsdom
-def test_an_end_that_is_not_on_the_screen_unlocks_nothing(lab):
-    seen = one(rated(lab, "high"), ["scroll", 1000], url=AT_REQUEST, endAt=LONG_TEXT)
-    assert seen["hold"]["off"] is True
-    # nor while the app is not looked at
-    seen = one(rated(lab, "high"), "hide", ["scroll", SEEN], url=AT_REQUEST, endAt=LONG_TEXT)
-    assert seen["hold"]["off"] is True
+def test_a_risk_the_broker_judged_is_said_without_whose_word_it_is(lab):
+    before = rated(lab, "low")
+    r = before[REQUEST]["doc"]["request"]
+    judged = edit(before, REQUEST, request={**r, "broker": {**r["broker"], "risk_by": "broker"}})
+    assert one(judged, url=AT_REQUEST, endAt=400)["about"] == "Low risk."
+
+
+@in_jsdom
+def test_more_text_below_is_said_until_its_end_was_on_the_screen(lab):
+    before = rated(lab, "high")
+    assert one(before, url=AT_REQUEST, endAt=400)["about"] == "High risk."  # it fits the screen
+    part, end, back = drive(
+        before, ["scroll", 1000], "look", ["scroll", SEEN], "look", ["scroll", 0], "look",
+        url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert [s["about"] for s in (part, end, back)] == ["High risk." + MORE, *["High risk."] * 2]
+    assert [s["hold"]["off"] for s in (part, end, back)] == [False] * 3
+    # what goes by while the app is not looked at was not on the screen
+    seen = one(before, "hide", ["scroll", SEEN], url=AT_REQUEST, endAt=LONG_TEXT)
+    assert seen["about"] == "High risk." + MORE
 
 
 # ---------------------------------------------------------------- a text that changed
 @in_jsdom
 @pytest.mark.parametrize("risk", ["high", "low"])
-def test_another_text_is_shown_marked_and_locked_again(lab, risk):
+def test_another_text_is_shown_marked_and_approved_only_a_moment_later(lab, risk):
     before = rated(lab, risk)
     new = changed(before)
-    read, after, scrolled = drive(
+    read, after, later = drive(
         before, ["scroll", SEEN], "look", ["answers", new], ["tick", 30000], "look",
-        ["tick", 3000], ["scroll", SEEN], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+        ["tick", 3000], "look", url=AT_REQUEST, endAt=LONG_TEXT,
     )  # fmt: skip
-    assert read["hold"]["off"] is False
+    assert read["hold"]["off"] is False and MORE not in read["about"]
     assert after["hold"]["off"] is True and after["scroll"] == 0 and after["posted"] == []
+    assert SWAPPED in after["bar"] and after["about"].endswith(MORE)
     assert (
         "Nothing was approved or denied. This request changed since you read it." in after["view"]
     )
     assert "New: Rotate the keys on sensor-2.example.com instead." in after["view"]
     assert "Gone: " in after["view"] and {"ins", "del"} <= set(after["tags"])
-    assert scrolled["hold"]["off"] is False
+    assert later["hold"]["off"] is False and later["scroll"] == 0 and SWAPPED not in later["bar"]
 
 
 @in_jsdom
@@ -266,7 +293,7 @@ def test_a_409_reads_again_shows_the_new_text_and_approves_nothing(lab):
 
 
 @in_jsdom
-def test_a_409_with_the_same_text_says_why_and_wants_it_read_again(lab):
+def test_a_409_with_the_same_text_says_why_and_starts_at_the_top_again(lab):
     before = rated(lab, "low")
     reply = {"status": 409, "text": "refused: not awaiting approval\n"}
     seen = one(with_reply(before, reply), ["scroll", SEEN], *held_down(), url=AT_REQUEST,
@@ -275,7 +302,8 @@ def test_a_409_with_the_same_text_says_why_and_wants_it_read_again(lab):
         "Nothing was approved. The hub refused it (HTTP 409): not awaiting approval."
         in seen["view"]
     )
-    assert seen["hold"]["off"] is True and seen["scroll"] == 0 and len(seen["posted"]) == 1
+    assert seen["scroll"] == 0 and seen["about"].endswith(MORE) and len(seen["posted"]) == 1
+    assert seen["hold"] == {"said": HOLD, "off": False, "on": False}  # a new hold, or none
 
 
 # ---------------------------------------------------------------- the answer that does not come
@@ -464,10 +492,21 @@ def test_edit_changes_the_proposal_text_only_and_holds_to_approve(lab):
 
 
 @in_jsdom
-def test_editing_is_no_way_round_the_lock(lab):
-    seen = one(rated(lab, "high"), ["click", "=Edit"], ["type", ["edit", "another text"]],
-               ["scroll", SEEN], url=AT_REQUEST, endAt=LONG_TEXT)  # fmt: skip
-    assert seen["hold"]["off"] is True and "cancel, then scroll to the end" in seen["bar"]
+@pytest.mark.parametrize("beside", [True, False])
+def test_an_edit_of_a_high_risk_is_approved_without_a_scroll_too(lab, beside):
+    before = rated(lab, "high")
+    r = before[REQUEST]["doc"]["request"]
+    assert r["also"]  # what is approved with the text of the box stands under it
+    if not beside:
+        before = edit(before, REQUEST, request={**r, "also": [], "others": [], "notes": []})
+    answers = with_reply(before, {"fail": True})
+    typed, done = drive(
+        answers, ["click", "=Edit"], ["type", ["edit", "another text"]], "look",
+        *held_down(WITH_CHANGES), "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert typed["hold"]["off"] is False
+    assert typed["about"] == "High risk." + (" There is more text below." if beside else "")
+    assert done["posted"][0]["fields"]["modified_text"] == "another text"
 
 
 @in_jsdom
@@ -655,8 +694,8 @@ def test_a_stop_screen_drops_everything_of_the_request(lab, answer):
     for word in ("sensor-", "Rotate keys", "j7-lead", "CVE-2026", "What changed"):
         assert word not in stopped["outside"], word
     assert stopped["hold"] is None and stopped["fields"] == {} and stopped["bar"] is None
-    # back with the newest text, locked again: the end has to be seen once more
-    assert NEW_TEXT in back["view"] and back["hold"]["off"] is True
+    # back with the newest text, from its start: nothing of it counts as seen
+    assert NEW_TEXT in back["view"] and back["scroll"] == 0 and back["about"].endswith(MORE)
 
 
 # ---------------------------------------------------------------- hostile words, and the worker
@@ -888,15 +927,149 @@ def test_a_lab_out_of_reach_after_a_yes_says_it_is_recorded(lab):
 
 # ---------------------------------------------------------------- a swapped text
 @in_jsdom
-def test_a_text_changed_while_away_is_locked_and_read_from_its_start(lab):
+def test_a_text_changed_while_away_is_shown_from_its_start_and_opens_a_moment_later(lab):
     before = rated(lab, "low")
-    away, back = drive(
-        before, ["scroll", SEEN], ["click", "=Back"], ["answers", changed(before)], ["tick", 90000],
-        "look", "back", ["tick", 3000], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    away, back, later = drive(
+        with_reply(before, {"fail": True}), ["scroll", SEEN], ["click", "=Back"],
+        ["answers", changed(before)], ["tick", 90000], "look", "back", *held_down(), "look",
+        ["tick", 3000], "look", url=AT_REQUEST, endAt=LONG_TEXT,
     )  # fmt: skip
     assert away["path"] == "/app/requests"
-    assert "This request changed since you read it" in back["view"]
-    assert back["scroll"] == 0 and back["hold"]["off"] is True
+    assert "This request changed since you read it" in back["view"] and back["posted"] == []
+    assert back["scroll"] == 0 and back["hold"]["off"] is True and SWAPPED in back["bar"]
+    assert later["hold"]["off"] is False and later["about"].endswith(MORE)
+
+
+@in_jsdom
+@pytest.mark.parametrize("risk", ["high", "low"])
+def test_who_leaves_a_text_that_just_changed_finds_the_notice_and_the_wait_again(lab, risk):
+    before = rated(lab, risk)
+    title = before[REQUEST]["doc"]["request"]["title"]
+    again = [["click", "=Back"], ["click", title]]
+    first, twice, later, seen = drive(
+        with_reply(before, {"fail": True}), ["scroll", SEEN], ["answers", changed(before)],
+        ["tick", 30000], *again, *held_down(), "look",  # left as soon as it changed
+        ["tick", 1000], *again, *held_down(), "look",
+        ["tick", 3000], "look", *again, "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    for back in (first, twice):
+        assert "This request changed since you read it" in back["view"] and back["posted"] == []
+        assert "New: " + NEW_TEXT in back["view"]
+        assert back["hold"]["off"] is True and SWAPPED in back["bar"] and back["scroll"] == 0
+    assert "This request changed" in later["view"] and later["hold"]["off"] is False
+    # it stood there for three seconds: seen, and not said again
+    assert "This request changed" not in seen["view"] and seen["hold"]["off"] is False
+
+
+@in_jsdom
+def test_a_change_that_was_left_unseen_keeps_no_text_behind_a_stop_screen(lab):
+    before = rated(lab, "high")
+    title = before[REQUEST]["doc"]["request"]["title"]
+    new = changed(before)
+    gone = {url: {"status": 502, "text": "x"} for url in (HOME, REQUESTS, REQUEST)}
+    seen = one(
+        before, ["answers", new], ["tick", 30000], ["click", "=Back"], ["answers", {**new, **gone}],
+        ["tick", 32000], ["answers", new], ["tick", 47000], ["click", title],
+        url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert "This request changed since you read it" in seen["view"]
+    assert "The earlier text is not kept here" in seen["view"] and "Gone: " not in seen["view"]
+
+
+# An approval needs the changed text to have stood before this person, in this view, for 3 s.
+AWAY = {url: {"status": 502, "text": "x"} for url in (HOME, REQUESTS, REQUEST)}
+# what takes a changed text off the screen before it stood there long enough, and brings it back
+TAKEN = {
+    "hidden": (["hide"], ["tick", 60000], ["show"]),
+    "hidden and shown twice": (["hide"], ["show"], ["tick", 2900], ["hide"], ["show"]),
+    "a clock put forward": (["jump", {"wall": 30000}], ["blur"]),
+    "from the browser's own store": (["tick", 2900], ["pageshow"]),
+    "behind a stop screen": (["answers", AWAY], ["hide"], ["show"], ["tick", 20000],
+                             ["answers", "new"], ["click", "Try again"]),
+    "edited and back": (["click", "=Edit"], ["tick", 2900], ["click", "=Cancel"]),
+}  # fmt: skip
+
+
+@in_jsdom
+@pytest.mark.parametrize("risk", ["high", "low"])
+@pytest.mark.parametrize("how", TAKEN)
+def test_the_wait_counts_only_while_the_changed_text_is_on_the_screen(lab, how, risk):
+    before = with_reply(rated(lab, risk), {"fail": True})
+    new = changed(before)
+    away = [["answers", new] if step == ["answers", "new"] else step for step in TAKEN[how]]
+    soon, still, later = drive(
+        before, ["answers", new], ["tick", 30000], *away, *held_down(), "look",
+        ["tick", 1000], *held_down(), "look", ["tick", 300], "look",
+        url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    for early in (soon, still):
+        assert "This request changed since you read it" in early["view"] and early["posted"] == []
+        assert early["hold"]["off"] is True and SWAPPED in early["bar"]
+    assert later["posted"] == [] and later["hold"]["off"] is False
+
+
+@in_jsdom
+@pytest.mark.parametrize("risk", ["high", "low"])
+def test_a_change_that_came_while_nobody_looked_waits_for_the_first_look(lab, risk):
+    before = with_reply(rated(lab, risk), {"fail": True})
+    new = changed(before)
+    slow = {url: {**new[url], "late": 1000} for url in (REQUESTS, REQUEST)}
+    soon, later = drive(
+        before, ["answers", slow], ["tick", 30500], "hide", ["tick", 60000], ["answers", new],
+        "show", *held_down(), "look", ["tick", 2100], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert "This request changed since you read it" in soon["view"] and soon["posted"] == []
+    assert soon["hold"]["off"] is True and SWAPPED in soon["bar"]
+    assert later["hold"]["off"] is False
+
+
+@in_jsdom
+def test_a_text_that_stood_long_enough_opens_at_once_after_a_look_elsewhere(lab):
+    before = with_reply(rated(lab, "high"), {"fail": True})
+    seen = one(
+        before, ["answers", changed(before)], ["tick", 30000], ["tick", 3000], "hide",
+        ["tick", 60000], "show", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert seen["hold"]["off"] is False and SWAPPED not in seen["bar"]
+
+
+@in_jsdom
+def test_an_edit_of_a_text_that_just_changed_shows_the_notice_and_waits_too(lab):
+    before = with_reply(rated(lab, "high"), {"fail": True})
+    title = before[REQUEST]["doc"]["request"]["title"]
+    typed, opened, back, again = drive(
+        before, ["answers", changed(before)], ["tick", 30000], ["tick", 2000], ["click", "=Edit"],
+        ["type", ["edit", "another text"]], ["tick", 2900], *held_down(WITH_CHANGES)[:1], "look",
+        ["tick", 100], "up", "look", ["click", "=Cancel"], "look",
+        ["click", "=Back"], ["click", title], "look", url=AT_REQUEST, endAt=LONG_TEXT,
+    )  # fmt: skip
+    assert "This request changed since you read it" in typed["view"]
+    assert typed["hold"]["off"] is True and SWAPPED in typed["bar"]
+    assert opened["hold"]["off"] is False and opened["posted"] == []
+    # the notice stood there, over the box: seen, on this view and on the next
+    assert back["hold"]["off"] is False and again["hold"]["off"] is False
+    assert "This request changed" not in again["view"]
+
+
+@in_jsdom
+def test_what_one_person_read_does_not_count_for_the_next(lab):
+    before = drawn_as(rated(lab, "high"), DROPPED, "Delete /srv//old now.")
+    other = edit(before, HOME, user="someone.else")
+    read, same, taken, reading, done = drive(
+        with_reply(before, {"fail": True}),
+        ["click", "=Deny"], ["tick", 100], ["click", "=Go back"],  # now the app knows the name
+        ["scroll", SEEN], "look", "hide", "show", "pageshow", "look",
+        "hide", ["answers", other], "show", "pageshow", *held_down(), "look",
+        ["scroll", SEEN], "look", ["tick", 2100], "look",
+        url=AT_REQUEST, exactAt=LONG_TEXT, endAt=LONG_TEXT + 1,
+    )  # fmt: skip
+    assert read["hold"]["off"] is False and same["hold"]["off"] is False
+    assert taken["posted"] == [] and taken["hold"]["off"] is True and UNREAD in taken["bar"]
+    assert taken["about"].endswith(MORE) and taken["scroll"] == 0
+    # read to its end now, by the one who is here, and before them for three seconds
+    assert reading["hold"]["off"] is True and "Approve opens in a moment." in reading["bar"]
+    assert "just changed" not in reading["bar"]
+    assert done["hold"]["off"] is False
 
 
 @in_jsdom
@@ -908,7 +1081,7 @@ def test_no_hold_for_three_seconds_after_the_text_was_swapped(lab):
         ["tick", 2100], *held_down(), ["tick", 2000], "look", url=AT_REQUEST,
     )  # fmt: skip
     assert soon["posted"] == [] and soon["hold"]["off"] is True
-    assert "The text has just changed." in soon["bar"]
+    assert SWAPPED in soon["bar"]
     assert len(later["posted"]) == 1
 
 
@@ -968,7 +1141,7 @@ def test_what_was_read_is_forgotten_behind_a_screen_without_an_answer(lab):
     gone = {path: {"status": 502, "text": "x"} for path in (HOME, REQUESTS, REQUEST)}
     seen = one(before, ["scroll", SEEN], ["answers", gone], ["tick", 32000], ["endAt", 9000],
                ["answers", before], ["tick", 47000], url=AT_REQUEST, endAt=LONG_TEXT)  # fmt: skip
-    assert seen["hold"]["off"] is True
+    assert seen["about"] == "High risk." + MORE
 
 
 @in_jsdom

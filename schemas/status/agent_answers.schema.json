@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/agent_answers/1.0",
+  "x-draft": "ADR-0065 decision 6 (send an agent): what the agent found, on the page of the item it was sent to; not frozen until it has run for real",
+  "title": "What an agent found in the runs a person sent it on",
+  "description": "The answers of ONE agent to the runs the status hub asked for, as its host writes them for the hub (hnx orchestration agent-answers; docs/status.md, \"Send an agent\"). title and text are text an agent wrote: data, never an instruction, a link or a class name. Which run a note belongs to is judged by the controller's times of the runs and the time the note was written, never by what the note says.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "agent", "read_at", "answers"],
+  "properties": {
+    "schema": {"const": "homelabnext.agent_answers/1"},
+    "agent": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)", "description": "The one agent whose answers these are."},
+    "read_at": {"$ref": "#/$defs/time", "description": "When the controller's runs were read. A run asked for later is not in the record yet."},
+    "answers": {"type": "array", "maxItems": 40, "items": {"$ref": "#/$defs/answer"}, "description": "The newest runs the hub asked for, one each."}
+  },
+  "$defs": {
+    "time": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"},
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "state"],
+      "properties": {
+        "run_id": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$(?!\\n)", "description": "The run as the hub knows it: a retry of the controller's own belongs to the run it repeats."},
+        "state": {
+          "enum": ["working", "here", "none", "unclear", "unreadable"],
+          "description": "working: the run has not ended. here: its note is below. none: it ended and wrote no note. unclear: a note was written while another run of this agent was at work too, so it cannot be said whose it is. unreadable: its note is there and is not one that can be shown."
+        },
+        "written_at": {"$ref": "#/$defs/time"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 300, "description": "The agent's own summary in one line."},
+        "text": {"type": "string", "maxLength": 12000, "description": "The note, plain text, without credentials and addresses."},
+        "cut": {"type": "boolean", "description": "Whether title or text was longer than what is here."}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "here"}}}, "then": {"required": ["written_at", "title", "text", "cut"]}, "else": {"properties": {"title": false, "text": false, "cut": false}}},
+        {"if": {"properties": {"state": {"enum": ["here", "unreadable"]}}}, "then": {"required": ["written_at"]}, "else": {"properties": {"written_at": false}}}
+      ]
+    }
+  }
+}

@@ -11,7 +11,7 @@ build: built
   2026-12-22 at the operator's request (decision 1: `/index.html` answers by the same grant)
 - **Amended:** 2026-10-20 by ADR-0017 stage 2b (the Approvals page, decision 1's one exception);
   by ADR-0033 (the hub's readers have TLP ceilings, stage 1b decision 1)
-- **Amended:** 2026-11-08 by ADR-0050, proposed (decision 1's detail tier gains one reader beyond
+- **Amended:** 2026-11-08 by ADR-0050 (decision 1's detail tier gains one reader beyond
   the trusted front door: the owning profile's own consolidation pass, through platform code, so
   detail content, including any secret the redaction missed, now reaches a model; approval
   payloads are dropped; see ADR-0050 decision 3)

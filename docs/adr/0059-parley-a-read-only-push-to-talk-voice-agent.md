@@ -1,10 +1,11 @@
 ---
 summary: PARLEY is a read-only push-to-talk voice page; tools only over read-only MCP, a code gate between model and speech, details to a screen, every call logged.
-summary_of: outline:sha256:f27cfa344eb9f127
+summary_of: outline:sha256:ec2bc9472feacd19
+build: partly
 ---
 # ADR-0059: PARLEY, a read-only push-to-talk voice agent
 
-- **Status:** proposed
+- **Status:** accepted (by the operator, 2026-12-25)
 - **Date:** 2026-12-12
 - **Related:** ADR-0002, ADR-0007, ADR-0009, ADR-0011, ADR-0017, ADR-0023, ADR-0024, ADR-0025,
   ADR-0033, ADR-0038, ADR-0040, ADR-0045, ADR-0047, ADR-0049, [mcp](../mcp.md),
@@ -439,7 +440,7 @@ Four house rules bear on the brief and shape the decisions below:
   read-back of a case name is where that would show, and the page always shows the name. When the
   speech service is down, PARLEY does not fall back to another voice: it shows the text.
 - The slot `voice`, the event type `homelabnext.agent.tool.call` and the record schema are drafts
-  until this ADR is accepted.
+  until step 6 passes (see the note of 2026-12-25 at the end).
 
 ### Implementation plan
 
@@ -532,7 +533,8 @@ started until step 6 passes.
 6. **Acceptance on the lab, recorded as a run:** D1 and D2 again by voice; `llm.service` switched
    between the two engines with no other change (D3); a case with indicators speaks a summary and
    the details arrive in ntfy (D4); the telemetry store shows one row per tool call of the
-   session, with the operator's username (D5). Then this ADR is accepted and the drafts frozen.
+   session, with the operator's username (D5). Then the drafts are frozen
+   (the ADR was accepted before this step, see the note of 2026-12-25 at the end).
 
 ### Operator's answers (2026-12-12)
 
@@ -624,3 +626,11 @@ run in a browser. (e) The energy check stands in for Silero VAD. (f) `tts.timeou
   the second the brief; closed arguments satisfy both while v1's tools stay as they are.
 - **Speech on the GPU.** Faster speech-to-text, taken from the pool the model needs more.
 - **Hosted speech or a hosted model.** Refused by the brief and by ADR-0033 for case data.
+
+### 2026-12-25: accepted before step 6
+
+The operator accepted this record on 2026-12-25, before step 6 of the implementation plan. Step 6 is still open and is the
+proof that remains. On the same day the operator answered that the details of a case stay on the case page and are not sent
+as a phone message, so step 6 is proven without that part (D4's delivery by ntfy). The test that records a session under
+the operator's own username (D5) is still to be done. The drafts stay drafts until step 6: the slot `voice` stays
+provisional, and the event and the record's JSON Schema are still to be written.

@@ -6,7 +6,7 @@
 #   purpose: Pull each producer host's status file (for example the invariants runner's results document) over SSH to a restricted account whose forced command streams that one file read-only, and file it under the status root at the path the hub's own configuration names, so a poll-file source has something to read.
 #   owner: platform
 #   trigger: [role:status_hub, timer:status_hub/hnx-hub-pull]
-#   inputs: "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest} or {name, address, user, bundle: {dir, modules}}]}"
+#   inputs: "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest, ask?: NAME} or {name, address, user, bundle: {dir, modules}}]}"
 #   outputs: <root>/.pulls.json, per entry whether this run and any run before it succeeded (the role and the hub read it); one line per entry on stdout (name, ok and the size, or the error class); each document is written to <root>/<dest> (0640, group the collector's) by rename; nothing is written for a document that is not a JSON object; a bundle entry files each member <module>.<cadence>.json of a listed module under <root>/<dir>/ and no other name
 #   installs_to: /usr/local/libexec/hnx-hub/hnx-hub-pull
 #   exit:
@@ -16,9 +16,10 @@
 """Pull per-host status files to the status hub (ADR-0049 decision 7, "The results transport").
 
 The hub dials out; the producer never reaches the hub.  The producer's account accepts only a key
-restricted to a forced command that prints one file, so the client sends no command and the stream
-can name nothing: the hub files what it receives at the ``dest`` ITS configuration gives for the
-host it connected to.  The host key is pinned (a known_hosts file the role writes, strict
+restricted to a forced command that prints one file, so the stream can name nothing: the hub files
+what it receives at the ``dest`` ITS configuration gives for the host it connected to.  The client
+sends no command, or with ``ask`` one word: which of the records that the forced command itself
+lists (hnx-status-reader --record).  The host key is pinned (a known_hosts file the role writes, strict
 checking), the key file is root's, and the stream is size-capped and must parse as a JSON object
 before it replaces the previous file by rename.
 """
@@ -79,11 +80,12 @@ def ssh_argv(cfg: dict, entry: dict) -> list[str]:
         "-l", entry["user"],
         "--",
         entry["address"],
+        *([entry["ask"]] if "ask" in entry else []),
     ]  # fmt: skip
 
 
 def fetch(cfg: dict, entry: dict, timeout: float = 60.0) -> bytes:
-    """The stream the forced command prints (the client asks for no command), capped and checked."""
+    """The stream the forced command prints, capped and checked."""
     proc = subprocess.run(
         ssh_argv(cfg, entry),
         stdin=subprocess.DEVNULL,
@@ -191,6 +193,7 @@ def load_config(path: str) -> dict:
         names.add(e["name"])
         assert USER_RE.match(e["user"]) and ADDRESS_RE.match(e["address"])
         assert ("dest" in e) != ("bundle" in e)
+        assert "ask" not in e or ("dest" in e and NAME_RE.match(e["ask"]))
         if "bundle" in e:
             b = e["bundle"]
             assert isinstance(b, dict) and set(b) == {"dir", "modules"} and DIR_RE.match(b["dir"])
