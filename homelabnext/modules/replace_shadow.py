@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Step 2 of ``hnx modules replace`` (:mod:`homelabnext.modules.replace`): TO deployed beside
-FROM under ``<instance>-shadow``, bound to no consumer.
+FROM under ``<instance>-shadow``, bound to no consumer.  TO's roles and hooks are given that
+name as ``hnx_instance``, so a role must declare the variable to be installed here.
 
 Only TO's own things are rendered: its service rows (no public route), its egress chains and one
 install play per host role.  A shadow of a slot the registry marks ``privileged`` or
@@ -13,10 +14,12 @@ import argparse
 import copy
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 from homelabnext import tlp
-from homelabnext.modules import apply, egress, labels, limits, remove
+from homelabnext.modules import apply, egress, labels, limits, remove, rules
+from homelabnext.modules import loader as ld
 from homelabnext.modules.authority import GRANTED_UPSTREAMS
 from homelabnext.modules.remove_lists import Stop
 from homelabnext.modules.replace import Files, Replacement
@@ -52,7 +55,7 @@ def _agents(doc: Doc) -> list[Doc]:
     return [a for a in agents if isinstance(a, dict) and "key" in a]
 
 
-def rights_problems(r: Replacement) -> list[str]:
+def rights_problems(r: Replacement, site: Doc) -> list[str]:
     """What the site or TO's own manifest would give the shadow beyond what it may have."""
     out = []
     private = sorted({s for s, _ in r.pairs if r.privileged(s)})
@@ -70,9 +73,16 @@ def rights_problems(r: Replacement) -> list[str]:
                 f"{r.to} declares egress from {e.get('host')} to {', '.join(e.get('to', []))}: "
                 f"{where} is default-deny"
             )
+    ch = rules.chosen(site)
+    served = set(ch) | {"cap:" + s for s in rules.incumbents(site)}
     for name, row in sorted(r.rows.get(r.to, {}).items()):
-        if up := sorted(set(row.get("upstreams", [])) & set(GRANTED_UPSTREAMS)):
-            out.append(f"row {name} of {r.to} names the upstream {', '.join(up)}: {where} has none")
+        for u in row.get("upstreams", []):
+            reached = rules._resolved_upstream(r.mods[r.to], u, ch, r.slots, served)
+            if got := sorted(reached & set(GRANTED_UPSTREAMS)):
+                out.append(
+                    f"row {name} of {r.to} names the upstream {u}, which is {', '.join(got)}: "
+                    f"{where} has none"
+                )
     if _above(r):
         out.append(f"tlp_readers lets {r.to} read above {r.frm}'s ceiling: {where} may not")
     return out
@@ -142,42 +152,99 @@ def firewall(r: Replacement, site: Doc) -> dict[str, str]:
         raise Stop(f"the shadow's egress cannot be rendered: {exc}") from None
 
 
-def playbook(r: Replacement, site: Doc) -> list[Doc]:
-    """One play per placed host role of TO: its roles, after its preflight hooks."""
-    doc, where = r.mods[r.to], r.tree.dirs[r.to]
-    files = {"role:" + e["file"].rstrip("/").rsplit("/", 1)[-1]: e["file"]
-             for e in doc.get("contributes", {}).get("roles", [])}  # fmt: skip
-    placed = {p.role for p in apply.placements(site) if p.module == r.to}
+def role_dirs(r: Replacement, mid: str) -> dict[str, Path]:
+    """``role:<name>`` -> the directory the module contributes for it."""
+    listed = r.mods[mid].get("contributes", {}).get("roles", [])
+    return {
+        "role:" + e["file"].rstrip("/").rsplit("/", 1)[-1]: r.tree.dirs[mid] / e["file"]
+        for e in listed
+    }
+
+
+def need_instance_name(mid: str, ref: str, path: Path) -> None:
+    """Stop unless the role says it can be installed under another instance name: its
+    ``meta/argument_specs.yml`` declares ``hnx_instance`` for the entry point ``main``."""
+    data = ld.read_tree_file(path, "meta/argument_specs.yml")
+    try:
+        options = ld.parse_yaml(ld._decoded(data))["argument_specs"]["main"]["options"]
+        declared = "hnx_instance" in options
+    except (KeyError, TypeError, AttributeError):  # no file, or not that shape
+        declared = False
+    if not declared:
+        raise Stop(
+            f"{mid}: {ref} does not declare hnx_instance in meta/argument_specs.yml (main), so it "
+            "cannot be installed under the shadow's name"
+        )
+
+
+def fingerprint(args: argparse.Namespace, book: str, roles: list[str]) -> str:
+    """One digest of what a playbook runs on: its own text (the plays and their vars), every file
+    of the roles it uses, and the inventory with the group_vars and host_vars beside it."""
+    digest = hashlib.sha256(book.encode())
+    tops = [Path(p) for p in roles]
+    if inventory := args.inventory:
+        tops += [inventory, inventory.parent / "group_vars", inventory.parent / "host_vars"]
+    for top in sorted(set(tops)):
+        for path in sorted(top.rglob("*")) if top.is_dir() else [top]:
+            if path.is_symlink() and str(top) in roles:
+                raise Stop(f"{path}: a symbolic link in a role: its contents cannot be followed")
+            if path.is_file():
+                entry = [str(path), hashlib.sha256(path.read_bytes()).hexdigest()]
+                digest.update(json.dumps(entry).encode())
+    return digest.hexdigest()
+
+
+def playbook(r: Replacement, site: Doc) -> tuple[list[Doc], list[str], list[str]]:
+    """One play per shadow instance and host role of TO (its roles, after its preflight hooks),
+    the role directories used, and what is left to do by hand for external host roles."""
+    doc = r.mods[r.to]
+    hosts = doc.get("requires", {}).get("hosts", [])
+    outside = [h["role"] for h in hosts if h["kind"] == "external"]
+    inside = [h for h in hosts if h["kind"] != "external" and h.get("roles")]
+    if not inside and (not hosts or len(outside) != len(hosts)):
+        raise Stop(f"{r.to} has no role to install: a shadow that installs nothing holds nothing")
+    files = role_dirs(r, r.to)
+    names = sorted({instance_name(i) for _, i in r.pairs})
+    used: list[str] = []
     plays = []
-    for h in doc.get("requires", {}).get("hosts", []):
-        if h["role"] not in placed or h["kind"] == "external" or not h.get("roles"):
-            continue
+    for h in inside:
         paths = {}
         for ref in h["roles"]:
-            path = where / files[ref] if ref in files else None
+            path = files.get(ref)
             if path is None or not path.is_dir() or path.is_symlink():
                 raise Stop(f"{r.to}: {ref} is not in the tree: the shadow cannot be installed")
+            need_instance_name(r.to, ref, path)
             paths[ref] = str(path)
-        play = {
-            "hosts": apply.module_group(r.to, h["role"]),
-            "become": True,
-            "vars": {apply.SLICE_VAR: limits.slice_name(r.to, h["role"]), "hnx_shadow": True},
-            "roles": [{"role": p} for p in paths.values()],
-        }
-        if pre := [
+        used += paths.values()
+        pre = [
             {"ansible.builtin.include_role": {"name": paths[e["role"]], "tasks_from": e["hook"]}}
             for e in doc.get("contributes", {}).get("preflight", [])
             if e["role"] in paths
-        ]:
-            play["pre_tasks"] = pre
-        plays.append(play)
-    return plays
+        ]
+        for name in names:
+            play = {
+                "hosts": apply.module_group(r.to, h["role"]),
+                "become": True,
+                "vars": {apply.SLICE_VAR: limits.slice_name(r.to, h["role"]), "hnx_instance": name},
+                "roles": [{"role": p} for p in paths.values()],
+            }
+            if pre:
+                play["pre_tasks"] = pre
+            plays.append(play)
+    by_hand = [
+        f"by hand: install {r.to} on its external host role {role} as {', '.join(names)}; this "
+        "command installs nothing there"
+        for role in outside
+    ]
+    return plays, used, by_hand
 
 
-def shadow(r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner) -> None:
-    if problems := rights_problems(r):
-        raise Stop("; ".join(problems))
+def shadow(r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner) -> list[str]:
+    """Deploy the shadow; the lines to say about it."""
     site = shadow_site(r, args.place)
+    if problems := rights_problems(r, site):
+        raise Stop("; ".join(problems))
+    plays, roles, by_hand = playbook(r, site)
     chains = firewall(r, site)
     shown = {
         "module": r.to,
@@ -190,13 +257,14 @@ def shadow(r: Replacement, args: argparse.Namespace, files: Files, run: remove.R
     atomic_write_text(files.beside("shadow.json"), json.dumps(shown, indent=2) + "\n", mode=0o600)
     for host, text in chains.items():
         atomic_write_text(files.beside(f"shadow.egress.{host}.nft"), text, mode=0o600)
-    book = json.dumps(playbook(r, site), indent=2) + "\n"
-    digest = hashlib.sha256(book.encode()).hexdigest()
-    if files.state.get("shadow") == digest:
-        return
+    said = [*by_hand, "shadow: holds" if plays else "shadow: nothing was installed here"]
+    book = json.dumps(plays, indent=2) + "\n"
+    digest = fingerprint(args, book, roles)
+    if not plays or files.state.get("shadow") == digest:
+        return said
     path = files.beside("shadow.yml")
     atomic_write_text(path, book, mode=0o600)
-    if json.loads(book):
-        remove._play(args, run, path)
+    remove._play(args, run, path)
     files.state["shadow"] = digest
     files.save()
+    return said

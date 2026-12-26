@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,9 +16,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from homelabnext.conform import cli as conform_cli
 from homelabnext.conform.runner import run_capability
-from homelabnext.modules import cli, replace, replace_compare
-from homelabnext.modules.remove_lists import Stop
+from homelabnext.modules import cli, replace
 
 ROOT = Path(__file__).resolve().parents[2]
 FROM, TO = "example-object-store", "other-object-store"
@@ -37,17 +38,23 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _role(examples: Path, module: str, *hooks: str) -> None:
-    tasks = examples / module / "roles" / module.replace("-", "_") / "tasks"
-    tasks.mkdir(parents=True, exist_ok=True)
+def _role(examples: Path, module: str, *hooks: str, named: bool = False) -> None:
+    role = examples / module / "roles" / module.replace("-", "_")
+    (role / "tasks").mkdir(parents=True, exist_ok=True)
     for hook in ("main", *hooks):
-        (tasks / f"{hook}.yml").write_text("[]\n")
+        (role / "tasks" / f"{hook}.yml").write_text("[]\n")
+    if named:  # the role says it can be installed under another instance name
+        (role / "meta").mkdir(exist_ok=True)
+        spec = {"argument_specs": {"main": {"options": {"hnx_instance": {"type": "str"}}}}}
+        (role / "meta" / "argument_specs.yml").write_text(yaml.safe_dump(spec))
 
 
 class Lab:
     """A repository holding the example modules, and a site that selects FROM for ``samples``."""
 
-    def __init__(self, tmp: Path, *, change=None, import_hook: bool = True) -> None:
+    def __init__(
+        self, tmp: Path, *, change=None, import_hook: bool = True, named: bool = True
+    ) -> None:
         self.tmp = tmp
         self.root = tmp / "repo"
         self.examples = self.root / "examples" / "modules"
@@ -58,7 +65,7 @@ class Lab:
             ignore=shutil.ignore_patterns("__pycache__"),
         )
         _role(self.examples, FROM, "export")
-        _role(self.examples, TO, "export", *(["import"] if import_hook else []))
+        _role(self.examples, TO, "export", *(["import"] if import_hook else []), named=named)
         self.site = self.root / "site.yml"
         self.doc = yaml.safe_load((self.examples / "sites/small-lab.yml").read_text())
         if change:
@@ -69,6 +76,7 @@ class Lab:
         self.record = tmp / "state" / "swap.json"
         self.ran: list[list[str]] = []
         self.books: list[list[dict]] = []
+        self.overlay: Path | None = None
 
     def commit(self, why: str) -> None:
         _git(self.root, "add", "-A")
@@ -96,6 +104,8 @@ class Lab:
         argv += ["--site", str(self.site), "--inventory", str(self.tmp / "inventory.yml")]
         if run:
             argv += ["--run", "--record", str(self.record)]
+        if self.overlay:
+            argv += ["--overlay", str(self.overlay)]
         args = cli._parser().parse_args([*argv, *extra])
         return replace.main(args, run=self.run, now=NOW)
 
@@ -105,7 +115,8 @@ class Lab:
     def report(self, *, edit=None, version: str | None = None) -> str:
         got = run_capability("object-store", "fake", self.root, contract_version=version).to_dict()
         got["provenance"]["adapter"] = "homelabnext.conform.adapters.s3:make_object_store"
-        doc = {"target": TO, "runs": [got]}
+        got["target"] = TO  # the target file's name; the report's own "target" is its path
+        doc = {"target": str(self.examples / TO / "conformance/target.yml"), "runs": [got]}
         if edit:
             edit(doc)
         path = self.tmp / "conform.json"
@@ -123,10 +134,16 @@ class Lab:
         """``flag`` for every dataset that moves, a tree of its own each."""
         return [x for d in DATASETS for x in (flag, f"{d}={self.tree(f'{name}-{d}')}")]
 
+    def imported(self) -> list[str]:
+        """Run up to TO's re-export being awaited: what was passed."""
+        given = ["--report", self.report(), *self.fetched("--export", "export")]
+        assert self.go(*given) == 1
+        return given
+
     def migrated(self) -> list[str]:
-        """Every argument up to the migration having held."""
-        given = ["--report", self.report()]
-        return given + self.fetched("--export", "export") + self.fetched("--reexport", "back")
+        """Every argument up to the migration having held: the re-export is fetched after the
+        import ran."""
+        return self.imported() + self.fetched("--reexport", "back")
 
     def evidence(self, *, commit: bool = True, **change) -> None:
         where = self.root / "examples" / "compare"
@@ -241,11 +258,24 @@ def _idp(extra: str | None = None):
             doc = yaml.safe_load((lab.examples / FROM / "module.yml").read_text())
             doc["id"] = mid
             doc["provides"] = {"slots": {"idp": doc["provides"]["slots"]["object-store"]}}
-            doc["credentials"], doc["contributes"] = [], {"roles": []}
-            doc["requires"] = {}
+            us = mid.replace("-", "_")
+            doc["credentials"] = []
+            doc["contributes"] = {"roles": [{"file": f"roles/{us}"}]}
+            doc["requires"]["capabilities"] = []
+            doc["requires"]["hosts"][0]["roles"] = [f"role:{us}"]
             (lab.examples / mid).mkdir()
+            _role(lab.examples, mid, named=True)
+            if mid == "idp-new" and extra == "by-instance":
+                doc["contributes"]["services"] = [{"file": "registry/services.yml"}]
+                rows = yaml.safe_load((lab.examples / TO / "registry/services.yml").read_text())
+                row = rows["services"].pop("object-store") | {"capability": "idp"}
+                rows["services"]["portal"] = row | {"upstreams": ["login"]}
+                (lab.examples / mid / "registry").mkdir()
+                (lab.examples / mid / "registry/services.yml").write_text(yaml.safe_dump(rows))
             (lab.examples / mid / "module.yml").write_text(yaml.safe_dump(doc))
-        lab.doc["slots"]["idp"] = [{"provider": "idp-old", "instance": "login"}]
+        lab.doc["slots"]["idp"] = [
+            {"provider": "idp-old", "instance": "login", "placement": {"store": "data"}}
+        ]
         if extra == "upstreams":
             lab.doc["grants"]["upstreams"] = {"idp-new": ["cap:idp"]}
         if extra == "egress":
@@ -266,6 +296,7 @@ def _idp(extra: str | None = None):
     "extra,said",
     [
         ("upstreams", "grants.upstreams names idp-new"),
+        ("by-instance", "names the upstream login, which is idp"),
         ("egress", "is default-deny"),
         ("ceiling", "above idp-old's ceiling"),
     ],
@@ -373,7 +404,7 @@ def test_of_two_instances_only_the_one_from_serves_moves(tmp_path, capsys):
 @pytest.mark.parametrize(
     "edit,said",
     [
-        (lambda d: d.__setitem__("target", FROM), "not of a run against"),
+        (lambda d: d["runs"][0].__setitem__("target", FROM), "not of a run against"),
         (lambda d: d["runs"][0].__setitem__("contract_version", "9.9"), "no run of"),
         (lambda d: d["runs"][0].__setitem__("suite_digest", "0" * 64), "base's lock"),
         (lambda d: d["runs"][0]["results"][0].update(status="fail"), "MUST check fails"),
@@ -400,7 +431,8 @@ def test_every_version_a_dependant_requires_is_run(tmp_path, capsys):
 
 def test_a_slot_without_an_import_stops_before_any_export(tmp_path, capsys):
     lab = Lab(tmp_path, import_hook=False)
-    assert lab.go(*lab.migrated()) == 1
+    args = ["--report", lab.report(), *lab.fetched("--export", "export")]
+    assert lab.go(*args) == 1
     assert f"{TO} has no import for the object-store slot yet" in capsys.readouterr().err
     assert lab.playbooks() == ["swap.shadow.yml"]
     assert "migration" not in lab.swap()
@@ -410,6 +442,7 @@ def test_a_failed_round_trip_blocks(tmp_path, capsys):
     lab = Lab(tmp_path)
     args = lab.migrated()
     lab.tree(f"back-{DATASET}", {"b.bin": "brav0"})
+    capsys.readouterr()
     assert lab.go(*args) == 1
     assert "the round trip failed: 1 file(s)" in capsys.readouterr().err
     assert "migration" not in lab.swap()
@@ -501,19 +534,250 @@ def test_abandoning_hands_to_to_modules_remove(tmp_path, capsys):
     assert "was abandoned" in capsys.readouterr().err
 
 
-def test_inference_wants_live_evidence_from_the_base(tmp_path):
-    for rel in (
-        "examples/model_roles.json",
-        "examples/model_roles.eval.json",
-        "examples/model-serving/model_store.json",
-        "homelabnext/golden/examples/classifier_smoke.yml",
-        "homelabnext/golden/examples/decision_smoke.yml",
-    ):
-        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(ROOT / rel, tmp_path / rel)
-    _git(tmp_path, "init", "-q")
-    _git(tmp_path, "add", "-A")
-    _git(tmp_path, "commit", "-qm", "base")
-    r = SimpleNamespace(repo=tmp_path, root=tmp_path, sha=_git(tmp_path, "rev-parse", "HEAD"))
-    with pytest.raises(Stop, match="pins check does not hold"):
-        replace_compare._pins(r)
+def test_an_inference_provider_cannot_be_replaced_yet(tmp_path, capsys):
+    def second(lab):
+        shutil.copytree(lab.examples / "example-inference", lab.examples / "other-inference")
+        lab.module("other-inference", lambda d: d.__setitem__("id", "other-inference"))
+
+    lab = Lab(tmp_path, change=second)
+    assert lab.go(pair=("example-inference", "other-inference")) == 1
+    assert "nothing vouches for other-inference" in capsys.readouterr().err
+    assert not lab.ran and not lab.record.exists()
+
+
+# ------------------------------------------------------------------------- the shadow's own name
+
+
+def _vars(book: list[dict]) -> list[str]:
+    return sorted(p["vars"]["hnx_instance"] for p in book)
+
+
+def test_to_is_installed_and_fed_under_the_shadows_name(tmp_path):
+    lab = Lab(tmp_path)
+    assert lab.go(*lab.migrated()) == 1
+    shadow, export, imported, reexport = lab.books
+    assert _vars(shadow) == ["samples-shadow"]
+    assert _vars(export) == ["samples", "samples"]  # FROM stays the live instance
+    assert _vars(imported) == _vars(reexport) == ["samples-shadow", "samples-shadow"]
+    assert "hnx_shadow" not in json.dumps(lab.books)
+
+
+def test_a_role_that_takes_no_instance_name_stops_before_anything_is_installed(tmp_path, capsys):
+    lab = Lab(tmp_path, named=False)
+    assert lab.go() == 1
+    assert "does not declare hnx_instance" in capsys.readouterr().err
+    assert not lab.ran
+
+
+# ------------------------------------------------------------------------- nothing left behind
+
+
+OWN = {
+    "id": "blobs",
+    "kind": "files",
+    "description": "the store's own files",
+    "export": {"formats": ["object-tree"], "via": "role:example_object_store"},
+    "import": {"formats": ["object-tree"], "via": "role:example_object_store"},
+    "retention": {"keep": "forever"},
+}
+
+
+def _own_data(lab: Lab) -> None:
+    lab.module(FROM, lambda d: d.__setitem__("data", [OWN]))
+
+
+def test_every_instance_that_holds_a_dataset_is_moved(tmp_path, capsys):
+    def two(lab):
+        _own_data(lab)
+        lab.doc["slots"]["object-store"].append(
+            {"provider": FROM, "instance": "objects", "placement": {"store": "data"}}
+        )
+
+    lab = Lab(tmp_path, change=two)
+    moving = [*DATASETS, f"{FROM}.blobs@objects", f"{FROM}.blobs@samples"]
+    args = ["--report", lab.report()]
+    args += [x for k in moving for x in ("--export", f"{k}={lab.tree('export-' + k)}")]
+    assert lab.go(*args) == 1
+    assert f"waiting for {TO}'s export" in capsys.readouterr().err
+    _, export, imported, _ = lab.books
+    went = sorted((p["vars"]["hnx_dataset"], p["vars"]["hnx_instance"]) for p in export)
+    came = sorted((p["vars"]["hnx_dataset"], p["vars"]["hnx_instance"]) for p in imported)
+    assert [i for d, i in went if d == f"{FROM}.blobs"] == ["objects", "samples"]
+    assert came == [(d, f"{i}-shadow") for d, i in went]
+
+
+def test_own_data_that_no_slot_can_be_told_for_stops_before_anything(tmp_path, capsys):
+    def two_slots(lab):
+        _own_data(lab)
+        for mid in (FROM, TO):
+            lab.module(
+                mid,
+                lambda d: d["provides"]["slots"].__setitem__(
+                    "media", json.loads(json.dumps(d["provides"]["slots"]["object-store"]))
+                ),
+            )
+        lab.doc["slots"]["media"] = [
+            {"provider": FROM, "instance": "shelf", "placement": {"store": "data"}}
+        ]
+
+    lab = Lab(tmp_path, change=two_slots)
+    assert lab.go(run=False) == 0
+    assert f"BLOCKED: cannot move {FROM}.blobs" in capsys.readouterr().out
+    assert lab.go() == 1
+    assert "does not say which of the slots media, object-store" in capsys.readouterr().err
+    assert not lab.ran
+    lab.go("--start-empty", "the blobs are a cache", "--decided-by", "operator")
+    assert "shadow: holds" in capsys.readouterr().out
+
+
+def test_data_of_a_fallen_back_preference_moves_with_the_fallback():
+    asks = {"cap": "cap:lake-catalog", "fallback": {"to": "cap:hot-index"}}
+    data = {"id": "sessions", "via": {"cap": "cap:lake-catalog"}}
+    mods = {
+        "reader": {"kind": "feature", "data": [data], "prefers": {"capabilities": [asks]}},
+        "old": {"kind": "provider"},
+    }
+    site = {
+        "slots": {"hot-index": [{"provider": "old", "instance": "hot"}]},
+        "features": {"reader": {}},
+    }
+    r = SimpleNamespace(frm="old", pairs=[("hot-index", "hot")], site=site, mods=mods, slots={})
+    assert replace.datasets(r) == ([("reader.sessions", "hot-index", "hot")], [])
+
+
+# ------------------------------------------------------------------------- what vouches for TO
+
+
+def test_a_run_that_fails_is_not_hidden_by_one_that_passes(tmp_path, capsys):
+    def twice(doc):
+        doc["runs"].append(doc["runs"][0] | {"verdict": "fail"})
+
+    lab = Lab(tmp_path)
+    assert lab.go("--report", lab.report(edit=twice)) == 1
+    assert "its verdict is 'fail'" in capsys.readouterr().err
+
+
+def test_the_report_hnx_conform_run_writes_is_read(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    out = tmp_path / "real.json"
+    target = lab.examples / TO / "conformance/target.yml"
+    argv = ["--root", str(lab.root), "run", "object-store", "--target", str(target)]
+    conform_cli.main([*argv, "--out", str(out)])
+    assert lab.go("--report", str(out)) == 1
+    err = capsys.readouterr().err
+    assert "does not hold: its verdict is" in err and "not of a run against" not in err
+
+
+def test_beside_an_overlay_the_public_files_must_be_the_committed_ones(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    lab.overlay = tmp_path / "overlay"
+    (lab.overlay / "lab").mkdir(parents=True)
+    (lab.overlay / "lab" / "note.txt").write_text("overlay\n")
+    _git(lab.overlay, "init", "-q")
+    _git(lab.overlay, "add", "-A")
+    _git(lab.overlay, "commit", "-qm", "base")
+    lab.base = _git(lab.overlay, "rev-parse", "HEAD")
+    path = lab.examples / "slots.yml"
+    path.write_text(path.read_text() + "# edited\n")
+    assert lab.go() == 1
+    assert "slots.yml in the public checkout differs from its HEAD" in capsys.readouterr().err
+    assert not lab.ran
+
+
+def test_the_committed_manifest_of_to_must_meet_the_dependants_too(tmp_path, capsys):
+    lab = Lab(tmp_path, change=lambda x: x.module(TO, _no_features))
+    lab.module(TO, lambda d: d["provides"]["slots"]["object-store"].update(
+        features=["metadata"], formats=[{"format": "s3", "version": "2006-03-01"}]
+    ))  # fmt: skip
+    assert lab.go() == 1
+    assert "committed manifest cannot meet external-collector" in capsys.readouterr().err
+    assert not lab.ran
+
+
+# ------------------------------------------------------------------------- the state file
+
+
+def _tasks(lab: Lab, module: str, hook: str) -> Path:
+    return lab.examples / module / "roles" / module.replace("-", "_") / "tasks" / f"{hook}.yml"
+
+
+@pytest.mark.parametrize("what", ["role", "inventory"])
+def test_the_shadow_is_installed_again_when_what_it_ran_on_changes(tmp_path, what):
+    lab = Lab(tmp_path)
+    inventory = tmp_path / "inventory.yml"
+    inventory.write_text("all: {}\n")
+    lab.go()
+    lab.go()
+    assert lab.playbooks() == ["swap.shadow.yml"]
+    changed = _tasks(lab, TO, "main") if what == "role" else inventory
+    changed.write_text("# changed\n[]\n")
+    lab.go()
+    assert lab.playbooks() == ["swap.shadow.yml"] * 2
+
+
+def test_a_changed_export_hook_stops_and_asks_for_the_trees_again(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    args = lab.imported()
+    _tasks(lab, FROM, "export").write_text("# changed\n[]\n")
+    capsys.readouterr()
+    assert lab.go(*args) == 1
+    assert "fetch each tree again" in capsys.readouterr().err
+    assert "exports" not in json.loads(lab.record.with_name("swap.state.json").read_text())
+
+
+def test_a_changed_import_hook_imports_again_and_wants_a_new_reexport(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    assert lab.go(*lab.migrated()) == 1  # migrated; no comparison yet
+    hour_ago = NOW.timestamp()
+    for path in tmp_path.glob("back-*/*"):
+        os.utime(path, (hour_ago, hour_ago))
+    _tasks(lab, TO, "import").write_text("# changed\n[]\n")
+    capsys.readouterr()
+    assert lab.go() == 1
+    assert "older than the import" in capsys.readouterr().err
+    assert lab.playbooks().count("swap.import.yml") == 2
+    assert "migration" not in lab.swap()
+
+
+def test_a_copy_made_before_the_import_is_not_a_reexport(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    early = lab.fetched("--reexport", "early")  # trees made before the import
+    for path in tmp_path.glob("early-*/*"):
+        os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+    args = lab.imported()
+    capsys.readouterr()
+    assert lab.go(*args, *early) == 1
+    assert "older than the import" in capsys.readouterr().err
+    assert "migration" not in lab.swap()
+
+
+# ------------------------------------------------------------------------- a shadow of nothing
+
+
+def _hosts(kind: str | None):
+    def change(lab: Lab) -> None:
+        def edit(doc):
+            if kind is None:
+                del doc["requires"]["hosts"]
+            else:
+                doc["requires"]["hosts"][0].update(kind=kind)
+
+        lab.module(TO, edit)
+
+    return change
+
+
+def test_a_shadow_that_would_install_nothing_stops(tmp_path, capsys):
+    lab = Lab(tmp_path, change=_hosts(None))
+    assert lab.go() == 1
+    assert "a shadow that installs nothing holds nothing" in capsys.readouterr().err
+    assert not lab.ran
+
+
+def test_an_external_only_shadow_says_what_to_do_by_hand(tmp_path, capsys):
+    lab = Lab(tmp_path, change=_hosts("external"))
+    lab.go("--place", "store=collector-edge")
+    out = capsys.readouterr().out
+    assert f"by hand: install {TO} on its external host role store as samples-shadow" in out
+    assert "shadow: holds" not in out and "shadow: nothing was installed here" in out
+    assert not lab.ran

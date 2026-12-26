@@ -6,7 +6,7 @@ Without ``--run`` it prints the plan and changes nothing.  With ``--run`` it doe
 order and keeps the draft ``platform/module_swap`` record, plus a state file beside it, so an
 interrupted run goes on where it stopped.  The plan is computed again on every run and compared
 with the record; the conformance report, the exports and the comparison are judged again on every
-run.  Nothing the record or the state file says is taken on trust.
+run.  The state file only saves work: it is no evidence.
 
 It deletes nothing, switches nothing and opens no connection of its own: it runs playbooks
 through ``ansible-playbook`` and writes files.  Steps 6 to 9 are plan step 15.
@@ -30,7 +30,6 @@ from homelabnext.modules import swap as ms
 from homelabnext.modules import swap_evidence as se
 from homelabnext.modules.census import NAME_RE
 from homelabnext.modules.remove_lists import Stop
-from homelabnext.registry.models import RoleTable
 from homelabnext.state import atomic_write_text
 
 SCHEMA = "module-replace-state/1"
@@ -66,15 +65,15 @@ class Replacement:
         return bool(entry.get("privileged") or entry.get("authority"))
 
     def trusted(self, path: Path) -> bytes:
-        """``path`` as the base holds it when it is in the base's repository, else (the public
-        tree beside an overlay) the installed checkout's file.  A file only this change has is
-        refused: it vouches for nothing."""
+        """``path`` as committed: in the base's repository, the base's; in the public checkout
+        beside an overlay, its HEAD's, and only while the file there is the same."""
         path = Path(os.path.abspath(path))
         if path.is_relative_to(self.repo):
             return se.read_base(self.repo, self.sha, path.relative_to(self.repo).as_posix())
-        data = ld.read_tree_file(self.root, path.relative_to(self.root).as_posix())
-        if not isinstance(data, bytes):
-            raise ValueError(f"{path}: cannot be read")
+        rel = path.relative_to(self.root).as_posix()
+        data = se.read_base(self.root, se.resolve_base(self.root, "HEAD"), rel)
+        if ld.read_tree_file(self.root, rel) != data:
+            raise Stop(f"{rel} in the public checkout differs from its HEAD: commit or restore it")
         return data
 
     def trusted_manifest(self, mid: str) -> tuple[Path, Doc]:
@@ -135,27 +134,56 @@ def swap_id(r: Replacement) -> str:
     return f"{text[:47]}-{hashlib.sha256(text.encode()).hexdigest()[:16]}"
 
 
-def datasets(r: Replacement) -> list[tuple[str, str, str]]:
-    """``(<module>.<dataset>, slot, instance)`` for every dataset that moves: each selected
-    module's dataset in a moving slot instance, and FROM's own on its hosts."""
-    out = []
-    stateful = [p for p in r.pairs if r.slots.get(p[0], {}).get("stateful")]
+def stateful(r: Replacement) -> list[tuple[str, str]]:
+    """The moving slot instances that keep data."""
+    return [p for p in r.pairs if r.slots.get(p[0], {}).get("stateful")]
+
+
+def datasets(r: Replacement) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """What moves, as ``(<module>.<dataset>[@<instance>], slot, instance)`` once for every moving
+    slot instance that holds it, and FROM's own datasets that cannot be placed in one."""
+    out, stuck = [], []
+    kept, chosen = stateful(r), rules.chosen(r.site)
     for mid, mod in rules.selected(r.site, r.mods).items():
         for d in mod.get("data", []):
-            via = d.get("via")
+            name, via = f"{mid}.{d['id']}", d.get("via")
             if via:
-                slot = via["cap"].removeprefix("cap:")
-                hit = [p for p in r.pairs if p[0] == slot]
-                hit = [p for p in hit if via.get("instance", p[1]) == p[1]]
+                cap, instance = via["cap"], via.get("instance")
+                if cap not in chosen and (to := rules._fallback_to(mod, cap.removeprefix("cap:"))):
+                    cap, instance = to, None
+                hit = [p for p in r.pairs
+                       if p[0] == cap.removeprefix("cap:") and instance in (None, p[1])]  # fmt: skip
+            elif mid != r.frm:
+                continue
+            elif len({s for s, _ in kept}) == 1:
+                hit = kept
             else:
-                hit = stateful if mid == r.frm else []
-            if hit:
-                out.append((f"{mid}.{d['id']}", *hit[0]))
-    return sorted(out)
+                stuck.append(name)
+                continue
+            out += [(name if len(hit) == 1 else f"{name}@{i}", s, i) for s, i in hit]
+    return sorted(out), sorted(stuck)
+
+
+def stuck_text(r: Replacement, stuck: list[str]) -> str:
+    slots = sorted({s for s, _ in stateful(r)})
+    why = (
+        f"does not say which of the slots {', '.join(slots)} it is in"
+        if slots
+        else "is in no moving slot that keeps data"
+    )
+    return (
+        f"cannot move {', '.join(stuck)}: {r.frm}'s own data {why}; to leave it behind pass "
+        "--start-empty REASON --decided-by WHO"
+    )
 
 
 def plan_record(r: Replacement) -> Doc:
     """The record the plan writes: computed, never read."""
+    if any(s == "inference" for s, _ in r.pairs):
+        raise Stop(
+            f"nothing vouches for {r.to} in an inference slot: the role table still binds "
+            f"{r.frm}, and an evaluation report has no field naming a module's model or endpoint"
+        )
     slots = [{"slot": s, "instance": i} for s, i in r.pairs]
     diff = [{"slot": s, "instance": i, "from": r.frm, "to": r.to} for s, i in r.pairs]
     head = {"from_module": r.frm, "to_module": r.to, "slots": slots}
@@ -165,14 +193,18 @@ def plan_record(r: Replacement) -> Doc:
     if len(instances) > 1:
         doc["legs"] = [{"instance": i, "order": n} for n, i in enumerate(instances, 1)]
     doc["dependants"] = {"report": report, "blocked": ms.blocked(report)}
-    models = None
-    if any(s == "inference" for s, _ in r.pairs):
-        rel = se.OVERLAY.roles if r.repo != r.root else se.REPO.roles
-        table = RoleTable.from_dict(json.loads(se.read_base(r.repo, r.sha, rel)))
-        # no role is rebound here: a change of the role table is the swap gate's
-        models = ms.ModelEvidence(before=table, after=table)
-    if problems := ms.module_swap_problems(doc, r.mods, r.site, models=models):
+    if problems := ms.module_swap_problems(doc, r.mods, r.site):
         raise Stop("; ".join(problems))
+    try:
+        _, committed = r.trusted_manifest(r.to)
+    except se.EvidenceError:
+        raise Stop(f"{r.to}'s manifest is not committed: commit it in an earlier change") from None
+    asked = ms.dependants_report(head, r.mods | {r.to: committed}, r.site)
+    if lost := sorted(set(ms.blocked(asked)) - set(doc["dependants"]["blocked"])):
+        raise Stop(
+            f"{r.to}'s committed manifest cannot meet {', '.join(lost)}: commit the change to it "
+            "first"
+        )
     return doc
 
 
@@ -184,8 +216,10 @@ def plan_text(r: Replacement, doc: Doc) -> list[str]:
     for e in doc["dependants"]["report"]:
         why = f": {'; '.join(e['reasons'])}" if "reasons" in e else ""
         out.append(f"dependant {e['module']} ({e['relation']} {e['slot']}): {e['verdict']}{why}")
-    moving = datasets(r)
+    moving, stuck = datasets(r)
     out.append("datasets that move: " + (", ".join(k for k, _, _ in moving) or "none declared"))
+    if stuck:
+        out.append(f"BLOCKED: {stuck_text(r, stuck)}")
     for mid in (r.frm, r.to):
         rows = ", ".join(sorted(r.rows.get(mid, {}))) or "none"
         out.append(f"contributions of {mid} to regenerate (service rows): {rows}")
@@ -260,8 +294,9 @@ def run_replacement(
     print(f"plan: recorded in {files.path}")
     if blocked := files.doc["dependants"]["blocked"]:
         raise Stop(f"{r.to} cannot meet {', '.join(blocked)}: nothing was deployed")
-    replace_shadow.shadow(r, args, files, run)
-    print("shadow: holds")
+    replace_migrate.decide(r, args, files)
+    for line in replace_shadow.shadow(r, args, files, run):
+        print(line)
     replace_compare.conformance(r, args, files)
     print("conformance: holds")
     replace_migrate.migrate(r, args, files, run, now)

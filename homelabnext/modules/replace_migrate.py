@@ -6,20 +6,23 @@ other path: a role with no such hook stops the step before anything is exported.
 
 The round trip is the check: TO's own export of what it imported must hold the same files, sizes
 and digests.  The paths are the operator's to fetch (``--export``, then ``--reexport``); every
-run reads them again and compares them with what the record says."""
+run reads them again and compares them with what the record says.  A re-export is refused when a
+file of it is one of the export's own (same inode) or is older than the import.  That catches a
+mistake, not a forgery: the operator can write any file and any time on their own disk."""
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import os
 from pathlib import Path
 from typing import Any
 
-from homelabnext.modules import apply, remove
+from homelabnext.modules import apply, remove, replace_shadow
 from homelabnext.modules import importcheck as ic
 from homelabnext.modules.remove_lists import Stop
-from homelabnext.modules.replace import Files, Replacement, datasets
+from homelabnext.modules.replace import Files, Replacement, datasets, stateful, stuck_text
 from homelabnext.state import atomic_write_text
 
 Doc = dict[str, Any]
@@ -27,11 +30,9 @@ Doc = dict[str, Any]
 
 def _hook(r: Replacement, mid: str, slot: str, key: str, hook: str) -> tuple[str, str]:
     """``(group, role directory)`` of the role that runs ``hook`` for the module's slot."""
-    doc, where = r.mods[mid], r.tree.dirs[mid]
+    doc = r.mods[mid]
     ref = doc["provides"]["slots"][slot].get("migration", {}).get(key)
-    files = {"role:" + e["file"].rstrip("/").rsplit("/", 1)[-1]: e["file"]
-             for e in doc.get("contributes", {}).get("roles", [])}  # fmt: skip
-    path = where / files[ref] if ref in files else None
+    path = replace_shadow.role_dirs(r, mid).get(ref)
     tasks = path / "tasks" / f"{hook}.yml" if path else None
     if tasks is None or not tasks.is_file() or tasks.is_symlink() or path.is_symlink():
         raise Stop(
@@ -42,6 +43,8 @@ def _hook(r: Replacement, mid: str, slot: str, key: str, hook: str) -> tuple[str
     role = next((h["role"] for h in hosts if ref in h.get("roles", [])), None)
     if role is None:
         raise Stop(f"{mid}: {ref} runs on no host role: its {hook} cannot be run")
+    if mid == r.to:
+        replace_shadow.need_instance_name(mid, ref, path)
     return apply.module_group(mid, role), str(path)
 
 
@@ -80,24 +83,49 @@ def _manifest(path: Path, slot: str, fmt: str) -> Doc:
 def _run_hooks(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner,
     name: str, items: list[tuple[str, str, str]], mid: str, key: str, hook: str,
-    paths: dict[str, str],
-) -> None:  # fmt: skip
-    """One play per dataset, run once (``state[name]``)."""
-    if files.state.get(name):
-        return
-    plays = []
+    paths: dict[str, str], after: str = "",
+) -> bool:  # fmt: skip
+    """One play per dataset, unless ``state[name]`` says this very playbook ran on the same roles
+    and inventory, and after the same ``after``.  Whether it ran now."""
+    plays, roles = [], []
     for item, slot, instance in items:
         group, role = _hook(r, mid, slot, key, hook)
-        given = {"hnx_dataset": item, "hnx_instance": instance, "hnx_format": _format(r, slot)}
+        live = replace_shadow.instance_name(instance) if mid == r.to else instance
+        given = {"hnx_dataset": item.partition("@")[0], "hnx_instance": live,
+                 "hnx_format": _format(r, slot)}  # fmt: skip
         if item in paths:
             given["hnx_import_path"] = paths[item]
         task = {"ansible.builtin.include_role": {"name": role, "tasks_from": hook}}
         plays.append({"hosts": group, "become": True, "vars": given, "tasks": [task]})
+        roles.append(role)
+    text = json.dumps(plays, indent=2) + "\n"
+    digest = replace_shadow.fingerprint(args, text + after, roles)
+    if files.state.get(name) == digest:
+        return False
     book = files.beside(f"{name}.yml")
-    atomic_write_text(book, json.dumps(plays, indent=2) + "\n", mode=0o600)
+    atomic_write_text(book, text, mode=0o600)
     remove._play(args, run, book)
-    files.state[name] = True
+    files.state[name] = digest
     files.save()
+    return True
+
+
+def _files_of(top: Path) -> list[os.stat_result]:
+    return [p.stat() for p in top.rglob("*") if p.is_file()]
+
+
+def _not_the_export(key: str, path: Path, exports: list[str], imported_ns: int) -> None:
+    theirs = {(s.st_dev, s.st_ino) for e in exports for s in _files_of(Path(e))}
+    for s in _files_of(path):
+        if (s.st_dev, s.st_ino) in theirs:
+            raise Stop(
+                f"--reexport {key}: {path} holds the export's own files, which proves nothing"
+            )
+        if s.st_mtime_ns < imported_ns:
+            raise Stop(
+                f"--reexport {key}: {path} holds a file older than the import: fetch TO's export "
+                "again, without keeping file times"
+            )
 
 
 def _start_empty(args: argparse.Namespace, files: Files) -> None:
@@ -116,21 +144,27 @@ def _start_empty(args: argparse.Namespace, files: Files) -> None:
         raise Stop("the record's start_empty is not one this command recorded")
 
 
-def migrate(
-    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime
-) -> None:
-    stateful = [p for p in r.pairs if r.slots.get(p[0], {}).get("stateful")]
-    if not stateful:
+def decide(r: Replacement, args: argparse.Namespace, files: Files) -> None:
+    """What is settled about the data before anything is installed."""
+    items, stuck = datasets(r)
+    if not (items or stuck or stateful(r)):
         if args.export or args.reexport or args.start_empty is not None:
             raise Stop("no moving slot keeps data: nothing to migrate or to start empty")
         if "migration" in files.doc or "start_empty" in files.doc:
             raise Stop("the record migrates a slot that keeps no data")
         return
     _start_empty(args, files)
-    if "start_empty" in files.doc:
+    if stuck and "start_empty" not in files.doc:
+        raise Stop(stuck_text(r, stuck))
+
+
+def migrate(
+    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime
+) -> None:
+    items, _ = datasets(r)
+    if "start_empty" in files.doc or not (items or stateful(r)):
         return
-    items = datasets(r)
-    if empty := sorted({p[0] for p in stateful} - {s for _, s, _ in items}):
+    if empty := sorted({p[0] for p in stateful(r)} - {s for _, s, _ in items}):
         raise Stop(
             f"no dataset declares data in {', '.join(empty)}: there is nothing to export; to "
             "start empty pass --start-empty REASON --decided-by WHO"
@@ -142,12 +176,21 @@ def migrate(
         _hook(r, r.to, slot, "import", "import")
         _hook(r, r.to, slot, "export", "export")
     keys = {k for k, _, _ in items}
+    exported = "export" in files.state
+    if _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {}) and exported:
+        for k in ("exports", "imported", "import", "reexport", "reexports"):
+            files.state.pop(k, None)
+        files.doc.pop("migration", None)
+        files.save()
+        raise Stop(
+            "what the export ran on changed (FROM's role or the inventory), so it ran again: "
+            "fetch each tree again and pass --export"
+        )
     exports = dict(files.state.get("exports", {}))
     for key, path in _given(args.export, "--export", keys).items():
         if key in exports and exports[key] != str(path) and files.state.get("import"):
             raise Stop(f"--export {key}: another copy was already imported")
         exports[key] = str(path)
-    _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {})
     files.state["exports"] = exports
     files.state.setdefault("mark", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     files.save()
@@ -163,15 +206,20 @@ def migrate(
     if files.state.get("import") and files.state.get("imported") != digest:
         raise Stop("an export is not the copy that was imported: it was changed or replaced")
     files.state["imported"] = digest
-    _run_hooks(r, args, files, run, "import", items, r.to, "import", "import", exports)
-    _run_hooks(r, args, files, run, "reexport", items, r.to, "export", "export", {})
+    marker = files.beside("imported")
+    if not marker.is_file():
+        files.state.pop("import", None)
+    shadow = files.state.get("shadow", "")
+    if _run_hooks(r, args, files, run, "import", items, r.to, "import", "import", exports, shadow):
+        atomic_write_text(marker, f"{digest}\n", mode=0o600)
+        files.doc.pop("migration", None)
+        files.save()
+    since = marker.stat().st_mtime_ns
+    _run_hooks(r, args, files, run, "reexport", items, r.to, "export", "export", {}, str(since))
     again = dict(files.state.get("reexports", {}))
     again.update({k: str(p) for k, p in _given(args.reexport, "--reexport", keys).items()})
     for key, path in again.items():
-        for other in exports.values():
-            a, b = Path(path), Path(other)
-            if a == b or a.is_relative_to(b) or b.is_relative_to(a):
-                raise Stop(f"--reexport {key}: {path} is the export itself, which proves nothing")
+        _not_the_export(key, Path(path), list(exports.values()), since)
     files.state["reexports"] = again
     files.save()
     if missing := sorted(keys - set(again)):

@@ -2,14 +2,14 @@
 """Steps 3 and 5 of ``hnx modules replace`` (:mod:`homelabnext.modules.replace`).
 
 **Conformance**: a ``hnx conform run SLOT --target ... --out FILE`` report, held to TO's own
-target and adapter and to the contract lock as the base has them, with a passing run at every
-contract version a dependant requires.
+target and adapter and to the contract lock as committed, with every run at each contract version
+a dependant requires passing.  The report holds no digest of the target file, so a hand-written
+report, or a run against another file of the same name, cannot be told apart.
 
 **Compare**: under ``examples/compare/`` (an overlay's ``lab/compare/``), ``<slot>.json`` declares
 the slot's equivalence and its recorded corpus, and ``<from>--<to>.<slot>.<instance>.json`` holds
 both answers.  Both files are read from the base commit: evidence that arrives with the change
-counts for nothing.  An ``inference`` slot is judged by the pin gate (``hnx golden pins check``)
-with live evidence from the base instead."""
+counts for nothing."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from typing import Any
 from homelabnext.conform import registry
 from homelabnext.conform.runner import MIN_CHECKS, suite_digest
 from homelabnext.conform.versions import suite_ceiling
-from homelabnext.golden import pins as gp
 from homelabnext.modules import loader as ld
 from homelabnext.modules import swap_evidence as se
 from homelabnext.modules.remove_lists import Stop
@@ -92,7 +91,9 @@ def conformance(r: Replacement, args: argparse.Namespace, files: Files) -> None:
                 f"waiting for conformance: hnx conform run {slot} --target "
                 f"{where / target} --out FILE, then pass --report FILE"
             )
-        if not isinstance(report, dict) or report.get("target") != name:
+        found = report.get("runs") if isinstance(report, dict) else None
+        runs = [x for x in found or [] if isinstance(x, dict) and x.get("capability") == slot]
+        if any(x.get("target") != name for x in runs):
             raise Stop(f"the report is not of a run against {name}, {r.to}'s target")
         lock = json.loads(r.trusted(r.root / "conformance" / "versions" / f"{slot}.json"))
         held = {v: e for v, e in lock["versions"].items() if e.get("status") != "removed"}
@@ -101,17 +102,15 @@ def conformance(r: Replacement, args: argparse.Namespace, files: Files) -> None:
         want = required_versions(r, slot, instance) or [
             suite_ceiling(registry.load_suite(slot, r.root))
         ]
-        runs = [x for x in report.get("runs", []) if isinstance(x, dict)]
         for version in want:
             if version not in held:
                 raise Stop(f"{slot} {version} is required, and the lock does not hold it")
-            at = [x for x in runs
-                  if (x.get("capability"), x.get("contract_version")) == (slot, version)]  # fmt: skip
+            at = [x for x in runs if x.get("contract_version") == version]
             if not at:
                 raise Stop(f"the report has no run of {slot} at contract version {version}")
             why = [_run_problem(x, digests & {now}, offer["adapter"]) for x in at]
-            if all(why):
-                raise Stop(f"conformance of {slot} {version} does not hold: {why[0]}")
+            if bad := [w for w in why if w]:
+                raise Stop(f"conformance of {slot} {version} does not hold: {bad[0]}")
     atomic_write_text(kept, json.dumps(report, indent=2) + "\n", mode=0o600)
 
 
@@ -134,27 +133,10 @@ def _evidence(r: Replacement, rel: str) -> bytes:
     return data
 
 
-def _pins(r: Replacement) -> None:
-    layout = se.OVERLAY if r.repo != r.root else se.REPO
-    ev = se.from_git(
-        r.repo, r.sha, roles=layout.roles, store=layout.store, reports=layout.reports,
-        evals=layout.evals, suites=layout.suites, extra_suites=layout.extra_suites,
-    )  # fmt: skip
-    problems = ["no evaluation report is on the base"]
-    for report in ev.reports:
-        problems = gp.check_report(report, ev.after, ev.suites, require_live=True)
-        if not problems:
-            return
-    raise Stop(f"inference: hnx golden pins check does not hold: {'; '.join(problems[:3])}")
-
-
 def compare(r: Replacement, files: Files) -> None:
     where = "lab/compare" if r.repo != r.root else "examples/compare"
     moved = files.doc.get("migration", {}).get("export_manifest_sha256")
     for slot, instance in r.pairs:
-        if slot == "inference":
-            _pins(r)
-            continue
         raw = _evidence(r, f"{where}/{slot}.json")
         said = _evidence(r, f"{where}/{r.frm}--{r.to}.{slot}.{instance}.json")
         declared, report = json.loads(raw), json.loads(said)
