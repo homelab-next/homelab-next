@@ -27,7 +27,9 @@ ANSWER = '{"status": "restarted", "health": "healthy"}'
 def run(tmp_path):
     site = tmp_path / "site"
     site.mkdir()
-    (site / "guests").write_text("host-a host-a.example.test\nhost-bad -oProxyCommand=id\n")
+    (site / "guests").write_text(
+        "host-a host-a.example.test\nhost-bad -oProxyCommand=id\n100 other.example.test\n"
+    )
     fake = tmp_path / "bin" / "ssh"
     fake.parent.mkdir()
     fake.write_text(
@@ -72,6 +74,8 @@ def test_a_refusal_of_the_guest_is_an_answer(run):
     [
         ({"params": {**ASK, "guest": "host-z"}}, "is not in"),
         ({"params": {**ASK, "guest": "host-bad"}}, "is not one"),
+        ({"params": {**ASK, "guest": "0100"}}, "is not in"),  # a name is text: not the guest 100
+        ({"params": {**ASK, "guest": "1e2"}}, "is not in"),
         ({"params": {**ASK, "container": "a b"}}, "no usable guest"),
         ({"params": {**ASK, "container": "x;id"}}, "no usable guest"),
         ({"params": {"container": "x"}}, "no usable guest"),

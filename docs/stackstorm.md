@@ -485,13 +485,12 @@ What A03 does not do, or cannot do yet:
   does not show it in `status`, so the fingerprint of what the broker shows never matches the one
   the step recorded: `request-mismatch`, and nothing runs. This fails closed on purpose; a pack
   whose risky step takes a secret runs only by hand.
-- **It cannot fire with today's manifest.** The broker identity of the binding
-  (`profile:workflow-agents`) has one action, `agent.job.submit`, at tier `write` without
-  `requires_approval`, so every live step is a `call` and nothing is ever held. A pack that needs
-  A03 needs, in the broker manifest that identity uses, an action of tier `execute` or
-  `privileged` (or `requires_approval: true`) with its handler pinned in the tree (`st2-handler`),
-  a risky `action` step that calls it, the pack's rule live, and `approved_run: {mode: live}` with
-  its own `promotion`.
+- **One action of today's manifest can reach it.** Of what the broker identity of the binding
+  (`profile:workflow-agents`) may ask for, only `container.restart` is held (tier `execute`,
+  `requires_approval`), and the pack that asks for it, `unhealthy-container-restart`, is a reference
+  that no binding names: nothing is held until a site binds it. Every other action of that identity
+  is a plain `call`. For its approved request to run by itself, the pack's rule must be live and the
+  pack needs `approved_run: {mode: live}` with its own `promotion`; without that a person runs it.
 - **`tier_used` is advisory.** The broker emits `tier_used: agent` for an approval by an agent
   approver the manifest admits (`allow_agent_approvers`) and `human` otherwise, and the rule
   filters on it, but a forged event (published by anyone the bus ACL lets publish

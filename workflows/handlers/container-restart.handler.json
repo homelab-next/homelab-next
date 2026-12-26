@@ -3,7 +3,7 @@
   "audit": true,
   "description": "Restart one container on one guest. The guest's own program decides, from a list only root there can change: it restarts only a listed, running container whose own health check says unhealthy, at most once an hour, waits a bounded time and says what health it saw.",
   "handler": "handlers/container-restart.sh",
-  "handler_digest": "sha256:03c83c0ddf73d1beae3cff16bd961cf7f30d796e2f4ef37b6b8c4f854e92289e",
+  "handler_digest": "sha256:b7a92c447380212653605011b8df45f681ab73eece91fd3f4b8076d7cec071b8",
   "idempotent": false,
   "max_output_bytes": 8192,
   "params_schema": {

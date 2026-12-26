@@ -33,7 +33,7 @@ service=$(printf '%s' "${HNX_BROKER_TARGET:-}" | sed -n 's/^svc:\([a-z][a-z0-9-]
 [ -n "$guest" ] && [ -n "$container" ] || fail "no usable guest and container in the params"
 [ -n "$service" ] || fail "the request names no target service (svc:NAME)"
 # guests: one line per guest, "NAME ADDRESS"
-address=$(awk -v name="$guest" '$1 == name && NF == 2 { print $2; exit }' "$dir/guests") || fail "$dir/guests cannot be read"
+address=$(awk -v name="$guest" '($1 "") == (name "") && NF == 2 { print $2; exit }' "$dir/guests") || fail "$dir/guests cannot be read"
 case $address in
   '') fail "$guest is not in $dir/guests" ;;
   *[!A-Za-z0-9.:-]* | -*) fail "the address of $guest in $dir/guests is not one" ;;
