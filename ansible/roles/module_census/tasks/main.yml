@@ -34,7 +34,14 @@
       - module_census_catalog_api_root is match('^/[A-Za-z0-9._/-]*\Z') and '..' not in module_census_catalog_api_root
       - module_census_catalog_token_file == '' or module_census_catalog_token_file is match('^/etc/homelabnext/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z')
       - module_census_catalog_token_file == '' or module_census_catalog_url != ''
-    fail_msg: "module_census: the census directory is an absolute path of [A-Za-z0-9._/-], the systemctl command a plain path, the hnx command an absolute path, the broker socket empty or a path under /run/, the host name a plain name (it names the host's answer file), the notify pairs directory an absolute path of [A-Za-z0-9._/-], and each MCP client configuration {path, client} an absolute path of [A-Za-z0-9._/-] and one of {{ module_census_mcp_clients | join(', ') }}, the lake catalog empty or http://<loopback IP>:<port> with a warehouse name, its API root a path of [A-Za-z0-9._/-] and its token file empty or a plain name in /etc/homelabnext (and only with a catalog)"
+      - module_census_sso_reader == '' or module_census_sso_reader is match('^[a-z][a-z0-9-]{0,63}\Z')
+      - module_census_dns_reader == '' or module_census_dns_reader is match('^[a-z][a-z0-9-]{0,63}\Z')
+      - (module_census_sso_reader == '') == (module_census_sso_secret_ref == '')
+      - (module_census_dns_reader == '') == (module_census_dns_secret_ref == '')
+      - module_census_secrets_reader == '' or module_census_secrets_reader is match('^[a-z][a-z0-9_-]{0,63}\Z')
+      - (module_census_secrets_reader == '') == (module_census_secrets_secret_ref == '')
+      - module_census_sso_settings is mapping and module_census_dns_settings is mapping and module_census_secrets_settings is mapping
+    fail_msg: "module_census: the census directory is an absolute path of [A-Za-z0-9._/-], the systemctl command a plain path, the hnx command an absolute path, the broker socket empty or a path under /run/, the host name a plain name (it names the host's answer file), the notify pairs directory an absolute path of [A-Za-z0-9._/-], and each MCP client configuration {path, client} an absolute path of [A-Za-z0-9._/-] and one of {{ module_census_mcp_clients | join(', ') }}, the lake catalog empty or http://<loopback IP>:<port> with a warehouse name, its API root a path of [A-Za-z0-9._/-] and its token file empty or a plain name in /etc/homelabnext (and only with a catalog), and each labelled reader set up in whole (a provider module or role name and a secret reference, its settings a mapping)"
 
 - name: Look at the census directory on the controller
   ansible.builtin.stat:
@@ -192,13 +199,68 @@
     msg: "module_census: the lake catalog was not listed: {{ ((module_census_tables.stderr_lines | default([]) | last | default('no answer')) | regex_replace('[^ -~]', ''))[:200] }}"
   when: module_census_catalog_url != '' and (module_census_tables.rc | default(1)) != 0
 
+# The labelled objects a module creates in other systems, by name and owner label only.  Each
+# reader (a script of the provider's module, or the secret store role's) runs on this host from
+# its source, with its settings and its identity on stdin: nothing secret is an argument, and
+# no_log keeps the task's arguments and result out of every log.  A reader that cannot read fails
+# the census; the next task reports its own error line, which names a request and a status only.
+- name: Read the labelled objects of each provider that has a reader set up
+  ansible.builtin.command:
+    argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', item.file) }}"]
+    stdin: "{{ item.settings | combine({'secret': lookup('hnx_secret', item.ref)}) | to_json }}"
+  loop: "{{ module_census_readers | selectattr('ref') | list }}"
+  loop_control:
+    label: "{{ item.kind }}"
+  register: module_census_read
+  changed_when: false
+  check_mode: false  # read-only: it runs in --check too
+  failed_when: false
+  no_log: true
+  timeout: 180
+
+- name: Stop on a labelled kind the census could not read
+  ansible.builtin.fail:
+    msg: >-
+      module_census: {{ module_census_read_failed.item.kind }} were not read:
+      {{ ((module_census_read_failed.stderr_lines | default([]) | last | default(module_census_read_failed.msg | default('no answer')))
+          | regex_replace('[^ -~]', ''))[:200] }}
+  vars:
+    # no rc: a task that timed out or could not start
+    module_census_read_bad: >-
+      {{ (module_census_read.results | rejectattr('rc', 'defined') | list)
+         + (module_census_read.results | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list) }}
+    module_census_read_failed: "{{ module_census_read_bad | first }}"
+  when: module_census_read_bad | length > 0
+
+# The ruleset's per-module chains and hnx: rule comments (library/firewall_labels.py).  Listing a
+# ruleset needs root, so it runs only where the site sets module_census_firewall_become; elsewhere
+# this host's rules are not read.
+- name: List the labelled firewall rules of this host, by name
+  firewall_labels:
+    nft: "{{ module_census_nft }}"
+    host: "{{ inventory_hostname }}"
+  register: module_census_firewall
+  become: true
+  become_user: root
+  when: module_census_firewall_become | bool
+
 - name: Write this host's answer on the controller
   ansible.builtin.copy:
-    content: "{{ ({'host': inventory_hostname, 'enabled': module_census_units.stdout_lines, 'active': module_census_active.stdout_lines, 'pairs': module_census_pairs_found, 'listening': module_census_listening.sockets, 'volumes': module_census_volumes_found} | combine({'agents': module_census_agents.stdout_lines} if module_census_broker_socket != '' else {}) | combine({'mcp': module_census_mcp.configs} if module_census_mcp_configs | length > 0 else {}) | combine({'tables': module_census_tables.stdout | from_json} if module_census_catalog_url != '' else {})) | to_json }}\n"
+    content: "{{ ({'host': inventory_hostname, 'enabled': module_census_units.stdout_lines, 'active': module_census_active.stdout_lines, 'pairs': module_census_pairs_found, 'listening': module_census_listening.sockets, 'volumes': module_census_volumes_found} | combine({'agents': module_census_agents.stdout_lines} if module_census_broker_socket != '' else {}) | combine({'mcp': module_census_mcp.configs} if module_census_mcp_configs | length > 0 else {}) | combine({'tables': module_census_tables.stdout | from_json} if module_census_catalog_url != '' else {}) | combine({'labelled': module_census_labelled} if module_census_labelled | length > 0 else {})) | to_json }}\n"
     dest: "{{ module_census_dir }}/{{ inventory_hostname }}.json"
     mode: "0600"
   no_log: true  # the answer is names only, but never shown in a diff or a callback either
   vars:
+    # each reader's own kind and nothing else it might print
+    module_census_labelled: >-
+      {%- set out = {} -%}
+      {%- for r in module_census_read.results -%}
+      {%- set _ = out.update({r.item.kind: (r.stdout | from_json)[r.item.kind]}) -%}
+      {%- endfor -%}
+      {%- if module_census_firewall_become | bool -%}
+      {%- set _ = out.update({'firewall_rules': module_census_firewall.objects}) -%}
+      {%- endif -%}
+      {{ out }}
     module_census_volumes_found: >-
       {{ {'found': module_census_volumes.found, 'unused_anonymous': module_census_volumes.unused_anonymous, 'unread': module_census_volumes.unread}
          if module_census_volumes.found is defined else

@@ -352,6 +352,22 @@
       },
       "description": "Optionally, what each host persists, by name (ADR-0040 plan step 4): the folders and mount points under the module data root, the writable container binds from it, and the named and anonymous volumes. Never contents. Judged by homelabnext.modules.loader.volume_problems. Absent, or named in not_gathered: not compared."
     },
+    "partly_read": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A labelled kind that is read host by host and was not read on every host: its list is complete for the hosts read and says nothing of the others.",
+      "properties": {
+        "firewall_rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hosts", "not_read"],
+          "properties": {
+            "hosts": {"type": "integer", "minimum": 1},
+            "not_read": {"type": "array", "minItems": 1, "items": {"type": "string", "maxLength": 253}}
+          }
+        }
+      }
+    },
     "labelled": {
       "type": "object",
       "additionalProperties": false,

@@ -149,8 +149,8 @@ hnx decommission check --module ntfy --base main --running inventory.json \
 | Kind | It is the module's when | Read today |
 |---|---|---|
 | `units`, `agents`, `mcp_servers`, `tables`, `rows` | its name is bound to the id, or the base manifest declares it (a provider's declared row name that still answers is `REVIEW`: a successor may run under it) | the census; `rows` the site's registry |
-| `sso_clients`, `dns_records`, `firewall_rules` | its label is the id | the SSO and DNS adapters exist but no role runs them; firewall rules have no adapter |
-| `secrets` | its label is the id, or it is under `secret:<id>/` | no adapter; a snapshot name under `secret:<id>/` counts, but a snapshot alone never makes the kind `CLEAN` |
+| `sso_clients`, `dns_records`, `firewall_rules` | its label is the id | the census, where its reader is set up ([what it gathers](modules/census.md)); rules only from the hosts set to list them (`REVIEW` when not all were); an object with no owner label makes a kind `REVIEW` |
+| `secrets` | its label is the id, or it is under `secret:<id>/` | the census, where its reader is set up; a snapshot name under `secret:<id>/` counts, but a snapshot alone never makes the kind `CLEAN` |
 | `volumes` | it lies in the module's data root, is in its compose project, or has a name the manifest declares | the census; always `REVIEW`, never `REMNANT` |
 | `notify_pairs` | the pair is bound to the id | the census, when a host holds a pairs record |
 | `dashboards`, `alert_rules` | (no carrier yet) | no reader: always `SKIP` |

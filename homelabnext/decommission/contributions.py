@@ -63,10 +63,14 @@ KINDS = (
 
 #: why a kind the census does not hold has nothing to read it (ADR-0040 build table, step 10)
 _NOT_GATHERED = {
-    "sso_clients": "not gathered: a read adapter exists, but no role runs it yet",
-    "dns_records": "not gathered: a read adapter exists, but no role runs it yet",
-    "firewall_rules": "not gathered: there is no read adapter yet",
-    "secrets": "not gathered: there is no read adapter yet",
+    "sso_clients": "not gathered: no host's census ran the SSO reader (module_census_sso_reader)",
+    "dns_records": "not gathered: no host's census ran the DNS reader (module_census_dns_reader)",
+    "firewall_rules": (
+        "not gathered: no host's census listed its ruleset (module_census_firewall_become)"
+    ),
+    "secrets": (
+        "not gathered: no host's census listed secret names (module_census_secrets_reader)"
+    ),
 }
 #: the kinds with neither a label carrier nor a census read
 _NO_READER = ("dashboards", "alert_rules")
@@ -399,6 +403,7 @@ def _labelled_kind(s: Subject, kind: str, objects: list[Mapping[str, Any]]) -> R
     hits: list[str] = []
     named: list[str] = []
     how: dict[str, str] = {}
+    unowned: list[str] = []
     for obj in sorted(objects, key=lambda o: o["name"]):
         name, label = obj["name"], obj.get("label")
         if label == s.id:
@@ -406,11 +411,36 @@ def _labelled_kind(s: Subject, kind: str, objects: list[Mapping[str, Any]]) -> R
         elif kind == "secrets" and name.startswith(f"secret:{s.id}/"):
             how[name] = f"in the secret:{s.id}/ namespace"
         else:
-            if label is None and _named_in(name, s.id):
-                named.append(name)
+            if label is None:
+                unowned.append(name)
+                if _named_in(name, s.id):
+                    named.append(name)
             continue
         hits.append(name)
-    return _result(s, kind, hits, named, len(objects), how)
+    res = _result(s, kind, hits, named, len(objects), how)
+    return _unowned(res, unowned, named) if unowned else res
+
+
+def _unowned(res: Result, unowned: list[str], named: list[str]) -> Result:
+    """An object with no owner label could be anyone's, the module's too: the kind is never
+    ``CLEAN`` with one.  It is for a person to look at, never a thing to act on."""
+    status = Status.REVIEW if res.status is Status.CLEAN else res.status
+    others = [f"no owner label: {n}" for n in unowned if n not in named]
+    return Result(
+        res.plane,
+        status,
+        f"{res.detail}; {len(unowned)} with no owner label",
+        [*res.items, *_listed(others[:3])],
+    )
+
+
+def _partly(res: Result, part: Mapping[str, Any]) -> Result:
+    """A kind read on only some hosts is never ``CLEAN``: the others may hold the module's."""
+    status = Status.REVIEW if res.status is Status.CLEAN else res.status
+    total, not_read = part["hosts"], part["not_read"]
+    named = ", ".join(not_read[:10]) + (f" and {len(not_read) - 10} more" if not_read[10:] else "")
+    said = f"read on {total - len(not_read)} of {total} hosts, not read: {named}"
+    return Result(res.plane, status, f"{res.detail}; {said}", res.items)
 
 
 def _secrets(s: Subject, inventory: Mapping[str, Any] | None, snapshot: Any) -> Result:
@@ -544,7 +574,9 @@ def _kind(
     if kind in ld.LABELLED_KINDS:
         if kind in ld.unread_labelled(inventory):
             return Result(kind, Status.SKIP, _NOT_GATHERED[kind])
-        return _labelled_kind(s, kind, inventory["labelled"][kind])
+        res = _labelled_kind(s, kind, inventory["labelled"][kind])
+        part = inventory.get("partly_read", {}).get(kind)
+        return _partly(res, part) if part else res
     if kind in inventory.get("not_gathered", []) or kind not in inventory:
         return Result(kind, Status.SKIP, _NOT_GATHERED.get(kind, "the census did not gather it"))
 

@@ -2306,6 +2306,11 @@ def _runtime(
     if "volumes" in inventory.get("not_gathered", []) or "volumes" not in inventory:
         skipped.append("volumes")
     skipped += unread_labelled(inventory)
+    for kind, part in sorted(inventory.get("partly_read", {}).items()):
+        read = part["hosts"] - len(part["not_read"])
+        notes.append(
+            f"{kind}: compared on {read} of {part['hosts']} hosts (the others' were not read)"
+        )
     notes += volume_problems(vtree, site, sel, inventory)[1]
     if skipped:
         notes.append(

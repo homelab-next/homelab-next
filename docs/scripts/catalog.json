@@ -1201,7 +1201,7 @@
         "2": "usage error"
       },
       "id": "dns-zone-read",
-      "inputs": "the API address as the one argument; the reader's session token in the environment variable HNX_DNS_READ_TOKEN",
+      "inputs": "settings as one JSON document on stdin (address, the API's URL, and secret, the reader's token); or the address as the one argument and the token in the environment variable HNX_DNS_READ_TOKEN",
       "kind": "tool",
       "language": "python",
       "outputs": "one JSON document on stdout, {\"dns_records\": [{\"name\": ..., \"label\": ...}]}",
@@ -1355,6 +1355,24 @@
       "trigger": [
         "compose:lab-in-a-box/inference",
         "script:gateway-conformance"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the ruleset was listed",
+        "1": "the ruleset could not be listed or read (never reported as empty)"
+      },
+      "id": "firewall-labels",
+      "inputs": "the nft command and the host's inventory name",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "per labelled object its name and label (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/module_census/library/firewall_labels.py",
+      "purpose": "List the names and owner comments of a host's module firewall rules for the module census, never a rule's matches.",
+      "status": "active",
+      "trigger": [
+        "role:module_census"
       ]
     },
     {
@@ -2005,7 +2023,7 @@
         "2": "usage error"
       },
       "id": "keycloak-read",
-      "inputs": "settings as one JSON document on stdin (address, server_name, cafile, realm); the reader's bearer token in the environment variable HNX_IDP_READ_TOKEN",
+      "inputs": "settings as one JSON document on stdin (address, port, server_name, cafile, realm, client_id and the client's secret; or no client_id and a bearer token in the environment variable HNX_IDP_READ_TOKEN)",
       "kind": "tool",
       "language": "python",
       "outputs": "one JSON document on stdout, {\"sso_clients\": [{\"name\": ..., \"label\": ...}]}",
@@ -3619,6 +3637,25 @@
       "trigger": [
         "role:searxng",
         "timer:searxng/canary"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the entries were listed",
+        "1": "refused input or an error from the secret store (the reason on stderr)",
+        "2": "usage error"
+      },
+      "id": "secret-names-read",
+      "inputs": "settings as one JSON document on stdin (address, an https URL; cafile; mount; role_id and secret, the reader's AppRole; namespaces)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one JSON document on stdout, {\"secrets\": [{\"name\": ..., \"label\": ...}]}",
+      "owner": "platform",
+      "path": "ansible/roles/openbao/files/census_read.py",
+      "purpose": "List the secret store's entries by name and owner for the module census, through an identity that can read metadata only (never a value, never a write).",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {

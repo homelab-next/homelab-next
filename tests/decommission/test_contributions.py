@@ -122,8 +122,8 @@ def test_a_clean_removal_is_clean_and_says_what_was_not_looked_at(repo, tmp_path
     # a kind nobody read is SKIP with its reason, never CLEAN
     for kind in ("rows", "dns_records", "firewall_rules", "secrets", "volumes"):
         assert got[kind]["status"] == "SKIP", kind
-    assert "no read adapter yet" in got["firewall_rules"]["detail"]
-    assert "no role runs it" in got["dns_records"]["detail"]
+    assert "module_census_firewall_become" in got["firewall_rules"]["detail"]
+    assert "module_census_dns_reader" in got["dns_records"]["detail"]
     for kind in ("dashboards", "alert_rules"):
         assert got[kind]["status"] == "SKIP" and "no reader yet" in got[kind]["detail"]
     assert set(got) == set(contributions.KINDS)
@@ -181,6 +181,34 @@ def test_a_name_that_only_mentions_the_id_is_review_not_remnant(repo, tmp_path, 
     assert (code, verdict) == (0, "CLEAN")
     assert got["units"]["status"] == got["sso_clients"]["status"] == "REVIEW"
     assert got["sso_clients"]["items"] == [f"name only, not labelled: old-{GONE}"]
+
+
+def test_an_object_with_no_owner_label_is_never_a_clean_removal(repo, tmp_path, capsys):
+    records = [(f"r{i}.example.test/A", None) for i in range(12)]
+    inventory = _inventory(
+        tmp_path, labelled={**EMPTY, "dns_records": records, "secrets": [("secret:loose", None)]}
+    )
+    code, got, _, _ = _run(capsys, repo, "--running", str(inventory))
+    assert code == 0
+    assert got["dns_records"]["status"] == got["secrets"]["status"] == "REVIEW"
+    assert "12 with no owner label" in got["dns_records"]["detail"]
+    assert len(got["dns_records"]["items"]) <= 5
+
+
+@pytest.mark.parametrize("found", [[], [("h1/inet/hnx_egress/m_x", LIVE)]])
+def test_rules_read_on_some_hosts_are_never_clean(repo, tmp_path, capsys, found):
+    path = _inventory(tmp_path, labelled={**EMPTY, "firewall_rules": found})
+    doc = json.loads(path.read_text())
+    doc["partly_read"] = {"firewall_rules": {"hosts": 3, "not_read": ["b", "c"]}}
+    path.write_text(json.dumps(doc))
+    _, got, _, _ = _run(capsys, repo, "--running", str(path))
+    rules = got["firewall_rules"]
+    assert rules["status"] == "REVIEW"
+    assert "read on 1 of 3 hosts" in rules["detail"] and "b, c" in rules["detail"]
+    doc["labelled"]["firewall_rules"] = [{"name": "h1/x", "label": GONE}]
+    path.write_text(json.dumps(doc))
+    _, got, _, _ = _run(capsys, repo, "--running", str(path))
+    assert got["firewall_rules"]["status"] == "REMNANT"
 
 
 def test_what_the_manifest_keeps_is_reported_as_kept(repo, tmp_path, capsys):

@@ -5,7 +5,7 @@
 #   purpose: List the dns provider's records by name and owner marker for the module census, through a read-only scoped identity (never a write, never a setting).
 #   owner: platform
 #   trigger: [manual]
-#   inputs: "the API address as the one argument; the reader's session token in the environment variable HNX_DNS_READ_TOKEN"
+#   inputs: "settings as one JSON document on stdin (address, the API's URL, and secret, the reader's token); or the address as the one argument and the token in the environment variable HNX_DNS_READ_TOKEN"
 #   outputs: 'one JSON document on stdout, {"dns_records": [{"name": ..., "label": ...}]}'
 #   exit:
 #     "0": the records were listed
@@ -13,6 +13,7 @@
 #     "2": usage error
 """The DNS half of the census of labelled kinds (ADR-0040 decision 3, plan step 10).
 
+    python3 -I technitium_read.py < settings.json
     HNX_DNS_READ_TOKEN=... python3 -I technitium_read.py <api-address>
 
 The census asks which records exist and whose each one is.  The answer is the ``dns_records``
@@ -21,18 +22,23 @@ record set, named ``<name>/<TYPE>``, with the owner the record's comment marker 
 (``hnx-module=<label>``, the managed-record ownership marker the provider keeps).
 
 **The identity is read-only and scoped.**  The token belongs to a user whose only permission is
-to view zones; it is in the environment, never an argument, and never in a URL.  Whatever the
+to view zones; it is on stdin or in the environment, never an argument, and never in a URL.  Whatever the
 token could do, :class:`ReadOnly` asks for two endpoints only, ``zones/list`` and
 ``zones/records/get``: no settings, no export, no write.
 
 **No value leaves.**  Of each record only its name, type and comment are read; the record's data
 (an address, a text) is never kept.  A zone's own SOA and NS records with no marker are
-``builtin``; any other record with none is listed with a null label.  When one name and type holds
+``builtin``, as is every unmarked record of a zone the server says is its own (``internal``); any
+other record with none is listed with a null label.  When one name and type holds
 several records that disagree about their owner, the record set is listed unowned.
+
+A zone the reader's user may not view is left out of the server's list without a word: give the
+user view on every zone.  No zones, or an answer with no list in it, is an error.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -44,9 +50,13 @@ from typing import Any
 
 TOKEN_ENV = "HNX_DNS_READ_TOKEN"
 MAX_BYTES = 64 * 1024 * 1024
+#: the longest module id a label may name (the census refuses a longer one)
+ID_MAX = 64
 ENDPOINTS = frozenset({"zones/list", "zones/records/get"})
-#: the ownership marker in a record's comment, and what it may hold (a module id or a reserved label)
-MARKER_RE = re.compile(r"(?<![\w-])hnx-module=((?:hnx:)?[a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?![\w:-])")
+#: the ownership marker in a record's comment, with whatever word follows it, and what that word
+#: may be (a module id or a reserved label)
+MARKER_RE = re.compile(r"(?<![\w-])hnx-module=([^\s;,]*)")
+OWNER_RE = re.compile(r"(?:hnx:)?[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 NAME_RE = re.compile(r"[A-Za-z0-9*_][A-Za-z0-9._:/@*+=-]{0,252}")
 TYPE_RE = re.compile(r"[A-Z][A-Z0-9]{0,15}")
 ZONE_RE = re.compile(r"[A-Za-z0-9._-]{1,253}")
@@ -81,14 +91,19 @@ class ReadOnly:
         return response
 
     def zones(self) -> list[dict[str, Any]]:
-        return list(self._call("zones/list").get("zones", []))
+        return _listed(self._call("zones/list"), "zones")
 
     def records(self, zone: str) -> list[dict[str, Any]]:
-        return list(
-            self._call("zones/records/get", domain=zone, zone=zone, listZone="true").get(
-                "records", []
-            )
-        )
+        answer = self._call("zones/records/get", domain=zone, zone=zone, listZone="true")
+        return _listed(answer, "records")
+
+
+def _listed(response: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """``response[key]``, a list of objects: a missing list is an error, never an empty one."""
+    found = response.get(key)
+    if not isinstance(found, list) or not all(isinstance(x, dict) for x in found):
+        raise Refused(f"the answer has no list of {key}")
+    return found
 
 
 def read_records(reader: ReadOnly) -> list[dict[str, str | None]]:
@@ -107,24 +122,43 @@ def read_records(reader: ReadOnly) -> list[dict[str, str | None]]:
             key = f"{name}/{rtype}"
             if not NAME_RE.fullmatch(key) or not TYPE_RE.fullmatch(rtype):
                 raise Refused(f"zone {zone}: a record has no name and type of the listed shape")
-            label = _label(rec.get("comments"), name == zone and rtype in OWN_TYPES)
+            own = z.get("internal") is True or (name == zone and rtype in OWN_TYPES)
+            label = _label(rec.get("comments"), own)
             out[key] = label if out.get(key, label) == label else None
     return [{"name": n, "label": out[n]} for n in sorted(out)]
 
 
 def _label(comments: Any, zone_own: bool) -> str | None:
-    m = MARKER_RE.search(comments) if isinstance(comments, str) else None
-    if m:
-        return m.group(1)
-    return "builtin" if zone_own else None
+    found = set(MARKER_RE.findall(comments)) if isinstance(comments, str) else set()
+    if not found:
+        return "builtin" if zone_own else None
+    if len(found) != 1:
+        return None  # two owners: none
+    value = found.pop()
+    bare = value.removeprefix("hnx:")
+    # "builtin" is this reader's word, never a record's: written in a comment it is no owner
+    ok = OWNER_RE.fullmatch(value) and len(bare) <= ID_MAX and bare != "builtin"
+    return value if ok else None
+
+
+def _token_may_go_to(base: str) -> bool:
+    """https to a named host, or http to a loopback IP literal: the token is in the request."""
+    try:
+        parts = urllib.parse.urlsplit(base)
+        if parts.scheme == "https":
+            return bool(parts.hostname)
+        return parts.scheme == "http" and ipaddress.ip_address(parts.hostname or "").is_loopback
+    except ValueError:
+        return False
 
 
 def http_transport(base: str, token: str, timeout: float = 30.0) -> Any:
     """``post(endpoint, form)``: a POST with the token in the form, never in the URL; no redirect
     followed; the answer parsed, at most :data:`MAX_BYTES`."""
-    if not base.startswith(("http://", "https://")):
-        raise Refused("the API address must be an http(s) URL")
-    opener = urllib.request.build_opener(_NoRedirect)
+    if not _token_may_go_to(base):
+        raise Refused("the API address must be https, or http to a loopback address")
+    # no proxy from the environment: the token goes to the address named alone
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
 
     def post(endpoint: str, form: dict[str, str]) -> Any:
         data = urllib.parse.urlencode({**form, "token": token}).encode()
@@ -152,14 +186,23 @@ def http_transport(base: str, token: str, timeout: float = 30.0) -> Any:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("usage: technitium_read.py <api-address>", file=sys.stderr)
+    if len(argv) > 2:
+        print("usage: technitium_read.py [<api-address>]", file=sys.stderr)
         return 2
     try:
-        token = os.environ.get(TOKEN_ENV, "")
-        if not token:
-            raise Refused(f"{TOKEN_ENV} (the reader's token) is not set")
-        result = {"dns_records": read_records(ReadOnly(http_transport(argv[1], token)))}
+        if len(argv) == 2:
+            address, token = argv[1], os.environ.get(TOKEN_ENV, "")
+        else:
+            cfg = json.loads(sys.stdin.read(1 << 20))
+            if not isinstance(cfg, dict):
+                raise Refused("settings: not a JSON object")
+            address, token = str(cfg.get("address", "")), cfg.get("secret")
+        if not isinstance(token, str) or not token:
+            raise Refused(f"the reader's token (secret, or {TOKEN_ENV}) is not set")
+        result = {"dns_records": read_records(ReadOnly(http_transport(address, token)))}
+    except ValueError as exc:
+        print(f"dns-zone-read: settings are not JSON ({type(exc).__name__})", file=sys.stderr)
+        return 1
     except Refused as exc:
         print(f"dns-zone-read: {exc}", file=sys.stderr)
         return 1

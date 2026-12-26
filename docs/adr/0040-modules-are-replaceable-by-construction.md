@@ -2,7 +2,7 @@
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 9
+build_done: 10
 build_total: 15
 ---
 # ADR-0040: Make modules replaceable by construction
@@ -426,7 +426,7 @@ line above is unchanged.
 | 7 Export and import on records, cases, secrets and projects | Partly built. Records, cases and projects have portable fakes (`conformance/fakes/portable.py`) that the `migration` suite round-trips. Their protocols have no `export` or `import_` of their own; secrets has none, and there is no encrypted export and no coverage test |
 | 8 Export and import on the remaining stateful protocols | Not built. `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks most slots "reference" |
 | 9 Label carriers | Partly built. `homelabnext/modules/labels.py` names the carriers and reserved labels, the loader refuses an authored label, and the realm generator and the egress ruleset stamp theirs. Nothing writes the DNS ownership marker or the secret metadata key; dashboards and alert rules wait for a first provider |
-| 10 Census of labelled kinds | Partly built. `hnx modules check --running` judges labelled SSO clients, DNS records, firewall rules and secrets, and there are read adapters for the IdP and DNS providers (`modules/*/census/`). No role runs an adapter, and firewall and secrets have none |
+| 10 Census of labelled kinds | Built, off until a site sets a reader up. The census role runs the SSO and DNS adapters, a secret-name reader (metadata only; the namespace carries the owner until something writes the key) and a firewall ruleset reader (as root, per host), and `hnx modules check --running` judges them. Dashboards and alert rules wait for a first provider |
 | 11 The `contributions` plane | Built. `hnx decommission check --module ID` (`homelabnext/decommission/contributions.py`) takes the module's manifest from the base commit and reads the census and the snapshot's secret names. It has nothing to read for firewall rules and secrets (no adapter), the SSO and DNS adapters are run by no role, and dashboards and alert rules have no carrier: those kinds are `SKIP`. Data left in volumes is `REVIEW`. Docs: docs/decommission.md |
 | 12 `hnx modules remove` | Built (`homelabnext/modules/remove.py`, docs/modules/remove.md). It writes reconcile lists and deletes nothing. A removal of a module that declares firewall rules, secrets, SSO clients or DNS records ends open until step 10 reads them. Tombstones are recorded, not yet enforced |
 | 14, 15 `hnx modules replace` | Not built. Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
