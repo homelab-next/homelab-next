@@ -27,7 +27,7 @@ live only in the private overlay.
 ## What it does
 
 ```text
-                         UDR7 / router  --514/udp-->  syslog_udp ----+--> raw_syslog --> manager's syslog input (unchanged)
+                         the router     --514/udp-->  syslog_udp ----+--> raw_syslog --> manager's syslog input (unchanged)
    senders that can   --6514/tcp+TLS-->  syslog_tls ----+            |
    sensors' Vector   ----6000/tcp------>  sensors   -----+--> stamp --+--> sidecar --> remap --> staging (object store)
    manager alerts.json / archives.json -> file sources --+  (route,    (labels)       (OCSF)     one prefix per table
