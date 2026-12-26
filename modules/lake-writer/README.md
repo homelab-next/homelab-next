@@ -24,7 +24,7 @@ store, catalog and query service are the site's selection.
 
 ## The tables
 
-Eleven tables, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
+Fourteen tables, eleven of them written by default, all in the namespace **`soc`**, all created fresh (nothing is imported or backfilled: the
 old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and stays in the archive):
 
 | Table | Class | Pinned in |
@@ -34,6 +34,8 @@ old lab's SIEM archive, `ocsf` and `obs` data was dropped, decision D-12, and st
 | `raw_archive` | none (the platform's own, class uid 0): every event the SIEM manager archived, before the remap | this module |
 | `agent_audit` | none (the platform's own, class uid 0): one AI-agent tool call per row, tagged with its ATT&CK tactic and technique; staged by the [`audit-trail`](../audit-trail/README.md) module's receiver | this module |
 | `github_audit` | none (the platform's own, class uid 0): one event of an organization's GitHub audit log, a closed list of fields; staged by the [`github-audit`](../github-audit/README.md) module. Not in the default table list: a site that runs that module adds it to `lake_writer_tables` | this module |
+| `deployment` | none (the platform's own, class uid 0): one configuration run on one host, a closed list of fields (when, playbooks, tags, commits, result; no task, variable or command line). No module stages it: a site that keeps a record of its runs turns it into rows. Not in the default table list | this module |
+| `detection_finding_trial` | OCSF 2004, the columns of `detection_finding` under a name of its own: the findings of a SIEM on trial, which nothing that reads `detection_finding` sees. Not in the default table list | the core's `schemas/ocsf` |
 
 `vulnerability_finding` (schema 1.2) is also fed by the [`vulnerability-intake`](../vulnerability-intake/README.md)
 module's receiver, which stages the Trivy scans of the guests (one row per host, image, CVE, package and version).
@@ -88,7 +90,7 @@ lost checkpoint, the same events under another batch name).
   (`_ns`), and `open_lake` before a client is built. The refusal names the protected namespaces (the
   imported and migrated ones: CTI, risk, sandbox, honeypot, archive, OCSF, observability); every
   other namespace, case, padding or qualified name is refused alike. Exit 2, nothing read or written.
-* **Only its own tables.** A table name outside the ten, or any qualified name, is refused.
+* **Only its own tables.** A table name outside the list above, or any qualified name, is refused.
 * **One writer per table.** One timer per table, a per-table lock taken without waiting (a run that
   finds it held does nothing and exits 0), one checkpoint and source (`lake-writer/<table>`) per table.
   Split the tables over guests with `lake_writer_tables`; the loader refuses a second owner of a table.
