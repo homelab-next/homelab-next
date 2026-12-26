@@ -38,15 +38,33 @@
     },
     {
       "rule": "py/overly-permissive-file",
+      "path": "homelabnext/exercise/run.py",
+      "fingerprint": "9117ab7dead4f663:1",
+      "reason": "The run lock is an empty file that is only opened for reading. A second account on the host must be able to open it to see that a run is active."
+    },
+    {
+      "rule": "py/overly-permissive-file",
       "path": "homelabnext/invariants/runner.py",
       "fingerprint": "7ccaed9fe2af3533:1",
       "reason": "A node-exporter textfile that the exporter's own user must read. It holds criterion ids with 0 or 1 and one time stamp; no statement, evidence, host or owner."
     },
     {
       "rule": "py/overly-permissive-file",
+      "path": "homelabnext/prompt_release.py",
+      "fingerprint": "fcd44164c58249b9:1",
+      "reason": "The function sets exactly the mode its caller passes. The one 0644 file is an operator's release, which the guard's own account must read: a digest, a name and a time, never prompt text. The other files are 0600."
+    },
+    {
+      "rule": "py/overly-permissive-file",
       "path": "homelabnext/status/sender.py",
       "fingerprint": "275562da85f65145:1",
       "reason": "A listening Unix socket: its group must be able to write to connect. Others get nothing, and the peer's user id is checked for every connection."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/assemblyline/roles/assemblyline/files/hnx-al-export.py",
+      "fingerprint": "718d6c1295aa2b9e:1",
+      "reason": "The triage results are appended 0640 on purpose, instead of the umask's 0644: the owner writes, the log agent's group reads, others have no access."
     },
     {
       "rule": "py/overly-permissive-file",
