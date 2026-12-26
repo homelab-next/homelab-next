@@ -1,0 +1,14 @@
+{
+  "id": "example-module/service-up",
+  "statement": "The example service answers its health endpoint.",
+  "observable": "hnx scripts run tools/example-check",
+  "expected": "exit 0",
+  "evidence": "auto",
+  "remediation": "Read the service log and restart it from its role.",
+  "cadence": "*-*-* *:07:00 UTC",
+  "runs_on": "server",
+  "positive_control": {
+    "fixture": "tests/fixtures/service-down.json"
+  },
+  "evidence_tlp": "purple"
+}

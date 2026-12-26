@@ -148,7 +148,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _registers,
     ),
     "invariants": (
-        "run the standing invariants (invariants run), assemble the module criteria register (assemble), render the criterion units (units)",
+        "run the standing invariants (invariants run), assemble the module criteria register (assemble), render the criterion units (units), run the fixture controls (controls)",
         _invariants,
     ),
     "lab": (
@@ -260,11 +260,14 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.workflows.cli").main(a),
     ),
     "recovery": (
-        "what the restore drills prove: drills check (docs/adr/0042, checklist F-10, F-14, X-07)",
+        (
+            "restore drills and the start order: drills check|order "
+            "(docs/adr/0042, checklist F-10, F-14, X-07)"
+        ),
         lambda a: importlib.import_module("homelabnext.recovery.cli").main(a),
     ),
     "scripts": (
-        "script catalog: catalog [--check]|reality|runner-lint|list",
+        "script catalog: catalog [--check]|reality|runner-lint|list|run",
         lambda a: importlib.import_module("homelabnext.scripts.cli").main(a),
     ),
     "events": (
@@ -410,7 +413,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "facts": (
         "mcp (the read-only agent-fleet facts MCP server over streamable HTTP: schedule_facts, "
-        "proposal_scorecard, proposal_duplicates, stale_tasking, board_summary from a vault snapshot, a "
+        "proposal_scorecard, proposal_duplicates, stale_tasking, board_summary, fleet_record from a vault snapshot, a "
         "repository mirror and the job controller's read API; the caller is the OS user that owns "
         "the connecting socket; --check runs each granted tool once)",
         lambda a: importlib.import_module("homelabnext.facts_mcp").main(a),
@@ -444,7 +447,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "exit 0 allowed, 3 refused (secrets, deny-list terms, private addresses, raw logs); "
         "exec -- <client> <args>: the guard in front of a cloud client (checks stdin, then "
         "starts the client with the same bytes); observe: record-only door for a caller that "
-        "starts its own client (always exit 0, never refuses)",
+        "starts its own client (always exit 0, never refuses); held, show, release, withdraw: the "
+        "prompts a caller holds, one released once by a person",
         lambda a: importlib.import_module("homelabnext.prompt_egress_cli").main(a),
     ),
     "hunt": (
@@ -478,8 +482,9 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.range.cli").main(a),
     ),
     "exercise": (
-        "the attack-the-lab loop: check-targets (who would pass the target guard), check (one "
-        "harmless technique on a listed test guest), report",
+        "the attack-the-lab loop: check-targets (who would pass the target guard), run (one "
+        "reviewed chain on range guests), check (one harmless technique on a listed test guest), "
+        "report",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
     "governance": (

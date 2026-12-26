@@ -20,12 +20,17 @@ cti_pipeline_runs_subdir: hnx-runs
 cti_pipeline_consumed_subdir: hnx-consumed
 # what the app needs in a lane root besides its state: the staged items the publishing module takes
 # (publishable/), the rendered site (dist/), HOME and the cache, and the wrapper's run records
-cti_pipeline_lane_dirs: "{{ (cti_pipeline_state_dirs + ['publishable', 'dist', 'home', 'cache', cti_pipeline_runs_subdir, cti_pipeline_consumed_subdir, cti_pipeline_guard_records_subdir]) | unique | list }}"
+cti_pipeline_lane_dirs: "{{ (cti_pipeline_state_dirs + ['publishable', 'dist', 'home', 'cache', cti_pipeline_runs_subdir, cti_pipeline_consumed_subdir, cti_pipeline_guard_records_subdir, cti_pipeline_prompt_hold_subdir]) | unique | list }}"
 # the prompt guard (README, "The prompt guard"): the wrapper's directory (root's, first on the jobs' PATH),
 # the wrapper under the CLI's own name, its settings file, and each lane's record file
 cti_pipeline_guard_dir: "{{ cti_pipeline_install_dir }}/guard"
 cti_pipeline_guard_wrapper: "{{ cti_pipeline_guard_dir }}/{{ cti_pipeline_claude_cli | basename }}"
-cti_pipeline_guard_settings_file: "{{ cti_pipeline_config_dir }}/prompt-check.json"
+# one settings file per lane (prompt-check-<lane>.json): each lane has its own hold and release folder
+cti_pipeline_guard_settings_prefix: "{{ cti_pipeline_config_dir }}/prompt-check"
+cti_pipeline_guard_release_dir: "{{ cti_pipeline_config_dir }}/{{ cti_pipeline_prompt_release_subdir }}"
+# who may release: root alone (an operator through sudo). Fixed here: a lane's own user in this list
+# would let a job release its own prompt
+cti_pipeline_guard_operator_uids: [0]
 cti_pipeline_guard_records_subdir: hnx-prompt-check
 cti_pipeline_guard_records_file: records.jsonl
 # the guard is on for a declared CLI when the site leaves it on

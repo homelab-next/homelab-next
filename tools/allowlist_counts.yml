@@ -7,33 +7,39 @@
 # digests: the sha256 of each entry list's sorted entries, so an entry edited in place (a glob
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
-  product-names-allow: 145
+  product-names-allow: 148
   no-raw-endpoints-allow: 91
-  scripts-allow: 39
+  scripts-allow: 42
   caddy-lint-allow: 4
   credential-headers-allow: 1
   identifier-names-allow: 26
+  module-state-allow: 308
+  positive-control-allow: 6
   run-output-lint-allow: 0
-  shared-helpers-allow: 29
+  shared-helpers-allow: 30
   staging-proof-allow: 48
   table-name-allow: 7
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 52
+  codeql-baseline: 36
   scrub-allow-markers: 94
   no-raw-endpoint-markers: 425
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:f81d135fadb113b458cc4c6eb05fc55ff67ff5d27071118b472e553ba636f9be
+  product-names-allow: sha256:4bd2802c67646c87367eebd3624182f985b3e65ad631574ceb4b685f56c3132c
   no-raw-endpoints-allow: sha256:0f32e902a500aef7b37c7e2c48895287722378fa64680300a3d7157607d3c6e2
-  scripts-allow: sha256:e2d044f536789b5901e888fad7aa12f6ee82e6b0da6a6b21fd352b40d05108f9
+  scripts-allow: sha256:ecdcd6d17365c200d65a2e865abd90054daaf054df42e965e263bea2bf929bd1
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56
+  module-state-allow: sha256:3b98175df0addd7b53825523448bb54859edaf20c7b407d7bb07774efe0770ee
+  positive-control-allow: sha256:85a62b1880d17cf9eab9d86be8c9ba856924f45cb6f688f8346266676753179d
   run-output-lint-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-  shared-helpers-allow: sha256:3ad683deb7d58cfa74e67ea0ddf909d7a38a87af0cc5a8b1730aba7562797bbc
+  shared-helpers-allow: sha256:4c45e43ceca96c8f91668e5073a97f2cb661d4ed623160b60416693101b40094
   staging-proof-allow: sha256:f1fea2010c0307c39babbfd2baa9c5cb469c49f485fabb43a465f3069845cade
   table-name-allow: sha256:501c50ee95daa111e37eccd0481f6b5e2a7393042d397035b06360b999b32907
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:efc83f88ce7abea0c7e7b37f84bdf9b1ab41dcb56bec6ca6ff33dd296054c887
   yaml-loader-allow: sha256:b1868fa91fa08eed5370660b2c0c039d9db8862907915a7b995152a5987be441
+  codeql-baseline: sha256:84d4de86d9e46ce1c312b0e58a96d9d59b870bf87ee720877680a385564cb2b4

@@ -10,6 +10,17 @@ iceberg.security=read-only
 iceberg.rest-catalog.uri={{ trino_catalog_endpoint }}{{ trino_catalog_path }}
 iceberg.rest-catalog.warehouse={{ trino_warehouse }}
 iceberg.rest-catalog.vended-credentials-enabled=false
+{% if trino_catalog_oauth2_client_id != '' %}
+# the catalog takes tokens of an OpenID provider: the engine fetches its own with its client, whose
+# secret is read from the environment. Without token exchange a token is renewed with the client again.
+iceberg.rest-catalog.security=OAUTH2
+iceberg.rest-catalog.oauth2.server-uri={{ trino_catalog_oauth2_token_url }}
+iceberg.rest-catalog.oauth2.credential={{ trino_catalog_oauth2_client_id }}:${ENV:TRINO_CATALOG_CLIENT_SECRET}
+{% if trino_catalog_oauth2_scope != '' %}
+iceberg.rest-catalog.oauth2.scope={{ trino_catalog_oauth2_scope }}
+{% endif %}
+iceberg.rest-catalog.oauth2.token-exchange-enabled=false
+{% endif %}
 fs.s3.enabled=true
 s3.endpoint={{ trino_s3_endpoint }}
 s3.region={{ trino_region }}

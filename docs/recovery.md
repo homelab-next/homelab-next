@@ -1,6 +1,6 @@
 ---
-summary: 'Break-glass procedures on paper: unseal, root token, rekey, snapshot restore, the break-glass SSH key, off-site credentials, and how F-13 is recorded.'
-summary_of: outline:sha256:3e7982f0d840287c
+summary: 'Break-glass procedures (unseal, root token, rekey, restore, SSH and off-site keys, F-13), encrypted copies, the start order, checks of dumps and drills.'
+summary_of: outline:sha256:0b409f6bbadb1dd3
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Recovery and break-glass procedures
@@ -41,6 +41,58 @@ The secret store starts sealed. It does not unseal itself, by design.
 6. Clear the terminal history of the session and close it.
 
 Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
+
+## The start order
+
+`hnx recovery order` says what starts after what when the whole lab was off. It reads the files
+you already keep; nobody writes the order by hand. The command starts nothing. A person follows
+the order, and the Terraform render, when asked, gives each guest its place in it
+([start order](compute-model.md#start-order-terraform-proxmox)). The UPS plan does not use it
+yet.
+
+```sh
+hnx recovery order --registry services.yml --guests guests --site site.yml \
+  --selection modules.yml --modules modules
+```
+
+Leave an input out and the output says what is missing from the order. Repeat `--modules` for
+each module directory. `--json` prints `boot-order.json`, `--out FILE` writes it, and
+`--out FILE --check` fails when the file is out of date. Exit 0: an order. Exit 1: a cycle, a
+refused input or drift. Exit 2: a usage error or an input that cannot be read.
+
+How to read it:
+
+- Start tier 1, then tier 2, and so on. Members of one tier can start together. Go on when the
+  health check beside each service passes. Where none is declared, look yourself.
+- `host:` is a machine (router, switch, hypervisor, guest); `svc:` is a registry row. The router,
+  switches and physical storage come first. A registry host counts as one of these by its `role`
+  (`router`, `switch` or `storage`) or as a router or switch of the site file; a virtual machine
+  never does.
+- A retired guest is not started. A service or guest still placed on one, or a `placement.node`
+  that no file declares, is refused by name.
+- `BY HAND` is a step only a person can do. After the secret store starts, the operator and the
+  share holders unseal it at a console (procedure 1) before the next tier.
+- `unresolved` is something a row needs that no primary row provides. The order does not wait
+  for it, so check it yourself.
+- A module that requires something but has no registry row is not ordered, and a row no module
+  can be tied to gets none of its requirements. Notes say so, in the output and in
+  `boot-order.json` (`notes`), which also names the inputs the run was not given.
+
+A cycle means two or more things each wait for the other, and there is no order. The output names
+the cycle and why each edge exists. To break it, pick the row that can really start without the
+other and declare it on that row in `services.yml`:
+
+```yaml
+start_without:
+  - capability: secrets
+    reason: serves its zone file until the secret store is unsealed
+    degraded: serves-static   # or queues, or refuses-until-ready
+```
+
+The capability is one of the row's `upstreams`, or `secrets`, `idp`, `auth-proxy` or `dns`. If a
+module's requirement is none of these, add it to the row's `upstreams` first. A row behind a
+sign-in (`auth: idp`), the auth proxy, and a row's edge to `secrets` (a `dns` row excepted) may
+only say `refuses-until-ready`. Declare what the service does today, not what would be convenient.
 
 ## 2. A root token for a repair, and its revocation
 
@@ -110,6 +162,26 @@ encryption key and the provider's credential.
 3. Decrypt on a machine you trust. Check the digest the lab recorded for the object.
 4. Restore as in the restore drill for that service; then return the credential and record the use.
 
+## Encrypted copies of state that holds secrets
+
+An application whose files hold passwords or keys is exported as one encrypted file, `<name>.tar.age`, with a
+manifest (`.json`) beside it that says when, how big, how many files and for which key. It is encrypted to one
+public key while it is read (role `compose_app`, job kind `sealed`); no clear copy is written. The private half is
+made and kept by a person, on a machine no agent works on. Nothing in the lab can open these files, so nothing in
+the lab can test them either: the person does, now and then.
+
+1. Take the `.tar.age` files, their `.json` files and `tools/sealed_copy.py` to a machine you trust with python3
+   and `age`.
+2. `python3 sealed_copy.py check --key KEYFILE *.tar.age` decrypts to nowhere and compares with the manifest.
+   Without `--key` it asks for the key. It prints no content.
+3. To put one back: `python3 sealed_copy.py restore --key KEYFILE NAME.tar.age NEW-FOLDER` (with `--owners`, as
+   root, owners and modes too). Stop the application, move its folder aside, move the restored files in, start it.
+4. A secret store's copy is its storage folder as a power cut would have left it: start the same release on it,
+   with the same node id and cluster address, and unseal it (procedure 1).
+
+A lost private key means these copies are lost; the guests' image backups are not touched by that. For a new key,
+change the public one: older copies still need the older key.
+
 ## F-13: how the exercise is recorded
 
 F-13 asks that each procedure above was exercised at most 180 days ago. It is a manual
@@ -123,6 +195,59 @@ the real shares (procedure 4). That instance is destroyed afterwards.
 
 A rehearsal runs nightly in CI with throw-away shares. It proves the steps work, not that the
 people can do them; it does not replace the exercise.
+
+## Checking the dumps and the drills
+
+Both commands read files only and contact nothing. They exit 0 when everything passes, 1 when
+something does not, and 2 on a usage error or a file they cannot read. What they cannot judge
+is never a pass.
+
+```sh
+hnx recovery dumps check --registry services.yml --manifests manifests/ [--json]
+hnx recovery drills check --records drills.json --max-age 90d \
+  --rto services.yml --exports services.yml
+```
+
+**Dumps.** Copy each export's `manifest.json` into a folder, one file per guest and application
+(any name ending in `.json`). The command reads every `recovery` entry of the registry and finds
+its dump only by what the entry declares:
+
+```yaml
+recovery:
+  db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 4h, rpo: 24h,
+       dump: {app: openproject, job: postgres, image: web}}
+```
+
+`app` and `job` are the names in the manifest. `image` is optional: the service that runs the
+product, so that a manifest written with another version is noted. Each entry gets one word:
+
+- `ok`: dumps written by the last run, younger than `rpo`.
+- `too-old`: older than `rpo`, or the last run failed to take them again (the manifest does not
+  say how old the copy it kept is).
+- `missing`: the manifest has no such job, or what it lists is no dump (no file of the engine's
+  kind, or no table recorded in any).
+- `wrong-method`: for example a `mysql` job under `method: pg-dump`. A file copy (`tree`) fits
+  every file-based method: the manifest does not say how it was made consistent.
+- `not-judged`: no `dump` declared, no manifest handed in, two manifests for one application,
+  two entries that cannot be told apart, or a manifest dated more than an hour ahead.
+
+A manifest does not name its guest. `--manifests HOST=PATH` says which registry host the files at
+`PATH` came from, and then only that host's rows read them. Rows on different hosts that name the
+same `app` and `job` (a retiring one beside the primary) need it; without it one application's
+manifest is judged as the guest the row is on, so hand in that one. Two entries on one host that
+name the same job are never judged: they cannot be told apart. The same manifest handed in for
+two hosts (the file, a link or a copy) proves neither, and an empty `PATH` is refused.
+
+**Drills.** `--exports` (X-07) asks for a verified restore of each entry's application export.
+`--rto` (F-14) compares the entry's `rto` with the time of that drill. The drill restores the
+guest image and checks the export; it starts no service. A pass means the `rto` was not already
+missed by the restore alone, not that the service was back in time. Without `--rto` or
+`--exports` the command judges the drilled guests (F-10); name the guests that must be there
+with `--require`.
+
+The drill records are kept by application name. Where rows on different hosts name the same
+`app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
+that green except giving each its own application name.
 
 ## What this page does not say
 

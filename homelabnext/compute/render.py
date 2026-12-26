@@ -22,8 +22,11 @@ from .gen import (
 )
 from .model import ComputeError, Fleet
 
+#: the target that renders a start order, which reads the module selection for it
+ORDER_TARGET = "terraform-proxmox"
+
 TARGETS: dict[str, Callable[[Fleet], dict[str, str]]] = {
-    "terraform-proxmox": terraform_proxmox.render,
+    ORDER_TARGET: terraform_proxmox.render,
     "libvirt": libvirt.render,
     "cloudinit": cloudinit.render,
     "inventory": inventory.render,

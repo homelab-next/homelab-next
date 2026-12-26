@@ -5,10 +5,16 @@ lakekeeper_container_port: 8181
 # modules). The export is a second mount, written by the database's user.
 lakekeeper_container_pg_volume: /var/lib/postgresql/data
 lakekeeper_container_export: /export
-# authentication is off (the catalog's allow-all backend: no OIDC provider is configured, decision D2),
-# the network is the only control; metrics and the UI-facing settings are the product's defaults
+# authorization is the catalog's allow-all backend; authentication is off unless the site names an
+# OpenID provider (decision D2: the network is then the only control); metrics and the UI-facing
+# settings are the product's defaults
 lakekeeper_fixed_env:
   RUST_LOG: warn
+lakekeeper_environment: >-
+  {{ lakekeeper_fixed_env | combine({'LAKEKEEPER__OPENID_PROVIDER_URI': lakekeeper_openid_provider_uri,
+     'LAKEKEEPER__OPENID_AUDIENCE': lakekeeper_openid_audience} if lakekeeper_openid_provider_uri != '' else {}) }}
+# an issuer or token URL: https, or plain http to this host only (no "$": compose would read it)
+lakekeeper_idp_url_pattern: '^(https://|http://(localhost|127[.]0[.]0[.]1)(?=[:/]|\Z))[A-Za-z0-9._~:/-]+\Z'
 lakekeeper_binary: /home/nonroot/lakekeeper
 lakekeeper_repository: "{{ lakekeeper_image.split('@')[0].rsplit(':', 1)[0] }}"
 lakekeeper_tag: "{{ lakekeeper_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
@@ -28,5 +34,6 @@ lakekeeper_region_pattern: '^[a-z][a-z0-9-]{1,31}\Z'
 lakekeeper_db_login_pattern: '^[A-Za-z0-9._~-]{24,128}\Z'
 lakekeeper_encryption_key_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
 lakekeeper_key_id_pattern: '^GK[0-9a-f]{24,32}\Z'
+lakekeeper_client_value_pattern: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
 lakekeeper_hex64_pattern: '^[0-9a-f]{64}\Z'
 lakekeeper_scripts: "{{ role_path }}/files"

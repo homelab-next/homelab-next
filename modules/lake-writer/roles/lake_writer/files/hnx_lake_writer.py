@@ -56,6 +56,7 @@ any other refusal (a permission, a missing bucket) is raised at once.
 
 import argparse
 import contextlib
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -102,13 +103,17 @@ CORE_TABLES = (
 OWN_TABLES = (
     "agent_audit",
     "compliance_finding",
+    "deployment",
     "file_activity",
     "github_audit",
     "http_activity",
     "process_activity",
     "raw_archive",
 )
-ALL_TABLES = tuple(sorted(CORE_TABLES + OWN_TABLES))
+#: a core class's columns under a name of its own, for the rows of a product on trial: nothing that reads
+#: the real table sees them
+TRIAL_TABLES = {"detection_finding_trial": "detection_finding"}
+ALL_TABLES = tuple(sorted((*CORE_TABLES, *OWN_TABLES, *TRIAL_TABLES)))
 REJECTED = "_rejected"
 #: THE staging layout, the contract with the log pipeline (one definition: build keys with
 #: :func:`staging_key`). Objects are gzip (or plain) newline-delimited JSON, one flat OCSF event per
@@ -177,10 +182,11 @@ def table_schemas(schema_dir=None, core=None):
     own_all = load_schemas(schema_dir) if schema_dir else {}
     out = {}
     for name in ALL_TABLES:
-        schema = (core_all if name in CORE_TABLES else own_all).get(name)
+        pinned = TRIAL_TABLES.get(name, name)
+        schema = (core_all if pinned in CORE_TABLES else own_all).get(pinned)
         if schema is None:
             raise Refused(f"the pinned schema of table {name!r} is not installed")
-        out[name] = schema
+        out[name] = schema if pinned == name else dataclasses.replace(schema, name=name)
     return out
 
 
@@ -872,6 +878,20 @@ class Config:
         self.warehouse = get("HNX_LW_LAKE_WAREHOUSE")
         self.credential = get("HNX_LW_LAKE_CREDENTIAL")
         self.catalog_credential = e.get("HNX_LW_CATALOG_CREDENTIAL") or None
+        # a catalog with a sign-in: the client fetches its own token (empty unless a client is set,
+        # so an older runtime's lake client is passed nothing new)
+        client = e.get("HNX_LW_CATALOG_CLIENT_ID")
+        self.catalog_client = (
+            {
+                "catalog_client_id": client,
+                "catalog_token_url": get("HNX_LW_CATALOG_TOKEN_URL"),
+                "catalog_client_secret": get("HNX_LW_CATALOG_CLIENT_CREDENTIAL"),
+                "catalog_client_scope": e.get("HNX_LW_CATALOG_SCOPE", ""),
+                "catalog_client_audience": e.get("HNX_LW_CATALOG_AUDIENCE", ""),
+            }
+            if client
+            else {}
+        )
         self.ca_file = e.get("HNX_LW_LAKE_CA_FILE") or None
         self.domain = e.get("HNX_LW_DOMAIN") or "unused"
         self.max_attempts = int(e.get("HNX_LW_MAX_ATTEMPTS", "5"))
@@ -968,6 +988,7 @@ def open_lake(cfg, schemas, *, ensure):
         dedupe_lookup_off=cfg.dedupe_lookup_off,
         host=cfg.host,
         max_query_length=cfg.max_query_length or None,
+        **cfg.catalog_client,
     )
     require_namespace(lake_namespace(lake))
     return lake
@@ -1142,6 +1163,7 @@ def open_catalog(cfg, schemas):
         catalog_credential=cfg.catalog_credential,
         ca_file=cfg.ca_file,
         catalog_max_bytes=cfg.catalog_max_bytes,
+        **cfg.catalog_client,
     )
     return catalog
 

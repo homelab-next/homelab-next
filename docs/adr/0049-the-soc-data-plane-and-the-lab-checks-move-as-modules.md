@@ -1,15 +1,15 @@
 ---
 summary: The SIEM manager, log pipeline, lake writer, sensors and case and intel adapters become modules; native rules are tested; each lab check is an owned criterion.
-summary_of: outline:sha256:b296e3c827281701
+summary_of: outline:sha256:babcfdeff4190087
 build: partly
-build_done: 7
+build_done: 6
 build_total: 14
 ---
 # ADR-0049: The SOC data plane and the lab's checks move as modules
 
 - **Status:** accepted (by the operator, 2026-12-19; the modules are in and run in the lab;
-  decision 7's mechanism, the three intel contracts of step 11 and the port of step 14 are not
-  built yet: see "Status of the build")
+  decision 7's mechanism is partly built; the three intel contracts of step 11 and the port of step
+  14 are not built yet: see "Status of the build")
 - **Date:** 2026-11-07
 - **Related:** ADR-0006 (detections as code), ADR-0008 (export hooks), ADR-0009 (the bus at the
   reaction seam), ADR-0011 (real detections stay private), ADR-0013 (the status hub), ADR-0017
@@ -613,18 +613,19 @@ review and a security audit. Overlay pull requests are merged by the operator.
     request moves its checks into their owner module with a control. Each ledger row is promoted
     on ADR-0043's evidence: three runs and a seeded catch.
 
-### Status of the build (2026-12-19)
+### Status of the build (2026-12-25)
 
-Plan steps against the tree at acceptance. On 2026-12-19 the operator moved ADR-0006, ADR-0040
-and ADR-0043 from Depends-on to Related, since the built parts do not wait on them, and accepted
-this ADR with the parts below not built yet. "Built" means present in homelab-next.
+Rows 2, 3 and 4 are as the tree stood on 2026-12-25; the other rows are as at acceptance. On
+2026-12-19 the operator moved ADR-0006, ADR-0040 and ADR-0043 from Depends-on to Related, since
+the built parts do not wait on them, and accepted this ADR with parts of it not built yet. "Built"
+means present in homelab-next.
 
 | Step | State |
 |---|---|
 | 1 ADR, index row, `Amended-by` on ADR-0006 | Built |
-| 2 `registers/invariant` 1.1 (cadence, runs_on, positive control, evidence TLP), `hnx scripts run`, `hnx invariants controls` | Not built: the invariant schema is still 1.0 |
-| 3 `hnx modules render` (one unit per module, cadence and host role) | Not built; built instead: `modules/lab-checks/` runs one site register hourly |
-| 4 Results transport (hub pull) | Built |
+| 2 `registers/invariant` 1.1 (cadence, runs_on, positive control, evidence TLP), `hnx scripts run`, `hnx invariants controls` | Built, with gaps (2026-12-25): no script declares `fixture_arg` yet, six module criteria have no control (`tools/positive_control.allow.yml`), and an `evidence_tlp` below `red` is not classified human |
+| 3 `hnx modules render` (one unit per module, cadence and host role) | Partly built: `hnx invariants assemble` and `hnx invariants units`, not `hnx modules render`, write the assembled register and one unit per module, cadence and host role (`homelabnext/invariants/modules.py`, role `criteria_runner`; `tests/invariants/test_inv_module_runner.py`), and the loader refuses another module's id. Missing: the rule that an observable is `hnx scripts run` or an own plugin, and human review of a `cadence`, `runs_on` or `observable` change. `modules/lab-checks/` still runs one site register hourly |
+| 4 Results transport (hub pull) | Partly built: the hub pulls each producer through a forced-command reader with a pinned host key (`ansible/roles/status_hub/files/hnx-hub-pull.py`, `ansible/roles/criteria_runner/`; `tests/roles/test_hub_pull.py`). Missing: the OpenBao-issued short-lived SSH certificate; the pull signs in with a standing key read by reference |
 | 5 Native rules, lint, baselines | Built (`homelabnext/detections/native.py`) |
 | 6 SIEM manager module | Built, with gaps: it contributes no criteria, and its agent role and backend are still in the core (step 6a not done) |
 | 7 Log pipeline and lake writer modules | Built |

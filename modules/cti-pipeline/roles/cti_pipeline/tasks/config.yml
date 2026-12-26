@@ -80,13 +80,39 @@
 # the prompt guard: root's directory first on the jobs' PATH, a wrapper under the CLI's own name that
 # runs `hnx prompt-check exec` in front of the real CLI, and the settings it reads. The jobs' users can
 # read and run them, never change them. Off or no CLI declared: nothing of it is left
-- name: Write the guard's settings (root's; the mode is the role's variable)
+# an older release refuses the whole settings file for its new keys, and then refuses every call
+- name: Look for the prompt release commands in the hnx release
+  ansible.builtin.command:
+    argv: ["{{ cti_pipeline_prompt_guard_hnx }}", prompt-check, release, --help]
+  register: cti_pipeline_release_probe
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: cti_pipeline_guard_active | bool
+
+- name: The hnx release can read the settings the role writes
+  ansible.builtin.assert:
+    that: cti_pipeline_release_probe.rc == 0
+    fail_msg: >-
+      cti-pipeline: {{ cti_pipeline_prompt_guard_hnx }} has no `prompt-check release`; apply role
+      hnx_runtime with a newer release first (with the settings below an older one refuses every call)
+  when: cti_pipeline_guard_active | bool and not ansible_check_mode
+
+- name: Write each lane's guard settings (root's; the mode is the role's variable)
   ansible.builtin.copy:
-    content: "{{ (cti_pipeline_prompt_guard_settings | combine({'mode': cti_pipeline_prompt_guard_mode})) | to_nice_json }}"
-    dest: "{{ cti_pipeline_guard_settings_file }}"
+    content: >-
+      {{ cti_pipeline_prompt_guard_settings
+         | combine({'mode': cti_pipeline_prompt_guard_mode,
+                    'hold_dir': cti_pipeline_data_root ~ '/' ~ item ~ '/' ~ cti_pipeline_prompt_hold_subdir,
+                    'hold_max_items': cti_pipeline_prompt_hold_max_items | int,
+                    'release_dir': cti_pipeline_guard_release_dir ~ '/' ~ item,
+                    'operator_uids': cti_pipeline_guard_operator_uids})
+         | to_nice_json }}
+    dest: "{{ cti_pipeline_guard_settings_prefix }}-{{ item }}.json"
     owner: "{{ cti_pipeline_owner }}"
     group: "{{ cti_pipeline_owner_group }}"
     mode: "0644"
+  loop: "{{ cti_pipeline_lanes }}"
   when: cti_pipeline_guard_active | bool
 
 - name: Write the guard's wrapper under the CLI's own name
@@ -112,11 +138,17 @@
     {{ cti_pipeline_guard_files.files | map(attribute='path')
        | reject('equalto', cti_pipeline_guard_wrapper if cti_pipeline_guard_active | bool else '') | list }}
 
-- name: Remove the guard's settings when the guard is not declared
+# the last: the one settings file of an earlier release of this role, gone once the wrapper is new
+- name: Remove the guard's settings that no wrapper reads
   ansible.builtin.file:
-    path: "{{ cti_pipeline_guard_settings_file }}"
+    path: "{{ item }}"
     state: absent
-  when: not (cti_pipeline_guard_active | bool)
+  loop: >-
+    {{ (cti_pipeline_lane_names
+        | reject('in', cti_pipeline_lanes if cti_pipeline_guard_active | bool else [])
+        | map('regex_replace', '^', cti_pipeline_guard_settings_prefix ~ '-')
+        | map('regex_replace', '$', '.json') | list)
+       + [cti_pipeline_guard_settings_prefix ~ '.json'] }}
 
 - name: Write each declared instance's job spec (root's; the wrapper refuses any other owner)
   ansible.builtin.template:

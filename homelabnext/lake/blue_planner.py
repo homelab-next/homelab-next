@@ -811,7 +811,7 @@ def accept_draft(reply: str) -> tuple[dict[str, Any] | None, str]:
         return None, "the reply is not one JSON object"
     try:
         doc = json.loads(text[start : end + 1])
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, "the reply is not valid JSON"
     if not isinstance(doc, dict) or not _plain_tree(doc):
         return None, "the reply is not a plain, bounded JSON object"

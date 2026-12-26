@@ -19,6 +19,7 @@ description: Fills the media-automation slot with Sonarr, Radarr, Lidarr, Prowla
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -94,6 +95,8 @@ data:
     export: {formats: [object-tree], via: role:media_automation}
     import: {formats: [object-tree], via: role:media_automation}
     retention: {keep: forever}
+not_state:
+  - {id: restoring, path: config.restoring, reason: "a restore's staging directory, gone when the restore ends"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "one app's pinned image bump (tag and digest): the role's upgrade hook validates and records it, the config is exported, then it converges (the library managers migrate their own databases on first start with a newer version and cannot go back)"}

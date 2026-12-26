@@ -12,6 +12,7 @@ guest records, for a deploy that reconciles the real backup job (``pvesh set /cl
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 from collections.abc import Sequence
@@ -21,7 +22,7 @@ from .loader import load_fleet, load_registry_for, registry_placement, registry_
 from .model import ComputeError, ComputeUnreadable
 from .plan import plan as make_plan
 from .plan import read_tree
-from .render import SELECTION_TARGETS, TARGETS, render
+from .render import ORDER_TARGET, SELECTION_TARGETS, TARGETS, render
 from .zones import exceptions_from_site, site_facts
 
 
@@ -56,6 +57,7 @@ def _fleet(args: argparse.Namespace):
     facts = site_facts(args.site)  # one read (and one SOPS decryption) of the site file
     # every subcommand reads the same registry, so render and plan accept what validate accepts
     args.registry_doc = load_registry_for(args.site, args.registry)
+    args.site_doc = facts["doc"]
     return load_fleet(
         args.directory,
         facts["zones"],
@@ -116,7 +118,15 @@ def _selection_arg(p: argparse.ArgumentParser) -> None:
         "--selection",
         help="a module selection (lab/modules.yml, checked by hnx modules check): the inventory "
         "target adds a mod_<module>_<host role> group per placed host role, holding the guest "
-        "its selection host references (docs/modules/apply.md).  Inventory only",
+        "its selection host references (docs/modules/apply.md).  The hypervisor IaC target "
+        "(with --modules): also renders each guest's start order",
+    )
+    p.add_argument(
+        "--modules",
+        action="append",
+        default=[],
+        help="a module directory (repeat); with --selection, the hypervisor IaC target renders "
+        "a start order",
     )
 
 
@@ -146,6 +156,69 @@ def _selection(path: str | None) -> dict | None:
     if errs:
         raise ComputeError(f"--selection {path}: schema: {errs[0]}")
     return doc
+
+
+def _start_order(args: argparse.Namespace, fleet) -> tuple[dict[str, int], list[str]]:
+    """``(guest name -> start order, notes)`` from the graph of ``hnx recovery order`` over the
+    same registry, guests, site and selection.  Asked for with ``--selection``, so no registry, a
+    cycle or a placement that cannot start is a :class:`ComputeError`: a render without the order
+    would read to the plan as "remove it"."""
+    from homelabnext.recovery import graph
+    from homelabnext.recovery.order import Refused, Unreadable, selection_requires, site_devices
+    from homelabnext.registry.model import STANDINGS
+
+    reg = args.registry_doc
+    if reg is None:
+        raise ComputeError("no start order: no service registry; nothing rendered")
+    placed, declared = _registry_problems(args, fleet)
+    if placed:  # an address or a zone: the registry's host may not be this guest
+        raise ComputeError("no start order: nothing rendered", placed)
+    try:
+        requires, left_out = selection_requires(reg, args.selection, args.modules)
+        devices = site_devices(args.site_doc, args.site)
+    except Unreadable as exc:
+        raise ComputeUnreadable(str(exc)) from None
+    except Refused as exc:
+        raise ComputeError(str(exc)) from None
+    try:
+        g = graph.build(
+            reg, guests=fleet.guests, devices=devices, requires=requires, nodes=fleet.nodes
+        )
+    except graph.GraphError as exc:
+        raise ComputeError(f"no start order: {exc}; nothing rendered") from None
+    tiers, cycles = graph.order(g)
+    if cycles:
+        paths = "; ".join(" -> ".join(c["path"]) for c in cycles)
+        raise ComputeError(
+            f"no start order: the start graph has a cycle ({paths}); see hnx recovery order; "
+            "nothing rendered"
+        )
+    at = graph.machine_tiers(g, tiers)
+    order = {x.name: at[x.name] for x in fleet.guests if x.name in at}
+    live = [x for x in fleet.guests if x.kind != "host" and x.raw.get("status") != "retired"]
+    if declared:  # what a guest says it serves moves no row, so it cannot change the order
+        left_out.append(
+            f"{len(declared)} capability declarations of the guests disagree with the registry; "
+            "they do not change the order (hnx guests validate --registry lists them)"
+        )
+    known = {x.name for x in fleet.guests} | set(devices) | set(fleet.nodes)
+    if strangers := sorted({s.host for s in reg.rows(*STANDINGS)} - known):
+        left_out.append(
+            f"registry rows stand on these hosts, which have no guest file: {', '.join(strangers)}"
+        )
+    if bare := sorted(x.name for x in live if x.name not in order):
+        left_out.append(
+            "no registry row stands on these guests, so they get no order (they start after "
+            f"the ordered ones): {', '.join(bare)}"
+        )
+    off = {x.name for x in live if not x.lifecycle.get("on_boot", True)}
+    starting = [n for n in order if n not in off]
+    if waited := sorted(graph.needed_machines(g, starting, off)):
+        left_out.append(
+            "ordered guests need these, which have on_boot: false, so they start without them: "
+            f"{', '.join(waited)}"
+        )
+    return order, [f"start order: {n}" for n in left_out]
 
 
 def _dropped_module_groups(out, files: dict[str, str]) -> list[str]:
@@ -193,8 +266,16 @@ def _dropped_module_groups(out, files: dict[str, str]) -> list[str]:
 def _node_usage(args: argparse.Namespace) -> str | None:
     """Why ``--node``/``--allow-empty``/``--selection`` cannot be used as given (a usage error),
     or None."""
-    if getattr(args, "selection", None) is not None and args.target not in SELECTION_TARGETS:
-        return f"--selection is for the inventory target; {args.target} does not take it"
+    selection = getattr(args, "selection", None)
+    if selection is not None and args.target not in (*SELECTION_TARGETS, ORDER_TARGET):
+        return (
+            f"--selection is for the inventory target (and, with --modules, {ORDER_TARGET}); "
+            f"{args.target} does not take it"
+        )
+    if getattr(args, "modules", []) and args.target != ORDER_TARGET:
+        return f"--modules is for {ORDER_TARGET}; {args.target} does not take it"
+    if args.target == ORDER_TARGET and bool(selection) != bool(args.modules):
+        return f"--selection and --modules go together for {ORDER_TARGET}"
     if getattr(args, "drop_module_groups", False) and (
         args.cmd != "render" or args.target != "inventory" or not args.out
     ):
@@ -220,8 +301,6 @@ def _on_node(fleet, node: str | None, target: str, allow_empty: bool = False):
     "destroy everything this node's state holds"."""
     if node is None:
         return fleet
-    import dataclasses
-
     guests = tuple(g for g in fleet.guests if g.node == node)
     if not guests and node not in fleet.nodes:
         raise ComputeError(
@@ -389,19 +468,20 @@ def _backup_members(args: argparse.Namespace, fleet) -> int:
     return 0
 
 
-def _registry_problems(args: argparse.Namespace, fleet) -> list[str]:
-    """The registry's disagreements with the guests (none without a registry): an address or a
-    zone, or a capability or capability group the registry does not place on the guest's host
-    (ADR-0039 decision 7).  The registry is the one :func:`_fleet` read."""
+def _registry_problems(args: argparse.Namespace, fleet) -> tuple[list[str], list[str]]:
+    """The registry's disagreements with the guests (none without a registry), as two lists: an
+    address or a zone; and a capability or capability group the registry does not place on the
+    guest's host (ADR-0039 decision 7).  The registry is the one :func:`_fleet` read."""
     from homelabnext.registry.model import STANDINGS
 
     from .gen.registry_hosts import capability_problems, registry_problems
 
     reg = args.registry_doc
     if reg is None:
-        return []
-    return registry_problems(fleet, reg.hosts) + capability_problems(
-        fleet, reg.rows(*STANDINGS), reg.hosts
+        return [], []
+    return (
+        registry_problems(fleet, reg.hosts),
+        capability_problems(fleet, reg.rows(*STANDINGS), reg.hosts),
     )
 
 
@@ -421,12 +501,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         fleet = _fleet(args)
-        problems = _registry_problems(args, fleet) if args.cmd == "validate" else []
+        problems: list[str] = []
+        if args.cmd == "validate":
+            placed, declared = _registry_problems(args, fleet)
+            problems = placed + declared
         if args.cmd == "validate" and args.keys:
             problems += _key_problems(fleet)
         if args.cmd in ("render", "plan"):
+            if args.target == ORDER_TARGET and args.selection is not None:
+                # over the whole set, before --node narrows it: a guest's order does not depend
+                # on which node is rendered
+                order, notes = _start_order(args, fleet)
+                fleet = dataclasses.replace(fleet, start_order=order)
+                for note in notes:
+                    print(f"hnx guests: {note}", file=sys.stderr)
             fleet = _on_node(fleet, args.node, args.target, args.allow_empty)
-            selection = _selection(args.selection)
+            selection = None if args.target == ORDER_TARGET else _selection(args.selection)
             if selection is not None:
                 # a placement the inventory cannot hold is a failed check (1), never a traceback
                 files = render(fleet, args.target, selection)
@@ -452,7 +542,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for line in usage_lines(fleet):
             print(f"  {line}")
         return 0
-    if getattr(args, "selection", None) is None:
+    if getattr(args, "selection", None) is None or args.target == ORDER_TARGET:
         files = render(fleet, args.target)
     if getattr(args, "group_vars", None) is not None:
         from .gen.inventory import group_vars

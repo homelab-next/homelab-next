@@ -1,0 +1,4 @@
+---
+group: Added
+---
+AssemblyLine exporter writes one JSON line per submission it first sees running and one when it is finished to a log file (role variable `assemblyline_triage_log_path`, empty = off), for later agent and lake consumption. Fields are a 12-char hash prefix, the submission id, score, verdict, submitted and completed timestamps in UTC, a running flag and the submitter's account mapped through an allow-list (every other account name becomes `other`; a submitter not of an account name's form drops the line). File name, path, URL, mail address, subject and any free-text of the appliance never appear in a line, in the log or in an error message. At most 50 lines a run; log file 0640, rotated by the role (7 files). Tests cover every bad field form, running-then-finished, a lost state file and the empty-variable invariant (output identical to before).

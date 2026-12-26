@@ -65,12 +65,16 @@ OUTER = (
 )
 
 
+#: these tests start no real gate, so the memory of the machine they run on does not matter
+BIG = {"PRECHECK_SMALL_MACHINE": "1"}
+
+
 def _run_precheck(repo: Path, **env: str) -> subprocess.CompletedProcess:
     clean = {k: v for k, v in os.environ.items() if k not in OUTER}
     return subprocess.run(
         ["bash", str(repo / "tools" / "precheck.sh")],
         cwd=repo,
-        env={**clean, "PRECHECK_JOBS": "2", "PRECHECK_SLOTS": "0", **env},
+        env={**clean, "PRECHECK_JOBS": "2", "PRECHECK_SLOTS": "0", **BIG, **env},
         capture_output=True,
         text=True,
         check=False,
@@ -104,7 +108,40 @@ def _slot_env(tmp_path: Path, **env: str) -> dict[str, str]:
     drop = (*OUTER, "CI", "PRECHECK_SLOT_HELD")
     clean = {k: v for k, v in os.environ.items() if k not in drop}
     one = {"PRECHECK_JOBS": "2", "PRECHECK_SLOTS": "1", "PRECHECK_SLOT_DIR": str(tmp_path / "s")}
+    one |= BIG
     return {**clean, **one, **env}
+
+
+@pytest.mark.parametrize(
+    ("kib", "env", "code"),
+    [
+        (6066912, {}, 3),
+        (6066912, {"PRECHECK_SMALL_MACHINE": ""}, 3),
+        (6066912, {"PRECHECK_SMALL_MACHINE": "0"}, 3),
+        (6066912, {"PRECHECK_SMALL_MACHINE": "1"}, 1),
+        (6066912, {"CI": "true"}, 1),
+        (16266912, {}, 1),
+        (None, {}, 1),  # the system does not say
+    ],
+)
+def test_a_small_machine_starts_the_checks_only_on_purpose(tmp_path, kib, env, code):
+    """When memory runs out the kernel ends other programs of the machine too."""
+    repo = _precheck_repo(tmp_path, FAKE)
+    said = tmp_path / "meminfo"
+    said.write_text("" if kib is None else f"MemTotal:       {kib} kB\nMemFree:  1 kB\n")
+    machine = _slot_env(tmp_path, PRECHECK_SMALL_MACHINE="", PRECHECK_MEMINFO=str(said))
+    r = subprocess.run(
+        ["bash", str(repo / "tools" / "precheck.sh")],
+        cwd=repo,
+        env=machine | env,
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == code, r.stdout + r.stderr
+    assert ("good ran" in r.stdout) is (code == 1)
+    assert not (tmp_path / "s").exists() or code == 1  # it took no turn from another run
+    if code == 3:
+        assert "has 6 GB of memory" in r.stderr and "PRECHECK_SMALL_MACHINE=1" in r.stderr
 
 
 def test_a_second_precheck_on_the_machine_waits_for_the_first(tmp_path):
@@ -188,7 +225,7 @@ def _share(tmp_path: Path, cpus: int, **env: str) -> tuple[int, str]:
     r = subprocess.run(
         ["bash", str(repo / "tools" / "precheck.sh")],
         cwd=repo,
-        env={**clean, "PATH": path, "PRECHECK_SLOT_DIR": str(tmp_path / "s"), **env},
+        env={**clean, "PATH": path, "PRECHECK_SLOT_DIR": str(tmp_path / "s"), **BIG, **env},
         capture_output=True,
         text=True,
         check=False,

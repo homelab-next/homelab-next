@@ -17,6 +17,7 @@ description: Keeps N CI job slots on one host; each job runs in a fresh VM from 
 owner: operator
 author: agent:claude
 status: draft
+state: git
 version: 0.1.0
 origin: {kind: in-tree}
 requires:

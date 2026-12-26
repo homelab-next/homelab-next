@@ -15,6 +15,7 @@ description: Commits the OCSF batches the log pipeline stages in the object stor
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 bundle: {id: soc, group: lake}
@@ -58,7 +59,9 @@ contributes:
     - file: lake/agent_audit.table.yml
     - file: lake/authentication.table.yml
     - file: lake/compliance_finding.table.yml
+    - file: lake/deployment.table.yml
     - file: lake/detection_finding.table.yml
+    - file: lake/detection_finding_trial.table.yml
     - file: lake/dns_activity.table.yml
     - file: lake/file_activity.table.yml
     - file: lake/github_audit.table.yml

@@ -114,6 +114,19 @@
     label: "{{ item.path }}"
   tags: [backup, export, restore, upgrade]
 
+# root's alone to write: a lane reads the releases and can neither add nor change one
+- name: Create the folders of the operator's prompt releases (root's; the lanes read them)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ cti_pipeline_owner }}"
+    group: "{{ cti_pipeline_owner_group }}"
+    mode: "0755"
+  loop: >-
+    {{ [cti_pipeline_guard_release_dir]
+       + (cti_pipeline_lanes | map('regex_replace', '^', cti_pipeline_guard_release_dir ~ '/') | list) }}
+  tags: [backup, export, restore, upgrade]
+
 - name: Create each lane's credentials directory (root-only)
   ansible.builtin.file:
     path: "{{ cti_pipeline_refs_dir }}/{{ item }}"

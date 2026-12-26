@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Reviewed exemptions from tools/shared_helpers_lint.py (checklist M-03). Each names the path, the
-# rule (notify | state | lake) and why the code may not use the shared library. An entry that no
+# rule (notify | state | lake | records | tiers | schema | paths) and why the code may not use the shared library. An entry that no
 # longer matches anything fails the lint, so this list cannot rot.
 allow:
   - path: compose/lab-in-a-box/smoke_checks.py
@@ -90,3 +90,6 @@ allow:
   - path: modules/media/roles/media/files/hnx_media_new_files.py
     rule: lake
     reason: a standalone stdlib script on the media guest, which has no homelabnext package to import; it reads the media server's own local SQLite file (opened read-only, one column of file paths) to see which files the server lists, and queries no lake
+  - path: homelabnext/broker/service.py
+    rule: paths
+    reason: the one open exception of ADR-0048 step 8, the broker's `_inside` (a handler or file path resolved under the base folder); it moves to homelabnext._paths with the broker's own change, and this entry goes then

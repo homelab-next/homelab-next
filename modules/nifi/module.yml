@@ -21,6 +21,7 @@ description: Fills the dataflow slot with Apache NiFi, a single-node dataflow en
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -133,10 +134,15 @@ contributes:
 data:
   - id: state
     kind: state
+    paths: [conf, state, flowfile_repository, content_repository, database_repository, provenance_repository]
     description: The stored flow, users and policies, component state and the flowfile, content and database repositories (provenance when asked), archived with the service stopped, and every top-level process group's definition as portable JSON (sensitive values blank).
     export: {formats: [json], via: role:nifi}
     import: {formats: [json], via: role:nifi}
     retention: {keep: forever}
+not_state:
+  - {id: logs, path: logs, reason: "the application's logs"}
+  - {id: smoke, path: smoke, reason: "the smoke flow's working directory, left out of the export"}
+  - {id: restoring, path: restoring, reason: "a restore's staging directory, gone when the restore ends"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, the state is exported, then it converges (the configuration files are taken afresh from the new image, the stored flow is kept; NiFi migrates its own repositories on first start)"}

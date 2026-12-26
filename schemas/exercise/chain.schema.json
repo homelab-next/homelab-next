@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/exercise/chain/1.0",
+  "title": "Emulation chain file",
+  "description": "A reviewed chain for hnx exercise run (ADR-0064). Each step is an ability of the pinned release from the repository's allow list, or one the file defines with a fixed command and its cleanup. A command is one printable line and holds no server placeholder (#{).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "title",
+    "step_timeout_seconds",
+    "run_timeout_seconds",
+    "steps"
+  ],
+  "properties": {
+    "schema": {
+      "const": "hnx-exercise-chain/v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$(?!\\n)"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "step_timeout_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 600
+    },
+    "run_timeout_seconds": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3600
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    }
+  },
+  "$defs": {
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400,
+      "pattern": "^(?![\\s\\S]*#\\{)[ -~]*[!-~][ -~]*$(?!\\n)"
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "technique",
+        "tactic",
+        "platform",
+        "local_only"
+      ],
+      "properties": {
+        "ability": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?!\\n)"
+        },
+        "define": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "command",
+            "cleanup"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$(?!\\n)"
+            },
+            "command": {
+              "$ref": "#/$defs/command"
+            },
+            "cleanup": {
+              "$ref": "#/$defs/command"
+            }
+          }
+        },
+        "technique": {
+          "type": "string",
+          "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$(?!\\n)"
+        },
+        "tactic": {
+          "type": "string",
+          "pattern": "^[a-z]+(-[a-z]+)*$(?!\\n)"
+        },
+        "platform": {
+          "const": "linux"
+        },
+        "local_only": {
+          "const": true
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "ability"
+          ]
+        },
+        {
+          "required": [
+            "define"
+          ]
+        }
+      ]
+    }
+  }
+}

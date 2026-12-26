@@ -18,6 +18,7 @@ description: Fills the edge slot with stock Caddy (pinned image) serving only on
 owner: operator
 author: agent:claude
 status: draft
+state: private
 version: 0.1.0
 origin: {kind: in-tree}
 product:
@@ -91,6 +92,8 @@ data:
     export: {formats: [object-tree], via: role:caddy}
     import: {formats: [object-tree], via: role:caddy}
     retention: {keep: forever}
+not_state:
+  - {id: logs, path: logs, reason: "the application's logs"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of Caddy or the auth proxy: the role's upgrade hook validates and records it, then it converges"}

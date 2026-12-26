@@ -23,8 +23,9 @@ in a folder the database's container writes, so it is read through no-follow des
 it chooses a path, an image or a job.
 
 ``report`` writes what it finds of every expected export as a textfile: an export that is not there, or
-misses a job, is ``hnx_export_present 0``; a job the last run could not take again (``stale``) makes the
-export as old as that job's last good copy.
+misses a job, or whose encrypted copy is shorter than it was made or than its job list allows, is
+``hnx_export_present 0``; a job the last run could not take again (``stale``) makes the export as old as
+that job's last good copy.
 
 ``load`` takes the loadable export whose last try is oldest among those that are due, starts a
 container of the image the export's manifest names (never pulled; no network, no capabilities, not
@@ -214,16 +215,19 @@ def export_manifest(export_fd):
 
 
 def job_list(item):
-    """({job name: engine}, {service: image}) of the export's root-owned job list, or None."""
+    """({job name: engine}, {service: image}, {sealed job: least bytes}) of the export's root-owned job
+    list, or None."""
     doc = read_json(item["job_list"], trusted=True)
     try:
         jobs = {str(j["service"]): str(j["engine"]) for j in doc["jobs"]}
         images = dict(doc.get("images") or {})
+        sealed = [j for j in doc["jobs"] if j["engine"] == "sealed"]
+        least = {str(j["service"]): int(j.get("min_bytes", 1)) for j in sealed}
     except (KeyError, TypeError, ValueError):
         return None
     if not jobs or not all(NAME.match(n) for n in jobs):
         return None
-    return jobs, images
+    return jobs, images, least
 
 
 def created_of(manifest):
@@ -253,8 +257,18 @@ def files_there(export_fd, name, job):
     return True
 
 
-def export_age(item, expected, at):
-    """The time the export's oldest job was taken, or None when it is not all there."""
+def sealed_whole(export_fd, name, job, least):
+    """An encrypted copy cannot be opened here, so it is judged by its length: what the run that made it
+    wrote down and not less than its job list asks for."""
+    with folder(name, export_fd) as job_fd:
+        size = os.stat(f"{name}.tar.age", dir_fd=job_fd, follow_symlinks=False).st_size
+    return size >= least and size == job.get("size")
+
+
+def export_age(item, expected, at, least=None):
+    """The time the export's oldest job was taken, or None when it is not all there (``least``: the bytes
+    each encrypted copy must have)."""
+    least = least or {}
     try:
         with folder(item["dir"]) as export_fd:
             manifest = export_manifest(export_fd)
@@ -270,6 +284,8 @@ def export_age(item, expected, at):
                 if not isinstance(job, dict):
                     return None
                 if not files_there(export_fd, name, job):
+                    return None
+                if name in least and not sealed_whole(export_fd, name, job, least[name]):
                     return None
                 if job.get("stale"):
                     st = os.stat(name, dir_fd=export_fd, follow_symlinks=False)
@@ -304,7 +320,7 @@ def metrics(cfg, state, at, left=None):
         labels = f'{{guest="{cfg["guest"]}",export="{item["name"]}"}}'
         listed = job_list(item)
         if listed is not None:  # without the list nothing can be said: the series stay away
-            created = export_age(item, listed[0], at)
+            created = export_age(item, listed[0], at, listed[2])
             lines.append(f"hnx_export_present{labels} {0 if created is None else 1}")
             if created is not None:
                 lines.append(f"hnx_export_created_timestamp_seconds{labels} {int(created)}")
@@ -420,7 +436,7 @@ def plan(item, export_fd):
     listed = job_list(item)
     if listed is None:
         raise Unmeasured("the export's job list is not there or not root's own")
-    jobs, images = listed
+    jobs, images, _ = listed
     services = [name for name, engine in jobs.items() if engine == "postgres"]
     if len(services) != 1:
         raise Unmeasured(f"the job list names {len(services)} PostgreSQL services, not one")

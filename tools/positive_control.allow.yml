@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Scheduled criteria with no positive_control yet (ADR-0049 decision 7; `hnx scripts
+# runner-lint`, docs/scripts.md). Nothing shows that these checks can fail. The list only
+# shrinks: a new scheduled criterion brings its control, and an entry that no longer matches
+# fails the lint. Its size is held by tools/allowlist_counts.yml.
+allow:
+  - id: agent-facts/every-source-measured
+    reason: it runs `hnx facts mcp --check` on a host, not a catalogued script that takes a fixture
+  - id: source-census/all-classes-dark
+    reason: it runs `hnx lake source-census` against the live lake, which takes no fixture
+  - id: source-census/sources-flowing
+    reason: it runs `hnx lake source-census` against the live lake, which takes no fixture
+  - id: velociraptor/clients-enrolled
+    reason: it runs the check the server role installs, which has no header and no fixture option
+  - id: velociraptor/clients-fresh
+    reason: it runs the check the server role installs, which has no header and no fixture option
+  - id: velociraptor/service-up
+    reason: it runs the check the server role installs, which has no header and no fixture option

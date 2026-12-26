@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/script_header/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/platform/script_header/1.1",
   "title": "Script header",
   "description": "The machine-readable header every script carries (docs/scripts.md): a YAML block under a `# hnx-script:` comment line near the top of the file. Consumed by `hnx scripts` (checklist M-01, M-02, M-04).",
   "type": "object",
@@ -76,10 +76,24 @@
         "pattern": "^[A-Z]-[0-9]{2}$"
       }
     },
+    "fixture_arg": {
+      "description": "The option through which the check takes a fixture instead of the live source, for example --input (kind: check only).",
+      "type": "string",
+      "pattern": "^--?[A-Za-z0-9][A-Za-z0-9-]*$"
+    },
     "installs_to": {
       "description": "Absolute path the script is installed at on a host, so a unit's ExecStart resolves to it.",
       "type": "string",
       "pattern": "^/[A-Za-z0-9._/-]+$"
+    }
+  },
+  "dependentSchemas": {
+    "fixture_arg": {
+      "properties": {
+        "kind": {
+          "const": "check"
+        }
+      }
     }
   },
   "required": [

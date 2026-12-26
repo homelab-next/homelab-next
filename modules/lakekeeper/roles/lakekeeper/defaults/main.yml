@@ -39,6 +39,16 @@ lakekeeper_db_login_ref: secret:lakekeeper/pg-password
 lakekeeper_encryption_key_ref: secret:lakekeeper/encryption-key
 lakekeeper_access_key_ref: secret:lakekeeper/s3-access-key
 lakekeeper_signing_ref: secret:lakekeeper/s3-secret-key
+# sign-in: OFF while the provider is empty (the network is then the only control). With a provider set
+# (its issuer URL, without the /.well-known suffix) the catalog refuses a call without one of its
+# tokens for this audience, and the role's own calls fetch one with this client (all five are then
+# required). The provider must answer when the catalog starts. README, "Sign-in".
+lakekeeper_openid_provider_uri: ""
+lakekeeper_openid_audience: ""
+lakekeeper_token_url: ""
+lakekeeper_client_id: ""
+lakekeeper_client_secret_ref: ""
+lakekeeper_client_scope: ""
 lakekeeper_mem_limit: 512m
 lakekeeper_db_mem_limit: 768m
 lakekeeper_start: true

@@ -71,6 +71,11 @@
       - assemblyline_results_lookback_days | int >= 1 and assemblyline_results_lookback_days | int <= 3650
       - assemblyline_verdict_suspicious | int < assemblyline_verdict_highly_suspicious | int
       - assemblyline_verdict_highly_suspicious | int < assemblyline_verdict_malicious | int
+      # the triage results log: off (empty), or an absolute canonical path; the accounts it may name
+      - assemblyline_triage_log_path | length == 0 or assemblyline_triage_log_path is match(assemblyline_path_pattern)
+      - assemblyline_logrotate_dir is match(assemblyline_path_pattern)
+      - assemblyline_triage_log_accounts is sequence and assemblyline_triage_log_accounts is not string
+      - assemblyline_triage_log_accounts | reject('match', assemblyline_account_pattern) | list | length == 0
     fail_msg: >-
       assemblyline: a release like 4.8.0.stable4 whose five AssemblyLine images carry it, every image
       pinned as repository:tag@sha256:<digest>, the guest's IPv4 address to publish on (not all
@@ -78,5 +83,6 @@
       services as {name, repository} (CAPE never listed), a CAPE backend that is empty or
       {url: http://host[:port], api_token_secret_name, windows_x64_images (optional, names)}, a handoff that is empty or has host, user,
       inbox_path, ssh_key_secret_name and host_key (port optional), file types like
-      executable/windows/pe32, ascending verdict bands
+      executable/windows/pe32, ascending verdict bands, a triage log path that is empty or absolute and a
+      list of account names for it
   tags: [readiness, health, backup, export]

@@ -185,7 +185,7 @@
       "version": 2
     },
     "code": {
-      "registry.models": "sha256:e390a0f92098454254af4e10d17c8e1cfff5faff4a06e3591881a9d72c0e7cd2",
+      "registry.models": "sha256:bb346c3844d7a42ecbb807832ed247a961357dc7533dc23449f1c6a4071586af",
       "runner": "sha256:2e8c1df02d5b366a3cd9a043ba381791f551346c11938d236c7140a65f242113",
       "scorers": "sha256:56c00a9ad13eb98dfed8f2e81250a729053e1ec5335efb4326be7e34131a9613",
       "tasks": "sha256:1a2ac2ac8e9fde6ad8511a594de7e65274a6d2ef0f0abd66e8a97da69d7b4d11"
@@ -198,7 +198,7 @@
       "impact_keywords": "sha256:b52c8fbf86afbbb3b83e17950826b068a9d6b54888adb08b9d5c691cad28dd1a",
       "spec": "sha256:eebf1221c2f81b13bf23e90529e62b0d9230e2d8561c4b6f9406feb5821e4282"
     },
-    "digest": "sha256:4adb5530c62ecb1b298e498080268b16e5cb9517c35dae58b79bbe91bb8bb16b",
+    "digest": "sha256:038c14f087216059871b62f5228069003ab76c394b2ec78b91870470f2770a6e",
     "eval": 3,
     "kinds": {
       "fast-classifier": "chat",

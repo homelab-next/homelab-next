@@ -15,6 +15,7 @@
     "owner",
     "author",
     "status",
+    "state",
     "version",
     "origin",
     "requires"
@@ -60,6 +61,15 @@
         "deprecated",
         "retired"
       ]
+    },
+    "state": {
+      "enum": [
+        "none",
+        "git",
+        "platform",
+        "private"
+      ],
+      "description": "The module's state class (ADR-0040 decision 1): none keeps no persistent data anywhere; git needs only what is in its directory or the overlay (rendered config, rules, content); platform keeps all its data in platform slots; private also keeps files, database or state datasets on its own host."
     },
     "reason": {
       "type": "string",
@@ -168,6 +178,14 @@
     },
     "contributes": {
       "$ref": "#/$defs/contributes"
+    },
+    "not_state": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/not_state"
+      },
+      "description": "Mounts and directories of the module's roles that hold no state: caches, scratch space, logs, derived data (ADR-0040 decision 1)."
     },
     "data": {
       "type": "array",
@@ -2181,6 +2199,38 @@
         }
       }
     },
+    "mount_path": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^/?[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$(?!\\n)",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      }
+    },
+    "not_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "reason"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "path": {
+          "$ref": "#/$defs/mount_path",
+          "description": "A directory under the module's data root, an absolute path, or a named volume; what lies under it is included."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "description": "One thing the roles keep on a host that is not state."
+    },
     "dataset": {
       "type": "object",
       "additionalProperties": false,
@@ -2237,6 +2287,29 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 300
+        },
+        "paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/mount_path"
+          },
+          "minItems": 1,
+          "description": "For a dataset on the module's own host: the directories (under the module's data root, or absolute) and named volumes it covers, besides <data root>/<id> and a files prefix (ADR-0040 decision 1)."
+        },
+        "recovery": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$(?!\\n)",
+          "description": "For a dataset on the module's own host: the entry of the module's registry row recovery block that dumps it (ADR-0042 decision 2), or rebuild for a view that is rebuilt and not backed up (it then declares view_of and rebuild_from; ADR-0040 decisions 1 and 7)."
+        },
+        "view_of": {
+          "$ref": "#/$defs/table_ref",
+          "description": "The platform dataset this one is a copy of (ADR-0040 decision 7)."
+        },
+        "rebuild_from": {
+          "$ref": "#/$defs/table_ref",
+          "description": "What the view is rebuilt from (ADR-0040 decision 7)."
         },
         "export": {
           "$ref": "#/$defs/data_io",
@@ -2626,6 +2699,12 @@
           "$ref": "#/$defs/playbook"
         },
         "upgrade": {
+          "$ref": "#/$defs/playbook"
+        },
+        "backup": {
+          "$ref": "#/$defs/playbook"
+        },
+        "restore": {
           "$ref": "#/$defs/playbook"
         },
         "remove": {

@@ -449,10 +449,26 @@ def _disk_backup_problems(g: Guest) -> list[Problem]:
     return []
 
 
+def _protection_problems(g: Guest) -> list[Problem]:
+    """``protection: true`` is refused where no render would set it: a file that says a guest is
+    protected while nothing protects it is worse than one that says nothing."""
+    if g.lifecycle.get("protection") is True and (
+        g.kind not in ("vm", "lxc") or g.provisioning != "terraform"
+    ):
+        return [
+            Problem(
+                g.id,
+                "lifecycle.protection true is only for a vm or lxc with provisioning terraform",
+            )
+        ]
+    return []
+
+
 def _check_guest(g: Guest, fleet: Fleet) -> list[Problem]:
     out = _check_network(g, fleet)
     out += _check_native_vlan(g, fleet)
     out += _disk_backup_problems(g)
+    out += _protection_problems(g)
     if g.kind == "host" and g.provisioning != "host-only":
         out.append(Problem(g.id, "kind host must have provisioning host-only"))
     if g.kind != "host" and g.provisioning == "host-only":

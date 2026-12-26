@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import floor
 from .backtest import CLASS_ORDER, LANE, OUTCOME_DIRS
 from .shadow import SAFE_NAME, load_rows
 
@@ -116,7 +117,15 @@ def build_report(
         if meaning.get("decision") == "approve":
             what = "unknown (no ledger given)" if started is None else started.get(row["file"])
             approved.append(
-                {"file": row["file"], "person": person, "started": what or "nothing in the ledger"}
+                {
+                    "file": row["file"],
+                    "person": person,
+                    "started": what or "nothing in the ledger",
+                    # the detection class does not count the classifier's answers
+                    "not_asked_then": []
+                    if row.get("class") == "detection"
+                    else floor.missing_questions(row),
+                }
             )
 
     first = start or min((_when(r["at"]) for r in rows), default=None)
@@ -261,6 +270,7 @@ def render_report(data: Mapping[str, Any]) -> str:
     out += ["", f"(c) The check by meaning would have approved: {len(data['meaning_approved'])}"]
     out += [
         f"  {a['file']}: person {_PERSON[a['person']]}; started: {a['started']}"
+        + (f"; NOT ASKED THEN: {', '.join(a['not_asked_then'])}" if a["not_asked_then"] else "")
         for a in data["meaning_approved"]
     ]
     out += ["", "(d) Words that held items back (items hit / held as the only word)"]
