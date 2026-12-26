@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# libvirt ships a network of its own, `default`, that is routed out with NAT. Nothing here uses it, and an
+# analysis guest put on it by mistake would reach the network this guest stands in. Read-only as the
+# health hook includes it (cape_default_network_fix false); the converge takes it down first. It is never
+# undefined: a site that wants it sets cape_default_network_off to false.
+- name: Read libvirt's own default network
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", net-list, --all]
+  environment: {LC_ALL: C}
+  register: cape_default_net
+  changed_when: false
+  check_mode: false
+  tags: [health]
+
+- name: Take it down now and at every boot
+  ansible.builtin.command:
+    argv: "{{ ['virsh', '-c', 'qemu:///system'] + item.verb }}"
+  loop:
+    - {verb: [net-destroy, default], seen: '(?m)^\s*default\s+active\s'}
+    - {verb: [net-autostart, default, --disable], seen: '(?m)^\s*default\s+\S+\s+yes(\s|$)'}
+  loop_control:
+    label: "{{ item.verb | join(' ') }}"
+  changed_when: true
+  when: cape_default_network_fix | default(false) and not ansible_check_mode and cape_default_net.stdout is search(item.seen)
+
+- name: Read it again
+  ansible.builtin.command:
+    argv: [virsh, -c, "qemu:///system", net-list, --all]
+  environment: {LC_ALL: C}
+  register: cape_default_net_now
+  changed_when: false
+  check_mode: false
+  tags: [health]
+
+- name: It is off and stays off
+  ansible.builtin.assert:
+    that:
+      - cape_default_net_now.stdout is not search('(?m)^\s*default\s+active\s')
+      - cape_default_net_now.stdout is not search('(?m)^\s*default\s+\S+\s+yes(\s|$)')
+    fail_msg: >-
+      cape: libvirt's own network "default" is up or starts at boot: it routes out of this guest. Run the install, or
+      `virsh net-destroy default` and `virsh net-autostart default --disable` (set cape_default_network_off
+      to false when the site uses it)
+  when: not (cape_default_network_fix | default(false) and ansible_check_mode)
+  tags: [health]

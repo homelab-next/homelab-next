@@ -96,6 +96,10 @@ argument_specs:
         type: int
         description: Prefix length of the analysis network.
         default: 24
+      cape_default_network_off: &id038
+        type: bool
+        description: Keep libvirt's own network "default" (routed out with NAT, used by nothing here) down and out of the boot; false leaves it alone.
+        default: true
       cape_analysis_egress: &id019
         type: str
         description: 'What the analysis network may reach: none (an isolated network, no route out) or nat (libvirt NAT to the host''s uplink, a site choice).'
@@ -210,6 +214,7 @@ argument_specs:
       cape_analysis_bridge: *id016
       cape_analysis_gateway: *id017
       cape_analysis_prefix: *id018
+      cape_default_network_off: *id038
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
@@ -253,6 +258,7 @@ argument_specs:
       cape_analysis_bridge: *id016
       cape_analysis_gateway: *id017
       cape_analysis_prefix: *id018
+      cape_default_network_off: *id038
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
@@ -296,6 +302,7 @@ argument_specs:
       cape_analysis_bridge: *id016
       cape_analysis_gateway: *id017
       cape_analysis_prefix: *id018
+      cape_default_network_off: *id038
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
@@ -339,6 +346,7 @@ argument_specs:
       cape_analysis_bridge: *id016
       cape_analysis_gateway: *id017
       cape_analysis_prefix: *id018
+      cape_default_network_off: *id038
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
@@ -386,6 +394,7 @@ argument_specs:
       cape_analysis_bridge: *id016
       cape_analysis_gateway: *id017
       cape_analysis_prefix: *id018
+      cape_default_network_off: *id038
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021
@@ -433,6 +442,7 @@ argument_specs:
       cape_analysis_bridge: *id016
       cape_analysis_gateway: *id017
       cape_analysis_prefix: *id018
+      cape_default_network_off: *id038
       cape_analysis_egress: *id019
       cape_analysis_guest_ip: *id020
       cape_analysis_domain: *id021

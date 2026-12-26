@@ -116,6 +116,10 @@ sysrq and TCP settings of the guest, and a site that dislikes that narrows the l
   widens the containment above and the site owns that decision. Whatever reaches out should be
   watched; the lab's own network controls apply, not this module's.
 
+**Libvirt's own `default` network** is routed out with NAT, and libvirt starts it at every boot. Nothing
+here uses it, so the install takes it down and out of the boot (never undefines it) and the health hook
+fails while it is up. `cape_default_network_off: false` leaves it alone.
+
 ## Used by AssemblyLine
 
 The primary client is the AssemblyLine 4 **CAPE service** of the lab's self-audit pipeline (built by

@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -164,6 +165,77 @@ def test_the_rendered_guest_uses_the_sites_image_in_place_on_the_analysis_networ
     # never downloads an OS: its one download is the installer's source archives, at their checksums
     assert not re.search(r"https?://\S*\.(qcow2|iso|vhd|img)\b|\bcurl\b.*\.(qcow2|iso|vhd)", text)
     assert text.count("ansible.builtin.get_url:") == 1 == text.count('checksum: "sha256:')
+
+
+# ----------------------------------------------------------------------------- libvirt's own network
+
+VIRSH = """#!/bin/sh
+# a stand-in for virsh with one network, `default`; its two states are two files
+cd "$NET_STATE"
+shift 2
+case "$1 $2 $3" in
+  "net-list --all ")
+    [ -e up ] && a=active || a=inactive
+    [ -e boot ] && b=yes || b=no
+    printf ' Name            State      Autostart   Persistent\n%s\n' -----------------------------
+    printf ' %-15s %-10s %-11s yes\n' cape-analysis active yes
+    [ -e gone ] || printf ' %-15s %-10s %-11s yes\n' default "$a" "$b" ;;
+  "net-destroy default ") [ -e stuck ] || rm up ;;
+  "net-autostart default --disable") rm boot ;;
+  *) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+echo "$*" >>calls
+"""
+
+
+def _default_network(tmp_path, *state, fix):
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "virsh").write_text(VIRSH)
+    (tmp_path / "bin" / "virsh").chmod(0o755)
+    for name in state:
+        (tmp_path / name).write_text("")
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "NET_STATE": str(tmp_path)}
+    work = tmp_path / "run"
+    work.mkdir()
+    out = run_role(work, str(ROLE), "default_network", {"cape_default_network_fix": fix}, env=env)
+    calls = (tmp_path / "calls").read_text().splitlines()
+    return out, [c for c in calls if not c.startswith("net-list")]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "state, calls",
+    [
+        (["up", "boot"], ["net-destroy default", "net-autostart default --disable"]),
+        (["boot"], ["net-autostart default --disable"]),
+        ([], []),
+        (["gone"], []),
+    ],
+)
+def test_the_install_takes_libvirts_own_network_down_and_touches_no_other(tmp_path, state, calls):
+    out, did = _default_network(tmp_path, *state, fix=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert did == calls and not (tmp_path / "up").exists() and not (tmp_path / "boot").exists()
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "state, fix", [(["up"], False), (["boot"], False), (["up", "stuck"], True)]
+)
+def test_a_default_network_that_is_up_fails_the_check_and_the_check_changes_nothing(
+    tmp_path, state, fix
+):
+    out, did = _default_network(tmp_path, *state, fix=fix)
+    assert out.returncode != 0 and "it routes out of this guest" in " ".join(out.stdout.split())
+    assert bool(did) == fix and (tmp_path / state[0]).exists()
+
+
+def test_the_default_network_is_judged_unless_the_site_keeps_it():
+    assert DEFAULTS["cape_default_network_off"] is True
+    for tasks in ("tasks/libvirt.yml", "tasks/health.yml"):
+        after = _text(tasks).split("include_tasks: default_network.yml", 1)[1]
+        assert "when: cape_default_network_off | bool" in after[:200]
+    assert "fix: true" not in _text("tasks/health.yml")
 
 
 # ----------------------------------------------------------------------------- nested virtualization

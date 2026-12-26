@@ -83,6 +83,11 @@
   changed_when: true
   when: "'ActiveState=failed' in cape_dnsmasq.stdout and not ansible_check_mode"
 
+- name: Keep libvirt's own routed network off
+  ansible.builtin.include_tasks: default_network.yml
+  vars: {cape_default_network_fix: true}
+  when: cape_default_network_off | bool and cape_analysis_network_name != 'default'
+
 - name: The defined network has the reach that was chosen
   ansible.builtin.include_tasks: network_reach.yml
 
