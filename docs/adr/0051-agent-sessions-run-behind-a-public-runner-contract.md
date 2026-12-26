@@ -6,9 +6,10 @@ build: partly
 # ADR-0051: Run agent sessions behind a public agent-runner contract
 
 - **Status:** accepted (2026-12-08, by the operator, with every default of its operator decisions;
-  steps 2 to 6 are in: the contract surface, the controller's agent runner with its development
-  and unit launchers, `patches` in the module schema, and the Hermes Agent provider module; steps 7
-  and 8 are not built yet)
+  steps 2 to 6, 9 and 10 are in: the contract surface, the controller's agent runner with its
+  development and unit launchers, `patches` in the module schema, the Hermes Agent provider module
+  and the runner chosen per profile; of step 7 only the gateway's context-window code is in; step 8
+  is a site's overlay, not recorded here)
 - **Date:** 2026-11-09
 - **Amended:** 2026-12-09, decided by the operator: one controller runs both runners and the
   runner is chosen per profile (decision 18, operator decision 12, plan steps 9 and 10). A
