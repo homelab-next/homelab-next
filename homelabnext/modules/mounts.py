@@ -26,6 +26,7 @@ What is not read is listed under "Not seen" in docs/modules/data.md.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import posixpath
 import re
@@ -453,9 +454,11 @@ def _reduce(text: str, role: _Role, local: dict, depth: int) -> list[Any]:
 # --- reading a role --------------------------------------------------------------------------
 
 
+@functools.lru_cache(maxsize=4096)
 def _load(text: str) -> Any:
     """YAML with libyaml where there is one (these are megabytes of task files), held to the
-    shared expansion budget: an alias or merge bomb is refused before it is constructed."""
+    shared expansion budget: an alias or merge bomb is refused before it is constructed.  The
+    mount and the storage rule read the same files, so a document is kept: nothing changes one."""
     if text.count("[") + text.count("{") > 20_000 or re.search(r"^[ \t-]{200}", text, re.M):
         raise ExpansionRefused(problem="nested too deeply")
     loader = getattr(yaml, "CSafeLoader", BudgetedLoader)(text)

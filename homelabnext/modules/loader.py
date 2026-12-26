@@ -1994,7 +1994,8 @@ def _storage_problems(
 ) -> tuple[list[Problem], int]:
     """No module reads or writes another module's storage (ADR-0040 decision 2,
     :mod:`homelabnext.modules.storage`).  An exception is the public tree's counted list, or the
-    site's ``grants.storage``, each entry with why."""
+    site's ``grants.storage``, each entry with why.  A module whose tree has no such list is not
+    judged, as for the other state rules: a crossing it lists would be refused."""
     grants = site.get("grants") if isinstance(site, Mapping) else None
     listed = grants.get("storage") if isinstance(grants, Mapping) else None
     granted = {
@@ -2002,14 +2003,12 @@ def _storage_problems(
         for n, v in (listed.items() if isinstance(listed, Mapping) else ())
         if isinstance(v, list)
     }
-    found = storage.scan(tree.mods, tree.dirs, read, texts)
+    entries = {n: e for n in sorted(tree.mods) if (e := debt.excused(n)) is not None}
+    found = storage.scan(tree.mods, tree.dirs, read, texts, entries.keys())
     out: list[Problem] = []
     excused = 0
-    for n in sorted(tree.mods):
-        entry = debt.excused(n)
-        said, used = storage.judge(
-            n, found.get(n, []), entry[4] if entry else set(), granted.get(n, set())
-        )
+    for n, entry in entries.items():
+        said, used = storage.judge(n, found.get(n, []), entry[4], granted.get(n, set()))
         out += [Problem(n, p) for p in said]
         excused += used
     out += [
@@ -2071,6 +2070,7 @@ def check(
     mounted = mount_roles = unmounted = mount_debt = 0
     state_debt = _StateDebt(tree)
     role_texts: dict[Path, str] = {}
+    unproven: dict[str, str] | None = None
     problems += [
         Problem(
             "modules",
@@ -2104,9 +2104,8 @@ def check(
                 Problem(n, p) for p in mr.module_problems(m, d, dict(slots), load, in_tree_roots)
             ]
             if _in_public_tree(d):
-                problems += [
-                    Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
-                ]
+                unproven = _staging_proof_allowed() if unproven is None else unproven
+                problems += [Problem(n, p) for p in mr.staging_proof_problems(m, unproven)]
             said, unsure = _timer_unit_problems(n, m, d)
             problems += [Problem(n, p) for p in said]
             notes += unsure

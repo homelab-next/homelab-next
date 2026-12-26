@@ -18,10 +18,11 @@ What is not seen is listed in docs/modules/storage.md.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import posixpath
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,19 @@ _CLIENTS = frozenset(
         "redis-cli",
     }
 )
+#: what every command the rules judge has in it: an expression, a runtime's or a client's name
+_JUDGED = re.compile(
+    r"\{\{|docker|podman|nerdctl|psql|pg_dump|pg_restore|mysql|mariadb|mongo|redis-cli"
+)
+#: the keys of a mapping that ``_read`` looks at, a module's by its short name
+_READ_KEYS = frozenset(
+    {
+        *("docker_container_exec", "podman_container_exec", "docker_compose_v2_exec"),
+        *("copy", "cron", "blockinfile", "command", "shell", "raw", "argv"),
+        *("docker_container", "podman_container", "compose_app_name", "container_name"),
+        *("PGHOST", "PGHOSTADDR", "MYSQL_HOST", "login_host"),
+    }
+)
 _TERM = re.compile(r"""('[^'\\]*'|"[^"\\]*")|([A-Za-z_]\w*)""")
 _JOINED = re.compile(
     r"""\s*(?:'[^'\\]*'|"[^"\\]*"|[A-Za-z_]\w*)(?:\s*[~+]\s*(?:'[^'\\]*'|"[^"\\]*"|[A-Za-z_]\w*))*\s*"""
@@ -150,8 +164,35 @@ def database_row(row: Any) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=65536)
+def _short(key: Any) -> str:
+    """A key without its collection, as ``mounts._module_action`` compares it."""
+    return str(key).rpartition(".")[2]
+
+
 def _under(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+class _Roots:
+    """``roots`` (a root to its owner) asked for the first one, in their order, that a path is
+    under: by the path's own ancestors, for there are hundreds of roots and thousands of paths."""
+
+    def __init__(self, roots: Mapping[str, str]) -> None:
+        self._at: dict[str, list[tuple[int, str, str]]] = {}
+        for i, (root, owner) in enumerate(roots.items()):
+            self._at.setdefault(root.rstrip("/"), []).append((i, root, owner))
+
+    def first(self, path: str) -> tuple[str, str] | None:
+        hits: list[tuple[int, str, str]] = []
+        end = len(path)
+        while end >= 0:
+            hits += self._at.get(path[:end], ())
+            end = path.rfind("/", 0, end) if end else -1
+        for _, root, owner in sorted(hits):
+            if _under(path, root):
+                return root, owner
+        return None
 
 
 def _expanded(text: str, role: mounts._Role, memo: dict | None = None, depth: int = 0) -> list[str]:
@@ -402,6 +443,8 @@ def _read(
                     for k, v in block.items() if isinstance(block, Mapping) else ():
                         merged.define(str(k), v)
         for task in mounts._walk(doc):
+            if _READ_KEYS.isdisjoint(map(_short, task)):
+                continue
             for key, contained in _HOST_KEYS.items():
                 if isinstance(task.get(key), str):
                     out.hosts.append((file, task[key], contained, role))
@@ -478,18 +521,18 @@ class _Lines:
                 out.setdefault(f"{_COMPOSE_ROOT}/{project}", min(owners))
         return out
 
-    def path(self, name: str, path: str, theirs: Mapping[str, str]) -> str:
+    def path(self, name: str, path: str, theirs: _Roots) -> str:
         """Why ``name`` may not name ``path``, or ""."""
         roots = mounts.data_roots(name)
         if any(_under(path, r) for r in (*roots, *self.declared.get(name, ()))):
             return ""
         if path == DATA_ROOT:
             return "is every module's data root"
-        for root, owner in theirs.items():
-            if _under(path, root):
-                if _under(path, f"{root}/export") and root in self.roots:
-                    return ""
-                return f"is {owner}'s storage"
+        if held := theirs.first(path):
+            root, owner = held
+            if _under(path, f"{root}/export") and root in self.roots:
+                return ""
+            return f"is {owner}'s storage"
         head = path[len(DATA_ROOT) + 1 :].split("/")[0] if _under(path, DATA_ROOT) else ""
         # ``<own id>{{ suffix }}``: the module's own, under another of its names
         if head.endswith("{…}") and head[:-3] in (name, name.replace("-", "_")):
@@ -502,6 +545,7 @@ class _Lines:
 def _paths(lines: _Lines, module: _Module) -> Iterable[Crossing]:
     name = module.name
     theirs = lines.territory(name)
+    roots = _Roots(theirs)
     for file, text, role in module.texts:
         if "/" not in text:
             continue
@@ -510,11 +554,15 @@ def _paths(lines: _Lines, module: _Module) -> Iterable[Crossing]:
                 path = posixpath.normpath(raw.rstrip("./") or "/").replace(_UNKNOWN, "{…}")
                 if path == DATA_ROOT:
                     continue  # a base to build on: it counts as a mount or an argument, below
-                why = lines.path(name, path, theirs)
+                why = lines.path(name, path, roots)
                 if why:
                     yield Crossing(path, file, why)
     arguments = [(file, words, role) for file, words, _, role in module.commands]
-    arguments += [(file, _words(line), role) for file, line, role in module.scripts]
+    arguments += [
+        (file, _words(line), role)
+        for file, line, role in module.scripts
+        if DATA_ROOT in line or "{{" in line
+    ]
     for file, words, role in arguments:
         if any(v.rstrip("/") == DATA_ROOT for w in words for v in _expanded(w, role)):
             yield Crossing(DATA_ROOT, file, "is every module's data root")
@@ -670,10 +718,16 @@ def _python(line: str) -> list[str]:
 
 
 def _commands(module: _Module) -> Iterable[Crossing]:
-    lines = [(file, words, task, role, True) for file, words, task, role in module.commands]
+    lines = [
+        (file, words, task, role, True)
+        for file, words, task, role in module.commands
+        if any(map(_JUDGED.search, words))
+    ]
     lines += [
         (file, _python(text) if file.endswith(".py") else _words(text), {}, role, False)
         for file, text, role in module.scripts
+        # ``_python`` takes out what stands between double backquotes, which may join a name
+        if _JUDGED.search(text) or "``" in text
     ]
     for file, words, task, role, strict in lines:
         chdir = ""
@@ -701,6 +755,8 @@ def _commands(module: _Module) -> Iterable[Crossing]:
                 what = f"client {' '.join(host.split())}"
                 yield Crossing(what, file, "names a database on another host")
     for file, text, role in module.texts:
+        if "{{" not in text and "://" not in text and "HOST" not in text:
+            continue  # nothing _URL or _HOST_ENV can match, and no expression to become one
         for one in _expanded(text, role):
             for host in (*_URL.findall(_marked(one)), *_HOST_ENV.findall(_marked(one))):
                 host = host.strip("[]").replace(_UNKNOWN, "{…}")
@@ -739,10 +795,14 @@ def scan(
     dirs: Mapping[str, Path],
     reader: Callable[[Path], str] | None = None,
     texts: dict[Path, str] | None = None,
+    judged: Collection[str] | None = None,
 ) -> dict[str, list[Crossing]]:
     """Every module's crossings, one per thing crossed and file.  ``reader``
     reads the files outside ``roles/`` (the loader's) and ``texts`` holds the role files already
-    read, so that a run reads each file once."""
+    read, so that a run reads each file once.  With ``judged`` only those modules' crossings are
+    looked for; the others are read for the names they give their containers."""
+    if judged is not None and not judged:
+        return {}
     texts = {} if texts is None else texts
     read = {n: _read(n, Path(dirs[n]), reader, texts) for n in sorted(mods)}
     lines = _Lines(mods, read)
@@ -757,6 +817,8 @@ def scan(
         module.foreign -= module.projects
     out: dict[str, list[Crossing]] = {}
     for n, module in read.items():
+        if judged is not None and n not in judged:
+            continue
         found = sorted(
             {(c.what, c.file): c for c in (*_paths(lines, module), *_commands(module))}.values()
         )

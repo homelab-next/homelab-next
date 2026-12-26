@@ -45,8 +45,9 @@ and has no row at all. A provider with other rows is not asked for one, since a 
 site's registry and names a service.
 
 An entry that excuses nothing is refused. The public tree's own exceptions are the `crossing:`
-entries of `tools/module_state.allow.yml`. `tools/role_lint.py` (RL017) applies the command and
-client rules to a module's role.
+entries of `tools/module_state.allow.yml`; the modules of a public tree without that file are not
+judged, and the check says so. `tools/role_lint.py` (RL017) applies the command and client rules to
+a module's role.
 
 Not seen:
 

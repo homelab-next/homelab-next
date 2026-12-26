@@ -398,3 +398,47 @@ def test_a_provider_with_rows_for_other_slots_still_renders(monkeypatch) -> None
     assert [a.port for a in _site({"r": other}, data).slot("x", "records")] == [None]
     with pytest.raises(eg.EgressError, match="has a database port"):
         _site({"r": other | {"port": 5432}}, []).slot("x", "records")
+
+
+@pytest.mark.parametrize(("listed", "judged"), [(None, False), ("allow: []\n", True)])
+def test_a_tree_without_the_list_of_exceptions_is_not_judged(tmp_path, listed, judged) -> None:
+    """Its own exceptions are in that list: judged without it, each would be refused."""
+    mods, dirs = _tree(tmp_path / "modules", _command(f"cat {THEIRS}/x"))
+    mods["demo"]["state"] = "private"  # what makes a tree owe the list
+    if listed is not None:
+        (tmp_path / "tools").mkdir()
+        (tmp_path / ld.MODULE_STATE_ALLOW).write_text(listed)
+    tree = ld.Tree(mods, dirs, dict.fromkeys(mods, "public"))
+    debt = ld._StateDebt(tree)
+    assert bool(debt.missing) is not judged
+    said, _ = ld._storage_problems(tree, debt, None, set(mods), None, {})
+    assert [p.where for p in said if THEIRS in str(p)] == (["demo"] if judged else [])
+
+
+def test_only_the_judged_modules_are_looked_at_and_the_others_still_claim_their_names(tmp_path):
+    mods, dirs = _tree(tmp_path, _command("docker exec other-db-1 id"))
+    assert storage.scan(mods, dirs, judged=()) == {}
+    assert storage.scan(mods, dirs, judged={"other"}) == {}
+    assert [c.what for c in storage.scan(mods, dirs, judged={"demo"})["demo"]] == [
+        "exec other-db-1"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "found"),
+    [
+        ("/a", None),
+        ("/a/", ("/a/", "slash")),
+        ("/a/b", ("/a/", "slash")),
+        ("/a/b/c", ("/a/", "slash")),
+        ("/ab/c", None),
+        ("/x/y/z", ("/x/y", "deep")),
+        ("/x/z", ("/x", "wide")),
+        ("x/y", None),
+    ],
+)
+def test_the_first_root_that_holds_a_path_wins(path, found) -> None:
+    roots = {"/a/": "slash", "/x/y": "deep", "/x": "wide", "/a/b": "late"}
+    assert storage._Roots(roots).first(path) == found
+    slow = next(((r, o) for r, o in roots.items() if storage._under(path, r)), None)
+    assert slow == found
