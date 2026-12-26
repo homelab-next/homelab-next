@@ -117,6 +117,10 @@ config:    {<key>: {type, description, default, values, overlay}}
 lifecycle: {install, upgrade, backup, restore, remove: {playbook, export_first, discard_reason, audit}}
 ```
 
+A `scheduler_jobs` timer may name its `unit`, the systemd timer without `.timer`; `hnx modules
+check` refuses a name the role does not give it, and the [decommission audit](decommission.md)
+looks for it.
+
 Defaults, so the common case is short: `lifecycle.upgrade` is `install` (roles are idempotent),
 a host role's `exposure` is `internal` and its `count` 1, an agent's `lanes.production` is `real`,
 `product.display` is `name`, `egress` is `none` when absent, and `purpose` is optional on every
@@ -202,6 +206,7 @@ on one of these pages.
 | [slots, requirements and interfaces](modules/slots.md) | The slot registry (a draft schema; capability descriptor 1.1 when accepted); `requires:` and `prefers:`; Footprint and resources; Interfaces: one owner (`platform/interface` 1.0, a draft schema); Interchange formats; The SOC bundle, by pipeline stage |
 | [contributions, trust tiers, names and agents](modules/contributes.md) | `contributes:` and who approves what; Trust tiers: what selecting a module grants; Names are bound to the module; Agents: one block |
 | [data, lifecycle safety and configuration](modules/data.md) | `data:` and lifecycle safety; `config:`, credentials and identifiers |
+| [another module's storage](modules/storage.md) | Another module's storage |
 | [egress and publishing](modules/egress.md) | Egress and publishing; Egress points (ADR-0033 decision 13) |
 | [TLP labels](modules/tlp.md) | TLP labels (ADR-0033) |
 | [placement, isolation and the supply chain](modules/supply-chain.md) | Placement and isolation; Supply chain; Patches |
@@ -213,7 +218,9 @@ on one of these pages.
 | [the loader at deploy time](modules/loader-deploy.md) | The loader at deploy time |
 | [the apply path](modules/apply.md) | From a selection to Ansible; Running it in an overlay |
 | [what the census gathers](modules/census.md) | What the census gathers |
+| [labelled objects](modules/census-labelled.md) | The readers of SSO clients, DNS records, firewall rules and secret names |
 | [how a swap works](modules/swap-flow.md) | How a swap works, end to end; Swap record 1.2 (draft: `platform/module_swap` 1.0) |
+| [removing a module](modules/remove.md) | `hnx modules remove`: steps, record file, approvals, when it is finished |
 | [the product-name lint](modules/name-lint.md) | The product-name lint (rule 1) |
 | [record changes, migration and follow-ups](modules/follow-ups.md) | Prerequisite record changes; Migration path (no code moves in this draft); Contract follow-ups (per slot); The follow-ups: each one's status; Follow-up ADRs; Open questions |
 

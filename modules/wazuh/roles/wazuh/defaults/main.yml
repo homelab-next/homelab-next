@@ -118,6 +118,11 @@ wazuh_alert_forward_ca_file: ""
 wazuh_alert_source: "svc:{{ wazuh_logical_id }}"
 # the TLP label the manager's own events carry (ADR-0033 decision 5): never taken from the event
 wazuh_alert_tlp: red
+# the alert sender (README, "The alert sender"): true when the manager's release starts no integration script.
+# A service then follows the alert stream and posts the same events to wazuh_alert_forward_url
+wazuh_alert_sender_enabled: false
+# true: its very first start begins after what the stream holds then (alerts of rule tests before a cutover)
+wazuh_alert_sender_from_end: false
 # index lifecycle: the hot index keeps this many days (the lake holds the history)
 wazuh_index_retention_days: 30
 # the manager's own logs (alert and archive streams, rotated daily) are kept this many days

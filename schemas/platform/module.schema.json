@@ -1870,6 +1870,12 @@
               "maxLength": 128,
               "pattern": "^timer:[a-z][a-z0-9_]*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)",
               "description": "A timer of one of the module's OWN roles (timer:<role>/<name>)."
+            },
+            "unit": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^hnx-[a-z0-9]+(?:-[a-z0-9]+)*$(?!\\n)",
+              "description": "The systemd timer's name without .timer, as the role installs it."
             }
           }
         }
@@ -2735,7 +2741,7 @@
                 "$ref": "#/$defs/slug"
               },
               "minItems": 1,
-              "description": "Decommission planes (homelabnext/decommission/planes.py's registry) plus the contributions plane (specified, not implemented: no decommission plane reads it yet); the loader refuses any other name."
+              "description": "Decommission planes (homelabnext/decommission/planes.py's registry) plus the contributions plane, whose target is a module (hnx decommission check --module); the loader refuses any other name."
             }
           },
           "allOf": [

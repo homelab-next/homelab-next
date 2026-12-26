@@ -15,12 +15,13 @@ from pathlib import Path
 import yaml
 
 from homelabnext.recovery import graph
+from homelabnext.recovery import stack as start
 from homelabnext.registry.model import load
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "compose" / "lab-in-a-box" / "docker-compose.yml"
 #: aliases whose row has another name than their capability
-ROWS = {"postgres": "records-db", "orchestration": "orchestrator"}
+ROWS = {**start.ALIASES, "orchestration": "orchestrator"}
 #: (service, waits for) pairs the example registry does not declare
 ONLY_IN_THE_STACK = {
     ("status-hub", "broker"): "the broker has no row in the example registry",

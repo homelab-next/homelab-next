@@ -244,6 +244,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -513,6 +521,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -782,6 +798,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1050,6 +1074,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1318,6 +1350,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1586,6 +1626,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1858,6 +1906,14 @@ argument_specs:
         type: str
         description: The TLP label the posted events carry (the source's declaration, never the event's).
         default: red
+      wazuh_alert_sender_enabled:
+        type: bool
+        description: A service follows the alert stream and posts its alerts to wazuh_alert_forward_url, for a manager release that starts no integration script.
+        default: false
+      wazuh_alert_sender_from_end:
+        type: bool
+        description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
+        default: false
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.

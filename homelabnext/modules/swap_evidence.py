@@ -210,6 +210,12 @@ def _blob(root: Path, sha: str, rel: str, row: tuple[str, str, str, str, str]) -
     return blob.stdout
 
 
+def base_dirs(root: Path, base: str, rel: str) -> list[str]:
+    """The names of the directories directly in ``rel`` at commit ``base`` (none when absent)."""
+    sha = resolve_base(root, base)
+    return [PurePosixPath(r[4]).name for r in _ls(root, sha, _rel(rel) + "/") if r[1] == "tree"]
+
+
 def read_base(root: Path, base: str, rel: str, *, missing_ok: bool = False) -> bytes | None:
     """The bytes of ``rel`` at commit ``base``: a regular blob of at most ``MAX_BYTES``.  Absent
     there is :class:`EvidenceError`, or None with ``missing_ok``."""

@@ -59,7 +59,7 @@ from homelabnext import _paths, paths, tlp
 from homelabnext._schema_text import safe_message
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.modules import guest_hosts as gh
-from homelabnext.modules import labels, mounts, supply
+from homelabnext.modules import labels, mounts, storage, supply
 from homelabnext.modules import patches as pt
 from homelabnext.modules import registry_rows as rr
 from homelabnext.modules import rules as mr
@@ -478,16 +478,17 @@ def _staging_proof_allowed() -> dict[str, str]:
 #: or restore playbook, of private modules that keep data no dataset declares, and of mounts no
 #: dataset and no not_state entry names (ADR-0040 decision 1; tools/allowlist_ratchet.py counts it)
 MODULE_STATE_ALLOW = "tools/module_state.allow.yml"
-#: one module's entries of it: dataset ids, lifecycle steps, an undeclared entry, mounts
-_Debt = tuple[set[str], set[str], bool, set[tuple[str | None, str]]]
+#: one module's entries of it: dataset ids, lifecycle steps, an undeclared entry, mounts, crossings
+_Debt = tuple[set[str], set[str], bool, set[tuple[str | None, str]], set[str]]
 
 
 def _module_state_allowed(root: Path) -> dict[str, _Debt] | None:
-    """Module id to (dataset ids, lifecycle steps, has an undeclared entry, mounts) of the
+    """Module id to (dataset ids, lifecycle steps, has an undeclared entry, mounts, crossings) of the
     ``tools/module_state.allow.yml`` of the tree at ``root``; None when that tree has none.  An
     entry names a module, a reason and exactly one of ``dataset``, ``lifecycle`` (a list of
     ``backup`` and ``restore``, not empty), ``undeclared`` (one line: what the module keeps and
-    where) and ``mount`` (a path, volume name or unresolved expression, as the check prints it).
+    where), ``mount`` (a path, volume name or unresolved expression, as the check prints it) and
+    ``crossing`` (another module's storage it reaches, as the check prints it).
     An expression's entry also names the role ``file`` the check prints it for."""
     path = root / MODULE_STATE_ALLOW
     if not path.is_file():
@@ -503,10 +504,14 @@ def _module_state_allowed(root: Path) -> dict[str, _Debt] | None:
         if not _state_entry(e):
             raise LoaderError(
                 f"{path}: an entry is a module, a reason and one of dataset, lifecycle, "
-                "undeclared and mount (with file for an expression)"
+                "undeclared, mount (with file for an expression) and crossing"
             )
-        datasets, hooks, undeclared, mounted = out.get(e["module"], (set(), set(), False, set()))
-        if "mount" in e:
+        datasets, hooks, undeclared, mounted, crossed = out.get(
+            e["module"], (set(), set(), False, set(), set())
+        )
+        if "crossing" in e:
+            crossed.add(e["crossing"])
+        elif "mount" in e:
             mounted.add((e.get("file"), e["mount"]))
         elif "dataset" in e:
             datasets.add(e["dataset"])
@@ -514,7 +519,7 @@ def _module_state_allowed(root: Path) -> dict[str, _Debt] | None:
             hooks.update(e["lifecycle"])
         else:
             undeclared = True
-        out[e["module"]] = (datasets, hooks, undeclared, mounted)
+        out[e["module"]] = (datasets, hooks, undeclared, mounted, crossed)
     return out
 
 
@@ -524,7 +529,7 @@ def _state_entry(e: Any) -> bool:
     def text(v: Any) -> bool:
         return isinstance(v, str) and bool(v.strip())
 
-    kinds = ("dataset", "lifecycle", "undeclared", "mount")
+    kinds = ("dataset", "lifecycle", "undeclared", "mount", "crossing")
     if not isinstance(e, dict) or set(e) - {"module", "reason", "file", *kinds}:
         return False
     if not text(e.get("module")) or not text(e.get("reason")) or sum(k in e for k in kinds) != 1:
@@ -534,7 +539,7 @@ def _state_entry(e: Any) -> bool:
     if "lifecycle" in e:
         steps = e["lifecycle"]
         return isinstance(steps, list) and bool(steps) and all(s in mr.PRIVATE_HOOKS for s in steps)
-    return text(e.get("dataset", e.get("undeclared", e.get("mount"))))
+    return text(e.get("dataset", e.get("undeclared", e.get("mount", e.get("crossing")))))
 
 
 class _StateDebt:
@@ -574,7 +579,7 @@ class _StateDebt:
             checkout = paths.checkout_root()
             if debt is None and origin == "fixture" and checkout is not None:
                 debt = self._of(checkout)
-        return (debt or {}).get(name, (set(), set(), False, set()))
+        return (debt or {}).get(name, (set(), set(), False, set(), set()))
 
 
 def parse_yaml(text: str) -> Any:
@@ -911,9 +916,24 @@ def module_reader(tree: Tree, budget: Budget | None = None) -> ModuleReader:
     return ModuleReader(tree, budget)
 
 
-# ``contributions`` is the module-level plane (the swap flow audits what a module contributed);
-# every other name must be a registered ``hnx decommission`` plane.
-AUDIT_EXTRA_PLANES = frozenset({"contributions"})  # accepted; no plane audits it yet
+def _timer_unit_problems(mid: str, doc: Doc, mod_dir: Path) -> tuple[list[str], list[str]]:
+    """A ``timer:`` job's ``unit`` is a timer its role names (a unit file, a template or a task).
+    Where the role builds names the evaluator cannot resolve, a note instead of a problem."""
+    out: list[str] = []
+    notes: list[str] = []
+    for job in doc.get("contributes", {}).get("scheduler_jobs", []):
+        if "unit" not in job:
+            continue
+        role = job["timer"].removeprefix("timer:").split("/", 1)[0]
+        names, unread = mounts.timer_names(mid, mod_dir, role)
+        if job["unit"] in names:
+            continue
+        said = f"{job['timer']}: unit {job['unit']} is not a timer role:{role} names"
+        if unread:
+            notes.append(f"{mid}: {said}, but some of its names cannot be resolved")
+        else:
+            out.append(said)
+    return out, notes
 
 
 def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
@@ -921,11 +941,11 @@ def _record_problems(doc: Doc, mod_dir: Path, load) -> list[str]:
     files the rules index into have the shape they index."""
     out: list[str] = []
     c, mid = doc.get("contributes", {}), doc["id"]
-    from homelabnext.decommission.planes import PLANES
+    from homelabnext.decommission.planes import MODULE_PLANES, PLANES
 
     out += labels.authored_label_problems(doc, "module.yml")
 
-    known = set(PLANES) | AUDIT_EXTRA_PLANES
+    known = set(PLANES) | MODULE_PLANES
     audit = doc.get("lifecycle", {}).get("remove", {}).get("audit", [])
     unknown = sorted({a for a in audit if a not in known})
     if unknown:
@@ -1847,7 +1867,7 @@ def volume_problems(
     for n in sorted(sel):
         if n in tree.mods:
             named[n] = set(mounts.declared(tree.mods[n]))
-            gaps[n] = {m for _, m in (debt.excused(n) or (set(), set(), False, set()))[3]}
+            gaps[n] = {m for _, m in (debt.excused(n) or (set(), set(), False, set(), set()))[3]}
     paths = {p for v in named.values() for p in v if p.startswith("/")}
     gap_paths = {p for v in gaps.values() for p in v if p.startswith("/")}
     roots = {r: n for n in sorted(tree.mods) for r in mounts.data_roots(n)}
@@ -1969,6 +1989,35 @@ def labelled_problems(sel: Mapping[str, Doc], inventory: Doc) -> list[Problem]:
     return out
 
 
+def _storage_problems(
+    tree: Tree, debt: _StateDebt, site: Doc | None, known: set[str], read, texts
+) -> tuple[list[Problem], int]:
+    """No module reads or writes another module's storage (ADR-0040 decision 2,
+    :mod:`homelabnext.modules.storage`).  An exception is the public tree's counted list, or the
+    site's ``grants.storage``, each entry with why.  A module whose tree has no such list is not
+    judged, as for the other state rules: a crossing it lists would be refused."""
+    grants = site.get("grants") if isinstance(site, Mapping) else None
+    listed = grants.get("storage") if isinstance(grants, Mapping) else None
+    granted = {
+        str(n): {e["what"] for e in v if isinstance(e, Mapping) and isinstance(e.get("what"), str)}
+        for n, v in (listed.items() if isinstance(listed, Mapping) else ())
+        if isinstance(v, list)
+    }
+    entries = {n: e for n in sorted(tree.mods) if (e := debt.excused(n)) is not None}
+    found = storage.scan(tree.mods, tree.dirs, read, texts, entries.keys())
+    out: list[Problem] = []
+    excused = 0
+    for n, entry in entries.items():
+        said, used = storage.judge(n, found.get(n, []), entry[4], granted.get(n, set()))
+        out += [Problem(n, p) for p in said]
+        excused += used
+    out += [
+        Problem("site", f"grants.storage.{n}: there is no module {n}")
+        for n in sorted(set(granted) - known)
+    ]
+    return out, excused
+
+
 # ----------------------------------------------------------------------------- the check
 
 
@@ -2020,6 +2069,8 @@ def check(
     listed = unhooked = unnamed = 0
     mounted = mount_roles = unmounted = mount_debt = 0
     state_debt = _StateDebt(tree)
+    role_texts: dict[Path, str] = {}
+    unproven: dict[str, str] | None = None
     problems += [
         Problem(
             "modules",
@@ -2053,13 +2104,15 @@ def check(
                 Problem(n, p) for p in mr.module_problems(m, d, dict(slots), load, in_tree_roots)
             ]
             if _in_public_tree(d):
-                problems += [
-                    Problem(n, p) for p in mr.staging_proof_problems(m, _staging_proof_allowed())
-                ]
+                unproven = _staging_proof_allowed() if unproven is None else unproven
+                problems += [Problem(n, p) for p in mr.staging_proof_problems(m, unproven)]
+            said, unsure = _timer_unit_problems(n, m, d)
+            problems += [Problem(n, p) for p in said]
+            notes += unsure
             excused = state_debt.excused(n)
             if excused is not None:
                 problems += [Problem(n, p) for p in mr.state_problems(m, d, load, *excused[:3])]
-                found, unread, scanned = mounts.scan(n, d)
+                found, unread, scanned = mounts.scan(n, d, role_texts)
                 said, used = mounts.judge(m, found, unread, excused[3])
                 problems += [Problem(n, p) for p in said]
                 mounted += len(found)
@@ -2109,6 +2162,15 @@ def check(
     ins = inputs(vtree, load)
     problems += [Problem("modules", p) for p in mr.tree_problems(valid, vtree.dirs, load)]
     problems += _core_problems(vtree, ins, core, load)
+    said, excused_crossings = _storage_problems(
+        vtree, state_debt, site, set(tree.mods), load.text, role_texts
+    )
+    problems += said
+    if excused_crossings:
+        notes.append(
+            f"{excused_crossings} crossing(s) into another module's storage are excused "
+            f"(grants.storage, {MODULE_STATE_ALLOW})"
+        )
     if not tree.mods:
         notes.append("no module manifests were found under the given roots")
     if site is None and empty_selection:
@@ -2243,6 +2305,11 @@ def _runtime(
     if "volumes" in inventory.get("not_gathered", []) or "volumes" not in inventory:
         skipped.append("volumes")
     skipped += unread_labelled(inventory)
+    for kind, part in sorted(inventory.get("partly_read", {}).items()):
+        read = part["hosts"] - len(part["not_read"])
+        notes.append(
+            f"{kind}: compared on {read} of {part['hosts']} hosts (the others' were not read)"
+        )
     notes += volume_problems(vtree, site, sel, inventory)[1]
     if skipped:
         notes.append(

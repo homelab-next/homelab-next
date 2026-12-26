@@ -484,7 +484,8 @@ started until step 6 passes.
    loader and the role's hooks; an upgrade without the identity header or with a foreign
    `Origin` is refused; the record's `user` is the header's username. On the lab: the page asks
    "what is in the queue right now" and "what is open on case N". *Proves:* D1 and D2.
-   *State: built, and in use on the lab since 2026-12-14; step 6 is open.* **Built:** `modules/parley` (a
+   *State: built, and in use on the lab since 2026-12-14; of step 6 only the session under the
+   operator's own username is open.* **Built:** `modules/parley` (a
    provider of the new provisional slot `voice`: role, edge admission table, unit, hooks, registry row
    `auth: idp` with roles, README), the origin fix (`public_url`, below), `GET /health`, the shared
    probe `conform.adapters.voice`, the model-store engine `stt-server` (`model_store` schema 1.2,
@@ -629,8 +630,11 @@ run in a browser. (e) The energy check stands in for Silero VAD. (f) `tts.timeou
 
 ### 2026-12-25: accepted before step 6
 
-The operator accepted this record on 2026-12-25, before step 6 of the implementation plan. Step 6 is still open and is the
-proof that remains. On the same day the operator answered that the details of a case stay on the case page and are not sent
-as a phone message, so step 6 is proven without that part (D4's delivery by ntfy). The test that records a session under
-the operator's own username (D5) is still to be done. The drafts stay drafts until step 6: the slot `voice` stays
-provisional, and the event and the record's JSON Schema are still to be written.
+The operator accepted this record on 2026-12-25. The spoken test of step 6 had run on the lab the evening before, on
+2026-12-24, and passed on the page's own engine: D1, D2, D3, and D4 on the screen, with a median of 3.9 s to the first sound of a
+case question. The second engine gives the right answers too, but its case question takes 5.0 s where under 5 is the aim;
+the page does not use it. On 2026-12-25 the operator answered that the details of a case stay on the case page and are not sent
+as a phone message, so step 6 is proven without that part (D4's delivery by ntfy).
+
+One part of step 6 remains: a question the operator speaks themself, recorded under their own username (D5). Until then the
+drafts stay drafts: the slot `voice` is provisional, and the event and the record's JSON Schema are still to be written.

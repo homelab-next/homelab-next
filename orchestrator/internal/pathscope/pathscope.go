@@ -16,7 +16,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/pathin"
 )
@@ -39,22 +38,6 @@ type Scope struct {
 // cleaning, like any other path outside the scope.
 func cleanRelPath(p string) string {
 	return path.Clean(strings.TrimPrefix(p, "/"))
-}
-
-// maxEchoedPath bounds a caller-supplied path quoted back in an error, so a huge path does not
-// become a huge error on every call.
-const maxEchoedPath = 256
-
-// clipPath cuts p to maxEchoedPath bytes on a rune boundary and appends its full length.
-func clipPath(p string) string {
-	if len(p) <= maxEchoedPath {
-		return p
-	}
-	cut := maxEchoedPath
-	for cut > 0 && !utf8.RuneStart(p[cut]) {
-		cut--
-	}
-	return fmt.Sprintf("%s...[%d bytes]", p[:cut], len(p))
 }
 
 // scopeEntry returns a scope prefix as hasAnyPrefix matches it: cleaned, so "a//b/" or "a/./b/"
@@ -109,7 +92,7 @@ func CheckWrite(scope Scope, p string) error {
 	if hasAnyPrefix(clean, scope.WritablePrefixes) {
 		return nil
 	}
-	return fmt.Errorf("%w: %q is not under any writable prefix", ErrDenied, clipPath(p))
+	return fmt.Errorf("%w: %q is not under any writable prefix", ErrDenied, pathin.ClipPath(p))
 }
 
 // CheckRead returns nil when p, cleaned, lies under a writable or a readable prefix of scope, and
@@ -124,7 +107,7 @@ func CheckRead(scope Scope, p string) error {
 	if hasAnyPrefix(clean, scope.WritablePrefixes) || hasAnyPrefix(clean, scope.ReadablePrefixes) {
 		return nil
 	}
-	return fmt.Errorf("%w: %q is not under any readable or writable prefix", ErrDenied, clipPath(p))
+	return fmt.Errorf("%w: %q is not under any readable or writable prefix", ErrDenied, pathin.ClipPath(p))
 }
 
 // checkedPath returns p cleaned, or the refusal of a path holding a character no prefix may hold
@@ -135,11 +118,11 @@ func CheckRead(scope Scope, p string) error {
 // .env.
 func checkedPath(p string) (string, error) {
 	if strings.ContainsAny(p, "\\\x00") || strings.ContainsFunc(p, isControl) {
-		return "", fmt.Errorf("%w: %q holds a backslash, a NUL or a control or line-break character", ErrDenied, clipPath(p))
+		return "", fmt.Errorf("%w: %q holds a backslash, a NUL or a control or line-break character", ErrDenied, pathin.ClipPath(p))
 	}
 	clean := cleanRelPath(p)
 	if !pathin.Climbs(clean) && HasHiddenSegment(clean) {
-		return "", fmt.Errorf("%w: %q names a hidden file or directory (.git, .env, ...)", ErrDenied, clipPath(p))
+		return "", fmt.Errorf("%w: %q names a hidden file or directory (.git, .env, ...)", ErrDenied, pathin.ClipPath(p))
 	}
 	return clean, nil
 }
@@ -184,29 +167,29 @@ func ShadowMarked(v string) bool { return shadowTokenRe.MatchString(v) }
 // a tree's zones to it.
 func validatePrefix(prefix string) error {
 	if prefix == "" || prefix != strings.TrimSpace(prefix) {
-		return fmt.Errorf("%w: %q is empty or has surrounding space", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q is empty or has surrounding space", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	if strings.HasPrefix(prefix, "/") || strings.HasPrefix(prefix, "~") || strings.ContainsAny(prefix, "\\\x00") {
-		return fmt.Errorf("%w: %q must be a plain relative path", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q must be a plain relative path", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	if pathin.HasDotDot(prefix) {
-		return fmt.Errorf("%w: %q holds a \"..\" segment", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q holds a \"..\" segment", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	if HasHiddenSegment(prefix) {
-		return fmt.Errorf("%w: %q names a hidden file or directory (.git, .env, ...)", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q names a hidden file or directory (.git, .env, ...)", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	if strings.ContainsFunc(prefix, isControl) {
-		return fmt.Errorf("%w: %q holds a control or line-break character", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q holds a control or line-break character", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	clean := path.Clean(prefix)
 	if clean == "." {
-		return fmt.Errorf("%w: %q names the root", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q names the root", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	// a prefix is compared as written, so it must already be clean: "a//b/x/" and "a/./b/x/"
 	// name a/b/x/ to the filesystem but not to a string comparison (a lane check, Within, a
 	// lookup by prefix). One trailing "/" is the only spelling difference allowed
 	if trimmed := strings.TrimSuffix(prefix, "/"); clean != trimmed {
-		return fmt.Errorf("%w: %q is not a clean path (write it as %q)", ErrBadPrefix, clipPath(prefix), clean+strings.Repeat("/", len(prefix)-len(trimmed)))
+		return fmt.Errorf("%w: %q is not a clean path (write it as %q)", ErrBadPrefix, pathin.ClipPath(prefix), clean+strings.Repeat("/", len(prefix)-len(trimmed)))
 	}
 	return nil
 }
@@ -215,7 +198,7 @@ func validatePrefix(prefix string) error {
 // as written.
 func dirSuffix(prefix string) error {
 	if !strings.HasSuffix(prefix, "/") {
-		return fmt.Errorf("%w: %q must end in \"/\" (it names a directory)", ErrBadPrefix, clipPath(prefix))
+		return fmt.Errorf("%w: %q must end in \"/\" (it names a directory)", ErrBadPrefix, pathin.ClipPath(prefix))
 	}
 	return nil
 }

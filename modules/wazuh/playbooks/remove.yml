@@ -16,6 +16,22 @@
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ wazuh_dir | default('/opt/compose/wazuh') }}/docker-compose.yml", down]
       changed_when: true
+    - name: Is the alert sender installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/hnx-wazuh-alert-sender.service
+      register: wazuh_remove_sender
+    - name: Stop the alert sender and delete its unit and its credential
+      when: wazuh_remove_sender.stat.exists
+      block:
+        - name: Stop and disable the alert sender
+          ansible.builtin.command:
+            argv: [systemctl, disable, --now, hnx-wazuh-alert-sender.service]
+          changed_when: true
+        - name: Delete its unit and its credential
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: [/etc/systemd/system/hnx-wazuh-alert-sender.service, /etc/hnx-wazuh-alert-sender]
     - name: Delete the credentials the containers were given
       ansible.builtin.file:
         path: "{{ item }}"

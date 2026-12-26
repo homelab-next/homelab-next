@@ -44,6 +44,7 @@ contributes:
     - file: roles/retro_hunt
   scheduler_jobs:
     - timer: timer:retro_hunt/retro-hunt-run
+      unit: hnx-retro-hunt-run
   preflight:
     - {role: role:retro_hunt, hook: readiness}
   docs:

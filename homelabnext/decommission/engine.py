@@ -35,6 +35,8 @@ def render(report: Report, strict: bool = False) -> str:
     for r in report.results:
         lines.append(f"  [{r.status.value:<7}] {r.plane}: {r.detail}")
         lines += [f"             - {i}" for i in r.items]
+    if report.not_proven:
+        lines.append(f"not proven: {', '.join(report.not_proven)}")
     lines.append(f"verdict: {report.verdict(strict)}")
     return "\n".join(lines)
 

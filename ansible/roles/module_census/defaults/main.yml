@@ -30,3 +30,28 @@ module_census_catalog_api_root: /catalog
 # 0600): read there as root and sent only to the loopback address above, never to the controller.
 # Empty: no token.  Set only with module_census_catalog_url.
 module_census_catalog_token_file: ""
+# The labelled objects a module creates in other systems (docs/modules/census.md, "Labelled
+# objects").  Every reader is off until it is set up.  A reader that is set up and cannot read
+# fails the census; it never answers an empty list.  Each *_secret_ref is a secret: reference to
+# that reader's own read-only identity, resolved on the controller and sent on the reader's stdin,
+# never as an argument; set it on the one host that should ask.
+# The SSO clients: the provider module's id (modules/<id>/census/<id>_read.py), its settings
+# (address, port, server_name, cafile, realm, client_id), and the client's secret.
+module_census_sso_reader: ""
+module_census_sso_settings: {}
+module_census_sso_secret_ref: ""
+# The DNS records: the provider module's id, its settings (address: the API's URL, https, or
+# http to a loopback address only), its token.
+module_census_dns_reader: ""
+module_census_dns_settings: {}
+module_census_dns_secret_ref: ""
+# The secrets' names and owners: the secret store's role (ansible/roles/<name>/files/census_read.py,
+# with the policy its identity needs beside it), the settings (address, an https URL; cafile;
+# mount; role_id; namespaces, {<namespace>: hnx:core or hnx:site} for those that are no module's)
+# and the AppRole's secret_id.
+module_census_secrets_reader: ""
+module_census_secrets_settings: {}
+module_census_secrets_secret_ref: ""
+# true: this host's firewall ruleset is listed (nft -j list ruleset, which needs root), names and
+# hnx: comments only.
+module_census_firewall_become: false

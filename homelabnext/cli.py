@@ -313,7 +313,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "covered by a swap record in the change)|tlp-backfill (the statements that label a lake "
         "table's rows stored before its tlp column)|providers (each selected slot instance's "
         "provider module, version and licence)|patch-build (a provider's listed patches applied "
-        "to its hash-verified artifact, each result held to its digest)",
+        "to its hash-verified artifact, each result held to its digest)|remove (take a module out: "
+        "the plan, or with --run its export and playbook; it deletes nothing itself)",
         lambda a: importlib.import_module("homelabnext.modules.cli").main(a),
     ),
     "custom": (

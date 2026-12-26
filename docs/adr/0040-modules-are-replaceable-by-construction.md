@@ -2,8 +2,8 @@
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 6
-build_total: 14
+build_done: 10
+build_total: 15
 ---
 # ADR-0040: Make modules replaceable by construction
 
@@ -411,7 +411,7 @@ nothing implements it.
 
 ### Status of the build (2026-12-25)
 
-Plan steps against the tree. Rows 2, 3, 4, 5, 7, 9, 10, 13 and 16 were checked on 2026-12-25, the others
+Plan steps against the tree. Rows 2, 3, 4, 5, 7, 9, 10, 11, 13 and 16 were checked on 2026-12-25, the others
 on 2026-12-19. "Built" means present in homelab-next. The numbers are the steps above; the status
 line above is unchanged.
 
@@ -422,13 +422,14 @@ line above is unchanged.
 | 3 Undeclared volumes and the backup manifest clause | Built. `hnx modules check` reads the roles (`homelabnext/modules/mounts.py`); what they miss today is counted as `mount:` entries in `tools/module_state.allow.yml`. What it does not see is listed under "Not seen" in docs/modules/data.md. `compose_app`'s manifest names named volumes; some roles that write their own manifest leave paths outside the data root out of it |
 | 4 Census `volumes` | Built. `module_census` lists names (the role's `data_volumes` module) and `hnx modules check --running` flags what no selected module declares. It runs as root only with `module_census_volumes_become`; without it a host whose connection user may not ask the container engine reports its volumes and binds as not gathered. Docs: docs/modules/census.md |
 | 5 Status hub through a status source | Built. `hnx orchestration status-source` writes the file and `hnx status serve --orchestration-source` reads it; `--orchestration` is the deprecated alias, and `tests/status/test_status_no_foreign_sqlite.py` is the guard |
-| 6 Cross-module storage rules | Not built |
+| 6 Cross-module storage rules | Built. `hnx modules check` refuses a path in another module's storage, a command in another's container and a database client aimed elsewhere (`homelabnext/modules/storage.py`; role lint RL017), and the egress generator opens a database's port only along a requires or prefers edge. No in-tree module crosses; a site excuses its own under `grants.storage`, and the public tree under `crossing:` in `tools/module_state.allow.yml`. What it does not see: docs/modules/storage.md |
 | 7 Export and import on records, cases, secrets and projects | Partly built. Records, cases and projects have portable fakes (`conformance/fakes/portable.py`) that the `migration` suite round-trips. Their protocols have no `export` or `import_` of their own; secrets has none, and there is no encrypted export and no coverage test |
 | 8 Export and import on the remaining stateful protocols | Not built. `MIGRATION_PROOF` in `tests/modules/test_import_validation.py` marks most slots "reference" |
 | 9 Label carriers | Partly built. `homelabnext/modules/labels.py` names the carriers and reserved labels, the loader refuses an authored label, and the realm generator and the egress ruleset stamp theirs. Nothing writes the DNS ownership marker or the secret metadata key; dashboards and alert rules wait for a first provider |
-| 10 Census of labelled kinds | Partly built. `hnx modules check --running` judges labelled SSO clients, DNS records, firewall rules and secrets, and there are read adapters for the IdP and DNS providers (`modules/*/census/`). No role runs an adapter, and firewall and secrets have none |
-| 11 The `contributions` plane | Not built. The loader accepts the name and no plane audits it (`AUDIT_EXTRA_PLANES` in `homelabnext/modules/loader.py`); `hnx decommission` takes a guest name only (`homelabnext/decommission/cli.py`) |
-| 12, 14, 15 `hnx modules remove` and `replace` | Not built. `hnx modules` has check, render, gather, providers, catalog-tables, review-tier, swap-check, tlp-backfill, patch-build and swap-gate (`homelabnext/modules/cli.py`). Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
+| 10 Census of labelled kinds | Built, off until a site sets a reader up. The census role runs the SSO and DNS adapters, a secret-name reader (metadata only; the namespace carries the owner until something writes the key) and a firewall ruleset reader (as root, per host), and `hnx modules check --running` judges them. Dashboards and alert rules wait for a first provider |
+| 11 The `contributions` plane | Built. `hnx decommission check --module ID` (`homelabnext/decommission/contributions.py`) takes the module's manifest from the base commit and reads the census and the snapshot's secret names. It has nothing to read for firewall rules and secrets (no adapter), the SSO and DNS adapters are run by no role, and dashboards and alert rules have no carrier: those kinds are `SKIP`. Data left in volumes is `REVIEW`. Docs: docs/decommission.md |
+| 12 `hnx modules remove` | Built (`homelabnext/modules/remove.py`, docs/modules/remove.md). It writes reconcile lists and deletes nothing. A removal of a module that declares firewall rules, secrets, SSO clients or DNS records ends open until step 10 reads them. Tombstones are recorded, not yet enforced |
+| 14, 15 `hnx modules replace` | Not built. Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
 | 13 Identifier lint | Built. `tools/product_name_lint.py --identifiers` runs in `make gates`, with its reviewed list in `tools/identifier_names.allow.yml`, counted by the allowlist ratchet. The overlay's own job is not in this repository |
 | 16 Views and rebuilds | Not built. A dataset can declare `view_of`, `rebuild_from` and `recovery: rebuild`; no module declares a view and no swap waits for a rebuild |
 
