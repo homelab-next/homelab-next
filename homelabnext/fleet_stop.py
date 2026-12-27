@@ -7,7 +7,7 @@ The points come from a YAML file (``--config`` or ``HNX_FLEET_CONFIG``)::
     points:
       controller:
         url: https://orchestrator.example.com
-        stop_file: /etc/hnx/fleet-stop/stop       # on that host; this is the default
+        stop_file: /etc/hnx-fleet-stop/stop       # on that host; this is the default
         token_env: HNX_FLEET_STOP_TOKEN           # or token_file; scope stop (or admin)
         start_token_file: /path/to/admin-token    # or start_token_env; scope admin
         ca_file: /path/to/ca.pem                  # optional
@@ -44,7 +44,7 @@ from homelabnext._http import check_plaintext, credential_opener, read_bounded
 __all__ = ["main"]
 
 CONFIG_ENV = "HNX_FLEET_CONFIG"
-STOP_FILE = "/etc/hnx/fleet-stop/stop"
+STOP_FILE = "/etc/hnx-fleet-stop/stop"
 COVERED = ("controller", "gateway")
 NOT_COVERED = ("broker",)
 _HEALTH = {"gateway": "/healthz"}  # else /health

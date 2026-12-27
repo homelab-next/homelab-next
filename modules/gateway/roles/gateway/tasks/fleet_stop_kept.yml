@@ -27,15 +27,17 @@
   register: gateway_old_dir
   when: gateway_old_stop_dir != ''
 
-# a missing directory reads as stopped; only a first install creates it
+# Only a first install creates it. A running container keeps the directory it started with, so one that
+# was removed and made again is not the one it reads until the container is restarted.
 - name: Refuse to run over a stop file directory that has gone
   ansible.builtin.assert:
     that: gateway_old_dir.stat.isdir | default(false)
     quiet: true
     fail_msg: >-
       gateway: the stop file directory {{ gateway_old_stop_dir }} is missing or is no directory,
-      which holds the fleet stopped, and creating it here would start the fleet again. Make it by
-      hand as root (install -d -m 0755), with a file named stop in it if the fleet stays stopped.
+      so nobody can tell here whether the fleet is meant to be stopped, and creating it here would
+      start the fleet again. Make it by hand as root (install -d -m 0755), with a file named stop in
+      it if the fleet stays stopped, and restart the gateway's container, which still has the old one.
   when: gateway_old_stop_dir != ''
 
 - name: Look for that stop file

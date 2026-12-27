@@ -268,6 +268,11 @@ record is written.
 A switch that cannot be read (a directory at the name, no permission, a half-written flag, a
 missing stop directory) reads as stopped at scope `all`. A restart stays stopped.
 
+**In a container, use the file, never the directory.** A running container keeps the directory it
+started with: removing the directory on the host stops nothing, Docker makes an empty one at the next
+start of the container, and a stop file in a directory that was removed and made again is not seen
+until the container is restarted. Check with `GET /healthz`.
+
 | Route | Key | Does |
 |---|---|---|
 | `POST /admin/fleet/stop?scope=agents\|all` | stop or admin | stops; a scope only widens |

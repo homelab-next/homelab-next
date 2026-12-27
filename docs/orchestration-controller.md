@@ -104,7 +104,7 @@ the same without the build; it needs no network beyond loopback.
 To stop every agent run (ADR-0047 decision 11; the controller and the [gateway](llm-gateway.md#fleet-stop)
 have a stop, the broker not yet):
 
-1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx/fleet-stop/stop`
+1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx-fleet-stop/stop`
 2. Or from your terminal: `hnx fleet stop --config fleet.yml`
 3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
 4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
@@ -126,7 +126,8 @@ switch that cannot be read, a missing directory of the stop file included, reads
 restart stays stopped. A database from before a stop has a clear flag: the role's `restore`
 refuses to install one while the flag is set, unless the stop file is there (a copy put back by
 hand is not checked). The role also refuses a run that would move or drop `fleet_stop_file` while
-that file exists. A release without the fleet stop knows neither switch: rolling back to one
+that file exists, one that would make its missing directory again, and a directory the service
+user cannot reach. A release without the fleet stop knows neither switch: rolling back to one
 starts the fleet.
 
 **Routes.** `POST /admin/fleet/stop` and `GET /admin/fleet` need the `stop` scope (or `admin`);

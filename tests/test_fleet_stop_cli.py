@@ -120,7 +120,7 @@ def test_start_names_the_stop_file_that_still_holds(tmp_path, capsys):
     stub.flag = stub.stop_file = True
     with serve(stub) as url:
         code, text = run(capsys, "start", "--config", config(tmp_path, url))
-    assert code == 1 and "sudo rm /etc/hnx/fleet-stop/stop" in text
+    assert code == 1 and "sudo rm /etc/hnx-fleet-stop/stop" in text
 
 
 @pytest.mark.parametrize("break_it", ["refused", "wrong-token", "unreachable", "no-token"])
@@ -140,7 +140,7 @@ def test_a_stop_that_did_not_happen_exits_non_zero_with_the_hand_way(
     if break_it == "unreachable":  # the server is closed now
         code, text = run(capsys, "stop", "--config", config(tmp_path, url))
     assert code == 1 and "NOT STOPPED" in text
-    assert "sudo touch /etc/hnx/fleet-stop/stop" in text
+    assert "sudo touch /etc/hnx-fleet-stop/stop" in text
 
 
 def test_a_listed_point_with_no_stop_is_never_reported_stopped(tmp_path, capsys):
@@ -195,7 +195,7 @@ def test_an_unreachable_gateway_fails_the_stop_with_the_hand_way(tmp_path, capsy
     with serve(controller) as c_url:
         code, text = run(capsys, "stop", "--config", both(tmp_path, c_url, g_url))
     assert code == 1 and "gateway: NOT STOPPED" in text and controller.flag
-    assert "sudo touch /etc/hnx/fleet-stop/stop" in text
+    assert "sudo touch /etc/hnx-fleet-stop/stop" in text
 
 
 def test_no_credential_goes_over_plaintext_to_another_host(tmp_path, capsys, monkeypatch):
@@ -236,4 +236,4 @@ def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path,
         assert code == 0 and "stop-file: set" in text
     else:
         assert code == 1 and "NOT STORED" in text
-        assert "sudo touch /etc/hnx/fleet-stop/stop" in text
+        assert "sudo touch /etc/hnx-fleet-stop/stop" in text
