@@ -1041,3 +1041,12 @@ def test_only_a_first_install_creates_the_stop_directory(tmp_path):
         r, _ = main(tmp_path, **args)
         assert r.returncode != 0 and "would start the fleet again" in r.stdout, r.stdout
         assert not stop.exists()
+
+
+def test_a_stop_directory_that_is_a_link_is_a_directory(tmp_path):
+    real, link = tmp_path / "real-stop", tmp_path / "fleet-stop"
+    real.mkdir(mode=0o755)
+    link.symlink_to(real)
+    for _ in range(2):  # the first deploy, and one over the installed application
+        r, _env = stop_main(tmp_path, link, gateway_spec=stop_spec(tmp_path))
+        assert r.returncode == 0 and link.is_symlink(), r.stdout + r.stderr

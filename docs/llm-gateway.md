@@ -252,10 +252,13 @@ and spends nothing.
 
 | Scope | Refused | Served |
 |---|---|---|
-| `agents` (default) | keys owned by a profile, keys with `run_binding` (`required` or `optional`) | service, admin and telemetry keys |
+| `agents` (default) | keys owned by a profile, keys with `run_binding` (`required` or `optional`), keys marked `agent: true` | service, admin and telemetry keys |
 | `all` | those and every service key | admin and telemetry keys |
 
-A call already sent upstream finishes. Nothing new is sent: a call waiting to be admitted, a retry
+A key that carries agent traffic without a run token is served at scope `agents` unless its spec
+entry says `agent: true`; `render` and `--check` list both kinds by alias.
+
+A call whose sending upstream has begun (dialling included) counts as sent and finishes. Nothing new is sent: a call waiting to be admitted, a retry
 and a fallback are all refused. The log names the refused key, at most once a second; no usage
 record is written.
 

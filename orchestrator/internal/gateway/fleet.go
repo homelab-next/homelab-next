@@ -33,10 +33,10 @@ func (s *Server) fleetState() fleetBody {
 	return fleetBody{st, scope}
 }
 
-// carriesAgents says whether the key carries agent traffic: a profile owns it, or it is bound to run
-// tokens (optional: a backend-level key; required: a run's own calls).
+// carriesAgents says whether the key carries agent traffic: a profile owns it, the config marks it
+// (agent), or it is bound to run tokens (optional: a backend-level key; required: a run's own calls).
 func carriesAgents(k *Key) bool {
-	return strings.HasPrefix(k.Owner, "profile:") || k.binding() != bindingNone
+	return strings.HasPrefix(k.Owner, "profile:") || k.Agent || k.binding() != bindingNone
 }
 
 // fleetAdmits says whether c may be served now. The admin and telemetry keys always are, so the

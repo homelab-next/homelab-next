@@ -1925,3 +1925,22 @@ def test_the_fleet_stop_key_is_rendered_only_for_a_spec_that_has_it(tmp_path):
 def test_a_bad_fleet_stop_block_is_refused(tmp_path, block, words):
     with pytest.raises(gw.GatewaySpecError, match=words):
         gw.load_spec(make_spec(tmp_path, fleet_stop=block))
+
+
+def test_a_key_marked_agent_is_rendered_and_listed_as_an_agents(tmp_path):
+    keys = spec_doc()["keys"]
+    assert not any("agent" in k for k in json.loads(
+        gw.render_file(make_spec(tmp_path, fleet_stop=STOP_BLOCK))[gw.NEUTRAL])["keys"])  # fmt: skip
+    keys[0]["agent"] = True
+    path = make_spec(tmp_path, keys=keys, fleet_stop=STOP_BLOCK)
+    files = gw.render_file(path)
+    rows = {k["alias"]: k for k in json.loads(files[gw.NEUTRAL])["keys"]}
+    assert rows["local-agent"]["agent"] is True and "agent" not in rows["cloud-tool"]
+    spec = gw.load_spec(path)
+    assert gw.audit(files, spec) == []
+    agents, services = gw.fleet_report(spec)
+    assert agents.endswith("local-agent") and services.endswith("cloud-tool")
+    assert gw.fleet_report(gw.load_spec(make_spec(tmp_path, keys=keys))) == []
+    keys[0]["agent"] = "yes"
+    with pytest.raises(gw.GatewaySpecError, match="agent must be true or false"):
+        gw.load_spec(make_spec(tmp_path, keys=keys))

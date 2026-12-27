@@ -687,7 +687,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
    the gateway's stop file, stop flag, stop key and routes, `hnx fleet` for both with `--scope all`,
    and the `fleet-stop` feature of `orchestration-features` and `inference`. Not in: the broker, the
    drill job and the UPS hook. A run admitted but not started goes back to the queue rather than
-   being cancelled. A gateway call already sent upstream finishes.*
+   being cancelled. A gateway call whose sending has begun counts as sent and finishes.*
 10. **Task evals.** This step adds `hnx evals run|check`, the graders, the `harness` mode,
     and a suite for every example agent, with `hnx evals check` in `make check`. Its tests prove
     that each grader catches its mutant, that a change to a prompt, a profile, a pin or a fixture

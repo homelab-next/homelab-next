@@ -48,6 +48,8 @@ STOP_FILE = "/etc/hnx-fleet-stop/stop"
 COVERED = ("controller", "gateway")
 NOT_COVERED = ("broker",)
 _HEALTH = {"gateway": "/healthz"}  # else /health
+#: fleetstop's reasons of a stop its flag has not taken
+_UNSTORED = ("the stop could not be stored", "a stop is being stored")
 _KEYS = frozenset(
     {"url", "stop_file", "ca_file", "token_env", "token_file", "start_token_env",
      "start_token_file"}
@@ -58,6 +60,10 @@ _LIMIT = 1 << 16
 
 class ConfigError(ValueError):
     pass
+
+
+class NoFleetStop(ValueError):
+    """The gateway's health has no ``fleet_stopped``: an old release, or one not set up for it."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +146,9 @@ def _call(point: Point, method: str, path: str, token: str | None) -> dict[str, 
         raise ValueError(f"not reached ({type(reason).__name__})") from None
     except ValueError:
         raise ValueError(f"{method} {path}: the answer is not what was expected") from None
+    health = point.name == "gateway" and path == _HEALTH["gateway"]
+    if health and isinstance(doc, dict) and "fleet_stopped" not in doc:
+        raise NoFleetStop("this gateway has no fleet stop (its /healthz has no fleet_stopped)")
     if not isinstance(doc, dict) or not isinstance(doc.get("fleet_stopped"), bool):
         raise ValueError(f"{method} {path}: the answer has no fleet_stopped")
     return doc
@@ -167,8 +176,11 @@ def _describe(doc: Mapping[str, Any]) -> str:
 
 
 def _health(point: Point) -> tuple[dict[str, Any] | None, str]:
+    """The health document and its description; NoFleetStop is the caller's to handle."""
     try:
         doc = _call(point, "GET", _HEALTH.get(point.name, "/health"), None)
+    except NoFleetStop:
+        raise
     except ValueError as exc:
         return None, str(exc)
     return doc, _describe(doc)
@@ -186,12 +198,18 @@ def _stop(point: Point, scope: str) -> bool:
         problem = ""
     except ValueError as exc:
         problem = str(exc)
-    doc, state = _health(point)
+    try:
+        doc, state = _health(point)
+    except NoFleetStop as exc:
+        return _no_stop(point, str(exc))
     stopped = doc is not None and doc["fleet_stopped"]
     failed = f"; the stop request failed: {problem}" if problem else ""
     # stopped is not enough: a flag that was not stored does not hold over a restart
     narrow = every_key and stopped and (doc or {}).get("scope") != "all"
-    if stopped and not narrow and any(reason == "set" for _, reason in _held(doc or {})):
+    reasons = [reason for _, reason in _held(doc or {})]
+    # a stop file keeps the agents' stop over a restart, not a wider one the flag did not take
+    lost = every_key and any(r in _UNSTORED for r in reasons)
+    if stopped and not narrow and not lost and "set" in reasons:
         _say(f"{point.name}: {state}{failed}")
         return True
     if narrow:
@@ -206,13 +224,24 @@ def _stop(point: Point, scope: str) -> bool:
     return False
 
 
+def _no_stop(point: Point, why: str) -> bool:
+    _say(f"{point.name}: NOT STOPPED: {why}")
+    _say(f"  stop its service on {point.where} instead (in its application directory:")
+    _say("  sudo docker compose stop); a stop file there is read by nothing")
+    return False
+
+
 def _start(point: Point) -> bool:
     try:
         _call(point, "POST", "/admin/fleet/start", _token(point, ("start_", "")))
         problem = ""
     except ValueError as exc:
         problem = str(exc)
-    doc, state = _health(point)
+    try:
+        doc, state = _health(point)
+    except NoFleetStop as exc:
+        _say(f"{point.name}: {exc}")
+        return False
     if doc is not None and not doc["fleet_stopped"] and not problem:
         _say(f"{point.name}: running")
         return True
@@ -226,7 +255,11 @@ def _start(point: Point) -> bool:
 
 
 def _status(point: Point) -> bool:
-    doc, state = _health(point)
+    try:
+        doc, state = _health(point)
+    except NoFleetStop as exc:
+        _say(f"{point.name}: {exc}")
+        return False
     _say(f"{point.name}: {state if doc is not None else 'UNKNOWN: ' + state}")
     return doc is not None
 

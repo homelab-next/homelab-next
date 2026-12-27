@@ -24,6 +24,8 @@ controller mints tokens.  A key under ``keys:`` may set ``run_binding`` (a backe
 
 **The fleet stop key** (ADR-0047 decision 11): ``fleet_stop: {stop_key: secret:...}`` renders
 ``fleet_stop_key_env``, the key that may stop this gateway and read its stop, and nothing else.
+A key under ``keys:`` may set ``agent: true``: the stop counts it as an agent's (as a profile's key
+and a key with ``run_binding`` are).  ``render`` and ``--check`` list both kinds by alias.
 Without the block nothing is rendered.
 
 Rules enforced at render time (a violation raises :class:`GatewaySpecError`, nothing is written):
@@ -217,6 +219,8 @@ class Key:
     tlp_ceiling: tlp.Label = tlp.Label.RED
     #: ``required``, ``optional`` or ``none`` (ADR-0047 decision 5), "" when not rendered
     run_binding: str = ""
+    #: a spec key's ``agent: true``: the fleet stop counts it as an agent's (ADR-0047 decision 11)
+    agent: bool = False
 
 
 @dataclass
@@ -829,6 +833,8 @@ def spec_from_dict(
             binding = ""
         if binding and "run_tokens" not in doc:
             problems.append(f"{where}: run_binding needs the run_tokens block")
+        if "agent" in k and not isinstance(k["agent"], bool):
+            problems.append(f"{where}: agent must be true or false")
         for rn in rs:
             if tier == "local-only":
                 local_only.setdefault(rn, f"key {k['name']} is data_tier local-only")
@@ -843,6 +849,7 @@ def spec_from_dict(
                 max_tokens=lim.get("max_tokens"),
                 thinking_budget_tokens=k.get("thinking_budget_tokens"),
                 run_binding=binding,
+                agent=k.get("agent") is True,
                 tlp_ceiling=ceiling,
             )
         )
@@ -1374,6 +1381,7 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
                 else {}
             ),
             **({"run_binding": k.run_binding} if k.run_binding else {}),
+            **({"agent": True} if k.agent else {}),
             "owner": k.owner or k.name,
             "data_tier": k.data_tier,
             "tlp_ceiling": str(k.tlp_ceiling),
@@ -1774,7 +1782,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             have, w = have_keys[alias].get(name), want_keys[alias][name]
             if not _same(have, w):
                 problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
-        for name in ("thinking_budget_tokens", "run_binding"):
+        for name in ("thinking_budget_tokens", "run_binding", "agent"):
             have, w = (k[alias].get(name) for k in (have_keys, want_keys))
             if not _same(have, w):
                 problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
@@ -1799,6 +1807,25 @@ def _host(url: Any) -> str:
 
 
 # ---------------------------------------------------------------------------- CLI
+def fleet_report(spec: Spec) -> list[str]:
+    """Who a fleet stop at scope ``agents`` refuses, by alias, as ``fleet.go`` judges a key; empty
+    for a spec without ``fleet_stop``."""
+    if spec.fleet_stop_key is None:
+        return []
+    agents = [
+        k.name
+        for k in spec.keys
+        if k.owner.startswith("profile:") or k.agent or k.run_binding in ("required", "optional")
+    ]
+    services = [k.name for k in spec.keys if k.name not in agents]
+    return [
+        "gateway: fleet stop: agents' keys (refused at scope agents): "
+        + (", ".join(sorted(agents)) or "none"),
+        "gateway: fleet stop: services' keys (refused at scope all only): "
+        + (", ".join(sorted(services)) or "none"),
+    ]
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="hnx gen gateway",
@@ -1861,10 +1888,14 @@ def main(argv: Iterable[str] | None = None) -> int:
             return 1
         also = " and the controller's backends agree with it" if spec.controller else ""
         print(f"gateway: {len(files)} files match {args.spec} and pass the locality audit{also}")
+        for line in fleet_report(spec):
+            print(line)
         return 0
     res = write_tree(out, files)
     pruned = f", pruned {len(res.pruned)}" if res.pruned else ""
     print(f"gateway: wrote {len(res.written)}, unchanged {len(res.unchanged)}{pruned} in {out}")
+    for line in fleet_report(spec):
+        print(line)
     return 0
 
 

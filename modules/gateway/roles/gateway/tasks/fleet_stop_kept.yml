@@ -24,6 +24,7 @@
 - name: Look for the stop file directory it mounts
   ansible.builtin.stat:
     path: "{{ gateway_old_stop_dir }}"
+    follow: true  # a link to a directory is one
   register: gateway_old_dir
   when: gateway_old_stop_dir != ''
 

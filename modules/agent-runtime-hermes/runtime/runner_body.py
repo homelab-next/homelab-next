@@ -392,7 +392,9 @@ def conclude(
         return {**end, "class": "TurnCap"}, EXIT_REPORTED
     if rc == 0 and answered and (turn is None or turn.get("completed")):
         return end, 0
-    if code.get("code") == "concurrency_limited":
+    # fleet_stopped (ADR-0047 decision 11) is classed with it: the controller neither moves such a
+    # run to another backend or the cloud, nor marks the backend down
+    if code.get("code") in ("concurrency_limited", "fleet_stopped"):
         return {**end, "class": "ConcurrencyLimited"}, EXIT_CONCURRENCY
     if code.get("code") == "run_budget_exhausted":
         return {**end, "budget_exhausted": code.get("budget") or "tool_calls"}, EXIT_REPORTED
