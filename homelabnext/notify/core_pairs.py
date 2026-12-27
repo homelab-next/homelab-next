@@ -25,6 +25,10 @@ AGENT_MEMORY_DROPPED = (
     "Agent memory platform updates dropped",
     "Agent memory platform updates applied again",
 )
+AGENT_MEMORY_REVIEW_QUEUE_FULL = (
+    "Agent memory review queue full",
+    "Agent memory review queue accepts passes",
+)
 AGENT_UNMEASURED = ("Agent could not measure", "Agent measures again")
 AGENT_VERDICT_PAGE = ("Agent verdict: PAGE", "Agent verdict: NO PAGE again")
 AGENT_PACK_QUARANTINED = (
@@ -50,6 +54,7 @@ CORE_PAIRS = MappingProxyType(
             AGENT_MEMORY_CLOCK,
             AGENT_MEMORY_DENY,
             AGENT_MEMORY_DROPPED,
+            AGENT_MEMORY_REVIEW_QUEUE_FULL,
             AGENT_PACK_QUARANTINED,
             AGENT_UNMEASURED,
             AGENT_VERDICT_PAGE,
@@ -72,6 +77,7 @@ __all__ = [
     "AGENT_MEMORY_CLOCK",
     "AGENT_MEMORY_DENY",
     "AGENT_MEMORY_DROPPED",
+    "AGENT_MEMORY_REVIEW_QUEUE_FULL",
     "AGENT_PACK_QUARANTINED",
     "AGENT_UNMEASURED",
     "AGENT_VERDICT_PAGE",

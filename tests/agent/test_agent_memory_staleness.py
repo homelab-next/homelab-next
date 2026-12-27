@@ -336,13 +336,13 @@ def test_a_batch_refused_by_the_exposure_budget_never_reaches_the_verifier(backe
     assert [r.value for r in stub.asked] == ["A"]
 
 
-def test_a_verify_in_the_same_batch_as_its_add_keeps_the_adds_stamp(reader, backend):
-    stub = StubVerifier([True, RuntimeError("down")])
+def test_a_verify_in_the_same_batch_as_its_add_is_refused(reader, backend):
+    """ADR-0050 decision 4: a checked batch carries at most one update per key."""
+    stub = StubVerifier()
     store = MemoryStore(backend, now=Clock(), verifier=stub)
-    put(store, reader, [up("add", "a", "A"), up("verify", "a", sources=[uid(1)])])
-    assert [r.op for r in stub.asked] == ["add", "verify"]
-    e = entry(backend, reader, "a")
-    assert e["rev"] == 2 and e["verified_at"] == stamp(T0)
+    with pytest.raises(MemoryUpdateError) as err:
+        put(store, reader, [up("add", "a", "A"), up("verify", "a", sources=[uid(1)])])
+    assert err.value.refusal == "per-key" and not stub.asked and not backend.load(reader["id"])
 
 
 def test_a_verified_at_from_the_future_reads_stale_after_a_restamp(reader, backend, tmp_path):

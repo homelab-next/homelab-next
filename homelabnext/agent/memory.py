@@ -205,17 +205,21 @@ from homelabnext.notify.core_pairs import (
     AGENT_MEMORY_CLOCK,
     AGENT_MEMORY_DENY,
     AGENT_MEMORY_DROPPED,
+    AGENT_MEMORY_REVIEW_QUEUE_FULL,
 )
 from homelabnext.registry.model_tlp import receive_ceiling
 
-from .compiler import VerifiedProfile, require_verified
+from . import consolidation as cons
+from .compiler import CONSOLIDATION_SCOPE, VerifiedProfile, require_verified
 from .deny import RESERVED_PREFIX, DenySet, deny_set, mem_ref, parse_mem_ref
 from .digest import digest_of
 from .errors import AgentError
 from .pack import (
     LEDGER_SCOPE,
     MAX_RENDERED,
+    PURPOSE_CONSOLIDATE,
     knowledge_names,
+    live_identifiers,
     memory_refs,
     pack_label,
     pack_memory,
@@ -228,6 +232,7 @@ from .report import (
     MEM_PREFIX,
     MEM_REFUSAL,
     limit_problems,
+    per_key_problems,
     source_problems,
     validate_report,
     verify_problems,
@@ -302,6 +307,10 @@ CAP_TITLE, CAP_CLEARED = AGENT_MEMORY_CAP
 CLOCK_TITLE, CLOCK_CLEARED = AGENT_MEMORY_CLOCK
 DROPPED_TITLE, DROPPED_CLEARED = AGENT_MEMORY_DROPPED
 DENY_TITLE, DENY_CLEARED = AGENT_MEMORY_DENY
+QUEUE_TITLE, QUEUE_CLEARED = AGENT_MEMORY_REVIEW_QUEUE_FULL
+#: the prefix of an exposure that holds what a cited transcript's run rendered (ADR-0050
+#: decision 3), beside the pack exposures keyed by pack id
+TRANSCRIPT_PREFIX = "transcript:"
 #: how far behind its log's latest record the clock may be: within it the batch is stamped at
 #: the log's time; beyond it the batch is refused and the operator paged
 CLOCK_SKEW = timedelta(minutes=5)
@@ -337,12 +346,16 @@ def _name(text: Any) -> str:
 class MemoryAccessError(AgentError):
     """A read or write outside the caller's own memory (another profile, or a scope it lacks)."""
 
+    refusal = "schema"
+
 
 class MemoryUpdateError(AgentError):
-    """Memory updates that fail validation; nothing from the batch was applied."""
+    """Memory updates that fail validation; nothing from the batch was applied.  ``refusal`` is
+    the reason class, one of the ``agent.memory.consolidated`` event's ``refusals``."""
 
-    def __init__(self, problems: list[str]) -> None:
+    def __init__(self, problems: list[str], refusal: str = "schema") -> None:
         self.problems = list(problems)
+        self.refusal = refusal
         super().__init__("memory updates refused: " + "; ".join(self.problems))
 
 
@@ -391,8 +404,11 @@ class MemoryLimitError(MemoryUpdateError):
         self.scopes = dict(scopes)
         self.platform = frozenset(platform)
         self.unit = unit
-        super().__init__([_cap_line(owner, s, n, cap, unit, s in self.platform)
-                          for s, (n, cap) in sorted(self.scopes.items())])  # fmt: skip
+        super().__init__(
+            [_cap_line(owner, s, n, cap, unit, s in self.platform)
+             for s, (n, cap) in sorted(self.scopes.items())],
+            {"records": "record-cap", "bytes": "byte-cap", "exposure": "budget"}[unit],
+        )  # fmt: skip
 
 
 def _cap_line(owner: str, scope: str, n: int | None, cap: int, unit: str, platform: bool) -> str:
@@ -426,7 +442,8 @@ class MemoryClockError(MemoryUpdateError):
                 "fix the host clock, or, if it is right, the log holds a record stamped in the "
                 "future (an operator re-stamp: hnx agent memory restamp): the log's time never "
                 "goes backwards"
-            ]
+            ],
+            "clock",
         )
 
 
@@ -452,6 +469,12 @@ class _Check:
     aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
     pairs: tuple[tuple[str, ...], ...] = ()
     memory: tuple[tuple[str, str, int], ...] = ()
+    #: identifiers the pack rendered from live sections, and for a consolidation pass its purpose
+    #: and transcripts by uid (and each transcript's digest to its uid)
+    live: frozenset[str] = frozenset()
+    purpose: str | None = None
+    transcripts: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    cited_as: Mapping[str, str] = field(default_factory=dict)
 
 
 Deny = dict[str, list[dict[str, Any]]]  # {"log": [deny records], "reach": [marks]}
@@ -588,6 +611,8 @@ class DenyFileProblem(MemoryAccessError):
     """The deny file cannot be trusted or does not match what the operator stamped (missing,
     another path, shorter, writable by the runtime, or its lock held too long): the write is
     refused, and ``MemoryStore`` pages (pair ``AGENT_MEMORY_DENY``)."""
+
+    refusal = "deny"
 
 
 #: the state-file key ``MemoryAdmin`` stamps with the deny path and how much it wrote (a reserved
@@ -1280,6 +1305,15 @@ def _step(entry: dict[str, Any] | None, rec: Mapping[str, Any]) -> dict[str, Any
         out["verified_at"] = verified
     if rec.get("pack_id"):
         out["pack_id"] = rec["pack_id"]
+    # consolidated memory (ADR-0050): a record of it carries its state; a record without them
+    # (every record of a profile that does not consolidate) adds nothing
+    if not cons.STATE_KEYS.isdisjoint(rec):
+        for name in cons.STATE_FIELDS:
+            if rec.get(name) is not None:
+                out[name] = rec[name]
+    rejected = rec.get("rejected") or (entry or {}).get("rejected")
+    if rejected:  # outlives a retire and a later add
+        out["rejected"] = list(rejected)
     return out
 
 
@@ -1425,8 +1459,23 @@ def _size(doc: Any) -> int:
 
 
 def _pack_ids(rec: Mapping[str, Any]) -> list[str]:
-    """The pack ids ``rec`` points at: its own and, for a folded record, every one it folded."""
-    return [p for p in [rec.get("pack_id"), *(rec.get("pack_ids") or ())] if p]
+    """The pack ids ``rec`` points at: its own, for a folded record every one it folded, and
+    for a suggestion the pass's."""
+    suggested = (rec.get("suggestion") or {}).get("pack_id")
+    return [p for p in [rec.get("pack_id"), suggested, *(rec.get("pack_ids") or ())] if p]
+
+
+def transcript_denied(exposure: Mapping[str, Any], idents: Iterable[str], deny: DenySet) -> bool:
+    """Whether one of ``idents`` is a stored transcript whose run rendered a denied name or saw
+    a marked revision."""
+    for ident in idents:
+        held = exposure.get(TRANSCRIPT_PREFIX + ident)
+        if held and (
+            deny.denies(held.get("rendered") or ())
+            or any(deny.marked_ref(m) for m in held.get("memory") or ())
+        ):
+            return True
+    return False
 
 
 def _label(check: _Check, sources: Iterable[str], cur: Mapping[str, Any] | None) -> str:
@@ -1445,6 +1494,228 @@ def _find(recs: list[Record] | None, rev: int) -> Record | None:
         if r.get("rev_from", r["rev"]) <= rev <= r["rev"]:
             return r
     return None
+
+
+def _pending(entries: Memory, profile: VerifiedProfile) -> int:
+    """How many pending revisions ``entries`` hold (ADR-0050 decision 5)."""
+    return sum(
+        cons.is_pending(e)
+        for scope, keys in entries.items()
+        if cons.consolidated(profile, scope)
+        for e in keys.values()
+    )
+
+
+def _transcript_exposure(transcript: Mapping[str, Any]) -> dict[str, Any]:
+    """What a cited transcript's run rendered, in an exposure's shape."""
+    rendered = list(transcript.get("rendered") or ())
+    at = {x: i for i, x in enumerate(rendered)}
+    return {
+        "transcript": transcript["uid"],
+        "rendered": rendered,
+        "memory": list(transcript.get("memory") or ()),
+        "pairs": [[at.get(x, x) for x in g] for g in transcript.get("pairs") or ()],
+    }
+
+
+def _live_only(
+    sources: list[str], live: frozenset[str], by_key: Mapping[tuple[str, str], list[Record]]
+) -> bool:
+    """ADR-0050 decision 6: every source that is not ``mem:`` is a live item, or, with none,
+    every ``mem:`` revision cited is live-only."""
+    plain = [s for s in sources if not s.startswith(MEM_PREFIX)]
+    if plain:
+        return all(s in live for s in plain)
+    refs = [r for r in map(parse_mem_ref, sources) if r]
+    held = [_find(by_key.get((r[1], r[2])), r[3]) for r in refs]
+    return bool(held) and all(h and h.get("live_only") for h in held)
+
+
+class _Batch:
+    """What a batch of a consolidating profile is judged against as a whole."""
+
+    def __init__(self, profile: VerifiedProfile, check: _Check, at: str) -> None:
+        self.profile, self.check, self.at = profile, check, at
+        self.passing = check.purpose == PURPOSE_CONSOLIDATE
+        self.block: Mapping[str, Any] = profile.get("memory_consolidation") or {}
+        self.pending_before = 0
+        self.withdrawal = False
+        self.floor: str | None = None
+        self.cited: dict[str, None] = {}  # transcript uids of the updates taken
+        self.suggested = 0
+        self.start: str | None = None
+
+    @classmethod
+    def of(
+        cls,
+        profile: VerifiedProfile,
+        updates: list[Mapping[str, Any]],
+        entries: Memory,
+        check: _Check,
+        at: str,
+    ) -> _Batch:
+        batch = cls(profile, check, at)
+        if not cons.enabled(profile):
+            return batch
+        batch.start = cons.marker(entries)
+        if not batch.passing:
+            return batch
+        batch.pending_before = _pending(entries, profile)
+        retires = sum(u["op"] == "retire" for u in updates)
+        if retires > batch.block["max_retires"]:
+            raise MemoryUpdateError(
+                [f"{retires} retirements; max_retires is {batch.block['max_retires']}"],
+                "retire-cap",
+            )
+        merged = [
+            cons.rung(entries.get(u["scope"], {}).get(u["key"]) or {})
+            for u in updates
+            if u["op"] == "retire" and u.get("consolidation_reason") == "merged"
+        ]
+        order = ("hypothesis", "note", "index")
+        batch.floor = min(merged, key=order.index) if merged else None
+        return batch
+
+    def shape(
+        self,
+        update: Mapping[str, Any],
+        cur: Mapping[str, Any] | None,
+        rec: Record,
+        prior: list[Record],
+        sources: list[str],
+        by_key: Mapping[tuple[str, str], list[Record]],
+        deny: DenySet,
+    ) -> Record:
+        """``rec`` with its rung state, or the suggestion record it becomes."""
+        check = self.check
+        op = update["op"]
+        value = update.get("value")
+        keeps = cur is not None and (value is None or value == cur.get("value"))
+        live_only = _live_only(sources, check.live, by_key) or bool(
+            keeps and cur is not None and cur.get("live_only")
+        )
+        if not self.passing:
+            state = cons.run_write(op, cur, value, self.at, live_only)
+            rec.update(state)
+            return rec
+        scope, key = update["scope"], update["key"]
+        expect = update.get("expect_rev")
+        if "consolidation_reason" not in update:
+            raise cons.Refusal("a pass update states its consolidation_reason")
+        if expect != (cur["rev"] if cur is not None else None):
+            raise cons.Refusal(
+                "expect_rev is the head rev the pass saw, and absent for a new key: the head "
+                "has moved or was not named",
+                "expect-rev",
+            )
+        uids = [s for s in sources if s in check.transcripts]
+        if not uids:
+            raise cons.Refusal("a pass update cites a transcript its pack rendered", "source")
+        if any(
+            deny.denies(check.transcripts[u]["rendered"])
+            or any(deny.marked_ref(m) for m in check.transcripts[u]["memory"])
+            for u in uids
+        ):
+            raise cons.Refusal("a cited transcript's run read a retracted source", "deny")
+        if cur is not None:
+            if not tlp.allows(read_ceiling(self.profile), cur.get("tlp")):
+                raise cons.Refusal("the entry is above the profile's ceiling", "label")
+            ttl = cons.duration(self.block["hypothesis_ttl"])
+            if cons.expired(cur, scope, key, self.start, ttl, self.at):
+                raise cons.Refusal("the hypothesis has expired", "expect-rev")
+        cites = tuple(
+            cons.Cite(
+                u,
+                t["finished_at"],
+                t["truncated"],
+                t["redacted"],
+                frozenset({u, *check.aliases.get(u, ())}),
+            )
+            for u in uids
+            for t in (check.transcripts[u],)
+        )
+        proposal = cons.pass_write(
+            update,
+            cur,
+            cites,
+            frozenset(prior[-1]["closure"] if prior and cur is not None else ()),
+            len(rec["closure"]),
+            self.floor,
+            at=self.at,
+            live_only=live_only,
+            auto_promote=bool(self.block["auto_promote"])
+            and self.profile.get("reads_untrusted", True) is False,
+        )
+        self.cited.update(dict.fromkeys(uids))
+        reason = update["consolidation_reason"]
+        said = {"consolidation_reason": reason}
+        if expect is not None:
+            said["expect_rev"] = expect
+        if proposal.suggest is None:
+            rec.update(proposal.state or {}, **said)
+            return rec
+        assert cur is not None
+        out = _record(
+            self.at, scope, key, "suggest", rec["rev"], cur.get("value"), None, keep_value=False
+        )
+        out.update(
+            tlp=str(tlp.strictest([cur["tlp"], rec["tlp"]])),
+            closure=list(prior[-1]["closure"]),
+            **cons.carry(cur),
+            **said,
+        )
+        out["suggestion"] = {
+            **proposal.suggest,
+            "reason": reason,
+            "sources": sources,
+            "closure": rec["closure"],
+            "tlp": rec["tlp"],
+            "pack_id": check.pack_id,
+            "live_only": live_only,
+        }
+        self.suggested += 1
+        self.withdrawal |= cons.is_withdrawal(_step(dict(cur), out))
+        return out
+
+    def check_queue(self, entries: Memory) -> None:
+        """Refuse a pass's batch that would take the review queue past ``max_pending``, or that
+        withdraws an index value while the queue is full (ADR-0050 decision 5)."""
+        if not self.passing:
+            return
+        now, cap = _pending(entries, self.profile), self.block["max_pending"]
+        full = self.withdrawal and self.pending_before >= cap and self.pending_before > 0
+        if (now > cap and now > self.pending_before) or full:
+            raise MemoryUpdateError(
+                [f"the review queue is full (max_pending {cap}): an operator review clears it"],
+                "pending-full",
+            )
+
+    def advance(
+        self,
+        records: list[Record],
+        entries: Memory,
+        by_key: dict[tuple[str, str], list[Record]],
+        high: Mapping[str, int],
+        touched: dict[tuple[str, str], None],
+    ) -> None:
+        """Move the pass's cursor to the newest run it rendered, in the batch's own
+        transaction, and on the first pass write when existing entries' clocks start."""
+        if not self.passing or not self.check.transcripts:
+            return
+        through = max(t["finished_at"] for t in self.check.transcripts.values())
+        scope = entries.setdefault(CONSOLIDATION_SCOPE, {})
+        for key, value in ((cons.MIGRATED_KEY, through), (cons.CURSOR_KEY, through)):
+            cur = scope.get(key)
+            if cur and (key == cons.MIGRATED_KEY or cur["value"] >= value):
+                continue
+            k = (CONSOLIDATION_SCOPE, key)
+            rev = max(cur["rev"] if cur else 0, high.get(CONSOLIDATION_SCOPE, 0)) + 1
+            op = "replace" if cur else "add"
+            rec = _record(self.at, *k, op, rev, value, None, keep_value=True)
+            records.append(rec)
+            by_key.setdefault(k, []).append(rec)
+            scope[key] = _step(cur, rec)
+            touched[k] = None
 
 
 def _apply(
@@ -1504,14 +1775,19 @@ def _apply(
         if deny.denies(check.names) or any(deny.denies_input(u, d) for u, d in check.inputs):
             raise MemoryUpdateError(
                 ["the pack rendered a retracted source: a write from it is refused whatever it "
-                 "cites (an operator retraction, ADR-0037 decision 14); nothing was applied"]
+                 "cites (an operator retraction, ADR-0037 decision 14); nothing was applied"],
+                "deny",
             )  # fmt: skip
         if any(deny.marked(owner, *m) for m in check.memory):
             raise MemoryUpdateError(
                 ["the pack's memory block shows a revision a retraction reached; nothing was "
-                 "applied"]
+                 "applied"],
+                "deny",
             )  # fmt: skip
+    updates = list(updates)
+    batch = _Batch.of(profile, updates, entries, check, at)
     problems: list[str] = []
+    kinds: list[str] = []  # each problem's reason class, in the order they were found
     dropped: list[str] = []
     dropped_in: dict[str, int] = {}  # scope -> updates dropped at the closure cap
     touched: dict[tuple[str, str], None] = {}
@@ -1540,6 +1816,7 @@ def _apply(
                 at, u["scope"], u["key"], u["op"], rev, value, check.pack_id, keep_value=has_value
             )
             sources = list(u.get("sources") or ())
+            sources = list(dict.fromkeys(check.cited_as.get(x, x) for x in sources))
             label = _label(check, sources, cur)
             # the closure: the key's own since its last add, each source with its aliases in
             # the pack, and each mem: source's own closure (decision 10)
@@ -1549,7 +1826,10 @@ def _apply(
             ]
             missing = False
             for src in sources:
-                parts.append([src, *sorted(check.aliases.get(src, ()))])
+                # a cited transcript costs one identifier: its run's sources are reached
+                # through its exposure, not the closure (ADR-0050 decision 3)
+                also = () if src in check.transcripts else check.aliases.get(src, ())
+                parts.append([src, *sorted(also)])
                 ref = parse_mem_ref(src)
                 if ref is not None:
                     held = _find(by_key.get((ref[1], ref[2])), ref[3])
@@ -1562,13 +1842,14 @@ def _apply(
                 problems.append(
                     f"{where}: a mem: source names a revision that is no longer in the log"
                 )
+                kinds.append("source")
                 continue
             rec.update(sources=sources, checked=check.checked, tlp=label)
             entry = _step(cur, rec)
             # the effective sources always belong to the closure, after what it already held
             closure = _union(parts[0], entry["sources"], *parts[1:])
             why = None
-            if deny and deny.reaches(closure):
+            if deny and (deny.reaches(closure) or transcript_denied(exposure, closure, deny)):
                 why = (
                     f"{where}: its closure reaches a retracted source, or cites a revision a "
                     "retraction reached (ADR-0037 decision 14)"
@@ -1582,12 +1863,21 @@ def _apply(
             if why is not None:
                 if check.checked:
                     problems.append(why)
+                    kinds.append("deny" if "retract" in why else "source")
                 else:
                     dropped.append(why + " (dropped; the rest of the batch applies)")
                     dropped_in[u["scope"]] = dropped_in.get(u["scope"], 0) + 1
                 continue
             rec["closure"] = closure
-            if verifier is not None and u["op"] in REASSERTING:
+            if cons.consolidated(profile, u["scope"]):
+                try:
+                    rec = batch.shape(u, cur if live else None, rec, prior, sources, by_key, deny)
+                except cons.Refusal as refused:
+                    problems.append(f"{where}: {refused.problem}")
+                    kinds.append(refused.kind)
+                    continue
+                entry = _step(cur, rec)
+            if verifier is not None and rec["op"] in REASSERTING:
                 request = VerifyRequest(
                     owner=owner,
                     scope=u["scope"],
@@ -1611,7 +1901,9 @@ def _apply(
             scope[u["key"]] = entry
             touched[k] = None
     if problems:
-        raise MemoryUpdateError(problems)
+        raise MemoryUpdateError(problems, kinds[0] if kinds else "schema")
+    batch.check_queue(entries)
+    batch.advance(records, entries, by_key, high, touched)
     new_exposure = (
         check.rendered is not None
         and bool(check.pack_id)
@@ -1627,6 +1919,11 @@ def _apply(
             # each item's platform-issued names: indexes into rendered, a graph id as itself
             "pairs": [[at_index.get(x, x) for x in group] for group in check.pairs],
         }
+    for uid in batch.cited:
+        key = TRANSCRIPT_PREFIX + uid
+        if key not in exposure:
+            exposure[key] = _transcript_exposure(check.transcripts[uid])
+            new_exposure = True
     if ask:
         # the record cap, the byte cap and the exposure budget are checked BEFORE the verifier
         # is asked, so it never sees a value from a batch a limit refuses.  Its answers must be
@@ -1659,6 +1956,9 @@ def _apply(
         result["dropped"] = dropped
         result["dropped_in"] = dropped_in
         result["touched"] = list(touched)
+        if check.purpose is not None:
+            result["suggested"] = batch.suggested
+            result["pending"] = _pending(entries, profile)
     return {"entries": entries, "log": records, "exposure": exposure}
 
 
@@ -1709,11 +2009,18 @@ def _settle(
     refolded: dict[tuple[str, str], dict[str, Any] | None] = {
         k: None for k in touched if k[1] in entries.get(k[0], {})
     }
+    held = {p[len(TRANSCRIPT_PREFIX) :] for p in exposure if p.startswith(TRANSCRIPT_PREFIX)}
     for r in records:
-        counts[r["scope"]] = counts.get(r["scope"], 0) + 1
+        if not r.get("expired"):  # an expiry write counts against no cap (ADR-0050 decision 4)
+            counts[r["scope"]] = counts.get(r["scope"], 0) + 1
         ids = _pack_ids(r)
         pointed.update(ids)
-        if r["scope"] in hot_scopes:  # a scope's byte cap counts its records only
+        if held:
+            cited = [*(r.get("closure") or ()), *(r.get("suggestion") or {}).get("closure", ())]
+            pointed.update(TRANSCRIPT_PREFIX + c for c in held.intersection(cited))
+        if r["scope"] in hot_scopes and not r.get(
+            "expired"
+        ):  # a scope's byte cap counts its records only
             sizes[r["scope"]] = sizes.get(r["scope"], 0) + _size(r)
         k = (r["scope"], r["key"])
         if k in refolded and r["op"] not in EVENT_OPS:
@@ -1743,6 +2050,59 @@ def _settle(
             profile["id"], {"*": (None, exposure_budget(profile))}, (), unit="exposure"
         )
     return entries, records, exposure
+
+
+def _expire(
+    stored: Stored, profile: VerifiedProfile, ttl: timedelta, now: str, deny: DenySet
+) -> int:
+    """Append, in place, the expiry records of up to
+    :data:`~homelabnext.agent.consolidation.EXPIRY_BATCH` expired hypotheses."""
+    entries: Memory = stored["entries"]
+    start = cons.marker(entries)
+    due = [
+        (scope, key)
+        for scope in sorted(entries)
+        if cons.consolidated(profile, scope)
+        for key, e in sorted(entries[scope].items())
+        if cons.expired(e, scope, key, start, ttl, now)
+    ][: cons.EXPIRY_BATCH]
+    if not due:
+        return 0
+    at, high = log_clock(stored, now, profile["id"])
+    wanted = set(due)
+    by_key: dict[tuple[str, str], list[Record]] = {}
+    for r in state_records(stored):
+        if (r["scope"], r["key"]) in wanted:
+            by_key.setdefault((r["scope"], r["key"]), []).append(r)
+    for scope, key in due:
+        cur = entries[scope][key]
+        prior = by_key[(scope, key)]
+        rev = max(cur["rev"], high.get(scope, 0)) + 1
+        back = None
+        if cur.get("shadow"):  # the confirmed value, if the log still holds it and may show it
+            upto = [r for r in prior if r["rev"] <= cur["shadow"]["rev"]]
+            held = next((r for r in reversed(upto) if "value" in r), None)
+            if (
+                held
+                and cons.digest(held["value"]) == cur["shadow"]["value_digest"]
+                and not deny.reaches(upto[-1]["closure"])
+                and not transcript_denied(stored["exposure"], upto[-1]["closure"], deny)
+            ):
+                back = (held["value"], upto[-1])
+        if back:
+            rec = _record(at, scope, key, "replace", rev, back[0], None, keep_value=True)
+            rec.update(
+                tlp=str(tlp.strictest([cur["tlp"], back[1]["tlp"]])),
+                closure=list(back[1]["closure"]),
+                rung="note",
+            )
+        else:
+            rec = _record(at, scope, key, "retire", rev, cur.get("value"), None, keep_value=False)
+            rec.update(tlp=cur["tlp"], closure=list(prior[-1]["closure"]))
+        rec["expired"] = True
+        stored["log"].append(rec)
+        entries[scope][key] = _step(cur, rec)
+    return len(due)
 
 
 def _verified(verifier: Verifier, request: VerifyRequest) -> bool | None:
@@ -1905,6 +2265,255 @@ def operator_retire(
     return out
 
 
+def pending_revisions(stored: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What waits for the operator in one owner's memory (ADR-0050 decision 5): every pending
+    promotion and every suggestion a pass made, each with its evidence and both values.  A
+    decision names ``scope``, ``key``, ``rev`` and ``value_digest`` as listed here."""
+    last = last_records(stored)
+    out: list[dict[str, Any]] = []
+    for scope, keys in sorted((stored.get("entries") or {}).items()):
+        for key, e in sorted(keys.items()):
+            s = e.get("suggestion")
+            if e.get("status") != "live" or not (s or e.get("pending")):
+                continue
+            current = e.get("value")
+            row: dict[str, Any] = {"scope": scope, "key": key, "rev": e["rev"]}
+            if s:
+                proposed = None if s["op"] == "retire" else s.get("value", current)
+                row.update(
+                    what=s["what"],
+                    value_digest=s["value_digest"],
+                    reason=s["reason"],
+                    to=s["rung"],
+                    sources=list(s["sources"]),
+                    closure=list(s["closure"]),
+                    tlp=str(tlp.strictest([e["tlp"], s["tlp"]])),
+                )
+                if e.get("pending"):  # a suggestion replaces what was pending
+                    row["drops_pending"] = True
+            else:
+                proposed = current
+                row.update(
+                    what="promotion",
+                    value_digest=cons.digest(current or ""),
+                    reason="promoted",
+                    to="index",
+                    kind=e["pending"]["kind"],
+                    sources=list(e["sources"]),
+                    closure=list(last[(scope, key)]["closure"]),
+                    tlp=e["tlp"],
+                )
+            row.update(rung=cons.rung(e), current=current, proposed=proposed)
+            row["transcripts"] = [
+                c for c in row["closure"] if TRANSCRIPT_PREFIX + c in stored.get("exposure", {})
+            ]
+            out.append(row)
+    return out
+
+
+class ReviewError(MemoryUpdateError):
+    """A review decision that does not fit what is pending; nothing was applied."""
+
+
+def operator_review(
+    stored: Stored,
+    approve: Iterable[Mapping[str, Any]],
+    reject: Iterable[Mapping[str, Any]],
+    now: str,
+    deny: DenySet,
+    *,
+    by: str,
+    owner: str,
+    by_sudo: str | None = None,
+) -> list[dict[str, Any]]:
+    """Apply the operator's decisions on :func:`pending_revisions` in place, all or nothing, and
+    return them with their new ``rev``.  Each is ``{scope, key, rev, value_digest}`` and must
+    match what is pending now."""
+    decisions = [(True, d) for d in approve] + [(False, d) for d in reject]
+    if not decisions:
+        return []
+    rows = {(r["scope"], r["key"]): r for r in pending_revisions(stored)}
+    seen: set[tuple[str, str]] = set()
+    for _, d in decisions:
+        k = (d.get("scope"), d.get("key"))
+        row = rows.get(k)  # type: ignore[arg-type]
+        if (
+            row is None
+            or k in seen
+            or (d.get("rev"), d.get("value_digest")) != (row["rev"], row["value_digest"])
+        ):
+            raise ReviewError(["a decision does not match a pending (rev, value_digest): list "
+                               "the queue again; nothing was applied"])  # fmt: skip
+        seen.add(k)  # type: ignore[arg-type]
+    at, high = log_clock(stored, now, owner)
+    out: list[dict[str, Any]] = []
+    for approved, d in decisions:
+        scope, key = d["scope"], d["key"]
+        row, cur = rows[(scope, key)], stored["entries"][scope][key]
+        prior = last_record(stored, scope, key) or {}
+        rev = max(cur["rev"], high.get(scope, 0)) + 1
+        s = cur.get("suggestion")
+        if approved:
+            closure = row["closure"]
+            if deny.reaches(closure) or transcript_denied(stored["exposure"], closure, deny):
+                raise ReviewError(["a pending revision rests on a retracted source; reject it"],
+                                  "deny")  # fmt: skip
+            oversized = len(closure) > cons.INDEX_MAX_CLOSURE
+            if oversized and row["to"] == "index" and row["proposed"] is not None:
+                raise ReviewError(
+                    [f"an index entry holds at most {cons.INDEX_MAX_CLOSURE} closure "
+                     "identifiers; reject it"], "source",
+                )  # fmt: skip
+            rec = _approval(cur, prior, row, s, at, scope, key, rev)
+        else:
+            what = f"{row['what']}:{row['value_digest']}"
+            op = "suggest" if s else "replace"
+            value = cur.get("value")
+            rec = _record(at, scope, key, op, rev, value, None, keep_value=not s)
+            state = cons.carry(cur)
+            if not s:
+                state.pop("pending", None)
+            rec.update(
+                tlp=cur["tlp"],
+                closure=list(prior.get("closure") or ()),
+                rejected=[*(cur.get("rejected") or ()), what],
+                **state,
+            )
+        rec.update(reason="approved" if approved else "rejected", by=by)
+        if by_sudo:
+            rec["by_sudo"] = by_sudo
+        stored["log"].append(rec)
+        stored["entries"][scope][key] = _step(cur, rec)
+        out.append({"scope": scope, "key": key, "rev": rev, "approved": approved,
+                    "what": row["what"]})  # fmt: skip
+    return out
+
+
+def _approval(
+    cur: Mapping[str, Any],
+    prior: Mapping[str, Any],
+    row: Mapping[str, Any],
+    s: Mapping[str, Any] | None,
+    at: str,
+    scope: str,
+    key: str,
+    rev: int,
+) -> Record:
+    """The record an approval appends."""
+    if not s:  # a promotion: the same value, now approved
+        rec = _record(at, scope, key, "replace", rev, cur.get("value"), None, keep_value=True)
+        state = cons.carry(cur)
+        state.pop("pending", None)
+        state.update(rung="index", kind=row["kind"], consolidation_reason="promoted")
+        rec.update(tlp=cur["tlp"], closure=list(prior.get("closure") or ()), **state)
+        return rec
+    said = {"consolidation_reason": s["reason"]}
+    common = {
+        "sources": list(s["sources"]),
+        "closure": list(s["closure"]),
+        "tlp": row["tlp"],
+        "checked": True,
+    }
+    if s["op"] == "retire":
+        rec = _record(
+            at, scope, key, "retire", rev, cur.get("value"), s["pack_id"], keep_value=False
+        )
+        rec.update(**common, **said)
+        return rec
+    value = s.get("value", cur.get("value"))
+    rec = _record(at, scope, key, "replace", rev, value, s["pack_id"], keep_value=True)
+    state: dict[str, Any] = {"rung": s["rung"]}
+    if s["rung"] == "index":
+        state["kind"] = cur.get("kind")
+    if s["rung"] == "hypothesis":
+        state["hyp_since"] = cur.get("hyp_since") if cons.rung(cur) == "hypothesis" else at
+        if cons.rung(cur) == "hypothesis" and cur.get("shadow"):
+            state["shadow"] = cur["shadow"]
+    if s.get("live_only") or (row["proposed"] == row["current"] and cur.get("live_only")):
+        state["live_only"] = True
+    rec.update(**common, **state, **said)
+    return rec
+
+
+def operator_restore(
+    stored: Stored,
+    names: Iterable[str],
+    transcripts: Iterable[str],
+    deny: DenySet,
+    now: str,
+    *,
+    deny_id: str,
+    by: str,
+    owner: str,
+    by_sudo: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Undo, in place, each retirement a pass suggested whose cited transcript the retraction
+    ``deny_id`` reaches (ADR-0050 decision 7): a re-add of the retired value at ``hypothesis``.
+    Only where the log still holds the value and its closure reaches no denied source; else the
+    entry is reported.  Returns ``(restored, not restored)``."""
+    reached = set(names) | set(transcripts)
+    by_key: dict[tuple[str, str], list[Record]] = {}
+    for r in state_records(stored):
+        by_key.setdefault((r["scope"], r["key"]), []).append(r)
+    due = [
+        (k, recs)
+        for k, recs in sorted(by_key.items())
+        if recs[-1]["op"] == "retire"
+        and recs[-1].get("consolidation_reason")
+        and reached.intersection(recs[-1]["sources"])
+    ]
+    restored: list[dict[str, Any]] = []
+    missing: list[dict[str, str]] = []
+    if not due:
+        return restored, missing
+    at, high = log_clock(stored, now, owner)
+    for (scope, key), recs in due:
+        gone, before = recs[-1], recs[:-1]
+        held = next((r for r in reversed(before) if "value" in r), None)
+        closure = list(before[-1].get("closure") or ()) if before else []
+        if (
+            held is None
+            or cons.digest(held["value"]) != gone.get("value_digest")
+            or deny.reaches(closure)
+            or reached.intersection(closure)
+            or transcript_denied(stored["exposure"], closure, deny)
+        ):
+            missing.append({"scope": scope, "key": key})
+            continue
+        cur = stored["entries"][scope][key]
+        rev = max(cur["rev"], high.get(scope, 0)) + 1
+        rec = _record(at, scope, key, "add", rev, held["value"], None, keep_value=True)
+        rec.update(
+            sources=list(fold(before)[scope][key]["sources"]),
+            closure=closure,
+            tlp=str(tlp.strictest([cur["tlp"], held["tlp"]])),
+            rung="hypothesis",
+            hyp_since=at,
+            reason=f"restored:{deny_id}",
+            by=by,
+        )
+        if by_sudo:
+            rec["by_sudo"] = by_sudo
+        stored["log"].append(rec)
+        stored["entries"][scope][key] = _step(cur, rec)
+        restored.append({"scope": scope, "key": key, "rev": rev})
+    return restored, missing
+
+
+def scrub_digest(records: Iterable[Record], digest: str, token: str) -> None:
+    """For a purge: take the value of ``digest`` out of what consolidation keeps beside a
+    record's own value (a suggestion, a shadow, the rejected list)."""
+    for r in records:
+        s = r.get("suggestion")
+        if s and s.get("value_digest") == digest:
+            r["suggestion"] = {k: v for k, v in s.items() if k != "value"}
+            r["suggestion"]["value_digest"] = token
+        if (r.get("shadow") or {}).get("value_digest") == digest:
+            r["shadow"] = {**r["shadow"], "value_digest": token}
+        if r.get("rejected"):
+            r["rejected"] = [x.replace(digest, token) for x in r["rejected"]]
+
+
 def memory_block_input(
     store: MemoryStore,
     profile: VerifiedProfile,
@@ -1927,11 +2536,16 @@ def memory_block_input(
     cutoff = _cutoff(store._now(), stale_after) if stale_after is not None else None
     for scope in sorted(set(scopes)):
         me = store._reader(profile, scope, None)
+        if cons.enabled(profile) and scope == CONSOLIDATION_SCOPE:
+            continue  # the pass's own bookkeeping is never shown
         stored = store._load(me)
         last = last_records(stored)
+        gone = store._expired(profile, scope, stored)
         for key, e in sorted(stored["entries"].get(scope, {}).items()):
             rec = last.get((scope, key))
             if e.get("status") != "live" or rec is None or not tlp.allows(ceiling, e.get("tlp")):
+                continue
+            if key in gone:
                 continue
             digests = rec.get("value_digests") or [rec.get("value_digest")]
             if not str(digests[-1] or "").startswith("sha256:"):  # purged: nothing to cite
@@ -1946,6 +2560,8 @@ def memory_block_input(
             }
             if cutoff is not None:
                 row.update(stale=_stale(e, *cutoff), **_stale_row(e))
+            if cons.enabled(profile) and e.get("shadow"):
+                row["shadow"] = dict(e["shadow"])
             out.append(row)
     return out
 
@@ -1982,6 +2598,7 @@ class MemoryStore:
             notifier.register_pair(CLOCK_TITLE, CLOCK_CLEARED)
             notifier.register_pair(DROPPED_TITLE, DROPPED_CLEARED)
             notifier.register_pair(DENY_TITLE, DENY_CLEARED)
+            notifier.register_pair(QUEUE_TITLE, QUEUE_CLEARED)
 
     def apply_updates(
         self,
@@ -2015,11 +2632,20 @@ class MemoryStore:
         errs = update_errors(updates, owner)
         if errs:
             raise MemoryUpdateError(errs)
+        passing = bool(pack) and pack.get("purpose") == PURPOSE_CONSOLIDATE and not unchecked
+        if passing and not cons.enabled(profile):
+            raise MemoryUpdateError(
+                ["a consolidation pack is applied only to a profile with memory_consolidation"]
+            )
+        if unchecked is not True:  # a checked batch: one update per key (ADR-0050 decision 4)
+            twice = per_key_problems(updates)
+            if twice:
+                raise MemoryUpdateError(twice, "per-key")
         extra = [
             f"memory_updates/{n}: {', '.join(sorted(CONSOLIDATION_FIELDS & set(u)))} is for a "
             "memory-consolidation pass only; nothing was applied"
             for n, u in enumerate(updates)
-            if CONSOLIDATION_FIELDS & set(u)
+            if not passing and CONSOLIDATION_FIELDS & set(u)
         ]
         if extra:
             raise MemoryUpdateError(extra)
@@ -2041,7 +2667,7 @@ class MemoryStore:
             raise MemoryUpdateError([*verify, "nothing was applied"])
         check = self._check(profile, updates, pack, pack_hash, pack_id, unchecked)
         unsourced = {(u["scope"], u["key"]) for u in updates if not u.get("sources")}
-        if not updates:
+        if not updates and not passing:
             return {"revs": {}, "unsourced": [], "withheld": 0, "dropped": []}
         result: dict[str, Any] = {}
 
@@ -2079,6 +2705,10 @@ class MemoryStore:
                     exc.unit,
                 )
             raise
+        except MemoryUpdateError as exc:
+            if exc.refusal == "pending-full":
+                self._queue_page(owner, True)
+            raise
         self._clock_page(owner, None)
         self._deny_page(owner, None)
         for scope in sorted({u["scope"] for u in updates}):
@@ -2095,19 +2725,27 @@ class MemoryStore:
         shown: set[tuple[str, str]] = set()
         for scope, key in result.get("touched", ()):
             entry = new["entries"].get(scope, {}).get(key)
-            if entry is None:
+            if entry is None or (passing and scope == CONSOLIDATION_SCOPE):
                 continue
             if tlp.allows(ceiling, entry.get("tlp")):
                 revs[f"{scope}/{key}"] = entry["rev"]
                 shown.add((scope, key))
             else:
                 withheld += 1
-        return {
+        out = {
             "revs": revs,
             "unsourced": sorted(f"{s}/{k}" for s, k in unsourced & shown),
             "withheld": withheld,
             "dropped": list(result.get("dropped", ())),
         }
+        if passing:  # the pass applied: now the platform retires what expired
+            self._queue_page(owner, False)
+            out.update(suggested=result["suggested"], pending=result["pending"], expired=0)
+            try:
+                out["expired"] = self.expire(profile)
+            except AgentError:  # the pass stands; the next one expires them
+                log.exception("expiry after a consolidation pass of %s failed", owner)
+        return out
 
     def _check(
         self,
@@ -2156,15 +2794,18 @@ class MemoryStore:
                  "applied"]
             )  # fmt: skip
         if not isinstance(pack, Mapping) or digest_of(dict(pack)) != pack_hash:
-            raise MemoryUpdateError(["pack_hash is not the hash of the pack passed"])
+            raise MemoryUpdateError(["pack_hash is not the hash of the pack passed"], "source")
         if pack_id is not None and pack_id != pack_hash:
-            raise MemoryUpdateError(["pack_id does not equal the hash of the pack passed"])
+            raise MemoryUpdateError(
+                ["pack_id does not equal the hash of the pack passed"], "source"
+            )
         if pack_profile(pack) != (owner, profile["digest"]):
             # the runner passes the session's own pack, never one looked up by the report's
             # pack_id; a pack assembled for another profile (or for none) is not that
             raise MemoryUpdateError(
                 ["the pack was not assembled for this profile (assemble_pack(..., profile=) or "
-                 "start_session binds a pack to the verified profile it serves)"]
+                 "start_session binds a pack to the verified profile it serves)"],
+                "source",
             )  # fmt: skip
         if pack.get("status") == "deferred" and updates:
             raise MemoryUpdateError(["the pack was deferred: no work was done on it, so it may "
@@ -2184,7 +2825,7 @@ class MemoryStore:
             )
         problems = source_problems(updates, pack)
         if problems:
-            raise MemoryUpdateError([*problems, "nothing was applied"])
+            raise MemoryUpdateError([*problems, "nothing was applied"], "source")
         block = pack_memory(pack)
         shown = dict(zip(memory_refs(pack), block, strict=True))
         labels = {**labels, **{ref: str(tlp.read_stored(e["tlp"])) for ref, e in shown.items()}}
@@ -2208,6 +2849,10 @@ class MemoryStore:
             aliases={k: frozenset(v) for k, v in aliases.items()},
             pairs=pairs,
             memory=tuple((e["scope"], e["key"], int(e["rev"])) for e in block),
+            live=live_identifiers(pack),
+            purpose=pack.get("purpose"),
+            transcripts={t["uid"]: t for t in pack.get("transcripts") or ()},
+            cited_as={t["digest"]: t["uid"] for t in pack.get("transcripts") or ()},
         )
 
     def apply_report(
@@ -2291,8 +2936,12 @@ class MemoryStore:
         entries = self._load(me)["entries"].get(scope, {})
         shown, withheld = {}, 0
         stale: dict[str, dict[str, Any]] = {}
+        gone = self._expired(profile, scope, {"entries": {scope: entries, CONSOLIDATION_SCOPE:
+                             self._bookkeeping(profile, me)}})  # fmt: skip
         for k, e in sorted(entries.items()):
             if e.get("status") != "live" and not include_retired:
+                continue
+            if k in gone:
                 continue
             if tlp.allows(ceiling, e.get("tlp")):
                 shown[k] = e["value"]
@@ -2325,6 +2974,10 @@ class MemoryStore:
         shown, withheld = _readable(profile, [r for r in log_ if r["key"] == key])
         if not shown:
             return {"records": [], "withheld": _readable(profile, log_)[1]}
+        # a value a pass only proposed is the operator's to see (review), never a run's
+        for r in shown:
+            if "value" in (r.get("suggestion") or {}):
+                r["suggestion"] = {k: v for k, v in r["suggestion"].items() if k != "value"}
         return {"records": shown, "withheld": withheld}
 
     def as_of(
@@ -2405,6 +3058,116 @@ class MemoryStore:
         if cutoff is not None:
             out["stale"] = {k: _stale_row(state[k]) for k in shown if _stale(state[k], *cutoff)}
         return out
+
+    # ------------------------------------------------------------ consolidated memory
+    def index_entries(self, profile: VerifiedProfile) -> dict[str, Any]:
+        """What a renderer of ``profile``'s memory index may show (ADR-0050 decision 6):
+        ``{"entries": [{scope, key, kind, rev, value, value_digest, tlp, closure}],
+        "withheld": n}``, only the approved ``index`` entries.  Never a hypothesis, a note, a
+        pending or suggested value, a live-only entry, an entry above the ceiling (counted in
+        ``withheld``) or one whose closure reaches a retracted source.  Empty for a profile
+        without ``memory_consolidation``.  :class:`DenyFileProblem` when the deny state cannot
+        be trusted: render nothing."""
+        owner, scopes = _identity(profile)
+        out: list[dict[str, Any]] = []
+        withheld = 0
+        if not cons.enabled(profile):
+            return {"entries": out, "withheld": withheld}
+        state = self._backend.load_deny()
+        deny = deny_set(state.get("log") or (), state.get("reach") or ())
+        stored = self._load(owner)
+        last = last_records(stored)
+        ceiling = read_ceiling(profile)
+        for scope in sorted(s for s in scopes if cons.consolidated(profile, s)):
+            for key, e in sorted(stored["entries"].get(scope, {}).items()):
+                if e.get("status") != "live" or e.get("rung") != "index" or e.get("live_only"):
+                    continue
+                if not tlp.allows(ceiling, e.get("tlp")):
+                    withheld += 1
+                    continue
+                closure = list(last[(scope, key)].get("closure") or ())
+                if (
+                    deny.marked(owner, scope, key, e["rev"])
+                    or deny.reaches(closure)
+                    or transcript_denied(stored["exposure"], closure, deny)
+                    or e.get("value") is None
+                ):
+                    continue
+                out.append(
+                    {
+                        "scope": scope,
+                        "key": key,
+                        "kind": e.get("kind"),
+                        "rev": e["rev"],
+                        "value": e["value"],
+                        "value_digest": _digest(e["value"]),
+                        "tlp": e["tlp"],
+                        "closure": closure,
+                    }
+                )
+        return {"entries": out, "withheld": withheld}
+
+    def expire(self, profile: VerifiedProfile) -> int:
+        """Platform code: retire ``profile``'s expired hypotheses, or revert each that has a
+        shadow to it, :data:`~homelabnext.agent.consolidation.EXPIRY_BATCH` to a transaction;
+        returns how many.  Nothing for a profile without ``memory_consolidation``.  These
+        writes count against no cap."""
+        owner, _ = _identity(profile)
+        if not cons.enabled(profile):
+            return 0
+        ttl = cons.duration(profile["memory_consolidation"]["hypothesis_ttl"])
+        total, done = 0, [0]
+
+        def fn(raw: Any, deny: Deny) -> Stored:
+            now = _stamp(self._now())
+            stored = _stored(raw, now)[0]
+            denies = deny_set(deny.get("log") or (), deny.get("reach") or ())
+            done[0] = _expire(stored, profile, ttl, now, denies)
+            return stored
+
+        while self._backend.load(owner):
+            self._backend.transact(owner, fn)
+            total += done[0]
+            if done[0] < cons.EXPIRY_BATCH:
+                break
+        return total
+
+    def _bookkeeping(self, profile: VerifiedProfile, owner: str) -> Mapping[str, Any]:
+        if not cons.enabled(profile):
+            return {}
+        return self._load(owner)["entries"].get(CONSOLIDATION_SCOPE, {})
+
+    def _expired(
+        self, profile: VerifiedProfile, scope: str, stored: Mapping[str, Any]
+    ) -> frozenset[str]:
+        """The keys of ``scope`` that are expired hypotheses now: they leave every memory block
+        at once, before the platform has retired them."""
+        if not cons.consolidated(profile, scope):
+            return frozenset()
+        entries = stored["entries"]
+        start = cons.marker(entries)
+        ttl = cons.duration(profile["memory_consolidation"]["hypothesis_ttl"])
+        now = _stamp(self._now())
+        return frozenset(
+            k
+            for k, e in entries.get(scope, {}).items()
+            if cons.expired(e, scope, k, start, ttl, now)
+        )
+
+    def _queue_page(self, owner: str, full: bool) -> None:
+        """Report that ``owner``'s review queue refused a pass (``full``), or took one."""
+        key = "agent-memory-queue-" + hashlib.sha256(owner.encode()).hexdigest()[:16]
+        self._report(
+            key,
+            owner,
+            "queue-full",
+            QUEUE_TITLE if full else QUEUE_CLEARED,
+            None
+            if not full
+            else f"{owner}'s memory review queue is full, so its consolidation pass was refused: "
+            "review the pending changes (hnx agent memory review).",
+            f"{owner}'s memory consolidation is accepted again",
+        )
 
     # ------------------------------------------------------------ internals
     def _reader(self, profile: VerifiedProfile, scope: str, owner: str | None) -> str:

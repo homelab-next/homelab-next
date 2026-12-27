@@ -30,6 +30,12 @@ agent memory`` builds and that is re-checked against this process's uids on ever
   cited entry (and, with ``include_exposed``, every live exposed one), owner by owner.  A rerun
   with the same settings completes it without ``confirm``; one that asks for other settings
   needs a fresh ``confirm``.  A lift that lands meanwhile stops it (:class:`MemoryAdminError`).
+  A transcript whose run rendered a reached name or saw a reached revision reaches every
+  record that holds it (ADR-0050 decision 3), and a retirement that cited such a transcript is
+  undone, at ``hypothesis``, where its value is still held and clean (``restored``).
+* :meth:`MemoryAdmin.review` lists what waits for the operator in one owner's consolidated
+  memory (pending promotions and a pass's suggestions) and approves or rejects it, each bound to
+  its ``(rev, value_digest)``.
 * :meth:`MemoryAdmin.lift` appends a lift record: names and marks stop counting.  Nothing
   retired is restored.
 * :meth:`MemoryAdmin.purge` retires the entry first if the purged revision is current, blanks the
@@ -56,20 +62,27 @@ from homelabnext.agent.deny import (
     MEM_REF,
     Mark,
     active_retractions,
+    deny_set,
     parse_mem_ref,
     retraction_settings,
 )
 from homelabnext.agent.digest import digest_of
 from homelabnext.agent.memory import (
     CLOCK_SKEW,
+    TRANSCRIPT_PREFIX,
     MemoryBackend,
     Record,
+    ReviewError,
     Stored,
     fold,
     last_record,
     log_clock,
+    operator_restore,
     operator_retire,
+    operator_review,
     owner_key,
+    pending_revisions,
+    scrub_digest,
     secret_types,
     stamp,
     state_records,
@@ -173,6 +186,21 @@ def _exposure_names(ex: Mapping[str, Any]) -> tuple[set[str], list[set[str]]]:
                 names.add(x)
         groups.append(names)
     return set(rendered).union(*groups), groups
+
+
+def _transcripts_reached(
+    owner: str, stored: Mapping[str, Any], denied: set[str], reached: _Reached
+) -> set[str]:
+    """The stored transcripts of ``owner`` whose run rendered a denied name or saw a reached
+    revision."""
+    out = set()
+    for pid, ex in stored["exposure"].items():
+        if not pid.startswith(TRANSCRIPT_PREFIX):
+            continue
+        refs = (parse_mem_ref(m) for m in ex.get("memory") or ())
+        if denied & _exposure_names(ex)[0] or any(r and reached.holds(*r) for r in refs):
+            out.add(pid[len(TRANSCRIPT_PREFIX) :])
+    return out
 
 
 def _is_graph_id(x: str) -> bool:
@@ -308,7 +336,13 @@ class MemoryAdmin:
         while found:  # until a pass finds nothing new
             found = False
             left = []
+            via = {o: _transcripts_reached(o, st, denied, reached) for o, st in snap.items()}
             for owner, r in rest:
+                if via[owner].intersection(r.get("closure") or ()):  # built on it: cited
+                    cited.append((owner, r))
+                    reached.update(_marks(owner, r))
+                    found = True
+                    continue
                 refs = [parse_mem_ref(c) for c in r.get("closure") or () if c.startswith("mem:")]
                 hit = any(ref and reached.holds(*ref) for ref in refs)
                 # an unchecked (platform) record exposes nothing: its pack ids are provenance
@@ -471,17 +505,23 @@ class MemoryAdmin:
             names = sorted({r["name"] for r in records})
             marks = self._reach(deny_id, names)
             retired = self._retire_all(deny_id, names, f"retracted:{source}", who, include_exposed)
+            restored, unrestored = self._restore_all(deny_id, names, who)
         except _Lifted:
             raise MemoryAdminError(
                 f"retraction {deny_id} was lifted while it ran: it stopped there"
             ) from None
-        return {
+        out = {
             "deny_id": deny_id,
             "aliases": names,
             "marks": marks,
             "retired": retired,
             "resumed": resumed,
         }
+        if restored:
+            out["restored"] = restored
+        if unrestored:
+            out["unrestored"] = unrestored
+        return out
 
     def _reach(self, deny_id: str, names: list[str]) -> int:
         """Record every revision the retraction reaches in the denied-reach index, until a pass
@@ -523,6 +563,30 @@ class MemoryAdmin:
         re-checking inside each transaction that the retraction is still active."""
         retired: list[dict[str, Any]] = []
         own = [ref for ref in (parse_mem_ref(n) for n in names) if ref]
+
+        def retire(owner: str, stored: Stored, deny: dict[str, list[dict]], now: str) -> None:
+            marks = {_tuple(m) for m in deny["reach"] if m.get("deny_id") == deny_id}
+            cited, exposed = self._walk(names, {owner: stored}, marks)
+            hit = cited + (exposed if include_exposed else [])
+            targets = _since_add(stored, {id(r) for _, r in hit}, owner, own)
+            out = operator_retire(
+                stored, sorted(targets), now, reason=reason, by=who.user, owner=owner,
+                by_sudo=who.by_sudo,
+            )  # fmt: skip
+            if not out:  # nothing live left to retire: leave the owner as it was
+                raise _NoChange
+            retired.extend({"owner": owner, **t} for t in out)
+
+        self._each_owner(deny_id, retire)
+        return retired
+
+    def _each_owner(
+        self,
+        deny_id: str,
+        change: Callable[[str, Stored, dict[str, list[dict]], str], None],
+    ) -> None:
+        """``change(owner, stored, deny, now)`` in each owner's own transaction, while the
+        retraction ``deny_id`` stands; ``_NoChange`` leaves that owner as it was."""
         for owner in self._backend.owners():
 
             def fn(raw: Any, deny: dict[str, list[dict]], owner: str = owner) -> Stored:
@@ -530,22 +594,72 @@ class MemoryAdmin:
                     raise _Lifted
                 now = stamp(self._now())
                 stored = stored_of(raw, now)
-                marks = {_tuple(m) for m in deny["reach"] if m.get("deny_id") == deny_id}
-                cited, exposed = self._walk(names, {owner: stored}, marks)
-                hit = cited + (exposed if include_exposed else [])
-                targets = _since_add(stored, {id(r) for _, r in hit}, owner, own)
-                out = operator_retire(
-                    stored, sorted(targets), now, reason=reason, by=who.user, owner=owner,
-                    by_sudo=who.by_sudo,
-                )  # fmt: skip
-                if not out:  # nothing live left to retire: leave the owner as it was
-                    raise _NoChange
-                retired.extend({"owner": owner, **t} for t in out)
+                change(owner, stored, deny, now)
                 return stored
 
             with contextlib.suppress(_NoChange):
                 self._backend.transact(owner, fn)
-        return retired
+
+    def _restore_all(
+        self, deny_id: str, names: list[str], who: OperatorPrincipal
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+        """Undo, owner by owner, the retirements a pass got through a reached transcript."""
+        restored: list[dict[str, Any]] = []
+        missing: list[dict[str, str]] = []
+
+        def restore(owner: str, stored: Stored, deny: dict[str, list[dict]], now: str) -> None:
+            marks = _Reached(_tuple(m) for m in deny["reach"] if m.get("deny_id") == deny_id)
+            via = _transcripts_reached(owner, stored, set(names), marks)
+            if not via:
+                raise _NoChange
+            done, not_done = operator_restore(
+                stored, names, via, deny_set(deny["log"], deny["reach"]), now,
+                deny_id=deny_id, by=who.user, owner=owner, by_sudo=who.by_sudo,
+            )  # fmt: skip
+            missing.extend({"owner": owner, **t} for t in not_done)
+            if not done:
+                raise _NoChange
+            restored.extend({"owner": owner, **t} for t in done)
+
+        self._each_owner(deny_id, restore)
+        return restored, missing
+
+    # ------------------------------------------------------------ review
+    def review(
+        self,
+        owner: str,
+        *,
+        by: Any,
+        approve: Iterable[Mapping[str, Any]] = (),
+        reject: Iterable[Mapping[str, Any]] = (),
+    ) -> dict[str, Any]:
+        """The review queue of ``owner`` (ADR-0050 decision 5): ``{owner, pending, decided}``.
+        With ``approve`` or ``reject`` (each ``{scope, key, rev, value_digest}`` as listed), those
+        decisions are applied first, all or nothing."""
+        who = require_operator(by)
+        owner_key(owner)
+        approve, reject = list(approve), list(reject)
+        decided: list[dict[str, Any]] = []
+        if not (approve or reject):
+            stored = stored_of(self._backend.load(owner), stamp(self._now()))
+            return {"owner": owner, "pending": pending_revisions(stored), "decided": decided}
+        left: list[dict[str, Any]] = []
+
+        def fn(raw: Any, deny: dict[str, list[dict]]) -> Stored:
+            now = stamp(self._now())
+            stored = stored_of(raw, now)
+            decided[:] = operator_review(
+                stored, approve, reject, now, deny_set(deny["log"], deny["reach"]),
+                by=who.user, owner=owner, by_sudo=who.by_sudo,
+            )  # fmt: skip
+            left[:] = pending_revisions(stored)
+            return stored
+
+        try:
+            self._backend.transact(owner, fn)
+        except ReviewError as exc:
+            raise MemoryAdminError("; ".join(exc.problems)) from None
+        return {"owner": owner, "pending": left, "decided": decided}
 
     # ------------------------------------------------------------ lift
     def lift(self, source: str, reason: str, *, by: Any, dry_run: bool = False) -> dict[str, Any]:
@@ -734,9 +848,11 @@ def _purge(
     else:
         digest = target
         match = [r for r in state if matches(r, digest)]
-    if not match:
+    proposed = [r for r in state if digest and (r.get("suggestion") or {}).get("value_digest")
+                == digest and "value" in r["suggestion"]]  # fmt: skip
+    if not match and not proposed:
         return []
-    keys = sorted({(r["scope"], r["key"]) for r in match})
+    keys = sorted({(r["scope"], r["key"]) for r in [*match, *proposed]})
     hits = []
     for scope, key in keys:
         cur = stored["entries"].get(scope, {}).get(key) or {}
@@ -744,7 +860,9 @@ def _purge(
         current = cur.get("status") == "live" and last is not None and any(r is last for r in match)
         hit = {
             "scope": scope, "key": key,
-            "revs": sorted(r["rev"] for r in match if (r["scope"], r["key"]) == (scope, key)),
+            "revs": sorted(
+                r["rev"] for r in [*match, *proposed] if (r["scope"], r["key"]) == (scope, key)
+            ),
             "retired": current,
         }  # fmt: skip
         if dry_run and digest:
@@ -770,6 +888,8 @@ def _purge(
                 r["value_digests"] = [token if d == digest else d for d in r["value_digests"]]
             if not digest and not r.get("value_digests"):
                 r.pop("value_digest", None)
+    if digest:
+        scrub_digest(state_records(stored), digest, token)
     for h in hits:
         recs = [
             r for r in state_records(stored) if (r["scope"], r["key"]) == (h["scope"], h["key"])

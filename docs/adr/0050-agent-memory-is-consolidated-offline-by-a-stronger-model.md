@@ -2,7 +2,7 @@
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
 summary_of: outline:sha256:597ab90217001f40
 build: partly
-build_done: 2
+build_done: 3
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -631,7 +631,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 |---|---|
 | 1. This ADR | Built |
 | 2. Contracts | Built: `agent/profile` 1.9, `report_result` 1.3, `context_manifest` 1.4, the draft event. `prompt_context.memory_index` moved to step 5 |
-| 3. The store | Not built |
+| 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
 | 4. The renderer and the index file | Not built |
 | 5. The controller's blocks | Not built |
 | 6. The pass | Not built |
@@ -654,4 +654,18 @@ Where step 2 differs from the text above:
   index caps.
 - **Refusal classes.** The event adds `clock` to the list of decision 7: a clock behind the log
   refuses a batch too.
+
+Where step 3 differs from the text above:
+
+- **The pass only suggests.** The note of 2026-12-25 below the decisions is built, and it overrides
+  decisions 4 and 5 and the tests of step 3 where they let a pass act: every retirement, value
+  change, merge and demotion is stored as a suggestion (log op `suggest`) and waits for `review`.
+  That includes a revert to the shadow and the withdrawal of an index value. `max_retires` counts
+  suggested retirements. A withdrawal still does not count against `max_pending`.
+- **One update per key** is applied to every checked batch of every profile, as decision 4 says.
+  Before this, a profile could add and verify a key in one batch; that is now refused.
+- **The cursor** is the platform entry `memory-consolidation/through`, with `migrated` for the
+  first pass's time. Both are written in the batch's own transaction.
+- **Not called yet.** `agent.memory.consolidated` is emitted from step 7. The store returns the
+  counts it needs.
 

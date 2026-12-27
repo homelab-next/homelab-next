@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx agent memory dependents|retract|lift|purge|restamp``: the operator's memory tools
+"""``hnx agent memory dependents|retract|review|lift|purge|restamp``: the operator's memory tools
 (ADR-0037 decisions 12 to 14, amended 2026-11-06).  Operator only, and a dry run unless
 ``--apply``.  Run it through ``sudo``: the agent runtime owns the state file, and the write keeps
 that owner.
@@ -16,6 +16,11 @@ that owner.
                                                 with ``--include-exposed``).  A rerun with the
                                                 same settings completes a retraction already
                                                 denied without ``--confirm``.
+``review OWNER [--approve D ...] [--reject D ...] [--apply]``
+                                                the pending promotions and suggestions of a
+                                                consolidated memory (ADR-0050), and the
+                                                operator's decisions on them: D is
+                                                ``<scope>/<key>@<rev>=sha256:<value digest>``.
 ``lift SOURCE --reason R [--apply]``             lift SOURCE's active retractions.
 ``purge OWNER TARGET --reason R [--apply]``      blank a value: TARGET is a ``sha256:`` value
                                                 digest (OWNER ``*`` for every owner holding it) or
@@ -41,6 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 from datetime import UTC, datetime
@@ -68,6 +74,13 @@ class _Unreadable(Exception):
 LOCK_TIMEOUT = 5.0
 
 
+def _decision(text: str) -> dict[str, Any]:
+    m = re.fullmatch(r"([a-z0-9-]+)/([a-z0-9-]+)@([1-9][0-9]{0,15})=(sha256:[0-9a-f]{64})", text)
+    if not m:
+        raise argparse.ArgumentTypeError("a decision is <scope>/<key>@<rev>=sha256:<64 hex>")
+    return {"scope": m[1], "key": m[2], "rev": int(m[3]), "value_digest": m[4]}
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="hnx agent memory", description=__doc__.split("\n\n")[0] if __doc__ else None
@@ -90,6 +103,11 @@ def _parser() -> argparse.ArgumentParser:
     r = sub.add_parser("retract", help="retract SOURCE and everything built on it")
     scope(r)
     r.add_argument("--confirm", help="the dry run's confirm digest")
+    rv = sub.add_parser("review", help="the pending changes of a consolidated memory")
+    rv.add_argument("owner")
+    rv.add_argument("--approve", action="append", default=[], metavar="D", type=_decision)
+    rv.add_argument("--reject", action="append", default=[], metavar="D", type=_decision)
+    rv.add_argument("--apply", action="store_true", help="do it (default: a dry run)")
     lf = sub.add_parser("lift", help="lift SOURCE's active retractions")
     lf.add_argument("source")
     pg = sub.add_parser("purge", help="blank a value in every record that holds it")
@@ -98,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("restamp", help="re-stamp records stamped in the future")
     rs.add_argument("owner")
     rs.add_argument("--expect-now", help="the UTC time you believe it is (needed with --apply)")
-    for p in (d, r, lf, pg, rs):
+    for p in (d, r, rv, lf, pg, rs):
         common(p)
     for p in (r, lf, pg, rs):
         p.add_argument("--reason", required=True, help="why (one line; kept in the records)")
@@ -189,6 +207,10 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         if not args.apply:
             return {"dry_run": True, **admin.dependents(args.source, by=by, **scope)}
         return admin.retract(args.source, args.reason, by=by, confirm=args.confirm, **scope)
+    if args.cmd == "review":
+        chosen = {"approve": args.approve, "reject": args.reject} if args.apply else {}
+        out = admin.review(args.owner, by=by, **chosen)
+        return out if args.apply else {"dry_run": True, **out}
     if args.cmd == "lift":
         return admin.lift(args.source, args.reason, by=by, dry_run=not args.apply)
     if args.cmd == "purge":
