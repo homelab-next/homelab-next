@@ -217,6 +217,7 @@ not_engines:
   - docker.io/stackstorm/st2api
   - docker.io/stackstorm/st2auth
   - docker.io/stackstorm/st2garbagecollector
+  - docker.io/stackstorm/st2notifier
   - docker.io/stackstorm/st2rulesengine
   - docker.io/stackstorm/st2scheduler
   - docker.io/stackstorm/st2stream

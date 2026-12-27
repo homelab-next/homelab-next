@@ -30,6 +30,9 @@ url = redis://:{{ stackstorm_redis_pw }}@{{ stackstorm_c_services.cache.host }}:
 enable = True
 backend = default
 
+[action_sensor]
+enable = {{ 'True' if stackstorm_action_trigger_enabled | bool else 'False' }}
+
 [actionrunner]
 # the pack's virtualenv is built from this interpreter (homelabnext needs Python 3.11)
 python_binary = {{ stackstorm_python_binary }}

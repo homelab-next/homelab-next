@@ -692,6 +692,7 @@ def _broker(tmp_path: Path) -> Broker:
         "broker",
         FIXED[P + "broker_producers"],
         FIXED[P + "broker_consumers"],
+        {"db": {"image": "db"}},
     )
 
 

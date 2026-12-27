@@ -205,7 +205,7 @@ def test_main_renders_the_stack_pinned_contained_and_without_a_secret_in_the_com
     ours = [
         n for n, s in svc.items() if s["image"].startswith(RELEASE_REPOSITORY + "/") and n != FRONT
     ]
-    assert len(ours) == 9
+    assert len(ours) == 10
     for name in ours:
         assert svc[name]["image"].split("@")[0].rsplit(":", 1)[1] == DEFAULTS[v("release_tag")]
         assert svc[name]["user"] == f"{os.getuid()}:{os.getgid()}"
@@ -879,6 +879,9 @@ def test_restore_refuses_a_source_that_is_not_what_its_listing_says_before_touch
     assert r.returncode != 0  # the database's own files are never a source
 
 
+# the notifier's service, by what it is
+NOTIFIER = next(n for n in SERVICES if n.endswith("notifier"))
+
 FAKE_DOCKER = r"""
 import os, sys
 import json
@@ -934,6 +937,11 @@ if sub == "up":
         end(62, "UPGRADE-PROBLEM " + tag(image))
     st.update(running=image, state="running", opened=line(image))
     end(0, "up " + tag(image))
+if sub in ("up", "stop"):  # as docker compose does
+    for name in [a for a in rest if not a.startswith("-") and not a.isdigit()]:
+        if name not in doc["services"]:
+            sys.stderr.write("no such service: " + name)
+            sys.exit(1)
 if sub == "stop":
     if "mongo" in rest:
         st["state"] = "exited"
@@ -952,7 +960,7 @@ if sub == "ps":
             print(json.dumps({"Service": name, "State": "running", "Health": "healthy"}))
     end(0)
 if "list_queues" in rest:
-    print(st["queues"])
+    print(st.get("queues", "[]"))
     end(0, "read queues")
 if sub == "exec" and rest[1] == "mongo":
     if st["state"] != "running":
@@ -990,6 +998,14 @@ def _fake_docker(tmp_path: Path) -> dict:
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
+def _installed(tmp_path: Path) -> None:
+    """A compose file from before the last service of the list was added."""
+    (tmp_path / "app").mkdir(exist_ok=True)
+    services = [s for s in SERVICES if s != NOTIFIER]
+    doc = {"services": {name: {"image": name} for name in services}}
+    (tmp_path / "app" / "docker-compose.yml").write_text(yaml.safe_dump(doc))
+
+
 def _real_export(tmp_path: Path) -> Path:
     src = tmp_path / "exp"
     (src / "mongo").mkdir(parents=True, exist_ok=True)
@@ -1006,6 +1022,7 @@ def _docker_calls(tmp_path: Path) -> list[str]:
 
 
 def _first_a_failed_restore_leaves_the_services_stopped_and_names_the_archive(tmp_path):
+    _installed(tmp_path)
     env = SECRETS | _fake_docker(tmp_path)
     src = _real_export(tmp_path)
     (tmp_path / "restore.fails").write_text("")
@@ -1033,6 +1050,7 @@ def test_a_failed_restore_leaves_the_services_stopped_and_names_the_archive(firs
 
 
 def _first_a_successful_restore_starts_the_services_only_after_it(tmp_path):
+    _installed(tmp_path)
     env = SECRETS | _fake_docker(tmp_path)
     src = _real_export(tmp_path)
     return {
@@ -1154,7 +1172,10 @@ def _broker(tmp_path: Path) -> Broker:
         MQ,
         FIXED[v(f"{MQ}_producers")],
         FIXED[v(f"{MQ}_consumers")],
-        {"mongo": {"image": NEW_IMAGE}},  # on its pin: another line is refused before the broker
+        {
+            "mongo": {"image": NEW_IMAGE},
+            "redis": {"image": "redis"},
+        },  # on its pin: another line is refused before the broker
     )
 
 
@@ -1524,7 +1545,7 @@ WALK = [
     "stop services", "stop mongo", "copy", "compare", "sync mongo-before-7.0.partial", "sync export",
     f"up {T5}", "fcv 5.0", "stop mongo",
     f"up {T6}", "fcv 6.0", "stop mongo",
-    f"up {T7}", "fcv 7.0 confirm", f"dump {T7}",
+    f"up {T7}", "read queues", "fcv 7.0 confirm", f"dump {T7}",  # health reads the queues
 ]  # fmt: skip
 
 
@@ -1688,7 +1709,7 @@ def test_a_walk_broken_at_a_line_never_goes_back_and_goes_on_when_started_again(
         assert r.returncode == 0, _said(r)
     assert events(tmp_path) == [
         f"up {T6}", f"pull {T7}", "stop services", "stop mongo", "copy", "compare",
-        "sync mongo-before-7.0.partial", "sync export", f"up {T6}", "fcv 6.0", "stop mongo", f"up {T7}", "fcv 7.0 confirm", f"dump {T7}",
+        "sync mongo-before-7.0.partial", "sync export", f"up {T6}", "fcv 6.0", "stop mongo", f"up {T7}", "read queues", "fcv 7.0 confirm", f"dump {T7}",
     ]  # fmt: skip
     export = tmp_path / "data" / "export"
     images = {p.name: json.loads((p / "listing.jsonl").read_text())["image"].split("@")[0]
@@ -1759,6 +1780,154 @@ def test_a_site_whose_broker_is_old_too_moves_both_and_a_full_queue_only_holds_i
     assert state(tmp_path)["fcv"] == "7.0"
     assert compose(tmp_path)["services"][MQ]["image"] == broker.pin
     assert (broker.copies / f"{MQ}-3.12.14.tar").stat().st_size > 0
+
+
+# ----------------------------------------------------------------------------- the notifier
+
+QUEUE = FIXED[v(f"{MQ}_notifier_queue")]
+
+
+def test_the_step_on_an_earlier_compose_file_names_only_its_services(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14", without=NOTIFIER)
+    r = _step(tmp_path, broker, queues((QUEUE, 7, True)))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [c for c in broker.calls() if NOTIFIER in c], broker.calls()
+
+
+def test_the_step_waits_for_the_notifiers_queue_once_the_service_is_there(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker, queues((QUEUE, 7, True)))
+    assert r.returncode != 0 and f"({QUEUE}: 7)" in r.stdout, r.stdout
+
+
+def _first_start(tmp_path: Path, broker: Broker, answer: str = EMPTY, rc: int = 0):
+    env = SECRETS | {"PATH": broker.path_with_fakes(answer, rc)}
+    return run_role(tmp_path, ROLE, "notifier_backlog", pv(tmp_path, **_fast()), env=env)
+
+
+@pytest.mark.parametrize(
+    "answer, rc, said",
+    [
+        (queues((QUEUE, 12, True)), 0, "12 messages wait"),
+        ("not a list", 0, "could not read"),
+        ('[{"name": "x"}]', 0, "could not read"),
+        (EMPTY, 69, "could not read"),
+    ],
+    ids=["backlog", "unreadable", "no-count", "down"],
+)
+def test_the_notifiers_first_start_is_refused(tmp_path, answer, rc, said):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ, without=NOTIFIER)
+    r = _first_start(tmp_path, broker, answer, rc)
+    assert r.returncode != 0 and said in r.stdout, r.stdout
+    assert not [c for c in broker.calls() if " stop " in c or "purge" in c], broker.calls()
+    if "messages wait" in said:
+        assert f"purge_queue {QUEUE}" in r.stdout and QUEUE in r.stdout
+        assert "docker compose stop " + " ".join(broker.consumers[:-1]) in r.stdout
+
+
+@pytest.mark.parametrize(
+    "hostname, without, asked",
+    [(MQ, NOTIFIER, True), ("", NOTIFIER, False), (MQ, "", False)],
+    ids=["no-queue", "new-hostname", "already-there"],
+)
+def test_the_notifiers_first_start_passes(tmp_path, hostname, without, asked):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, hostname, without=without)
+    answer = queues(("other", 4, True)) if asked else queues((QUEUE, 12, True))
+    r = _first_start(tmp_path, broker, answer)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert bool(broker.readings()) is asked
+
+
+def test_main_refuses_a_backlog_at_a_patch_of_the_broker_before_anything_changes(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.13.1", MQ, without=NOTIFIER)
+    before = (tmp_path / "app" / "docker-compose.yml").read_text()
+    env = SECRETS | {"PATH": broker.path_with_fakes(queues((QUEUE, 3, True)))}
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **_fast()), env=env)
+    assert r.returncode != 0 and "3 messages wait" in r.stdout, r.stdout
+    assert (tmp_path / "app" / "docker-compose.yml").read_text() == before
+    assert not [c for c in broker.calls() if " stop " in c or " up " in c], broker.calls()
+    assert not (tmp_path / "data" / "virtualenvs").exists()
+
+
+@pytest.mark.parametrize("backlog", [False, True], ids=["empty", "backlog"])
+def test_the_walk_looks_at_the_notifiers_queue_before_it_stops_anything(tmp_path, backlog):
+    answer = queues((QUEUE, 5, True)) if backlog else EMPTY
+    hosted = {"queues": answer}
+    with site_on(tmp_path, **hosted) as (bump, env, _):
+        rendered = tmp_path / "app" / "docker-compose.yml"
+        # cut as text: the walk rewrites the file as the role rendered it
+        block = rf'(?m)^  "?{NOTIFIER}"?:\n(?:    .*\n)+'
+        text, cut = re.subn(block, "", rendered.read_text())
+        assert cut == 1
+        rendered.write_text(text)
+        r = bump_database(tmp_path, bump, env)
+    got = events(tmp_path)
+    if backlog:
+        assert r.returncode != 0 and "5 messages wait" in _said(r), _said(r)
+        assert got == ["read queues"]
+        assert compose(tmp_path)["services"]["mongo"]["image"] == OLD_IMAGE
+    else:
+        assert r.returncode == 0, _said(r)
+        assert got.index("read queues") < got.index("stop services")
+
+
+def _queue_health(tmp_path: Path, answer: str, rc: int = 0):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ)
+    env = SECRETS | {"PATH": broker.path_with_fakes(answer, rc)}
+    over = {v("health_queue_retries"): 1, v("health_queue_delay"): 0}
+    r = run_role(tmp_path, ROLE, "health_queues", pv(tmp_path, **over), env=env)
+    return r, broker
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [queues(("work", 4, True, 1)), queues(("work", 0, True, 0)), EMPTY],
+    ids=["read", "empty-unread", "none"],
+)
+def test_health_passes_queues_that_are_read_or_empty(tmp_path, answer):
+    r, broker = _queue_health(tmp_path, answer)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert broker.readings() == 1
+
+
+def test_health_is_red_for_messages_that_nothing_reads(tmp_path):
+    r, broker = _queue_health(tmp_path, queues(("work", 4, True, 0), ("jobs", 2, True, 1)))
+    assert r.returncode != 0 and "(work: 4)" in r.stdout, r.stdout
+    assert "jobs:" not in r.stdout.split("have no consumer (")[1].split(")")[0]
+    assert broker.readings() == 2  # a consumer gets a second try to attach
+    assert not [c for c in broker.calls() if "purge" in c]
+
+
+@pytest.mark.parametrize(
+    "answer, rc",
+    [("not a list", 0), ('[{"name": "work", "messages": 1}]', 0), (EMPTY, 69)],
+    ids=["unparsable", "no-fields", "failed"],
+)
+def test_health_does_not_pass_queues_it_cannot_read(tmp_path, answer, rc):
+    r, _ = _queue_health(tmp_path, answer, rc)
+    assert r.returncode != 0 and "could not read" in r.stdout, r.stdout
+
+
+def test_health_reads_the_queues_after_the_containers():
+    block = _tasks("health.yml")[0]["block"]
+    files = [t.get("ansible.builtin.include_tasks") for t in block]
+    roles = [(t.get("ansible.builtin.include_role") or {}).get("tasks_from") for t in block]
+    assert roles.index("health") < files.index("health_queues.yml")
+
+
+@pytest.mark.parametrize("on, said", [(False, "enable = False"), (True, "enable = True")])
+def test_the_action_trigger_is_off_unless_asked_for(tmp_path, on, said):
+    over = {v("action_trigger_enabled"): on}
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **over), env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    conf = next(tmp_path.rglob("*.user.conf")).read_text()
+    assert f"[action_sensor]\n{said}\n" in conf
 
 
 # ----------------------------------------------------------------------------- lint and shape

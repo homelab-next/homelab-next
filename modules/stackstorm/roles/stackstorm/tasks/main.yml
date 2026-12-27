@@ -13,6 +13,12 @@
 - name: Refuse data of another MongoDB line than the pin's (nothing is written yet)
   ansible.builtin.include_tasks: mongo_guard.yml
 
+- name: Refuse a first start of the notifier over a backlog
+  ansible.builtin.include_tasks: notifier_backlog.yml
+  when: >-
+    stackstorm_start | bool and not ansible_check_mode and stackstorm_compose_before.stat.exists
+    and not stackstorm_notifier_checked | default(false)
+
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
@@ -83,7 +89,7 @@
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --force-recreate, --no-deps,
            st2api, st2auth, st2stream, st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine,
-           st2timersengine, st2garbagecollector]
+           st2timersengine, st2garbagecollector, st2notifier]
   changed_when: true
   register: stackstorm_recreated
   when: >-

@@ -27,6 +27,7 @@ stackstorm_release_digests:
   st2rulesengine: "sha256:16c010caa06fbb7f82e2c2a1708ec1b2278c4598a9c379bb1f45bac1627aaf02"
   st2timersengine: "sha256:7bb9c5773b704a743da2db879fe346117baa1d1d439d542e29fd20bbce5f3cc9"
   st2garbagecollector: "sha256:3a7e0d4b3af4311797472ac93a7401a94e77aebcd95dccfbab0e55b7cc667bad"
+  st2notifier: "sha256:7f5b7dcc23b9e4e0ce322db2a4a2d9b177aaf8e9e4f1913791ee1e62134a0e00"
   st2web: "sha256:859ce1d54fc5ae17a6bae2d0afcd13eaca67684a9d80c41fbd369a4cc59893ea"
 stackstorm_release_repository: docker.io/stackstorm
 stackstorm_mongo_image: "docker.io/library/mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208"
@@ -87,6 +88,7 @@ stackstorm_mem_limit:
   st2rulesengine: 256m
   st2timersengine: 192m
   st2garbagecollector: 192m
+  st2notifier: 192m
   st2web: 128m
   mongo: 1024m
   rabbitmq: 512m
@@ -100,6 +102,8 @@ stackstorm_mongo_cache_gb: "0.25"
 # binding pins; the role refuses a pack whose rule is `live` unless stackstorm_allow_live_rules.
 stackstorm_enabled_rules: []
 stackstorm_allow_live_rules: false
+# let rules react to finished actions (the trigger core.st2.generic.actiontrigger)
+stackstorm_action_trigger_enabled: false
 # Tables a bound pack's lookup step reads (the binding's `tables`): host directories mounted READ-ONLY
 # into the action runner at /opt/hnx-tables/<name>, each {name, path, group}. name: a slug (the binding
 # declares the table's file as /opt/hnx-tables/<name>/<file>); path: an absolute, canonical directory

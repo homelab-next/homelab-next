@@ -17,10 +17,12 @@ from rolerun import fake
 IDLE = '{"celery@broker": []}'
 
 
-def queues(*rows: tuple[str, int, bool]) -> str:
-    """As the real tool prints it, one row on a line; a queue that is not durable is always there."""
+def queues(*rows: tuple) -> str:
+    """As the real tool prints it, one row on a line; a queue that is not durable is always there.
+    A row is (name, messages, durable) and, if it has any, its consumers."""
     every = [("reply.transient", 3, False), *rows]
-    lines = [json.dumps({"name": n, "messages": m, "durable": d}) for n, m, d in every]
+    keys = ("name", "messages", "durable", "consumers")
+    lines = [json.dumps(dict(zip(keys, (*row, 0)[:4], strict=True))) for row in every]
     return "[\n" + "\n,".join(lines) + "\n]\n"
 
 
@@ -54,15 +56,19 @@ class Broker:
     def image(self, tag: str) -> str:
         return f"{self.repository}:{tag}@sha256:{'a' * 64}"
 
-    def rendered(self, tag: str, hostname: str = "", env_file: str = "") -> None:
+    def rendered(self, tag: str, hostname: str = "", env_file: str = "", without: str = "") -> None:
         """The compose file and the data an earlier run left."""
         svc = {"image": self.image(tag), **({"hostname": hostname} if hostname else {})}
         if env_file:
             svc["env_file"] = [env_file]
         (self.tmp / "app").mkdir(exist_ok=True)
-        (self.tmp / "app" / "docker-compose.yml").write_text(
-            yaml.safe_dump({"services": {self.service: svc, **self.others}})
-        )
+        rest = [*self.producers, *self.consumers]
+        services = {
+            self.service: svc,
+            **{n: {"image": n} for n in rest if n != without},
+            **self.others,
+        }
+        (self.tmp / "app" / "docker-compose.yml").write_text(yaml.safe_dump({"services": services}))
         node = self.tmp / "data" / self.data / "mnesia" / "node@0123456789ab"
         node.mkdir(parents=True, exist_ok=True)
         (node / "queues").write_text("definitions")
@@ -90,13 +96,18 @@ class Broker:
         fake(
             bindir / "docker",
             f"""
-import os, sys
+import os, sys, yaml
 a = sys.argv[1:]
 there = lambda name: os.path.exists(os.path.join({str(self.tmp)!r}, name))
 before = open({log!r}).read().splitlines() if os.path.exists({log!r}) else []
 read = any("list_queues" in c for c in before)
 drains = any(" up " in c and {self.consumers[-1]!r} in c.split() for c in before)
 open({log!r}, "a").write(" ".join(a) + "\\n")
+if a[:1] == ["compose"] and a[3] in ("up", "stop"):  # as docker compose does
+    known = yaml.safe_load(open(a[2]))["services"]
+    for name in [x for x in a[4:] if not x.startswith("-") and not x.isdigit()]:
+        if name not in known:
+            sys.exit("no such service: " + name)
 if a[:2] == ["image", "inspect"]:
     sys.exit(1 if there("image.absent") else 0)
 if a[:1] == ["pull"]:
@@ -117,7 +128,7 @@ if there("removed"):
         sys.exit("no container")
 if "ps" in a and "--services" in a:
     running = os.path.join({str(self.tmp)!r}, "running")
-    every = {chr(10).join([self.service, *self.producers, *self.consumers])!r}
+    every = chr(10).join(yaml.safe_load(open(a[2]))["services"])
     sys.stdout.write(open(running).read() if os.path.exists(running) else every)
 if "list_queues" in a:
     if {stuck!r} is not None and not drains:

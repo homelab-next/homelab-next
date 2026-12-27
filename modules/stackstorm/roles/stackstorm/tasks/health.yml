@@ -20,6 +20,8 @@
         compose_app_name: stackstorm
         compose_app_dir: "{{ stackstorm_app.compose_app_dir }}"
         compose_app_spec: "{{ stackstorm_app.compose_app_spec }}"
+    - name: No queue of the broker is left without a reader
+      ansible.builtin.include_tasks: health_queues.yml
     - name: Ask MongoDB its version and featureCompatibilityVersion
       ansible.builtin.include_tasks: mongo_probe.yml
     - name: MongoDB runs the pin's line and its featureCompatibilityVersion matches (an upgrade is complete)

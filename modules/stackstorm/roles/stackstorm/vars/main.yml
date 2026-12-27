@@ -22,19 +22,31 @@ stackstorm_rabbitmq_tag: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':',
 stackstorm_rabbitmq_compose: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml"]
 # Who reads which durable queue (StackStorm 3.9): st2scheduler st2.actionrunner.req; st2actionrunner
 # st2.actionrunner.work, .cancel, .pause, .resume; st2workflowengine st2.workflow.work, .resume and
-# .action.update; st2rulesengine st2.trigger_instances_dispatch.rules_engine. st2stream's queues go with it.
+# .action.update; st2rulesengine st2.trigger_instances_dispatch.rules_engine; st2notifier
+# st2.notifiers.execution.work. st2stream's queues go with it.
 stackstorm_rabbitmq_producers: [st2web, st2api, st2auth, st2stream, st2timersengine, st2garbagecollector]
-stackstorm_rabbitmq_consumers: [st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine]
-# every service declares these, but their readers are not in this stack: never handled, upgrade or not
-stackstorm_rabbitmq_unread_queues: [st2.notifiers.execution.work, st2.resultstracker.work]
+stackstorm_rabbitmq_consumers: [st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine, st2notifier]
+# The step acts on the compose file of the earlier run, and docker compose fails on a service it does not
+# name. Only st2notifier can be missing from it.
+stackstorm_rabbitmq_old_services: "{{ (stackstorm_rabbitmq_file.content | b64decode | from_yaml).services.keys() | list }}"
+stackstorm_rabbitmq_old_consumers: >-
+  {{ stackstorm_rabbitmq_consumers
+     | reject('equalto', '' if 'st2notifier' in stackstorm_rabbitmq_old_services else 'st2notifier') | list }}
+# every service declares these. Nothing in this stack reads the first; the second is waited for only
+# when the earlier compose file ran its reader
+stackstorm_rabbitmq_unread_queues: [st2.resultstracker.work]
+stackstorm_rabbitmq_notifier_queue: st2.notifiers.execution.work
+stackstorm_rabbitmq_skipped_queues: >-
+  {{ stackstorm_rabbitmq_unread_queues
+     + ([] if 'st2notifier' in stackstorm_rabbitmq_old_services else [stackstorm_rabbitmq_notifier_queue]) }}
 # --no-deps and the data stores by name: the consumers' depends_on names st2api, which is a producer
 stackstorm_rabbitmq_drain_up: >-
-  {{ ['up', '-d', '--no-deps', '--no-recreate', 'rabbitmq', 'mongo', 'redis'] + stackstorm_rabbitmq_consumers }}
+  {{ ['up', '-d', '--no-deps', '--no-recreate', 'rabbitmq', 'mongo', 'redis'] + stackstorm_rabbitmq_old_consumers }}
 # what the step may start, in the order to stop it
-stackstorm_rabbitmq_started_here: "{{ stackstorm_rabbitmq_consumers + ['rabbitmq', 'mongo', 'redis'] }}"
+stackstorm_rabbitmq_started_here: "{{ stackstorm_rabbitmq_old_consumers + ['rabbitmq', 'mongo', 'redis'] }}"
 stackstorm_rabbitmq_was_up: >-
   {{ stackstorm_rabbitmq_running.stdout_lines
-     | select('in', stackstorm_rabbitmq_producers + stackstorm_rabbitmq_consumers) | list | length > 0 }}
+     | select('in', stackstorm_rabbitmq_producers + stackstorm_rabbitmq_old_consumers) | list | length > 0 }}
 # the reading of the queues, and whether it shows them empty (an unreadable one does not)
 stackstorm_rabbitmq_list_queues: >-
   {{ stackstorm_rabbitmq_compose + ['exec', '-T', 'rabbitmq', 'rabbitmqctl', '-q', 'list_queues', '--timeout', '30',
@@ -47,16 +59,32 @@ stackstorm_rabbitmq_drained: >-
      and stackstorm_rabbitmq_queues.stdout | from_json | rejectattr('durable', 'defined') | list | length == 0
      and stackstorm_rabbitmq_queues.stdout | from_json | selectattr('durable') | rejectattr('messages', 'defined') | list | length == 0
      and stackstorm_rabbitmq_queues.stdout | from_json | selectattr('durable')
-        | rejectattr('name', 'in', stackstorm_rabbitmq_unread_queues) | map(attribute='messages') | sum == 0 }}
+        | rejectattr('name', 'in', stackstorm_rabbitmq_skipped_queues) | map(attribute='messages') | sum == 0 }}
 stackstorm_rabbitmq_readings: [Wait for the durable queues to empty, Read the queues once more, Refuse what was published since]
 stackstorm_rabbitmq_drain_retries: 24
 stackstorm_rabbitmq_drain_delay: 5
 stackstorm_rabbitmq_copy_dir: "{{ stackstorm_data_root }}/export/broker-before-{{ stackstorm_rabbitmq_tag }}"
+# health reads the queues with their consumers: a queue with messages and nobody to read them only grows
+stackstorm_health_queues_readable: >-
+  {{ stackstorm_health_queues.rc == 0 and stackstorm_health_queues.stdout | trim is match('(?s)\[.*\]\Z')
+     and stackstorm_health_queues.stdout | from_json | rejectattr('name', 'defined') | list | length == 0
+     and stackstorm_health_queues.stdout | from_json | rejectattr('messages', 'defined') | list | length == 0
+     and stackstorm_health_queues.stdout | from_json | rejectattr('consumers', 'defined') | list | length == 0
+     and stackstorm_health_queues.stdout | from_json | rejectattr('durable', 'defined') | list | length == 0 }}
+stackstorm_health_queues_starved: >-
+  {{ stackstorm_health_queues.stdout | from_json | selectattr('durable') | selectattr('messages', 'gt', 0)
+     | selectattr('consumers', 'equalto', 0) | list }}
 stackstorm_c_broker_dir: /run/hnx-broker
 stackstorm_c_broker_socket: /run/hnx-broker/broker.sock
 stackstorm_c_conf: /etc/st2/st2.user.conf
+# the st2 services in the order to stop them
+stackstorm_st2_stop_order: [st2web, st2garbagecollector, st2notifier, st2timersengine, st2rulesengine, st2actionrunner,
+                            st2workflowengine, st2scheduler, st2stream, st2auth, st2api]
+# health: how long consumers have to attach to a queue that holds messages (a minute)
+stackstorm_health_queue_retries: 20
+stackstorm_health_queue_delay: 3
 # the st2 services of the stack, in start order (st2web is the HTTP front and is always run)
-stackstorm_services: [st2api, st2auth, st2stream, st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine, st2timersengine, st2garbagecollector, st2web]
+stackstorm_services: [st2api, st2auth, st2stream, st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine, st2timersengine, st2garbagecollector, st2notifier, st2web]
 # MongoDB moves one major at a time (tasks/mongo_lines.yml): the lines in order, and the images it only
 # passes through (their tag and digest are pulled from the repository of the target)
 stackstorm_mongo_line_order: ["4.4", "5.0", "6.0", "7.0"]
