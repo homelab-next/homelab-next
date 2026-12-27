@@ -36,6 +36,8 @@ stackstorm_rabbitmq_old_consumers: >-
 # when the earlier compose file ran its reader
 stackstorm_rabbitmq_unread_queues: [st2.resultstracker.work]
 stackstorm_rabbitmq_notifier_queue: st2.notifiers.execution.work
+# written once a run started the stack with st2notifier (tasks/notifier_backlog.yml reads it)
+stackstorm_notifier_marker: "{{ stackstorm_data_root }}/notifier-started"
 stackstorm_rabbitmq_skipped_queues: >-
   {{ stackstorm_rabbitmq_unread_queues
      + ([] if 'st2notifier' in stackstorm_rabbitmq_old_services else [stackstorm_rabbitmq_notifier_queue]) }}

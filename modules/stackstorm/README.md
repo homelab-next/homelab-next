@@ -273,9 +273,17 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
 on finished actions never fires.
 
 An earlier release ran no notifier, so its queue may hold a long backlog, which must not be acted on late. **Install
-the broker upgrade and the notifier in one run**: the new broker starts empty and nothing is purged. A site that
-already has the fixed broker hostname is the exception: if the queue holds messages, the run is refused and names the
-commands to purge it. The role never empties a queue.
+the broker upgrade and the notifier in one run**: the new broker starts empty and nothing is purged. A broker that
+already has its fixed hostname is asked first, and the run is refused while the queue holds messages that nothing reads.
+The message names the commands to purge it. The role never empties a queue.
+
+* The check asks on a broker that has data unless a started run has written `<data root>/notifier-started` and the
+  compose file still names `st2notifier` (or there is no compose file left: the marker is proof the notifier ran here).
+  The upgrade playbook asks before its export. Check mode does not ask.
+* `stackstorm_start: false` is refused too, because the next boot or `docker compose up` would start the notifier. The
+  broker must be running to be asked.
+* If the broker's data is there but no compose file can ask it, the run is refused: move
+  `rabbitmq/mnesia/rabbit@rabbitmq` aside (the broker starts empty) or put the compose file back.
 
 **Health reads the queues.** It is red when a durable queue holds messages and nothing reads it, or when the broker gives
 no readable list. A service that just started gets a minute to attach. Nothing in this stack reads
@@ -339,6 +347,8 @@ container is left, the step is skipped; with containers left, the run is refused
 
 **Removed containers.** After `docker compose down` the step still runs. Before the fixed hostname, though,
 the `rabbitmq` it creates is a new, empty node: what the removed one held is only in the old folder and the copy.
+With the fixed hostname, the notifier check ("The notifier and finished actions") may come first and needs the broker:
+`sudo docker compose up -d --no-deps --no-recreate rabbitmq`.
 
 **Old data.** The role keeps the old node's folders, `rabbitmq/mnesia/rabbit@<old container id>*`, for good. An emptied
 one is small (about 250 KB in a trial). But every container ever created left one, and one with messages in it is as

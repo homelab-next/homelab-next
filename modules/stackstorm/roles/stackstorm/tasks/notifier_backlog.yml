@@ -1,20 +1,51 @@
 # SPDX-License-Identifier: Apache-2.0
-# What waits for st2notifier while no earlier run started it can be weeks old: it would apply after-run
-# policies, send notices and fire action triggers for all of it. So a first start over a backlog is
-# refused, unless the broker starts empty anyway (a new hostname is a new node). Never empties a queue.
-- name: Read the compose file of the earlier run
+# What waits for st2notifier while it never ran over this broker can be weeks old: it would apply
+# after-run policies, send notices and fire action triggers for all of it. So such a backlog is refused,
+# also when this run only renders the compose file (the next boot or `docker compose up` starts the
+# service). Never empties a queue. Self-contained: main.yml, mongo_walk.yml and the upgrade playbook use it.
+- name: Look for the marker of a run that started the notifier
+  ansible.builtin.stat:
+    path: "{{ stackstorm_notifier_marker }}"
+  register: stackstorm_notifier_started
+
+- name: Look for the compose file of an earlier run
+  ansible.builtin.stat:
+    path: "{{ stackstorm_dir }}/docker-compose.yml"
+  register: stackstorm_notifier_compose
+
+# no folder: the node this run starts is empty
+- name: Look for the data of the broker node this run will start
+  ansible.builtin.stat:
+    path: "{{ stackstorm_data_root }}/rabbitmq/mnesia/rabbit@{{ stackstorm_rabbitmq_hostname }}"
+  register: stackstorm_notifier_node
+
+- name: Read that compose file
   ansible.builtin.slurp:
     src: "{{ stackstorm_dir }}/docker-compose.yml"
   register: stackstorm_notifier_file
+  when: stackstorm_notifier_compose.stat.exists
 
 - name: Refuse a backlog the notifier would work through
   vars:
-    _services: "{{ (stackstorm_notifier_file.content | b64decode | from_yaml).services }}"
+    _services: "{{ ((stackstorm_notifier_file.content | default('') | b64decode | from_yaml) or {}).services | default({}) }}"
     _compose: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", exec, -T, rabbitmq, rabbitmqctl, -q]
+  # a started run wrote the marker and the file still names the service: trust the marker (no
+  # compose file to lose, or an older release would have left it naming no notifier)
   when:
-    - "'st2notifier' not in _services"
-    - _services.rabbitmq.hostname | default('') == stackstorm_rabbitmq_hostname
+    - stackstorm_notifier_node.stat.exists
+    - not (stackstorm_notifier_started.stat.exists
+           and (not stackstorm_notifier_compose.stat.exists or 'st2notifier' in _services))
   block:
+    - name: The compose file can ask the broker that owns the data
+      ansible.builtin.assert:
+        that: (_services.rabbitmq | default({})).hostname | default('') == stackstorm_rabbitmq_hostname
+        fail_msg: >-
+          stackstorm: {{ stackstorm_notifier_node.stat.path }} holds a broker's data, and
+          {{ (stackstorm_dir ~ '/docker-compose.yml gives the broker another hostname or none')
+             if stackstorm_notifier_compose.stat.exists else ('there is no ' ~ stackstorm_dir ~ '/docker-compose.yml') }},
+          so nothing can say what waits in it for st2notifier. Nothing was stopped or rewritten. Move that folder
+          aside and the broker starts empty, or go back to the compose file it belongs to, then run again.
+
     # no answer is not an empty queue
     - name: Count what waits for the notifier
       block:
@@ -26,7 +57,7 @@
 
         - name: Read the queues
           ansible.builtin.command:
-            argv: "{{ _compose + ['list_queues', '--timeout', '30', 'name', 'messages', '--formatter', 'json'] }}"
+            argv: "{{ _compose + ['list_queues', '--timeout', '30', 'name', 'messages', 'consumers', '--formatter', 'json'] }}"
           register: stackstorm_notifier_queues
           changed_when: false
           check_mode: false
@@ -37,32 +68,39 @@
               - stackstorm_notifier_queues.stdout | trim is match('(?s)\[.*\]\Z')
               - stackstorm_notifier_queues.stdout | from_json | rejectattr('name', 'defined') | list | length == 0
               - stackstorm_notifier_queues.stdout | from_json | rejectattr('messages', 'defined') | list | length == 0
+              - stackstorm_notifier_queues.stdout | from_json | rejectattr('consumers', 'defined') | list | length == 0
 
-        - name: Add up the notifier's queue (a queue that does not exist is empty)
+        # a queue with a consumer is being read already; one that does not exist is empty
+        - name: Add up what waits in the notifier's queue with nothing to read it
           ansible.builtin.set_fact:
             stackstorm_notifier_waiting: >-
               {{ stackstorm_notifier_queues.stdout | from_json
                  | selectattr('name', 'equalto', stackstorm_rabbitmq_notifier_queue)
-                 | map(attribute='messages') | map('int') | sum }}
+                 | selectattr('consumers', 'equalto', 0) | map(attribute='messages') | map('int') | sum }}
       rescue:
         - name: Stop here, the queue could not be read
           ansible.builtin.fail:
             msg: >-
-              stackstorm: could not read {{ stackstorm_rabbitmq_notifier_queue }} from the running broker, so it is
-              not known that st2notifier would start with no backlog. Nothing was changed. Start the broker
-              (docker compose -f {{ stackstorm_dir }}/docker-compose.yml up -d --no-deps --no-recreate rabbitmq),
-              look at its log if it does not answer, then run again.
+              stackstorm: could not read {{ stackstorm_rabbitmq_notifier_queue }} from the broker, so it is not known
+              that st2notifier would start with no backlog. Nothing was stopped or rewritten. Start the broker
+              (docker compose -f {{ stackstorm_dir }}/docker-compose.yml up -d --no-deps --no-recreate rabbitmq;
+              if compose reports a missing env file, put it back first), look at its log if it does not answer,
+              then run again.
 
     - name: Stop here, the notifier would work through a backlog
       vars:
-        _consumers: >-
-          {{ stackstorm_rabbitmq_consumers | select('in', _services.keys() | list) | list }}
+        _st2: "{{ stackstorm_st2_stop_order | select('in', _services.keys() | list) | list }}"
       ansible.builtin.assert:
         that: stackstorm_notifier_waiting | int == 0
         fail_msg: >-
-          stackstorm: {{ stackstorm_notifier_waiting }} messages wait in {{ stackstorm_rabbitmq_notifier_queue }}, and
-          st2notifier, new in this run, would act on all of them. Nothing was changed. In {{ stackstorm_dir }}: stop the
-          services that add to it (docker compose stop {{ _consumers | join(' ') }}), then
+          stackstorm: {{ stackstorm_notifier_waiting }} messages wait in {{ stackstorm_rabbitmq_notifier_queue }} and
+          nothing reads them: st2notifier would act on all of them once it starts. Nothing was stopped or rewritten.
+          In {{ stackstorm_dir }}: stop the st2 services (docker compose stop {{ _st2 | join(' ') }}), then
           docker compose exec rabbitmq rabbitmqctl purge_queue {{ stackstorm_rabbitmq_notifier_queue }}, then run again.
           Purging drops the after-run policies, notices and action triggers of those executions. The executions and
           their results stay in the database.
+
+# once per play: the upgrade playbook asks before its export, and the install that follows need not
+- name: The notifier's queue needs no second look in this play
+  ansible.builtin.set_fact:
+    stackstorm_notifier_checked: true
