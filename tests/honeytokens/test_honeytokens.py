@@ -446,6 +446,8 @@ def test_every_detector_fires_in_the_drill(gateway_binary, tmp_path, capsys):
     assert row["verified"] and row["last_verified"] and all(row["checks"].values())
     broker = json.loads(evidence.read_text())["detectors"]["honeytoken-broker"]
     assert broker["verified"] and all(broker["checks"].values())
+    lake_row = json.loads(evidence.read_text())["detectors"]["honeytoken-lake"]
+    assert lake_row["verified"] and all(lake_row["checks"].values())
     wanted = {"system", "embeddings", "caller-key", "run-token", "refused-by-label"}
     assert wanted | {"local-role-served"} <= set(row["checks"])
 

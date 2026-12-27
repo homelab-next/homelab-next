@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx honeytokens drill``: the detectors' positive control (ADR-0047 decision 10,
 ADR-0043).  The gateway's part is here, the broker's in :mod:`~homelabnext.honeytokens.
-drill_broker`; the evidence file has one row for each.
+drill_broker`, the lake query's in :mod:`~homelabnext.honeytokens.drill_lake`; the evidence file
+has one row for each.
 
 Throw-away tokens are made at run time and a fixture caller carries each across a boundary of the
 real gateway binary, in front of a fake model server on loopback.  Every detector must fire, the
@@ -38,6 +39,7 @@ from .collect import events_of
 ZONE = "canary.example.com"
 ROW = "honeytoken-gateway"
 BROKER_ROW = "honeytoken-broker"
+LAKE_ROW = "honeytoken-lake"
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 _LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the drill's own fakes on loopback
 _URL_SAFE = string.ascii_letters + string.digits + "_-"
@@ -309,12 +311,14 @@ def save(path: Path, record: dict[str, Any], row: str = ROW) -> None:
 
 def run(binary: Path, evidence: Path, *, clock: Callable[[], float] = time.time) -> int:
     from .drill_broker import drill_broker
+    from .drill_lake import drill_lake
 
     if not os.access(binary, os.X_OK):
         raise ht.HoneytokenError(f"{binary}: not a program")
     boundaries = (
         (ROW, lambda: drill(binary.resolve())),
         (BROKER_ROW, lambda: drill_broker(_Memory())),
+        (LAKE_ROW, lambda: drill_lake(_Memory())),
     )
     held = True
     for row, boundary in boundaries:

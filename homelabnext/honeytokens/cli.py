@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx honeytokens new|digests|check|collect|drill`` (docs/honeytokens.md).
+"""``hnx honeytokens new|digests|check|collect|lake|drill`` (docs/honeytokens.md).
 
 The secret store is OpenBao (``BAO_ADDR``, ``BAO_TOKEN``), as ``hnx secrets seed`` uses it.  No
 command prints a value.
@@ -67,6 +67,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--placements", help=placements)
     p.add_argument("--notify-config", type=Path, help="YAML: notify: {topic, token_file, ceiling}")
     p.add_argument("--since-s", type=int, default=3600, help="on the first run, how far back")
+    p = sub.add_parser("lake", help="planted values in other lake columns (one read-only pass)")
+    p.add_argument("--config", required=True, help="the settings; off unless enabled: true")
+    p.add_argument("--forwarder", required=True, help="the event bus intake URL")
+    p.add_argument("--auth", metavar="secret:NAME")
+    p.add_argument("--secrets-dir")
+    p.add_argument("--state", required=True, type=Path, help="a state file")
+    p.add_argument("--notify-config", type=Path, help="YAML: notify: {topic, token_file, ceiling}")
+    p.add_argument("--since-s", type=int, default=86400, help="the window, back from now")
     p = sub.add_parser("drill", help="a throw-away token against the real gateway and fakes")
     p.add_argument("--gateway-binary", required=True, type=Path)
     p.add_argument("--evidence", required=True, type=Path)
@@ -101,6 +109,11 @@ def _run(a: argparse.Namespace, clock: Callable[[], float]) -> int:
         raise ht.HoneytokenError(str(exc)) from None
     if a.cmd == "collect":
         return _collect(a, clock)
+    if a.cmd == "lake":
+        try:
+            return _lake(a, clock)
+        except SeedError as exc:
+            raise ht.HoneytokenError(str(exc)) from None
     from .drill import run
 
     return run(a.gateway_binary, a.evidence, clock=clock)
@@ -193,6 +206,27 @@ def _notifier(path: Path, store: Any) -> Any:
     )
     limit = RateLimit(max_sends=6, window_s=3600.0, max_sends_all_scopes=30)
     return Notifier(CeilingSender(sender, ceiling), store, rate_limit=limit)
+
+
+def _lake(a: argparse.Namespace, clock: Callable[[], float]) -> int:
+    from homelabnext.events.cli import _forwarder
+    from homelabnext.events.publisher import Publisher
+    from homelabnext.state import StateStore
+
+    from . import lake
+
+    state = StateStore(a.state)
+    publisher = Publisher(_forwarder(a), state, clock=clock)
+    publisher.flush()
+    return lake.run(
+        a.config,
+        store=_store,
+        publish=publisher.publish,
+        state=state,
+        notifier=_notifier(a.notify_config, state) if a.notify_config else None,
+        since_s=a.since_s,
+        now=datetime.datetime.fromtimestamp(clock(), datetime.UTC),
+    )
 
 
 def _audit_time(name: str, unknown: int) -> int:

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/events/agent.honeytoken.seen/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.honeytoken.seen/1.1",
   "title": "Event homelabnext.agent.honeytoken.seen",
-  "description": "A honeytoken, or one of the lab's own credentials, was moved across a boundary (ADR-0047 decision 10). Closed: names and ids only, never the value and never its digest. The source is the service whose record the collector read.",
+  "description": "A honeytoken, or one of the lab's own credentials, was moved across a boundary (ADR-0047 decision 10). Closed: names and ids only, never the value and never its digest. The source is the service whose record the collector read; 1.1 adds svc:lake-query, the lake query's own finds.",
   "allOf": [
     {
       "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
@@ -43,7 +43,8 @@
             "component": {
               "enum": [
                 "svc:llm-gateway",
-                "svc:broker"
+                "svc:broker",
+                "svc:lake-query"
               ]
             },
             "trace_id": {
@@ -62,7 +63,7 @@
             "action": {
               "type": "string",
               "pattern": "^[a-z0-9._-]{1,64}$(?!\\n)",
-              "description": "what was attempted when there is no role, such as authenticate"
+              "description": "what was attempted when there is no role, such as authenticate; from svc:lake-query, the namespace.table the value was found in"
             }
           },
           "if": {

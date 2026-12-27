@@ -36,7 +36,8 @@ OVERLAP_S = 600
 
 
 def events_of(record: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The events of one record, the gateway's usage record or the broker's audit record: none
+    """The events of one record, the gateway's usage record, the broker's audit record or the
+    lake query's find: none
     unless it carries ``trip``."""
     if "audit_id" in record:
         record = _as_usage(record)
