@@ -58,7 +58,7 @@
           {
             "id": "limit-bounds-a-page",
             "severity": "must",
-            "summary": "a page holds at most its limit; a limit outside 1.. is refused",
+            "summary": "a page holds at most its limit; a limit outside 2.. is refused",
             "requires": [],
             "skippable": false,
             "since": "1.0",
@@ -262,6 +262,10 @@
           {
             "name": "MAX_VALUE",
             "value": "2048"
+          },
+          {
+            "name": "MIN_LIMIT",
+            "value": "2"
           }
         ],
         "features": [],
@@ -270,7 +274,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "8d0aaddc8f450db44a70383d62c18d9124f8eee2fc4fa1b83b17f6c40dd72778",
+          "suite_digest": "b299248bba62f7823edffef015d72b16fc1fa8750e71ddad8bbe93274ee4ea3e",
           "closure": [
             "conformance.fakes.threat_intel",
             "conformance.protocols",

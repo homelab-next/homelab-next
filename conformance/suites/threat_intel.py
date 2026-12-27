@@ -137,12 +137,12 @@ def _(s):
 
 
 @SUITE.check(
-    "limit-bounds-a-page", "a page holds at most its limit; a limit outside 1.. is refused"
+    "limit-bounds-a-page", "a page holds at most its limit; a limit outside 2.. is refused"
 )
 def _(s):
     _seed(s, 3)
     assert len(s.changed_since(None, limit=2).indicators) <= 2, "a page is longer than its limit"
-    for limit in (0, -1, MAX_LIMIT + 1):
+    for limit in (0, -1, 1, MAX_LIMIT + 1):
         raises(lambda n=limit: s.changed_since(None, limit=n), "bad limit", ValueError)
 
 

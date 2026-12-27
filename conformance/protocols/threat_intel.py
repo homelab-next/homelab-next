@@ -12,12 +12,26 @@ sighted is ``red`` (ADR-0033 decisions 3 and 4).  A withdrawn record stays liste
 ``deleted`` true.
 
 **Marks.**  A mark is an opaque string the platform gave.  ``changed_since(None)`` starts at the
-beginning.  Each call returns at most ``limit`` records and the mark for the next call; ``more``
-says the walk has not ended.  Every record that is added, edited or withdrawn after a mark was
-given is returned by a later walk from that mark, whatever its time compares to, records of the
-same second and across page boundaries included.  A record may be returned more than once, so a
-caller keys on what the record says, not on having seen it.  A mark the platform did not give, or
-one ahead of it, raises :class:`InvalidMark`: never an empty page.
+beginning.  Each call returns the next records, the mark for the next call, and ``more`` while the
+walk has not ended.  A record may be returned more than once, so a caller keys on what the record
+says, not on having seen it.  A mark the platform did not give, or one ahead of it, raises
+:class:`InvalidMark`: never an empty page.
+
+**What a walk from a mark must return.**  Every record that is added, edited or withdrawn after
+the mark was given and carries the platform's time of that change: a time later than everything
+the walk returned, or of the same second on a record newer than those returned.  Records of one
+second and page boundaries lose nothing, also while other records are edited or removed.
+
+**What a provider may leave to a walk from the start** (``None``), and states among its limits: a
+record that arrives carrying an older time (a feed or a synchronisation that keeps the source's),
+and a label or a sighting that changes while the record's time does not.  A record removed for
+good, as opposed to withdrawn, may never be reported at all.  A caller that needs these walks from
+the start now and then.
+
+**Page size.**  ``limit`` is :data:`MIN_LIMIT` to :data:`MAX_LIMIT`.  One record of a platform can
+hold two indicators, and they are never split over two pages, so a page of one cannot exist.  A
+provider may bound how many records of one time it reads; past it ``changed_since`` raises
+:class:`ThreatIntelError` and does not skip any.
 
 What comes back is untrusted text.  A provider checks each value against its type, bounds its size
 and the number of records, and puts no value, key or reply text in an error.
@@ -36,6 +50,7 @@ __all__ = [
     "MAX_LIMIT",
     "MAX_MATCHES",
     "MAX_VALUE",
+    "MIN_LIMIT",
     "Changes",
     "Indicator",
     "InvalidMark",
@@ -47,7 +62,8 @@ __all__ = [
 ]
 
 INDICATOR_TYPES = ("domain", "hostname", "ip", "url", "email", "md5", "sha1", "sha256")
-#: the most records one call returns
+#: the smallest and the largest page
+MIN_LIMIT = 2
 MAX_LIMIT = 1000
 #: the most records one lookup returns; more is an error, never a short answer
 MAX_MATCHES = 200
@@ -143,8 +159,9 @@ class ThreatIntelPlatform(Protocol):
         :data:`MAX_MATCHES`."""
 
     def changed_since(self, mark: str | None = None, *, limit: int = 500) -> Changes:
-        """The next records after ``mark`` (from the start when None), at most ``limit`` (1 to
-        :data:`MAX_LIMIT`, else ``ValueError``).  Raises :class:`InvalidMark`."""
+        """The next records after ``mark`` (from the start when None), at most ``limit``
+        (:data:`MIN_LIMIT` to :data:`MAX_LIMIT`, else ``ValueError``).  Raises
+        :class:`InvalidMark`."""
 
     def export_stix(self, mark: str | None = None, *, limit: int = 500) -> StixExport:
         """:meth:`changed_since` as a STIX 2.1 bundle, each indicator marked with its TLP label

@@ -183,15 +183,21 @@ Before relying on it, check against an instance: the search takes `deleted: [0, 
 What a mark cannot cover: a record that arrives with an old time (feeds and synchronisation keep the
 source's), a tag or sighting added without changing the attribute, and a record removed for good.
 The indicator job walks from the start again every `misp_indicators_full_walk_days` days, which finds
-the first two; removal is not seen.
+the first two; removal is not seen. An attribute changed to a type this adapter does not read keeps
+its last row. More than `misp_indicators_max_second` records with one time fail the walk until the
+number is raised.
 
 ## Indicators in the lake
 
 Off by default (`misp_indicators_enabled: true` turns it on). An hourly timer appends each new
-version of each indicator to `threat_intel.indicators`, a table this module owns. A row is never
-updated: the newest `changed_at` of an `indicator_id` is its state, `deleted` rows included. The
-mark is saved after the commit, so a failed run reads the same page again, and a row already stored
-is skipped by its `uid`.
+state of each indicator to `threat_intel.indicators`, a table this module owns. A row is never
+updated: **of the rows of an `indicator_id`, the one with the highest `seq` is its state**,
+`deleted` rows included. `changed_at` is the platform's time and does not order rows. The job reads
+the latest row before it writes, so a state read twice is stored once and a state that returns is a
+new row. The mark is saved after the commit, so a failed run reads the same page again.
+
+Each run stores the changes first and gives the pages left to the walk from the start, so a long
+walk does not hold new indicators back.
 
 It needs the role `hnx_runtime` on the guest, and these from the site:
 

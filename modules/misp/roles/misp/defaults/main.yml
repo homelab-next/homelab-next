@@ -149,6 +149,7 @@ misp_indicators_declared_tlp: red
 misp_indicators_honour_item_labels: false
 # days between walks from the start (0 never); pages of 1000 records one run reads
 misp_indicators_full_walk_days: 7
+misp_indicators_max_second: 10000
 misp_indicators_max_pages: 200
 misp_indicators_oncalendar: "*-*-* *:20:00 UTC"
 misp_indicators_user: hnx-misp-indicators

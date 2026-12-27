@@ -362,6 +362,10 @@ argument_specs:
         type: int
         description: "Days between walks from the start (0 never)."
         default: 7
+      misp_indicators_max_second:
+        type: int
+        description: The most records of one time the job reads; more fails the run until it is raised.
+        default: 10000
       misp_indicators_max_pages:
         type: int
         description: "Pages of 1000 records one run reads."

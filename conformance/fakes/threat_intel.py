@@ -16,6 +16,7 @@ from dataclasses import replace
 from conformance.protocols.threat_intel import (
     MAX_LIMIT,
     MAX_MATCHES,
+    MIN_LIMIT,
     Changes,
     Indicator,
     InvalidMark,
@@ -108,8 +109,8 @@ class FakeThreatIntel:
         return wanted == value
 
     def _limit(self, limit: int) -> int:
-        if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
-            raise ValueError(f"limit is 1 to {MAX_LIMIT}")
+        if type(limit) is not int or not MIN_LIMIT <= limit <= MAX_LIMIT:
+            raise ValueError(f"limit is {MIN_LIMIT} to {MAX_LIMIT}")
         return limit
 
     def _since(self, mark: str | None) -> int:

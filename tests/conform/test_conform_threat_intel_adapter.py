@@ -17,7 +17,13 @@ from conformance.protocols.threat_intel import (
 )
 from conformance.suites._util import ip
 from homelabnext import stix, tlp
-from homelabnext.conform.adapters.threat_intel import CLOCK_PATH, SEARCH_PATH, PlatformIntel, make
+from homelabnext.conform.adapters.threat_intel import (
+    CLOCK_PATH,
+    SEARCH_PATH,
+    PlatformIntel,
+    SecondTooLarge,
+    make,
+)
 from tests.modules.threat_intel_module import MID
 
 
@@ -99,6 +105,97 @@ def test_one_second_of_many_rows_is_walked_whole_and_rows_leaving_it_skip_none(i
     rest, _ = walk(s, second.mark, limit=limit)
     got = {i.value for i in [*first.indicators, *second.indicators, *rest]}
     assert got == {f"h{n}.example.com" for n in range(17)}
+
+
+def disturbed(s, at_request: set[int], how: str) -> tuple[set[str], set[str]]:
+    """Walk 12 rows of one second in pages of 3, changing the platform before the searches named:
+    a row already returned is edited or removed.  Returns ``(returned, must have been)``."""
+    at = s.now() - 4000
+    rows = {s.api.put("domain", f"h{n}.example.com", at=at): f"h{n}.example.com" for n in range(12)}
+    got: set[str] = set()
+    calls, changed = [0], set()
+
+    def meddle():
+        calls[0] += 1
+        if calls[0] not in at_request:
+            return
+        for ident, value in rows.items():
+            if ident not in changed and value in got:
+                changed.add(ident)
+                if how == "remove":
+                    s.api.remove(ident)
+                else:
+                    s.api.change(ident, at=s.now() + 5, value=f"new-{value}")
+                return
+
+    s.api.before_search = meddle
+    mark, more = None, True
+    while more:
+        page = s.changed_since(mark, limit=3)
+        got |= {i.value for i in page.indicators}
+        mark, more = page.mark, page.more
+        assert calls[0] < 60, "no end"
+    s.api.before_search = None
+    got |= {i.value for i in walk(s, mark, limit=3)[0]}
+    edited = {f"new-{rows[i]}" for i in changed} if how == "edit" else set()
+    return got, set(rows.values()) | edited
+
+
+@pytest.mark.parametrize("how", ["edit", "remove"])
+@pytest.mark.parametrize("at_request", [*range(2, 9), "every"])
+def test_a_row_leaving_a_second_between_any_two_requests_loses_none(intel, how, at_request):
+    wanted_requests = set(range(1, 60)) if at_request == "every" else {at_request}
+    got, want = disturbed(intel(), wanted_requests, how)
+    assert want <= got, sorted(want - got)
+
+
+def test_more_rows_of_one_time_than_the_bound_is_an_error_and_none_is_skipped(intel):
+    s = intel(max_second=4)
+    for n in range(6):
+        s.api.put("domain", f"h{n}.example.com", at=s.now() - 4000)
+    first = s.changed_since(limit=2)
+    assert len(first.indicators) == 2
+    with pytest.raises(SecondTooLarge, match="max_second"):
+        s.changed_since(first.mark, limit=2)
+
+
+def test_the_walk_is_by_time_whatever_order_the_records_were_made_in(intel):
+    s = intel()
+    for n, age in enumerate((10, 4000, 500, 9000, 70)):
+        s.api.put("domain", f"h{n}.example.com", at=s.now() - age)
+    assert [i.value for i in walk(s, limit=2)[0]] == [f"h{n}.example.com" for n in (3, 1, 2, 4, 0)]
+
+
+def test_a_sighting_is_asked_for_and_makes_the_record_red(intel):
+    s = intel(declared_tlp="clear")
+    s.api.put("domain", "a.example.com", at=s.now() - 9, sighted=True)
+    s.api.put("domain", "b.example.com", at=s.now() - 8)
+    assert [i.tlp for i in walk(s)[0]] == ["red", "clear"]
+    assert [i.tlp for i in s.lookup("a.example.com", type="domain")] == ["red"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_the_events_tags_are_asked_for_and_the_strictest_wins(intel, nested):
+    s = intel(declared_tlp="clear")
+    s.api.nested_event_tags = nested
+    s.api.put("domain", "a.example.com", at=s.now() - 9, event_tags=("tlp:amber",))
+    s.api.put(
+        "domain", "b.example.com", at=s.now() - 8, tags=("tlp:red",), event_tags=("tlp:green",)
+    )
+    assert [i.tlp for i in walk(s)[0]] == ["amber", "red"]
+
+
+@pytest.mark.parametrize("limit", [2, 10])
+def test_a_result_limit_of_the_accounts_role_below_ours_is_refused(intel, limit):
+    s = intel()
+    for n in range(12):
+        s.api.put("domain", f"h{n}.example.com", at=s.now() - 100 + n)
+    s.api.put("domain", "h0.example.com", at=s.now() - 9)
+    s.api.role_limit = 1
+    with pytest.raises(ThreatIntelError, match="result limit"):
+        walk(s, limit=limit)
+    with pytest.raises(ThreatIntelError, match="result limit"):
+        s.lookup("h0.example.com", type="domain")
 
 
 def test_a_late_commit_within_the_settle_window_is_read_again(intel):

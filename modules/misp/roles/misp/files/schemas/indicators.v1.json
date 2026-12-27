@@ -2,11 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.example.internal/homelabnext/lake/threat_intel/indicators/1.0",
   "title": "threat_intel.indicators",
-  "description": "One version of one typed indicator, as the threat-intel platform gave it. Appended, never updated: the newest changed_at (then time) of an indicator_id is its present state.",
+  "description": "One state of one typed indicator, as the threat-intel platform gave it. Appended, never updated: of the rows of an indicator_id the one with the highest seq is its present state (changed_at is the platform's time and does not order them).",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "uid": {"type": "string"},
+    "seq": {"type": "integer"},
     "time": {"type": "string", "format": "date-time"},
     "indicator_id": {"type": "string"},
     "type": {"type": "string"},
@@ -17,7 +18,7 @@
     "tlp": {"type": "string"},
     "source": {"type": "string"}
   },
-  "required": ["uid", "time", "indicator_id", "type", "value", "changed_at", "deleted", "actionable", "tlp", "source"],
+  "required": ["uid", "seq", "time", "indicator_id", "type", "value", "changed_at", "deleted", "actionable", "tlp", "source"],
   "x-lake": {
     "table": "indicators",
     "key": ["uid"],

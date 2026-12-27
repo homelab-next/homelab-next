@@ -3,8 +3,12 @@
 
 Made by hand from the product's public API documentation (the attribute search and the version
 call), with synthetic values; nothing was recorded from an instance.  The search keeps both time
-bounds (inclusive), the order by time then id, pages of ``limit`` rows, ``deleted`` (soft-deleted
-rows only when asked for) and ``value`` with ``%`` as a wildcard over either half of a composite.
+bounds (inclusive), the ``order`` asked for (none asked: newest first), pages of ``limit`` rows,
+``deleted`` (soft-deleted rows only when asked for), ``value`` with ``%`` as a wildcard over either
+half of a composite, sightings and event tags only when asked for, and the ``X-Result-Count``
+header: the rows of the page, one more when it is full.  ``role_limit`` cuts a page below what was
+asked, ``nested_event_tags`` gives the event's tags under ``Event``, and ``before_search`` is
+called before every search, so a test can change the platform between two requests.
 ``requests`` records each request, ``bodies`` each search, so a test can see that nothing else was
 called.  :class:`RecordedIntel` is the adapter on it with the suite's seeding hooks.
 """
@@ -33,6 +37,20 @@ class StandInPlatform(LoopbackAPI):
         self.rows: dict[int, dict[str, Any]] = {}
         self.bodies: list[dict[str, Any]] = []
         self._ids = itertools.count(1)
+        self.role_limit: int | None = None
+        self.nested_event_tags = False
+        self.before_search: Any = None
+        self._count: int | None = None
+        api, base = self, self.server.RequestHandlerClass
+
+        class Counting(base):
+            def end_headers(self):
+                if api._count is not None:
+                    self.send_header("X-Result-Count", str(api._count))
+                    api._count = None
+                base.end_headers(self)
+
+        self.server.RequestHandlerClass = Counting
 
     # -- what happens at the platform -------------------------------------------------------
     def put(
@@ -42,6 +60,7 @@ class StandInPlatform(LoopbackAPI):
         *,
         at: int,
         tags: Sequence[str] = (),
+        event_tags: Sequence[str] = (),
         sighted: bool = False,
         to_ids: bool = True,
     ) -> str:
@@ -57,6 +76,8 @@ class StandInPlatform(LoopbackAPI):
         }
         if tags:
             row["Tag"] = [{"name": t} for t in tags]
+        if event_tags:
+            row["event_tags"] = [{"name": t} for t in event_tags]
         if sighted:
             row["Sighting"] = [{"type": "0"}]
         self.rows[ident] = row
@@ -86,8 +107,26 @@ class StandInPlatform(LoopbackAPI):
             return 403, {"message": "Authentication failed."}
         if path != "/attributes/restSearch":
             return 404, {"message": "Not found."}
+        if self.before_search:
+            self.before_search()
         self.bodies.append(body)
-        return 200, {"response": {"Attribute": self.search(body)}}
+        rows = self.search(body)
+        self._count = len(rows) + (1 if len(rows) >= self._page_size(body) else 0)
+        return 200, {"response": {"Attribute": [self._shown(r, body) for r in rows]}}
+
+    def _page_size(self, body: dict[str, Any]) -> int:
+        return min(body["limit"], self.role_limit or body["limit"])
+
+    def _shown(self, row: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+        out = {k: v for k, v in row.items() if k != "event_tags"}
+        if not body.get("includeSightings"):
+            out.pop("Sighting", None)
+        if body.get("includeEventTags") and row.get("event_tags"):
+            if self.nested_event_tags:
+                out["Event"] = {"Tag": row["event_tags"]}
+            else:
+                out["Tag"] = [*row.get("Tag", []), *row["event_tags"]]
+        return out
 
     def search(self, body: dict[str, Any]) -> list[dict[str, Any]]:
         rows = [self.rows[i] for i in sorted(self.rows)]
@@ -101,10 +140,14 @@ class StandInPlatform(LoopbackAPI):
         if "value" in body:
             like = re.compile(".*".join(map(re.escape, body["value"].split("%"))), re.I)
             rows = [r for r in rows if any(like.fullmatch(p) for p in r["value"].split("|"))]
-        if body.get("order"):
-            rows.sort(key=lambda r: (int(r["timestamp"]), int(r["id"])))
-        start = (body["page"] - 1) * body["limit"]
-        return rows[start : start + body["limit"]]
+        rows.sort(key=lambda r: int(r["id"]), reverse=True)
+        for term in reversed([t for t in body.get("order", "").split(",") if t]):
+            column, _, way = term.strip().partition(" ")
+            name = column.removeprefix("Attribute.")
+            rows.sort(key=lambda r, n=name: int(r[n]), reverse=way == "desc")
+        size = self._page_size(body)
+        start = (body["page"] - 1) * size
+        return rows[start : start + size]
 
 
 class RecordedIntel(PlatformIntel):

@@ -42,12 +42,26 @@ sighted is `red` (ADR-0033 decisions 3 and 4).  A withdrawn record stays listed 
 `deleted` true.
 
 **Marks.**  A mark is an opaque string the platform gave.  `changed_since(None)` starts at the
-beginning.  Each call returns at most `limit` records and the mark for the next call; `more`
-says the walk has not ended.  Every record that is added, edited or withdrawn after a mark was
-given is returned by a later walk from that mark, whatever its time compares to, records of the
-same second and across page boundaries included.  A record may be returned more than once, so a
-caller keys on what the record says, not on having seen it.  A mark the platform did not give, or
-one ahead of it, raises `InvalidMark`: never an empty page.
+beginning.  Each call returns the next records, the mark for the next call, and `more` while the
+walk has not ended.  A record may be returned more than once, so a caller keys on what the record
+says, not on having seen it.  A mark the platform did not give, or one ahead of it, raises
+`InvalidMark`: never an empty page.
+
+**What a walk from a mark must return.**  Every record that is added, edited or withdrawn after
+the mark was given and carries the platform's time of that change: a time later than everything
+the walk returned, or of the same second on a record newer than those returned.  Records of one
+second and page boundaries lose nothing, also while other records are edited or removed.
+
+**What a provider may leave to a walk from the start** (`None`), and states among its limits: a
+record that arrives carrying an older time (a feed or a synchronisation that keeps the source's),
+and a label or a sighting that changes while the record's time does not.  A record removed for
+good, as opposed to withdrawn, may never be reported at all.  A caller that needs these walks from
+the start now and then.
+
+**Page size.**  `limit` is `MIN_LIMIT` to `MAX_LIMIT`.  One record of a platform can
+hold two indicators, and they are never split over two pages, so a page of one cannot exist.  A
+provider may bound how many records of one time it reads; past it `changed_since` raises
+`ThreatIntelError` and does not skip any.
 
 What comes back is untrusted text.  A provider checks each value against its type, bounds its size
 and the number of records, and puts no value, key or reply text in an error.
@@ -98,8 +112,9 @@ def changed_since(mark: str | None = None, *, limit: int = 500) -> Changes
 
 **Returns:** `Changes`
 
-The next records after `mark` (from the start when None), at most `limit` (1 to
-`MAX_LIMIT`, else `ValueError`).  Raises `InvalidMark`.
+The next records after `mark` (from the start when None), at most `limit`
+(`MIN_LIMIT` to `MAX_LIMIT`, else `ValueError`).  Raises
+`InvalidMark`.
 
 **Raises:** `ValueError`, `InvalidMark`
 
@@ -164,6 +179,7 @@ Defined in [`conformance.protocols.threat_intel`](../../conformance/protocols/th
 | `MAX_LIMIT` | `1000` |
 | `MAX_MATCHES` | `200` |
 | `MAX_VALUE` | `2048` |
+| `MIN_LIMIT` | `2` |
 
 ### Errors
 
@@ -192,7 +208,7 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `edits-are-returned` | MUST | 1.0 |  | a record edited after a mark is returned again |  |
 | `deletions-are-returned` | MUST | 1.0 |  | a withdrawn record is returned as deleted, and revoked |  |
 | `unknown-marks-are-refused` | MUST | 1.0 |  | a foreign or future mark is refused, never empty |  |
-| `limit-bounds-a-page` | MUST | 1.0 |  | a page holds at most its limit; a limit outside 1.. is refused |  |
+| `limit-bounds-a-page` | MUST | 1.0 |  | a page holds at most its limit; a limit outside 2.. is refused |  |
 | `labels-are-not-loosened` | MUST | 1.0 |  | a record with no label or a looser one takes the declared red; a sighted one is red |  |
 | `export-is-marked-stix` | MUST | 1.0 |  | the export is STIX 2.1 with a TLP marking on every indicator |  |
 

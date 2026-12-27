@@ -15,14 +15,19 @@
 #     "2": refused before anything was read (a missing or malformed setting)
 """The indicator job: threat-intel platform to ``threat_intel.indicators``.
 
-One run takes pages from the saved mark until the walk ends or ``HNX_MI_MAX_PAGES`` are read.  Each
-page is committed and only then is its mark saved, so a run that stops reads the page again, and a
-row already stored (same content, hence same ``uid``) is not written twice.  A row is one version of
-one indicator: a changed value, label or deletion is a new row.
+A row is one state of one indicator, and the table is only appended to.  Each row carries ``seq``,
+higher than every earlier row of its ``indicator_id``: **the row with the highest ``seq`` is the
+indicator's state.**  Before a page is written the latest row of each of its indicators is read,
+and a row is appended only where the state differs from it, so a page read again writes nothing and
+a state that comes back (a label loosened and tightened again) is a new row.  ``uid`` is the hash of
+the state and of the ``uid`` of the row it replaces.
 
-Once a walk has ended and ``HNX_MI_FULL_WALK_DAYS`` have passed since the last one from the start,
-the next run starts from the start again: what reaches the platform with an old time, or changes a
-label without changing the record, is found then (the adapter's limits).  0 turns that off.
+Two marks are kept.  Each run first takes pages from the *changes* mark, so what is new is stored
+first, and spends the pages left (``HNX_MI_MAX_PAGES`` in all) on a *full* walk from the start,
+when one is in progress or ``HNX_MI_FULL_WALK_DAYS`` have passed since the last began: what
+reaches the platform with an old time, or changes a label without changing the record, is found
+then (the adapter's limits).  0 turns it off.  Each page is committed and only then is its mark
+saved.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from conformance.protocols.threat_intel import InvalidMark, ThreatIntelError
+from homelabnext import tlp
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.tables import load_schemas
 from homelabnext.state import StateError, StateStore
@@ -47,28 +53,109 @@ SOURCE = "threat_intel/indicators"
 EXIT_OK, EXIT_FAILED, EXIT_REFUSED = 0, 1, 2
 
 
-def row_of(indicator, now: float) -> dict:
-    fields = (
-        indicator.id,
-        indicator.type,
-        indicator.value,
-        str(indicator.changed),
-        str(indicator.deleted),
-        str(indicator.actionable),
-        indicator.tlp,
-    )
+#: what makes one state of an indicator differ from another
+STATE = ("type", "value", "changed_at", "deleted", "actionable", "tlp")
+#: the most ids one read of the table names
+READ_CHUNK = 500
+
+
+def state_of(indicator) -> dict:
     return {
-        "uid": hashlib.sha256("\x1f".join(fields).encode()).hexdigest(),
-        "time": datetime.fromtimestamp(now, UTC),
-        "indicator_id": indicator.id,
         "type": indicator.type,
         "value": indicator.value,
         "changed_at": datetime.fromtimestamp(indicator.changed, UTC),
         "deleted": indicator.deleted,
         "actionable": indicator.actionable,
         "tlp": indicator.tlp,
-        "source": "threat-intel",
     }
+
+
+def latest_rows(lake, ids) -> dict:
+    """``indicator_id`` -> the stored row with its highest ``seq``."""
+    ids, out = sorted(set(ids)), {}
+    columns = ", ".join(("indicator_id", "uid", "seq", *STATE))
+    for start in range(0, len(ids), READ_CHUNK):
+        chunk = ids[start : start + READ_CHUNK]
+        names = ", ".join(f":i{n}" for n in range(len(chunk)))
+        for row in lake.query(
+            f"SELECT {columns} FROM (SELECT {columns}, row_number() OVER "
+            f"(PARTITION BY indicator_id ORDER BY seq DESC) AS n FROM {TABLE} "
+            f"WHERE indicator_id IN ({names})) AS latest WHERE n = 1",
+            {f"i{n}": value for n, value in enumerate(chunk)},
+        ):
+            out[row["indicator_id"]] = row
+    return out
+
+
+def _siblings(ident: str) -> tuple[str, ...]:
+    """The ids of the two parts an attribute can have (``<uuid>:0`` and ``<uuid>:1``)."""
+    record, sep, part = ident.rpartition(":")
+    return (f"{record}:0", f"{record}:1") if sep and part in ("0", "1") else ()
+
+
+def _states(indicators, latest) -> list[tuple[str, dict]]:
+    """``(indicator_id, state)`` of a page, and the withdrawal of a stored part its attribute no
+    longer has (its type or value changed from two parts to one)."""
+    out = [(i.id, state_of(i)) for i in indicators]
+    present = {i.id for i in indicators}
+    for ident, state in list(out):
+        for other in _siblings(ident):
+            old = latest.get(other)
+            if other in present or old is None or old["deleted"]:
+                continue
+            present.add(other)
+            gone = {name: old[name] for name in STATE}
+            gone.update(
+                changed_at=state["changed_at"],
+                deleted=True,
+                tlp=str(max(tlp.read(old["tlp"]), tlp.read(state["tlp"]))),
+            )
+            out.append((other, gone))
+    return out
+
+
+def rows_to_append(lake, indicators, now: float) -> list[dict]:
+    """The rows of one page that change what the table says, in the order given."""
+    wanted = [i.id for i in indicators]
+    latest = latest_rows(lake, [*wanted, *(s for i in wanted for s in _siblings(i))])
+    rows = []
+    for ident, state in _states(indicators, latest):
+        old = latest.get(ident)
+        if old is not None and all(old[name] == state[name] for name in STATE):
+            continue
+        fields = [ident, "" if old is None else old["uid"]]
+        fields += [str(state[name]) for name in STATE]
+        row = {
+            "uid": hashlib.sha256("\x1f".join(fields).encode()).hexdigest(),
+            "seq": max(int(now * 1_000_000), 0 if old is None else old["seq"] + 1),
+            "time": datetime.fromtimestamp(now, UTC),
+            "indicator_id": ident,
+            "source": "threat-intel",
+            **state,
+        }
+        latest[ident] = row
+        rows.append(row)
+    return rows
+
+
+def _walk(platform, lake, mark, *, now, limit, pages, counts, keep) -> tuple[str | None, bool]:
+    """Up to ``pages`` pages from ``mark``; ``keep(mark, more)`` saves after each commit."""
+    more = True
+    while more and pages > counts["pages"]:
+        page = platform.changed_since(mark, limit=limit)
+        rows = rows_to_append(lake, page.indicators, now)
+        if rows:
+            batch = hashlib.sha256("".join(sorted(r["uid"] for r in rows)).encode()).hexdigest()
+            result = lake.write_batch(
+                TABLE, rows, idempotency_key=batch, source=SOURCE, high_water=page.mark
+            )
+            counts["written"] += result.rows_written
+        mark, more = page.mark, page.more
+        keep(mark, more)
+        counts["pages"] += 1
+        counts["rows"] += len(page.indicators)
+        counts["skipped"] += page.skipped
+    return mark, more
 
 
 def ingest(
@@ -84,29 +171,32 @@ def ingest(
 ) -> dict:
     """One run; returns its counts.  ``lake`` is a ``LakeClient`` of the threat_intel namespace."""
     now = clock()
-    saved = state.get("walk") or {}
-    mark, began = saved.get("mark"), saved.get("began") or 0
-    due = bool(full_walk_days) and not saved.get("more") and now - began >= full_walk_days * 86400
-    if from_start or mark is None or due:
-        mark, began = None, now
-    counts = {"pages": 0, "rows": 0, "written": 0, "skipped": 0, "more": False}
-    while counts["pages"] < max_pages:
-        page = platform.changed_since(mark, limit=limit)
-        rows = [row_of(i, now) for i in page.indicators]
-        if rows:
-            batch = hashlib.sha256("".join(sorted(r["uid"] for r in rows)).encode()).hexdigest()
-            result = lake.write_batch(
-                TABLE, rows, idempotency_key=batch, source=SOURCE, high_water=page.mark
-            )
-            counts["written"] += result.rows_written
-        mark = page.mark
-        state.put("walk", {"mark": mark, "began": began, "more": page.more})
-        counts["pages"] += 1
-        counts["rows"] += len(rows)
-        counts["skipped"] += page.skipped
-        counts["more"] = page.more
-        if not page.more:
-            break
+    saved = {} if from_start else state.get("walk") or {}
+    walk = {
+        "mark": saved.get("mark"),
+        "full": saved.get("full"),  # {"mark": ...} while a walk from the start is under way
+        "full_began": saved.get("full_began"),
+    }
+    if walk["mark"] is None:  # the first run: the changes walk is itself from the start
+        walk.update(full=None, full_began=now)
+    counts = {"pages": 0, "rows": 0, "written": 0, "skipped": 0, "more": False, "full_more": False}
+
+    def keep_changes(mark, _more):
+        walk["mark"] = mark
+        state.put("walk", walk)
+
+    def keep_full(mark, more):
+        walk["full"] = {"mark": mark} if more else None
+        state.put("walk", walk)
+
+    options = {"now": now, "limit": limit, "pages": max_pages, "counts": counts}
+    _, counts["more"] = _walk(platform, lake, walk["mark"], keep=keep_changes, **options)
+    due = bool(full_walk_days) and now - (walk["full_began"] or 0) >= full_walk_days * 86400
+    if walk["full"] is None and due:
+        walk.update(full={"mark": None}, full_began=now)
+    if walk["full"] is not None and counts["pages"] < max_pages:
+        _walk(platform, lake, walk["full"]["mark"], keep=keep_full, **options)
+    counts["full_more"] = walk["full"] is not None
     return counts
 
 
@@ -129,6 +219,7 @@ def _open(schema_dir: str):
         ca_file=os.environ.get("HNX_MI_CA_FILE") or None,
         declared_tlp=_setting("HNX_MI_DECLARED_TLP", "red"),
         honour_item_labels=honour == "true",
+        max_second=int(_setting("HNX_MI_MAX_SECOND", "10000")),
     )
     lake = make_lake(
         namespace=NAMESPACE,

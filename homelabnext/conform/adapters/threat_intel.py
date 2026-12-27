@@ -13,19 +13,24 @@ its soft-delete flag (asked for with ``deleted: [0, 1]``).  Its labels are the `
 attribute and its event; any sighting makes it ``red``.
 
 The mark holds a time and an attribute id (the last record given), how many rows of that second
-were passed and when the walk began.  A walk reads by time then id, both bounds set.  When it ends,
-the mark goes back to ``settle_s`` before its start at the latest, so a record committed late or
-edited during the walk is read again.
+were passed and when the walk began.  A call takes one search, from the mark's second to the walk's
+start, the first page only: no page number is carried between requests, so a row edited or removed
+meanwhile cannot shift another past the reader.  It asks for the rows already passed of the second
+and ``limit`` more, and twice as many while all of them lie behind the mark, up to ``max_second``
+(10000): more rows of one second than that raise :class:`SecondTooLarge`, and none is skipped.
+When a walk ends, the mark goes back to ``settle_s`` before its start at the latest, so a record
+committed late or edited during the walk is read again.
 
-Limits of the product, which no mark over ``timestamp`` can cover: a record that arrives with an
-old time (a feed or a synchronisation keeps the source's) is behind the mark, as is a label or a
-sighting added without changing the attribute, and a record removed for good is never seen.  A
-caller walks again from the start now and then (the module's job does); removal stays unseen.
+Limits of the product, which no mark over ``timestamp`` can cover (the contract lets a provider
+leave these to a walk from the start): a record that arrives with an old time (a feed or a
+synchronisation keeps the source's), and a label or a sighting added without changing the
+attribute.  A record removed for good is never seen.  The module's job walks from the start now and
+then.
 
 Settings: ``base_url`` (else ``HNX_ENDPOINT_THREAT_INTEL``, never a default), ``credential``
 (``secret:<name>``, read from ``HNX_SECRET_<NAME>`` at every request; the health probe needs none),
 ``ca_file``, ``timeout``, ``declared_tlp`` (``red``), ``honour_item_labels`` (false),
-``settle_s`` (300).  Use an https address: the key goes with every read.
+``settle_s`` (300), ``max_second`` (10000).  Use an https address: the key goes with every read.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from conformance.protocols.threat_intel import (
     INDICATOR_TYPES,
     MAX_LIMIT,
     MAX_MATCHES,
+    MIN_LIMIT,
     Changes,
     Indicator,
     InvalidMark,
@@ -55,7 +61,7 @@ from homelabnext import stix, tlp
 from homelabnext._http import check_plaintext, credential_opener, read_bounded
 from homelabnext.conform.adapters._env import optional_credential, resolve
 
-__all__ = ["PlatformIntel", "make", "make_recorded"]
+__all__ = ["PlatformIntel", "SecondTooLarge", "make", "make_recorded"]
 
 #: an attribute type -> the indicator type of each of its ``|`` parts (None: a part not carried)
 TYPE_PARTS: Mapping[str, tuple[str | None, ...]] = {
@@ -81,9 +87,9 @@ TYPE_PARTS: Mapping[str, tuple[str | None, ...]] = {
 SEARCH_PATH = "/attributes/restSearch"
 CLOCK_PATH = "/servers/getVersion"
 ORDER = "Attribute.timestamp asc,Attribute.id asc"
-MAX_REPLY = 32 * 1024 * 1024
-#: the most pages one call reads to get past rows of one second it has already given
-MAX_SCAN = 500
+MAX_REPLY = 64 * 1024 * 1024
+#: the default and the largest ``max_second``
+MAX_SECOND, MAX_SECOND_LIMIT = 10_000, 50_000
 _MAX_TAGS = 1000
 _SECRET_REF = re.compile(r"secret:[a-z0-9][a-z0-9/_.-]{0,127}")
 _UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -98,6 +104,10 @@ def _number(value: Any) -> int:
     if isinstance(value, str) and _NUMBER.fullmatch(value):
         return int(value)
     raise ThreatIntelError("a record of the reply has a field that is not a number")
+
+
+class SecondTooLarge(ThreatIntelError):
+    """More records carry one time than ``max_second``: raise it to read them."""
 
 
 class PlatformIntel:
@@ -115,6 +125,7 @@ class PlatformIntel:
         declared_tlp: str = "red",
         honour_item_labels: bool = False,
         settle_s: int = 300,
+        max_second: int = MAX_SECOND,
     ) -> None:
         parts = urllib.parse.urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
@@ -129,6 +140,9 @@ class PlatformIntel:
         self._declared = tlp.parse(declared_tlp)
         self._honour = honour_item_labels
         self._settle = max(0, int(settle_s))
+        if type(max_second) is not int or not MIN_LIMIT <= max_second <= MAX_SECOND_LIMIT:
+            raise ValueError(f"max_second is {MIN_LIMIT} to {MAX_SECOND_LIMIT}")
+        self._max_second = max_second
 
     def __repr__(self) -> str:
         return f"PlatformIntel({self._base!r})"
@@ -214,11 +228,17 @@ class PlatformIntel:
 
     # -- records -------------------------------------------------------------------------------
     def _label(self, row: Mapping[str, Any]) -> str:
-        tags = row.get("Tag", [])
-        if not isinstance(tags, list) or not all(
-            isinstance(t, dict) and isinstance(t.get("name"), str) for t in tags
+        # the event's tags come among the attribute's or under the event: both are read, and the
+        # strictest of all of them is the record's
+        event = row.get("Event")
+        lists = [row.get("Tag", []), event.get("Tag", []) if isinstance(event, dict) else []]
+        if not all(
+            isinstance(found, list)
+            and all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in found)
+            for found in lists
         ):
             raise ThreatIntelError("a record of the reply has tags of an unknown shape")
+        tags = [t for found in lists for t in found]
         if row.get("Sighting"):
             return tlp.Label.RED.value
         if len(tags) > _MAX_TAGS:
@@ -261,7 +281,7 @@ class PlatformIntel:
     def lookup(self, value: str, *, type: str) -> Sequence[Indicator]:
         wanted = normalise(type, value)
         kinds = [k for k, parts in TYPE_PARTS.items() if type in parts]
-        rows, _ = self._search(
+        rows, _ = self._read(
             {"value": wanted, "type": kinds, "deleted": 0, "limit": MAX_MATCHES + 1, "page": 1}
         )
         if len(rows) > MAX_MATCHES:
@@ -274,39 +294,46 @@ class PlatformIntel:
             if r.type == type and r.value == wanted and not r.deleted
         )
 
-    def _page(self, since: int, until: int, page: int, limit: int) -> tuple[list, bool]:
-        """Page ``page`` of the rows of ``since`` to ``until`` as ``((time, id), row)``, and
-        whether rows follow it."""
-        body = {
-            "type": list(TYPE_PARTS),
-            "timestamp": [since, until],
-            "deleted": [0, 1],
-            "order": ORDER,
-            "limit": limit,
-            "page": page,
-        }
+    def _read(self, body: Mapping[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+        """The first page of a search, and whether rows may follow it."""
         raw, count = self._search(body)
-        rows = [((_number(r.get("timestamp")), _number(r.get("id"))), r) for r in raw]
-        keys = [k for k, _ in rows]
-        if any(not since <= k[0] <= until for k in keys) or keys != sorted(set(keys)):
-            raise ThreatIntelError("the platform did not keep the time bound or the order asked")
+        limit = body["limit"]
         if count is None:
-            return rows, len(rows) >= limit
+            return raw, len(raw) >= limit
         # the count is the database's, plus one for a full page; the list can be shorter (values
         # on the allow list are taken out).  A count above a page that is not full is either that,
         # or a role limit below ours, which would drop the rest without a word.
-        if count <= limit and count > max(len(rows), 1):
-            _, again = self._search({**body, "page": 1, "limit": count})
-            if page == 1 and (again is None or again <= count):
+        if count <= limit and count > max(len(raw), 1):
+            _, again = self._search({**body, "limit": count})
+            if again is None or again <= count:
                 raise ThreatIntelError(
                     "the platform gives this account fewer rows a search than were asked for; "
                     "lift the result limit of the account's role"
                 )
-        return rows, count > limit
+        return raw, count > limit
+
+    def _window(self, since: int, until: int, limit: int) -> tuple[list, bool]:
+        """The first ``limit`` rows of ``since`` to ``until`` as ``((time, id), row)``, and
+        whether rows follow them."""
+        raw, full = self._read(
+            {
+                "type": list(TYPE_PARTS),
+                "timestamp": [since, until],
+                "deleted": [0, 1],
+                "order": ORDER,
+                "limit": limit,
+                "page": 1,
+            }
+        )
+        rows = [((_number(r.get("timestamp")), _number(r.get("id"))), r) for r in raw]
+        keys = [k for k, _ in rows]
+        if any(not since <= k[0] <= until for k in keys) or keys != sorted(set(keys)):
+            raise ThreatIntelError("the platform did not keep the time bound or the order asked")
+        return rows, full
 
     def changed_since(self, mark: str | None = None, *, limit: int = 500) -> Changes:
-        if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
-            raise ValueError(f"limit is 1 to {MAX_LIMIT}")
+        if type(limit) is not int or not MIN_LIMIT <= limit <= MAX_LIMIT:
+            raise ValueError(f"limit is {MIN_LIMIT} to {MAX_LIMIT}")
         since, last, passed, began = 0, 0, 0, 0
         if mark is not None:
             found = _MARK.fullmatch(mark) if isinstance(mark, str) else None
@@ -320,31 +347,24 @@ class PlatformIntel:
         lower, cursor = max(since, 1), (since, last)
         if began < lower:
             return Changes((), f"m1.{since}.{last}.{passed}.0", False)
-        number = passed // limit + 1
-        rows, full = self._page(lower, began, number, limit)
-        for _ in range(MAX_SCAN):
-            if number == 1 or (rows and rows[0][0] <= cursor):
-                break
-            number -= 1  # rows before the cursor went away: step back, never over one
-            rows, full = self._page(lower, began, number, limit)
-        else:
-            raise ThreatIntelError("too many rows of one second to read back over in one call")
-        new = [(k, r) for k, r in rows if k > cursor]
-        for _ in range(MAX_SCAN):
-            if new or not full:
-                break
-            number += 1
-            rows, full = self._page(lower, began, number, limit)
+        most = self._max_second + 1
+        ask = min(passed + limit + 1, most)
+        while True:
+            rows, full = self._window(lower, began, ask)
             new = [(k, r) for k, r in rows if k > cursor]
-        else:
-            raise ThreatIntelError("too many rows of one second to read past in one call")
+            shared = sum(1 for k, _ in rows if k[0] == rows[0][0][0])
+            if shared <= self._max_second and (new or not full):
+                break
+            if shared > self._max_second or ask >= most:
+                raise SecondTooLarge(
+                    f"more than {self._max_second} records share one time: raise max_second"
+                )
+            ask = min(ask * 2, most)
         indicators: list[Indicator] = []
         skipped = taken = 0
         for _key, row in new:
             records, bad = self._records(row)
-            if len(indicators) + len(records) > limit:
-                if not taken:  # an attribute's parts stay together
-                    raise ThreatIntelError("the limit cannot hold a record of two parts")
+            if len(indicators) + len(records) > limit:  # an attribute's parts stay together
                 break
             indicators += records
             skipped, taken = skipped + bad, taken + 1
@@ -382,7 +402,7 @@ def make(
     if cfg.pop("recorded_fake", False):
         return make_recorded(**cfg)
     known = {"base_url", "credential", "ca_file", "timeout", "declared_tlp", "honour_item_labels",
-             "settle_s"}  # fmt: skip
+             "settle_s", "max_second"}  # fmt: skip
     unknown = sorted(set(cfg) - known)
     if unknown:
         raise ValueError(f"threat-intel adapter: unknown setting(s) {', '.join(unknown)}")
