@@ -185,15 +185,17 @@ def test_the_criteria_runners_names_are_not_the_roles(left_out):
         last_run_dir="/l", last_run_group="root", no_notify={"core-recovery"},
         default_runs_on="checks",
     )  # fmt: skip
-    (entry,) = by_role["checks"]
-    assert not skipped
-    described = entry["description"]
-    assert ("restores-proven" in described) is not left_out and "engines-supported" in described
+    assert not skipped and len(by_role["checks"]) == (1 if left_out else 2)  # daily, and weekly
+    weekly = [e for e in by_role["checks"] if "engines-supported" in e["description"]]
+    daily = [e for e in by_role["checks"] if e not in weekly]
+    assert len(weekly) == 1 and "restores-proven" not in weekly[0]["description"]
+    assert [("restores-proven" in e["description"]) for e in daily] == ([] if left_out else [True])
+    entry = (daily or weekly)[0]
     ours = yaml.safe_load((ROLE_DIR / "vars" / "main.yml").read_text())
     theirs_units = {f"hnx-{entry['name']}.{kind}" for kind in ("service", "timer")}
     assert theirs_units.isdisjoint({ours[P + "unit"], ours[P + "timer"]})
     theirs_file = Path(shlex.split(entry["exec"].split("--out ")[1])[0]).name
-    assert theirs_file == "core-recovery.daily.json"
+    assert theirs_file == f"core-recovery.{'weekly' if left_out else 'daily'}.json"
     assert ours[P + "results_file"].rsplit("/", 1)[1] == "recovery-checks.daily.json"
     mine = yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text())
     assert entry["user"] != mine[P + "user"]
