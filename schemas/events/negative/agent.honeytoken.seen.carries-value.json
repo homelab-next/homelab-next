@@ -1,0 +1,18 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0001",
+  "source": "svc:llm-gateway",
+  "type": "homelabnext.agent.honeytoken.seen",
+  "time": "2026-01-01T00:00:00Z",
+  "severity": "critical",
+  "data": {
+    "reason": "honeytoken",
+    "decoy_id": "hny-000000000000",
+    "kind": "credential",
+    "component": "svc:llm-gateway",
+    "profile": "reader",
+    "role": "general",
+    "trace_id": "0123456789abcdef0123456789abcdef",
+    "value": "x"
+  }
+}

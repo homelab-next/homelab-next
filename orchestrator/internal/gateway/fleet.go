@@ -73,7 +73,7 @@ func (s *Server) serveFleet(w http.ResponseWriter, r *http.Request, route string
 	}
 	switch {
 	case !stopKey && c == nil:
-		errAuth.write(w)
+		s.refuseKey(w, r)
 		return
 	case !admin && (!stopKey || route == routeFleetStart):
 		errRoute.write(w)

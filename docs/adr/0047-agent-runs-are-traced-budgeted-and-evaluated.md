@@ -13,8 +13,9 @@ build_total: 13
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
   token admission, trace fields and `traceparent`; step 4; of step 9 the controller's and the
   gateway's and the broker's part of the fleet stop, the broker suite's `fleet-stop` feature and
-  the drill; and step 10. Not in: the broker's `request` minor and its trace fields in `audit`,
-  steps 5 to 8, the rest of step 9, and steps 11 to 13)
+  the drill; step 10; and of step 11 the gateway's half. Not in: the broker's `request` minor and
+  its trace fields in `audit`, steps 5 to 8, the rest of step 9, the broker's and the lake's part
+  of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -739,7 +740,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 8 The `agent-ops` module | Not built |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, the gateway (stop file, stop flag, stop key, routes, role), the broker (stop file, stop flag, operator operations, `health`, the `fleet.stop` request, role), `hnx fleet` for all three with `--scope all`, the `fleet-stop` feature of `orchestration-features`, `inference` and the broker's suite, the drill (CI job `fleet-stop-drill`), and the stop files in the UPS plan. Missing: the UPS plan finding a gateway's or a broker's point itself |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
-| 11 Honeytokens | Not built |
+| 11 Honeytokens | Part: the placement schema, `hnx honeytokens` (`new`, `digests`, `check`, `collect`, `drill`), the gateway's detector and lab-credential scan with `gateway.FuzzHoneytokenScan`, the gateway role's digest set, the event `agent.honeytoken.seen` 1.0 and the canary Sigma rules. Off unless the gateway spec has `honeytokens`. Missing: the broker's detector, the lake query |
 | 12 The recall wake | Not built |
 | 13 Checklist and acceptance | Not built |
 

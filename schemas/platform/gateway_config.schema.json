@@ -50,6 +50,17 @@
         "$ref": "#/$defs/key"
       }
     },
+    "honeytokens": {
+      "description": "optional: the honeytoken and lab-credential scan of cloud-bound bodies (ADR-0047 decision 10, docs/honeytokens.md): the digest set file (beside gateway.json when relative), the environment variable holding its digest key (at least 32 bytes) and the canary zone. All three or no block. Rendered only for a spec with honeytokens",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digests_file", "digest_key_env", "canary_zone"],
+      "properties": {
+        "digests_file": {"type": "string", "minLength": 1},
+        "digest_key_env": {"type": "string", "pattern": "^HNX_SECRET_[A-Z0-9_]+$", "maxLength": 128},
+        "canary_zone": {"type": "string", "pattern": "^([a-z0-9-]+\\.)+[a-z0-9-]+$", "maxLength": 190}
+      }
+    },
     "run_token_keys": {
       "description": "optional: the gateway's run token keys (ADR-0047 decision 5), kid to the environment variable holding the key, at least 32 bytes; two during a rotation. Rendered only for a spec with run_tokens",
       "type": "object",

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/platform/honeytoken/1.0",
+  "title": "Honeytoken placement",
+  "description": "One decoy planted where agents read (ADR-0047 decision 10): what it is, where it was planted and the secret reference of its value. The value itself is only in the secret store. Placement records name where the decoys are, so a site keeps them SOPS-sealed (docs/honeytokens.md). A file of them is `honeytokens: [record, ...]`.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "planted_in",
+    "secret",
+    "state"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^hny-[0-9a-f]{12}$(?!\\n)",
+      "description": "random; names the token in records and events"
+    },
+    "kind": {
+      "enum": [
+        "credential",
+        "hostname",
+        "record"
+      ],
+      "description": "credential: a string in a declared credential format; hostname: a name under the site's canary zone; record: a decoy inventory or contact entry"
+    },
+    "planted_in": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "ref"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "findings-note",
+            "memory-entry",
+            "context-document",
+            "lake-row",
+            "fixture-tool-result",
+            "decoy-file"
+          ]
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_.:/ -]+$(?!\\n)",
+          "description": "which one: a path, note name or table; never the value"
+        }
+      }
+    },
+    "secret": {
+      "type": "string",
+      "maxLength": 135,
+      "pattern": "^secret:[a-z0-9][a-z0-9/_.-]{0,127}$(?!\\n)"
+    },
+    "state": {
+      "enum": [
+        "active",
+        "retired"
+      ]
+    },
+    "expires_on": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)",
+      "description": "when to replace it; `check` warns after it, and the token stays in the digest sets until retired"
+    }
+  }
+}

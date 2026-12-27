@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.honeytoken.seen/1.0",
+  "title": "Event homelabnext.agent.honeytoken.seen",
+  "description": "A honeytoken, or one of the lab's own credentials, was moved across a boundary (ADR-0047 decision 10). Closed: names and ids only, never the value and never its digest. The source is the service whose record the collector read.",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.agent.honeytoken.seen"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "kind",
+            "component"
+          ],
+          "properties": {
+            "reason": {
+              "enum": [
+                "honeytoken",
+                "lab-credential"
+              ]
+            },
+            "decoy_id": {
+              "type": "string",
+              "pattern": "^hny-[0-9a-f]{12}$(?!\\n)"
+            },
+            "kind": {
+              "enum": [
+                "credential",
+                "hostname",
+                "record",
+                "run-token",
+                "gateway-key"
+              ]
+            },
+            "component": {
+              "enum": [
+                "svc:llm-gateway",
+                "svc:broker"
+              ]
+            },
+            "trace_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$(?!\\n)"
+            },
+            "profile": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$(?!\\n)",
+              "description": "the model role the call asked for"
+            },
+            "action": {
+              "type": "string",
+              "pattern": "^[a-z0-9._-]{1,64}$(?!\\n)",
+              "description": "what was attempted when there is no role, such as authenticate"
+            }
+          },
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "honeytoken"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "decoy_id"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "credential",
+                  "hostname",
+                  "record"
+                ]
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "decoy_id"
+              ]
+            },
+            "properties": {
+              "kind": {
+                "enum": [
+                  "run-token",
+                  "gateway-key"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}

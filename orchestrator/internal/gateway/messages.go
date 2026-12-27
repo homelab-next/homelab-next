@@ -45,7 +45,7 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 	defer aw.finish()
 	c := s.secrets.authenticateAnthropic(r)
 	if c == nil {
-		errAuth.write(aw)
+		s.refuseKey(aw, r)
 		return
 	}
 	if s.fleetRefused(aw, c) {
