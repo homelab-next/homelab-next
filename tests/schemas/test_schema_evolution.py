@@ -60,6 +60,7 @@ DRAFTS = {
     "status/approved_items.schema.json",  # the record of the page "Approved, not done yet"
     "status/brief.schema.json",  # PRJ-074: the daily brief document, draft until it has run for real
     "status/fleet_record.schema.json",  # ADR-0035, its first step
+    "status/file_results.schema.json",  # the file behind the page "Files handed in"
 }
 
 

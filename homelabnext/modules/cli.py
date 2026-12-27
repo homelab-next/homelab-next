@@ -114,6 +114,9 @@ Exit: 0 clean, 1 problems, 2 usage or an input that cannot be read, 100 an inter
 ``hnx modules remove ID --base REV | --ci-base [--run --record FILE]``
     the removal of a module the site no longer selects (:mod:`homelabnext.modules.remove`,
     docs/modules/remove.md): the plan, or with ``--run`` the steps.
+``hnx modules replace FROM TO --base REV | --ci-base [--run --record FILE]``
+    steps 1 to 5 of replacing a provider (:mod:`homelabnext.modules.replace`,
+    docs/modules/replace.md): the plan, or with ``--run`` the steps.
 """
 
 from __future__ import annotations
@@ -509,6 +512,11 @@ def _parser() -> argparse.ArgumentParser:
     remove.add_arguments(
         sub.add_parser("remove", help="remove a module the site no longer selects (plan, or --run)")
     )
+    from homelabnext.modules import replace
+
+    replace.add_arguments(
+        sub.add_parser("replace", help="replace a provider, steps 1 to 5 (plan, or --run)")
+    )
     return ap
 
 
@@ -849,6 +857,10 @@ def _run(args: argparse.Namespace) -> int:
         from homelabnext.modules import remove
 
         return remove.main(args)
+    if args.cmd == "replace":
+        from homelabnext.modules import replace
+
+        return replace.main(args)
     if args.cmd == "tlp-backfill":
         return _tlp_backfill(args)
     if args.cmd == "patch-build":

@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/status/file_results/1.0",
+  "x-draft": "the first form of the file behind the page Files handed in; not frozen until it has run for real",
+  "title": "Files handed in",
+  "description": "The submissions of a malware sandbox, made from the lines of the AssemblyLine module's triage log (modules/assemblyline/README.md, \"Triage log\"): each entry of lines is the object under hnx_triage of one line, unchanged. A machine that runs malware wrote it: a reader trusts nothing, checks every line on its own against this form, drops and counts the others, and computes the verdict word from the score.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "written_at",
+    "lines"
+  ],
+  "properties": {
+    "schema": {
+      "const": "homelabnext.file_results/1"
+    },
+    "written_at": {
+      "$ref": "#/$defs/time",
+      "description": "When this file was made."
+    },
+    "lines": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "#/$defs/line"
+      },
+      "description": "In any order; give the newest of the log when there are more than the limit."
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[12][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$(?!\\n)",
+      "description": "UTC, to the second."
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha12",
+        "sid",
+        "score",
+        "verdict",
+        "submitted_utc",
+        "completed_utc",
+        "running",
+        "account"
+      ],
+      "properties": {
+        "sha12": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$(?!\\n)"
+        },
+        "sid": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{16,32}$(?!\\n)"
+        },
+        "score": {
+          "type": "integer",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "verdict": {
+          "enum": [
+            "malicious",
+            "highly_suspicious",
+            "suspicious",
+            "informative",
+            "safe"
+          ],
+          "description": "As the log has it. The hub does not show it."
+        },
+        "submitted_utc": {
+          "$ref": "#/$defs/time"
+        },
+        "completed_utc": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "account": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$(?!\\n)"
+        }
+      },
+      "if": {
+        "properties": {
+          "running": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "completed_utc": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "completed_utc": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -86,15 +86,20 @@ def _site(doc: Any, where: str) -> Doc:
     return doc
 
 
+def checkouts(args: argparse.Namespace) -> tuple[Path, Path | None]:
+    """The public checkout and the overlay (None without ``--overlay``)."""
+    root = args.root.resolve() if args.root else paths.checkout_root()
+    if root is None:
+        raise ValueError("not a source checkout: pass --root")
+    return root, args.overlay.resolve() if args.overlay else None
+
+
 def load(args: argparse.Namespace) -> Removal:
     """Everything the plan and the run read, or a sentence why not."""
     mid = args.module
     if len(mid) > 64 or not NAME_RE.fullmatch(mid):
         raise ValueError(f"not a module id: {mid[:64]!r}")
-    root = args.root.resolve() if args.root else paths.checkout_root()
-    if root is None:
-        raise ValueError("not a source checkout: pass --root")
-    overlay = args.overlay.resolve() if args.overlay else None
+    root, overlay = checkouts(args)
     lab = overlay / "lab" if overlay else None
     site_path = args.site or (lab and lab / "modules.yml")
     services_path = args.services or (lab and lab / "services.yml")
@@ -478,22 +483,32 @@ def main(args: argparse.Namespace, *, run: Runner = _run, now: dt.datetime | Non
             return 0
         if not args.record:
             raise ValueError("--run needs --record FILE")
-        args.record.parent.mkdir(parents=True, exist_ok=True)
-        lock = os.open(f"{args.record}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, mode=0o600)
-        try:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                raise Stop(f"record {args.record} is in use by another removal") from None
+        with one_run(args.record, "removal"):
             record = Record(args.record, r.module, r.sha)
             return run_removal(r, args, record, run, now or dt.datetime.now(dt.UTC))
-        finally:
-            os.close(lock)
-    except Stop as exc:
-        said, tail, code = str(exc), exc.tail, 1
-    except (OSError, ValueError, KeyError, RecursionError) as exc:
-        said, tail, code = str(exc), [], 2
-    print(f"hnx modules remove: {_shown(said)}", file=sys.stderr)
+    except (Stop, OSError, ValueError, KeyError, RecursionError) as exc:
+        return refused("remove", exc)
+
+
+@contextlib.contextmanager
+def one_run(record: Path, what: str) -> Iterator[None]:
+    """One run at a time on a record file."""
+    record.parent.mkdir(parents=True, exist_ok=True)
+    lock = os.open(f"{record}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, mode=0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Stop(f"record {record} is in use by another {what}") from None
+        yield
+    finally:
+        os.close(lock)
+
+
+def refused(command: str, exc: Exception) -> int:
+    """Say why on standard error: exit 1 for a step that cannot go on, else 2."""
+    tail, code = (exc.tail, 1) if isinstance(exc, Stop) else ([], 2)
+    print(f"hnx modules {command}: {_shown(str(exc))}", file=sys.stderr)
     for line in tail:
         print(f"  | {_shown(line)}", file=sys.stderr)
     return code

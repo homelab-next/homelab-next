@@ -61,6 +61,12 @@
       "reason": "The plan prints the NAMES of the secrets a removed module declared in its manifest, so a person can approve the list. No value is read or known here."
     },
     {
+      "rule": "py/clear-text-logging-sensitive-data",
+      "path": "homelabnext/modules/replace.py",
+      "fingerprint": "e5af21c7dcf4ee1c:1",
+      "reason": "The plan prints the NAMES of the secrets the new module declares in its manifest, so a person knows which to issue again. No value is read or known here."
+    },
+    {
       "rule": "py/overly-permissive-file",
       "path": "homelabnext/prompt_release.py",
       "fingerprint": "fcd44164c58249b9:1",
