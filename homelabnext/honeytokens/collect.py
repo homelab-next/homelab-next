@@ -26,6 +26,7 @@ from homelabnext.notify.core_pairs import HONEYTOKEN_MOVED
 
 SOURCE = "svc:llm-gateway"
 BROKER_SOURCE = "svc:broker"
+LAKE_SOURCE = "svc:lake-query"
 #: what an event takes as an action (the event's schema)
 _ACTION = re.compile(r"[a-z0-9._-]{1,64}")
 EVENT = "homelabnext.agent.honeytoken.seen"
@@ -36,7 +37,8 @@ OVERLAP_S = 600
 
 
 def events_of(record: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The events of one record, the gateway's usage record or the broker's audit record: none
+    """The events of one record, the gateway's usage record, the broker's audit record or the
+    lake query's find: none
     unless it carries ``trip``."""
     if "audit_id" in record:
         record = _as_usage(record)
@@ -88,10 +90,12 @@ def _as_usage(audit: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def page_key(event: Mapping[str, Any]) -> str:
-    """What pages once: a token; a lab credential once a day for each caller and kind."""
+    """What pages once: a token, for the lake query's finds a token in each table (the first may
+    be a harmless copy, a later one not); a lab credential once a day for each caller and kind."""
     d = event["data"]
     if d["reason"] == "honeytoken":
-        return f"honeytoken:{d['decoy_id']}"
+        place = f":{d['action']}" if d["component"] == LAKE_SOURCE else ""
+        return f"honeytoken:{d['decoy_id']}{place}"
     who = d.get("profile") or d.get("role") or "unknown"
     return f"lab-credential:{who}:{d['kind']}:{event['time'][:10]}"
 
