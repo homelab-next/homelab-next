@@ -21,6 +21,8 @@ import difflib
 import hashlib
 import json
 import os
+import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -232,7 +234,7 @@ def need_since(mid: str, role: str) -> None:
 def play(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner,
     name: str, mid: str, key: str, hook: str, targets: list[tuple[str, str, Doc]],
-) -> None:  # fmt: skip
+) -> str:  # fmt: skip
     """One play per ``(slot, instance name, vars)``.  Run every time: the hooks are idempotent,
     so no saved state is believed."""
     plays = []
@@ -245,7 +247,14 @@ def play(
         )  # fmt: skip
     book = files.beside(f"{name}.yml")
     atomic_write_text(book, json.dumps(plays, indent=2) + "\n", mode=0o600)
-    remove._play(args, run, book)
+    return remove._play(args, run, book)
+
+
+def change_count(out: str) -> int | None:
+    """How much a playbook says it changed, from its recap; None when it has none."""
+    _, found, recap = out.rpartition("PLAY RECAP")
+    counts = re.findall(r"\bchanged=(\d+)\b", recap)
+    return sum(map(int, counts)) if found and counts else None
 
 
 def _targets(
@@ -271,6 +280,98 @@ def marker(files: Files, name: str, now: dt.datetime) -> tuple[str, int]:
     if not path.is_file():
         atomic_write_text(path, now.strftime(STAMP) + "\n", mode=0o600)
     return path.read_text().strip(), path.stat().st_mtime_ns
+
+
+#: what each stop made true, dropped when the side turns out to have run again
+_TREES = {"": ("delta", "final", "final-reexport"),
+          "rollback-": ("delta-back", "final-back", "reexport-back")}  # fmt: skip
+_MARKS = {"": ("delta-imported",), "rollback-": ("rollback-imported",)}
+
+
+def forget(files: Files, side: str, *, stop: bool, trees: bool = True) -> bool:
+    """Drop the trees and marks of a phase ("" switch, "rollback-"), and with ``stop`` the
+    marks of the stop itself (the side takes writes again).  Whether any tree was held."""
+    popped = [files.state.pop(k, None) for k in _TREES[side] if trees]
+    held = any(popped)
+    files.save()
+    names = [*_MARKS[side], f"{side}stopped.before"]
+    for name in names + ([f"{side}stopped", f"{side}stopping"] if stop else []):
+        files.beside(name).unlink(missing_ok=True)
+    return held
+
+
+def stop(
+    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime,
+    side: str = "",
+) -> None:  # fmt: skip
+    """Stop FROM's writes (``side`` "") or TO's ("rollback-").  The mark that a stop began is
+    written first.  ``<side>stopped`` stays only while every stop since it changed nothing: when
+    one did, failed, or cannot say, the side may have run, and what was fetched is dropped."""
+    mid = r.to if side else r.frm
+    kept, aside = files.beside(f"{side}stopped"), files.beside(f"{side}stopped.before")
+    clean = kept.is_file()
+    if clean:
+        kept.replace(aside)
+    began = files.beside(f"{side}stopping").is_file()
+    marker(files, f"{side}stopping", now)
+    out = play(r, args, files, run, "back-stop" if side else "stop", mid, "export",
+               "stop_writes", _instances(r))  # fmt: skip
+    changed = change_count(out)
+    if clean and changed == 0:
+        aside.replace(kept)
+        return
+    held = forget(files, side, stop=False)
+    marker(files, f"{side}stopped", now)
+    if began or held:
+        why = "the change count of the stop play cannot be read" if changed is None else (
+            f"{mid} had been taking writes, or the last stop did not finish"
+        )  # fmt: skip
+        print(f"{why}: what was fetched is dropped, start afresh and fetch each tree again")
+
+
+def resume(
+    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, side: str = "",
+    *, trees: bool = True,
+) -> None:  # fmt: skip
+    """Let FROM (``side`` "") or TO ("rollback-") take writes again.  A rollback keeps the trees
+    of the switch: they are what FROM held."""
+    mid = r.to if side else r.frm
+    if stateful(r):
+        name = "back-resume" if side else "resume"
+        play(r, args, files, run, name, mid, "export", "resume_writes", _instances(r))
+    forget(files, side, stop=True, trees=trees)
+
+
+def merged_day(r: Replacement, args: argparse.Namespace) -> dt.date | None:
+    """The committer date (UTC) of the commit on the base that first selects TO, following the
+    base's first parents; None when it cannot be told (not merged, or the history is cut)."""
+    rel = site_path(args).relative_to(r.repo).as_posix()
+    done = subprocess.run(
+        ["git", "-C", str(r.repo), "log", "--first-parent", "--format=%H %ct", r.sha, "--", rel],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    first = None
+    for line in done.stdout.splitlines() if done.returncode == 0 else []:
+        sha, _, when = line.partition(" ")
+        try:
+            data = se.read_base(r.repo, sha, rel, missing_ok=True)
+            now_to = data is not None and selects(ld.parse_yaml(ld._decoded(data)), r.pairs, r.to)
+        except (se.EvidenceError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        if not now_to:
+            return dt.datetime.fromtimestamp(int(first), dt.UTC).date() if first else None
+        first = when
+    return None
+
+
+def window_end(r: Replacement, args: argparse.Namespace, row: Doc, on: str) -> tuple[dt.date, bool]:
+    """The last day of the window: the ledger's ``rollback_days`` from the day the switch was
+    merged, or from ``on`` when that is later.  And whether the merge was found."""
+    day = merged_day(r, args)
+    start = max(dt.date.fromisoformat(on), day or dt.date.min)
+    return start + dt.timedelta(days=row["rollback_days"]), day is not None
 
 
 def trees(
@@ -428,10 +529,19 @@ def switch(
             if not change.site_on:
                 text = flip_lines(text, r.pairs, r.frm, r.to)
             new = [(change.site, text), (change.services, promote_text(before, plan))]
-            if change.site_on and change.services_on:
-                print(window_text(r, plan, now.date()))
-                return 0
-            print(write_change(r, args, new, "switch"))
+            both = change.site_on and change.services_on
+            merged = ld.parse_yaml(ld._decoded(r.trusted(site_path(args))))
+            if stateful(r) and not (both and selects(merged, r.pairs, r.to)):
+                stop(r, args, files, run, now)
+                moved = "start_empty" not in files.doc and datasets(r)[0]
+                if moved and "final-reexport" not in files.state:
+                    raise Stop(
+                        f"{r.frm} may have taken writes since the switch was written, and {r.to} "
+                        "does not have them: take the switch back with --undo and switch again"
+                    )
+            if not both:
+                print(write_change(r, args, new, "switch"))
+            print(window_text(r, window_end(r, args, row, plan.switched_on), now.date()))
             return 0
     today = now.date()
     plan = _promotion(r, args, row, _services_path(args).read_text("utf-8"), today)
@@ -457,7 +567,7 @@ def switch(
         need_since(r.frm, role_path(r, r.frm, slot, "export", "export")[1])
         role_path(r, r.to, slot, "import", "adopt")
     if held:
-        play(r, args, files, run, "stop", r.frm, "export", "stop_writes", _instances(r))
+        stop(r, args, files, run, now)
     cut, _ = marker(files, "stopped", now)
     holds = _delta(r, args, files, run, now, items) if items else None
     if items:
@@ -491,56 +601,73 @@ def switch(
     }
     files.save()
     print(write_change(r, args, [(change.site, site_text), (change.services, after)], "switch"))
-    print(window_text(r, plan, today))
+    print(window_text(r, window_end(r, args, row, plan.switched_on), today))
     return 0
 
 
-def window_text(r: Replacement, plan: PromotePlan, today: dt.date) -> str:
-    left = (dt.date.fromisoformat(plan.until) - today).days
+def window_text(r: Replacement, window: tuple[dt.date, bool], today: dt.date) -> str:
+    end, merged = window
+    left = (end - today).days
     if left < 0:
-        return f"rollback window: ended on {plan.until}; {r.frm} may be decommissioned"
+        return f"rollback window: ended on {end}; {r.frm} may be decommissioned"
+    later = "" if merged else " (later if merged after today)"
     return (
-        f"rollback window: {left} day(s) left, until {plan.until}: {r.frm} is kept and not changed"
+        f"rollback window: {left} day(s) left, until {end}{later}: {r.frm} is kept and not changed"
     )
 
 
 def undo(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime
 ) -> int:
-    """Take back a switch that is not merged, and let FROM take writes again.  Once it is
-    merged, only let TO take writes again, after a rollback that stopped it and went no further."""
+    """Let the module the base selects take writes again.  Before the switch is merged that is
+    FROM, and the switch is taken back; after it, TO, and a rollback that is not merged is."""
     merged = ld.parse_yaml(ld._decoded(r.trusted(site_path(args))))
-    if selects(merged, r.pairs, r.to):
-        if "rollback" in files.doc or not files.beside("rollback-stopped").exists():
-            raise Stop("the switch is on the base: it is taken back with --rollback")
-        play(r, args, files, run, "back-resume", r.to, "export", "resume_writes", _instances(r))
-        for key in ("delta-back", "final-back", "reexport-back"):
-            files.state.pop(key, None)
-        files.save()
-        for name in ("rollback-stopped", "rollback-imported"):
-            files.beside(name).unlink(missing_ok=True)
-        print(f"the rollback was not written: {r.to} takes writes again")
-        return 0
-    if "rollback" in files.doc:
-        raise Stop("this replacement was rolled back")
-    if "switch" in files.doc:
-        row = ledger_row(r, args)
+    to_serves = selects(merged, r.pairs, r.to)
+    recorded = "switch" in files.doc
+    change = plan = before = None
+    if recorded:
         change = read_change(r, args, files.doc["switch"]["promotion"].get("row", ""))
-        if change.site_on or change.services_on:
-            _, before = recorded_plan(r, files, row, change)
+    both = change is not None and change.site_on and change.services_on
+    if not to_serves and "rollback" in files.doc and not both:
+        resume(r, args, files, run)
+        print(
+            f"rolled back: {r.frm} takes writes again.  A patch or an unmerged commit of the "
+            "switch may still exist: it must be discarded."
+        )
+        return 0
+    if recorded and (to_serves or change.site_on or change.services_on):
+        plan, before = recorded_plan(r, files, ledger_row(r, args), change)
+    if to_serves:
+        if not recorded:
+            raise Stop("the base selects TO with no switch recorded")
+        if not both:  # a rollback written here and not merged: the files as the base has them
             text = change.site_text
-            if change.site_on:
-                text = flip_lines(text, r.pairs, r.to, r.frm)
-            new = [(change.site, text), (change.services, before)]
+            if not change.site_on:
+                text = flip_lines(text, r.pairs, r.frm, r.to)
+            new = [(change.site, text), (change.services, promote_text(before, plan))]
             print(write_change(r, args, new, "undo"))
-    if stateful(r):
-        play(r, args, files, run, "resume", r.frm, "export", "resume_writes", _instances(r))
-    for key in ("delta", "final", "final-reexport"):
-        files.state.pop(key, None)
+        files.doc.pop("rollback", None)
+        files.save()
+        resume(r, args, files, run, "rollback-")
+        print(
+            f"{r.to} takes writes again.  A patch or an unmerged commit of a rollback may still "
+            "exist: it must be discarded."
+        )
+        return 0
+    if plan is not None:
+        text = change.site_text
+        if change.site_on:
+            text = flip_lines(text, r.pairs, r.to, r.frm)
+        print(write_change(r, args, [(change.site, text), (change.services, before)], "undo"))
+    resume(r, args, files, run)
     files.doc.pop("switch", None)
+    files.doc.pop("rollback", None)
     files.save()
-    for name in ("stopped", "delta-imported"):
-        files.beside(name).unlink(missing_ok=True)
+    if recorded:
+        print(
+            "A patch or an unmerged commit of the switch may still exist: it must be discarded, "
+            f"because {r.frm} takes writes again."
+        )
     print(f"undone: {r.frm} takes writes again; {r.to} stays in shadow")
     return 0
 
@@ -573,7 +700,7 @@ def _merge_back(
     for _, slot, _i in items:
         need_since(r.to, role_path(r, r.to, slot, "export", "export")[1])
         role_path(r, r.frm, slot, "import", "import")
-    _, since = marker(files, "rollback-stopped", now)  # written when TO was stopped
+    _, since = marker(files, "rollback-stopped", now)
     play(r, args, files, run, "back-delta", r.to, "export", "export",
          _targets(r, items, True, hnx_since=cut))  # fmt: skip
     play(r, args, files, run, "back-final", r.to, "export", "export", _targets(r, items, True))
@@ -628,31 +755,49 @@ def rollback(
         raise Stop("nothing was switched: there is nothing to roll back")
     row = ledger_row(r, args)
     change = read_change(r, args, files.doc["switch"]["promotion"].get("row", ""))
-    done = "rollback" in files.doc
+    # the record's rollback is believed only when a file already reads as before the switch
+    done = "rollback" in files.doc and not (change.site_on and change.services_on)
+    if not done and files.doc.pop("rollback", None):
+        files.save()
     if done and not (change.site_on or change.services_on):
-        if stateful(r):
-            play(r, args, files, run, "resume", r.frm, "export", "resume_writes", _instances(r))
+        resume(r, args, files, run, trees=False)
         print("rolled back: the reverse change is written")
         return 0
     plan, before = recorded_plan(r, files, row, change)
     if not (change.site_on or change.services_on):
         raise Stop("the switch change is not written: use --undo")
-    if not done and now.date() > dt.date.fromisoformat(plan.until):
-        raise Stop(f"the rollback window ended on {plan.until}: there is no rollback any more")
     held = stateful(r)
-    if held and not done:
+    if held:
         for slot, _ in held:
             role_path(r, r.to, slot, "export", "stop_writes")
             role_path(r, r.frm, slot, "export", "resume_writes")
+    if done and held:  # half written: TO is stopped again before it is finished
+        stop(r, args, files, run, now, "rollback-")
+        if files.doc["rollback"]["writes"] == "merged" and "reexport-back" not in files.state:
+            files.doc.pop("rollback")
+            files.save()
+            done = False
+    if not done:
+        end, found = window_end(r, args, row, plan.switched_on)
+        base = ld.parse_yaml(ld._decoded(r.trusted(site_path(args))))
+        if not found and selects(base, r.pairs, r.to):
+            raise Stop(
+                "the commit on the base that first selects TO cannot be found (a shallow clone?): "
+                "the rollback window cannot be counted"
+            )
+        if found and now.date() > end:
+            raise Stop(f"the rollback window ended on {end}: there is no rollback any more")
+    if done:
+        said = files.doc["rollback"]
+    elif held:
         why = merges(r)
         items = datasets(r)[0] if "start_empty" not in files.doc else []
         if not items and not why:
             why = "no dataset was moved that could be merged back"
         if args.accept_loss is None and not why:
-            play(r, args, files, run, "back-stop", r.to, "export", "stop_writes", _instances(r))
-            marker(files, "rollback-stopped", now)
+            stop(r, args, files, run, now, "rollback-")
             _merge_back(r, args, files, run, now, items)
-            said: Doc = {"on": now.date().isoformat(), "writes": "merged"}
+            said = {"on": now.date().isoformat(), "writes": "merged"}
         else:
             text, word = loss_text(r, files, why or "the operator chose not to merge")
             if args.accept_loss != word or not (args.decided_by or "").strip():
@@ -660,7 +805,7 @@ def rollback(
                     f"{text}. To roll back anyway a named person approves that loss: "
                     f"--accept-loss {word} --decided-by WHO"
                 )
-            play(r, args, files, run, "back-stop", r.to, "export", "stop_writes", _instances(r))
+            stop(r, args, files, run, now, "rollback-")
             said = {
                 "on": now.date().isoformat(),
                 "writes": "lost",
@@ -668,14 +813,13 @@ def rollback(
                 "approved_by": args.decided_by.strip(),
             }
     else:
-        said = files.doc.get("rollback") or {"on": now.date().isoformat(), "writes": "none"}
+        said = {"on": now.date().isoformat(), "writes": "none"}
     files.doc["rollback"] = said
     files.save()
     text = change.site_text
     if change.site_on:
         text = flip_lines(text, r.pairs, r.to, r.frm)
     print(write_change(r, args, [(change.site, text), (change.services, before)], "rollback"))
-    if held:
-        play(r, args, files, run, "resume", r.frm, "export", "resume_writes", _instances(r))
+    resume(r, args, files, run, trees=False)
     print(f"{r.to}'s writes: {said['writes']}; {r.frm} takes writes again")
     return 0

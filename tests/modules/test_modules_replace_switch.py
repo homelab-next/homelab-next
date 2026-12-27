@@ -16,6 +16,7 @@ from homelabnext.conform.report import build_report
 from homelabnext.modules import cli, replace, replace_switch
 from homelabnext.modules import swap as ms
 
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 UID = "01a15e4e-758c-7311-82ff-6357fd41e8c9"
 OLD, NEW = (FROM, "samples"), (TO, "samples")
 SHADOW = (TO, "samples-shadow")
@@ -86,6 +87,14 @@ class World(Lab):
         self.stopped: set[tuple[str, str]] = set()
         self.fail: str | None = None
         self.fetches = 0
+        self.half: str | None = None  # a playbook that does its work and then fails
+        self.recap = True  # whether a playbook's output says how much it changed
+
+    def commit(self, why: str) -> None:
+        when = getattr(self, "now", NOW).strftime(STAMP)
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv("GIT_COMMITTER_DATE", when)
+            super().commit(why)
 
     # the fake hosts
     def run(self, argv: list[str], timeout: int) -> tuple[int, str]:
@@ -94,6 +103,7 @@ class World(Lab):
             return code, out
         if Path(argv[-1]).name == self.fail:
             return 2, "injected failure"
+        changed = 0
         for p in self.books[-1]:
             if "tasks" not in p:
                 continue
@@ -103,6 +113,7 @@ class World(Lab):
             inst = v.get("hnx_instance")
             key = (mid, v.get("hnx_dataset"), inst)
             if hook == "stop_writes":
+                changed += (mid, inst) not in self.stopped
                 self.stopped.add((mid, inst))
             elif hook == "resume_writes":
                 self.stopped.discard((mid, inst))
@@ -112,7 +123,10 @@ class World(Lab):
             elif hook == "adopt":
                 old = (mid, key[1], v["hnx_shadow_instance"])
                 self.store[key] = dict(self.store[old])
-        return code, out
+        if Path(argv[-1]).name == self.half:
+            return 2, "injected failure half-way"
+        recap = f"PLAY RECAP *****\ndata : ok=1 changed={changed} failed=0\n"
+        return code, out + (recap if self.recap else "")
 
     def write(self, who: tuple[str, str], name: str, text: str) -> None:
         assert who not in self.stopped, f"{who} is stopped for writes"
@@ -484,11 +498,13 @@ def test_no_rollback_after_the_window(tmp_path, capsys):
     assert lab.texts() == switched
 
 
-def _census(lab: World, *labelled: tuple[str, str]) -> list[str]:
+def _census(lab: World, *labelled: tuple[str, str], volumes: bool = True) -> list[str]:
     doc = {"schema_version": "1.0", "tables": [], "units": [], "rows": [], "mcp_servers": [],
            "agents": []}  # fmt: skip
     doc["labelled"] = {k: [] for k in ("sso_clients", "dns_records", "firewall_rules", "secrets")}
     doc["labelled"]["dns_records"] = [{"name": n, "label": lb} for n, lb in labelled]
+    if volumes:
+        doc["volumes"] = [{"host": "data", "found": [], "unused_anonymous": 0, "unread": []}]
     path = lab.tmp / "census.json"
     path.write_text(json.dumps(doc))
     snapshot = lab.tmp / "snapshot.json"
@@ -502,6 +518,7 @@ def test_decommission_waits_for_the_window_and_close_for_the_census(tmp_path, ca
     lab.later(20)
     assert lab.go("--decommission") == 1
     assert "not merged" in capsys.readouterr().err
+    lab.later(0)
     lab.commit("switch merged")
     lab.later(7)
     assert lab.go("--decommission") == 1
@@ -519,6 +536,8 @@ def test_decommission_waits_for_the_window_and_close_for_the_census(tmp_path, ca
     assert lab.go("--close", *_census(lab, ("old.example.com/A", FROM))) == 1
     assert "still sees" in capsys.readouterr().err
     assert manifest.read_text() == was
+    assert lab.go("--close", *_census(lab, volumes=False)) == 1
+    assert "volumes" in capsys.readouterr().err and manifest.read_text() == was
     assert lab.go("--close", *_census(lab)) == 1
     assert "not revoked" in capsys.readouterr().err
     revoked = [f"--revoked=secret:{FROM}/{n}" for n in ("access-key", "admin-token")]
@@ -529,3 +548,166 @@ def test_decommission_waits_for_the_window_and_close_for_the_census(tmp_path, ca
     assert manifest.read_text().startswith("# SPDX")
     assert lab.swap()["close"]["ledger"] == UID
     assert lab.go("--close", *_census(lab)) == 0
+
+
+# ------------------------------------------------------------------------- broken by a reader
+
+
+def _until_import(lab: World) -> None:
+    """A switch that stops FROM, takes its trees and fails at the delta import."""
+    lab.compared()
+    lab.write(OLD, "c.bin", "late")
+    assert lab.go("--switch") == 1
+    mark = lab.state()["mark"]
+    lab.fail = "swap.delta-import.yml"
+    assert lab.go("--switch", *lab.fetch("delta", OLD, mark), *lab.fetch("final", OLD)) == 1
+    lab.fail = None
+
+
+def _switch_to_the_end(lab: World) -> None:
+    lab.go("--switch")
+    mark = lab.state()["mark"]
+    lab.go("--switch", *lab.fetch("delta", OLD, mark), *lab.fetch("final", OLD))
+    assert lab.go("--switch", *lab.fetch("final-reexport", SHADOW), *lab.claimed()) == 0
+
+
+@pytest.mark.parametrize("recap", [True, False])
+def test_from_running_again_drops_the_trees_of_the_switch(tmp_path, capsys, recap):
+    lab = World(tmp_path)
+    _until_import(lab)
+    before = lab.texts()
+    lab.stopped.discard(OLD)
+    lab.write(OLD, "d.bin", "after the failure")
+    lab.recap = recap
+    old = lab.fetch("final-reexport", SHADOW)
+    capsys.readouterr()
+    assert lab.go("--switch", *old, *lab.claimed()) == 1
+    said = capsys.readouterr()
+    assert "start afresh" in said.out and lab.texts() == before
+    assert f"{FROM} takes no writes now" in said.err and "--undo" in said.err
+    if recap:
+        _switch_to_the_end(lab)
+        assert lab.store[(TO, DATASETS[0], "samples")]["d.bin"] == "after the failure"
+
+
+def test_to_running_again_drops_the_trees_of_the_rollback(tmp_path, capsys):
+    lab = World(tmp_path, merge=True)
+    lab.switched()
+    lab.commit("switch merged")
+    lab.write(NEW, "d.bin", "new")
+    assert lab.go("--rollback") == 1
+    cut = lab.swap()["switch"]["cut"]
+    lab.fail = "swap.back-import.yml"
+    args = [*lab.fetch("delta-back", NEW, cut), *lab.fetch("final-back", NEW)]
+    assert lab.go("--rollback", *args) == 1
+    lab.fail = None
+    lab.stopped.discard(NEW)
+    lab.write(NEW, "e.bin", "after the failure")
+    capsys.readouterr()
+    assert lab.go("--rollback") == 1
+    said = capsys.readouterr()
+    assert "start afresh" in said.out and f"{TO} takes no writes now" in said.err
+    args = [*lab.fetch("delta-back", NEW, cut), *lab.fetch("final-back", NEW)]
+    assert lab.go("--rollback", *args) == 1
+    assert lab.go("--rollback", *lab.fetch("reexport-back", OLD)) == 0
+    assert lab.store[(FROM, DATASETS[0], "samples")]["e.bin"] == "after the failure"
+
+
+def test_a_hand_written_rollback_skips_nothing(tmp_path, capsys):
+    lab = World(tmp_path)
+    lab.switched()
+    lab.commit("switch merged")
+    doc = lab.swap() | {"rollback": {"on": "2026-01-16", "writes": "none"}}
+    lab.record.write_text(json.dumps(doc))
+    switched = lab.texts()
+    assert lab.go("--rollback") == 1
+    assert "--accept-loss" in capsys.readouterr().err and lab.texts() == switched
+    lab.record.write_text(json.dumps(doc))
+    lab.later(30)
+    assert lab.go("--rollback") == 1
+    assert "window ended" in capsys.readouterr().err and lab.texts() == switched
+
+
+def test_both_sides_stopped_has_a_way_out(tmp_path, capsys):
+    lab = World(tmp_path)
+    lab.switched()
+    lab.commit("switch merged")
+    lab.later(7)
+    assert lab.go("--rollback") == 1
+    word = capsys.readouterr().err.split("--accept-loss ")[1].split()[0]
+    lab.half = "swap.back-stop.yml"
+    assert lab.go("--rollback", "--accept-loss", word, "--decided-by", "operator") == 1
+    assert f"{TO} takes no writes now" in capsys.readouterr().err
+    assert {OLD, NEW} <= lab.stopped
+    lab.half = None
+    lab.later(8)
+    assert lab.go("--rollback") == 1
+    assert "--undo" in capsys.readouterr().err
+    assert lab.go("--undo") == 0
+    assert NEW not in lab.stopped and lab.selected() == TO
+
+
+def test_the_window_counts_from_the_merge(tmp_path, capsys, monkeypatch):
+    lab = World(tmp_path)
+    lab.switched()
+    lab.later(10)
+    lab.commit("switch merged ten days later")
+    lab.later(17)
+    assert lab.go("--decommission") == 1
+    assert "window runs until 2026-02-01" in capsys.readouterr().err
+    assert lab.go("--rollback") == 1
+    assert "--accept-loss" in capsys.readouterr().err
+    lab.later(18)
+    assert lab.go("--rollback") == 1
+    assert "window ended on 2026-02-01" in capsys.readouterr().err
+    # a history cut off before the merge: neither way, whatever the day
+    monkeypatch.setattr(replace_switch, "merged_day", lambda *a: None, raising=False)
+    for step in ("--decommission", "--rollback"):
+        assert lab.go(step) == 1
+        assert "cannot be found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("patch", [True, False])
+def test_undo_says_that_a_copy_of_the_switch_must_be_discarded(tmp_path, capsys, patch):
+    lab = World(tmp_path)
+    lab.compared()
+    lab.write(OLD, "c.bin", "late")
+    assert lab.go("--switch") == 1
+    mark = lab.state()["mark"]
+    lab.go("--switch", *lab.fetch("delta", OLD, mark), *lab.fetch("final", OLD))
+    extra = ["--patch", str(tmp_path / "switch.patch")] if patch else []
+    args = [*lab.fetch("final-reexport", SHADOW), *lab.claimed(), *extra]
+    assert lab.go("--switch", *args) == 0
+    capsys.readouterr()
+    assert lab.go("--undo") == 0
+    assert "must be discarded" in capsys.readouterr().out
+
+
+def test_a_half_written_switch_stops_from_again_first(tmp_path, monkeypatch, capsys):
+    lab = World(tmp_path)
+    lab.compared()
+    lab.write(OLD, "c.bin", "late")
+    real = replace_switch.atomic_write_text
+
+    def torn(path, text, **kw):
+        if Path(path) == lab.services:
+            raise OSError("disk full")
+        real(path, text, **kw)
+
+    monkeypatch.setattr(replace_switch, "atomic_write_text", torn)
+    assert lab.go("--switch") == 1
+    mark = lab.state()["mark"]
+    lab.go("--switch", *lab.fetch("delta", OLD, mark), *lab.fetch("final", OLD))
+    assert lab.go("--switch", *lab.fetch("final-reexport", SHADOW), *lab.claimed()) != 0
+    monkeypatch.setattr(replace_switch, "atomic_write_text", real)
+    lab.stopped.discard(OLD)
+    lab.write(OLD, "d.bin", "after the failure")
+    half = lab.texts()
+    capsys.readouterr()
+    assert lab.go("--switch") == 1
+    assert "--undo" in capsys.readouterr().err and lab.texts() == half
+    assert OLD in lab.stopped
+    assert lab.go("--switch") == 1  # and it stays unfinished
+    assert lab.go("--undo") == 0
+    _switch_to_the_end(lab)
+    assert lab.store[(TO, DATASETS[0], "samples")]["d.bin"] == "after the failure"

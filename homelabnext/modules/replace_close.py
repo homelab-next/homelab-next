@@ -41,8 +41,14 @@ def finished_switch(
     ):
         raise Stop("the switch is not merged: the base must select " + r.to)
     plan, _ = replace_switch.recorded_plan(r, files, row, change)
-    if today <= dt.date.fromisoformat(plan.until):
-        raise Stop(f"the rollback window runs until {plan.until}: {r.frm} is kept until it ends")
+    end, found = replace_switch.window_end(r, args, row, plan.switched_on)
+    if not found:
+        raise Stop(
+            "the commit on the base that first selects TO cannot be found (a shallow clone?): "
+            "the rollback window cannot be counted"
+        )
+    if today <= end:
+        raise Stop(f"the rollback window runs until {end}: {r.frm} is kept until it ends")
     return row, plan.row, said
 
 
@@ -105,6 +111,8 @@ def close(
     report, left = remove.audit(removal, args)
     # data left in a volume still carries FROM's label: the census sees it
     left += sorted({x.plane for x in report.results if x.status.name == "REVIEW"} - set(left))
+    if any(x.plane == "volumes" and x.status.name == "SKIP" for x in report.results):
+        left.append("volumes (not measured)")  # whatever the manifest declares
     if left:
         raise Stop(
             f"the census still sees {r.frm}, or has not measured it: {', '.join(left)}; "

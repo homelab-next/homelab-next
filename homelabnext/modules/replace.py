@@ -21,6 +21,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -405,8 +406,12 @@ def later(
         return 0
     if not r.switched:
         return run_replacement(r, args, files, run, now)
-    until = files.doc["switch"]["promotion"].get("until")
-    print(f"switched on {files.doc['switch'].get('on')}: {r.frm} is kept until {until}")
+    said = files.doc["switch"]
+    until = said["promotion"].get("until")
+    if args.ledger:
+        row = replace_switch.ledger_row(r, args)
+        until = replace_switch.window_end(r, args, row, said["on"])[0]
+    print(f"switched on {said.get('on')}: {r.frm} is kept until {until}")
     return 0
 
 
@@ -478,6 +483,13 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
 def main(
     args: argparse.Namespace, *, run: remove.Runner = remove._run, now: dt.datetime | None = None
 ) -> int:
+    code = _main(args, run, now)
+    if code:
+        _who_is_stopped(args)
+    return code
+
+
+def _main(args: argparse.Namespace, run: remove.Runner, now: dt.datetime | None) -> int:
     now = now or dt.datetime.now(dt.UTC)
     try:
         record = None
@@ -485,9 +497,9 @@ def main(
             record = ld.load_json(args.record)
         recorded = isinstance(record, dict) and isinstance(record.get("switch"), dict)
         r = load(args, record if recorded else None)
-        if args.abandon and recorded and "rollback" not in record:
+        if args.abandon and recorded and (r.switched or "rollback" not in record):
             raise Stop("this replacement was switched: roll it back, or decommission FROM")
-        if args.abandon and args.record and os.path.lexists(_stopped(args.record)):
+        if args.abandon and args.record and os.path.lexists(_stopping(args.record)):
             raise Stop(f"{r.frm} is stopped for writes: run --undo first")
         # giving up needs no plan that still holds
         want = {} if args.abandon else plan_record(r)
@@ -510,8 +522,22 @@ def main(
         return remove.refused("replace", exc)
 
 
-def _stopped(record: Path) -> Path:
-    return record.with_name(f"{record.stem}.stopped")
+def _stopping(record: Path, side: str = "") -> Path:
+    """The mark that FROM's writes (TO's with ``side`` "rollback-") were being stopped."""
+    return record.with_name(f"{record.stem}.{side}stopping")
+
+
+def _who_is_stopped(args: argparse.Namespace) -> None:
+    """Said once, after any stop of a run: which module takes no writes, and the way back."""
+    if not (args.run and args.record):
+        return
+    sides = ((args.from_module, ""), (args.to_module, "rollback-"))
+    if names := [m for m, side in sides if os.path.lexists(_stopping(args.record, side))]:
+        print(
+            f"hnx modules replace: {' and '.join(names)} takes no writes now; --undo lets the "
+            "module the base selects take writes again",
+            file=sys.stderr,
+        )
 
 
 def _existing(path: Path, r: Replacement) -> Files:

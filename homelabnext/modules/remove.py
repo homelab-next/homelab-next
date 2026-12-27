@@ -255,7 +255,7 @@ def export_playbook(r: Removal, owned: list[Doc]) -> list[Doc]:
     return plays
 
 
-def _play(args: argparse.Namespace, run: Runner, playbook: Path) -> None:
+def _play(args: argparse.Namespace, run: Runner, playbook: Path) -> str:
     """Run one playbook, only when every play of it has a host: ``ansible-playbook`` exits 0 on a
     group the inventory lacks, which would read as removed."""
     if not args.inventory:
@@ -272,6 +272,7 @@ def _play(args: argparse.Namespace, run: Runner, playbook: Path) -> None:
     if rc != 0:
         said = f"{playbook.name}: ansible-playbook failed (exit {rc})"
         raise Stop(said, out.splitlines()[-_TAIL:])
+    return out
 
 
 class Record:

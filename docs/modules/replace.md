@@ -69,14 +69,20 @@ Each takes `--run`, the same `--record`, `--services` (the site's registry) and 
 | Flag | What it does |
 |---|---|
 | `--switch` | step 6: stop FROM's writes, carry the rest into TO, write the switch |
-| `--undo` | take back a switch that is not merged; FROM takes writes again |
+| `--undo` | the module the base selects takes writes again: before the merge FROM (the switch is taken back), after it TO (a rollback not merged is taken back) |
 | `--rollback` | step 7: write the reverse change, within the window |
 | `--decommission` | step 8: `hnx modules remove FROM`, after the window |
 | `--close` | step 9: FROM `status: retired`, `replaced_by: TO` |
 
 The window is `rollback_days` of the one cutover ledger row (on the base) with `new: module:TO`
-and `module:FROM` in `old`. It runs until the retiring row's `until`, that day included. A run with
-no step flag says until when FROM is kept.
+and `module:FROM` in `old`. It counts from the commit on the base that first selects TO (committer
+date, first parents), or from the switch's date if that is later, and includes its last day. So
+the retiring registry row's `until`, which counts from the switch's date, can be earlier than the
+real end. If that commit cannot be found (a shallow clone), rollback, decommission and close refuse. A run
+with no step flag and `--ledger` says until when FROM is kept.
+
+Step 7 of the decision also reduces FROM's outbound credentials to read-only for a `privileged` or
+`authority` slot. **That is not built.**
 
 ### Role hooks and declarations
 
@@ -86,7 +92,11 @@ no step flag says until when FROM is kept.
 | TO's export role | `tasks/stop_writes.yml`, `tasks/resume_writes.yml`; `hnx_since` (merge rollback) | rollback |
 | TO's import role | `tasks/adopt.yml` | switch |
 
-The hooks run again on a rerun, so each must be safe to repeat. `adopt` copies the data of
+The hooks run again on a rerun, so each must be safe to repeat. **`stop_writes` reports `changed`
+only when it really stopped something**, and `ok` when the writes were already stopped. The command
+reads `changed=` from the play recap. If a rerun's stop changed anything, cannot be counted, or the
+last stop did not finish, the side may have taken writes: the trees fetched for that phase are
+dropped and you fetch them again. A role that always reports `changed` cannot be switched. `adopt` copies the data of
 `hnx_shadow_instance` to `hnx_instance`, the name TO serves after the switch, and leaves the
 shadow as it was. `hnx_since` is a UTC time: the export holds only what was written since.
 A missing hook is found before FROM is touched.
@@ -108,10 +118,16 @@ A missing hook is found before FROM is touched.
    merge it yourself.
 
 A replacement started empty needs no delta, `--delta` or `adopt`. An interrupted switch goes on
-with the same command, or is taken back with `--undo`. FROM stays stopped until then.
+with the same command, or is taken back with `--undo`. FROM stays stopped until then, and every
+refusal says which module takes no writes. A half-written change is finished only after FROM is
+stopped again and was found still stopped. After `--undo`, discard any patch or unmerged commit of
+the switch.
 A switch of two slots at once is refused.
 
 ### Rollback
+
+The record's `rollback` is believed only when the site or the registry already reads as before
+the switch; otherwise the window, the stop and the loss are judged again.
 
 TO's writes since the switch go back into FROM only if the slot registry on the base says
 `import_mode: merge` and names a committed `merge_test`. TO is stopped; fetch `--delta-back`,
@@ -127,5 +143,6 @@ Both need the switch merged (the base selects TO), not rolled back, and the wind
 pass its `--running`, `--export`, `--approval` and `--broker-manifest`. `--revoked SECRET` records
 a credential you revoked. `--close` runs the decommission audit again from `--running` (and
 `--snapshot`): anything still carrying FROM's label, data in a volume included, or anything not
-measured refuses. So does a credential not revoked. It then writes the manifest change. By hand:
+measured refuses, volumes even if FROM's manifest declares none. So does a credential not revoked. It then writes the
+manifest change. By hand:
 the ledger row's transition to `old-retired`, and removing FROM's retiring registry row.
