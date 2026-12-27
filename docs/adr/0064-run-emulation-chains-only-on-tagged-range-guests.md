@@ -42,8 +42,11 @@ loaded, and a finding caused by an exercise must not read as a real one.
    list are refused. One run at a time, a step and a time limit, cleanup at the end.
 5. **A person starts a run.** Nothing schedules one in this release.
 6. **Each step gets one verdict**, by a pure function of the run record and the lake: `not_run`,
-   `not_yet` (findings not yet up to the window), `blind` (the host sent nothing), `caught` (a
-   finding names the technique, exact or related), `seen_other`, `missed`.
+   `not_yet` (`settle_minutes` have not passed since the window's end), `blind` (not measured, with
+   the reason: the host sent nothing in the window or after it, the step did not finish, only
+   another form of the host's name has a finding or events, or a finding cannot be told apart from
+   a later step's), `caught` (a finding names the technique, exact or related), `seen_other`,
+   `missed`.
 7. **Results are rows in `purple.exercise_run` and `purple.exercise_step`** with `kind: exercise`,
    `red`. Exercise results are counted on their own and never added to live detection counts.
 8. **A range target is never risk-scored.** The risk scorer lists it as `exercise-target`, with no
@@ -78,10 +81,10 @@ gets a draft rule. A run naming `db-a` (tag `prod`) with `range-a` is refused wh
 | Target guard (decisions 2, 3) | built |
 | Chain file and allow list (decision 4) | built |
 | `hnx exercise run` (decisions 1, 3, 4, 5) | built; tried only against a fake server |
-| Start and end notice | not built |
-| Lake tables `purple.exercise_run`, `purple.exercise_step` (decision 7) | not built |
-| Score from the lake, propose, rule (decisions 6, 9, 10) | not built (the verdict function exists) |
-| Risk scorer's `exercise-target` (decision 8) | not built |
+| Start and end notice | built (`run --notify`, off without it) |
+| Lake tables `purple.exercise_run`, `purple.exercise_step` (decision 7) | built; tried only against a fake engine |
+| Score from the lake, propose, rule (decisions 6, 9, 10) | built; tried only against a fake lake. A proposal is written to a folder the caller names; it is not filed anywhere |
+| Risk scorer's `exercise-target` (decision 8) | built; a site lists each range guest with that kind |
 | First real chain | not run |
 
 ## Alternatives

@@ -186,6 +186,8 @@ def test_a_wrong_key_is_a_usage_error_naming_no_value():
 @pytest.mark.parametrize(
     ("kw", "needle"),
     [
+        ({"key": "secret:llm-gateway/admin-key"}, "admin key"),
+        ({"key": "secret:gateway/admin-key"}, "admin key"),
         ({"key": "secret:llm-gateway/master-key"}, "admin key"),
         ({"key": "secret:llm_gateway/master.key"}, "admin key"),
         ({"key": "sk-a-literal-value"}, "secret name"),
@@ -262,8 +264,11 @@ def test_one_read_yields_at_most_a_full_windows_turns():
             list(source.turns(LO, HI, ["run-0001"]))
 
 
-def test_a_reader_key_whose_value_is_the_admin_keys_is_refused():
-    env = KEY_ENV | {"HNX_SECRET_LLM_GATEWAY_MASTER_KEY": READER_KEY}
+@pytest.mark.parametrize(
+    "var", ["HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", "HNX_SECRET_LLM_GATEWAY_MASTER_KEY"]
+)
+def test_a_reader_key_whose_value_is_the_admin_keys_is_refused(var):
+    env = KEY_ENV | {var: READER_KEY}
     with FakeUsage() as gw, pytest.raises(UsageError, match="admin key") as exc:
         list(make(base_url=gw.url, env=env).turns(LO, HI, TAGS))
     assert READER_KEY not in str(exc.value)
@@ -334,14 +339,16 @@ def test_an_accepted_max_pages_is_stored_as_a_plain_int():
 @pytest.mark.parametrize(
     "key",
     [
+        "secret:llm-gateway/admin_key",
+        "secret:gateway/admin.key",
         "secret:llm-gateway/master_key",
         "secret:llm-gateway/master.key",
         "secret:llm_gateway/master-key",
         "secret:llm.gateway/master/key",
     ],
 )
-def test_every_spelling_of_the_master_key_is_refused(key):
-    """Each of these is delivered in the master key's own variable, so each is the master key."""
+def test_every_spelling_of_an_admin_key_is_refused(key):
+    """Each of these is delivered in an admin key's own variable, so each is that key."""
     with pytest.raises(UsageError, match="admin key"):
         UsageReader("https://gateway.example.com", key)
 

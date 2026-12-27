@@ -1,6 +1,6 @@
 ---
 summary: 'Scripts: what counts as one, the hnx-script header, trigger discovery, the catalog checks, running a check by id and positive controls.'
-summary_of: outline:sha256:477eb6f7a5548793
+summary_of: outline:sha256:53a7bbecfd256fbd
 ---
 # Scripts: header, catalog and the checks that keep it true
 
@@ -78,8 +78,9 @@ A YAML block in comments, introduced by the exact line `# hnx-script:` within th
 | `trigger` | yes | every caller, in the grammar below, exactly as `hnx scripts reality` finds them; `manual` for a person. A script with many callers writes the list one entry per line (`#     - timer:x/y`, a YAML block list, sorted), so two changes that add a caller touch different lines and merge cleanly |
 | `inputs`, `outputs` | yes | a sentence or a list |
 | `exit` | yes | exit-code contract, code to meaning; `0` always documented. A check also documents a failing code in 1..99, because the invariants runner reads 1..99 as fail and 100 or more as could-not-measure |
-| `invariant` | checks only | the criteria ids that run it |
+| `invariant` | checks only | the criteria ids that run it: a central `X-NN` or a module's `<module>/<slug>` |
 | `fixture_arg` | no, checks only | the option through which the check takes a fixture instead of the live source, for example `--input` |
+| `input_args` | no, checks only | its other options that make it judge chosen data or rules instead of the live ones; see "Recorded inputs" below |
 | `installs_to` | no | the absolute path a role installs it at, so a unit's `ExecStart` resolves to it |
 
 ## Triggers: callers are discovered, never declared
@@ -105,8 +106,8 @@ script's repository path; `hnx` itself is the platform's entry point. A schedule
 resolves to neither is a scheduled job nobody catalogued, and fails M-02 unless
 `external_exec` names it with a reason.
 
-Invariant criteria are found the same way: a criterion runs a script when its `observable` names the
-script's path, or, for a plugin criterion, when a string in the registered check function's body
+Invariant criteria (the registers' and the modules') are found the same way: a criterion runs a script
+when its `observable` names the script's path or starts with its `installs_to` path, or, for a plugin criterion, when a string in the registered check function's body
 does (comments and docstrings do not count). M-04 compares that with the header's `invariant` list.
 
 ## Checks run in one place
@@ -147,14 +148,38 @@ signal number when a signal killed it. The component is the module of a script u
 refused by name with exit 100 (could not measure). `runner-lint` reports a register criterion whose
 `scripts run` command would be refused.
 
+## Recorded inputs
+
+A criterion's observable may give a check neither its `fixture_arg` nor any of its `input_args`:
+the live run would judge chosen data and read as a pass of the live system
+(`hnx scripts runner-lint` and `hnx invariants controls` refuse it). The check is found by its path,
+installed path or `scripts run` name, also inside a quoted command and after a `cd`.
+
+Not seen: an option or a script name held in a shell variable, and a wrapper script that adds them.
+Not refused, though they take a path or narrow the run, because a site or CI sets them for the real
+thing: `end-of-life --site`, `leak_scan --denylist`, `--allow-skip` and `--groups`,
+`product_name_lint --overlay`, `role_lint --inventory` and `--playbook`, `caddy_lint --caddy`,
+`fix_has_test --range`, `go_test_policy`'s options that describe one CI run, `--base` and
+`--ci-base` everywhere, and positional paths.
+
 ## Positive controls
 
 A criterion with a `cadence` has a `positive_control` (ADR-0049 decision 7), so there is proof that
 its check can fail. It is `{fixture: <path>}`, a bad input under the root, or
 `{seeded: <procedure>}`, a lab procedure. `hnx invariants controls <register> [--root DIR]` runs
-each fixture control: the criterion's observable must be one `hnx scripts run` command, and the
-script's `fixture_arg` and the fixture path are added after its own arguments, so the fixture wins
-over them; `--` among them is refused. The check must exit 1 to 99.
+each fixture control: the criterion's observable is one `hnx scripts run` command (two other forms below), and the
+script's `fixture_arg` and the fixture path are added after its own arguments, and an
+observable that already gives a recorded input, or `--`, is refused. The check must exit 1 to 99.
+
+Two other observables take a fixture. The `installs_to` path of a catalogued check (a role's
+installed copy): the control runs the tree's script. And an `hnx` command listed in
+`PLATFORM_FIXTURE_ARGS` of [`homelabnext/scripts/run.py`](../homelabnext/scripts/run.py), which is no
+script and so has no header: `hnx lake source-census` takes `--control FILE`. A check given a
+recorded input says so on each verdict line, and writes no state.
+
+An observable never gives such an option itself: a live run would judge the recorded input and
+read as a pass. `runner-lint` refuses it, for the registers' criteria and the modules'. Two
+scripts with one `installs_to` are a catalog problem.
 
 | Exit | `hnx invariants controls` |
 |---|---|

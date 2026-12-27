@@ -256,13 +256,38 @@ def _check_types(name: str, e: dict) -> None:
                 raise ScoreError(f"scorer 'probability': expect.{b} must be a number in [0, 1]")
         if len(bounds) == 2 and e["min"] > e["max"]:
             raise ScoreError("scorer 'probability': expect.min exceeds expect.max")
-        stray = sorted(set(e) - {"scorer", "min", "max"})
-        if stray:
-            raise ScoreError(f"scorer 'probability': unknown keys {stray}")
     elif name == "max_length":
         v = e["max_chars"]
         if not isinstance(v, int) or isinstance(v, bool) or v < 0:
             raise ScoreError("scorer 'max_length': expect.max_chars must be a non-negative integer")
+
+
+#: the keys each scorer reads, beside ``scorer``: any other is a typo that would test nothing
+_KEYS = {
+    "exact": ("value", "strip", "case_sensitive"),
+    "one_of": ("values", "strip", "case_sensitive"),
+    "contains": ("all", "none", "case_sensitive"),
+    "regex": ("pattern", "case_sensitive"),
+    "json_fields": ("fields",),
+    "json_schema": ("schema",),
+    "max_length": ("max_chars",),
+    "probability": ("min", "max"),
+}
+
+
+def _check_not_empty(name: str, e: dict) -> None:
+    """An expectation every output meets is refused."""
+    empty = {
+        "exact": lambda: str(e["value"]) == "",
+        "contains": lambda: (
+            not (e.get("all") or e.get("none")) or "" in [*e.get("all", []), *e.get("none", [])]
+        ),
+        "regex": lambda: e["pattern"] == "",
+        "json_fields": lambda: not e.get("fields"),
+        "json_schema": lambda: e["schema"] is True or e["schema"] == {},
+    }
+    if name in empty and empty[name]():
+        raise ScoreError(f"scorer {name!r}: an empty expectation tests nothing")
 
 
 def validate_expect(expect: dict) -> None:
@@ -272,7 +297,11 @@ def validate_expect(expect: dict) -> None:
     for key in _REQUIRED.get(name, ()):
         if key not in expect:
             raise ScoreError(f"scorer {name!r} needs expect.{key}")
+    stray = sorted(str(k) for k in set(expect) - {"scorer", *_KEYS[name]})
+    if stray:
+        raise ScoreError(f"scorer {name!r}: unknown keys {stray}")
     _check_types(name, expect)
+    _check_not_empty(name, expect)
 
 
 def score(output: str, expect: dict) -> tuple[float, str]:

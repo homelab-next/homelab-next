@@ -725,11 +725,12 @@ jobs:
           # the hosted sudo ignores -E: HNX_REQUIRE_TOOLS is handed to env by name, or a missing tool skips here
           sudo -E env "PATH=$PATH" "HOME=$HOME" "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" python -m pytest -q -rs -m "not experimental" "$ROOT_TESTS"
 
-  # The way back to a root token (LL-566), rehearsed against the secret store's real pinned release:
-  # the archive the role installs, refused unless its sha256 is the role's own.  It runs only when
-  # the role (the pin and its checksums with it), the test or this job changes; otherwise the decide
-  # step says so and the job passes with nothing run, so it always reports under its name.  A skip
-  # of the test is a failure here.
+  # The way back to a root token (LL-566) and the store's return from its snapshot (ADR-0042 step 5),
+  # rehearsed against the secret store's real pinned release: the archive the role installs, refused
+  # unless its sha256 is the role's own.  It runs only when the role (the pin and its checksums with
+  # it), a rehearsal or this job changes; otherwise the decide step says so and the job passes with
+  # nothing run, so it always reports under its name.  A skip of a test is a failure here.  The
+  # nightly runs the same steps every night (nightly.yml).
   secret-store-recovery:
     needs: lane
     if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
@@ -740,12 +741,12 @@ jobs:
         with:
           fetch-depth: 0  # the base commit
           persist-credentials: false
-      - name: does the change touch the role, the test or this job?
+      - name: does the change touch the role, a rehearsal or this job?
         id: decide
         env:
           HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
-          RECOVERY_PATHS: 'tests/roles/test_secret_store_recovery\.py|tests/suite_policy\.py|\.github/workflows/ci\.yml'
+          RECOVERY_PATHS: 'tests/roles/(test_secret_store_recovery|test_secret_store_restore|secret_store_support)\.py|tests/suite_policy\.py|docs/recovery\.md|\.github/workflows/ci\.yml'
         run: |
           set -euo pipefail
           base=$(python3 -m homelabnext.gitbase)
@@ -788,19 +789,22 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/secret-store/release.tar.gz" "$url"
           echo "$sum  $RUNNER_TEMP/secret-store/release.tar.gz" | sha256sum --check --strict
           tar -xzf "$RUNNER_TEMP/secret-store/release.tar.gz" -C "$RUNNER_TEMP/secret-store" bao
-      - name: the recovery rehearsal against the pinned release; may not skip
+      - name: the recovery rehearsals against the pinned release; may not skip
         if: steps.decide.outputs.affected == 'true'
         env:
           HNX_REQUIRE_TOOLS: bao
-          RECOVERY_TESTS: tests/roles/test_secret_store_recovery.py
+          RECOVERY_TESTS: >-
+            tests/roles/test_secret_store_recovery.py
+            tests/roles/test_secret_store_restore.py
         # the report is read back, so a skip for any reason fails this step
         run: |
           set -euo pipefail
           export HNX_BAO="$RUNNER_TEMP/secret-store/bao"
           report="$RUNNER_TEMP/secret-store-recovery.xml"
-          python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$RECOVERY_TESTS"
+          read -ra rehearsals <<< "$RECOVERY_TESTS"
+          python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "${rehearsals[@]}"
           grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
-            { echo "::error::the recovery rehearsal did not run whole"; exit 1; }
+            { echo "::error::the recovery rehearsals did not run whole"; exit 1; }
 
   # The broker role's handler units, for real (ADR-0054 step 8): accounts, root-owned units and a
   # probe handler that runs as its own user under the hardened units.  Hosted only: the job
@@ -1786,11 +1790,11 @@ jobs:
         run: |
           set -a; . compose/lab-in-a-box/.env.example; set +a
           export HNX_ENDPOINT_LLM_GATEWAY="http://${LAB_BIND}:${LAB_PORT_GATEWAY}"
-          export HNX_SECRET_LLM_GATEWAY_MASTER_KEY="$LAB_GATEWAY_MASTER_KEY"
+          export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY="$LAB_GATEWAY_ADMIN_KEY"
           export HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE="$LAB_GATEWAY_KEY_THROTTLE"
           rc=0
           python -m homelabnext.cli conform run inference \
-            --target compose/lab-in-a-box/targets/inference-gateway.yml \
+            --target compose/lab-in-a-box/targets/inference-gateway.yml --claimed \
             --out build/lab-gateway/conform-inference.json > build/lab-gateway/conform-inference.log 2>&1 || rc=$?
           cat build/lab-gateway/conform-inference.log
           exit "$rc"

@@ -71,6 +71,7 @@ provides:
     context:
       adapter: homelabnext.conform.adapters.context_service:make
       features: [semantic]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
 egress:

@@ -91,6 +91,7 @@ provides:
   slots:
     lake-query:
       adapter: homelabnext.conform.adapters.lake:make_lake
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
 egress: none

@@ -3,12 +3,13 @@
 # hnx-script:
 #   id: shared-helpers-lint
 #   kind: check
-#   purpose: Fail when a private notify, state, lake-query, schema-registry, broker-tier or records-inbox helper is re-implemented outside the shared libraries (reviewed allowlist).
+#   purpose: Fail when a private notify, state, lake-query, schema-registry, broker-tier, records-inbox or path-containment helper is re-implemented outside the shared libraries (reviewed allowlist).
 #   owner: maintainers
 #   trigger: [make:helpers-lint]
 #   invariant: [M-03]
 #   inputs: the tracked tree and tools/shared_helpers.allow.yml
 #   outputs: one line per private helper or stale allowlist entry
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": a private helper or a stale allowlist entry

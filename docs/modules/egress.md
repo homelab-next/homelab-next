@@ -172,7 +172,7 @@ or a deny-list term. Exit 0 means allowed, 3 refused.
 
 | Class | Refused when |
 |---|---|
-| `private-key`, `jwt`, `token`, `secret` | `homelabnext.agent.screen.Screener.find()` reports one |
+| `private-key`, `jwt`, `token`, `secret` | `Screener.find()` reports one; a bare type, variable lookup, plain call or the key's own name after `key=` is no `secret` |
 | `denylist` | a term of the site's deny-list appears |
 | `private-address` | an RFC 1918, CGNAT, link-local, loopback or ULA address appears (public and documentation addresses pass) |
 | `raw-log` | log-shaped lines pass a line count or a share of the prompt (both are settings) |
@@ -218,8 +218,8 @@ class or `unscannable` as `<hold_dir>/<sha256>` (0600). A release needs `release
 ids, writable by no other, naming that digest; its used marker is written before the client starts.
 `call-shape` and `error` are never released. The marker is the guard account's own, so "one use"
 does not hold against a hostile job ([cti-pipeline's
-settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). Not built: a notice of a
-refusal, and the gateway door (Go), which waits for the first cloud binding.
+settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). The gateway applies the
+same rule to roles that leave the lab ([LLM gateway](../llm-gateway.md#the-prompt-check-on-model-requests)). Not built: a notice of a refusal.
 
 ### Developer follow-ups
 

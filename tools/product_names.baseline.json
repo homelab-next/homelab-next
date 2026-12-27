@@ -207,9 +207,6 @@
    "caddy": 1,
    "stackstorm": 3
   },
-  "compose/lab-in-a-box/config/llm-gateway/litellm/": {
-   "litellm": 1
-  },
   "compose/lab-in-a-box/config/prometheus/": {
    "prometheus": 1
   },
@@ -318,17 +315,6 @@
   "examples/llm-orchestrator-gateway/gateway.yml": {
    "vllm": 10
   },
-  "examples/llm-orchestrator-gateway/gateway/litellm/": {
-   "litellm": 1
-  },
-  "examples/llm-orchestrator-gateway/gateway/litellm/config.yaml": {
-   "example-27b": 2,
-   "litellm": 3,
-   "vllm": 2
-  },
-  "examples/llm-orchestrator-gateway/gateway/litellm/keys.json": {
-   "vllm": 6
-  },
   "examples/llm-orchestrator-gateway/homes/vllm-a/": {
    "vllm": 1
   },
@@ -358,14 +344,6 @@
   "examples/minimal/site.yml": {
    "technitium": 1,
    "unifi": 3
-  },
-  "examples/model-serving/gateway/litellm/": {
-   "litellm": 1
-  },
-  "examples/model-serving/gateway/litellm/config.yaml": {
-   "example-27b": 1,
-   "example-4b": 2,
-   "litellm": 4
   },
   "examples/model-serving/model_roles.json": {
    "example-27b": 1,
@@ -419,7 +397,6 @@
    "ntfy": 8
   },
   "homelabnext/cli.py": {
-   "litellm": 2,
    "openbao": 1,
    "stackstorm": 2
   },
@@ -467,7 +444,6 @@
    "technitium": 1
   },
   "homelabnext/generators/llm_gateway.py": {
-   "litellm": 25,
    "vllm": 1
   },
   "homelabnext/generators/safe.py": {
@@ -1382,9 +1358,8 @@
    "caddy": 11
   },
   "tests/generators/test_llm_gateway.py": {
-   "example-27b": 2,
+   "example-27b": 1,
    "example-4b": 1,
-   "litellm": 46,
    "vllm": 1
   },
   "tests/golden/conftest.py": {
@@ -1565,7 +1540,6 @@
   "tests/models/test_serving_plan.py": {
    "example-27b": 4,
    "example-4b": 9,
-   "litellm": 6,
    "ollama": 1,
    "vllm": 18
   },
@@ -1801,7 +1775,6 @@
    "caddy": 289
   },
   "tools/tests/test_generated_files_have_checks.py": {
-   "litellm": 1,
    "stackstorm": 2,
    "vllm": 1
   },

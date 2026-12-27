@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to do for restore
+  ansible.builtin.debug:
+    msg: "core_recovery: the next run writes the results again"
+  tags: [restore]

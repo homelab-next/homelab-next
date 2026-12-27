@@ -41,7 +41,7 @@ the names ADR-0038's amendment gives them (R15 to R18).
 
 ```sh
 cd orchestrator && go build -o ../build/bin/llm-gateway ./cmd/gateway && cd ..
-export HNX_SECRET_LLM_GATEWAY_MASTER_KEY=...   # every *_env the config names
+export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY=...   # every *_env the config names
 build/bin/llm-gateway -config /etc/llm-gateway/gateway.json -usage /var/lib/llm-gateway/usage.jsonl
 ```
 
@@ -75,6 +75,7 @@ build/bin/llm-gateway -config gateway.json -check
 | `-reserve-tokens` | `4096` | output tokens a call reserves on token and cost limits when neither its `max_tokens` nor the role's `max_context_tokens` bounds it |
 | `-tls-cert`, `-tls-key` | none | serve TLS |
 | `-allow-plaintext` | off | allow a non-loopback listen without TLS. Bearer tokens and prompts then cross that segment in clear: use it only behind the lab's TLS edge on a trusted segment |
+| `-prompt-check` | none (built-in: enforce) | settings file of the [prompt check](llm-gateway.md#the-prompt-check-on-model-requests) on roles that leave the lab |
 | `-upstream-proxy` | none | an http(s) proxy for **cloud** deployments only |
 | `-conformance` | off | serve a config rendered with `"conformance_only": true` (a test rendering); loopback listen only |
 | `-check` | off | load config and environment, report, exit |
@@ -151,7 +152,8 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   consumes no limit and writes no usage record (refusals are logged at most once a second).
 - **Evaluation order** (ADR-0038 decision 4, with R15 and R16): auth (401), in-flight caps (429
   `concurrency_limited`), body and exact `model` match (400), key scope (403 `model_not_allowed`),
-  TLP (403 `tlp_refused`), a reservation larger than a whole max (400
+  TLP (403 `tlp_refused`), on a role that leaves the lab the
+  [prompt check](llm-gateway.md#the-prompt-check-on-model-requests) (403 `prompt_refused`), a reservation larger than a whole max (400
   `reservation_exceeds_limit`), key limit then role limit (429). A refused request
   consumes no limit. `model` is matched byte for byte, and a role outside the key is refused,
   never substituted.
@@ -244,8 +246,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   reports none); the usage record's `call_type` is `decision`. `questions` must be an object (else 400
   `invalid_request`). A decision role refuses chat and embeddings, and a chat or embedding role refuses
   `/v1/systemone`, with a 400 `wrong_model_kind`. A decision role cannot be served by an Anthropic
-  deployment, and LiteLLM (the legacy rendering) cannot route it: `hnx gen gateway render` leaves it out of
-  the LiteLLM files and writes it to `gateway/gateway.json` only.
+  deployment.
 - **URL parts never reach a local backend.** A request body with a key named `url` or `*_url` at
   any depth (a part's `image_url.url`, an `input_file`'s `file_url`, a top-level `messages`
   object, an extra top-level field alike; `data:` URLs included), or with a part of type

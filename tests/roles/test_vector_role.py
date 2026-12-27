@@ -161,6 +161,7 @@ def test_main_renders_the_project_and_everything_the_sidecar_runs(first):
         "except": ["detection_finding"],
     }
     assert enrich["detection_ids"] == {"5712": "det:ssh-auth-failure-burst"}
+    assert enrich["raw_only_sources"] == []
     named = json.loads((data / "tables" / "endpoints.json").read_text())
     assert named == {"schema": "hnx-vector.endpoints/v1", "names": {}}
     # ownership: the containers' user owns what it writes, root's files are group readable only
@@ -188,6 +189,9 @@ def _first_main_refuses_bad_inputs_and_credentials(tmp_path, over, env):
         ({"vector_endpoint_names": ["a-list"]}, {}),
         ({"vector_endpoint_names": {GUEST + "/32": "host-a"}}, {}),
         ({"vector_endpoint_names": {GUEST: "two words"}}, {}),
+        ({"vector_raw_only_sources": GUEST}, {}),  # a list, not one address
+        ({"vector_raw_only_sources": [GUEST + "/32"]}, {}),
+        ({"vector_raw_only_sources": ["scanner.example.test"]}, {}),
         ({"ansible_host": "pipeline.example.internal"}, {}),
         ({"vector_siem_syslog_port": 514}, {}),  # the manager's input is not the listener's port
         ({"vector_siem_syslog_protocol": "icmp"}, {}),
@@ -227,16 +231,22 @@ def test_main_refuses_bad_inputs_and_credentials(first, over, env):
 
 
 def _first_main_writes_the_endpoint_names(tmp_path):
-    v = vector_vars(tmp_path, vector_endpoint_names={GUEST: "log-host.example.test"})
+    v = vector_vars(
+        tmp_path,
+        vector_endpoint_names={GUEST: "log-host.example.test"},
+        vector_raw_only_sources=[GUEST, ":".join(["2001", "db8", "", "7"])],
+    )
     return {"role": ROLE, "tasks_from": "main", "extra_vars": v, "env": SECRETS, "setup": {"v": v}}
 
 
 @first_run(_first_main_writes_the_endpoint_names)
-def test_main_writes_the_endpoint_names_the_sidecar_loads(first):
+def test_main_writes_the_endpoint_names_and_raw_only_sources_the_sidecar_loads(first):
     r, tmp_path = first
     assert r.returncode == 0, r.stdout + r.stderr
     named = json.loads((tmp_path / "data" / "tables" / "endpoints.json").read_text())
     assert named["names"] == {GUEST: "log-host.example.test"}
+    enrich = json.loads((tmp_path / "data" / "tables" / "enrich.json").read_text())
+    assert enrich["raw_only_sources"] == [GUEST, ":".join(["2001", "db8", "", "7"])]
 
 
 def test_a_changed_endpoint_names_file_restarts_the_sidecar():

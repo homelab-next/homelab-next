@@ -9,6 +9,13 @@ name: nightly
 # lab-ok); tests/compose/test_lab_in_a_box.py holds the two copies equal, so change both together.
 # The lab-cold-start job (the stack after a clean stop and after a power cut) runs here only, never
 # on a pull request.
+# The secret-store-recovery job is ci.yml's, run whatever changed.  A night has nobody watching it, so
+# its report job keeps one issue while it is red (as fuzz.yml does).
+#
+# The in-house-revisit job reads docs/in-house.yml (ADR-0048 decision 5): a row past its revisit
+# date fails it and opens, or rewrites, the one issue labelled in-house-revisit; a night with none
+# closes it.  A pull request fails on a passed date only when it touches the row's paths
+# (tools/in_house_check.py --base).
 #
 # Two suites ci.yml leaves to the nightly (operator 2026-11-25, speed first): the whole suite on
 # Python 3.11, the public package's requires-python floor, with only the test extra (the lake and
@@ -109,6 +116,101 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The secret store's recovery rehearsals (ADR-0042 step 5), every night whatever changed: a root
+  # token from the shares, and the store back from its snapshot, on throwaway servers of the pinned
+  # release.  ci.yml's secret-store-recovery job is these steps behind its decide step
+  # (tools/tests/test_ci_runs_tests.py holds the two equal).
+  secret-store-recovery:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: test,ansible
+      - name: fetch the pinned release, refused unless its sha256 is the role's
+        run: |
+          set -euo pipefail
+          pin=$(python3 - <<'PIN'
+          import pathlib
+
+          import yaml
+
+          roles = sorted(pathlib.Path("ansible/roles").glob("*/defaults/main.yml"))
+          d = yaml.safe_load(next(p for p in roles if "_admin_socket:" in p.read_text()).read_text())
+          (name,) = [k.removesuffix("_admin_socket") for k in d if k.endswith("_admin_socket")]
+          v = d[f"{name}_version"]
+          assert d[f"{name}_checksums_release"] == v, "the checksums are another release's"
+          print(f'{d[f"{name}_release_repository"]}/v{v}/{name}_{v}_linux_amd64.tar.gz', d[f"{name}_checksums"]["amd64"])
+          PIN
+          )
+          read -r url sum <<< "$pin"
+          mkdir "$RUNNER_TEMP/secret-store"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/secret-store/release.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/secret-store/release.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/secret-store/release.tar.gz" -C "$RUNNER_TEMP/secret-store" bao
+      - name: the recovery rehearsals against the pinned release; may not skip
+        env:
+          HNX_REQUIRE_TOOLS: bao
+          RECOVERY_TESTS: >-
+            tests/roles/test_secret_store_recovery.py
+            tests/roles/test_secret_store_restore.py
+        # the report is read back, so a skip for any reason fails this step
+        run: |
+          set -euo pipefail
+          export HNX_BAO="$RUNNER_TEMP/secret-store/bao"
+          report="$RUNNER_TEMP/secret-store-recovery.xml"
+          read -ra rehearsals <<< "$RECOVERY_TESTS"
+          python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "${rehearsals[@]}"
+          grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
+            { echo "::error::the recovery rehearsals did not run whole"; exit 1; }
+
+  secret-store-recovery-report:
+    needs: [secret-store-recovery]
+    if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write  # open, comment on or close the one issue
+    timeout-minutes: 5
+    steps:
+      # the issue is found by the marker it starts with, among the issues workflows opened, so a
+      # person's issue is never touched. The text names the run, never an input.
+      - name: update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.secret-store-recovery.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016
+          numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { number body author { __typename login } } } } }' \
+            --jq '.data.repository.issues.nodes[]
+              | select(.author.__typename == "Bot" and .author.login == "github-actions")
+              | select(.body | startswith("<!-- hnx:secret-store-recovery -->")) | .number')
+          number=$(head -n1 <<<"$numbers")
+          if [ "$RESULT" = success ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$REPO" --comment "Green again: $RUN"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$REPO" --body "Red again: $RUN"
+          else
+            body=$(printf '%s\nThe nightly secret store recovery rehearsal failed: %s\n\n%s\n' '<!-- hnx:secret-store-recovery -->' "$RUN" \
+              'The log names the step of docs/recovery.md or the role README that no longer works as written.')
+            gh issue create --repo "$REPO" --title "Nightly secret store recovery rehearsal is red" --body "$body"
+          fi
+
   # The requires-python floor: every test but the live, experimental and perf ones, on 3.11 with
   # only the test extra, the network cut as in ci.yml's test job.
   test-floor:
@@ -154,3 +256,73 @@ jobs:
           extras: test,lake,mcp,ansible
       - name: the perf tests, serially
         run: python -m pytest -q -rs -m "perf and not live and not experimental"
+
+  in-house-revisit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # open, edit or close the one issue
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: core
+      - name: look at the revisit dates
+        id: dates
+        run: |
+          set -uo pipefail
+          code=0
+          python tools/in_house_check.py --expired >"$RUNNER_TEMP/expired.md" || code=$?
+          tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/expired.md"
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+      # the issue is found by the marker it starts with, among the issues workflows opened, so a
+      # person's issue is never touched
+      - name: update the tracking issue
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CODE: ${{ steps.dates.outputs.code }}
+        run: |
+          set -euo pipefail
+          # any other code, or a 1 that names no row (a crash ends with 1 too), means the ledger was
+          # not read: leave the issue as it is; the last step still fails the job
+          if [ "$CODE" != 0 ] && [ "$CODE" != 1 ]; then exit 0; fi
+          if [ "$CODE" = 1 ] && [ ! -s "$RUNNER_TEMP/expired.md" ]; then exit 0; fi
+          # shellcheck disable=SC2016
+          numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { number body author { __typename login } } } } }' \
+            --jq '.data.repository.issues.nodes[]
+              | select(.author.__typename == "Bot" and .author.login == "github-actions")
+              | select(.body | startswith("<!-- hnx:in-house-revisit -->")) | .number')
+          number=$(head -n1 <<<"$numbers")
+          if [ "$CODE" = 0 ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --repo "$REPO" --comment "No row is past its date."
+            fi
+            exit 0
+          fi
+          {
+            printf '%s\n' '<!-- hnx:in-house-revisit -->'
+            printf '%s\n\n' 'Rows of docs/in-house.yml past their revisit date. Re-decide each: renew the date with a sentence of why, or file the replacement as a swap.'
+            cat "$RUNNER_TEMP/expired.md"
+          } >"$RUNNER_TEMP/issue.md"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$REPO" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh label create in-house-revisit --repo "$REPO" --force
+            gh issue create --repo "$REPO" --title "In-house ledger: rows past their revisit date" \
+              --label in-house-revisit --body-file "$RUNNER_TEMP/issue.md"
+          fi
+      - name: fail while a row is past its date
+        env:
+          CODE: ${{ steps.dates.outputs.code }}
+        run: test "$CODE" = 0

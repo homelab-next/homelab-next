@@ -192,6 +192,11 @@ def _defs() -> dict[str, Any]:
             "MAJOR.MINOR of a contract: met by the same major and an equal or higher minor.",
             16,
         ),
+        "claimed_version": pat(
+            "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)",
+            "A claimed contract version: MAJOR.MINOR without leading zeros.",
+            16,
+        ),
         "schema_id": {
             "type": "string",
             "maxLength": 200,
@@ -484,6 +489,11 @@ def _defs() -> dict[str, Any]:
                 "formats": ref("formats"),
                 "adapter": ref("adapter_ref"),
                 "features": ref("features"),
+                "contract_versions": arr(
+                    ref("claimed_version"),
+                    "The contract versions the provider claims, equal to the versions of its conformance target's binding (ADR-0041 decision 4).",
+                    min_items=1,
+                ),
                 "conformance": obj(
                     {
                         "target": ref(
@@ -679,6 +689,10 @@ def _defs() -> dict[str, Any]:
                     "Slot-named tools (<slot>.<tool>); a product's tool name is caught by the product-name lint, not by this pattern.",
                 ),
                 "context_manifest": ref("rel_path"),
+                "evals": {
+                    **ref("rel_path"),
+                    "description": "The agent's task-eval suite (agent/task_eval, ADR-0047 decision 9); `hnx evals check` fails for an agent without one.",
+                },
                 "prompts": {
                     "type": "object",
                     "minProperties": 1,

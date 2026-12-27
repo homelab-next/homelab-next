@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# The core-recovery criteria as a daily timer on the backup host (ADR-0042 decision 4). Off unless the
+# site sets core_recovery_schedule_enabled. The unit reads; it starts, stops and changes nothing.
+core_recovery_schedule_enabled: false
+# the site's service registry, a file on the controller
+core_recovery_registry_src: ""
+# the guest ids that must have a drill; an empty list is "could not measure", never a pass
+core_recovery_required_guests: []
+# the drill role's records (restore_drill_state_file)
+core_recovery_records_file: /var/lib/homelabnext/restore-drill/drills.json
+# export manifests the site places on this host, readable by the unit's account; empty: dumps are not judged
+core_recovery_manifests_dir: ""
+core_recovery_user: hnx-recovery-checks
+core_recovery_owner: root
+core_recovery_owner_group: root
+core_recovery_config_dir: /etc/hnx-modules/core-recovery
+core_recovery_root_dir: /usr/local/share/homelabnext/core-recovery
+# the criteria runner's results directory and group (role criteria_runner): what the hub's reader reads
+core_recovery_results_group: hnx-criteria
+core_recovery_data_dir: /var/lib/hnx-criteria
+core_recovery_unit_dir: /etc/systemd/system
+core_recovery_systemctl_cli: systemctl
+core_recovery_last_run_dir: /var/lib/homelabnext/last-run
+core_recovery_last_run_group: root
+core_recovery_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

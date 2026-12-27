@@ -163,6 +163,22 @@ argument_specs:
         type: str
         description: 'The warehouse flows name: s3://<bucket>/ (the reference catalog) or a warehouse name (a catalog with named warehouses).'
         required: true
+      nifi_catalog_token_url: &c950
+        type: str
+        description: "The OpenID provider's token endpoint (https; plain http only to this machine) for the flows' catalog client; empty: no sign-in."
+        default: ''
+      nifi_catalog_client_id: &c951
+        type: str
+        description: "The flows' catalog client id; empty: no sign-in."
+        default: ''
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: &c953
+        type: str
+        description: "The scope the client asks for; empty: catalog."
+        default: ''
       nifi_catalog_path: &id900
         type: str
         description: 'The path the catalog serves its API under, appended to its address in HNX_LAKE_CATALOG_URI (empty for the reference catalog, /catalog for a catalog that serves it there).'
@@ -325,6 +341,13 @@ argument_specs:
       nifi_events_id: *id034
       nifi_events_url: *id035
       nifi_warehouse: *id036
+      nifi_catalog_token_url: *c950
+      nifi_catalog_client_id: *c951
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: *c953
       nifi_catalog_path: *id900
       nifi_region: *id037
       nifi_s3_access_key_ref: *id038
@@ -396,6 +419,13 @@ argument_specs:
       nifi_events_id: *id034
       nifi_events_url: *id035
       nifi_warehouse: *id036
+      nifi_catalog_token_url: *c950
+      nifi_catalog_client_id: *c951
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: *c953
       nifi_catalog_path: *id900
       nifi_region: *id037
       nifi_s3_access_key_ref: *id038
@@ -466,6 +496,13 @@ argument_specs:
       nifi_events_id: *id034
       nifi_events_url: *id035
       nifi_warehouse: *id036
+      nifi_catalog_token_url: *c950
+      nifi_catalog_client_id: *c951
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: *c953
       nifi_catalog_path: *id900
       nifi_region: *id037
       nifi_s3_access_key_ref: *id038
@@ -537,6 +574,13 @@ argument_specs:
       nifi_events_id: *id034
       nifi_events_url: *id035
       nifi_warehouse: *id036
+      nifi_catalog_token_url: *c950
+      nifi_catalog_client_id: *c951
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: *c953
       nifi_catalog_path: *id900
       nifi_region: *id037
       nifi_s3_access_key_ref: *id038
@@ -612,6 +656,13 @@ argument_specs:
       nifi_events_id: *id034
       nifi_events_url: *id035
       nifi_warehouse: *id036
+      nifi_catalog_token_url: *c950
+      nifi_catalog_client_id: *c951
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: *c953
       nifi_catalog_path: *id900
       nifi_region: *id037
       nifi_s3_access_key_ref: *id038
@@ -693,6 +744,13 @@ argument_specs:
       nifi_events_id: *id034
       nifi_events_url: *id035
       nifi_warehouse: *id036
+      nifi_catalog_token_url: *c950
+      nifi_catalog_client_id: *c951
+      nifi_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      nifi_catalog_client_scope: *c953
       nifi_catalog_path: *id900
       nifi_region: *id037
       nifi_s3_access_key_ref: *id038

@@ -9,6 +9,7 @@
 #   invariant: [Q-08]
 #   inputs: git history over a revision range
 #   outputs: one line per fix without a (failing-before) regression test
+#   input_args: [--repo]
 #   exit:
 #     "0": clean
 #     "1": a fix lacks a regression test

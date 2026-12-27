@@ -10,8 +10,9 @@ build: partly
 - **Related:** ADR-0007, ADR-0017, ADR-0030, ADR-0054, ADR-0059, [decide](../decide.md),
   [LLM gateway](../llm-gateway.md), [egress](../modules/egress.md); built:
   `homelabnext.grounding`, `homelabnext.prompt_egress` with the guard (`hnx prompt-check exec`),
-  the shared vectors of decision 6, a person's release of one refused prompt (decision 9,
-  `hnx prompt-check release`) and the `ai_answer` schema; not built: the gateway's half of the check
+  the `ai_answer` schema, the shared vectors and the gateway's half of the check
+  (`orchestrator/internal/promptegress`, decision 6) and a person's release of one refused prompt
+  at both doors (decision 9, `hnx prompt-check release`); not built: a notice to anyone that a prompt was refused
 - **Depends-on:** ADR-0033, ADR-0038, ADR-0055
 
 ## Context

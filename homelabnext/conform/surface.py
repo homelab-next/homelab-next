@@ -5,9 +5,15 @@
   the protocol members, the data types, the feature vocabulary and the declared schemas.  It is
   extracted, never written by hand.
 * :func:`import_closure` and :func:`closure_digest` say which code a suite's checks are made of
-  (the suite, its protocol, helpers such as ``_util``, its fakes and any in-repository module it
-  reaches, but not ``homelabnext.conform`` itself) and hash it with documentation stripped, so a
-  docstring edit keeps the digest and a helper edit changes it for every suite that imports it.
+  and hash it with documentation stripped, so a docstring edit keeps the digest and a helper edit
+  changes it for every suite that imports it.  The members are the suite, everything it reaches
+  through imports outside the library (helpers such as ``_util``, fakes), the protocol module the
+  suite names, and the ``homelabnext`` modules those files import *directly*, not what those
+  import in turn (so a library helper behind a re-export, such as ``FakeLake``, ``FakeSender``,
+  ``Notifier`` or ``runtime_labels``, is outside);
+  ``homelabnext.conform`` itself is never one.  Following the library all the way made some
+  closures 324 modules wide, touched by 88 to 90 of 477 commits in two weeks; under this rule
+  each suite's is touched by 1 to 6; a change deeper down is not seen here, and the mutants are what catch it.
 * :func:`freeze` writes ``conformance/versions/<cap>.json`` (``schemas/conform/
   contract_versions.schema.json``): one entry per contract version, one patch record per digest.
   Entries and records are append-only; freezing twice changes nothing.
@@ -20,34 +26,56 @@ only imported by :func:`extract`, through :func:`homelabnext.conform.registry.lo
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 import importlib
+import io
 import json
+import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..schema_registry import schema_registry
 from .core import Suite
 from .registry import ConformError, find_root, load_module, module_name, schema_problems
-from .versions import member_tags, minors, patch_of, protocol_members_at, suite_ceiling, validate
+from .versions import (
+    member_tags,
+    minors,
+    parse,
+    patch_of,
+    protocol_members_at,
+    suite_ceiling,
+    validate,
+)
 
 __all__ = [
     "LOCK_DIR",
     "FreezeResult",
+    "check_entry",
     "check_version",
     "closure_digest",
+    "deprecated_in",
     "extract",
     "freeze",
     "import_closure",
+    "live_versions",
     "load_lock",
     "lock_path",
     "lock_summary",
+    "record_schema_loads",
+    "settle_until",
+    "without_new_until",
+    "without_retroactive",
 ]
 
 LOCK_DIR = "conformance/versions"
 #: the harness itself is not part of what a suite's checks are made of (ADR-0041 decision 2)
 EXCLUDED = "homelabnext.conform"
+#: a module of the library is a member when a suite's own files import it, and is not followed
+LIBRARY = "homelabnext"
 _SCHEMA = "contract_versions"
 
 
@@ -65,6 +93,17 @@ def _file_of(name: str, root: Path) -> Path | None:
 
 def _excluded(name: str) -> bool:
     return name == EXCLUDED or name.startswith(EXCLUDED + ".")
+
+
+def _protocol_of(node: ast.Call) -> str | None:
+    """The protocol module a ``Suite(name, summary, "module:Class")`` call names, or None."""
+    if not (isinstance(node.func, ast.Name) and node.func.id == "Suite"):
+        return None
+    given = [*node.args[2:3], *(k.value for k in node.keywords if k.arg == "protocol")]
+    for value in given:
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return value.value.partition(":")[0] or None
+    return None
 
 
 def _strip_docs(tree: ast.AST) -> None:
@@ -107,7 +146,8 @@ def _scan(source: bytes) -> tuple[str, tuple[tuple[int, str | None, tuple[str, .
     """``(sha256 of the syntax tree without documentation, imports)`` of one module's bytes.
 
     An import is ``(level, module, names)``: ``from ..a import b, c`` is ``(2, "a", ("b", "c"))``
-    and ``import a.b`` is ``(0, "a.b", ())``.  Comments never reach the tree; docstrings are
+    and ``import a.b`` is ``(0, "a.b", ())``.  The protocol module a ``Suite(...)`` call names as a
+    string counts as an import, so a suite that never imports it still hashes it.  Comments never reach the tree; docstrings are
     removed from it; line numbers are not dumped.
     """
     tree = ast.parse(source)
@@ -117,6 +157,8 @@ def _scan(source: bytes) -> tuple[str, tuple[tuple[int, str | None, tuple[str, .
             imports.append((node.level, node.module, tuple(a.name for a in node.names)))
         elif isinstance(node, ast.Import):
             imports.extend((0, a.name, ()) for a in node.names)
+        elif isinstance(node, ast.Call) and (protocol := _protocol_of(node)):
+            imports.append((0, protocol, ()))
     _strip_docs(tree)
     digest = hashlib.sha256(_dump(tree).encode()).hexdigest()
     return digest, tuple(imports)
@@ -143,10 +185,16 @@ def _ancestors(name: str) -> list[str]:
     return [".".join(parts[:i]) for i in range(1, len(parts))]
 
 
-def _walk(module: str, root: Path) -> dict[str, bytes]:
-    """name -> source of ``module`` and everything in the repository it reaches.
+def _library(name: str) -> bool:
+    return name == LIBRARY or name.startswith(LIBRARY + ".")
 
-    Importing ``a.b.c`` runs ``a/__init__.py`` and ``a/b/__init__.py`` first, so those count.
+
+def _walk(module: str, root: Path) -> dict[str, bytes]:
+    """name -> source of the members of ``module``'s closure.
+
+    A library module is a member but its imports are not followed.  Importing ``a.b.c`` runs
+    ``a/__init__.py`` and ``a/b/__init__.py`` first, so those are members too; a library package
+    ``__init__`` is, like any library module, not followed.
     """
     found: dict[str, bytes] = {}
     todo = [module]
@@ -158,22 +206,29 @@ def _walk(module: str, root: Path) -> dict[str, bytes]:
         if path is None:
             continue
         found[name] = path.read_bytes()
+        todo += _ancestors(name)
         package = name if path.name == "__init__.py" else name.rpartition(".")[0]
         try:
             imports = _scan(found[name])[1]
         except SyntaxError as exc:
             raise ConformError(f"{path}: cannot be parsed: {exc.msg}") from exc
-        todo += _ancestors(name)
+        if _library(name):
+            continue
         for imp in imports:
             todo += _resolve(imp, package)
     return found
 
 
 def import_closure(module: str, root: str | Path | None = None) -> list[str]:
-    """Sorted dotted names of ``module`` and the in-repository modules it reaches, transitively.
+    """Sorted dotted names of the members of ``module``'s closure: ``module``, the in-repository
+    modules it reaches transitively outside ``homelabnext``, and the ``homelabnext`` modules those
+    import directly, with their package ``__init__`` files.
 
-    Standard-library and third-party modules are not followed (they are not files of ``root``),
-    and neither is ``homelabnext.conform``.  A module loaded by ``importlib.import_module`` with
+    A ``homelabnext`` module is not followed: most of the library is reachable from a few of its
+    packages, and a digest over all of that changes with nearly every commit.  A name a package
+    re-exports (``from homelabnext.lake import FakeLake``) makes the package a member, not the
+    file that defines the name.  Standard-library and third-party modules are not followed (they
+    are not files of ``root``), and ``homelabnext.conform`` is never a member.  A module loaded by ``importlib.import_module`` with
     a computed name is not seen; the suites do not do that.
     """
     return sorted(_walk(module, find_root(root)))
@@ -248,7 +303,7 @@ def _members(protocols: list[Any], proto_module: Any, version: str) -> list[dict
     return sorted(out, key=lambda m: m["name"])
 
 
-def _check_entry(spec: Any, version: str) -> dict[str, Any]:
+def check_entry(spec: Any, version: str) -> dict[str, Any]:
     return {
         "id": spec.id,
         "severity": spec.severity_at(version),
@@ -290,7 +345,7 @@ def extract(capability: str, version: str, root: str | Path | None = None) -> di
             seen.add(shape.name)
             types.append(_type_entry(shape))
     return {
-        "checks": [_check_entry(s, version) for s in specs],
+        "checks": [check_entry(s, version) for s in specs],
         "members": _members(protocols, contract, version),
         "types": sorted(types, key=lambda t: t["name"]),
         "constants": sorted(
@@ -300,6 +355,48 @@ def extract(capability: str, version: str, root: str | Path | None = None) -> di
         "features": sorted({r for s in specs for r in s.requires}),
         "schemas": {str(k): int(v) for k, v in sorted(dict(getattr(smod, "SCHEMAS", {})).items())},
     }
+
+
+# --------------------------------------------------------------------------- loaded schemas
+
+_ID = re.compile(r"/homelabnext/([a-z0-9_./-]+)/(\d+)\.\d+$")
+
+
+def schema_id(path: Path) -> tuple[str, int] | None:
+    """``(name, major)`` of the ``$id`` of a schema file, or None when it carries none."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    m = _ID.search(doc.get("$id", "")) if isinstance(doc, dict) else None
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+@contextmanager
+def record_schema_loads():
+    """The ``$id`` names of the schema files opened inside the block (ADR-0041 decision 8): what a
+    suite's run really loads, to hold against what it declares in ``SCHEMAS``.  The shared
+    registry is built first, since it reads every schema whether or not anything uses it.  A
+    schema read and cached before the block is not seen, so run this in a fresh interpreter."""
+    schema_registry()
+    paths_opened: set[str] = set()
+    seen: set[str] = set()
+    real = io.open
+
+    def recording(file: Any, *args: Any, **kwargs: Any) -> Any:
+        text = str(file)
+        parts = Path(text).parts
+        skipped = {"examples", "negative", "_frozen"} & set(parts)
+        if text.endswith(".json") and "schemas" in parts and not skipped:
+            paths_opened.add(text)
+        return real(file, *args, **kwargs)
+
+    io.open = builtins.open = recording
+    try:
+        yield seen
+    finally:
+        io.open = builtins.open = real
+        for p in paths_opened:
+            found = schema_id(Path(p))
+            if found:
+                seen.add(found[0])
 
 
 # ------------------------------------------------------------------------------------ lock
@@ -330,6 +427,13 @@ def load_lock(
     return doc
 
 
+def live_versions(capability: str, root: str | Path | None = None) -> list[str]:
+    """The contract versions the lock holds and has not removed, oldest first; [] without one."""
+    lock = load_lock(capability, root, validate_schema=False) or {}
+    held = lock.get("versions", {})
+    return sorted((v for v, e in held.items() if e.get("status") != "removed"), key=parse)
+
+
 def check_version(capability: str, version: str, root: str | Path | None = None) -> None:
     """Refuse (``ValueError``) a contract version the lock does not hold or holds as ``removed``.
     A tree without a lock for the capability has no opinion."""
@@ -342,6 +446,46 @@ def check_version(capability: str, version: str, root: str | Path | None = None)
         raise ValueError(f"{capability}: contract version {version} is not in the lock ({held})")
     if entry.get("status") == "removed":
         raise ValueError(f"{capability}: contract version {version} is removed")
+
+
+def settle_until(now: dict[str, Any], frozen: dict[str, Any]) -> dict[str, Any]:
+    """``now``, a check or member row, without an ``until`` added since ``frozen``: tagging what a
+    later major removes leaves the frozen version as it was (ADR-0041 decision 6).  A changed or
+    dropped ``until`` still differs."""
+    return {**now, "until": None} if frozen["until"] is None else now
+
+
+def without_new_until(now: dict[str, Any], frozen: dict[str, Any]) -> dict[str, Any]:
+    """:func:`settle_until` over the checks and members of a surface."""
+    out = dict(now)
+    for key, name in (("checks", "id"), ("members", "name")):
+        held = {r[name]: r for r in frozen[key]}
+        out[key] = [settle_until(r, held[r[name]]) if r[name] in held else r for r in now[key]]
+    return out
+
+
+def deprecated_in(capability: str, version: str, root: str | Path | None = None) -> str | None:
+    """The release that deprecated ``version``, or None when it is not ``deprecated``."""
+    lock = load_lock(capability, root, validate_schema=False) or {}
+    entry = lock.get("versions", {}).get(version, {})
+    if entry.get("status") != "deprecated":
+        return None
+    return str(entry.get("deprecated_in") or "an unnamed release")
+
+
+def without_retroactive(
+    now: dict[str, Any], frozen: dict[str, Any], suite: Suite
+) -> tuple[dict[str, Any], list[str]]:
+    """``now`` without the ``retroactive`` checks its lock entry ``frozen`` does not hold (they
+    bind an already frozen version, ADR-0041 decision 11), and the ids taken out."""
+    held = {c["id"] for c in frozen["checks"]}
+    retro = {s.id for s in suite.specs if s.retroactive}
+    taken = sorted(c["id"] for c in now["checks"] if c["id"] in retro - held)
+    if not taken:
+        return now, []
+    checks = [c for c in now["checks"] if c["id"] not in taken]
+    features = sorted({r for c in checks for r in c["requires"]})
+    return {**now, "checks": checks, "features": features}, taken
 
 
 @dataclass
@@ -377,6 +521,10 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
       ``Suite.version`` says, and that number must be above the last one recorded.
     * Nothing changed: nothing is written, so freezing twice is the same as freezing once.
 
+    A ``retroactive`` check may join an already frozen version; the new patch record lists it and,
+    unless the newest entry's surface holds it, stores its surface entry in
+    ``retroactive_checks``, which is what later changes to it are held against.
+
     A lock entry or record already written is never changed.  ``ConformError`` says why a freeze
     is refused.
     """
@@ -387,12 +535,27 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
     lock = load_lock(capability, root) or {"capability": capability, "versions": {}}
     held: dict[str, Any] = lock["versions"]
     actions: list[str] = []
+    listed = {i for e in held.values() for p in e["patches"] for i in p["retroactive"]}
+    joined: set[str] = set()  # retroactive checks no record lists yet
     for minor in minors(suite):
         entry = held.get(minor)
+        if entry is not None and entry["status"] == "removed":
+            continue  # its code is gone; the entry stays as it was
         record = _record(capability, patch if minor == ceiling else 0, today, root)
         if record is None:
             raise ConformError(f"{capability}: the suite module is not a file of the checkout")
         now = extract(capability, minor, root)
+        if entry is not None:
+            now, taken = without_retroactive(now, entry["surface"], suite)
+            now = without_new_until(now, entry["surface"])
+            joined |= set(taken) - listed
+        if minor == ceiling:
+            record["retroactive"] = sorted(joined)
+            held_here = {c["id"] for c in entry["surface"]["checks"]} if entry else set()
+            unheld = sorted(joined - held_here) if entry else []
+            if unheld:
+                specs = {s.id: s for s in suite.specs}
+                record["retroactive_checks"] = [check_entry(specs[i], minor) for i in unheld]
         if entry is None:
             held[minor] = {"status": "live", "surface": now, "patches": [record]}
             actions.append(f"{minor}: new entry, patch {record['patch']}")

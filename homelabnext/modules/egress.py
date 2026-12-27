@@ -75,7 +75,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext.generators.fleet_units import PREFIX as UNIT_PREFIX
-from homelabnext.modules import labels, limits
+from homelabnext.modules import claims, labels, limits
 from homelabnext.modules.rules import _hosts, _placed, selected
 from homelabnext.modules.scope import EMBEDDED_V4, ScopeMissing, _part_networks, _v6
 from homelabnext.modules.storage import database_row
@@ -263,6 +263,8 @@ class _Site:
             self.choices: dict[str, list[Doc]] = {
                 s: c for s, c in site.get("slots", {}).items() if isinstance(c, list)
             }
+            #: module -> slots whose provider is behind the version it prefers: absent for it
+            self.absent = claims.selection(site, self.sel)[2]
             for cs in self.choices.values():
                 for c in cs:
                     _checked("provider", c["provider"])
@@ -429,7 +431,7 @@ def _role_policy(s: _Site, mod: str, role: str) -> tuple[list[Allow], bool]:
         if not reaches(p):
             continue
         slot = str(p.get("cap", "")).removeprefix("cap:")
-        if slot in s.choices:
+        if slot in s.choices and slot not in s.absent.get(mod, ()):
             asks.append((slot, p.get("instance")))
         elif to := p.get("fallback", {}).get("to"):  # the fallback only stands in for it
             asks.append((str(to).removeprefix("cap:"), None))

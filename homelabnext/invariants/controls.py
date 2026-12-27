@@ -2,8 +2,9 @@
 """``hnx invariants controls``: does each check fail on its known-bad input? (ADR-0049 decision 7)
 
 For every criterion whose ``positive_control`` is a ``fixture``, the check its observable names
-runs on that fixture, through the option the script header declares as ``fixture_arg``, added
-after the observable's own arguments so that it wins over them (``--`` there is refused).  It must
+runs on that fixture, through the option the script header declares as ``fixture_arg`` (for an
+``hnx`` command, the one in ``scripts.run.PLATFORM_FIXTURE_ARGS``), added after the observable's
+own arguments (an observable that already gives a recorded input, or ``--``, is refused).  It must
 exit 1 to 99.  Exit 0 means the check passes on bad input.  A control that cannot run (no such
 script, no option, no fixture, a script that does not parse, a crash, a usage error, output that
 is not text, exit 100 or more, a timeout) is a failure of its own kind and never a pass.  Seeded controls are lab procedures: listed, not run.
@@ -14,6 +15,7 @@ from __future__ import annotations
 import pathlib
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 
 from ..scripts import run as scripts_run
@@ -64,27 +66,36 @@ def _syntax_error(path: pathlib.Path, language: str) -> str | None:
 
 def _one(c: dict, cat: Catalog, ctx: Context) -> tuple[bool, str]:
     """``(ran, detail)``: ``detail`` is why it could not run, or ``""``/``"passed"``."""
-    parsed = scripts_run.parse_observable(str(c.get("observable", "")))
-    if c.get("evidence") != "auto" or parsed is None:
-        return False, "the criterion's observable is not one `hnx scripts run` command"
-    ref, args = parsed
+    observable = str(c.get("observable", ""))
     try:
-        entry = scripts_run.resolve(cat, ref)
+        target = (
+            scripts_run.fixture_target(cat, observable) if c.get("evidence") == "auto" else None
+        )
     except scripts_run.Refused as exc:
         return False, str(exc)
-    option = entry.get("fixture_arg")
+    if target is None:
+        return False, "the criterion's observable is not one `hnx scripts run` command"
+    ref, entry, args, option = target.ref, target.entry, target.args, target.option
     if not option:
         return False, f"{ref} declares no fixture_arg in its header"
+    used = scripts_run.recorded_input_option(cat, observable)
+    if used:
+        return False, f"the observable already gives a recorded input ({used})"
     if "--" in args:
         return False, "`--` in the observable would make the fixture option a plain argument"
-    broken = _syntax_error(ctx.root / entry["path"], entry["language"])
-    if broken:
-        return False, f"{ref} does not parse: {broken}"
+    if entry:
+        broken = _syntax_error(ctx.root / entry["path"], entry["language"])
+        if broken:
+            return False, f"{ref} does not parse: {broken}"
     rel = c["positive_control"]["fixture"]
     path = (ctx.root / rel).resolve()
     if not path.is_relative_to(ctx.root.resolve()) or not path.exists():
         return False, f"fixture {rel}: no such file under {ctx.root}"
-    argv = scripts_run.command(ctx.root, entry, [*args, option, str(path)])
+    given = [*args, option, str(path)]
+    if entry:
+        argv = scripts_run.command(ctx.root, entry, given)
+    else:
+        argv = [sys.executable, "-m", "homelabnext.cli", *given]
     timeout = int(c.get("timeout") or DEFAULT_TIMEOUT)
     try:
         rc, out = ctx.run(argv, timeout)

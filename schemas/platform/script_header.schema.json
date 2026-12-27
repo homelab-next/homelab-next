@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/script_header/1.1",
+  "$id": "https://schemas.example.internal/homelabnext/platform/script_header/1.2",
   "title": "Script header",
   "description": "The machine-readable header every script carries (docs/scripts.md): a YAML block under a `# hnx-script:` comment line near the top of the file. Consumed by `hnx scripts` (checklist M-01, M-02, M-04).",
   "type": "object",
@@ -72,14 +72,33 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": {
-        "type": "string",
-        "pattern": "^[A-Z]-[0-9]{2}$"
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[A-Z]-[0-9]{2}$"
+          },
+          {
+            "description": "A module's own criterion, <module id>/<slug> (1.2).",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*/[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+          }
+        ]
       }
     },
     "fixture_arg": {
       "description": "The option through which the check takes a fixture instead of the live source, for example --input (kind: check only).",
       "type": "string",
       "pattern": "^--?[A-Za-z0-9][A-Za-z0-9-]*$"
+    },
+    "input_args": {
+      "description": "Other options that make the check judge chosen data or rules instead of the live ones: an observable may give none of them (kind: check only). Since 1.2.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^--?[A-Za-z0-9][A-Za-z0-9-]*$"
+      }
     },
     "installs_to": {
       "description": "Absolute path the script is installed at on a host, so a unit's ExecStart resolves to it.",
@@ -88,6 +107,13 @@
     }
   },
   "dependentSchemas": {
+    "input_args": {
+      "properties": {
+        "kind": {
+          "const": "check"
+        }
+      }
+    },
     "fixture_arg": {
       "properties": {
         "kind": {

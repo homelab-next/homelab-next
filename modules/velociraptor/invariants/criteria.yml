@@ -10,6 +10,7 @@ criteria:
     runs_on: server
     statement: The endpoint-forensics server answers its API and every listed artifact is within the hunt principal's rights on the running server.
     observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check service-up
+    positive_control: {fixture: modules/velociraptor/fixtures/service-down.json}
     expected: exit 0 while the last cycle reached the server and found no listed artifact that needs more than collect rights
     evidence: auto
     remediation: >-
@@ -23,6 +24,7 @@ criteria:
     runs_on: server
     statement: At least the configured number of endpoints are enrolled with the endpoint-forensics server.
     observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-enrolled
+    positive_control: {fixture: modules/velociraptor/fixtures/no-clients.json}
     expected: exit 0 while the server lists at least velociraptor_server_min_clients clients
     evidence: auto
     remediation: >-
@@ -34,6 +36,7 @@ criteria:
     runs_on: server
     statement: The endpoint-forensics server has heard from an enrolled endpoint within the freshness bound.
     observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-fresh
+    positive_control: {fixture: modules/velociraptor/fixtures/stale-clients.json}
     expected: exit 0 while the newest client was heard within velociraptor_server_stale_after_minutes
     evidence: auto
     remediation: >-

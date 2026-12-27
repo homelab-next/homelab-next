@@ -6,6 +6,7 @@
 name: context-semantic
 capabilities:
   context:
+    versions: ["1.0"]
     adapter: homelabnext.context_semantic:make
     config: {ceiling: red}   # the suite's documents carry no label, which is red
     features: [semantic]

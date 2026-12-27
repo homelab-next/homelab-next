@@ -1,0 +1,46 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role core_recovery); local changes are overwritten.
+[Unit]
+Description=Recovery criteria: restores proven, targets met, exports exercised (ADR-0042)
+
+[Service]
+Type=oneshot
+User={{ core_recovery_user }}
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ core_recovery_last_run_dir }} --group {{ core_recovery_last_run_group }} --job timer:core_recovery/recovery-checks --unit %n --calendar "{{ core_recovery_cadence }}" --delay 300
+# systemd hands the unit a read-only copy of the drill records for this run: no secret, no command with
+# privilege, no change to the drill's file. No records file: the line below stands in for it, and the checks
+# could not measure.
+LoadCredential=drills.json:{{ core_recovery_records_file }}
+SetCredential=drills.json:not read: {{ core_recovery_records_file }}
+Environment=HNX_DRILL_RECORDS=%d/drills.json
+Environment=HNX_RECOVERY_CONFIG={{ core_recovery_config_dir }}
+{% if core_recovery_manifests_dir | length > 0 %}
+Environment=HNX_DUMP_MANIFESTS={{ core_recovery_manifests_dir }}
+{% endif %}
+ExecStart=/opt/hnx/bin/hnx invariants run {{ core_recovery_register }} --root {{ core_recovery_root_dir }} --module core-recovery --cadence "{{ core_recovery_cadence }}" --out {{ core_recovery_results_file }} --no-notify{% if core_recovery_manifests_dir | length == 0 %} --skip core-recovery/dumps-current{% endif %}
+
+# 1 is "ran, a criterion is red"; 100 (could not measure) fails the unit
+SuccessExitStatus=1
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ core_recovery_last_run_dir }} --group {{ core_recovery_last_run_group }} --job timer:core_recovery/recovery-checks --unit %n --calendar "{{ core_recovery_cadence }}" --delay 300
+TimeoutStartSec=900
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths={{ core_recovery_results_dir }}

@@ -11,6 +11,7 @@
 name: llamacpp
 capabilities:
   inference:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.inference_server:make
     config: {features: [streaming]}
     features: [streaming]

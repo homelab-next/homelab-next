@@ -30,7 +30,7 @@ licence:
   kind: open-source
   spdx: Apache-2.0
 credentials:
-  - secret: secret:gateway/master-key
+  - secret: secret:gateway/admin-key
     identity: api-key
     holder: provider
     purpose: the gateway's admin key (may call every role and read every usage record); the health hook lists the served roles with it
@@ -66,6 +66,7 @@ provides:
     inference:
       adapter: homelabnext.conform.adapters.llm_gateway:make
       features: [streaming, gateway, turn-records, anthropic-messages]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
 egress:
@@ -89,6 +90,8 @@ data:
     export: {formats: [object-tree], via: role:gateway}
     import: {formats: [object-tree], via: role:gateway}
     retention: {keep: forever}
+not_state:
+  - {id: prompts, path: prompts, reason: "refused prompts held for an operator and the releases of them: bounded, in clear, and not kept or exported"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest of a new build of the same repository): the role's upgrade hook validates and records it, the usage records are exported, then it converges; the rate-limit windows are in memory and start again at the restart"}

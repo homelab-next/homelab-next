@@ -158,7 +158,12 @@
           "approval-control",
           "codemode-tokens"
         ],
-        "schemas": {}
+        "schemas": {
+          "agent/report_result": 1,
+          "codemode/execution_request": 1,
+          "codemode/execution_result": 1,
+          "codemode/journal_step": 1
+        }
       },
       "patches": [
         {
@@ -464,6 +469,79 @@
             "homelabnext.workflows.validate"
           ],
           "date": "2026-12-19",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "1da0d68df31bdd9894ed75ae2c05e80bb0a11e4b027d1ae19d9e1c15ff6f8bd0",
+          "closure": [
+            "conformance.fakes.code_executor",
+            "conformance.fakes.codemode_runner",
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.codemode_executor",
+            "conformance.protocols.codemode_runner",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.codemode_runner",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.broker.validation",
+            "homelabnext.codemode",
+            "homelabnext.codemode.runner"
+          ],
+          "date": "2026-12-25",
+          "retroactive": []
+        },
+        {
+          "patch": 2,
+          "suite_digest": "6b45cba3fa6a7d8c2fdced8e6f7f24632548e33faa72664803ec59d701fba1e9",
+          "closure": [
+            "conformance.fakes.code_executor",
+            "conformance.fakes.codemode_runner",
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.codemode_executor",
+            "conformance.protocols.codemode_runner",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.codemode_runner",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.broker.validation",
+            "homelabnext.codemode",
+            "homelabnext.codemode.runner"
+          ],
+          "date": "2026-12-25",
+          "retroactive": []
+        },
+        {
+          "patch": 3,
+          "suite_digest": "cef79763520144fab20b2fa78e5da3e9a4a46ac3f6b3f50a1810a0dfa52839dd",
+          "closure": [
+            "conformance.fakes.code_executor",
+            "conformance.fakes.codemode_runner",
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.codemode_executor",
+            "conformance.protocols.codemode_runner",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.codemode_runner",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.broker.validation",
+            "homelabnext.codemode",
+            "homelabnext.codemode.executor_common",
+            "homelabnext.codemode.runner"
+          ],
+          "date": "2026-12-27",
           "retroactive": []
         }
       ]

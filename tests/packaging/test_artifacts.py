@@ -39,6 +39,8 @@ WHEEL_ALLOW = re.compile(
     # the credential shapes the prompt masker reads (PRJ-083, homelabnext/credential_patterns.json)
     r"|homelabnext/credential_patterns\.json"
     r"|homelabnext/_data/(?:schemas|profiles|examples)/(?!.*/\.)[\w/.-]+\.(?:json|ya?ml|md|txt|j2)"
+    # the contract version locks, which a claim and a report are judged against (ADR-0041)
+    r"|homelabnext/_data/conformance/versions/[a-z0-9-]+\.json"
     # the example broker manifest pins these handlers by digest; without them it does not validate
     r"|homelabnext/_data/examples/broker/handlers/[\w-]+\.sh"
     # the Code Mode goldens generated from that manifest (hnx codemode gen, ADR-0031)

@@ -1,0 +1,20 @@
+{
+  "guests": {
+    "guest:app-01": {
+      "name": "app-01",
+      "last_verified": "2026-11-20T03:00:00Z",
+      "snapshot": "snap-1",
+      "duration_s": 7200
+    }
+  },
+  "services": {
+    "tracker": {
+      "kind": "export",
+      "source": "export",
+      "guest": "guest:app-01",
+      "snapshot": "snap-1",
+      "verified": true,
+      "last_verified": "2026-11-20T03:00:00Z"
+    }
+  }
+}

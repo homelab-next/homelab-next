@@ -4,6 +4,7 @@ package pathin
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -167,4 +168,79 @@ func TestFuzzClipPathPropertyCanFail(t *testing.T) {
 		return func(a []any) error { return clipProperty(c, a[0].(string)) }
 	}
 	fuzzseed.HoldsAndCanFail(t, seeds, with(ClipPath), with(onBytes))
+}
+
+// FuzzInside (ADR-0048 decision 1). The property, in words: UNDER SAYS YES EXACTLY WHEN EVERY
+// SEGMENT OF THE FOLDER BEGINS THE PATH, AND BELOW EXACTLY WHEN THE PATH NAMES SOMETHING INSIDE THE
+// FOLDER IT IS RELATIVE TO. Both are asked about cleaned paths, as their callers do. asText and
+// notDotDot are the deliberately wrong implementations: the one compares letters ("a/b" holds
+// "a/bc"), the other refuses only what begins with two dots.
+
+type insider struct {
+	under func(p, dir string) bool
+	below func(clean string) bool
+}
+
+func insideProperty(in insider, p, dir string) error {
+	c, d := path.Clean(p), path.Clean(dir)
+	if got, want := in.below(c), filepath.IsLocal(c) && c != "."; got != want {
+		return fmt.Errorf("below(%q) is %v, want %v", c, got, want)
+	}
+	pairs := [][2]string{{path.Clean("/" + p), path.Clean("/" + dir)}}
+	if filepath.IsLocal(c) && filepath.IsLocal(d) && d != "." {
+		pairs = append(pairs, [2]string{c, d})
+	}
+	for _, x := range pairs {
+		if got, want := in.under(x[0], x[1]), beginsWith(x[0], x[1]); got != want {
+			return fmt.Errorf("under(%q, %q) is %v, want %v", x[0], x[1], got, want)
+		}
+	}
+	return nil
+}
+
+// beginsWith is the reference: the folder's names are the first names of the path.
+func beginsWith(p, dir string) bool {
+	names := func(s string) []string {
+		return slices.DeleteFunc(strings.Split(s, "/"), func(n string) bool { return n == "" })
+	}
+	have, want := names(p), names(dir)
+	return len(have) >= len(want) && slices.Equal(have[:len(want)], want)
+}
+
+func asText(p, dir string) bool { return strings.HasPrefix(p, dir) }
+
+func notDotDot(clean string) bool { return clean != "." && !strings.HasPrefix(clean, "..") }
+
+var insideSeeds = [][2]string{
+	{"a/b", "a/b"}, {"a/b/c", "a/b"}, {"a/bc", "a/b"}, {"a", "a/b"}, {"", ""}, {"/", "/"}, {"a", "/"},
+	{"../a", "a"}, {"a/../../b", "b"}, {"..x/y", "..x"}, {"/a/b", "a"}, {"a//b/", "a/"}, {".", "a"},
+	{"a\x00/b", "a"}, {"\u2024\u2024/x", "\u2024\u2024"}, {strings.Repeat("d/", 2000) + "f", "d/d"},
+}
+
+func FuzzInside(f *testing.F) {
+	for _, s := range insideSeeds {
+		f.Add(s[0], s[1])
+	}
+	f.Fuzz(func(t *testing.T, p, dir string) {
+		if err := insideProperty(insider{Under, Below}, p, dir); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestFuzzInsidePropertyCanFail(t *testing.T) {
+	seeds := slices.Clone(fuzzseed.Corpus(t, "FuzzInside"))
+	for _, s := range insideSeeds {
+		seeds = append(seeds, []any{s[0], s[1]})
+	}
+	with := func(in insider) func([]any) error {
+		return func(a []any) error { return insideProperty(in, a[0].(string), a[1].(string)) }
+	}
+	yes := func(string) bool { return true }
+	for _, wrong := range []insider{
+		{asText, Below}, {Under, notDotDot},
+		{func(string, string) bool { return true }, Below}, {Under, yes},
+	} {
+		fuzzseed.HoldsAndCanFail(t, seeds, with(insider{Under, Below}), with(wrong))
+	}
 }

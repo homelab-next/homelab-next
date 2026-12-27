@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gateway"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
 
 type options struct {
@@ -36,6 +37,7 @@ type options struct {
 	maxBodyBytesPerKey        int64
 	allowPlaintext, checkOnly bool
 	conformance               bool
+	promptCheck               string
 }
 
 func main() {
@@ -72,6 +74,8 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 	fs.BoolVar(&o.allowPlaintext, "allow-plaintext", false,
 		"allow a non-loopback listen without TLS: bearer tokens and prompts then cross that segment in clear")
 	fs.StringVar(&o.proxy, "upstream-proxy", "", "HTTP(S) proxy URL for cloud deployments only (none by default; the environment's proxy variables are never read)")
+	fs.StringVar(&o.promptCheck, "prompt-check", "",
+		"JSON settings file of the prompt check on roles that leave the lab (without one: enforce, nothing held)")
 	fs.BoolVar(&o.conformance, "conformance", false,
 		"serve a config rendered with conformance_only: true (test only; loopback listen only)")
 	fs.BoolVar(&o.checkOnly, "check", false, "load the config and its environment, report the problems, exit 0 or 1")
@@ -91,6 +95,14 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 	if err := checkServing(o); err != nil {
 		fmt.Fprintln(stderr, "gateway:", err)
 		return 1
+	}
+	prompt := promptegress.Default()
+	if o.promptCheck != "" {
+		// unreadable or unusable settings stop the gateway: it never starts on a weaker check
+		if prompt, err = promptegress.Load(o.promptCheck); err != nil {
+			fmt.Fprintln(stderr, "gateway: -prompt-check:", err)
+			return 1
+		}
 	}
 	if o.checkOnly {
 		fmt.Fprintf(stdout, "gateway config ok: %d roles, %d keys\n", len(cfg.Roles), len(cfg.Keys))
@@ -117,7 +129,7 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 			WriteTimeout: o.writeTimeout, MaxInFlight: o.maxInFlight, MaxInFlightPerKey: o.maxPerKey,
 			MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey,
 			MaxBodyBytesInFlight: o.maxBodyBytes, MaxBodyBytesInFlightPerKey: o.maxBodyBytesPerKey, LocalClient: gateway.NewUpstreamClient(nil),
-			CloudClient: gateway.NewUpstreamClient(proxy), Logger: log}),
+			CloudClient: gateway.NewUpstreamClient(proxy), PromptCheck: prompt, Logger: log}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,
 		IdleTimeout:       2 * time.Minute,

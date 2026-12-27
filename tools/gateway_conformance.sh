@@ -207,7 +207,7 @@ PY
 
   export HNX_ENDPOINT_LLM_GATEWAY="http://$lo:$gw_port"
   local rc=0
-  "$py" -m homelabnext.cli conform run inference --target "$target" --strict -v \
+  "$py" -m homelabnext.cli conform run inference --target "$target" --claimed --strict -v \
     --out "$WORK_DIR/conform-inference.json" || rc=$?
   ((rc == 0)) || die "hnx conform run exited $rc"
 
@@ -216,15 +216,21 @@ PY
 import json
 import sys
 
-(run,) = json.load(open(sys.argv[1]))["runs"]
-bad = {r["check"]: r["status"] for r in run["results"] if r["status"] != "pass"}
-line = f"gateway-conformance: inference against orchestrator/cmd/gateway: {run['verdict']} {run['counts']}"
-print(line)
-if sys.argv[2]:
-    with open(sys.argv[2], "a") as summary:
-        print(line, file=summary)
-if run["verdict"] != "pass" or bad or not run["results"]:
-    sys.exit(f"not every check passed: {bad}")
+runs = json.load(open(sys.argv[1]))["runs"]  # one per claimed version
+if not runs:
+    sys.exit("no run")
+for run in runs:
+    bad = {r["check"]: r["status"] for r in run["results"] if r["status"] != "pass"}
+    line = (
+        f"gateway-conformance: inference {run.get('contract_version')} against "
+        f"orchestrator/cmd/gateway: {run['verdict']} {run['counts']}"
+    )
+    print(line)
+    if sys.argv[2]:
+        with open(sys.argv[2], "a") as summary:
+            print(line, file=summary)
+    if run["verdict"] != "pass" or bad or not run["results"]:
+        sys.exit(f"not every check passed: {bad}")
 PY
 }
 

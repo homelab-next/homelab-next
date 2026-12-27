@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.context`](../../conformance/suites/context.py) (16 checks: 13 MUST, 3 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/context.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `context`: the store an agent queries for context, scoped to what it may see.
@@ -67,6 +75,13 @@ Subject attributes: the four methods below, and `features` (optional: `semantic`
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `ContextStore.index` | 1.0 |  |
+| `ContextStore.query` | 1.0 |  |
+| `ContextStore.get` | 1.0 |  |
+| `ContextStore.delete` | 1.0 |  |
 
 ### `ContextStore` (Protocol)
 
@@ -237,24 +252,24 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `scope-never-exceeded` | MUST | nothing outside `allowed` comes back: exact ids are exact, namespaces end in ':' or '/' |  |
-| `scope-is-mandatory` | MUST | an empty scope sees nothing; a bare string, empty entry or wildcard is InvalidQuery |  |
-| `get-respects-scope` | MUST | get outside the scope is NotFound, indistinguishable from an unknown id, without content |  |
-| `no-relation-through-hidden` | MUST | relations are followed only between documents in scope |  |
-| `inactive-excluded` | MUST | retired, superseded and incorporated records are neither returned nor related through unless include_inactive |  |
-| `deterministic-ranking` | MUST | same documents and query give the same hits, order and scores; ties ordered by id |  |
-| `budget-respected` | MUST | at most `budget` hits; a smaller budget is a prefix; bad budgets refused |  |
-| `relation-outranks-keyword` | MUST | a document linked to a seed (either direction) ranks above an unrelated keyword match |  |
-| `reindex-replaces` | MUST | re-indexing an id replaces it: new digest, no stale copy, old links dropped |  |
-| `delete-removes` | MUST | a deleted document is never returned or related through; unknown is NotFound |  |
-| `hostile-query-text` | MUST | empty, control-character, injection-looking and oversized text: in-scope list or InvalidQuery, no echo |  |
-| `content-fidelity` | MUST | content is exactly what was indexed; digest is its sha256 |  |
-| `kinds-filter` | MUST | `kinds` limits the hits to those kinds; relations still pass through other kinds |  |
-| `hidden-documents-do-not-influence` | SHOULD | out-of-scope documents change neither which hits come back nor their scores |  |
-| `more-terms-rank-higher` | SHOULD | a document containing every query term ranks above one containing only some |  |
-| `semantic-recall` | SHOULD | a query finds a document by meaning when no word is shared | `semantic` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `scope-never-exceeded` | MUST | 1.0 |  | nothing outside `allowed` comes back: exact ids are exact, namespaces end in ':' or '/' |  |
+| `scope-is-mandatory` | MUST | 1.0 |  | an empty scope sees nothing; a bare string, empty entry or wildcard is InvalidQuery |  |
+| `get-respects-scope` | MUST | 1.0 |  | get outside the scope is NotFound, indistinguishable from an unknown id, without content |  |
+| `no-relation-through-hidden` | MUST | 1.0 |  | relations are followed only between documents in scope |  |
+| `inactive-excluded` | MUST | 1.0 |  | retired, superseded and incorporated records are neither returned nor related through unless include_inactive |  |
+| `deterministic-ranking` | MUST | 1.0 |  | same documents and query give the same hits, order and scores; ties ordered by id |  |
+| `budget-respected` | MUST | 1.0 |  | at most `budget` hits; a smaller budget is a prefix; bad budgets refused |  |
+| `relation-outranks-keyword` | MUST | 1.0 |  | a document linked to a seed (either direction) ranks above an unrelated keyword match |  |
+| `reindex-replaces` | MUST | 1.0 |  | re-indexing an id replaces it: new digest, no stale copy, old links dropped |  |
+| `delete-removes` | MUST | 1.0 |  | a deleted document is never returned or related through; unknown is NotFound |  |
+| `hostile-query-text` | MUST | 1.0 |  | empty, control-character, injection-looking and oversized text: in-scope list or InvalidQuery, no echo |  |
+| `content-fidelity` | MUST | 1.0 |  | content is exactly what was indexed; digest is its sha256 |  |
+| `kinds-filter` | MUST | 1.0 |  | `kinds` limits the hits to those kinds; relations still pass through other kinds |  |
+| `hidden-documents-do-not-influence` | SHOULD | 1.0 |  | out-of-scope documents change neither which hits come back nor their scores |  |
+| `more-terms-rank-higher` | SHOULD | 1.0 |  | a document containing every query term ranks above one containing only some |  |
+| `semantic-recall` | SHOULD | 1.0 |  | a query finds a document by meaning when no word is shared | `semantic` |
 
 ### Features an adapter may declare
 

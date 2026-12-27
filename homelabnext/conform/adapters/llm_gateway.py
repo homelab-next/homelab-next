@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ``inference`` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+"""The ``inference`` contract through an LLM gateway, stdlib HTTP.
 
 ``make(**config)`` returns a :class:`GatewayTarget`: the library's own
 :class:`~homelabnext.conform.adapters.openai_compat.OpenAICompat` client on the gateway endpoint
@@ -235,7 +235,7 @@ def _together(names: Sequence[str], values: Sequence[object]) -> bool:
 def make(
     *,
     roles: str,
-    key: str = "secret:llm-gateway/master-key",
+    key: str = "secret:llm-gateway/admin-key",
     throttle_key: str | None = None,
     throttle_model: str | None = None,
     throttle_requests: int | None = None,

@@ -9,6 +9,7 @@
 name: agent-runtime-hermes
 capabilities:
   agent-runner:
+    versions: ["1.0"]
     adapter: conformance.fakes.agent_runner_launcher:make
     config:
       body:

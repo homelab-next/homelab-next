@@ -11,7 +11,7 @@ import (
 )
 
 // gatewayPackages are the gateway's packages, relative to the module root.
-var gatewayPackages = []string{"./cmd/gateway", "./internal/gateway"}
+var gatewayPackages = []string{"./cmd/gateway", "./internal/gateway", "./internal/promptegress"}
 
 // The gateway stays standard library only (ADR-0026, amendment of 2026-11-07): the module has
 // third-party dependencies for the controller, and none of them may reach the gateway's build.

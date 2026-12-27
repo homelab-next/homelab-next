@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.broker`](../../conformance/suites/broker.py) (19 checks: 16 MUST, 3 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/broker.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `broker`: allowlisted commands for named callers, with an audit trail.
@@ -127,6 +135,24 @@ Hooks: a target declaring `clock-control` offers `tick(seconds)`, moving the clo
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `Broker.register` | 1.0 |  |
+| `Broker.allow` | 1.0 |  |
+| `Broker.call` | 1.0 |  |
+| `Broker.submit` | 1.0 |  |
+| `Broker.status` | 1.0 |  |
+| `Broker.run` | 1.0 |  |
+| `Broker.cancel` | 1.0 |  |
+| `Broker.audit` | 1.0 |  |
+| `CodemodeTokens.register_runner` | 1.0 |  |
+| `CodemodeTokens.issue_token` | 1.0 |  |
+| `CodemodeTokens.token_call` | 1.0 |  |
+| `CodemodeTokens.token_submit` | 1.0 |  |
+| `CodemodeTokens.token_run` | 1.0 |  |
+| `CodemodeTokens.spend_token` | 1.0 |  |
+| `CodemodeTokens.token_status` | 1.0 |  |
 
 ### `Broker` (Protocol)
 
@@ -486,27 +512,27 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `allowed-call-returns-result` | MUST | an allowlisted caller gets the handler's result |  |
-| `unknown-command-denied` | MUST | a command nobody registered is Denied, called or submitted |  |
-| `caller-outside-allowlist-denied` | MUST | a registered command is refused to a caller not allowed it, called or submitted |  |
-| `allowlist-is-per-command` | MUST | a caller allowed one command is denied another, called or submitted; that handler never runs |  |
-| `invalid-args-never-reach-handler` | MUST | missing, unexpected and mistyped arguments are rejected first, called or submitted |  |
-| `handler-error-contained` | MUST | a failing handler surfaces as BrokerError carrying none of the handler's internal detail, called or run later |  |
-| `every-call-audited` | MUST | ok, denied, invalid and error calls each leave one record |  |
-| `every-submit-audited` | MUST | ok, denied and invalid submits each leave one submit record, as calls do |  |
-| `submit-keeps-its-own-copy` | MUST | changing the mapping given to submit afterwards changes nothing that runs |  |
-| `audit-redacts-secret-args` | MUST | arguments the schema marks secret never appear in the audit trail or an error, any outcome, called or deferred |  |
-| `unknown-arguments-redacted` | MUST | an argument the schema does not name - misspelt, or of an unknown command - shows its value in no audit record and no error, called or submitted, whatever its name looks like |  |
-| `run-audited-once` | MUST | running a request leaves exactly one record of its outcome, operation run, with its id |  |
-| `audit-trail-is-append-only` | SHOULD | editing the returned audit list does not change the trail |  |
-| `results-are-isolated` | SHOULD | mutating a returned result does not change later results |  |
-| `submitted-request-runs-for-its-owner` | MUST | submit defers; the owner reads it pending, runs it once, and reads it done |  |
-| `requests-bound-to-caller` | MUST | another caller - even one allowed the same command - cannot read, run or cancel a request |  |
-| `foreign-request-access-audited` | MUST | each refused read, run or cancel of another's request leaves one denied record with a reason |  |
-| `cancelled-request-never-runs` | MUST | the owner's cancel stops a pending request for good |  |
-| `foreign-request-looks-unknown` | SHOULD | refusing another caller's request answers exactly as for an id that does not exist |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `allowed-call-returns-result` | MUST | 1.0 |  | an allowlisted caller gets the handler's result |  |
+| `unknown-command-denied` | MUST | 1.0 |  | a command nobody registered is Denied, called or submitted |  |
+| `caller-outside-allowlist-denied` | MUST | 1.0 |  | a registered command is refused to a caller not allowed it, called or submitted |  |
+| `allowlist-is-per-command` | MUST | 1.0 |  | a caller allowed one command is denied another, called or submitted; that handler never runs |  |
+| `invalid-args-never-reach-handler` | MUST | 1.0 |  | missing, unexpected and mistyped arguments are rejected first, called or submitted |  |
+| `handler-error-contained` | MUST | 1.0 |  | a failing handler surfaces as BrokerError carrying none of the handler's internal detail, called or run later |  |
+| `every-call-audited` | MUST | 1.0 |  | ok, denied, invalid and error calls each leave one record |  |
+| `every-submit-audited` | MUST | 1.0 |  | ok, denied and invalid submits each leave one submit record, as calls do |  |
+| `submit-keeps-its-own-copy` | MUST | 1.0 |  | changing the mapping given to submit afterwards changes nothing that runs |  |
+| `audit-redacts-secret-args` | MUST | 1.0 |  | arguments the schema marks secret never appear in the audit trail or an error, any outcome, called or deferred |  |
+| `unknown-arguments-redacted` | MUST | 1.0 |  | an argument the schema does not name - misspelt, or of an unknown command - shows its value in no audit record and no error, called or submitted, whatever its name looks like |  |
+| `run-audited-once` | MUST | 1.0 |  | running a request leaves exactly one record of its outcome, operation run, with its id |  |
+| `audit-trail-is-append-only` | SHOULD | 1.0 |  | editing the returned audit list does not change the trail |  |
+| `results-are-isolated` | SHOULD | 1.0 |  | mutating a returned result does not change later results |  |
+| `submitted-request-runs-for-its-owner` | MUST | 1.0 |  | submit defers; the owner reads it pending, runs it once, and reads it done |  |
+| `requests-bound-to-caller` | MUST | 1.0 |  | another caller - even one allowed the same command - cannot read, run or cancel a request |  |
+| `foreign-request-access-audited` | MUST | 1.0 |  | each refused read, run or cancel of another's request leaves one denied record with a reason |  |
+| `cancelled-request-never-runs` | MUST | 1.0 |  | the owner's cancel stops a pending request for good |  |
+| `foreign-request-looks-unknown` | SHOULD | 1.0 |  | refusing another caller's request answers exactly as for an id that does not exist |  |
 
 ### Features an adapter may declare
 

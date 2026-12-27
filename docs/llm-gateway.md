@@ -1,6 +1,6 @@
 ---
-summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, the locality rule, TLP labels on requests, lab-in-a-box, conformance, LiteLLM.'
-summary_of: outline:sha256:af5a6e7fc45054ef
+summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
+summary_of: outline:sha256:17e2d3c51c634972
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -11,9 +11,9 @@ as the model and its own key (the `inference` capability names a serving engine,
 not call). The gateway enforces that key's scope and limits and forwards the call to the
 backend. Which product does this is decided in
 [ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md): **the project's own
-gateway** ([gateway.md](gateway.md)), which superseded LiteLLM
-([ADR-0022](adr/0022-llm-gateway-litellm.md), 2026-12-18). The lab-in-a-box stack runs it too; the
-generator still writes LiteLLM's configuration as well (ADR-0038, amendment of 2026-12-25). Another
+gateway** ([gateway.md](gateway.md)). The lab-in-a-box stack runs it too. It superseded an earlier
+product ([ADR-0022](adr/0022-llm-gateway-litellm.md), 2026-12-18), whose renderer is no longer in
+this repository (ADR-0038, amendment of 2026-12-25). Another
 gateway would come in through the product-neutral gateway contract below (the spec, the locality
 rule and the `gateway` conformance feature).
 
@@ -32,24 +32,21 @@ inputs:
 |---|---|
 | the role table (`schemas/platform/model_roles.json`) | roles, bindings in priority order, `fallback`, `limits`, context length, cost per 1k tokens |
 | the agent profiles (`schemas/agent/profile.schema.json`) | one key per profile (`profile:reader` gets `agent-reader`, secret `secret:llm-gateway/key-reader`), the role it calls and its `data_tier` |
-| a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secrets for the master key and the database, any extra non-agent keys, and optionally each backend's `context_tokens` (the window it serves: the own gateway sends a request that may not fit it to another deployment first; the LiteLLM rendering ignores it); for the own gateway only, a local backend's `thinking_budget: true` (its engine reads `thinking_budget_tokens`, as llama-server does) and a `keys:` entry's `thinking_budget_tokens` ([gateway.md](gateway.md)) |
+| a small gateway spec (YAML) | where each `svc:` backend is (`local`, or `cloud` with a provider), the secret for the admin key (`admin_key`; `master_key` is refused, modules/gateway/README.md, "Moving from master_key"), any extra non-agent keys, and optionally each backend's `context_tokens` (the window it serves: the own gateway sends a request that may not fit it to another deployment first); a local backend's `thinking_budget: true` (its engine reads `thinking_budget_tokens`, as llama-server does) and a `keys:` entry's `thinking_budget_tokens` ([gateway.md](gateway.md)) |
 | optionally, a serving spec (`serving:`, [model-serving.md](model-serving.md)) | the store-served backends: each becomes `{locality: local, port}` from the serving plan, and every binding on it must resolve to a store entry its engine may serve; the plan's `exposure` must be `zone`, and a registry service for a backend must have the plan's port |
 
 ```bash
-hnx gen gateway render SPEC OUT_DIR            # writes litellm/ and gateway/ under OUT_DIR
+hnx gen gateway render SPEC OUT_DIR            # writes gateway/ under OUT_DIR
 hnx gen gateway render SPEC OUT_DIR --check    # drift check and locality audit (make gateway-check)
-hnx gen gateway provision OUT_DIR/litellm/keys.json   # create LiteLLM keys on a running proxy
 hnx gen gateway homes --roles ROLES HOME...    # no HERMES_HOME names an IP or an engine model id (A-14)
 ```
 
 A spec may declare the orchestration telemetry's reader (`telemetry_reader:`, its key's secret):
 the own gateway lets that key call `GET /v1/usage` and no model
-([orchestration telemetry](orchestration-telemetry.md)). The LiteLLM rendering still gives it a
-spend-viewer user (`proxy_admin_viewer`, which sees every call's spend log) and one key confined
-to `/spend/logs/v2`, which nothing in this repository reads any more. `allowed_routes` is what
-confines that key: the viewer role by itself does not refuse inference, and it reads every row of
-the spend log, prompts and answers too when `store_prompts_in_spend_logs` is on. `--check` and
-`provision` refuse a keys file that grants more.
+([orchestration telemetry](orchestration-telemetry.md)).
+
+A spec's `database_url:` is accepted and not used (the gateway has no database), so it can be
+deleted. When present it must still be a `secret:` reference.
 
 A spec may also name the orchestration controller in front of it (`controller:`, its config, the
 gateway's `base_url` as the homes name it, and one `HERMES_HOME` per local backend). `--check` then
@@ -59,57 +56,21 @@ a role bound to it alone, its `max_context` is not that role's `max_context_toke
 number of tokens up to the role's `max_context_tokens`, or that role has no `max_context_tokens`
 ([orchestration-controller.md](orchestration-controller.md), "Checks").
 
-It writes:
+It writes `gateway/gateway.json` (next section) and its marker, `gateway/.hnx-generated`. Secrets
+are always `secret:<name>` and are delivered in `HNX_SECRET_<NAME>` (the registry's mapping). The
+renderer refuses a literal value. A role's or a key's `limits` are written as declared, in their own
+window. Counts are whole numbers of at least 1; `max_requests: 0` is refused, never read as
+unlimited.
 
-- **`litellm/config.yaml`**. The `model_list` has one entry per binding, and `model_name` is the
-  role. Binding priority becomes `order`: a binding without `priority` gets its position (1, 2,
-  ...), so the bindings are strict failover, first to last. A binding with `priority >= 1` gets
-  that value as its `order`, and LiteLLM (`simple-shuffle`) sends a request to a deployment of
-  the lowest `order` and shuffles within it, so bindings of one role with **equal priority are
-  load-balanced** and a higher value is only reached when every lower tier failed. The rule for
-  mixing: in one role either no binding sets `priority` (0 or absent) or every binding sets it
-  (>= 1); a half-set role has no unambiguous order and the role table refuses it. `fallback`
-  (role to role) is unchanged. Role `limits` become per-deployment `rpm`/`tpm` (the
-  per-minute share, rounded down) and `max_budget`. LiteLLM limits each deployment and its
-  pre-call checks move an over-limit request onto the next one, so a role with `n` bindings gives
-  each deployment `1/n` of the share and of the budget (rounded down): the sum is never above the
-  declared figure, and a share that rounds to nothing is refused. An exhausted per-deployment budget only takes that
-  deployment out of the routing (LiteLLM's "No deployments available - crossed budget"), which
-  the proxy answers with 429; since LiteLLM 1.106.2, an exhausted key, user or team budget
-  answers 422 instead, and the lab sets none of those. LiteLLM counts only per minute, so a limit
-  must have a window of whole minutes and at least one call a minute: `1` per `3600` s or `5` per
-  `10` s is refused rather than rendered looser (`1` rpm, `30` rpm). Counts are whole numbers of
-  at least 1; `max_requests: 0` is refused, never rendered as unlimited. Role fallbacks go in `router_settings`, with
-  `enable_pre_call_checks: true` so the limits are enforced. `general_settings` holds the master
-  key and the database only as `os.environ/HNX_SECRET_*` references.
-- **`litellm/keys.json`**. These are the virtual keys. LiteLLM stores keys in Postgres, not in its
-  config file, so `provision` finds each one by `key_alias` (`/key/list`) and creates it
-  (`/key/generate`), updates it in place by its token when the value is unchanged (`/key/update`),
-  or, when the secret was rotated, deletes the old key by its token first, so the old value stops
-  working, and creates the new one. Each key names the environment variable that holds its value, never the value.
-  The spec's `name` (a slug) is the gateway's identity: `keys.json` carries it as `managed_by` and
-  every key as `metadata: {"hnx-managed": "<name>"}`. After the declared keys, `provision` lists
-  every key on the proxy (all `/key/list` pages) and deletes each key tagged with **this** name
-  whose alias the file no longer declares, so a profile removed from the spec does not leave a
-  working key behind. Keys tagged by another gateway spec on the same proxy (another site, staging
-  beside production) and keys without the tag are never touched. A file that declares no keys
-  refuses to prune, one that does not parse is refused outright, and an unnamed spec tags its keys
-  `true` and prunes nothing. `--dry-run` sends no write and prints what would change;
-  `--keep-undeclared` skips the deletion; each line is printed as it happens.
-  **One-time cleanup:** a key provisioned before the tag existed gets it on its next `provision`,
-  but one whose profile was removed before then carries no tag and is never deleted by
-  `provision`. Its alias is listed ("untagged key(s) ... left alone"): delete it by hand once
-  (`/key/delete` with its token). `--check` fails a key whose tag is not the spec's name, a
-  `managed_by` that differs from it, and an alias declared twice.
-Secrets are always `secret:<name>` and are delivered in `HNX_SECRET_<NAME>` (the registry's
-mapping). The renderer refuses a literal value.
+A directory rendered by an earlier version may still hold a `litellm/` folder. `render` does not
+write, check or remove it: delete it.
 
 ## The neutral gateway config, `gateway/gateway.json`
 
-Beside `litellm/`, `render` also writes `gateway/gateway.json`: the product-neutral config of
+`gateway/gateway.json` is the product-neutral config of
 [ADR-0038](adr/0038-the-llm-gateway-is-our-own-behind-the-same-contract.md) that the lab's own
 gateway reads (schema `schemas/platform/gateway_config.schema.json`, a draft until ADR-0038 is
-accepted). It comes from the same spec as the LiteLLM files and says the same things in one file:
+accepted). It holds:
 
 - each role's kind, context limit, TLP ceiling and `leaves_lab` (both chain-inclusive: the role
   table's `role_ceiling` and `cloud_roles` over the role and its whole fallback chain, exactly what
@@ -117,9 +78,8 @@ accepted). It comes from the same spec as the LiteLLM files and says the same th
   written on each deployment only for a role that sets it, and equal values are one tier the lab's
   own gateway balances, see below) (`openai` protocol for a local
   backend, its base URL without `/v1`; a cloud one on `https://api.openai.com` or
-  `https://api.anthropic.com`), its fallbacks (what LiteLLM's `fallbacks` gets) and its limits as
-  declared, one budget per role in its own window (not LiteLLM's per-minute, per-deployment
-  share);
+  `https://api.anthropic.com`), its fallbacks and its limits as
+  declared, one budget per role in its own window;
 - **Priority tiers in the lab's own gateway.** A role whose deployments carry `priority` is routed
   by tier, lowest first; the deployments of one priority form a tier and share the load: each
   request tries first the member with the fewest attempts in flight, ties broken by a rotating
@@ -130,8 +90,8 @@ accepted). It comes from the same spec as the LiteLLM files and says the same th
   in order exactly as it always did. The reader refuses a role where only some deployments set
   `priority`.
 - each key's alias, environment name, owner, data tier, sending ceiling, the roles it may call
-  (its own and their fallback chains, what LiteLLM's `models` gets) and its limits;
-- the admin key's environment name (the master key; its ceiling is always `red`) and the
+  (its own and their fallback chains) and its limits;
+- the admin key's environment name (the spec's `admin_key`; its ceiling is always `red`) and the
   telemetry reader's (it may call `GET /v1/usage` only).
 
 Only environment names appear, never a value. JSON carries no comment, and the contract allows no
@@ -140,11 +100,8 @@ which also records `gateway.json`'s sha256.
 
 **Refusals.** The contract cannot express a cloud provider other than `openai` or `anthropic`, an
 embedding role on an `anthropic` deployment, or a role `max_cost` without `cost_per_1k_tokens`. For
-such a spec `render` still writes `litellm/` (for a site that runs LiteLLM), writes no `gateway/`,
-and says why in a `# note:` line of
-`litellm/config.yaml` and on stderr; a `gateway/gateway.json` left from an earlier render is
-removed (`--check` reports it stale), with or without its marker, so the lab's gateway never
-reads a config the spec no longer produces.
+such a spec `render` writes nothing, exits 1 and says why on stderr. A `gateway/gateway.json` left
+from an earlier render stays as it was, and `--check` fails too.
 
 **The audit** (`--check`, and every render) reads `gateway.json` itself: it must be schema-valid;
 no local-only or agent role may have a cloud deployment or fall back to a role with one (a
@@ -171,8 +128,7 @@ under the lab's service domain) instead of its provider's API; `--conformance-ho
 (a loopback name only) then moves every deployment's host to the machine the suite runs
 on, keeping its port. A spec with a cloud backend and no `conformance:` block is refused by the
 test-only render: its suite would otherwise send test prompts, with a real provider key, out of
-the lab. Such a render writes `gateway/` alone (LiteLLM has no conformance mode), and
-its `gateway.json` carries `"conformance_only": true`: the gateway refuses to start on it unless
+the lab. Such a render's `gateway.json` carries `"conformance_only": true`: the gateway refuses to start on it unless
 started with `-conformance`, which serves loopback only. Its audit requires the flag, the fake's
 URL on every cloud deployment and the moved hosts; a lab render's audit refuses
 `conformance_only`, and so does `--check` without the flag.
@@ -214,15 +170,14 @@ its zone, port and scheme; a host that names any other registry row or capabilit
 one, is refused. So a primary that serves a second API port is not a backend through its alias on
 that port: register the second port as a row of its own.
 
-`--check` then audits the rendered files themselves. It decides locality from each file, not from
-the spec:
+`--check` then audits the rendered file itself. It decides locality from the file, not from the
+spec:
 
-- A LiteLLM deployment is local only if it is `openai/` on a declared local host that passes the
-  rule above.
+- A deployment is local only if it says `local`, speaks `openai` and is on a declared local host
+  that passes the rule above.
 
-Anything else counts as cloud. So a hand-edited `fallbacks`, `context_window_fallbacks` or
-`default_fallbacks` entry, a cloud routing-rule target, or a cloud provider on a local-only key
-fails `make gateway-check`, even though the generator would never have written it
+Anything else counts as cloud. So a hand-edited fallback to a cloud role, or a deployment moved to
+a cloud host, fails `make gateway-check`, even though the generator would never have written it
 (`tests/generators/test_llm_gateway.py` covers both the refusal and the audit).
 
 ## TLP labels on model requests
@@ -239,9 +194,8 @@ the lab is allowed, with reason `within-ceiling` (`red` is at or below that role
 and the same request to a role that leaves the lab is refused as `unlabelled`.
 
 The deployed gateway applies this rule to each request, to the label in its `X-HNX-TLP` header
-(ADR-0038 decision 5; [gateway.md](gateway.md)). LiteLLM run the supported way has **no admission
-code** (ADR-0022) and cannot read a request's label. So the rule is also held where no gateway code
-is needed:
+(ADR-0038 decision 5; [gateway.md](gateway.md)). A gateway with **no admission code** cannot read
+a request's label. So the rule is also held where no gateway code is needed:
 
 - **At render time, by key scope.** Every key carries its sending ceiling: a profile's
   `tlp_ceiling`, a spec key's own `tlp_ceiling` (a canonical label that agrees with its
@@ -259,12 +213,9 @@ is needed:
   that leaves the lab. A role raised to `green` is therefore reachable at `green` only through
   per-request `admit` (a `cloud-allowed` sender whose request claims `green`), not by giving a
   `green`-ceiling key that role.
-- **In `--check`, by audit.** `litellm/keys.json` gives each key's `metadata.tlp_ceiling`. The
-  audit reads it as data (missing or edited: `red`) and refuses a key that reaches a model the
-  rendered config deploys to the cloud whose ceiling is below it: a model it lists, an `aliases`
-  target, or a fallback of either (`fallbacks`, `context_window_fallbacks`,
-  `content_policy_fallbacks`, `default_fallbacks`), followed transitively. A role the spec reads as local
-  but the file deploys out is held at `clear`.
+- **In `--check`, by audit.** `gateway.json` gives each key's `tlp_ceiling`. The audit reads it as
+  data (missing or unknown: `red`) and refuses a key that may call a role whose ceiling is below
+  it. A role the spec reads as local but the file deploys out is held at `clear`.
 - **Per request, by the caller.** `homelabnext.registry.model_tlp.admit(roles, role, claimed,
   sender=send_ceiling(...))` is the rule as a library function. It returns an `Admission` whose
   `reason` (`within-ceiling`, `above-ceiling`, `unlabelled`, `unknown-role`, `invalid-role-table`
@@ -272,14 +223,52 @@ is needed:
   caller logs, allowed or refused. The component that assembles a request's context (the agent
   runtime) is meant to apply it to each request. **No component in this repository calls this
   Python function yet** (ADR-0033, amendment to decision 11); the own gateway implements the same
-  rule and is its call site (ADR-0038 decision 5). Behind LiteLLM, key scope and the `--check`
-  audit are the only enforcement, and a role raised to `green` is reached only by `clear`-ceiling
-  keys.
+  rule and is its call site (ADR-0038 decision 5).
 
 What this does not do: a gateway judges the label a caller claims, so a caller that mislabels its
-context is bounded only by its key's ceiling (decision 11's higher-of rule), and behind LiteLLM,
-which sees no label, one that skips `admit` is bounded only by its key's scope. The egress content
-checks of decision 13 on gateway requests are a later step.
+context is bounded only by its key's ceiling (decision 11's higher-of rule). The content of a
+request is checked next.
+
+## The prompt check on model requests
+
+A request for a role that leaves the lab has its text checked after the TLP admission and before any
+limit is used or anything is sent ([ADR-0061](adr/0061-ai-answers-are-grounded-checked-before-they-leave-and-name-their-source.md)
+decisions 4 to 9). A role that stays in the lab is not read at all. The rule is the one of
+`hnx prompt-check` ([the classes](modules/egress.md#prompt-check-model-requests)), written again in
+Go (`orchestrator/internal/promptegress`); both pass
+`conformance/fixtures/prompt_egress_vectors.json`.
+
+**What is read.** The body as it would be sent (on `/v1/messages`, after translation), before
+credential masking: every name and value at any depth, so system and developer text, messages,
+content parts, names, tool definitions, tool results, tool call arguments (JSON inside a string is
+decoded), `stop`, and any field the gateway does not know. Message texts are also read run together,
+as the Anthropic translation joins parts and system texts, so a value split over them is seen. The
+raw-log count looks at string values, decoded ones too. Not judged as prompt text: the `model` alias (it must equal a configured role) and the
+protocol's own `role` and `type` words. Not read: HTTP headers (the gateway forwards none of the
+caller's) and fields the Messages translation drops (they are not sent).
+
+**Refused whatever it says:** content that is not text (image, audio or file parts, a base64
+`data:` URL, embedding input given as token numbers), invalid UTF-8 and a lone `\u` surrogate
+(`unscannable`); a repeated key in any object or nesting over 64 levels (`call-shape`); a body over
+`max_bytes` (default 1,000,000 bytes, `unscannable`); a fault or a check over 30 s (`error`).
+
+**The answer** is 403 `permission_error`, code `prompt_refused`, with the class names and the
+SHA-256 of the body, and nothing that was found. It uses no limit and no other role answers instead.
+Each decision on a leaving role is one log line (`prompt check`: request id, caller, role, verdict,
+classes with counts, digest, size, rule version), never text.
+
+**Settings** are `-prompt-check FILE`, the same JSON file `hnx prompt-check` reads. Without the flag
+the built-in settings apply: `enforce`, nothing held. A file that cannot be used stops the gateway.
+`mode: observe` logs what it would refuse and sends it (credentials are still masked). A `re:`
+deny-list term that uses `\b`, look-arounds or back references is refused at start.
+
+**Holding and release** work as for the guard. With `hold_dir`, a refused body is kept (0600, in
+clear; the newest `hold_max_items`). With `release_dir` and `operator_uids` too, an operator runs
+`hnx prompt-check held`, `show` and `release <sha256> --by NAME` with `--settings` on that file; the
+same bytes then pass once. The gateway still masks credentials in what it sends. `call-shape` and
+`error` cannot be released. The module sets this up with `gateway_prompt_check_operator_uids: [0]` (root only).
+
+The check costs about 0.5 to 1.5 s for 1 MB of text on a server CPU, and grows with size.
 
 ## Lab-in-a-box
 
@@ -309,7 +298,7 @@ lab="--env-file compose/lab-in-a-box/.env.example -f compose/lab-in-a-box/docker
 docker compose $lab --profile gateway up -d --build --wait llm-gateway
 set -a; . compose/lab-in-a-box/.env.example; set +a
 export HNX_ENDPOINT_LLM_GATEWAY=http://${LAB_BIND}:${LAB_PORT_GATEWAY}
-export HNX_SECRET_LLM_GATEWAY_MASTER_KEY=$LAB_GATEWAY_MASTER_KEY
+export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY=$LAB_GATEWAY_ADMIN_KEY
 export HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE=$LAB_GATEWAY_KEY_THROTTLE
 hnx conform run inference --target compose/lab-in-a-box/targets/inference-gateway.yml
 ```
@@ -318,14 +307,17 @@ hnx conform run inference --target compose/lab-in-a-box/targets/inference-gatewa
 |---|---|---|
 | `gateway` | `llm-gateway` (`orchestrator/cmd/gateway`): the module's user and paths, a read-only root filesystem, port 4100 inside and `LAB_PORT_GATEWAY` on the host | 512 MB (the module's limit) |
 
-The usage records (`GET /v1/usage`, read with the master key) are in memory
+The usage records (`GET /v1/usage`, read with the admin key) are in memory
 (`/var/lib/llm-gateway`, a tmpfs): they are gone when the container stops. The gateway also serves
 `/v1/messages` and reads a request's `X-HNX-TLP` header (below); no role of the lab's table leaves
 the lab, so the header refuses nothing there.
 
+**A copied `.env` from before the admin key's rename** still sets `LAB_GATEWAY_MASTER_KEY`, which
+is no longer read: compose stops until the line is `LAB_GATEWAY_ADMIN_KEY` with a new value.
+
 **Coming from the LiteLLM profile.** A copied `.env` overrides `.env.example`:
 
-- Give `LAB_GATEWAY_MASTER_KEY`, `LAB_GATEWAY_KEY_READER`, `LAB_GATEWAY_KEY_RESPONDER` and
+- Give `LAB_GATEWAY_ADMIN_KEY`, `LAB_GATEWAY_KEY_READER`, `LAB_GATEWAY_KEY_RESPONDER` and
   `LAB_GATEWAY_KEY_THROTTLE` new values of at least 32 bytes, all different, or delete those lines.
   The old `sk-fake-...` values are too short, and the gateway refuses to start on them.
 - `LAB_GATEWAY_DB_PASSWORD` and `LAB_GATEWAY_SALT_KEY` are no longer read.
@@ -433,7 +425,7 @@ python3 conformance/fakes/openai_server.py --port 8000 \
   --model conformance-chat --model conformance-spare --model example-embed-8d \
   --model example-cloud-chat &
 # every *_env the rendered gateway.json names, each client key at least 32 bytes and distinct:
-# HNX_SECRET_LLM_GATEWAY_MASTER_KEY, ..._KEY_CONFORMANCE_THROTTLE, ..._KEY_CONFORMANCE_CLEAR,
+# HNX_SECRET_LLM_GATEWAY_ADMIN_KEY, ..._KEY_CONFORMANCE_THROTTLE, ..._KEY_CONFORMANCE_CLEAR,
 # ..._KEY_CONFORMANCE_RED, ..._KEY_TELEMETRY_READER, ..._CONFORMANCE_CLOUD_KEY (sent to the fake)
 build/bin/llm-gateway -config "$scratch/gateway/gateway.json" -conformance -listen $lo:4100 \
   -usage "$scratch/usage.jsonl" &
@@ -447,36 +439,11 @@ the turn source `homelabnext.conform.adapters.gateway_usage:make` ([orchestratio
 telemetry](orchestration-telemetry.md)). As on the lab-in-a-box, `gateway-limit-throttles` uses up the
 throttle key's minute: restart the gateway (limits are in memory) or wait before a rerun.
 
-## Running LiteLLM: the supported shape
-
-Nothing in this repository starts LiteLLM any more; the generator still writes its configuration
-for a site that runs it. These rules come from the evidence run in ADR-0022:
-
-- **Postgres is required.** Without it, a wrong key gets `400 No connected db.` instead of a 401,
-  and virtual keys and per-key limits do not exist. `gateway-rejects-bad-key` catches this.
-- **Pin the image by digest** (`litellm/litellm-database`), following one stable patch line
-  and never `latest`. LiteLLM ships fast: 14 stable releases in the 14 days before the evidence
-  run. Pinning also blocks a repeat of the March 2026 PyPI compromise and of 1.107.0 (October 2026,
-  a credential stealer on PyPI and Docker Hub: never use that version). Run the `inference` suite
-  before every upgrade. A plain `pip install litellm[proxy]` does not include `prisma`, so a
-  request with no key fails with a 500.
-- **`LITELLM_SALT_KEY` is set** and must not change once keys are stored.
-- **No custom callbacks and no admission logic in the gateway.** Request priority belongs to the
-  serving engine. Session admission belongs to the orchestrator.
-- **No fallbacks that cross locality on agent or local-only roles.** The generator refuses them
-  (rule above).
-- The deployment-level limit answers `429` with `type: internal_server_error` and
-  `No deployments available for selected model`. This is LiteLLM's wording. Treat the status code
-  as the signal, not the type.
-
 ## Not covered here
 
 - Concurrency, latency and streaming under load. The evidence run used the deterministic fake, not
   a GPU-backed engine.
 - The model-serving stack behind the gateway (one model store, vLLM units generated from it) is in
   [model-serving.md](model-serving.md) ([[model-serving]]), ADR-0023.
-- SSO for LiteLLM's admin UI (it takes the master key).
-- Postgres high availability.
 - Spend reporting. The hub reads per-call usage from the own gateway's usage record for
   orchestration jobs: [orchestration telemetry](orchestration-telemetry.md) ([[orchestration-telemetry]]).
-  Behind LiteLLM there is no per-turn data unless a site brings its own turn source adapter.

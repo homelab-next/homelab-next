@@ -15,6 +15,8 @@ States (:class:`~homelabnext.risk.model.Sight`):
 ``unlisted``    in the data, not in the list: kept (loudest first) up to a cap, then counted and
                 alarmed.
 ``unknown``     the source itself is stale, so nothing can be said about any host.
+``exercise-target``  listed with that kind: a range guest the drills attack.  Never scored, so a
+            drill cannot become part of a score or a baseline.
 
 Names are compared exactly except for letter case.
 """
@@ -56,7 +58,8 @@ MAX_NAMES = 5000  # distinct names one read may return; reaching it is an error
 _GRANT = RedGrant("risk-score", "agent names, counts and newest times only; no row content is read")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\Z")
 _KEYS = {"name", "sensor", "reason", "kind"}
-_KINDS = ("host",)
+#: ``exercise-target``: a range guest of ``hnx exercise``; listed, and never scored
+_KINDS = ("host", "exercise-target")
 
 
 class CoverageError(LakeError):
@@ -228,9 +231,11 @@ class CoverageResult:
     never_seen: int
     no_sensor: int
     unknown: int
+    exercise_target: int = 0
 
     def __post_init__(self) -> None:
-        if self.seen + self.dark + self.never_seen + self.no_sensor + self.unknown != self.expected:
+        judged = self.seen + self.dark + self.never_seen + self.no_sensor + self.unknown
+        if judged + self.exercise_target != self.expected:
             raise AssertionError("the counts of the expected hosts do not add up to the list")
 
     @property
@@ -245,6 +250,7 @@ class CoverageResult:
             "unlisted": len(self.unlisted),
             "unlisted-dropped": self.unlisted_dropped,
             "unnamed-events": self.unnamed,
+            **({"exercise-target": self.exercise_target} if self.exercise_target else {}),
         }
 
     @property
@@ -299,7 +305,9 @@ def judge(
     for e in expected:
         s = merged.get(e.name.casefold())
         newest = s.newest if s else None
-        if stale:
+        if e.kind == "exercise-target":  # before anything else: no evidence makes it scored
+            c = Coverage(e.name, Sight.EXERCISE_TARGET, newest, "a range target: never scored")
+        elif stale:
             c = Coverage(e.name, Sight.UNKNOWN, newest, "source stale")
         elif s is not None and e.sensor is False and now - s.newest <= silence:
             c = Coverage(
@@ -351,6 +359,7 @@ def judge(
         never_seen=n(Sight.NEVER_SEEN),
         no_sensor=n(Sight.NO_SENSOR),
         unknown=n(Sight.UNKNOWN),
+        exercise_target=n(Sight.EXERCISE_TARGET),
     )
 
 
@@ -378,7 +387,8 @@ def render_rows(
         + ", ".join(
             f"{k} {c.get(k, 0)}"
             for k in ("expected", "seen", "dark", "never-seen", "no-sensor", "unknown")
-        ),
+        )
+        + (f", exercise-target {c['exercise-target']}" if c.get("exercise-target") else ""),
         f"unlisted {c.get('unlisted', 0)} kept, {c.get('unlisted-dropped', 0)} dropped"
         + ("  ALARM: too many unlisted names" if alarm else "")
         + f"; events with no agent name: {c.get('unnamed-events', 0)}",

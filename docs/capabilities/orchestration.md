@@ -18,6 +18,15 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.orchestration`](../../conformance/suites/orchestration.py) (17 checks: 17 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/orchestration.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+| 1.1 | live |  |  |
+
 ## What it does
 
 Contract for `orchestration`: named jobs, idempotent submission, bounded retries.
@@ -107,6 +116,24 @@ and `OrchestrationFeatures.backends`.
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `Orchestrator.define` | 1.0 |  |
+| `Orchestrator.submit` | 1.0 |  |
+| `Orchestrator.wait` | 1.0 |  |
+| `Orchestrator.cancel` | 1.0 |  |
+| `Admission.capacity` | 1.0 |  |
+| `Deadlines.submit` | 1.0 |  |
+| `DefineOptions.define` | 1.0 |  |
+| `FaultInjection.kill` | 1.0 |  |
+| `FaultInjection.restart` | 1.0 |  |
+| `FleetStop.stop` | 1.1 |  |
+| `FleetStop.start` | 1.1 |  |
+| `OrchestrationFeatures.backends` | 1.0 |  |
+| `OrchestrationFeatures.placements` | 1.0 |  |
+| `OrchestrationFeatures.runs` | 1.0 |  |
+| `SubmitOptions.submit` | 1.0 |  |
 
 ### `Orchestrator` (Protocol)
 
@@ -441,25 +468,25 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `runs-job-and-returns-result` | MUST | a submitted job runs and its result is reported |  |
-| `idempotency-key-runs-once` | MUST | the same key twice gives one run and one execution |  |
-| `distinct-keys-distinct-runs` | MUST | different keys are different runs |  |
-| `failure-is-recorded` | MUST | a raising job ends failed with its error text and one attempt |  |
-| `retries-until-success` | MUST | a job that fails twice succeeds on the third attempt with retries=2 |  |
-| `retries-are-bounded` | MUST | a job that always fails stops after retries + 1 attempts |  |
-| `unknown-job-raises` | MUST | submitting an undefined job raises UnknownJob |  |
-| `cancel-before-start-never-runs` | MUST | a cancelled queued run does not execute |  |
-| `cancel-finished-run-is-noop` | MUST | cancelling a finished run leaves it as it was |  |
-| `params-arrive-unchanged` | MUST | nested parameters reach the handler as submitted |  |
-| `failing-run-does-not-affect-others` | MUST | one failed run leaves another run unharmed |  |
-| `cancel-running-run-frees-capacity` | MUST | cancelling a running run stops it: it ends cancelled, its capacity is released at once and admits new work, and its late result is discarded | `admission` |
-| `killed-worker-fails-run-and-frees-capacity` | MUST | a run whose worker dies ends failed, its capacity is released, and nothing the dead worker produces lands | `admission`, `fault-injection` |
-| `deadline-expiry-frees-capacity` | MUST | a run past its deadline ends failed with an error naming the deadline, releases its capacity without waiting for its body, and its late result is discarded | `admission`, `deadline` |
-| `restart-reconciles-runs-and-capacity` | MUST | after a restart a run that was executing is ended (never run a second time), no dead worker holds capacity or reports a result, and queued runs and idempotency keys survive | `admission`, `fault-injection` |
-| `retrying-run-keeps-its-hold` | MUST | a run between attempts is live: after a failed attempt it stays running and keeps its hold through the retry, then releases it when the retry succeeds | `admission` |
-| `capacity-returns-to-zero-after-churn` | MUST | after runs that succeed, fail, retry and are cancelled queued or running, no hold remains | `admission` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `runs-job-and-returns-result` | MUST | 1.0 |  | a submitted job runs and its result is reported |  |
+| `idempotency-key-runs-once` | MUST | 1.0 |  | the same key twice gives one run and one execution |  |
+| `distinct-keys-distinct-runs` | MUST | 1.0 |  | different keys are different runs |  |
+| `failure-is-recorded` | MUST | 1.0 |  | a raising job ends failed with its error text and one attempt |  |
+| `retries-until-success` | MUST | 1.0 |  | a job that fails twice succeeds on the third attempt with retries=2 |  |
+| `retries-are-bounded` | MUST | 1.0 |  | a job that always fails stops after retries + 1 attempts |  |
+| `unknown-job-raises` | MUST | 1.0 |  | submitting an undefined job raises UnknownJob |  |
+| `cancel-before-start-never-runs` | MUST | 1.0 |  | a cancelled queued run does not execute |  |
+| `cancel-finished-run-is-noop` | MUST | 1.0 |  | cancelling a finished run leaves it as it was |  |
+| `params-arrive-unchanged` | MUST | 1.0 |  | nested parameters reach the handler as submitted |  |
+| `failing-run-does-not-affect-others` | MUST | 1.0 |  | one failed run leaves another run unharmed |  |
+| `cancel-running-run-frees-capacity` | MUST | 1.0 |  | cancelling a running run stops it: it ends cancelled, its capacity is released at once and admits new work, and its late result is discarded | `admission` |
+| `killed-worker-fails-run-and-frees-capacity` | MUST | 1.0 |  | a run whose worker dies ends failed, its capacity is released, and nothing the dead worker produces lands | `admission`, `fault-injection` |
+| `deadline-expiry-frees-capacity` | MUST | 1.0 |  | a run past its deadline ends failed with an error naming the deadline, releases its capacity without waiting for its body, and its late result is discarded | `admission`, `deadline` |
+| `restart-reconciles-runs-and-capacity` | MUST | 1.0 |  | after a restart a run that was executing is ended (never run a second time), no dead worker holds capacity or reports a result, and queued runs and idempotency keys survive | `admission`, `fault-injection` |
+| `retrying-run-keeps-its-hold` | MUST | 1.0 |  | a run between attempts is live: after a failed attempt it stays running and keeps its hold through the retry, then releases it when the retry succeeds | `admission` |
+| `capacity-returns-to-zero-after-churn` | MUST | 1.0 |  | after runs that succeed, fail, retry and are cancelled queued or running, no hold remains | `admission` |
 
 ### Features an adapter may declare
 

@@ -4,6 +4,8 @@
 name: example-siem-suite
 capabilities:
   detections:
+    versions: ["1.0"]
     adapter: hnx_modules.example_siem_suite.detections:make_engine
   notify:
+    versions: ["1.0"]
     adapter: hnx_modules.example_siem_suite.notify:make_sender

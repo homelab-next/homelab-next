@@ -148,6 +148,7 @@ GOVERNANCE = (
     "homelabnext/invariants/runner.py",
     "homelabnext/invariants/api.py",
     "homelabnext/modules/rules.py",
+    "homelabnext/modules/claims.py",  # claim matching: what the rules and the cutover refuse
     "homelabnext/golden/pins.py",
     "homelabnext/golden/tasks.py",  # the gate loads an overlay's own golden suites with it
     "homelabnext/models/store.py",

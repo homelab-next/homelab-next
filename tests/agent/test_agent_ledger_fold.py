@@ -100,8 +100,10 @@ def test_no_free_text_of_a_source_reaches_the_batch_or_the_store():
     assert value == canonical_json(
         {
             "blocked_on": None,
+            "folded_at": "2027-01-15T09:00:00Z",
             "id": _uid(1),
             "profile": None,
+            "reopened": 0,
             "report_digest": None,
             "report_pack_id": None,
             "status": "unknown",
@@ -152,7 +154,7 @@ def test_a_closed_item_is_retired_and_a_reopened_one_comes_back():
     assert NASTY not in canonical_json(store.history(profile, SCOPE, key))
 
 
-def test_a_finished_run_retires_its_live_key_and_an_unknown_one_is_counted():
+def test_a_finished_run_leaves_its_open_key_for_a_warm_one():
     store, profile = MemoryStore(), _coordinator()
     store.apply_updates(
         profile,
@@ -161,15 +163,24 @@ def test_a_finished_run_retires_its_live_key_and_an_unknown_one_is_counted():
     )
     feed = Feed([_job("run-1"), _job("Run.2")], "e-7")
     batch = _cycle(store, profile, jobs=feed)
-    assert batch.unrecorded == 1
-    assert ledger.entries(store, profile) == {"cursor-jobs": "e-7"}
+    assert batch.invalid == ("run-run-1",)
+    name = "runx-" + hashlib.sha256(b"Run.2").hexdigest()[:32]
+    assert sorted(ledger.entries(store, profile)) == [
+        "cursor-jobs",
+        "warm-run-run-1",
+        f"warm-{name}",
+    ]
 
 
 def test_a_run_id_that_is_no_slug_is_keyed_by_its_digest():
     feed = Feed([_job("Run.2")], "1")
     name = "runx-" + hashlib.sha256(b"Run.2").hexdigest()[:32]
     batch = fold({name: "x"}, now=NOW, jobs=feed)
-    assert (batch.updates[0]["op"], batch.updates[0]["key"]) == ("retire", name)
+    assert [(u["op"], u["key"]) for u in batch.updates] == [
+        ("retire", name),
+        ("add", f"warm-{name}"),
+        ("add", "cursor-jobs"),
+    ]
 
 
 def test_a_refused_batch_leaves_the_cursors_and_keys_as_they_were():
@@ -208,12 +219,11 @@ def test_a_large_feed_is_bounded_counted_and_taken_up_by_later_runs():
     feeds = {"projects": Feed(records, "200"), "jobs": Feed(jobs, "e-5")}
     first = _cycle(store, profile, **feeds)
     # a place is set aside for each changed cursor; a held source's stays empty
-    assert len(first.updates) == MAX_UPDATES - 1
-    assert first.held == ("projects",)
-    # the finished source moved; the held one kept its place
-    assert ledger.entries(store, profile)["cursor-jobs"] == "e-5"
-    assert "cursor-projects" not in ledger.entries(store, profile)
-    assert first.deferred == 200 - (MAX_UPDATES - 2)
+    assert len(first.updates) == MAX_UPDATES - 3  # one place for the newest time read
+    # the runs end after the items change, so they wait behind them
+    assert first.held == ("jobs", "projects")
+    assert "cursor-jobs" not in ledger.entries(store, profile)
+    assert first.deferred == 205 - (MAX_UPDATES - 3)
     for _ in range(3):
         batch = _cycle(store, profile, **feeds)
         assert len(batch.updates) <= MAX_UPDATES
@@ -227,8 +237,9 @@ def test_a_large_feed_is_bounded_counted_and_taken_up_by_later_runs():
 def test_the_longest_value_fits():
     job = _job("R" * 128, "cancelled", profile="profile:" + "a" * 120)
     item = ledger._job_item(job, "2027-01-15T10:00:00Z")
-    assert "R" * 128 in item.value and "a" * 120 in item.value and item.key.startswith("runx-")
-    assert len(item.value) <= 2000
+    text = canonical_json(item.value)
+    assert "R" * 128 in text and "a" * 120 in text and item.key.startswith("runx-")
+    assert len(text) <= 2000
     batch = fold({}, now=NOW, projects=Feed([_change(1, "in_progress")], "1"))
     assert max(len(u["value"]) for u in batch.updates) <= 2000
 
@@ -241,6 +252,7 @@ def test_an_empty_project_store_does_not_stop_the_other_source(tmp_path):
     batch = fold(live, now=NOW, projects=Feed(empty.changes, empty.cursor), jobs=Feed([job], "7"))
     assert [(u["op"], u["key"]) for u in batch.updates] == [
         ("retire", "run-run-1"),
+        ("add", "warm-run-run-1"),
         ("add", "cursor-jobs"),
     ]
     with pytest.raises(LedgerError, match="not a position"):

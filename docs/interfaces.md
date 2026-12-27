@@ -173,7 +173,7 @@ Check = Callable[[Mapping[str, Any]], Result]                           # the pl
 imports its package lazily). Current names, in that order: `registry`, `new`, `gen`, `detections`,
 `registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `parley`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
-`site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
+`evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
 `ssh-ca`, `lake`, `brief`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
@@ -492,7 +492,7 @@ schemas/<dir>/examples/<name>.<n>.json     at least one valid example per schema
 schemas/<dir>/negative/<name>.<n>.json     at least one example that MUST be rejected
 ```
 
-Directories: <!-- hnx:gen:fact:schema-dirs -->`agent`, `broker`, `codemode`, `conform`, `events`, `exercise`, `ids`, `ocsf`, `platform`, `records`, `registers`, `runner`, `status`, `strategy`, `workflows`<!-- /hnx:gen -->. A schema may also be named
+Directories: <!-- hnx:gen:fact:schema-dirs -->`agent`, `broker`, `codemode`, `conform`, `events`, `exercise`, `ids`, `ocsf`, `platform`, `records`, `registers`, `runner`, `status`, `strategy`, `telemetry`, `workflows`<!-- /hnx:gen -->. A schema may also be named
 `<name>.json` (`model_roles`, `decision_spec`, `service`) or `<class>.v1.json` (the OCSF subsets);
 `tests/schemas/test_schema_contracts.py` pins the exact set.
 JSON Schema draft 2020-12. Each schema file declares `title`, `description` and `$id`. Registers
@@ -509,10 +509,12 @@ change until its ADR is accepted):
 | `agent/golden_task` | 1.2 | `schemas/agent/golden_task.schema.json` | stable |
 | `agent/handoff` | 1.0 | `schemas/agent/handoff.schema.json` | stable |
 | `agent/injection_corpus` | 1.0 | `schemas/agent/injection_corpus.schema.json` | stable |
+| `agent/ledger_value` | 1.0 | `schemas/agent/ledger_value.schema.json` | draft |
 | `agent/pregate_output` | 1.0 | `schemas/agent/pregate_output.schema.json` | stable |
-| `agent/profile` | 1.7 | `schemas/agent/profile.schema.json` | stable |
+| `agent/profile` | 1.8 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
+| `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.7 | `schemas/broker/audit.schema.json` | stable |
 | `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
@@ -527,12 +529,12 @@ change until its ADR is accepted):
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
 | `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
-| `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
+| `conform/target` | 1.1 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.3 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
 | `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
-| `events/agent.job.finished` | 1.2 | `schemas/events/agent.job.finished.schema.json` | stable |
+| `events/agent.job.finished` | 1.3 | `schemas/events/agent.job.finished.schema.json` | stable |
 | `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
 | `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
 | `events/alert.created` | 1.4 | `schemas/events/alert.created.schema.json` | stable |
@@ -559,12 +561,13 @@ change until its ADR is accepted):
 | `ocsf/network_activity` | 1.1 | `schemas/ocsf/network_activity.v1.json` | stable |
 | `ocsf/novelty_finding` | 1.0 | `schemas/ocsf/novelty_finding.v1.json` | draft |
 | `ocsf/vulnerability_finding` | 1.2 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
-| `platform/agent_profile` | 1.2 | `schemas/platform/agent_profile.schema.json` | stable |
+| `platform/agent_profile` | 1.3 | `schemas/platform/agent_profile.schema.json` | stable |
 | `platform/ai_answer` | 1.0 | `schemas/platform/ai_answer.schema.json` | draft |
 | `platform/baseline_set` | 1.2 | `schemas/platform/baseline_set.schema.json` | stable |
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
 | `platform/capability` | 1.0 | `schemas/platform/capability.schema.json` | stable |
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
+| `platform/end_of_life` | 1.0 | `schemas/platform/end_of_life.schema.json` | stable |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
 | `platform/guest` | 1.13 | `schemas/platform/guest.schema.json` | stable |
@@ -582,7 +585,7 @@ change until its ADR is accepted):
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
-| `platform/script_header` | 1.1 | `schemas/platform/script_header.schema.json` | stable |
+| `platform/script_header` | 1.2 | `schemas/platform/script_header.schema.json` | stable |
 | `platform/service` | 2.20 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
@@ -618,7 +621,7 @@ change until its ADR is accepted):
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
-| `status/orchestration_export` | 1.2 | `schemas/status/orchestration_export.schema.json` | stable |
+| `status/orchestration_export` | 1.3 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
 | `status/views` | 1.28 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
@@ -627,6 +630,7 @@ change until its ADR is accepted):
 | `strategy/requirement` | 2.0 | `schemas/strategy/requirement.schema.json` | stable |
 | `strategy/rfi` | 2.0 | `schemas/strategy/rfi.schema.json` | stable |
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
+| `telemetry/agent_span` | 1.0 | `schemas/telemetry/agent_span.schema.json` | draft |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
 | `workflows/pack` | 1.2 | `schemas/workflows/pack.schema.json` | stable |
 | `workflows/stackstorm` | 1.4 | `schemas/workflows/stackstorm.schema.json` | stable |
@@ -654,8 +658,21 @@ change until its ADR is accepted):
   is not checked against the earlier major.
 - Python API: a name listed in section 2.1 follows SemVer once `1.0` ships; before that, a change
   to a listed signature needs a note in `CHANGELOG.md` under "Changed".
-- Capability contracts: a conformance check is never removed; it may be added. A new check ships
-  with a fake update in the same change.
+- Capability contracts (ADR-0041): each suite has a `MAJOR.MINOR.PATCH` version, frozen with its
+  surface and the digest of its code in `conformance/versions/<capability>.json`. The code is the
+  suite, its protocol, helpers and fakes, and the `homelabnext` modules those import directly; a
+  change deeper in the library is not seen by the digest, and the mutants are what catch it. A
+  library helper behind a re-export (`FakeLake`, `FakeSender`, `Notifier`, `runtime_labels`) is
+  outside it too. A conformance check is never removed within a major; it may be added, in a new
+  minor. A new check ships with a fake update in the same change. `tools/contract_check.py`
+  (`make gates`) refuses a change the version and lock do not say: raise `Suite.version`, then run
+  `hnx conform versions freeze <capability>`. A security fix may be `retroactive="<reason>"`, which
+  binds every version of its major and is from then on frozen like any other check; it must be
+  listed under Security in the changelog.
+- Operator review tier for contracts (ADR-0041 decision 9): a change to `conformance/versions/`,
+  a retroactive check, or anything in the import closure of the suites of the privileged slots
+  (`secrets`, `idp`, `edge`, `broker`, `broker-tokens`, `orchestration`, `orchestration-features`,
+  `records`). `.github/CODEOWNERS` lists those paths, and a test holds the list to the closures.
 - ADRs are append-only. A reversal is a new ADR that supersedes the old one.
 
 ## 7. Extending this page

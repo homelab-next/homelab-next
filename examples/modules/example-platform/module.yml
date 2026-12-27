@@ -44,43 +44,52 @@ provides:
   slots:
     secrets:
       adapter: hnx_modules.example_platform.secrets:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [json], export: role:example_platform, import: role:example_platform}
     idp:
       adapter: hnx_modules.example_platform.idp:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [json], export: role:example_platform, import: role:example_platform}
     edge:
       adapter: hnx_modules.example_platform.edge:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
     dns:
       adapter: hnx_modules.example_platform.dns:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [zone-file], export: role:example_platform, import: role:example_platform}
     backup:
       adapter: hnx_modules.example_platform.backup:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [object-tree], export: role:example_platform, import: role:example_platform}
     events:
       formats:
         - {format: cloudevents, version: '1.0'}
       adapter: hnx_modules.example_platform.events:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [jsonl], export: role:example_platform, import: role:example_platform}
     broker:
       formats:
         - {format: action-request, version: '1.0'}
       adapter: hnx_modules.example_platform.broker:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [jsonl], export: role:example_platform, import: role:example_platform}
     records:
       formats:
         - {format: markdown-records, version: '1.0'}
       adapter: hnx_modules.example_platform.records:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [markdown-tree], export: role:example_platform, import: role:example_platform}
     orchestration:
       adapter: hnx_modules.example_platform.orchestration:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [jsonl], export: role:example_platform, import: role:example_platform}
 contributes:

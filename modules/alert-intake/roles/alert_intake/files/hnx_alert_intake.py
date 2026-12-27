@@ -7,7 +7,7 @@
 #   owner: operator
 #   trigger: [role:alert_intake]
 #   inputs: alert.created events posted to /v1/alerts (bearer token), the cases adapter named by the environment, the state file
-#   outputs: a text file of when each serious alert entered the case store (only when one is named), alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines
+#   outputs: a text file of when each serious alert entered the case store (only when one is named), alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert, and a second one for an alert still new after a set time (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines
 #   installs_to: /usr/local/libexec/homelabnext/hnx-alert-intake
 #   exit:
 #     "0": stopped on SIGTERM
@@ -39,6 +39,10 @@ One event is one ``homelabnext.alert.created`` document (CloudEvents structured 
   the alert chose those.  The webhook is answered first, so in practice there is one attempt: a post
   that fails is one log line, and the SIEM does not deliver an answered event again.  The agent the
   next alert starts, or one on a schedule of its own, reads the waiting alerts itself.
+* **A second look** (off unless ``ALERT_INTAKE_EVENT_SECOND_LOOK_MIN`` is above 0): that many minutes later
+  the event is posted once more under an id of its own, when the alert is still new in the case store (or
+  the store cannot be asked), for an agent whose first look came before the events behind the alert could be
+  read.  Alerts close together share one.  What waits is kept in memory only: a restart loses it.
 
 The cases adapter is the site's: ``ALERT_INTAKE_CASES_ADAPTER`` is ``package.module:factory`` and
 its settings are the JSON object in ``ALERT_INTAKE_CASES_CONFIG_FILE``; the directory the adapter is
@@ -47,6 +51,7 @@ installed in is ``ALERT_INTAKE_ADAPTER_PATH`` and the one holding the shared lib
 
 from __future__ import annotations
 
+import collections
 import datetime
 import hashlib
 import hmac
@@ -99,6 +104,12 @@ ALERT_EVENT_SEVERITY = {
     "critical": "critical",
 }
 ALERT_EVENT_TIMEOUT = 5  # seconds; the webhook is answered before the post
+#: the second event: what its id adds to the SIEM event's ('#' is no character of an event id, so no
+#: SIEM event makes the same one), how close together alerts share one, and the bounds of what waits
+SECOND_LOOK_MARK = "#second-look"
+SECOND_LOOK_FOLD_S = 60
+SECOND_LOOK_BATCHES = 64  # an hour's delay in minute-long batches, and some
+SECOND_LOOK_IDS = 100  # alerts of one batch whose status is asked
 MAX_BODY = 256 * 1024
 MAX_SEEN = 5000
 #: how far back the metrics file lists serious alerts, and how often it is written without an event
@@ -241,18 +252,18 @@ def alert_details(data: dict[str, Any]) -> dict[str, str]:
     return {k: _plain(v) for k, v in out.items() if v}
 
 
-def alert_event(event: dict[str, Any], alert_id: str) -> dict[str, Any] | None:
+def alert_event(event: dict[str, Any], alert_id: str, mark: str = "") -> dict[str, Any] | None:
     """The ``homelabnext.ops.alert.firing`` document for a new alert, or None when the case store's
     id is not in the schema's form (nothing is rewritten).  Nothing of the SIEM's event but its
     severity and time goes in, and its id only hashed: the event starts an agent, and alert text is
     chosen by whoever caused the alert.  The id is the one
     ``homelabnext.events.envelope.derive_event_id`` makes of the SIEM event's id (a test holds the
-    two equal), so a retry posts the same id."""
+    two equal), so a retry posts the same id.  ``mark`` gives the same document an id of its own."""
     alert_id = str(alert_id)
     if not _INSTANCE.fullmatch(alert_id):
         return None
     material = json.dumps(
-        [ALERT_EVENT_TYPE, ALERT_EVENT_SOURCE, "", event["id"]], separators=(",", ":")
+        [ALERT_EVENT_TYPE, ALERT_EVENT_SOURCE, "", event["id"] + mark], separators=(",", ":")
     )
     when = _utc(event["time"])
     return {
@@ -343,6 +354,101 @@ def entered_metrics(records: list[dict[str, Any]], now: float) -> str:
     return "\n".join(lines) + "\n"
 
 
+class _Batch:
+    """What one second event stands for."""
+
+    def __init__(self, opened: float, due: float):
+        self.opened, self.due = opened, due
+        self.docs: dict[str, dict[str, Any]] = {}  # the second event of each, by alert id
+        self.more = False  # it also holds alerts that are not in docs
+
+
+class SecondLook:
+    """Posts an alert's event once more after ``delay_s``, if the alert is still new then.  One
+    worker (:meth:`run`) over a bounded queue; alerts within :data:`SECOND_LOOK_FOLD_S` of a batch's
+    first share its one event.  In memory only."""
+
+    def __init__(self, store: Any, poster: Any, delay_s: float, clock: Any = time.monotonic):
+        self.store, self.poster, self.delay_s, self.clock = store, poster, delay_s, clock
+        self._batches: collections.deque[_Batch] = collections.deque()
+        self._wake = threading.Condition()
+        self._stopped = False
+
+    def add(self, alert_id: str, doc: dict[str, Any]) -> None:
+        with self._wake:
+            now = self.clock()
+            batch = self._batches[-1] if self._batches else None
+            if batch is None or (
+                now - batch.opened >= SECOND_LOOK_FOLD_S
+                and len(self._batches) < SECOND_LOOK_BATCHES
+            ):
+                batch = _Batch(now, now + self.delay_s)
+                self._batches.append(batch)
+                self._wake.notify()
+            if len(batch.docs) < SECOND_LOOK_IDS:
+                batch.docs[alert_id] = doc
+            else:
+                batch.more = True
+
+    def run_due(self) -> float | None:
+        """Send what is due; the seconds until the next is, or None when nothing waits."""
+        while True:
+            with self._wake:
+                if self._stopped or not self._batches:
+                    return None
+                wait = self._batches[0].due - self.clock()
+                if wait > 0:
+                    return wait
+                batch = self._batches.popleft()
+            self._send(batch)
+
+    def _send(self, batch: _Batch) -> None:
+        """One event for the batch: that of its first alert still new.  Never raises."""
+        chosen = None
+        for alert_id, doc in batch.docs.items():
+            try:
+                if self.store.get_alert(alert_id).status != "new":
+                    continue
+            except Exception as exc:
+                # one agent run too many is harmless, a missed alert is not
+                LOG.error(
+                    "alert %s: status not read (%s), second event sent anyway",
+                    alert_id, type(exc).__name__,
+                )  # fmt: skip
+            chosen = alert_id, doc
+            break
+        if chosen is None and batch.more:
+            chosen = next(iter(batch.docs.items()))
+        if chosen is None:
+            return
+        try:
+            self.poster(chosen[1])
+        except Exception as exc:
+            LOG.error("second event for alert %s not posted: %s", chosen[0], _why(exc))
+
+    def run(self) -> None:
+        """The worker: until :meth:`stop`."""
+        while not self._stopped:
+            wait = self.run_due()
+            with self._wake:
+                if not self._stopped and (wait is not None or not self._batches):
+                    self._wake.wait(wait)
+
+    def stop(self) -> None:
+        with self._wake:
+            self._stopped = True
+            if self._batches:
+                LOG.info("%d second look(s) still waiting are dropped", len(self._batches))
+            self._wake.notify_all()
+
+
+def _why(exc: Exception) -> str:
+    """The status or the class only: a message could carry a reply's body or the URL."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    return type(exc).__name__
+
+
 class Intake:
     """The event handler: a case store, a pager, an optional event poster and the policy, with no
     network of its own."""
@@ -358,9 +464,11 @@ class Intake:
         promote_min: str = "",
         canary_prefix: str = "det:canary",
         poster: Any = None,
+        second_look: SecondLook | None = None,
     ):
         self.store, self.pager, self.state = store, pager, state
         self.poster = poster
+        self.second_look = second_look
         self._posting: set[str] = set()  # event ids whose post is under way
         self.allowed_source = allowed_source
         if page_min not in SEVERITY_RANK or (promote_min and promote_min not in SEVERITY_RANK):
@@ -460,6 +568,9 @@ class Intake:
                 LOG.error("event %s: the alert id is not in the event's form, nothing posted", eid)
                 outcome = "skipped"
             else:
+                if self.second_look:  # before the post: a failed one needs the second all the more
+                    again = alert_event(event, alert_id, SECOND_LOOK_MARK)
+                    self.second_look.add(str(alert_id), again)
                 outcome = self.poster(doc)
             try:
                 with self._lock:
@@ -469,13 +580,7 @@ class Intake:
             except Exception as exc:  # it stays owed: a redelivery posts the same id and body
                 LOG.error("event %s: outcome %s not saved: %s", eid, outcome, type(exc).__name__)
         except Exception as exc:
-            # the status or the class only: a message could carry a reply's body or the URL
-            why = (
-                f"HTTP {exc.code}"
-                if isinstance(exc, urllib.error.HTTPError)
-                else type(exc).__name__
-            )
-            LOG.error("event for alert %s of event %s not posted: %s", alert_id, eid, why)
+            LOG.error("event for alert %s of event %s not posted: %s", alert_id, eid, _why(exc))
         finally:
             if mine:
                 with self._lock:
@@ -660,12 +765,18 @@ def build() -> tuple[Intake, http.server.ThreadingHTTPServer]:
     )
     event_url = os.environ.get("ALERT_INTAKE_EVENT_URL", "")
     poster = None
+    minutes = int(os.environ.get("ALERT_INTAKE_EVENT_SECOND_LOOK_MIN") or 0)
+    if not 0 <= minutes <= 60:
+        raise ValueError("the second look is 0 to 60 minutes")
     if event_url:
         poster = make_poster(
             event_url,
             os.environ.get("ALERT_INTAKE_EVENT_TOKEN", ""),
             os.environ.get("ALERT_INTAKE_EVENT_CA_FILE") or None,
         )
+    second_look = None
+    if poster and minutes:
+        second_look = SecondLook(store, poster, minutes * 60)
     intake = Intake(
         store, pager, State(_env("ALERT_INTAKE_STATE_FILE")),
         allowed_source=_env("ALERT_INTAKE_ALLOWED_SOURCE"),
@@ -673,6 +784,7 @@ def build() -> tuple[Intake, http.server.ThreadingHTTPServer]:
         promote_min=os.environ.get("ALERT_INTAKE_PROMOTE_MIN", ""),
         canary_prefix=os.environ.get("ALERT_INTAKE_CANARY_PREFIX", "det:canary"),
         poster=poster,
+        second_look=second_look,
     )  # fmt: skip
     server = http.server.ThreadingHTTPServer(
         (_env("ALERT_INTAKE_LISTEN_HOST"), int(_env("ALERT_INTAKE_LISTEN_PORT"))),
@@ -708,8 +820,12 @@ def main() -> int:
     metrics = os.environ.get("ALERT_INTAKE_METRICS_FILE", "")
     if metrics:
         threading.Thread(target=_publish_forever, args=(intake, metrics), daemon=True).start()
+    if intake.second_look:
+        threading.Thread(target=intake.second_look.run, daemon=True).start()
     LOG.info("listening on %s:%s", *server.server_address[:2])
     server.serve_forever()
+    if intake.second_look:
+        intake.second_look.stop()  # a daemon thread: nothing waits for it
     return 0
 
 

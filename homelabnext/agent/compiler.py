@@ -47,10 +47,11 @@ import json
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from homelabnext import tlp
+from homelabnext import _wrap_up, tlp
 from homelabnext.grants import TIER_RANK
 from homelabnext.ids import IdError, Resolver, UnresolvedId, parse
 from homelabnext.registry.model_tlp import data_tier_of, tier_disagreement
@@ -82,6 +83,9 @@ from .readers import (
 from .schemas import schema_errors
 
 BUDGET_KEYS = ("max_input_tokens", "max_output_tokens", "max_runtime_s", "max_tool_calls")
+#: the budgets a profile may leave out (ADR-0047 decision 6): compiled only when stated, so a
+#: profile without them keeps its bytes and digest
+RUN_BUDGET_KEYS = ("max_cost_usd", "wrap_up_tools", "wrap_up_calls")
 #: an MCP catalog id (``schemas/platform/mcp_server.schema.json`` ``slug``)
 _SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
@@ -374,22 +378,68 @@ def _ceiling_excess(inner: Mapping[str, Any], outer: Mapping[str, Any]) -> list[
     """Ways ``inner`` (a ceiling) is wider than ``outer``."""
     out = [f"ceiling wider than the policy: {p}" for p in check_ceiling(inner, outer)]
     ib, ob = inner.get("budgets") or {}, outer.get("budgets") or {}
-    for k in BUDGET_KEYS:
-        if k in ob and (k not in ib or not isinstance(ib[k], int) or ib[k] > ob[k]):
+    for k in (*BUDGET_KEYS, *RUN_BUDGET_KEYS):
+        if k in ob and (k not in ib or not _within(k, ib[k], ob[k])):
             out.append(f"ceiling wider than the policy: budgets.{k} is not within {ob[k]}")
     return out
+
+
+def _within(key: str, value: Any, cap: Any) -> bool:
+    """Whether the budget ``value`` is of its kind and not above ``cap``."""
+    if key in BUDGET_KEYS:  # the four: a ceiling of any number, a float too, as before
+        return isinstance(value, int) and not value > cap
+    if key == "wrap_up_tools":  # a ceiling is an allow-list: a token's limits are not its
+        names = all(
+            isinstance(v, list) and all(isinstance(t, str) for t in v) for v in (value, cap)
+        )
+        return names and set(value) <= set(cap)
+    return not (_budget_problem(key, value) or _budget_problem(key, cap)) and value <= cap
+
+
+def _budget_problem(key: str, v: Any) -> str | None:
+    if key == "wrap_up_tools":
+        ok = (
+            isinstance(v, list)
+            and all(isinstance(t, str) for t in v)
+            and _wrap_up.tools_ok(sorted(set(v)))
+        )
+        if ok:
+            return None
+        return (
+            f"budgets.{key} must be a list of at most {_wrap_up.MAX_NAMES} tool names, "
+            f"{_wrap_up.MAX_CHARS} characters in all"
+        )
+    if key == "max_cost_usd":
+        # six decimals at most: what a run token carries (homelabnext.orchestration.trace)
+        ok = (
+            isinstance(v, int | float)
+            and not isinstance(v, bool)
+            and 0 <= v <= 1_000_000_000
+            and Decimal(repr(v)).as_tuple().exponent >= -6
+        )
+        return None if ok else f"budgets.{key} must be a number from 0, at most six decimals"
+    floor = 0 if key in ("max_tool_calls", "wrap_up_calls") else 1
+    if not isinstance(v, int) or isinstance(v, bool) or v < floor:
+        return f"budgets.{key} must be an integer >= {floor}"
+    if key == "wrap_up_calls" and v > 2**53 - 1:  # what a run token carries
+        return f"budgets.{key} must be at most 2^53-1"
+    return None
 
 
 def check_budgets(budgets: Any, cap: Mapping[str, Any] | None = None) -> list[str]:
     if not isinstance(budgets, Mapping):
         return ["budgets must be a mapping with " + ", ".join(BUDGET_KEYS)]
     problems = []
-    for k in BUDGET_KEYS:
+    for k in (*BUDGET_KEYS, *RUN_BUDGET_KEYS):
+        if k in RUN_BUDGET_KEYS and k not in budgets:
+            if cap and k in cap:  # unstated would mean no limit, or the default: refused
+                problems.append(f"budgets.{k} must be stated: the ceiling caps it")
+            continue
         v = budgets.get(k)
-        floor = 0 if k == "max_tool_calls" else 1
-        if not isinstance(v, int) or isinstance(v, bool) or v < floor:
-            problems.append(f"budgets.{k} must be an integer >= {floor}")
-        elif cap and k in cap and v > cap[k]:
+        bad = _budget_problem(k, v)
+        if bad:
+            problems.append(bad)
+        elif cap and k in cap and not _within(k, v, cap[k]):
             problems.append(f"budgets.{k}={v} exceeds the ceiling budget {cap[k]}")
     return problems
 
@@ -516,7 +566,11 @@ def compile_profile(
         "memory_scopes": sorted(set(spec.get("memory_scopes", []))),
         "data_tier": spec["data_tier"],
         **({"tlp_ceiling": tlp_ceiling} if tlp_ceiling is not None else {}),
-        "budgets": {k: spec["budgets"][k] for k in BUDGET_KEYS},
+        "budgets": {
+            k: sorted(set(v)) if isinstance(v, list) else v
+            for k, v in spec["budgets"].items()
+            if k in BUDGET_KEYS or k in RUN_BUDGET_KEYS
+        },
         "budget_mode": spec.get("budget_mode", "enforce"),
         "reads_untrusted": reads,
     }

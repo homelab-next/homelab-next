@@ -44,6 +44,7 @@ contributes:
     profile: profile:core-staff-scorecard
     charter: agents/core-staff-scorecard.md
     spec: agents/core-staff-scorecard.spec.yml
+    evals: agents/core-staff-scorecard.evals.yml
     needs:
     - cap: cap:cases
       access: read

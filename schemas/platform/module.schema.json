@@ -565,6 +565,12 @@
       "pattern": "^[0-9]+\\.[0-9]+$(?!\\n)",
       "description": "MAJOR.MINOR of a contract: met by the same major and an equal or higher minor."
     },
+    "claimed_version": {
+      "type": "string",
+      "maxLength": 16,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$(?!\\n)",
+      "description": "A claimed contract version: MAJOR.MINOR without leading zeros."
+    },
     "schema_id": {
       "type": "string",
       "maxLength": 200,
@@ -1225,6 +1231,15 @@
         "features": {
           "$ref": "#/$defs/features"
         },
+        "contract_versions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/claimed_version"
+          },
+          "minItems": 1,
+          "description": "The contract versions the provider claims, equal to the versions of its conformance target's binding (ADR-0041 decision 4)."
+        },
         "conformance": {
           "type": "object",
           "additionalProperties": false,
@@ -1693,6 +1708,10 @@
         },
         "context_manifest": {
           "$ref": "#/$defs/rel_path"
+        },
+        "evals": {
+          "$ref": "#/$defs/rel_path",
+          "description": "The agent's task-eval suite (agent/task_eval, ADR-0047 decision 9); `hnx evals check` fails for an agent without one."
         },
         "prompts": {
           "type": "object",

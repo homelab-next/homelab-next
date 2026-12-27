@@ -30,6 +30,7 @@ provides:
   slots:
     agent-runtime:
       adapter: hnx_modules.example_agent_runtime.agent_runtime:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
 contributes:
   roles:

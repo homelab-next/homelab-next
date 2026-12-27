@@ -564,10 +564,19 @@ def run_check(
     scored = rec
     if hits and min(hits) < rec.steps[0].started_at:  # a slow manager clock; the marker is ours
         scored = replace(rec, steps=(replace(rec.steps[0], started_at=min(hits)),))
-    telemetry = Telemetry({(target, 1): sent})
-    step = score(scored, Findings(rows, newest), telemetry, grace=grace).steps[0]
+    # this check watched the alert file itself: ``newest`` is its own proof of having caught up, so
+    # the scorer is asked without its lake waiting rules
+    telemetry = Telemetry({(target, 1): sent}, {(target, 1): 1})
+    end = finished + grace
+    step = score(
+        scored, Findings(rows), telemetry,
+        now=end, grace=grace, slack=timedelta(0), settle=timedelta(0),
+    ).steps[0]  # fmt: skip
+    verdict, seen_rules = step.verdict, list(step.detection_ids)
+    if verdict != "not_run" and (newest is None or newest < end):
+        verdict, seen_rules = "not_yet", []
     seconds = None
-    if step.verdict == "caught":
+    if verdict == "caught":
         seconds = max(0.0, (min(hits) - started).total_seconds())
     result = {
         "run_id": run_id,
@@ -579,8 +588,8 @@ def run_check(
         "started_at": started.isoformat(timespec="seconds"),
         "scored_at": now().isoformat(timespec="seconds"),
         "window_minutes": window.total_seconds() / 60,
-        "verdict": step.verdict,
-        "rules_seen": list(step.detection_ids),
+        "verdict": verdict,
+        "rules_seen": seen_rules,
         "seconds_to_alert": seconds,
         "cleanup": cleanup,
         "marker": marker,

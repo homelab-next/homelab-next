@@ -9,6 +9,7 @@
 #   invariant: [F-17]
 #   inputs: runtime configs (ansible, compose, examples, generators, conformance targets, goldens)
 #   outputs: one line per workstation-shaped reference or stale allowlist entry
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": a workstation reference or a stale allowlist entry

@@ -1,0 +1,9 @@
+{
+  "profile": "profile:responder",
+  "period": "2027-01",
+  "counts": {
+    "completed": 3
+  },
+  "exceptions": 0,
+  "tlp": "red"
+}

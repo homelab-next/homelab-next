@@ -1049,3 +1049,17 @@ def test_the_body_reports_nothing_without_the_url_or_the_credential(tmp_path, hu
         extra_argv=("--activity-url", url, "--activity-allow-plain-http"),
     )
     assert h.seen == [] and not (tmp_path / "out" / activity.SPOOL_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("args", "code"), [(["--check", "no-such-check"], 2), (["--variant", "stock"], 1)]
+)
+def test_the_tool_does_not_pass_a_run_of_nothing(args, code, tmp_path, capsys):
+    """A mistyped --check, or a selection the variant has no check of, is not a pass."""
+    tool = _load("hermes_tool", ROOT / "tools" / "agent_runtime_hermes.py")
+    for name in ("venv", "tree", "stock"):
+        (tmp_path / name).mkdir()
+    if code == 1:
+        args = [*args, "--check", "turn-cap-is-a-class"]
+    assert tool.main(["run", "--work", str(tmp_path), *args]) == code
+    assert "check" in capsys.readouterr().err

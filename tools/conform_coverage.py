@@ -8,6 +8,7 @@
 #   trigger: [make:conform-check]
 #   inputs: the conformance suites and the target (--target, default fake)
 #   outputs: build/conform-report.json and a summary on stdout
+#   input_args: [--root]
 #   exit:
 #     "0": all capabilities pass
 #     "1": some capability lacks a passing test

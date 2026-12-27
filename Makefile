@@ -155,6 +155,8 @@ hermetic-lint:
 schemas:
 	$(PY) $(SCHEMA_CHECK) --strict $(if $(BASE),--base $(BASE))
 	$(PY) -m homelabnext.schemas --check
+	$(PY) tools/in_house_check.py $(if $(BASE),--base $(BASE))
+	$(PY) tools/fuzz_coverage.py
 
 # endpoints come from the registry; role and playbook rules come from the role interface;
 # `custom check` fails on an unowned or expired customization; the system and capability pages
@@ -173,6 +175,7 @@ gates:
 	$(PY) tools/table_name_lint.py .
 	$(PY) tools/prompt_egress_vectors.py --check
 	$(PY) tools/allowlist_ratchet.py .
+	$(PY) tools/contract_check.py $(if $(BASE),--base $(BASE))
 	$(PY) $(ROLE_LINT) $(ROLES)
 	$(PY) $(ROLE_LINT) --playbook $(PLAYBOOKS) --inventory ansible/inventory/example/hosts.yml
 	$(PY) -m homelabnext.cli custom check
@@ -182,6 +185,7 @@ gates:
 	$(PY) -m homelabnext.cli docs facts check
 	$(PY) -m homelabnext.cli codemode gen --check
 	$(PY) -m homelabnext.cli golden codemode --check $(CODEMODE_GOLDEN)
+	$(PY) -m homelabnext.cli evals check
 	$(PY) -m homelabnext.cli status catalog check
 	$(PY) -m homelabnext.cli status views check
 	$(PY) -m homelabnext.cli graph check
@@ -268,7 +272,7 @@ models-check:
 	$(PY) -m homelabnext.cli models serving check $(SERVING)/serving.yml $(SERVING)
 	$(PY) -m homelabnext.cli gen gateway render $(SERVING)/gateway.yml $(SERVING)/gateway --check
 
-# the LLM gateway config (LiteLLM) is generated from the role table and the agent
+# the LLM gateway config is generated from the role table and the agent
 # profiles: no drift, and no local-only or agent role can reach a cloud model (docs/llm-gateway.md)
 GATEWAY_SPEC := compose/lab-in-a-box/config/llm-gateway/gateway.yml
 # the conformance gateway spec (ADR-0038 decision 7): rendered only with the test-only option
@@ -401,6 +405,14 @@ models-report:
 models-eval:
 	@test -n "$(REGISTRY)" || { echo "usage: make models-eval REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>]"; exit 2; }
 	$(PY) -m homelabnext.cli golden pins report --roles $(MODEL_ROLES) --registry $(REGISTRY) --report build/models/eval.json
+
+# ADR-0047 decision 9: after changing an agent, its prompt, suite or a pin, regenerate the fake
+# report `gates` checks (`hnx evals run`).  This target is LIVE, never in CI: the harness mode
+# against the real models through the gateway; the runner mode is not built yet.
+.PHONY: agent-evals
+agent-evals:
+	@test -n "$(REGISTRY)" || { echo "usage: make agent-evals REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>] [KEY_ENV=<var>] [PROMPT_CHECK=<settings.json>]"; exit 2; }
+	$(PY) -m homelabnext.cli evals run --registry $(REGISTRY) --roles $(MODEL_ROLES) $(if $(KEY_ENV),--key-env $(KEY_ENV)) $(if $(PROMPT_CHECK),--prompt-check $(PROMPT_CHECK)) --report build/evals/report.json
 
 # LIVE, never in CI: the egress canary against one real role (docs/compute-model.md, "The egress
 # canary"); CI runs it against the fake inside models-check and in tests
@@ -536,6 +548,7 @@ conform:
 # the frozen ones of tools/experimental.yml) lacks a passing test
 conform-check:
 	$(PY) tools/conform_coverage.py
+	$(PY) -m homelabnext.cli conform matrix run --job precheck
 
 spdx:
 	$(PY) tools/check_spdx.py

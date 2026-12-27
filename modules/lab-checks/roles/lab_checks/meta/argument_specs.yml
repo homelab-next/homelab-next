@@ -27,6 +27,26 @@ argument_specs:
         type: str
         description: "Optional 'secret:' reference of a CA certificate (PEM) the probes verify internal TLS services with; empty for none."
         default: ''
+      lab_checks_catalog_token_url:
+        type: str
+        description: "The OpenID provider's token endpoint (https; plain http only to this machine) for the lake-table probes' client; empty: no sign-in."
+        default: ''
+      lab_checks_catalog_client_id:
+        type: str
+        description: "The probes' catalog client id; empty: no sign-in."
+        default: ''
+      lab_checks_catalog_client_secret_ref:
+        type: str
+        description: "secret:<name> of that client's secret."
+        default: ''
+      lab_checks_catalog_client_scope:
+        type: str
+        description: "Optional scope asked for with the token."
+        default: ''
+      lab_checks_catalog_client_audience:
+        type: str
+        description: "Optional audience asked for with the token."
+        default: ''
       lab_checks_notify_ceiling:
         type: str
         description: The page channel's TLP ceiling (a page above it is withheld); red only for a channel only the operators read.

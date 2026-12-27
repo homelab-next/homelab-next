@@ -27,6 +27,7 @@ from conformance.suites import dns as dns_suite
 from homelabnext.conform.adapters import dns_zone as adapter
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
@@ -246,7 +247,7 @@ def test_the_dns_suite_passes_through_the_target(monkeypatch):
         factory = _target_factory()
         # the lab reaches the API over http: a copy of the target sets allow_plaintext (loopback
         # here, which the adapter accepts as it is)
-        results = run_checks(dns_suite.SUITE, factory)
+        results = claimed_checks(MODULE / "conformance" / "target.yml", "dns", factory)
         left = sorted(srv.zones)
         signed_in = srv.logins
     assert sorted(r.check for r in results if r.status != "pass") == []

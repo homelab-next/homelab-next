@@ -1,0 +1,5 @@
+go test fuzz v1
+string("{\"aud\":\"svc:broker\",\"budgets\":{\"max_cost_usd\":1E2,\"max_input_tokens\":1,\"max_output_tokens\":1,\"max_runtime_s\":1,\"max_tool_calls\":1},\"exp\":2,\"iat\":1,\"kid\":\"test-1\",\"profile\":\"profile:p\",\"run_id\":\"r\",\"trace_id\":\"aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb\"}")
+bool(true)
+uint(0)
+byte(0x41)

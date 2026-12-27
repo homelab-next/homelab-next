@@ -67,3 +67,18 @@
       {{ gateway_app | combine({'compose_app_spec': {'services': {'gateway': {'ipv4_address': gateway_container_address}}}}, recursive=true) }}
   when: gateway_container_address | length > 0
   tags: [health, backup, restore, export, upgrade]
+
+# only when the site sets something: without the flag the gateway enforces its built-in settings, and
+# an image built before the flag still starts
+- name: Point the gateway at the prompt check's settings
+  ansible.builtin.set_fact:
+    gateway_app: >-
+      {{ gateway_app | combine({'compose_app_spec': {'services': {'gateway': {
+           'command': gateway_app.compose_app_spec.services.gateway.command
+                      + ['-prompt-check', gateway_container_config_dir ~ '/' ~ gateway_prompt_check_file],
+           'volumes': gateway_app.compose_app_spec.services.gateway.volumes
+                      + ([gateway_prompt_check_hold_dir ~ ':' ~ gateway_prompt_check_hold_dir,
+                          gateway_prompt_check_release_dir ~ ':' ~ gateway_prompt_check_release_dir ~ ':ro']
+                         if gateway_prompt_check_operator_uids | length > 0 else [])}}}}, recursive=true) }}
+  when: gateway_prompt_check_on | bool
+  tags: [health, backup, restore, export, upgrade]

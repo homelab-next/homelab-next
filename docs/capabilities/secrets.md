@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.secrets`](../../conformance/suites/secrets.py) (15 checks: 15 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/secrets.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `secrets`: a versioned key-value store with leases.
@@ -29,6 +37,16 @@ The single most important property is negative: **no value ever appears in an er
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `SecretStore.put` | 1.0 |  |
+| `SecretStore.get` | 1.0 |  |
+| `SecretStore.delete` | 1.0 |  |
+| `SecretStore.list` | 1.0 |  |
+| `SecretStore.lease` | 1.0 |  |
+| `SecretStore.lease_valid` | 1.0 |  |
+| `SecretStore.revoke` | 1.0 |  |
 
 ### `SecretStore` (Protocol)
 
@@ -190,23 +208,23 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `put-get-roundtrip` | MUST | the stored mapping is read back unchanged |  |
-| `versions-increase-and-stay-readable` | MUST | every put is a new version; old ones remain |  |
-| `missing-secret-raises` | MUST | an absent path or version raises SecretNotFound; versions are ints from 1 (0, -1, True, 1.0 and '2' name none) |  |
-| `delete-removes-all-versions` | MUST | after delete no version is readable and the path is not listed; deleting again raises |  |
-| `put-after-delete-starts-fresh` | MUST | writing a deleted path again starts a new history at version 1; no deleted version returns |  |
-| `list-omits-deleted-paths` | MUST | a deleted path is listed under no prefix: not its own, its parent's or the empty one |  |
-| `stored-data-is-a-copy` | MUST | changing the mapping given to put, or one get or lease returned, changes neither the secret nor what anyone else reads |  |
-| `invalid-paths-rejected` | MUST | empty segments and '..' are refused |  |
-| `errors-never-contain-values` | MUST | no error - message, repr, attributes, cause chain or traceback - includes a secret value |  |
-| `repr-is-redacted` | MUST | repr/str of a returned secret hides the value |  |
-| `list-returns-paths-only` | MUST | listing shows sorted paths and never values |  |
-| `lease-ttl-must-be-positive` | MUST | a zero, negative or non-finite (nan, inf) ttl is refused |  |
-| `lease-expires` | MUST | a lease is invalid after its ttl (clock hook if offered, else real time; never skipped) |  |
-| `unknown-lease-invalid` | MUST | a lease id the store never issued is not valid |  |
-| `revoke-ends-lease` | MUST | a revoked lease is invalid; revoking twice is harmless |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `put-get-roundtrip` | MUST | 1.0 |  | the stored mapping is read back unchanged |  |
+| `versions-increase-and-stay-readable` | MUST | 1.0 |  | every put is a new version; old ones remain |  |
+| `missing-secret-raises` | MUST | 1.0 |  | an absent path or version raises SecretNotFound; versions are ints from 1 (0, -1, True, 1.0 and '2' name none) |  |
+| `delete-removes-all-versions` | MUST | 1.0 |  | after delete no version is readable and the path is not listed; deleting again raises |  |
+| `put-after-delete-starts-fresh` | MUST | 1.0 |  | writing a deleted path again starts a new history at version 1; no deleted version returns |  |
+| `list-omits-deleted-paths` | MUST | 1.0 |  | a deleted path is listed under no prefix: not its own, its parent's or the empty one |  |
+| `stored-data-is-a-copy` | MUST | 1.0 |  | changing the mapping given to put, or one get or lease returned, changes neither the secret nor what anyone else reads |  |
+| `invalid-paths-rejected` | MUST | 1.0 |  | empty segments and '..' are refused |  |
+| `errors-never-contain-values` | MUST | 1.0 |  | no error - message, repr, attributes, cause chain or traceback - includes a secret value |  |
+| `repr-is-redacted` | MUST | 1.0 |  | repr/str of a returned secret hides the value |  |
+| `list-returns-paths-only` | MUST | 1.0 |  | listing shows sorted paths and never values |  |
+| `lease-ttl-must-be-positive` | MUST | 1.0 |  | a zero, negative or non-finite (nan, inf) ttl is refused |  |
+| `lease-expires` | MUST | 1.0 |  | a lease is invalid after its ttl (clock hook if offered, else real time; never skipped) |  |
+| `unknown-lease-invalid` | MUST | 1.0 |  | a lease id the store never issued is not valid |  |
+| `revoke-ends-lease` | MUST | 1.0 |  | a revoked lease is invalid; revoking twice is harmless |  |
 
 ### Features an adapter may declare
 

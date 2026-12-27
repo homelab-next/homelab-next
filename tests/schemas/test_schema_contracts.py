@@ -82,6 +82,7 @@ EXPECTED = {
     "platform/ai_answer.schema.json",
     "platform/gateway_config.schema.json",
     "platform/orchestrator_profile.schema.json",
+    "platform/end_of_life.schema.json",
     "ocsf/authentication.v1.json",
     "ocsf/detection_finding.v1.json",
     "ocsf/dns_activity.v1.json",

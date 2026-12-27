@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.object_store`](../../conformance/suites/object_store.py) (15 checks: 14 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/object-store.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `object-store`: S3-like blobs in buckets.
@@ -37,6 +45,15 @@ deleted key is not listed.
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `ObjectStore.create_bucket` | 1.0 |  |
+| `ObjectStore.put` | 1.0 |  |
+| `ObjectStore.get` | 1.0 |  |
+| `ObjectStore.head` | 1.0 |  |
+| `ObjectStore.delete` | 1.0 |  |
+| `ObjectStore.list` | 1.0 |  |
 
 ### `ObjectStore` (Protocol)
 
@@ -195,23 +212,23 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `put-get-roundtrip` | MUST | bytes written are the bytes read back |  |
-| `binary-safe` | MUST | all 256 byte values survive, including NUL and empty objects |  |
-| `get-missing-key-raises` | MUST | get or head of a missing key raises NoSuchKey, not None, empty bytes or a zero-size object |  |
-| `missing-bucket-raises` | MUST | operations on a missing bucket raise NoSuchBucket |  |
-| `overwrite-last-writer-wins` | MUST | a second put replaces the object |  |
-| `etag-tracks-content` | MUST | equal content has an equal etag; different content differs |  |
-| `delete-is-idempotent` | MUST | deleting a missing key is not an error; the key is gone |  |
-| `deleted-key-not-listed` | MUST | list names existing objects only: a deleted key is gone |  |
-| `list-prefix-and-order` | MUST | listing filters by prefix and is ordered by key |  |
-| `list-pagination-complete` | MUST | paging visits every key exactly once, in order |  |
-| `unicode-and-slash-keys` | MUST | keys are opaque text: unicode and '/' work |  |
-| `keys-never-escape-the-bucket` | MUST | '..' keys are stored verbatim or refused; buckets never see or delete each other's objects |  |
-| `buckets-are-namespaces` | MUST | a bucket is its own namespace, not a prefix of one flat key space: no separator, '/' or '.', makes one bucket's key another bucket's |  |
-| `keys-are-opaque` | MUST | a key is stored as exactly that text: no path syntax ('//', './'), no URL or form decoding ('+', '%2F') and no case folding - each is its own object or refused, never an alias |  |
-| `user-metadata-preserved` | SHOULD | metadata supplied on put comes back from head | `metadata` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `put-get-roundtrip` | MUST | 1.0 |  | bytes written are the bytes read back |  |
+| `binary-safe` | MUST | 1.0 |  | all 256 byte values survive, including NUL and empty objects |  |
+| `get-missing-key-raises` | MUST | 1.0 |  | get or head of a missing key raises NoSuchKey, not None, empty bytes or a zero-size object |  |
+| `missing-bucket-raises` | MUST | 1.0 |  | operations on a missing bucket raise NoSuchBucket |  |
+| `overwrite-last-writer-wins` | MUST | 1.0 |  | a second put replaces the object |  |
+| `etag-tracks-content` | MUST | 1.0 |  | equal content has an equal etag; different content differs |  |
+| `delete-is-idempotent` | MUST | 1.0 |  | deleting a missing key is not an error; the key is gone |  |
+| `deleted-key-not-listed` | MUST | 1.0 |  | list names existing objects only: a deleted key is gone |  |
+| `list-prefix-and-order` | MUST | 1.0 |  | listing filters by prefix and is ordered by key |  |
+| `list-pagination-complete` | MUST | 1.0 |  | paging visits every key exactly once, in order |  |
+| `unicode-and-slash-keys` | MUST | 1.0 |  | keys are opaque text: unicode and '/' work |  |
+| `keys-never-escape-the-bucket` | MUST | 1.0 |  | '..' keys are stored verbatim or refused; buckets never see or delete each other's objects |  |
+| `buckets-are-namespaces` | MUST | 1.0 |  | a bucket is its own namespace, not a prefix of one flat key space: no separator, '/' or '.', makes one bucket's key another bucket's |  |
+| `keys-are-opaque` | MUST | 1.0 |  | a key is stored as exactly that text: no path syntax ('//', './'), no URL or form decoding ('+', '%2F') and no case folding - each is its own object or refused, never an alias |  |
+| `user-metadata-preserved` | SHOULD | 1.0 |  | metadata supplied on put comes back from head | `metadata` |
 
 ### Features an adapter may declare
 

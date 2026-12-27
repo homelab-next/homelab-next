@@ -134,11 +134,17 @@ The way back is the provider emptied and a converge. Other callers that only tak
 (`catalog_register.py --token-env`, a conformance target's `catalog_credential`, `hnx census`'s token
 file, the novelty tool's `--catalog-credential`) need one fetched by hand, and it ends.
 
-**Two callers cannot sign in yet**, so a site that uses them leaves the provider empty: the
-[`nifi`](../nifi/README.md) module (its readiness and its flows' writes carry no token: both are refused,
-and ingest stops) and the lake-table checks of [`lab-checks`](../lab-checks/README.md) (the probe asks
-without a token, so freshness and statistics read "cannot measure"). Anything else that reads the
-catalog is refused until it can sign in.
+**Who can sign in**, each with a client of its own, off until it is set:
+
+| Caller | Settings | Note |
+|---|---|---|
+| this role | `lakekeeper_client_*` | |
+| [`trino`](../trino/README.md) | `trino_catalog_oauth2_*` | |
+| [`lake-writer`](../lake-writer/README.md) | `lake_writer_catalog_client_*` | https to the catalog |
+| [`nifi`](../nifi/README.md) | `nifi_catalog_*` | https to the catalog; each flow's catalog service is set in the flow |
+| lake-table checks of [`lab-checks`](../lab-checks/README.md) | `lab_checks_catalog_*` | https to the catalog |
+
+Anything else that reads the catalog is refused until it can sign in.
 
 ## Taking over a lake that already has tables
 

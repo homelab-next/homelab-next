@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to do for export
+  ansible.builtin.debug:
+    msg: "core_recovery: nothing beyond the results document (JSON in the results directory)"
+  tags: [export]

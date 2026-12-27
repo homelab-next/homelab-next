@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to do for upgrade
+  ansible.builtin.debug:
+    msg: "core_recovery: nothing is pinned; the checks ship with the role"
+  tags: [upgrade]

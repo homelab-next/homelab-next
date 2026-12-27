@@ -27,6 +27,7 @@ import yaml
 from conformance.suites import notify as notify_suite
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.generators.builtin import caddy
 from homelabnext.modules import cli as mcli
@@ -265,7 +266,7 @@ def test_the_notify_suite_passes_through_the_target_behind_deny_all(monkeypatch)
     with DenyAllNtfy(token=TOKEN, admin=ADMIN) as srv:
         monkeypatch.setenv("HNX_ENDPOINT_NOTIFY", srv.url)
         monkeypatch.setenv("HNX_NOTIFY_TOKEN", TOKEN)
-        results = run_checks(notify_suite.SUITE, _target_factory())
+        results = claimed_checks(MODULE / "conformance" / "target.yml", "notify", _target_factory())
         refused = srv.refused
     assert sorted(r.check for r in results if r.status != "pass") == []
     assert refused == 0  # every request carried the token

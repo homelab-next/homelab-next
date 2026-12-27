@@ -491,6 +491,11 @@ def test_the_verdict_needs_both_fault_checks_passed(tmp_path, capsys):
     assert "not run" in capsys.readouterr().err
     (tmp_path / "junk.json").write_text("{")
     assert harness.main(["verdict", str(tmp_path / "junk.json")]) == 1
+    # two claimed versions: a pass in the second does not hide a skip in the first
+    two = json.loads(_report(tmp_path).read_text())
+    first = json.loads(_report(tmp_path, **skipped).read_text())["runs"]
+    (tmp_path / "two.json").write_text(json.dumps({"runs": first + two["runs"]}))
+    assert harness.main(["verdict", str(tmp_path / "two.json")]) == 1
 
 
 def test_a_prebuilt_controller_is_used_and_never_silently_rebuilt(tmp_path, monkeypatch):

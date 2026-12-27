@@ -12,6 +12,10 @@ lab_checks_ring_config: "{{ lab_checks_config_dir }}/notify-ring.json"
 lab_checks_ring_channel: "{{ lab_checks_ring_topic or lab_checks_notify_topic }}"
 lab_checks_publish_file: "{{ lab_checks_config_dir }}/credentials/notify-token"
 lab_checks_auth_dir: "{{ lab_checks_config_dir }}/credentials"
+# only with a catalog client (lab_checks_catalog_client_id): what the lake-table probes sign in with
+lab_checks_signin_config: "{{ lab_checks_config_dir }}/catalog-signin.json"
+lab_checks_signin_file: "{{ lab_checks_auth_dir }}/catalog-client-secret"
+lab_checks_private_url_pattern: '^(https://|http://(localhost|127[.]0[.]0[.]1)(?=[:/]|\Z))[A-Za-z0-9._~:/-]+\Z'
 lab_checks_results_dir: "{{ lab_checks_data_root }}/results"
 lab_checks_state_dir: "{{ lab_checks_data_root }}/state"
 lab_checks_results_file: "{{ lab_checks_results_dir }}/{{ lab_checks_logical_id }}.hourly.json"

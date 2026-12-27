@@ -43,8 +43,13 @@ func TestGatewayAnthropicRequestTranslation(t *testing.T) {
 	if f.anth.calls()[1].body["max_tokens"] != 77.0 {
 		t.Fatalf("max_tokens %v", f.anth.calls()[1].body)
 	}
-	for _, bad := range []map[string]any{chatBody("cloud", "tools", []any{map[string]any{}}), chatBody("cloud", "n", 2),
-		{"model": "cloud", "messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url"}}}}}} {
+	// content that is not text never reaches the translation: the prompt check refuses it first
+	image := map[string]any{"model": "cloud", "messages": []any{map[string]any{"role": "user", "content": []any{map[string]any{"type": "image_url"}}}}}
+	ir := f.do("POST", "/v1/chat/completions", agentKey, image, "X-HNX-TLP", "clear")
+	if _, code := ir.errCode(t); ir.status != 403 || code != "prompt_refused" {
+		t.Fatalf("image: %d %s", ir.status, ir.body)
+	}
+	for _, bad := range []map[string]any{chatBody("cloud", "tools", []any{map[string]any{}}), chatBody("cloud", "n", 2)} {
 		r := f.do("POST", "/v1/chat/completions", agentKey, bad, "X-HNX-TLP", "clear")
 		if _, code := r.errCode(t); r.status != 400 || code != "unsupported_parameter" {
 			t.Fatalf("unsupported: %d %s", r.status, r.body)

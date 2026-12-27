@@ -370,11 +370,12 @@ def test_a_double_dash_in_the_observable_cannot_hide_the_fixture(root):
     assert "`--`" in report.cannot_run["demo/x"]
 
 
-def test_the_fixture_wins_over_the_observables_own_option(root):
+def test_an_observable_that_gives_the_fixture_option_is_no_control(root):
     report = controls(
         root, crit(ref="tools/count --input bad.txt", control={"fixture": "good.txt"})
     )
-    assert report.passed == ["demo/x"]
+    assert not report.passed and not report.caught
+    assert "a recorded input" in report.cannot_run["demo/x"]
 
 
 @pytest.mark.parametrize("args", [["--", "a"], ["a", "--", "b"]])

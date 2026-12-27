@@ -68,6 +68,7 @@ provides:
   slots:
     edge:
       adapter: homelabnext.conform.adapters.caddy:make
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
 egress:

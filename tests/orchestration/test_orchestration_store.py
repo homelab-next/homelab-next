@@ -10,7 +10,16 @@ import shlex
 import sqlite3
 
 import pytest
-from orch_helpers import BLANK, CONTROLLER_EXAMPLE, DOTTED_EXAMPLE, EXAMPLES, T0, body, examples
+from orch_helpers import (
+    BLANK,
+    CONTROLLER_EXAMPLE,
+    DOTTED_EXAMPLE,
+    EXAMPLES,
+    T0,
+    TRACED_EXAMPLE,
+    body,
+    examples,
+)
 
 from homelabnext.events.envelope import EventError
 from homelabnext.orchestration import ROLLUP_SCHEMA, cli, percentile, rollup
@@ -330,6 +339,13 @@ def test_a_backend_name_is_stored_as_the_controller_emits_it(store, backend):
         ev["data"].update(run_id="run-bad", gateway_tag="run-bad", backend=bad)
         with pytest.raises(EventError):
             store.consume(body(ev))
+
+
+def test_a_record_that_carries_its_trace_is_stored(store):
+    ev = json.loads((EXAMPLES / TRACED_EXAMPLE).read_text())
+    assert ev["data"]["trace_id"] and ev["data"]["parent_trace_id"]
+    assert store.consume(body(ev)).status == "processed"
+    assert store.job(ev["data"]["run_id"])["outcome"] == ev["data"]["outcome"]
 
 
 def test_turns_of_many_jobs_do_not_bind_a_variable_per_tag(store, monkeypatch):

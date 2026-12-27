@@ -43,6 +43,7 @@ _FROM_KEY = re.compile(r'^\s*"generated_from"\s*:')
 #: "test:<path of a CI-run test module>", or "experimental:<text of a gate>" of a component in
 #: tools/experimental.yml, which CI's non-blocking experimental job runs)
 DERIVED: tuple[tuple[str, str], ...] = (
+    ("docs/in-house.md", "test:tools/tests/test_in_house_check.py"),
     ("docs/capabilities/*.md", "ci:docs capabilities check"),
     ("docs/scripts/catalog.md", "ci:scripts catalog --check"),
     ("docs/status/sources.md", "test:tests/status/test_status_views.py"),
@@ -52,10 +53,6 @@ DERIVED: tuple[tuple[str, str], ...] = (
     ("examples/keyring/keyring.json", "ci:agent keyring check"),
     ("examples/codemode/*/*", "ci:codemode gen --check"),
     ("examples/mcp/clients/*/*", "ci:make mcp-check"),
-    (
-        "compose/lab-in-a-box/config/llm-gateway/litellm/*",
-        "test:tests/generators/test_llm_gateway.py",
-    ),
     (
         "compose/lab-in-a-box/config/llm-gateway/gateway/*",
         "test:tests/generators/test_llm_gateway.py",

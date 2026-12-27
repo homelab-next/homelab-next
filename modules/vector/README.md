@@ -27,7 +27,7 @@ live only in the private overlay.
 ## What it does
 
 ```text
-                         UDR7 / router  --514/udp-->  syslog_udp ----+--> raw_syslog --> manager's syslog input (unchanged)
+                         the router     --514/udp-->  syslog_udp ----+--> raw_syslog --> manager's syslog input (unchanged)
    senders that can   --6514/tcp+TLS-->  syslog_tls ----+            |
    sensors' Vector   ----6000/tcp------>  sensors   -----+--> stamp --+--> sidecar --> remap --> staging (object store)
    manager alerts.json / archives.json -> file sources --+  (route,    (labels)       (OCSF)     one prefix per table
@@ -130,6 +130,22 @@ labelling by the older guests, silently.
 - The sidecar reads the map once, at start; the role restarts it when the map changes. A missing or
   broken file costs the names only: it is said once in the sidecar's log and the health hook does not
   fail on it.
+
+## Raw-only sources
+
+`vector_raw_only_sources` is a list of IP addresses (empty by default), for a source whose connections
+would flood the typed tables, such as the site's own vulnerability scanner.
+
+- A network monitor record (Zeek `conn`, `http`, `dns`) that a listed address **opened** gets its
+  `raw_archive` row only, through the SIEM and through the sensor stream (an IPv6 address in any
+  spelling).
+- Nothing else changes: records where the address only answers, detections and SIEM rule hits, IDS
+  alerts, sensor EVE records and sign-ins are as they were.
+- The rows left out are counted per route in the status file (`counters.<route>.raw_only`).
+- The list travels in `enrich.json`, so the sidecar reloads a change without a restart. Events
+  handled while it was not listed keep their typed rows.
+- The typed tables then hold no trace of what a listed address opened: a search or a detection that
+  reads only them does not see it, also when somebody else uses that address. Look in `raw_archive`.
 
 ## OCSF classes and severity
 

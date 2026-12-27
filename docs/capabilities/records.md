@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.records`](../../conformance/suites/records.py) (14 checks: 13 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/records.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `records`: the propose -> decide -> complete lifecycle.
@@ -50,6 +58,16 @@ that adapter.
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `RecordsTarget.propose` | 1.0 |  |
+| `RecordsTarget.completion_request` | 1.0 |  |
+| `RecordsTarget.list` | 1.0 |  |
+| `RecordsTarget.read` | 1.0 |  |
+| `RecordsTarget.approve` | 1.0 |  |
+| `RecordsTarget.deny` | 1.0 |  |
+| `RecordsTarget.complete` | 1.0 |  |
 
 ### `RecordsTarget` (Protocol)
 
@@ -178,22 +196,22 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `propose-lands-in-inbox-only` | MUST | a proposal appears in the inbox lane and nowhere else |  |
-| `filename-convention` | MUST | the name is <date>-<agent>-<slug>.md |  |
-| `note-roundtrip` | MUST | frontmatter and body read back as written |  |
-| `invalid-note-rejected-naming-field` | MUST | a bad note raises ValueError naming the field and writes nothing |  |
-| `propose-never-overwrites` | MUST | proposing a name taken in any lane - inbox, approved, denied, completed - fails and keeps the first note |  |
-| `approve-moves-note` | MUST | approve takes the note out of the inbox into decided/approved |  |
-| `deny-moves-note` | MUST | deny moves the note to decided/denied |  |
-| `decide-unknown-note-rejected` | MUST | deciding a name not in the inbox fails; approve/deny/complete refuse '../' names |  |
-| `decisions-are-final` | MUST | approve or deny of a note already decided is refused and nothing moves |  |
-| `decide-is-atomic` | SHOULD | of an approve and a deny raced on one note, never both succeed and the note never ends in two lanes (single-preemption schedules, deterministic; evidence, not proof) |  |
-| `completion-moves-related-notes` | MUST | completing a request moves each related note to completed |  |
-| `completion-needs-existing-approved-notes` | MUST | a completion request naming a missing note or a path outside approved is refused |  |
-| `completion-only-of-approved-notes` | MUST | completing an inbox or denied note is refused and nothing moves (all-or-nothing) |  |
-| `unknown-lane-rejected` | MUST | unknown lanes and '../' reads are refused; a hostile title cannot leave the agent lane |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `propose-lands-in-inbox-only` | MUST | 1.0 |  | a proposal appears in the inbox lane and nowhere else |  |
+| `filename-convention` | MUST | 1.0 |  | the name is <date>-<agent>-<slug>.md |  |
+| `note-roundtrip` | MUST | 1.0 |  | frontmatter and body read back as written |  |
+| `invalid-note-rejected-naming-field` | MUST | 1.0 |  | a bad note raises ValueError naming the field and writes nothing |  |
+| `propose-never-overwrites` | MUST | 1.0 |  | proposing a name taken in any lane - inbox, approved, denied, completed - fails and keeps the first note |  |
+| `approve-moves-note` | MUST | 1.0 |  | approve takes the note out of the inbox into decided/approved |  |
+| `deny-moves-note` | MUST | 1.0 |  | deny moves the note to decided/denied |  |
+| `decide-unknown-note-rejected` | MUST | 1.0 |  | deciding a name not in the inbox fails; approve/deny/complete refuse '../' names |  |
+| `decisions-are-final` | MUST | 1.0 |  | approve or deny of a note already decided is refused and nothing moves |  |
+| `decide-is-atomic` | SHOULD | 1.0 |  | of an approve and a deny raced on one note, never both succeed and the note never ends in two lanes (single-preemption schedules, deterministic; evidence, not proof) |  |
+| `completion-moves-related-notes` | MUST | 1.0 |  | completing a request moves each related note to completed |  |
+| `completion-needs-existing-approved-notes` | MUST | 1.0 |  | a completion request naming a missing note or a path outside approved is refused |  |
+| `completion-only-of-approved-notes` | MUST | 1.0 |  | completing an inbox or denied note is refused and nothing moves (all-or-nothing) |  |
+| `unknown-lane-rejected` | MUST | 1.0 |  | unknown lanes and '../' reads are refused; a hostile title cannot leave the agent lane |  |
 
 ### Features an adapter may declare
 

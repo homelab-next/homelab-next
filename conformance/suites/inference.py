@@ -29,8 +29,13 @@ SUITE = Suite(
     "inference",
     "OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias",
     "conformance.protocols.inference:InferenceClient",
-    version="1.0.0",
+    version="1.0.2",
 )
+
+#: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
+SCHEMAS = {
+    "agent/report_result": 1,
+}
 
 PROMPT = [{"role": "user", "content": "Say hello in one short sentence."}]
 
@@ -122,7 +127,7 @@ def _(c):
 # --- feature ``gateway``: what a model gateway in front of the backends is for -----------------
 BAD_KEY = "sk-bf-fake-not-a-key-0000"  # sk-bf- so a gateway that wants that prefix still parses it
 #: an auth failure must read as one: these are the words of a gateway whose key store is missing
-#: (LiteLLM without Postgres answers "No connected db." with HTTP 400 to a wrong key)
+#: (one gateway without its database answers a wrong key "No connected db." with HTTP 400)
 NOT_AUTH = re.compile(r"no connected db|database|prisma|\bdb\b|internal server error", re.I)
 
 

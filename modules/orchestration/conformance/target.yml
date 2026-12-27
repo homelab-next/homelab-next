@@ -11,5 +11,7 @@
 name: orchestration-module
 capabilities:
   orchestration:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.orchestrator:make
     config: {wait_floor: 0, fault_injection: true, token_env: HNX_ORCHESTRATION_TOKEN}
+    features: [admission, fault-injection]

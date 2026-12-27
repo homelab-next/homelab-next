@@ -33,9 +33,24 @@ Each capability is a seam: a small contract (`conformance/protocols/`), a confor
 | [codemode-executor](codemode-executor.md) ([[capabilities/codemode-executor\|codemode-executor]]) | the sandbox for one Code Mode program: broker-only egress, no credentials, caps, disposable | 1 | 17 | 1 | none yet | none |
 | [codemode-runner](codemode-runner.md) ([[capabilities/codemode-runner\|codemode-runner]]) | the codemode.execute handler: schema results, denials as values, a journal of every call, pause on submit, resume without replay, the broker's cap | 2 | 9 | 0 | none yet | none |
 
+## Extended suites
+
+Suites that ship with the harness beside the core capabilities. A page that extends a core capability says which.
+
+| Capability | What it is | Operations | MUST | SHOULD | Real-product adapters | Provided by |
+|---|---|---|---|---|---|---|
+| [backup](backup.md) ([[capabilities/backup\|backup]]) | immutable snapshots, exact restores, checksum verification, retention, and an off-site immutable copy whose credential cannot delete, shorten or unversion | 11 | 15 | 0 | none yet | none |
+| [dns](dns.md) ([[capabilities/dns\|dns]]) | authoritative zone: records, case-insensitive names, NXDOMAIN vs NODATA, CNAME rules | 3 | 10 | 0 | none yet | [dns](../systems/dns.md) ([[systems/dns\|dns]]) |
+| [edge](edge.md) ([[capabilities/edge\|edge]]) | reverse proxy: host/prefix routing, forward-auth, identity header hygiene, 502 on failure | 4 | 9 | 2 | none yet | none |
+| [broker-tokens](broker-tokens.md) ([[capabilities/broker-tokens\|broker-tokens]]) | Code Mode tokens the broker issues and enforces: narrowed grants, its actor, cap, pause, spend, expiry, resume | 15 | 13 | 0 | none yet | none |
+| [orchestration-features](orchestration-features.md) ([[capabilities/orchestration-features\|orchestration-features]]) | optional orchestration features: priority, shadow runs, placement constraints, local-only jobs, the run list and the fleet stop | 15 | 11 | 1 | none yet | none |
+| [migration](migration.md) ([[capabilities/migration\|migration]]) | a stateful slot's export is verifiable and its import refuses unsafe trees, atomically | 2 | 13 | 0 | none yet | none |
+| [log-pipeline](log-pipeline.md) ([[capabilities/log-pipeline\|log-pipeline]]) | labels.hnx_runtime from the guest model, joined on the observed address only, and labels.hnx_tlp from the route's declaration | 3 | 25 | 0 | none yet | none |
+| [agent-runner](agent-runner.md) ([[capabilities/agent-runner\|agent-runner]]) | the agent-runner contract: a session spec in, a usage stream and an answer out, classes from typed signals, the run's key and trace on every call, servers from the grants file | 7 | 24 | 0 | none yet | none |
+
 ## Registry services and their capability
 
-Every service in `examples/services.yml`, and the capability page that holds its contract where it is one of the conformance capabilities.
+Every service in `examples/services.yml`, and the capability page that holds its contract where it has a conformance suite.
 
 | Service | Capability | Implementation | Contract |
 |---|---|---|---|
@@ -44,7 +59,7 @@ Every service in `examples/services.yml`, and the capability page that holds its
 | [automation](../systems/automation.md) ([[systems/automation\|automation]]) | `automation` | `stackstorm` | no conformance suite |
 | [dashboards](../systems/dashboards.md) ([[systems/dashboards\|dashboards]]) | `dashboards` | `grafana` | no conformance suite |
 | [dataflow](../systems/dataflow.md) ([[systems/dataflow\|dataflow]]) | `dataflow` | `nifi` | no conformance suite |
-| [dns](../systems/dns.md) ([[systems/dns\|dns]]) | `dns` | `technitium` | no conformance suite |
+| [dns](../systems/dns.md) ([[systems/dns\|dns]]) | `dns` | `technitium` | [dns](dns.md) ([[capabilities/dns\|dns]]) |
 | [edge-proxy](../systems/edge-proxy.md) ([[systems/edge-proxy\|edge-proxy]]) | `edge-proxy` | `caddy` | no conformance suite |
 | [events](../systems/events.md) ([[systems/events\|events]]) | `events` | `nats` | [events](events.md) ([[capabilities/events\|events]]) |
 | [idp](../systems/idp.md) ([[systems/idp\|idp]]) | `idp` | `keycloak` | [idp](idp.md) ([[capabilities/idp\|idp]]) |

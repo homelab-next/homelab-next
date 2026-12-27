@@ -4,4 +4,5 @@
 name: lab-notify
 capabilities:
   notify:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.ntfy:make

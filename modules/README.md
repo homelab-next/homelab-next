@@ -23,6 +23,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [nifi](nifi/README.md) | dataflow engine |
 | [agent-facts](agent-facts/README.md) | read-only facts about the agent fleet for the agents that manage it (off by default) |
 | [context](context/README.md) | hybrid search index over the site's git sources, for agents |
+| [core-recovery](core-recovery/README.md) | the recovery criteria (restores proven, targets met, exports exercised, dumps current) and the role that runs them on the backup host |
 
 ## Detection, SIEM and sensors
 

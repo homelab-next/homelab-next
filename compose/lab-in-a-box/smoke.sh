@@ -282,14 +282,14 @@ if ${conform_cmd%% run*} --help >/dev/null 2>&1; then
     target_args=""
     subject="fake"
     if [ -f "$here/targets/$cap.yml" ]; then
-      target_args="--target $here/targets/$cap.yml"
+      target_args="--target $here/targets/$cap.yml --claimed"
       subject="real"
     fi
     echo "smoke.sh: conformance: $cap ${target_args:-(built-in fake)}"
-    # shellcheck disable=SC2086  # target_args is empty or two words on purpose
+    # shellcheck disable=SC2086  # target_args is empty or three words on purpose
     if $conform_cmd "$cap" $target_args >"$report_dir/conform-$cap.log" 2>&1; then
       # the suite's own verdict line (capability, checks executed) into the job log
-      grep -E "^(PASS|FAIL)" "$report_dir/conform-$cap.log" | tail -n 1 | sed 's/^/smoke.sh:   /'
+      grep -E "^(PASS|FAIL)" "$report_dir/conform-$cap.log" | sed 's/^/smoke.sh:   /'
       echo "$cap $subject pass" >>"$conform_caps_file"
       # a pass against the built-in fake says nothing about the real container
       [ "$subject" = "fake" ] && conform_note="$conform_note $cap:fake-only"

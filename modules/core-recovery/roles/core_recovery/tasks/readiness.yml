@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for hnx (another module installs it)
+      ansible.builtin.stat:
+        path: "{{ core_recovery_hnx_bin }}"
+      register: core_recovery_hnx
+    - name: It is there
+      ansible.builtin.assert:
+        that: core_recovery_hnx.stat.exists
+        fail_msg: "core_recovery: {{ core_recovery_hnx_bin }} is missing: the host must carry hnx (role hnx_runtime)"
+  when: core_recovery_schedule_enabled | bool
+  tags: [readiness]

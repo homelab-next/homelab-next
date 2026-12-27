@@ -152,7 +152,7 @@ def test_every_secret_is_in_the_modules_own_namespace_and_the_telemetry_key_is_g
     creds = {c["secret"]: c for c in manifest["credentials"]}
     assert creds and all(s.split("/")[0] == "secret:gateway" for s in creds)
     assert creds["secret:gateway/key-telemetry-reader"]["holder"] == "granted"
-    assert creds["secret:gateway/master-key"]["holder"] == "provider"
+    assert creds["secret:gateway/admin-key"]["holder"] == "provider"
     assert creds["secret:gateway/key-caller"]["holder"] == "consumers"  # one key per caller
 
 

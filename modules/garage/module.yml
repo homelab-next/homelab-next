@@ -62,6 +62,7 @@ provides:
     object-store:
       adapter: homelabnext.conform.adapters.s3:make_object_store
       features: [metadata]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       migration: {formats: [object-tree], export: role:garage, import: role:garage}

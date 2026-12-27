@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Synthetic: one service with one recovery entry.
+registry_version: 1
+lab: {name: northwind, domain: example.internal, svc_label: svc, owner: platform-team}
+zones:
+  data: {cidr: 198.51.100.0/24, description: applications}
+hosts:
+  app-01: {address: 198.51.100.40, zone: data, role: apps}
+services:
+  tracker:
+    capability: tracker
+    host: app-01
+    protocol: https
+    port: 8443
+    owner: platform-team
+    version: "1.0"
+    tls: internal
+    recovery:
+      db: {engine: sql, method: pg-dump, schedule: 24h, retain: 14, rto: 1h, rpo: 24h,
+           dump: {app: tracker, job: postgres}}

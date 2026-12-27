@@ -15,7 +15,7 @@ assemblyline_ui_image: "docker.io/cccs/assemblyline-ui:4.8.0.stable4@sha256:8134
 assemblyline_socketio_image: "docker.io/cccs/assemblyline-socketio:4.8.0.stable4@sha256:9c4ba43fa3e8c45771627ddae8878e2d839a00e0718114150abc21f3033b3409"
 assemblyline_frontend_image: "docker.io/cccs/assemblyline-ui-frontend:4.8.0.stable4@sha256:8db2759242bfd12cc88b414b58d50c9014d2e8b3a4e7761a30a679e263af6437"
 assemblyline_elasticsearch_image: "docker.elastic.co/elasticsearch/elasticsearch:8.10.2@sha256:d118fc05cfa714a4577731384ec8b08fe7e70c203a6949b0581e0f6ebe54b0af"
-assemblyline_redis_image: "docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3"
+assemblyline_redis_image: "docker.io/library/redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5"
 assemblyline_nginx_image: "docker.io/cccs/nginx-ssl-frontend:pinned-20261212@sha256:59ca2acd02619dcdbd7bc9559c728b06be91d1a83cb5bc426eed1bfd3fb47a51"
 # the REGISTRY value upstream's service images are templated with (an offline mirror prefix): empty, or ending in "/"; the core images' own mirror is set in the image pins
 assemblyline_registry_prefix: ""

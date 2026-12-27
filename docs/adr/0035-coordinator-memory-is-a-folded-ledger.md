@@ -1,14 +1,14 @@
 ---
 summary: The coordinator keeps a bounded ledger of fleet work, folded by code from outputs; a reader keeps it, an actor acts on its handoff; no memory in model state.
-summary_of: outline:sha256:47cc949ba6faba26
+summary_of: outline:sha256:68449b79c059ae8f
 build: partly
-build_done: 0
+build_done: 2
 build_total: 8
 ---
 # ADR-0035: The coordinator remembers the fleet as a ledger folded from outputs
 
-- **Status:** accepted (by the owner, 2026-12-25; the fold library is in and nothing calls it,
-  see "Status of the build")
+- **Status:** accepted (by the owner, 2026-12-25; the fold, retention and pack renderer
+  libraries are in and nothing calls them, see "Status of the build")
 - **Date:** 2026-11-04
 - **Related:** ADR-0009 (bus), ADR-0013 (status hub), ADR-0014 (conflict-free writes),
   ADR-0020 (projects), ADR-0025 (orchestration telemetry), ADR-0026 (the orchestrator
@@ -359,22 +359,42 @@ The same objection applies here, more strongly.
     a well-formed but absent key is refused; and a deterministic `request_id`, with a test that a
     handoff replayed after a crash files nothing new.
 
-### Status of the build (2026-12-25)
+### Status of the build (2026-12-26)
 
-Nothing calls the fold: there is no coordinator profile, no timer and no new right. It must not be
-called before the warm tier is built, because cursors that advance past a closed item would lose
-what it was.
+Nothing calls the libraries: there is no coordinator profile, no timer and no new right. The fold
+may be called once a profile sets the scope's limits; what it takes past a cursor is now kept.
 
 | Step | State |
 |---|---|
-| 1 The fold, its cursors and its all-or-nothing write (decisions 2 to 5) | Built in part (`homelabnext/agent/ledger.py`): the projects change feed and finished-job events only. `report_result`s and the broker's audit trail are not read, so a value's last report and `blocked_on` are null, as is a work item's assigned profile. No source opens a `run-` key, nothing marks a run `overdue`, and a hot value has no `reopened` count |
-| 2 A draft schema for a ledger value | Not built |
-| 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Not built. A closed item's key is retired and counted, and nothing keeps its value |
-| 4 The pack renderer (decisions 6 and 7) | Not built |
+| 1 The fold, its cursors and its all-or-nothing write (decisions 2 to 5) | Built in part (`homelabnext/agent/ledger.py`): the projects change feed and finished-job events only. `report_result`s and the broker's audit trail are not read, so a value's last report and `blocked_on` are null, as is a work item's assigned profile. No source opens a `run-` key and nothing marks a run `overdue` |
+| 2 A draft schema for a ledger value | Built (`schemas/agent/ledger_value`, draft; `homelabnext/agent/ledger_values.py`). The fold writes only values that pass it, and names a stored one that does not |
+| 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Built in part (`homelabnext/agent/ledger_tiers.py`): the caps are arguments of the fold with defaults, not profile fields; nothing reads `coordinator-notes`, the caller passes the nominated keys; no source says that an item is linked to an incident or an approval, so no class follows from it |
+| 4 The pack renderer (decisions 6 and 7) | Built (`homelabnext/agent/ledger_pack.py`). Its share is an argument, not yet a field of the context manifest |
 | 5 The reader and actor profiles and their handoff (decision 1) | Not built |
 | 6 Patterns and lesson proposals (decision 9) | Not built |
 | 7 The `coordinator-notes` scope and the refusal of decision 10 | Not built beyond what `platform_scopes` already refuses |
 | 8 The journal note (decision 11) | Not built |
+
+Where the build differs from the text above:
+
+- An exception key's value holds `profile` and `tlp` beside the four fields of decision 8: folding
+  it into "its profile's rollup" needs the profile.
+- A run id longer than 55 characters is keyed by its digest, so that `warm-run-<id>` fits a memory
+  key.
+- An exception key does not hold the reopen count, so an item that reopens from one counts 1.
+- The closed items among a fold's own records, and those of a source that was not read, stay in
+  the warm tier: a later fold may read them again and would count them twice. The tier can be over
+  its cap by that much, and the fold says so.
+  A caller therefore reads a source a page at a time (`ProjectStore.changes_page`,
+  which the projects capability contract does not require), so that this is at most one page.
+- A backend may report "closed" for any later edit of a closed item. A closed item the ledger does
+  not hold is therefore recorded only if its uid is newer than the newest record time an earlier
+  fold had read to the end of the feed (`cursor-seen-projects`, never later than that fold's
+  clock), less one hour for two clocks that disagree. Within that hour it can be counted twice. A
+  run has no such time: a finished-job event delivered twice, after its run has left the warm
+  tier, is counted twice.
+- A closed item read again with another end, and no open state between, replaces the warm value
+  as `keep`.
 
 ## Alternatives
 

@@ -58,6 +58,7 @@ provides:
   slots:
     lake-catalog:
       adapter: homelabnext.conform.adapters.lake:make_lake
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       # the slot's export format is Parquet: the tables' Parquet files are the object store's (its

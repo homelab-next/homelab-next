@@ -11,6 +11,7 @@
 name: keycloak
 capabilities:
   idp:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.keycloak:make
     config:
       admin_user_env: HNX_IDP_ADMIN_USER

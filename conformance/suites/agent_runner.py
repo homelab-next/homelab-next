@@ -49,8 +49,15 @@ SUITE = Suite(
     "typed signals, the run's key and trace on every call, servers from the grants file",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
-    version="1.0.2",
+    version="1.0.4",
 )
+
+#: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
+SCHEMAS = {
+    "agent/report_result": 1,
+    "runner/session": 1,
+    "runner/usage_record": 1,
+}
 
 HERE = Path(__file__).resolve().parent.parent / "fakes"
 PROBE = HERE / "agent_runner_probe.py"

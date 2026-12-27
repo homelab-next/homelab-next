@@ -396,7 +396,11 @@
           }
         ],
         "features": [],
-        "schemas": {}
+        "schemas": {
+          "agent/report_result": 1,
+          "runner/session": 1,
+          "runner/usage_record": 1
+        }
       },
       "patches": [
         {
@@ -1283,6 +1287,50 @@
             "homelabnext.workflows.validate"
           ],
           "date": "2026-12-23",
+          "retroactive": []
+        },
+        {
+          "patch": 3,
+          "suite_digest": "11856df8120941647b9fa49ba623ed5f96d8b6fe06af41947cb9b55bab218e11",
+          "closure": [
+            "conformance.fakes._loopback",
+            "conformance.fakes.agent_runner_body",
+            "conformance.fakes.agent_runner_launcher",
+            "conformance.fakes.runner_mcp_reply",
+            "conformance.fakes.runner_world",
+            "conformance.protocols",
+            "conformance.protocols.agent_runner",
+            "conformance.suites",
+            "conformance.suites.agent_runner",
+            "homelabnext",
+            "homelabnext._http",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.trace",
+            "homelabnext.schema_registry"
+          ],
+          "date": "2026-12-25",
+          "retroactive": []
+        },
+        {
+          "patch": 4,
+          "suite_digest": "16aebcb31b15e2990599f4f5ad54fd9e2d02200f7f87b5f9628d33c8f042f33c",
+          "closure": [
+            "conformance.fakes._loopback",
+            "conformance.fakes.agent_runner_body",
+            "conformance.fakes.agent_runner_launcher",
+            "conformance.fakes.runner_mcp_reply",
+            "conformance.fakes.runner_world",
+            "conformance.protocols",
+            "conformance.protocols.agent_runner",
+            "conformance.suites",
+            "conformance.suites.agent_runner",
+            "homelabnext",
+            "homelabnext._http",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.trace",
+            "homelabnext.schema_registry"
+          ],
+          "date": "2026-12-27",
           "retroactive": []
         }
       ]

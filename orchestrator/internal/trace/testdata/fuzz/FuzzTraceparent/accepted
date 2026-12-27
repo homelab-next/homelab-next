@@ -1,0 +1,2 @@
+go test fuzz v1
+string("00-aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb-00f067aa0ba902b7-01")

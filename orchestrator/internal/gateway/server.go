@@ -14,6 +14,7 @@ import (
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/credmask"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gatewaytag"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
 
 // DefaultMaxBodyBytesInFlight bounds the memory every request body in flight holds at once, counted
@@ -69,7 +70,12 @@ type Options struct {
 	// forwarded copy), and the budget counts that. MaxBodyBytesInFlightPerKey is one key's share
 	// (a quarter when zero).
 	MaxBodyBytesInFlight, MaxBodyBytesInFlightPerKey int64
-	Logger                                           *slog.Logger
+	// PromptCheck is the prompt check's settings for roles that leave the lab (ADR-0061);
+	// promptegress.Default() when nil: enforce, nothing held or released. PromptCheckTimeout
+	// bounds one check (DefaultPromptCheckTimeout when zero).
+	PromptCheck        *promptegress.Settings
+	PromptCheckTimeout time.Duration
+	Logger             *slog.Logger
 }
 
 // Server is the gateway's HTTP handler.
@@ -85,6 +91,9 @@ type Server struct {
 	limits      *Limiter
 	masker      *credmask.Masker
 
+	prompt        *promptegress.Settings
+	promptTimeout time.Duration
+
 	reserveTokens int
 	writeTimeout  time.Duration
 	inflight      *inFlight
@@ -98,7 +107,13 @@ type Server struct {
 func New(o Options) *Server {
 	s := &Server{cfg: o.Config, secrets: o.Secrets, usage: o.Usage, now: o.Now,
 		timeout: o.UpstreamTimeout, localClient: o.LocalClient, cloudClient: o.CloudClient, log: o.Logger,
-		reserveTokens: o.ReserveTokens}
+		reserveTokens: o.ReserveTokens, prompt: o.PromptCheck, promptTimeout: o.PromptCheckTimeout}
+	if s.prompt == nil {
+		s.prompt = promptegress.Default()
+	}
+	if s.promptTimeout <= 0 {
+		s.promptTimeout = DefaultPromptCheckTimeout
+	}
 	if s.reserveTokens <= 0 {
 		s.reserveTokens = DefaultReserveTokens
 	}

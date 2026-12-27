@@ -1,10 +1,11 @@
 {# SPDX-License-Identifier: Apache-2.0 #}
-{# The shared agent.conf of the agent group `default` (tasks/agent_conf.yml). With both lists empty: the product's own empty form. #}
+{# The shared agent.conf of the agent group `default` (tasks/agent_conf.yml). With all three options empty: the product's own empty form. #}
 {# A changed file goes to EVERY agent of the group, Linux ones too (one merged.mg per group), and each restarts
-   itself once; only the Windows agents read the channels and folders (os="Windows"). #}
-{# the first line names the lists in use; the module knows its file by the marker it starts with #}
+   itself once; only the Windows agents read the channels, folders and buffer (os="Windows"). #}
+{# the first line names the options in use; the module knows its file by the marker it starts with #}
 {% set used = (['wazuh_windows_event_channels'] if wazuh_windows_event_channels | length > 0 else [])
-              + (['wazuh_windows_watched_folders'] if wazuh_windows_watched_folders | length > 0 else []) %}
+              + (['wazuh_windows_watched_folders'] if wazuh_windows_watched_folders | length > 0 else [])
+              + (['wazuh_windows_agent_buffer'] if wazuh_windows_agent_buffer | length > 0 else []) %}
 {% if used %}
 {{ wazuh_agent_conf_marker }}: {{ used | join(', ') }}; edits here are overwritten. -->
 <agent_config os="Windows">
@@ -20,6 +21,14 @@
     <directories check_all="yes" realtime="yes">{{ folder }}</directories>
 {% endfor %}
   </syscheck>
+{% endif %}
+{% if wazuh_windows_agent_buffer | length > 0 %}
+  <client_buffer>
+    <disabled>no</disabled>
+{% for key in ['queue_size', 'events_per_second'] if key in wazuh_windows_agent_buffer %}
+    <{{ key }}>{{ wazuh_windows_agent_buffer[key] }}</{{ key }}>
+{% endfor %}
+  </client_buffer>
 {% endif %}
 </agent_config>
 {% else %}

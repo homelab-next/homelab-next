@@ -494,6 +494,7 @@ def cmd_run(
             "orchestration",
             "--target",
             str(TARGET),
+            "--claimed",
         ]
         argv += ["--strict"] if strict else []
         for c in checks:
@@ -537,16 +538,23 @@ def cmd_verdict(path: Path) -> int:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
         runs = doc["runs"]
-        status = {r["check"]: r["status"] for run in runs for r in run["results"]}
+        per_run = [{r["check"]: r["status"] for r in run["results"]} for run in runs]
         ok = bool(runs) and all(run["ok"] is True for run in runs)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(
             f"orchestration-conformance: verdict: {path} is not a report ({exc})", file=sys.stderr
         )
         return 1
-    missing = [c for c in FAULT_CHECKS if status.get(c) != "pass"]
+    # a pass in every run: a later run's pass does not hide an earlier run's skip
+    status = {
+        c: got.get(c, "not run")
+        for c in FAULT_CHECKS
+        for got in per_run or [{}]
+        if got.get(c) != "pass"
+    }
+    missing = [c for c in FAULT_CHECKS if c in status]
     if not ok or missing:
-        said = ", ".join(f"{c}: {status.get(c, 'not run')}" for c in missing) or "the run failed"
+        said = ", ".join(f"{c}: {status[c]}" for c in missing) or "the run failed"
         print(f"orchestration-conformance: verdict: {said}", file=sys.stderr)
         return 1
     print(f"orchestration-conformance: verdict: {' and '.join(FAULT_CHECKS)} passed")

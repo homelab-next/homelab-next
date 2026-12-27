@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# Synthetic: an engine whose support ended.
+example_db_image: "registry.example.com/example-db:12.4@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

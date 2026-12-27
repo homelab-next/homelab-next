@@ -18,6 +18,10 @@ product, and holds no copy of any event (it reads counts and hours only).
 | `source-census/sources-flowing` | Is every source of the raw-archive table arriving within a multiple of its own learned cadence? | a source is silent past `multiple` x its cadence (`STALE`), a declared source never arrived (`MISSING`), or a learning source seen in 3 separate hours is silent past the floor and past `multiple` x its cadence (`LEARNING-STALE`), and no unexpired acknowledgement covers it. Nothing at all arriving also fails. |
 | `source-census/all-classes-dark` | Did any event of any class arrive in the window? | none of the configured tables has one row in the last 24 hours. It never learns: an empty young lake is dark. |
 
+Each criterion has a positive control: `--control FILE` judges a recorded input in `fixtures/` (`now`,
+`rows`, optional `census` and `dark` settings) instead of the lake. It reads no settings file, pages
+nobody, writes no state and starts each verdict line with `CONTROL`.
+
 `hnx lake source-census` runs both. The daily unit (`source-census-run`, 07:15 UTC) runs it with
 the settings file the role writes and pages through the `notify` slot; the criteria's observable runs
 it with `--no-notify`, so an ad-hoc run never pages and never touches the paging state.

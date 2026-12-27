@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Render and check the capability reference pages (``docs/capabilities/``).
 
-One page per conformance capability, generated entirely from code, never edited by hand:
+One page per conformance suite, the core capabilities and the extended ones, generated entirely
+from code (and the version lock), never edited by hand:
 
 * what it does      the contract module's docstring (``conformance/protocols/<module>.py``);
 * how to use it     every method of every Protocol in the contract, with its signature, its
@@ -10,6 +11,8 @@ One page per conformance capability, generated entirely from code, never edited 
                     types their annotations reach), as field tables; the exception hierarchy; JSON
                     Schemas the contract's code demonstrably loads (a ``schemas/...json`` literal,
                     ``paths.schema_file(...)`` or ``paths.ocsf_dir()``), nothing guessed;
+* versions          the contract versions its lock (``conformance/versions/``) holds, and the
+                    ``since`` and ``until`` of each operation and check;
 * behaviour         the suite's checks (id, MUST/SHOULD, summary, required features), the features
                     an adapter may declare and the defective fakes (mutants) the suite must catch;
 * implementations   the built-in fake, every target-file binding in the checkout (real-product
@@ -17,7 +20,8 @@ One page per conformance capability, generated entirely from code, never edited 
                     imports, and the registry services that provide or depend on the capability;
 * integrating       the factory/target/run steps, from the real factory pattern.
 
-``README.md`` is the index: a capability x (operations, checks, adapters, services) matrix.
+``README.md`` is the index: a capability x (operations, checks, adapters, services) matrix, one
+table for the core capabilities and one for the extended suites.
 The same model is exposed as plain data by :func:`summary_data` and :func:`contract_data` (the
 read-only MCP server, ``homelabnext.mcp``, answers from them), so a page and a tool answer cannot
 disagree.
@@ -129,6 +133,18 @@ class Check:
     severity: str
     summary: str
     requires: tuple[str, ...]
+    since: str
+    until: str  # "" while no major removes it
+
+
+@dataclass
+class LockedVersion:
+    """One contract version the lock holds."""
+
+    version: str
+    status: str
+    deprecated_in: str
+    retroactive: tuple[str, ...]  # ids of the checks a patch record added to it
 
 
 @dataclass
@@ -167,6 +183,14 @@ class Capability:
     bindings: list[Binding]
     providers: list[tuple[str, str]]  # (service, impl)
     consumers: list[str]
+    #: ``(since, until)`` of each Protocol member a tag names, keyed ``Class.member``
+    member_tags: dict[str, tuple[str, str]] = field(default_factory=dict)
+    versions: list[LockedVersion] = field(default_factory=list)
+    extended: bool = False
+    extends: str = ""  # the core capability whose contract module this suite's Protocol is in
+
+    def tags(self, protocol: str, member: str) -> tuple[str, str]:
+        return self.member_tags.get(f"{protocol}.{member}", ("1.0", ""))
 
     @property
     def operations(self) -> int:
@@ -719,14 +743,35 @@ def _client_adapters(contract: ModuleType, root: Path, bound: Iterable[Binding])
 # --------------------------------------------------------------------------- collect
 
 
-def collect(root: Path, registry: Registry | None = None) -> list[Capability]:
-    """Every conformance capability, introspected from the checkout at ``root``."""
-    from homelabnext.conform.core import TEST_HOOKS
-    from homelabnext.conform.registry import CAPABILITIES, load_module
+def _versions(cap: str, root: Path) -> list[LockedVersion]:
+    """The lock's versions, oldest first; empty for a tree without a lock."""
+    from homelabnext.conform.surface import load_lock
+    from homelabnext.conform.versions import parse
 
+    lock = load_lock(cap, root, validate_schema=False)
+    held = lock["versions"] if lock else {}
+    return [
+        LockedVersion(
+            v,
+            held[v]["status"],
+            held[v].get("deprecated_in", ""),
+            tuple(sorted({i for p in held[v]["patches"] for i in p["retroactive"]})),
+        )
+        for v in sorted(held, key=parse)
+    ]
+
+
+def collect(root: Path, registry: Registry | None = None) -> list[Capability]:
+    """Every conformance suite, the core ones first, introspected from the checkout at ``root``."""
+    from homelabnext.conform.core import TEST_HOOKS
+    from homelabnext.conform.registry import CAPABILITIES, load_module, names
+    from homelabnext.conform.versions import member_tags
+
+    core_contracts: dict[str, str] = {}  # contract module -> core capability
     bindings = target_bindings(root)
     out: list[Capability] = []
-    for cap in CAPABILITIES:
+    for cap in names(include_extended=True):
+        extended = cap not in CAPABILITIES
         smod = load_module(cap, root)
         suite = smod.SUITE
         mod_name, _, proto_name = suite.protocol.partition(":")
@@ -734,7 +779,14 @@ def collect(root: Path, registry: Registry | None = None) -> list[Capability]:
         protocols, data, constants, errors = _contract(contract)
         # the suite's Protocol first, then the rest in contract order
         protocols.sort(key=lambda s: s.name != proto_name)
-        checks = [Check(s.id, s.severity, s.summary, s.requires) for s in suite.specs]
+        if not extended:
+            core_contracts.setdefault(mod_name, cap)
+        since, until = member_tags(contract)
+        tags = {m: (since.get(m, "1.0"), until.get(m, "")) for m in {*since, *until}}
+        checks = [
+            Check(s.id, s.severity, s.summary, s.requires, s.since, s.until or "")
+            for s in suite.specs
+        ]
         mutants = [
             (n, m.fails, m.description) for n, m in sorted(getattr(smod, "MUTANTS", {}).items())
         ]
@@ -775,6 +827,10 @@ def collect(root: Path, registry: Registry | None = None) -> list[Capability]:
                 bindings=bound + clients,
                 providers=providers,
                 consumers=consumers,
+                member_tags=tags,
+                versions=_versions(cap, root),
+                extended=extended,
+                extends=core_contracts.get(mod_name, "") if extended else "",
             )
         )
     return out
@@ -834,6 +890,7 @@ def summary_data(c: Capability) -> dict[str, Any]:
     return {
         "name": c.name,
         "purpose": c.summary,
+        "extended": c.extended,
         "operations": c.operations,
         "must": c.count("must"),
         "should": c.count("should"),
@@ -857,11 +914,37 @@ def contract_data(c: Capability) -> dict[str, Any]:
         "protocol": c.protocol,
         "contract_module": c.contract_module,
         "suite_module": c.suite_module,
+        "extended": c.extended,
+        "extends": c.extends,
         "description": c.contract_doc,
-        "operations": [
-            {"protocol": p.name, **_method_data(m)} for p in c.protocols for m in p.methods
+        "versions": [
+            {**dataclasses.asdict(v), "retroactive": list(v.retroactive)} for v in c.versions
         ],
-        "protocols": [{"name": p.name, "module": p.module, "doc": p.doc} for p in c.protocols],
+        "operations": [
+            {
+                "protocol": p.name,
+                **_method_data(m),
+                **dict(zip(("since", "until"), c.tags(p.name, m.name), strict=True)),
+            }
+            for p in c.protocols
+            for m in p.methods
+        ],
+        "protocols": [
+            {
+                "name": p.name,
+                "module": p.module,
+                "doc": p.doc,
+                "attributes": [
+                    {
+                        "name": f.name,
+                        "type": f.type,
+                        **dict(zip(("since", "until"), c.tags(p.name, f.name), strict=True)),
+                    }
+                    for f in p.fields
+                ],
+            }
+            for p in c.protocols
+        ],
         "data_shapes": [_shape_data(s) for s in c.data],
         "constants": [{"name": n, "value": v} for n, v in c.constants],
         "errors": [_shape_data(e) for e in c.errors],
@@ -872,6 +955,8 @@ def contract_data(c: Capability) -> dict[str, Any]:
                 "level": ch.severity.upper(),
                 "assertion": ch.summary,
                 "requires": list(ch.requires),
+                "since": ch.since,
+                "until": ch.until,
             }
             for ch in c.checks
         ],
@@ -960,6 +1045,45 @@ def capability_summary(c: Capability) -> str:
     return cut(f"{first.rstrip('.')}.")
 
 
+def _tier_notes(c: Capability) -> list[str]:
+    """The header lines of an extended suite's page: that it is one, and what it extends."""
+    if not c.extended:
+        return []
+    out = ["- Tier: extended suite, not one of the core capabilities"]
+    if c.extends:
+        out.append(
+            f"- Extends {_cap_link_text(c.extends)}: `{c.protocol.partition(':')[2]}` is an"
+            " optional-feature Protocol of the same contract module"
+        )
+    return out
+
+
+def _versions_section(c: Capability) -> list[str]:
+    out = ["## Contract versions", ""]
+    if not c.versions:
+        return [*out, "This checkout holds no version lock for the suite.", ""]
+    out += [
+        f"From the lock, `conformance/versions/{c.name}.json`.",
+        "",
+        "| Version | Status | Deprecated in | Retroactive checks |",
+        "|---|---|---|---|",
+    ]
+    for v in c.versions:
+        retro = ", ".join(f"`{i}`" for i in v.retroactive)
+        out.append(f"| {v.version} | {v.status} | {_cell(v.deprecated_in)} | {retro} |")
+    return [*out, ""]
+
+
+def _attribute_table(c: Capability, p: Shape) -> list[str]:
+    out = ["| Attribute | Type | Since | Until | Notes |", "|---|---|---|---|---|"]
+    for f in p.fields:
+        since, until = c.tags(p.name, f.name)
+        out.append(
+            f"| `{f.name}` | {_code(_cell(f.type))} | {since} | {until} | {_cell(_md(f.note))} |"
+        )
+    return [*out, ""]
+
+
 def render_page(c: Capability, root: Path) -> str:
     L: list[str] = [
         "---",
@@ -984,7 +1108,9 @@ def render_page(c: Capability, root: Path) -> str:
         f"- Index: {_cap_link_text('README', 'all capabilities')}"
         " · [Conformance harness](../conformance.md) ([[conformance]])"
         " · [Swap procedure](../swap.md) ([[swap]])",
+        *_tier_notes(c),
         "",
+        *_versions_section(c),
         "## What it does",
         "",
         c.contract_doc or "_The contract module has no docstring._",
@@ -995,6 +1121,12 @@ def render_page(c: Capability, root: Path) -> str:
         " below; methods documented on data types are part of the contract too.",
         "",
     ]
+    L += ["| Operation | Since | Until |", "|---|---|---|"]
+    for p in c.protocols:
+        for m in p.methods:
+            since, until = c.tags(p.name, m.name)
+            L.append(f"| `{p.name}.{m.name}` | {since} | {until} |")
+    L.append("")
     for p in c.protocols:
         L.append(f"### `{p.name}` (Protocol)\n")
         L.append(f"Defined in {_module_link(p.module, root)}.\n")
@@ -1002,7 +1134,7 @@ def render_page(c: Capability, root: Path) -> str:
             L.append(p.doc + "\n")
         if p.fields:
             L.append("Attributes the subject must expose:\n")
-            L += _field_table(p.fields, "Attribute")
+            L += _attribute_table(c, p)
         for m in p.methods:
             L += _render_method(m, p.name)
     L += ["## Data shapes in and out", ""]
@@ -1067,13 +1199,13 @@ def render_page(c: Capability, root: Path) -> str:
         " reported and fails only with `--strict` (or may be waived with a reason in the target"
         " file).",
         "",
-        "| Check | Level | Asserts | Requires |",
-        "|---|---|---|---|",
+        "| Check | Level | Since | Until | Asserts | Requires |",
+        "|---|---|---|---|---|---|",
     ]
     for ch in c.checks:
         L.append(
-            f"| `{ch.id}` | {ch.severity.upper()} | {_cell(ch.summary)} |"
-            f" {', '.join(f'`{r}`' for r in ch.requires)} |"
+            f"| `{ch.id}` | {ch.severity.upper()} | {ch.since} | {ch.until} |"
+            f" {_cell(ch.summary)} | {', '.join(f'`{r}`' for r in ch.requires)} |"
         )
     L.append("")
     feats = features(c)
@@ -1262,25 +1394,8 @@ def _exported_names(c: Capability) -> set[str]:
     return set(getattr(mod, "__all__", ()))
 
 
-def render_index(caps: list[Capability], registry: Registry | None) -> str:
+def _index_table(caps: list[Capability]) -> list[str]:
     L = [
-        "---",
-        "title: Capabilities",
-        "type: capability-index",
-        generated_summary_lines(INDEX_SUMMARY),
-        f"generated_by: {GENERATOR}",
-        "---",
-        "",
-        "# Capabilities",
-        "",
-        f"> Generated by `{GENERATOR}`. Do not edit: change the code and regenerate.",
-        "",
-        "Each capability is a seam: a small contract (`conformance/protocols/`), a conformance"
-        " suite that proves any implementation of it, a built-in fake, and the adapters that bind"
-        " real products. Use this table to choose a tool and to see what integrating one costs;"
-        " each page has the operations, the data shapes in and out, the checks, the adapters and"
-        " their product limits.",
-        "",
         "| Capability | What it is | Operations | MUST | SHOULD | Real-product adapters | Provided by |",
         "|---|---|---|---|---|---|---|",
     ]
@@ -1300,14 +1415,43 @@ def render_index(caps: list[Capability], registry: Registry | None) -> str:
             f"| {_cap_link(c.name)} | {_cell(c.summary)} | {c.operations} | {c.count('must')} |"
             f" {c.count('should')} | {adapters} | {provided} |"
         )
-    L.append("")
+    return [*L, ""]
+
+
+def render_index(caps: list[Capability], registry: Registry | None) -> str:
+    L = [
+        "---",
+        "title: Capabilities",
+        "type: capability-index",
+        generated_summary_lines(INDEX_SUMMARY),
+        f"generated_by: {GENERATOR}",
+        "---",
+        "",
+        "# Capabilities",
+        "",
+        f"> Generated by `{GENERATOR}`. Do not edit: change the code and regenerate.",
+        "",
+        "Each capability is a seam: a small contract (`conformance/protocols/`), a conformance"
+        " suite that proves any implementation of it, a built-in fake, and the adapters that bind"
+        " real products. Use this table to choose a tool and to see what integrating one costs;"
+        " each page has the operations, the data shapes in and out, the checks, the adapters and"
+        " their product limits.",
+        "",
+        *_index_table([c for c in caps if not c.extended]),
+        "## Extended suites",
+        "",
+        "Suites that ship with the harness beside the core capabilities. A page that extends a"
+        " core capability says which.",
+        "",
+        *_index_table([c for c in caps if c.extended]),
+    ]
     if registry is not None:
         names = {c.name for c in caps}
         L += [
             "## Registry services and their capability",
             "",
             "Every service in `examples/services.yml`, and the capability page that holds its"
-            " contract where it is one of the conformance capabilities.",
+            " contract where it has a conformance suite.",
             "",
             "| Service | Capability | Implementation | Contract |",
             "|---|---|---|---|",

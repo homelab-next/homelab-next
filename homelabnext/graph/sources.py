@@ -329,7 +329,6 @@ def read_capabilities(b: Builder) -> None:
         CAPABILITIES,
         EXTENDED,
         declared_capabilities,
-        load_module,
     )
     from homelabnext.sop import capabilities as caps
 
@@ -391,26 +390,6 @@ def read_capabilities(b: Builder) -> None:
                     b.edge(aid, product, "for", f"{bd.target_file} + compose/{parts[1]}")
         for schema, module in c.schemas:
             b.edge(cid, f"schema:{schema}", "loads_schema", module)
-    for name in EXTENDED:
-        smod = load_module(name, b.root)
-        for spec in smod.SUITE.specs:
-            b.define(
-                f"check:{name}/{spec.id}",
-                "check",
-                spec.summary,
-                _suite_file(smod.__name__),
-                f"{smod.__name__}.SUITE",
-                severity=spec.severity,
-                requires=list(spec.requires),
-            )
-            b.edge(f"cap:{name}", f"check:{name}/{spec.id}", "checked_by", f"{smod.__name__}.SUITE")
-        fake = caps._fake(smod, b.root)
-        if fake[1]:
-            ref = f"{fake[1]}:{fake[0]}"
-            aid = adapter(
-                ref, name, f"{smod.__name__}.make_fake", False, caps._module_file(fake[1], b.root)
-            )
-            b.edge(f"cap:{name}", aid, "faked_by", f"{smod.__name__}.make_fake")
     # compose services named after a capability provide it in their stack
     for n in list(b.nodes.values()):
         if n.kind == "compose":
@@ -674,6 +653,28 @@ def _id_refs(text: str, inv_ids: set[str], records: dict[str, str]) -> list[str]
     return sorted(set(out))
 
 
+def _read_module_criteria(b: Builder) -> None:
+    """The criteria the public modules contribute (``modules/<id>/module.yml``), ``inv:`` nodes
+    like the register's: a module's check names them in its header."""
+    cmds = _commands(b)
+    for manifest in sorted(b.root.glob("modules/*/module.yml")):
+        for c in ((_yaml(manifest) or {}).get("contributes") or {}).get("invariants") or ():
+            f = manifest.parent / c["file"]
+            at = f.relative_to(b.root).as_posix()
+            for e in (_yaml(f) or {}).get("criteria") or ():
+                nid, where = f"inv:{e['id']}", f"{at}#{e['id']}"
+                b.define(
+                    nid,
+                    "inv",
+                    str(e.get("statement", "")),
+                    at,
+                    where,
+                    evidence=e.get("evidence"),
+                )
+                for ref in cmds.refs(str(e.get("observable") or "")):
+                    b.edge(nid, ref, "checks", f"{where}.observable")
+
+
 def read_registers(b: Builder) -> None:
     """Lessons, runbooks and invariant criteria (``examples/registers/``).
 
@@ -799,6 +800,7 @@ def read_registers(b: Builder) -> None:
             for ref in _id_refs(text, inv_ids, records):
                 if ref != nid:
                     b.edge(nid, ref, "mentions", f"{at}.steps[{i}]")
+    _read_module_criteria(b)
     plugins = _plugin_owners(b)
     for e in criteria:
         nid, at = f"inv:{e['id']}", f"{ip}#{e['id']}"

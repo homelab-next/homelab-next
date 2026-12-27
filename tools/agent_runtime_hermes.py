@@ -353,7 +353,8 @@ def _suite(
 
     # the module's own target: its body (with this work directory's interpreter and tree, as
     # absolute paths) and its exit classes
-    cap = _yaml(MODULE / "conformance" / "target.yml")["capabilities"]["agent-runner"]["config"]
+    binding = _target()
+    cap = binding["config"]
     body = [
         "/usr/bin/python3",
         "-I",
@@ -368,11 +369,28 @@ def _suite(
         body += ["--plugin", str(PLUGIN.parent)] if usage_plugin else ["--no-usage-plugin"]
     classes = {int(k): v for k, v in cap["exit_classes"].items()}
     wait = float(cap["gateway_wait_s"])
-    return run_checks(
-        agent_runner.SUITE,
-        lambda: DevLauncher(body, classes, gateway_wait_s=wait),
-        only=only,
-    )
+    results = []
+    # each claimed version once (ADR-0041 decision 5)
+    for version, ids in _selection(binding, only):
+        found = run_checks(
+            agent_runner.SUITE,
+            lambda: DevLauncher(body, classes, gateway_wait_s=wait),
+            only=ids,
+            contract_version=version,
+        )
+        results += [(version, r) for r in found]
+    return results
+
+
+def _target() -> dict:
+    return _yaml(MODULE / "conformance" / "target.yml")["capabilities"]["agent-runner"]
+
+
+def _selection(binding: dict, only: list[str] | None):
+    from conformance.suites import agent_runner
+    from homelabnext.conform.runner import claimed_selection
+
+    return claimed_selection(agent_runner.SUITE, binding["versions"], only)
 
 
 def run(work: Path, only: list[str] | None, variants: list[str], *, installed: bool = False) -> int:
@@ -380,27 +398,36 @@ def run(work: Path, only: list[str] | None, variants: list[str], *, installed: b
         if not (work / name).exists():
             print(f"run: {work / name} is missing: fetch and build first", file=sys.stderr)
             return 2
-    bad = 0
+    try:
+        _selection(_target(), only)  # a mistyped --check, before anything runs
+    except ValueError as exc:
+        print(f"run: {exc}", file=sys.stderr)
+        return 2
+    bad = ran = 0
     if "provider" in variants:
         results = _suite(work, "tree", usage_plugin=True, only=only, installed=installed)
-        for r in results:
-            print(f"provider  {r.status:8} {r.check}")
+        ran += len(results)
+        for version, r in results:
+            print(f"provider  {r.status:8} agent-runner@{version} {r.check}")
             if r.status != "pass":
                 bad += 1
                 print(f"          {str(r.evidence)[:2000]}")
-        print(f"provider: {sum(r.status == 'pass' for r in results)} of {len(results)} passed")
+        print(f"provider: {sum(r.status == 'pass' for _, r in results)} of {len(results)} passed")
     if "stock" in variants:
         wanted = [c for c in STOCK_FAILS if only is None or c in only]
         results = _suite(work, "stock", usage_plugin=False, only=wanted) if wanted else []
-        for r in results:
-            print(f"upstream  {r.status:8} {r.check}")
+        ran += len(results)
+        for version, r in results:
+            print(f"upstream  {r.status:8} agent-runner@{version} {r.check}")
             if r.status != "fail":
                 bad += 1
                 print("          upstream as shipped was expected to fail this check")
         print(
-            f"upstream as shipped: {sum(r.status == 'fail' for r in results)} of {len(results)} failed, as expected"
+            f"upstream as shipped: {sum(r.status == 'fail' for _, r in results)} of {len(results)} failed, as expected"
         )
-    return 1 if bad else 0
+    if not ran:
+        print("run: no check ran", file=sys.stderr)
+    return 1 if bad or not ran else 0
 
 
 def main(argv: list[str] | None = None) -> int:

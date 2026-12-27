@@ -63,6 +63,16 @@
         src: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
       register: gateway_installed
       no_log: true
+    # names only, so not censored: a site that updated and has not moved sees why
+    - name: The installed configuration names the admin key this role uses
+      ansible.builtin.assert:
+        that:
+          - (gateway_installed.content | b64decode | from_json).admin_key_env == gateway_admin_env
+        fail_msg: >-
+          gateway: the installed configuration's admin key is in
+          {{ (gateway_installed.content | b64decode | from_json).admin_key_env }} and this role uses
+          {{ gateway_admin_env }} (gateway_admin_key_ref {{ gateway_admin_key_ref }}): see
+          "Moving from `master_key`" in modules/gateway/README.md
     - name: The admin key lists the served role aliases
       ansible.builtin.uri:
         url: "http://{{ gateway_bind }}:{{ gateway_port | int }}/v1/models"

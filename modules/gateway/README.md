@@ -153,6 +153,17 @@ is not guaranteed to give the same digest; the pin is the digest the operator bu
 | `restore` | one script, two passes, run as root. **Check** (nothing written): the source and each file opened without following a link, owned by root or the container's user and writable by no one else; a listing naming exactly `usage.jsonl`; a single-link regular file of the listed size, sha256 and line count whose every line is a record. **Apply** (gateway stopped): staged beside the live file, hashed again, renamed into place as the container's user (0600); the gateway is started again whatever happened |
 | `upgrade` | refuses a target not pinned by tag and digest, with the tag `latest`, or from another repository, then records the bump (`compose_app` upgrade) |
 
+## The prompt check
+
+A request for a role that leaves the lab is checked for secrets, private addresses and raw logs
+before it is sent ([how](../../docs/llm-gateway.md#the-prompt-check-on-model-requests)). It enforces
+without any setting. `gateway_prompt_check` changes it (`mode: observe`, `denylist`, `allow`,
+`max_bytes`). `gateway_prompt_check_operator_uids: [0]` keeps refused prompts under
+`<data root>/prompts/held`, in clear, and lets root release one (no other account: the folders'
+modes allow none):
+`sudo hnx prompt-check release <sha256> --by NAME --settings <data root>/config/prompt-check.json`.
+Both need an image built from a commit that has the check.
+
 ## Using it in a site
 
 The overlay carries every real value ([selection](../../docs/modules/selection.md),
@@ -174,12 +185,12 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 4. **The gateway spec** (the file `gateway_spec` names; the generator's format, `docs/llm-gateway.md`) and
    the role table `model_roles.json` it names: roles with ordered bindings (local first, the cloud binding
    last with `leaves_lab: true`; an optional `priority >= 1` on every binding of a role ranks them,
-   equal priorities are load-balanced, by LiteLLM and by this own gateway alike), the backends (`svc:<registry row>: {locality: local}`; a cloud one
-   `{locality: cloud, provider: anthropic, api_key: secret:gateway/upstream-cloud}`), `master_key`,
+   equal priorities are load-balanced), the backends (`svc:<registry row>: {locality: local}`; a cloud one
+   `{locality: cloud, provider: anthropic, api_key: secret:gateway/upstream-cloud}`), `admin_key`,
    `telemetry_reader`, and **one `keys:` entry per caller** with its roles, `data_tier`, `tlp_ceiling` and
-   limits. The spec requires a `database_url:` reference the own gateway never reads (a LiteLLM leftover of
-   the spec format): name any `secret:` reference, it is not resolved.
-5. **The secrets**, by name, in the secret store: `gateway/master-key` and one `gateway/key-<caller>` per
+   limits. A `database_url:` in an older spec is
+   accepted and not used.
+5. **The secrets**, by name, in the secret store: `gateway/admin-key` and one `gateway/key-<caller>` per
    caller (each a random token of 32 bytes or more, e.g. `sk-` and 64 hex), `gateway/key-telemetry-reader`
    (read-only), and `gateway/upstream-cloud` (the provider's console: an API key with a spend limit).
    The names are the spec's; the role places each environment variable the config names on the reference
@@ -193,6 +204,34 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `changed=0`), then `checks/gateway.yml`.
 8. **Prove it against the real server**: the conformance run below.
 
+## Moving from `master_key`
+
+The spec's `master_key` is now `admin_key` (ADR-0045 decision 5). There is no alias: `master_key`,
+and a secret whose name ends in `master-key` as the value of `admin_key` (in any namespace), are
+refused when the configuration is rendered, before anything on a machine changes. A running gateway
+keeps running on its old key until you have done both steps and deployed. In this order:
+
+1. **Seed the new name.** In `lab/secrets.yml` add the rule and list the name, since no file names
+   it yet, then run `hnx secrets seed` (this release or later):
+
+   ```yaml
+   also: [gateway/admin-key]   # add to the list you have
+   rules:
+     - {match: "gateway/admin-key", kind: token, bytes: 32, prefix: "sk-", broad: true, fresh: true}
+   ```
+
+   A rules file without the marked rule gives the key no such protection. Put the rule above any
+   broader one that also matches it (the first match wins; `seed` stops on the wrong order). If
+   `master_key` already names `admin-key`, the store holds the old value there: use another name
+   (`gateway/admin-key-2`), or delete the stored value and its metadata first. `seed` draws the
+   value and refuses a supplied one: never copy the old key. A spec that uses another namespace
+   (`llm-gateway/`) seeds `admin-key` in that one.
+2. **Change the spec**: `admin_key: secret:gateway/admin-key` in place of the `master_key` line. Set
+   `gateway_admin_key_ref` the same if the site sets it, and move anything else that reads the old
+   name or its variable (`HNX_SECRET_..._MASTER_KEY` is now `..._ADMIN_KEY`). Then deploy.
+
+The old secret is not read any more; revoking it is up to the site.
+
 ## Conformance
 
 `conformance/target.yml` is the `inference` suite through the shared gateway adapter, with the features
@@ -204,7 +243,7 @@ cloud-facing checks (`tlp-ceiling`, `tlp-admit`, the refused-fallback check) run
 against the fake inference server, on the same source.
 
 ```bash
-HNX_ENDPOINT_INFERENCE=http://<host>:4100 HNX_SECRET_GATEWAY_MASTER_KEY=... \
+HNX_ENDPOINT_INFERENCE=http://<host>:4100 HNX_SECRET_GATEWAY_ADMIN_KEY=... \
 HNX_SECRET_GATEWAY_KEY_CONFORMANCE_THROTTLE=... HNX_SECRET_GATEWAY_KEY_TELEMETRY_READER=... \
   hnx conform run inference --target <copy of modules/gateway/conformance/target.yml>
 ```
