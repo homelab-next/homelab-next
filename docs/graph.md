@@ -109,7 +109,7 @@ The registers are read through one function, `_register_entries(path)` in
 | `script` | `script:<id>` | docs/scripts/catalog.json |
 | `lesson` | `lesson:<uid>` | examples/registers/lessons/&lt;uid&gt;.md |
 | `runbook` | `runbook:<uid>` | examples/registers/runbooks/&lt;uid&gt;.md |
-| `inv` | `inv:<criterion>` | examples/registers/invariants.yml criteria |
+| `inv` | `inv:<criterion>` | examples/registers/invariants.yml criteria, modules/*/module.yml contributed criteria |
 | `system` | `system:<tag>` | lesson/runbook systems tags |
 | `test` | `test:<path>` | a lesson's retired_by naming a test file |
 | `profile` | `profile:<name>` | keyring sources' profile specs; keyring agent principals without a spec |

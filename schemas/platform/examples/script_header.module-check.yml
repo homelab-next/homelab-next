@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: example-module-check
+kind: check
+purpose: Fail when the example service stopped answering.
+owner: maintainers
+trigger: ["role:example"]
+inputs: the status file, or a recorded one
+outputs: one line of evidence
+exit:
+  "0": it answers
+  "1": it does not
+  "100": could not measure
+invariant: [example-module/service-up]
+fixture_arg: --control
+installs_to: /usr/local/libexec/example/example-module-check

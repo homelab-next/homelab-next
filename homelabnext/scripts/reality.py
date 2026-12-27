@@ -22,7 +22,8 @@ Callers are discovered, never declared.  Each becomes a trigger string in the he
 ``profile:P``       a file of profile ``P`` names a script shipped in that profile
 ==================  ====================================================================
 
-Invariant criteria are discovered too: a criterion runs a script when its ``observable`` names the
+Invariant criteria (the registers' and the modules') are discovered too: a criterion runs a script
+when its ``observable`` starts with its ``installs_to`` path, or names the
 script's path, or, for ``evidence: plugin``, when a string constant in the registered check
 function's body does.  They are compared with the header's ``invariant:`` list.
 
@@ -52,7 +53,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .catalog import Catalog
-from .run import Refused, parse_observable, resolve
+from .run import Refused, fixture_target, parse_observable, resolve
 
 __all__ = [
     "ALLOW_FILE",
@@ -550,7 +551,8 @@ def _invariants(real: Reality, idx: _Index, allow: Allow, plugin_registry=None) 
 
         plugin_registry = default_registry()
         load_entry_points(plugin_registry)
-    for c in criteria:
+    # the registers' criteria and the modules' own: either may run a check
+    for _, c in real.criteria:
         if c.get("evidence") == "auto":
             texts = {c.get("observable", "")}
         elif c.get("evidence") == "plugin":
@@ -559,7 +561,9 @@ def _invariants(real: Reality, idx: _Index, allow: Allow, plugin_registry=None) 
         else:
             continue
         for t in texts:
-            for p in idx.mentions(str(t)):
+            # a role's installed copy is its script: the command's first word
+            ran = {idx.installs[w] for w in str(t).split()[:1] if w in idx.installs}
+            for p in idx.mentions(str(t)) | ran:
                 real.invariants[p].add(c["id"])
             parsed = parse_observable(str(t)) if c.get("evidence") == "auto" else None
             if parsed:
@@ -567,7 +571,7 @@ def _invariants(real: Reality, idx: _Index, allow: Allow, plugin_registry=None) 
                     real.invariants[resolve(idx.cat, parsed[0])["path"]].add(c["id"])
                 except Refused as exc:
                     real.problems.append(f"criterion {c['id']}: `scripts run` refuses, {exc}")
-    real.criterion_ids = {c["id"] for c in criteria}
+    real.criterion_ids = {c["id"] for _, c in real.criteria}
 
 
 def _module_criteria(real: Reality, idx: _Index) -> None:
@@ -660,14 +664,14 @@ def reality_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:
 
 def _fixture_problem(cat: Catalog, criterion: dict) -> str | None:
     """Why ``hnx invariants controls`` could not give this criterion's check its fixture."""
-    parsed = parse_observable(str(criterion.get("observable", "")))
-    if criterion.get("evidence") != "auto" or parsed is None:
-        return "its observable is not one `hnx scripts run` command"
+    observable = str(criterion.get("observable", ""))
     try:
-        entry = resolve(cat, parsed[0])
+        target = fixture_target(cat, observable) if criterion.get("evidence") == "auto" else None
     except Refused as exc:
         return str(exc)
-    return None if entry.get("fixture_arg") else f"{parsed[0]} declares no fixture_arg"
+    if target is None:
+        return "its observable is not one `hnx scripts run` command"
+    return None if target.option else f"{target.ref} declares no fixture_arg"
 
 
 def control_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:

@@ -18,6 +18,11 @@ census.config_from`), ``dark`` (``tables``, ``hours``), ``notify`` (``topic``, `
 into the in-memory lake instead (examples and tests); ``--now`` pins the clock.  A credential is
 read from a file that only its owner may read, never from the command line.
 
+``--control FILE`` judges a recorded input for a positive control (ADR-0049 decision 7): ``{now,
+rows, census?, dark?}``.  The file carries the clock and the settings, so ``--config`` is not read,
+no lake is contacted, nobody is paged and no state is written, and every verdict line starts with
+``CONTROL``.  A recorded input that cannot be judged exits 100, never a verdict.
+
 Paging is state-diffed: the set of flagged items (a source, or the dark state) is compared with
 the last run's; a message goes out only when the set GAINS a member, one more when it empties, and
 a standing set is never sent again.  The state is saved after a successful send, so a failed page
@@ -300,12 +305,15 @@ def _parser() -> argparse.ArgumentParser:
     sc = sub.add_parser(
         "source-census", help="every source against its own cadence; all classes dark"
     )
-    src = sc.add_mutually_exclusive_group(required=True)
+    src = sc.add_mutually_exclusive_group()
     src.add_argument("--config", help="the settings file (YAML or JSON)")
     src.add_argument(
         "--fixture", help="{rows: [...]} loaded into the in-memory lake (examples, tests)"
     )
     sc.add_argument("--settings", help="with --fixture: the settings file (census, dark)")
+    sc.add_argument(
+        "--control", help="judge this recorded input instead: {now, rows}; nothing else is read"
+    )
     sc.add_argument("--criterion", choices=("all", *CRITERIA), default="all")
     sc.add_argument(
         "--now", type=iso_when, help="the clock (ISO 8601 with offset); default the real time"
@@ -409,8 +417,10 @@ def _source_census(
     sender_for: Callable[..., Any] = _sender,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
-    from .ceiling import RedGrant, raw_query
-
+    if ns.control:
+        return _control(ns, clock=clock)
+    if not (ns.config or ns.fixture):
+        raise _Usage("one of --config, --fixture or --control is required")
     cfg = _load(ns.config or ns.settings) if (ns.config or ns.settings) else {}
     if not isinstance(cfg, dict):
         raise _Usage("the settings are a mapping")
@@ -419,12 +429,64 @@ def _source_census(
     dark_tables = list(dark_cfg.get("tables") or [census_cfg.table])
     dark_hours = float(dark_cfg.get("hours", 24))
     lake = _lake(cfg, census_cfg, [census_cfg.table, *dark_tables], ns.fixture)
+    now = ns.now or clock()
+    worst, flagged, summary = _judge(ns.criterion, lake, census_cfg, dark_tables, dark_hours, now)
+    if worst == 100:
+        return 100
+
+    state = ns.state or cfg.get("state")
+    if not ns.no_notify and state and (cfg.get("notify") or {}) and ns.criterion == "all":
+        sender = sender_for(cfg["notify"], (cfg.get("lake") or {}).get("domain"))
+        outcome = page(flagged, state, sender, summary="\n".join(summary))
+        print(f"[source-census] paging: {outcome}")
+    return worst
+
+
+def _control(ns: argparse.Namespace, *, clock: Callable[[], datetime]) -> int:
+    """The criteria on a recorded input.  It pages nobody and writes no state, and whatever stops
+    it is exit 100: a broken input must never read as the check having failed."""
+    try:
+        doc = _load(ns.control)
+        if not isinstance(doc, dict) or not doc.get("now") or not isinstance(doc.get("rows"), list):
+            raise _Usage("a recorded input is a mapping with now and a rows list")
+        census_cfg = config_from(doc.get("census") or {})
+        dark_cfg = doc.get("dark") or {}
+        dark_tables = list(dark_cfg.get("tables") or [census_cfg.table])
+        lake = _lake({}, census_cfg, [census_cfg.table, *dark_tables], ns.control)
+        print(f"CONTROL  recorded input {ns.control}: not the live lake, nothing paged or saved")
+        worst, _, _ = _judge(
+            ns.criterion,
+            lake,
+            census_cfg,
+            dark_tables,
+            float(dark_cfg.get("hours", 24)),
+            iso_when(str(doc["now"])),
+            mark="CONTROL ",
+        )
+    except Exception as exc:  # never a verdict
+        print(f"[source-census] could not judge the recorded input: {exc}", file=sys.stderr)
+        return 100
+    return worst
+
+
+def _judge(
+    criterion: str,
+    lake: Any,
+    census_cfg: CensusConfig,
+    dark_tables: Sequence[str],
+    dark_hours: float,
+    now: datetime,
+    *,
+    mark: str = "",
+) -> tuple[int, dict[str, str], list[str]]:
+    """Print the asked criteria's verdicts: ``(exit code, flagged items, summary lines)``."""
+    from .ceiling import RedGrant, raw_query
+
     grant = RedGrant(
         "source-census", "counts and last-seen hours only; no row content is read or kept"
     )
     run = lambda sql, params: raw_query(lake, grant, sql, params)  # noqa: E731
-    now = ns.now or clock()
-    wanted = CRITERIA if ns.criterion == "all" else (ns.criterion,)
+    wanted = CRITERIA if criterion == "all" else (criterion,)
 
     flagged: dict[str, str] = {}
     worst = 0
@@ -433,7 +495,7 @@ def _source_census(
         if "sources-flowing" in wanted:
             rep = census(run, lake, census_cfg, now=now)
             verdict = {"fail": "FAIL", "warn": "WARN", "pass": "pass"}[rep.status]
-            print(f"{verdict:5s} source-census/sources-flowing  {rep.evidence()}")
+            print(f"{mark}{verdict:5s} source-census/sources-flowing  {rep.evidence()}")
             summary.append(rep.evidence().splitlines()[0])
             for r in rep.flagged:
                 flagged[r.key] = f"[{r.status}] {r.name}: {r.detail}"
@@ -444,23 +506,16 @@ def _source_census(
             d = dark(
                 run, dark_tables, now=now, hours=dark_hours, time_column=census_cfg.time_column
             )
-            print(
-                f"{'FAIL' if d.dark else 'pass':5s} source-census/all-classes-dark  {d.evidence()}"
-            )
+            verdict = "FAIL" if d.dark else "pass"
+            print(f"{mark}{verdict:5s} source-census/all-classes-dark  {d.evidence()}")
             summary.append(d.evidence())
             if d.dark:
                 flagged["all-classes-dark"] = d.evidence()
                 worst = 1
     except (CensusError, LakeError) as exc:
         print(f"[source-census] could not measure: {exc}", file=sys.stderr)
-        return 100
-
-    state = ns.state or cfg.get("state")
-    if not ns.no_notify and state and (cfg.get("notify") or {}) and ns.criterion == "all":
-        sender = sender_for(cfg["notify"], (cfg.get("lake") or {}).get("domain"))
-        outcome = page(flagged, state, sender, summary="\n".join(summary))
-        print(f"[source-census] paging: {outcome}")
-    return worst
+        return 100, {}, []
+    return worst, flagged, summary
 
 
 def main(argv: Sequence[str] | None = None) -> int:

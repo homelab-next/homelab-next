@@ -16,15 +16,18 @@ import pathlib
 import shlex
 import subprocess
 import sys
+from dataclasses import dataclass
 from typing import Any
 
 from .catalog import Catalog
 
 __all__ = [
     "EXIT_REFUSED",
+    "PLATFORM_FIXTURE_ARGS",
     "Refused",
     "command",
     "component_of",
+    "fixture_target",
     "parse_observable",
     "resolve",
     "run",
@@ -32,6 +35,9 @@ __all__ = [
 
 EXIT_REFUSED = 100
 _OPERATORS = set("();<>|&")
+#: the ``hnx`` commands a criterion may run that take a recorded input instead of the live system:
+#: what a script header's ``fixture_arg`` says, for a command that is no catalogued script
+PLATFORM_FIXTURE_ARGS = {("lake", "source-census"): "--control"}
 
 
 class Refused(ValueError):
@@ -71,10 +77,10 @@ def command(root: pathlib.Path, entry: dict[str, Any], args: list[str]) -> list[
     return [interpreter, str(pathlib.Path(root).resolve() / entry["path"]), *args]
 
 
-def parse_observable(text: str) -> tuple[str, list[str]] | None:
-    """``(ref, args)`` when ``text`` is exactly one ``hnx scripts run`` command, else None.
+def _one_command(text: str) -> list[str] | None:
+    """The words of ``text`` when it is exactly one command, else None.
 
-    A second command, a pipe or a redirection makes it something else: only the one script's
+    A second command, a pipe or a redirection makes it something else: only the one command's
     exit code may decide."""
     text = text.strip()
     if "\n" in text:
@@ -87,9 +93,52 @@ def parse_observable(text: str) -> tuple[str, list[str]] | None:
         return None
     if any(set(a) <= _OPERATORS for a in argv if a):
         return None
-    if len(argv) < 4 or os.path.basename(argv[0]) != "hnx" or argv[1:3] != ["scripts", "run"]:
+    return argv
+
+
+def parse_observable(text: str) -> tuple[str, list[str]] | None:
+    """``(ref, args)`` when ``text`` is exactly one ``hnx scripts run`` command, else None."""
+    argv = _one_command(text)
+    if (
+        argv is None
+        or len(argv) < 4
+        or os.path.basename(argv[0]) != "hnx"
+        or argv[1:3] != ["scripts", "run"]
+    ):
         return None
     return argv[3], argv[4:]
+
+
+@dataclass(frozen=True)
+class FixtureTarget:
+    """What a fixture control runs: the check a criterion's observable names, and how to give it
+    the fixture.  ``entry`` is None for a platform command, whose words are then in ``args``."""
+
+    ref: str
+    entry: dict[str, Any] | None
+    args: list[str]
+    option: str | None
+
+
+def fixture_target(cat: Catalog, text: str) -> FixtureTarget | None:
+    """The target of an observable in one of the three forms a fixture can be given to, else None:
+    ``hnx scripts run <ref>``, the ``installs_to`` path of a catalogued check (a role's installed
+    copy; the control runs the tree's) or an ``hnx`` command of :data:`PLATFORM_FIXTURE_ARGS`.
+    :class:`Refused` when ``scripts run`` would refuse its reference."""
+    parsed = parse_observable(text)
+    if parsed:
+        entry = resolve(cat, parsed[0])
+        return FixtureTarget(parsed[0], entry, parsed[1], entry.get("fixture_arg"))
+    argv = _one_command(text)
+    if not argv:
+        return None
+    for entry in cat.entries:
+        if entry["kind"] == "check" and entry.get("installs_to") == argv[0]:
+            return FixtureTarget(entry["id"], entry, argv[1:], entry.get("fixture_arg"))
+    words = tuple(argv[1:3])
+    if os.path.basename(argv[0]) == "hnx" and words in PLATFORM_FIXTURE_ARGS:
+        return FixtureTarget("hnx " + " ".join(words), None, argv[1:], PLATFORM_FIXTURE_ARGS[words])
+    return None
 
 
 def run(root: pathlib.Path, cat: Catalog, ref: str, args: list[str]) -> int:
