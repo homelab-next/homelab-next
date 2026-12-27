@@ -17,7 +17,7 @@ host, address, name, VM id or secret value; those live only in the private overl
 |---|---|
 | Slot | `case-management`, provisional (no contract yet), stateful, migration format `object-tree` |
 | Adapter | `homelabnext.conform.adapters.case_management:make` (a read-only probe: the API refuses a caller with no key, answers the key, reports its version) |
-| Product | DFIR-IRIS 2.4.29 (`ghcr.io/dfir-iris/iriswebapp_{app,db,nginx}`, one release), RabbitMQ 3.12.14; all pinned by tag and digest |
+| Product | DFIR-IRIS 2.4.29 (`ghcr.io/dfir-iris/iriswebapp_{app,db,nginx}`, one release), RabbitMQ 3.13.7; all pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 7168 MB, 30 GB |
 | Role | `dfir_iris` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the nine secrets, read by name at deploy time) |
@@ -266,9 +266,83 @@ with no extra grant line; a site with none keeps the option off.
 `dfir_iris_target_nginx_image`, `dfir_iris_target_db_image`, `dfir_iris_target_broker_image`: one per
 run). The role refuses a target that is not pinned by tag and digest, is another repository, is
 **older** than the running image (a newer IRIS migrates the database forward as it starts and an
-older one cannot open it) or, for the broker, is another major version; records it; exports; then
-converges with the new pin (set the image in the overlay). Bump the three product images together
+older one cannot open it) or, for the broker, is another minor line (3.12 to 3.13 is allowed); records it;
+exports; then converges with the new pin (set the image in the overlay). Bump the three product images together
 and `product.version` and the registry's `version` with them.
+
+## Upgrading the broker
+
+The broker is RabbitMQ 3.13.7, the last 3.13 patch. DFIR-IRIS 2.4.29's release ships a 3.x broker, and 3.13 is the last 3.x.
+Community support for 3.13 ended on 2024-09-30. It is accepted until 2027-03-31 (`end-of-life.yml` in
+`modules/core-recovery/data`): the product names no 4.x broker, and the broker publishes no port, so only its
+compose network reaches it. The maker's path is 3.12 to 3.13 only.
+
+The role steps a running broker when the image tag or the hostname changes. It reads both from the
+rendered compose file. It runs only with `dfir_iris_start` true and not in check mode.
+
+1. It fetches the new image, so a failing pull stops the run with everything still running.
+2. It stops the services that put work into the broker, starts the broker and the services that empty it
+   if they are stopped, and waits for the broker to have started up.
+3. It waits, for a few minutes at most, until the durable queues hold no messages.
+4. It stops the consumers, reads the queues once more and stops the broker.
+5. It copies `broker/` to `export/broker-before-<new tag>/broker-<old tag>.tar`, compares the copy with
+   the folder and lists its sha256 in `listing.jsonl`. No copy is ever overwritten.
+6. The converge starts everything on the new image.
+
+Here nginx is what puts work in: it is the only way into the product. The app stays up beside the worker
+until the queues are empty, because the worker takes nothing before the app answers.
+
+The broker now has a fixed hostname (`broker`). RabbitMQ names its node and data folder after it.
+Before, every new container started an empty broker. The fixed name is a new node name, so **the first
+start after this change is an empty broker once more, one last time**. The role first waits for the old
+node's queues to drain. From then on a new container keeps its data. The role never deletes the old data
+folder.
+
+An empty queue does not mean the worker is idle, so the role also waits until the worker reports no task in
+hand, and refuses, naming the tasks, if one does not end (look at the worker's log, or restart the worker).
+
+**If the queues do not drain** (a consumer is down, say), the role gives up after 60 tries five seconds apart. It
+starts the services again (on a stack found stopped, it stops again what it started), names each queue with its count
+and leaves the compose file and the broker's data unchanged. Check the service that reads the queue
+(`sudo docker compose ps`, `logs <service>`), then run again. A queue that nothing reads never drains. Look at it, and
+empty it only if you can lose its messages. That needs a running broker; on a stopped stack start it first:
+
+    sudo docker compose up -d --no-deps --no-recreate broker
+    sudo docker compose exec broker rabbitmqctl purge_queue <name>
+
+**If a run was interrupted**, a later refusal leaves the services stopped. Start them on the old image with
+`sudo docker compose up -d --no-recreate`.
+
+**If it is forced** (the broker recreated without this step), module and pipeline tasks still waiting for the worker are
+gone, and what they should have done must be started again in the product.
+
+**Limits.**
+- A run with `dfir_iris_start: false` renders the new pin without this step. The next started run then
+  recreates the broker without a drain. Upgrade with the service started.
+- If the run fails after the step (the new broker does not become healthy, say), services stay stopped.
+  Fix the cause and run again.
+
+**Removed module.** `playbooks/remove.yml` deletes env files. If one that the compose file lists is missing and no
+container is left, the step is skipped; with containers left, the run is refused.
+
+**Removed containers.** After `docker compose down` the step still runs. Before the fixed hostname, though,
+the `broker` it creates is a new, empty node: what the removed one held is only in the old folder and the copy.
+
+**Old data.** The role keeps the old node's folders, `broker/mnesia/rabbit@<old container id>*`. When health
+passes and you no longer want to go back, you may delete them and the copies. Never delete
+`rabbit@broker*`.
+
+**Staying on 3.12.** Set `dfir_iris_broker_image` to the 3.12 pin before the first run. The step then does
+nothing but the hostname change, which still needs the drain and the copy.
+
+**Going back.** The maker does not support downgrades, and the role refuses an older pin. The way back is
+the old pin plus the copy. In `dfir_iris_dir`: `sudo docker compose down`; move `dfir_iris_data_root/broker`
+aside; make it again (mode 0700, owner `dfir_iris_broker_uid`) and unpack the copy into it with `tar -xpf`; move
+`docker-compose.yml` aside; set the old pin and run the module. A copy made before the fixed hostname holds
+a node the new container will not open, so the broker starts empty. It was drained, so no message is lost.
+
+**Next step, 4.x.** It needs a product release that supports RabbitMQ 4. Run `rabbitmqctl enable_feature_flag
+all` first, on 3.13. Never enable `khepri_db` on 3.13: such a node cannot be upgraded to 4.x.
 
 ## Remove
 

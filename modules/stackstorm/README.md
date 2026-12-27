@@ -14,7 +14,7 @@ this module **deploys** it, it does not define it.
 
 | | |
 |---|---|
-| Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 4.4.30, RabbitMQ 3.12.14, Redis 7.2.17 |
+| Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 4.4.30, RabbitMQ 3.13.7, Redis 7.2.17 |
 | Why containers | StackStorm 3.9 packages target Ubuntu 22.04 and Rocky 9; the lab's base is Debian 13 |
 | Runs as | `compose_app`, every container in the module's role slice (`cgroup_parent`), no capability but `st2web`'s four (nginx starts as root), `no-new-privileges`, every image pinned by tag **and** digest |
 | Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
@@ -258,12 +258,87 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   same minor line, one digest per service: `stackstorm_target_release_tag` +
   `stackstorm_target_release_digests`); a minor or major bump reads StackStorm's release notes first
   (the pack's `stackstorm_version` is `>=3.8.0`). MongoDB, RabbitMQ and Redis move one at a time within
-  their `major.minor` (a data format change is a dump and a restore). **MongoDB 4.4 is end of life
+  their `major.minor` (a data format change is a dump and a restore); RabbitMQ alone may also go 3.12 to
+  3.13 ("Upgrading the broker", below). **MongoDB 4.4 is end of life
   upstream** but is what StackStorm 3.9 supports; the stack is reachable only inside its compose
   network, the database user is limited to its own database and the lab's isolation is the control
   until a StackStorm release supports a newer one.
 * **Remove**: exports first, stops the bridge and the forward, removes their units, key and secrets
   file and brings the containers down; the data root is kept.
+
+## Upgrading the broker
+
+The broker is RabbitMQ 3.13.7, the last 3.13 patch. 3.13 is the newest line StackStorm 3.9 is tested with.
+Community support for 3.13 ended on 2024-09-30. It is accepted until 2027-03-31 (`modules/dfir-iris/README.md`
+says why). The maker's path is 3.12 to 3.13 only.
+
+The role steps a running broker when the image tag or the hostname changes. It reads both from the
+rendered compose file. It runs only with `stackstorm_start` true and not in check mode.
+
+1. It fetches the new image, so a failing pull stops the run with everything still running.
+2. It stops the services that put work into the broker, starts the broker and the services that empty it
+   if they are stopped, and waits for the broker to have started up.
+3. It waits, for a few minutes at most, until the durable queues hold no messages. `st2.notifiers.execution.work`
+   and `st2.resultstracker.work` are not counted, because nothing in this stack reads them.
+   Their messages are left behind: the new broker starts without them. They stay in the old node's folder and in the
+   copy, which the role never deletes.
+4. It stops the consumers, reads the queues once more and stops the broker.
+5. It copies `rabbitmq/` to `export/broker-before-<new tag>/rabbitmq-<old tag>.tar`, compares the copy with
+   the folder and lists its sha256 in `listing.jsonl`. No copy is ever overwritten.
+6. The converge starts everything on the new image.
+
+The broker now has a fixed hostname (`rabbitmq`). RabbitMQ names its node and data folder after it.
+Before, every new container started an empty broker. The fixed name is a new node name, so **the first
+start after this change is an empty broker once more, one last time**. The role first waits for the old
+node's queues to drain. From then on a new container keeps its data. The role never deletes the old data
+folder.
+
+**If the queues do not drain** (a consumer is down, say), the role gives up after 24 tries five seconds apart. It
+starts the services again (on a stack found stopped, it stops again what it started), names each queue with its count
+and leaves the compose file and the broker's data unchanged. Check the service that reads the queue
+(`sudo docker compose ps`, `logs <service>`), then run again. A queue that nothing reads never drains. Look at it, and
+empty it only if you can lose its messages. That needs a running broker; on a stopped stack start it first:
+
+    sudo docker compose up -d --no-deps --no-recreate rabbitmq
+    sudo docker compose exec rabbitmq rabbitmqctl purge_queue <name>
+
+**If a run was interrupted**, a later refusal leaves the services stopped. Start them on the old image with
+`sudo docker compose up -d --no-recreate`.
+
+**Running actions are cut off.** The queues do not show them: `st2actionrunner` takes a message off its queue at once,
+and a stop, at this upgrade as at every restart, ends a running action as `abandoned`. Before the upgrade, look with
+`st2 execution list --status running` and let them finish. Start a cut-off one again with `st2 execution re-run <id>`.
+
+**If it is forced** (the broker recreated without this step), messages still waiting are gone: runs and workflows can stay
+unfinished and must be started again.
+
+**Limits.**
+- A run with `stackstorm_start: false` renders the new pin without this step. The next started run then
+  recreates the broker without a drain. Upgrade with the service started.
+- If the run fails after the step (the new broker does not become healthy, say), services stay stopped.
+  Fix the cause and run again.
+
+**Removed module.** `playbooks/remove.yml` deletes env files. If one that the compose file lists is missing and no
+container is left, the step is skipped; with containers left, the run is refused.
+
+**Removed containers.** After `docker compose down` the step still runs. Before the fixed hostname, though,
+the `rabbitmq` it creates is a new, empty node: what the removed one held is only in the old folder and the copy.
+
+**Old data.** The role keeps the old node's folders, `rabbitmq/mnesia/rabbit@<old container id>*`. When health
+passes and you no longer want to go back, you may delete them and the copies. Never delete
+`rabbit@rabbitmq*`.
+
+**Staying on 3.12.** Set `stackstorm_rabbitmq_image` to the 3.12 pin before the first run. The step then does
+nothing but the hostname change, which still needs the drain and the copy.
+
+**Going back.** The maker does not support downgrades, and the role refuses an older pin. The way back is
+the old pin plus the copy. In `stackstorm_dir`: `sudo docker compose down`; move `stackstorm_data_root/rabbitmq`
+aside; make it again (mode 0700, owner `stackstorm_rabbitmq_uid`) and unpack the copy into it with `tar -xpf`; move
+`docker-compose.yml` aside; set the old pin and run the module. A copy made before the fixed hostname holds
+a node the new container will not open, so the broker starts empty. It was drained, so no message that a service reads is lost.
+
+**Next step, 4.x.** It needs a product release that supports RabbitMQ 4. Run `rabbitmqctl enable_feature_flag
+all` first, on 3.13. Never enable `khepri_db` on 3.13: such a node cannot be upgraded to 4.x.
 
 ## Moving invariant R-09 out of experimental
 

@@ -85,5 +85,5 @@ The shipped criterion names no selection.
 **No role schedules this one, so it does not turn red on a site by itself.** Run the check, or
 schedule the register from a checkout.
 
-Read 2026-12-27, the check fails on two rows: **Elasticsearch 8.10** and **RabbitMQ 3.12**, neither
-accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12 and Prometheus 3.17.
+Read 2026-12-27, the check fails on one row: **Elasticsearch 8.10**, accepted nowhere. It warns on
+MongoDB 4.4 (accepted until 2027-06-30), RabbitMQ 3.13 (until 2027-03-31), NiFi 2.12 and Prometheus 3.17.

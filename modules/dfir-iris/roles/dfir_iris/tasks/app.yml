@@ -22,6 +22,8 @@
         services:
           broker:
             image: "{{ dfir_iris_broker_repository }}"
+            # fixed: the node and its data folder are named after it; by default it is the container id, new each time
+            hostname: "{{ dfir_iris_broker_hostname }}"
             # 10 s can kill the broker while it still writes its queues and indexes out: a long recovery, or lost
             # messages, at the next start
             stop_grace_period: 120s

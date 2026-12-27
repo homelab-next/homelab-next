@@ -1,0 +1,346 @@
+# SPDX-License-Identifier: Apache-2.0
+# A new broker image, or the fixed hostname, makes compose_app recreate the broker. Before that: let
+# its queues drain and keep a checked copy of its data (README, "Upgrading the broker"). What runs is
+# read from the rendered compose file, not from a variable.
+- name: Read the rendered compose file
+  ansible.builtin.slurp:
+    src: "{{ dfir_iris_dir }}/docker-compose.yml"
+  register: dfir_iris_broker_file
+
+- name: The broker's image tag and hostname as they run
+  vars:
+    _svc: "{{ (dfir_iris_broker_file.content | b64decode | from_yaml).services.broker }}"
+  ansible.builtin.set_fact:
+    dfir_iris_broker_old_tag: "{{ _svc.image.split('@')[0].rsplit(':', 1)[1] }}"
+    dfir_iris_broker_old_hostname: "{{ _svc.hostname | default('') }}"
+
+- name: Refuse a broker step this role does not do
+  when: >-
+    dfir_iris_broker_old_tag != dfir_iris_broker_tag
+    or dfir_iris_broker_old_hostname != dfir_iris_broker_hostname
+  block:
+    - name: Refuse an older broker, or a step past the next supported line
+      vars:
+        _old: "{{ dfir_iris_broker_old_tag | regex_search('^[0-9]+(\\.[0-9]+)+') | default('', true) }}"
+        _new: "{{ dfir_iris_broker_tag | regex_search('^[0-9]+(\\.[0-9]+)+') | default('', true) }}"
+      ansible.builtin.assert:
+        that:
+          - _old | length > 0 and _new | length > 0
+          - _new is version(_old, '>=')
+          - >-
+            _new.split('.')[:2] == _old.split('.')[:2]
+            or (_old.split('.')[:2] == ['3', '12'] and _new.split('.')[:2] == ['3', '13'])
+        fail_msg: >-
+          case-management: the broker runs {{ dfir_iris_broker_old_tag }} and this run would set
+          {{ dfir_iris_broker_tag }}. Only a newer patch of the same minor line, or 3.12 -> 3.13, is done
+          here. Nothing was changed (README, "Upgrading the broker").
+
+# playbooks/remove.yml deletes env files and keeps the compose file; `docker compose` then cannot read it
+- name: Look at what an earlier removal left behind
+  when: >-
+    dfir_iris_broker_old_tag != dfir_iris_broker_tag
+    or dfir_iris_broker_old_hostname != dfir_iris_broker_hostname
+  block:
+    - name: Look for the env files the compose file lists
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: >-
+        {{ (dfir_iris_broker_file.content | b64decode | from_yaml).services.values()
+           | map(attribute='env_file', default=[]) | flatten }}
+      register: dfir_iris_broker_env
+
+    # asked of docker itself, which does not read the compose file
+    - name: Look for the project's containers
+      ansible.builtin.command:
+        argv: [docker, ps, -a, -q, --filter,
+               "label=com.docker.compose.project.config_files={{ dfir_iris_dir }}/docker-compose.yml"]
+      register: dfir_iris_broker_left
+      check_mode: false
+      changed_when: false
+      when: dfir_iris_broker_env.results | rejectattr('stat.exists') | list | length > 0
+
+    - name: Refuse containers whose env files are gone
+      ansible.builtin.assert:
+        that: dfir_iris_broker_left.stdout | trim | length == 0
+        fail_msg: >-
+          case-management: env files that docker-compose.yml lists are missing
+          ({{ dfir_iris_broker_env.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}) and the
+          project still has containers, so the broker cannot be drained. Restore the files, or remove the
+          containers if you can lose the messages that wait. The compose file and the broker's data are
+          unchanged.
+      when: dfir_iris_broker_env.results | rejectattr('stat.exists') | list | length > 0
+
+- name: Step the broker to its new image or hostname
+  when:
+    - >-
+      dfir_iris_broker_old_tag != dfir_iris_broker_tag
+      or dfir_iris_broker_old_hostname != dfir_iris_broker_hostname
+    - dfir_iris_broker_env.results | rejectattr('stat.exists') | list | length == 0
+  block:
+    # a pull that fails here stops the run with everything still running
+    - name: Is the new broker image already there
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}",
+               "{{ dfir_iris_broker_repository }}@{{ dfir_iris_broker_digest }}"]
+      register: dfir_iris_broker_have_image
+      check_mode: false
+      changed_when: false
+      failed_when: false
+
+    - name: Fetch the new broker image before anything is stopped
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ dfir_iris_broker_image }}"]
+      changed_when: true
+      when: dfir_iris_broker_have_image.rc != 0
+
+    # a run that stops below must not start what it found stopped
+    - name: Which services run now
+      ansible.builtin.command:
+        argv: >-
+          {{ dfir_iris_broker_compose + ['ps', '--services', '--status', 'running', '--status', 'restarting'] }}
+      register: dfir_iris_broker_running
+      check_mode: false
+      changed_when: false
+
+    - name: Drain the queues, copy the data and stop the broker
+      block:
+        - name: Stop the services that put work into the broker
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_compose + ['stop'] + dfir_iris_broker_producers }}"
+          changed_when: true
+
+        # up, not start: it also works when the containers were removed, and it never recreates one.
+        # With stopped consumers a queue that holds messages would never drain.
+        - name: The broker and the services that empty it are running
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_compose + dfir_iris_broker_drain_up }}"
+          changed_when: false
+
+        # a node that is still recovering must not be read as "no queues"
+        - name: Wait for the broker to have started up
+          ansible.builtin.command:
+            argv: >-
+              {{ dfir_iris_broker_compose + ['exec', '-T', 'broker', 'rabbitmqctl', '-q', 'await_startup',
+                 '--timeout', '120'] }}
+          register: dfir_iris_broker_started
+          check_mode: false
+          changed_when: false
+          retries: 12
+          delay: "{{ dfir_iris_broker_drain_delay | int }}"
+          until: dfir_iris_broker_started.rc == 0
+
+        # "messages" counts ready and unacknowledged; no answer, or an unreadable one, is not zero
+        - name: Wait for the durable queues to empty
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_list_queues }}"
+          register: dfir_iris_broker_queues
+          check_mode: false
+          changed_when: false
+          retries: "{{ dfir_iris_broker_drain_retries | int }}"
+          delay: "{{ dfir_iris_broker_drain_delay | int }}"
+          until: dfir_iris_broker_drained
+
+        # Celery takes a task off its queue as it starts it, and a stop kills the worker: an empty queue
+        # is not an idle worker. Its answer can hold case data (the tasks' arguments).
+        - name: Wait for the worker to have no task in hand
+          ansible.builtin.command:
+            argv: >-
+              {{ dfir_iris_broker_compose + ['exec', '-T', 'worker', 'celery', '-b', 'amqp://broker', 'inspect',
+                 'active', '--json', '--timeout', '10'] }}
+          register: dfir_iris_broker_active
+          check_mode: false
+          changed_when: false
+          no_log: true
+          retries: "{{ dfir_iris_broker_drain_retries | int }}"
+          delay: "{{ dfir_iris_broker_drain_delay | int }}"
+          until: dfir_iris_broker_idle
+
+        - name: Stop the consumers
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_compose + ['stop'] + dfir_iris_broker_consumers }}"
+          changed_when: true
+
+        # a consumer may have published after the reading above, as it finished its last task
+        - name: Read the queues once more
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_list_queues }}"
+          register: dfir_iris_broker_queues
+          check_mode: false
+          changed_when: false
+          retries: 3
+          delay: "{{ dfir_iris_broker_drain_delay | int }}"
+          until: dfir_iris_broker_queues.rc == 0
+
+        - name: Refuse what was published since
+          ansible.builtin.assert:
+            that: dfir_iris_broker_drained
+
+        # the running container may predate the 120 s stop time
+        - name: Stop the broker
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_compose + ['stop', '--timeout', '120', 'broker'] }}"
+          changed_when: true
+
+        - name: The directory for the copy of the broker's data
+          ansible.builtin.file:
+            path: "{{ dfir_iris_broker_copy_dir }}"
+            state: directory
+            owner: "{{ dfir_iris_owner }}"
+            group: "{{ dfir_iris_group }}"
+            mode: "0700"
+
+        - name: Look for earlier copies (none is ever overwritten)
+          ansible.builtin.find:
+            paths: "{{ dfir_iris_broker_copy_dir }}"
+            patterns: "broker-{{ dfir_iris_broker_old_tag }}*.tar"
+          register: dfir_iris_broker_copies
+
+        # reject, not difference: difference goes through a set and loses the order
+        - name: Name the copy
+          vars:
+            _stem: "broker-{{ dfir_iris_broker_old_tag }}"
+          ansible.builtin.set_fact:
+            dfir_iris_broker_copy: >-
+              {{ ([_stem ~ '.tar'] + (range(1, 1000) | map('string')
+                  | map('regex_replace', '^', _stem ~ '.') | map('regex_replace', '$', '.tar') | list))
+                 | reject('in', dfir_iris_broker_copies.files | map(attribute='path') | map('basename') | list)
+                 | first }}
+
+        - name: Copy the broker's data
+          ansible.builtin.command:
+            argv: [tar, --create, --file, "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}.partial",
+                   --directory, "{{ dfir_iris_data_root }}/broker", .]
+          changed_when: true
+
+        - name: Check the copy against the stopped broker's data
+          ansible.builtin.command:
+            argv: [tar, --compare, --file, "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}.partial",
+                   --directory, "{{ dfir_iris_data_root }}/broker"]
+          changed_when: false
+
+        - name: The copy is owner-only
+          ansible.builtin.file:
+            path: "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}.partial"
+            mode: "0600"
+
+        - name: Hash the copy
+          ansible.builtin.stat:
+            path: "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}.partial"
+            checksum_algorithm: sha256
+          register: dfir_iris_broker_copy_stat
+
+        - name: Refuse an empty copy
+          ansible.builtin.assert:
+            that: dfir_iris_broker_copy_stat.stat.size | int > 0
+            fail_msg: the copy of the broker's data is empty
+
+        - name: Put the copy in place
+          ansible.builtin.command:
+            argv: [mv, -n, "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}.partial",
+                   "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}"]
+          changed_when: true
+
+        - name: Look for the copies' listing
+          ansible.builtin.stat:
+            path: "{{ dfir_iris_broker_copy_dir }}/listing.jsonl"
+          register: dfir_iris_broker_listing_stat
+
+        - name: Read the copies' listing
+          ansible.builtin.slurp:
+            src: "{{ dfir_iris_broker_copy_dir }}/listing.jsonl"
+          register: dfir_iris_broker_listing
+          when: dfir_iris_broker_listing_stat.stat.exists
+
+        - name: List the copy (size, sha256)
+          vars:
+            _row:
+              key: "{{ dfir_iris_broker_copy }}"
+              size: "{{ dfir_iris_broker_copy_stat.stat.size }}"
+              sha256: "{{ dfir_iris_broker_copy_stat.stat.checksum }}"
+          ansible.builtin.copy:
+            content: "{{ dfir_iris_broker_listing.content | default('') | b64decode }}{{ _row | to_json(sort_keys=true) }}\n"
+            # spelled out: the module-state lint cannot follow the directory's variable into a file name
+            dest: "{{ dfir_iris_data_root }}/export/broker-before-{{ dfir_iris_broker_tag }}/listing.jsonl"
+            owner: "{{ dfir_iris_owner }}"
+            group: "{{ dfir_iris_group }}"
+            mode: "0600"
+
+      rescue:
+        # the compose file is still the old one, so this starts the old containers. A stack that was
+        # found stopped (in the middle of another upgrade, say) gets whatever was started here stopped again.
+        - name: Start the services again
+          ansible.builtin.command:
+            argv: >-
+              {{ dfir_iris_broker_compose + ['up', '-d', '--no-recreate', 'broker'] + dfir_iris_broker_consumers
+                 + dfir_iris_broker_producers }}
+          register: dfir_iris_broker_restarted
+          changed_when: true
+          failed_when: false
+          when: dfir_iris_broker_was_up | bool
+
+        # one at a time: the module-state lint cannot follow a list filtered by what runs
+        - name: Stop again what was started on a stopped stack
+          ansible.builtin.command:
+            argv: "{{ dfir_iris_broker_compose + ['stop', item] }}"
+          loop: "{{ dfir_iris_broker_started_here }}"
+          register: dfir_iris_broker_stopped_again
+          changed_when: true
+          failed_when: false
+          when:
+            - not dfir_iris_broker_was_up | bool
+            - item not in dfir_iris_broker_running.stdout_lines
+
+        - name: Remove the unfinished copy
+          ansible.builtin.file:
+            path: "{{ dfir_iris_broker_copy_dir }}/{{ dfir_iris_broker_copy }}.partial"
+            state: absent
+          when: dfir_iris_broker_copy is defined
+
+        - name: Count what waits (an unreadable answer leaves this empty)
+          ansible.builtin.set_fact:
+            dfir_iris_broker_waiting: >-
+              {{ dfir_iris_broker_queues.stdout | from_json | selectattr('durable')
+                 | selectattr('messages', 'gt', 0) | list }}
+          when: ansible_failed_task.name in dfir_iris_broker_readings
+          ignore_errors: true
+
+        - name: Name what the worker still has in hand
+          vars:
+            _tasks: >-
+              {{ dfir_iris_broker_active.stdout | from_json | dict2items | map(attribute='value') | flatten }}
+          ansible.builtin.set_fact:
+            dfir_iris_broker_busy: >-
+              {{ _tasks | map(attribute='name') | zip(_tasks | map(attribute='id')) | map('join', ' ') | list }}
+          when: ansible_failed_task.name == 'Wait for the worker to have no task in hand'
+          no_log: true
+          ignore_errors: true
+
+        - name: Stop here
+          when: not ansible_check_mode
+          vars:
+            _why: >-
+              {%- if ansible_failed_task.name == 'Wait for the worker to have no task in hand' -%}
+              {{ 'the worker still has tasks in hand (' ~ dfir_iris_broker_busy | join(', ') ~ ')'
+                 if dfir_iris_broker_busy | default([]) | length > 0 else 'the worker did not say that it is idle' }}.
+              Look at the worker's log (docker compose logs worker) or restart the worker (docker compose restart
+              worker), which cuts off what it is doing
+              {%- elif dfir_iris_broker_waiting | default([]) | length > 0 -%}
+              {{ dfir_iris_broker_waiting | map(attribute='messages') | sum }} messages still wait in durable queues
+              ({%- for q in dfir_iris_broker_waiting -%}{{ q.name }}: {{ q.messages }}{{ ', ' if not loop.last }}{%- endfor -%}).
+              Check that the service reading each queue is up and not stuck (docker compose ps and logs; the
+              consumers are {{ dfir_iris_broker_consumers | join(', ') }})
+              {%- elif ansible_failed_task.name in dfir_iris_broker_readings -%}
+              the broker gave no readable list of its queues
+              {%- else -%}
+              "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.stderr | default('', true) or ansible_failed_result.msg | default('') }}
+              {%- endif -%}
+            _failed: >-
+              {{ ([dfir_iris_broker_restarted] + dfir_iris_broker_stopped_again.results | default([]))
+                 | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | map(attribute='stderr') | list }}
+            _services: >-
+              {{ ('The services were started again on the old image.' if dfir_iris_broker_was_up | bool
+                  else 'The services were stopped when this began and are stopped again.')
+                 if _failed | length == 0
+                 else 'THE SERVICES WERE NOT PUT BACK (' ~ _failed | join(' ') ~ '): look at them by hand.' }}
+          ansible.builtin.fail:
+            msg: "case-management: the broker was not upgraded: {{ _why }}. {{ _services }} The compose file and the broker's data are unchanged."

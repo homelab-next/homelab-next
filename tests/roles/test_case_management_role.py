@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from broker_step_fakes import EMPTY, Broker, queues
 from case_management_front import Front
 from forge_front import LOOPBACK, make_pki, pem
 from rolerun import fake, first_run, run_role
@@ -668,6 +669,9 @@ def test_upgrade_records_only_a_pinned_target_that_is_not_older(first):
             + "e" * 64
         },
         {P + "target_broker_image": "docker.io/library/broker:9.0.0@sha256:" + "e" * 64},
+        {P + "target_broker_image": _broker(tmp_path).image("3.14.0")},
+        {P + "target_broker_image": _broker(tmp_path).image("3.12.14")},
+        {P + "target_broker_image": _broker(tmp_path).image("3.13.1")},
         {P + "target_image": newer, P + "target_db_image": newer},
         {},
     ):
@@ -675,6 +679,285 @@ def test_upgrade_records_only_a_pinned_target_that_is_not_older(first):
         r = run_role(tmp_path, ROLE, "upgrade", {**v, **bad}, env=SECRETS)
         assert r.returncode != 0, bad
         assert not (tmp_path / "app" / "pending-upgrade.json").exists()
+
+
+# ----------------------------------------------------------------------------- the broker's step
+
+
+def _broker(tmp_path: Path) -> Broker:
+    return Broker(
+        tmp_path,
+        DEFAULTS[P + "broker_image"],
+        FIXED[P + "broker_hostname"],
+        "broker",
+        FIXED[P + "broker_producers"],
+        FIXED[P + "broker_consumers"],
+    )
+
+
+def _step(
+    tmp_path: Path,
+    broker: Broker,
+    answer: str = EMPTY,
+    rc: int = 0,
+    fakes: dict | None = None,
+    **kw,
+):
+    env = {**SECRETS, "PATH": broker.path_with_fakes(answer, rc, **(fakes or {}))}
+    v = pv(tmp_path, start=True, broker_drain_retries=1, broker_drain_delay=0, **kw)
+    return run_role(tmp_path, ROLE, "broker_step", v, env=env)
+
+
+def test_main_drains_and_copies_the_broker_before_the_new_image_and_only_once(tmp_path, pki):
+    broker = _broker(tmp_path)
+    with _front(tmp_path, pki) as front:
+        env = _env(pki, **_docker(tmp_path))
+        v = _live(tmp_path, front)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        assert not [c for c in broker.calls() if "list_queues" in c]  # a first install: no step
+        compose = tmp_path / "app" / "docker-compose.yml"
+        assert yaml.safe_load(compose.read_text())["services"][broker.service]["hostname"]
+        # the stack as an earlier release left it: the older line, no hostname
+        broker.rendered("3.12.14")
+        (tmp_path / "docker.log").write_text("")
+        busy = queues(("tasks", 0, True), ("control", 5, False))  # only durable queues count
+        fakes = broker.path_with_fakes(busy)
+        rows = "".join(
+            json.dumps({"Service": s, "State": "running", "Health": "healthy"}) + "\n"
+            for s in SERVICES
+        )
+        docker = tmp_path / "brokerbin" / "docker"
+        docker.write_text(docker.read_text() + f'if "ps" in sys.argv:\n    print({rows!r})\n')
+        r = run_role(tmp_path, ROLE, "main", v, env={**env, "PATH": fakes})
+        assert r.returncode == 0, r.stdout + r.stderr
+        broker.assert_stepped("3.12.14")
+        calls = broker.calls()
+        started = next(i for i, c in enumerate(calls) if "--remove-orphans" in c)
+        assert started > next(i for i, c in enumerate(calls) if "tar --compare" in c)
+        (tmp_path / "docker.log").write_text("")
+        again = run_role(tmp_path, ROLE, "main", v, env={**env, "PATH": fakes})
+        assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+        assert not [c for c in broker.calls() if "list_queues" in c or " stop " in c]
+
+
+@pytest.mark.parametrize(
+    "answer, rc, tries, said",
+    [
+        (queues(("tasks", 3, True), ("other", 0, True)), 0, 2, "3 messages still wait"),
+        ("not a list", 0, 1, "no readable list"),
+        ("", 0, 2, "no readable list"),
+        ("{}", 0, 2, "no readable list"),
+        ('[{"name": "tasks", "durable": true}]', 0, 2, "not upgraded"),
+        (EMPTY, 69, 2, "no readable list"),
+    ],
+    ids=["waiting", "unparsable", "empty", "not-a-list", "no-count", "failed"],
+)
+def test_a_broker_that_does_not_show_empty_queues_is_started_again(
+    tmp_path, answer, rc, tries, said
+):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker, answer, rc)
+    assert r.returncode != 0 and said in r.stdout, r.stdout
+    assert "the broker's data are unchanged" in r.stdout
+    # bounded: the first try and the one retry asked for (an unparsable answer stops at once)
+    assert len([c for c in broker.calls() if "list_queues" in c]) == tries, broker.calls()
+    if "still wait" in said:
+        assert "(tasks: 3)" in r.stdout and f"consumers are {broker.consumers[0]}" in r.stdout
+    assert broker.services_of("stop") == [broker.producers]
+    assert not [c for c in broker.calls() if c.startswith("tar ")]
+    broker.assert_kept()
+
+
+def test_a_message_published_while_the_consumers_finished_stops_the_step(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker, fakes={"later": queues(("results", 1, True))})
+    assert r.returncode != 0 and "(results: 1)" in r.stdout, r.stdout
+    assert broker.readings() == 2
+    assert broker.services_of("stop") == [broker.producers, broker.consumers]
+    assert not [c for c in broker.calls() if c.startswith("tar ")]
+    broker.assert_kept()
+
+
+def test_removed_containers_do_not_hold_up_the_step(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    (tmp_path / "removed").write_text("")
+    r = _step(tmp_path, broker)
+    assert r.returncode == 0, r.stdout + r.stderr
+    broker.assert_stepped("3.12.14")
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["fetched", "pull-fails"])
+def test_the_new_image_is_fetched_before_anything_is_stopped(tmp_path, fails):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    (tmp_path / "image.absent").write_text("")
+    if fails:
+        (tmp_path / "pull.fails").write_text("")
+    r = _step(tmp_path, broker)
+    calls = broker.calls()
+    assert f"pull {broker.pin}" in calls, calls
+    if fails:
+        assert r.returncode != 0 and not [c for c in calls if " compose " in f" {c} "], calls
+    else:
+        assert r.returncode == 0, r.stdout + r.stderr
+        stop = next(i for i, c in enumerate(calls) if " stop " in c)
+        assert calls.index(f"pull {broker.pin}") < stop
+
+
+def test_stopped_services_are_brought_up_so_the_queues_can_drain(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    (tmp_path / "running").write_text("")
+    r = _step(tmp_path, broker, fakes={"stuck": queues(("tasks", 2, True))})
+    assert r.returncode == 0, r.stdout + r.stderr
+    broker.assert_stepped("3.12.14")
+    assert "--no-recreate" in broker.first_up()
+
+
+def test_a_refused_step_leaves_a_stopped_stack_stopped(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    (tmp_path / "running").write_text("")
+    r = _step(tmp_path, broker, queues(("tasks", 1, True)))
+    assert r.returncode != 0 and "are stopped again" in r.stdout, r.stdout
+    broker.assert_left_stopped(FIXED[P + "broker_started_here"])
+
+
+def test_a_copy_that_does_not_compare_starts_the_old_broker_again(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    (tmp_path / "tar.differs").write_text("")
+    r = _step(tmp_path, broker)
+    assert r.returncode != 0 and "Check the copy" in r.stdout, r.stdout
+    broker.assert_kept()
+
+
+def test_an_earlier_copy_is_never_overwritten(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    broker.copies.mkdir(parents=True)
+    (broker.copies / "broker-3.12.14.tar").write_text("earlier")
+    (broker.copies / "listing.jsonl").write_text('{"key": "broker-3.12.14.tar"}\n')
+    r = _step(tmp_path, broker)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (broker.copies / "broker-3.12.14.tar").read_text() == "earlier"
+    second = "broker-3.12.14" + ".1.tar"  # written whole it reads as an address to the leak scan
+    broker.assert_stepped("3.12.14", second)
+    assert len((broker.copies / "listing.jsonl").read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize(
+    "running, pin",
+    [("3.13.7", "3.12.14"), ("3.11.28", ""), ("3.13.9", ""), ("3.13.7", "4.0.1")],
+    ids=["downgrade", "skipped-line", "older-patch", "next-major"],
+)
+def test_an_unsupported_broker_step_is_refused_naming_both_versions(tmp_path, running, pin):
+    broker = _broker(tmp_path)
+    broker.rendered(running, broker.service)
+    r = _step(tmp_path, broker, **({"broker_image": broker.image(pin)} if pin else {}))
+    assert r.returncode != 0, r.stdout
+    assert running in r.stdout and (pin or broker.tag) in r.stdout
+    assert broker.calls() == []
+
+
+def test_a_site_that_stays_on_the_old_line_still_gets_the_hostname_through_the_step(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker, broker_image=broker.image("3.12.14"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "data/export/broker-before-3.12.14/broker-3.12.14.tar").is_file()
+
+
+def _busy(args: str) -> str:
+    task = {"id": "0a1b-task", "name": "trial.slow", "args": [args]}
+    return json.dumps({"celery@broker": [task]})
+
+
+def test_the_worker_is_asked_after_the_queues_and_before_it_is_stopped(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = broker.calls()
+    asked = next(i for i, c in enumerate(calls) if "inspect active" in c)
+    assert next(i for i, c in enumerate(calls) if "list_queues" in c) < asked
+    assert asked < next(i for i, c in enumerate(calls) if " stop app worker" in c)
+
+
+def test_a_task_still_in_the_workers_hand_stops_the_step_without_showing_its_arguments(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    marker = "case-" + "evidence-marker"
+    r = _step(tmp_path, broker, fakes={"active": _busy(marker)})
+    assert r.returncode != 0 and "trial.slow 0a1b-task" in r.stdout, r.stdout
+    assert "restart the worker" in r.stdout and marker not in r.stdout + r.stderr
+    assert len([c for c in broker.calls() if "inspect active" in c]) == 2
+    assert broker.services_of("stop") == [broker.producers]
+    broker.assert_kept()
+
+
+@pytest.mark.parametrize(
+    "answer, rc",
+    [("Error: No nodes replied within time constraint", 69), ("{}", 0), ("", 0)],
+    ids=["no-node", "no-worker-listed", "empty"],
+)
+def test_a_worker_that_does_not_answer_is_not_idle(tmp_path, answer, rc):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker, fakes={"active": answer, "active_rc": rc})
+    assert r.returncode != 0 and "did not say that it is idle" in r.stdout, r.stdout
+    broker.assert_kept()
+
+
+def test_services_that_could_not_be_put_back_are_said_to_be_down(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    (tmp_path / "up.fails").write_text("")
+    r = _step(tmp_path, broker, queues(("tasks", 1, True)))
+    assert r.returncode != 0 and "THE SERVICES WERE NOT PUT BACK" in r.stdout, r.stdout
+    assert "port is already allocated" in r.stdout
+
+
+@pytest.mark.parametrize("left", ["", "0123abcd\n"], ids=["no-container", "container-left"])
+def test_a_removed_env_file_skips_the_step_only_without_containers(tmp_path, left):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14", env_file=str(tmp_path / "app" / "gone.env"))
+    (tmp_path / "containers").write_text(left)
+    r = _step(tmp_path, broker)
+    assert (r.returncode != 0) is bool(left), r.stdout + r.stderr
+    # the path is in the task output either way, so the refusal's own words are read
+    assert ("lists are missing" in r.stdout) is bool(left), r.stdout
+    assert [c.split()[0] for c in broker.calls()] == ["ps"], broker.calls()
+
+
+def test_an_env_file_that_is_there_does_not_skip_the_step(tmp_path):
+    broker = _broker(tmp_path)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "here.env").write_text("")
+    broker.rendered("3.12.14", env_file=str(tmp_path / "app" / "here.env"))
+    r = _step(tmp_path, broker)
+    assert r.returncode == 0, r.stdout + r.stderr
+    broker.assert_stepped("3.12.14")
+
+
+@pytest.mark.parametrize(
+    "start, check", [(False, False), (True, True)], ids=["not-started", "check"]
+)
+def test_main_does_not_step_a_broker_it_will_not_start(tmp_path, pki, start, check):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    with _front(tmp_path, pki) as front:
+        env = _env(pki, **_docker(tmp_path))
+        env["PATH"] = broker.path_with_fakes(queues(("tasks", 1, True)))
+        v = {**_live(tmp_path, front), P + "start": start}
+        r = run_role(tmp_path, ROLE, "main", v, env=env, check=check)
+    assert "Get a running broker ready" in r.stdout and "Refuse a broker step" not in r.stdout, (
+        r.stdout
+    )
+    assert not [c for c in broker.calls() if "list_queues" in c or " stop " in c]
 
 
 # ----------------------------------------------------------------------------- the enrichment wiring
