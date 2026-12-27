@@ -18,11 +18,11 @@ import http.client
 import json
 import os
 import re
+import select
 import socket
 import subprocess
 import time
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -121,16 +121,18 @@ def xor_decode(encoded: str, otp: str) -> str:
     return Hidden(bytes(a ^ b for a, b in zip(raw, key, strict=True)).decode())
 
 
-def init(sock: str) -> tuple[list[str], str]:
+def init(sock: str, shares: int = SHARES, threshold: int = THRESHOLD) -> tuple[list[str], str]:
     """Initialise: the unseal shares and the initial root token."""
-    said = ok(sock, "PUT", "sys/init", {"secret_shares": SHARES, "secret_threshold": THRESHOLD})
+    said = ok(sock, "PUT", "sys/init", {"secret_shares": shares, "secret_threshold": threshold})
     return [Hidden(k) for k in said["keys_base64"]], Hidden(said["root_token"])
 
 
 def unseal(sock: str, keys: list[str]) -> None:
-    """Enter the threshold of shares and return once the server is active."""
-    for key in keys[:THRESHOLD]:
+    """Enter shares until the server is unsealed and return once it is active."""
+    for key in keys:
         state = ok(sock, "PUT", "sys/unseal", {"key": key})
+        if not state["sealed"]:
+            break
     assert state["sealed"] is False
     wait_active(sock)
 
@@ -158,10 +160,73 @@ def pinned_binary() -> str:
     return binary
 
 
-class Server(NamedTuple):
-    sock: str  #: the root-only unix listener
-    tcp: tuple[str, int]  #: the listener the role's hooks use
-    dir: Path  #: everything the server keeps
+def typed(command: list[str], env: dict, answer: str) -> tuple[int, str]:
+    """Run ``command`` on a terminal of its own and type ``answer`` at its hidden prompt, as a
+    share holder does.  The output (it can hold new shares) comes back hidden."""
+    main, other = os.openpty()
+    proc = subprocess.Popen(command, env=env, stdin=other, stdout=other, stderr=other)
+    os.close(other)
+    said, sent = b"", False
+    deadline = time.monotonic() + 30  # hermetic: allow a bounded wait for the child's answer
+    try:
+        while time.monotonic() < deadline:
+            if not select.select([main], [], [], 0.2)[0]:
+                continue
+            try:
+                chunk = os.read(main, 4096)
+            except OSError:  # the child closed the terminal
+                break
+            if not chunk:
+                break
+            said += chunk
+            if not sent and b"will be hidden" in said:
+                os.write(main, answer.encode() + b"\n")
+                sent = True
+        return proc.wait(timeout=30), Hidden(said.decode(errors="replace"))
+    finally:
+        proc.kill()
+        os.close(main)
+
+
+class Server:
+    """One server process over the storage in ``dir``."""
+
+    def __init__(self, binary: str, sock: str, tcp: tuple[str, int], d: Path):
+        self.sock = sock  #: the root-only unix listener
+        self.tcp = tcp  #: the listener the role's hooks use
+        self.dir = d  #: everything the server keeps
+        self._binary = binary
+        self._proc = None
+
+    def start(self) -> None:
+        with (self.dir / "log").open("a") as log:
+            self._proc = subprocess.Popen(
+                [self._binary, "server", f"-config={self.dir}/c.hcl"], stdout=log, stderr=log
+            )
+        deadline = time.monotonic() + 30  # hermetic: allow a bounded wait for the child to listen
+        while True:
+            try:
+                call(self.sock, "GET", "sys/seal-status")
+                return
+            except OSError:
+                if self._proc.poll() is not None or time.monotonic() > deadline:
+                    pytest.fail("the server did not start:\n" + (self.dir / "log").read_text())
+                time.sleep(0.2)
+
+    def stop(self) -> None:
+        if self._proc is None:
+            return
+        self._proc.terminate()
+        try:
+            self._proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            self._proc.wait()
+
+    def restart(self) -> None:
+        """The same storage in a new process: it comes back sealed."""
+        self.stop()
+        self.start()
 
 
 @contextlib.contextmanager
@@ -180,24 +245,9 @@ def running_server(binary: str, d: Path, sock: Path, node_id: str):
         f'api_addr = "http://{host}:{api}"\ncluster_addr = "http://{host}:{cluster}"\n'
         "disable_mlock = true\n"
     )
-    log = (d / "log").open("w")
-    proc = subprocess.Popen([binary, "server", f"-config={d}/c.hcl"], stdout=log, stderr=log)
+    server = Server(binary, sock, (host, api), d)
     try:
-        deadline = time.monotonic() + 30  # hermetic: allow a bounded wait for the child to listen
-        while True:
-            try:
-                call(sock, "GET", "sys/seal-status")
-                break
-            except OSError:
-                if proc.poll() is not None or time.monotonic() > deadline:
-                    pytest.fail("the throwaway server did not start:\n" + (d / "log").read_text())
-                time.sleep(0.2)
-        yield Server(sock, (host, api), d)
+        server.start()
+        yield server
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        log.close()
+        server.stop()

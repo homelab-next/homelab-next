@@ -69,6 +69,7 @@ tests/registry/test_registry_yaml_budget.py
 tests/reviews/test_reviews.py
 tests/roles/test_context_role.py
 tests/roles/test_inference_sensenova_role.py
+tests/roles/test_secret_store_recovery.py
 tests/roles/test_secret_store_restore.py
 tests/roles/test_serving_roles.py
 tests/schemas/test_codemode_token_refusals.py
@@ -86,6 +87,7 @@ tests/swap/scenario.py
 tools/tests/test_adr_log.py
 tools/tests/test_brand_assets.py
 tools/tests/test_changelog_compile.py
+tools/tests/test_ci_runs_tests.py
 tools/tests/test_doc_facts.py
 tools/tests/test_docs_lane.py
 tools/tests/test_experimental.py

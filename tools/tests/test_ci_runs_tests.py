@@ -20,6 +20,7 @@ ran every test exactly once, and fails unless every shard passed.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import shlex
@@ -1223,6 +1224,7 @@ def _recovery_steps():
         ("tests/roles/test_secret_store_recovery.py", "true"),
         ("tests/roles/test_secret_store_restore.py", "true"),
         ("tests/roles/secret_store_support.py", "true"),
+        ("docs/recovery.md", "true"),
         ("tests/suite_policy.py", "true"),
         (".github/workflows/ci.yml", "true"),
         ("ansible/roles/other/defaults/main.yml", "false"),
@@ -1294,6 +1296,53 @@ def test_the_nightly_runs_the_recovery_rehearsals_and_none_may_skip():
         if name.startswith("test_secret_store_")
     )
     assert sorted(run["env"]["RECOVERY_TESTS"].split()) == rehearsals
+
+
+@pytest.mark.requires_tool("jq")
+@pytest.mark.parametrize(
+    ("result", "nodes", "want"),
+    [
+        ("failure", [], [["create"]]),
+        ("cancelled", [("github-actions", "Bot")], [["comment", "4"]]),
+        ("failure", [("someone", "User")], [["create"]]),
+        ("success", [("github-actions", "Bot")], [["close", "4"]]),
+        ("success", [], []),
+    ],
+)
+def test_a_red_recovery_night_keeps_one_issue(tmp_path, result, nodes, want):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+    report = jobs["secret-store-recovery-report"]
+    assert report["permissions"] == {"issues": "write"}
+    assert report["needs"] == ["secret-store-recovery"] and "always()" in report["if"]
+    (step,) = report["steps"]
+    assert step["env"]["RESULT"] == "${{ needs.secret-store-recovery.result }}"
+    body = "<!-- hnx:secret-store-recovery -->\nold"
+    listed = [{"number": 4, "body": body, "author": {"login": who, "__typename": kind}}
+              for who, kind in nodes]  # fmt: skip
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        'open(os.environ["CALLS"], "a").write(json.dumps(args) + "\\n")\n'
+        'if args[:2] == ["api", "graphql"]:\n'
+        '    page = {"data": {"repository": {"issues": {"nodes": json.loads(os.environ["NODES"])}}}}\n'
+        '    jq = ["jq", "-rc", args[args.index("--jq") + 1]]\n'
+        "    sys.exit(subprocess.run(jq, input=json.dumps(page), text=True).returncode)\n"
+    )
+    gh.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "REPO": "o/r",
+        "RESULT": result,
+        "RUN": "https://example.com/run/1",
+        "CALLS": str(calls),
+        "NODES": json.dumps(listed),
+    }
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
+    made = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert [["create"] if c[1] == "create" else c[1:3] for c in made if c[0] == "issue"] == want
 
 
 def test_the_recovery_rehearsal_fetches_the_roles_pin_and_gates_every_step_on_the_decision():
