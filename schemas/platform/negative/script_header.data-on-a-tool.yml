@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# only a check is installed with its data files
+id: example-check
+kind: tool
+purpose: Check the example page.
+owner: maintainers
+trigger: [manual]
+inputs: the registry
+outputs: a line
+exit: {"0": ok, "1": red}
+data: [data/table.yml]

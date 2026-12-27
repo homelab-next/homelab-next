@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# a data file is a path inside the check's own module
+id: example-check
+kind: check
+purpose: Check the example page.
+owner: maintainers
+trigger: [manual]
+inputs: the registry
+outputs: a line
+exit: {"0": ok, "1": red}
+data: [../other/data.yml]

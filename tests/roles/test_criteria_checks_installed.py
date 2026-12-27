@@ -1,0 +1,237 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A criterion's check on a host with no source tree (ADR-0049 decision 7): ``hnx invariants units``
+writes the scripts the units name, role ``criteria_runner`` installs them in a root of their own,
+and a unit's command run from elsewhere passes and fails for real."""
+
+from __future__ import annotations
+
+import datetime
+import grp
+import json
+import os
+import pwd
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from rolerun import run_role
+
+from homelabnext.invariants import modules as modsel
+from homelabnext.scripts import catalog
+from homelabnext.scripts import run as scripts_run
+
+ROOT = Path(__file__).resolve().parents[2]
+ROLE = str(ROOT / "ansible" / "roles" / "criteria_runner")
+FIXTURES = ROOT / "tests" / "recovery" / "fixtures"
+USER = pwd.getpwuid(os.getuid()).pw_name
+GROUP = grp.getgrgid(os.getgid()).gr_name
+CRIT = "core-recovery/restores-proven"
+
+
+def _hnx(*args, cwd, env=None):
+    return subprocess.run(
+        [sys.executable, "-m", "homelabnext.cli", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT), **(env or {})},
+    )
+
+
+def _render(tmp: Path, checks_dir: Path, *modules: str, runner: str = "hnx"):
+    """Assemble and render, as a site does; the register installed on the host names ``runner``
+    for ``/opt/hnx/bin/hnx``, which no test machine has."""
+    args = ["invariants", "assemble", "--modules-dir", str(ROOT / "modules")]
+    for m in modules:
+        args += ["--module", m]
+    register = tmp / "assembled.yml"
+    r = _hnx(*args, "--out", str(register), cwd=tmp)
+    assert r.returncode == 0, r.stderr
+    register.write_text(register.read_text().replace("/opt/hnx/bin/hnx", runner))
+    r = _hnx(
+        "invariants", "units", str(register), "--out", str(tmp / "out"),
+        "--default-runs-on", "checks", "--checks-dir", str(checks_dir),
+        "--state-dir", str(tmp / "state"), "--results-dir", str(tmp / "results"),
+        *[a for m in modules for a in ("--no-notify-module", m)],
+        cwd=tmp,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    return register, r
+
+
+def _install(tmp: Path, role: str, checks_dir: Path) -> None:
+    r = run_role(
+        tmp,
+        ROLE,
+        "checks",
+        {
+            "criteria_runner_units_src": str(tmp / "out" / role),
+            "criteria_runner_checks_dir": str(checks_dir),
+            "criteria_runner_owner": USER,
+            "criteria_runner_owner_group": GROUP,
+        },
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _files(top: Path) -> set[str]:
+    return {p.relative_to(top).as_posix() for p in top.rglob("*") if p.is_file()}
+
+
+def test_a_units_command_runs_the_installed_check_from_anywhere(tmp_path):
+    checks = tmp_path / "installed"
+    runner = tmp_path / "hnx"
+    runner.write_text(
+        f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(ROOT))} exec {shlex.quote(sys.executable)} -m homelabnext.cli "$@"\n'
+    )
+    runner.chmod(0o755)
+    register, _ = _render(tmp_path, checks, "core-recovery", runner=str(runner))
+    _install(tmp_path, "checks", checks)
+    assert _files(checks) == {
+        "modules/core-recovery/checks/recovery-drills.py",
+        "modules/core-recovery/checks/recovery-dumps.py",
+    }
+    unit = (tmp_path / "out" / "checks" / "hnx-inv-core-recovery-daily.service").read_text()
+    (line,) = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
+    argv = shlex.split(line.removeprefix("ExecStart="))
+    assert argv[argv.index("--root") + 1] == str(checks)
+    argv = [str(runner), *argv[1:]]
+    argv[argv.index(str(tmp_path / "assembled.yml"))] = str(register)
+    (tmp_path / "results").mkdir()
+    (tmp_path / "state").mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    records, config = tmp_path / "drills.json", tmp_path / "etc"
+    config.mkdir()
+    (config / "required-guests.txt").write_text("guest:app-01\n")
+    shutil.copy(FIXTURES / "no-export" / "services.yml", config / "services.yml")
+    env = {
+        **os.environ,
+        "HNX_DRILL_RECORDS": str(records),
+        "HNX_RECOVERY_CONFIG": str(config),
+    }
+    results = tmp_path / "results" / "core-recovery.daily.json"
+
+    def status(age_days: int) -> str:
+        doc = json.loads((FIXTURES / "stale-drill" / "drills.json").read_text())
+        now = datetime.datetime.now(datetime.UTC)  # hermetic: allow the check reads the real clock
+        at = now - datetime.timedelta(days=age_days)
+        _date(doc, at.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        records.write_text(json.dumps(doc))
+        r = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True)
+        got = json.loads(results.read_text())["results"][CRIT]
+        return f"{got['status']}" if got["status"] != "error" else r.stdout + str(got)
+
+    assert status(1) == "pass"
+    assert status(400) == "fail"
+    missing = checks / "modules" / "core-recovery" / "checks" / "recovery-drills.py"
+    missing.unlink()
+    subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True)
+    got = json.loads(results.read_text())["results"][CRIT]
+    assert got["status"] == "error" and str(checks) in got["evidence"], got
+
+
+def _date(node, stamp: str) -> None:
+    """Every time of a drill record set to ``stamp``."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if isinstance(v, str) and v[:2] == "20" and v.endswith("Z"):
+                node[k] = stamp
+            else:
+                _date(v, stamp)
+    elif isinstance(node, list):
+        for v in node:
+            _date(v, stamp)
+
+
+def test_the_role_removes_what_no_unit_names_and_nothing_outside_modules(tmp_path):
+    checks = tmp_path / "installed"
+    _render(tmp_path, checks, "core-recovery", "ups")
+    _install(tmp_path, "checks", checks)
+    assert "modules/ups/checks/ups-criteria.py" in _files(checks)
+    (checks / "keep.txt").write_text("not the role's")
+    shutil.rmtree(tmp_path / "out")
+    _render(tmp_path, checks, "core-recovery")
+    _install(tmp_path, "checks", checks)
+    got = _files(checks)
+    assert "modules/ups/checks/ups-criteria.py" not in got and "keep.txt" in got
+    assert "modules/core-recovery/checks/recovery-drills.py" in got
+
+
+def test_a_check_that_reads_the_source_tree_gets_no_unit(tmp_path):
+    _, r = _render(tmp_path, tmp_path / "installed", "core-recovery")
+    assert "no unit for core-recovery/engines-supported" in r.stderr
+    assert not list((tmp_path / "out").rglob("*weekly*"))
+    assert not list((tmp_path / "out").rglob("end-of-life*"))
+
+
+def test_end_of_life_without_pins_could_not_measure(tmp_path):
+    """Run by hand where only installed checks are: never a pass."""
+    for rel in ("checks/end-of-life.py", "data/end-of-life.yml"):
+        dest = tmp_path / "modules" / "core-recovery" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "modules" / "core-recovery" / rel, dest)
+    r = _hnx("scripts", "run", "core-recovery/end-of-life", cwd=tmp_path)
+    assert r.returncode == 100 and "no image pin found" in r.stderr, r.stdout + r.stderr
+
+
+def _module(top: Path, extra: str = "") -> Path:
+    check = top / "m" / "checks" / "one.py"
+    check.parent.mkdir(parents=True)
+    check.write_text(
+        "#!/usr/bin/env python3\n# hnx-script:\n#   id: one\n#   kind: check\n"
+        "#   purpose: A check of the test module.\n#   owner: maintainers\n#   trigger: [manual]\n"
+        '#   inputs: nothing\n#   outputs: a line\n#   exit: {"0": ok, "1": red}\n' + extra
+    )
+    return top
+
+
+def _criterion(ref: str) -> dict:
+    return {"id": "m/x", "evidence": "auto", "observable": f"hnx scripts run {ref}"}
+
+
+@pytest.mark.parametrize(
+    ("ref", "extra", "why"),
+    [
+        ("m/two", "", "no such check"),
+        ("n/one", "", "no module 'n'"),
+        ("m/one", "#   data: [data/gone.yml]\n", "data/gone.yml, which the module does not have"),
+    ],
+)
+def test_rendering_refuses_what_the_module_does_not_have(tmp_path, ref, extra, why):
+    with pytest.raises(modsel.CadenceError, match=why):
+        modsel.check_files(_criterion(ref), [_module(tmp_path, extra)])
+
+
+def test_a_named_data_file_is_installed_beside_its_check(tmp_path):
+    top = _module(tmp_path, "#   data: [data/table.yml]\n")
+    (top / "m" / "data").mkdir()
+    (top / "m" / "data" / "table.yml").write_text("a: 1\n")
+    got = modsel.check_files(_criterion("m/one"), [top])
+    assert sorted(got) == ["modules/m/checks/one.py", "modules/m/data/table.yml"]
+
+
+def test_the_checks_directory_is_one_no_unit_writes(tmp_path):
+    kw = {"register": "r", "state_dir": "/s", "results_dir": "/res", "last_run_dir": "/l",
+          "last_run_group": "root", "default_runs_on": "checks"}  # fmt: skip
+    for bad in ("relative", "/s/checks", "/res", "/a/../b"):
+        with pytest.raises(modsel.CadenceError):
+            modsel.units([], checks_dir=bad, **kw)
+
+
+def test_an_overlays_own_module_resolves_from_the_overlay_root(tmp_path):
+    overlay = tmp_path / "overlay"
+    _module(overlay / "lab" / "modules")
+    cat = catalog.build(overlay, catalog.tracked_files(overlay))
+    assert scripts_run.resolve(cat, "m/one")["path"] == "lab/modules/m/checks/one.py"
+    r = _hnx("scripts", "--root", str(overlay), "run", "m/one", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+
+
+def test_the_checks_tasks_are_included_by_the_role():
+    tasks = yaml.safe_load((Path(ROLE) / "tasks" / "main.yml").read_text())
+    assert "checks.yml" in [t.get("ansible.builtin.include_tasks") for t in tasks]

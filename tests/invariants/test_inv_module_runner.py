@@ -390,7 +390,7 @@ def test_one_unit_per_module_cadence_and_host_role(register, tmp_path):
     ]
     svc = (out / "checker/hnx-inv-demo-hourly.service").read_text()
     assert (
-        "ExecStart=/opt/hnx/bin/hnx invariants run /etc/hnx-criteria/assembled.yml --module demo --cadence hourly "
+        "ExecStart=/opt/hnx/bin/hnx invariants run /etc/hnx-criteria/assembled.yml --root /usr/local/share/homelabnext/criteria --module demo --cadence hourly "
         "--out /var/lib/hnx-criteria/results/demo.hourly.json --state /var/lib/hnx-criteria/state/demo.hourly.json "
         "--notify-cmd /usr/local/bin/page --notify-ceiling red"
     ) in svc

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# The check scripts the units' criteria name, as `hnx invariants units` wrote them (<units_src>.checks, with
+# files.manifest): root's, read by every unit and written by none. A file under modules/ the manifest no longer
+# names is removed, each by its own path.
+- name: The files the units need (files.manifest)
+  ansible.builtin.set_fact:
+    criteria_runner_check_files: >-
+      {{ lookup('ansible.builtin.file', criteria_runner_checks_src ~ '/files.manifest').splitlines() | select | list }}
+
+- name: Every listed file is a module's own, by a plain path
+  ansible.builtin.assert:
+    that:
+      - criteria_runner_checks_dir is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in criteria_runner_checks_dir
+      - not (criteria_runner_checks_dir ~ '/').startswith(criteria_runner_data_dir ~ '/')
+      - criteria_runner_check_files | reject('match', '^modules/[a-z0-9-]+/[A-Za-z0-9._/-]+\Z') | list | length == 0
+      - criteria_runner_check_files | select('search', '(^|/)[.][.](/|$)') | list | length == 0
+    fail_msg: "criteria_runner: the checks directory or files.manifest is not what hnx invariants units writes"
+
+- name: The checks directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ criteria_runner_owner }}"
+    group: "{{ criteria_runner_owner_group }}"
+    mode: "0755"
+  loop: >-
+    {{ [criteria_runner_checks_dir, criteria_runner_checks_dir ~ '/modules']
+       + (criteria_runner_check_files | map('dirname') | unique | sort
+          | map('regex_replace', '^', criteria_runner_checks_dir ~ '/') | list) }}
+
+- name: The checks and their data files
+  ansible.builtin.copy:
+    src: "{{ criteria_runner_checks_src }}/{{ item }}"
+    dest: "{{ criteria_runner_checks_dir }}/{{ item }}"
+    owner: "{{ criteria_runner_owner }}"
+    group: "{{ criteria_runner_owner_group }}"
+    mode: "0644"
+  loop: "{{ criteria_runner_check_files }}"
+
+- name: List what is installed
+  ansible.builtin.find:
+    paths: "{{ criteria_runner_checks_dir }}/modules"
+    recurse: true
+    hidden: true
+    file_type: any
+  register: criteria_runner_installed
+  check_mode: false
+
+- name: Remove a file no unit names any more
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ criteria_runner_installed.files | rejectattr('isdir') | map(attribute='path')
+       | reject('in', criteria_runner_check_files | map('regex_replace', '^', criteria_runner_checks_dir ~ '/') | list)
+       | list }}

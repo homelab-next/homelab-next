@@ -25,6 +25,7 @@ import sys
 
 import yaml
 
+from homelabnext import paths
 from homelabnext._yaml import safe_load as _yaml_safe_load
 
 from ..notify.ceiling import CeilingSender, ceiling_arg
@@ -150,8 +151,14 @@ def _units(ns) -> int:
             _yaml_safe_load(pathlib.Path(ns.register).read_text(encoding="utf-8"))
         )
         users = dict(u.split("=", 1) for u in ns.user)
+        root = paths.checkout_root()
+        module_dirs = ns.modules_dir or ([root / "modules"] if root else [])
+        needs = {
+            c["id"]: modsel.check_files(c, module_dirs) for c in reg["criteria"] if c.get("cadence")
+        }
+        from_tree = sorted(i for i, f in needs.items() if f is None)
         by_role, skipped = modsel.units(
-            reg["criteria"],
+            [c for c in reg["criteria"] if c["id"] not in from_tree],
             register=ns.register_path or ns.register,
             state_dir=ns.state_dir,
             results_dir=ns.results_dir,
@@ -162,8 +169,18 @@ def _units(ns) -> int:
             no_notify=set(ns.no_notify_module),
             default_runs_on=ns.default_runs_on,
             users=users,
+            checks_dir=ns.checks_dir,
         )
         files = {role: fleet_units.render(entries) for role, entries in by_role.items()}
+        checks: dict[str, dict] = {role: {} for role in by_role}
+        for (mod, cad, role), slot in modsel.schedule(reg["criteria"]).items():
+            role = role or ns.default_runs_on
+            name = f"{modsel.UNIT_PREFIX}{mod}-{cad}"
+            if any(e["name"] == name for e in by_role.get(role, [])):
+                for cid in slot["ids"]:
+                    checks[role].update(needs[cid] or {})
+        for role, wanted in checks.items():
+            modsel.write_checks(wanted, ns.out / f"{role}.checks")
     except (OSError, ValueError, yaml.YAMLError, RegisterError, fleet_units.FleetUnitsError) as ex:
         print(f"[invariants] FATAL: {ex}", file=sys.stderr)
         return 2
@@ -171,6 +188,11 @@ def _units(ns) -> int:
         fleet_units.write(rendered, ns.out / role)
     for why in skipped:
         print(f"[invariants] not rendered: {why}", file=sys.stderr)
+    for cid in from_tree:
+        print(
+            f"[invariants] no unit for {cid}: its check reads the source tree; run it from a checkout",
+            file=sys.stderr,
+        )
     print(
         f"rendered {sum(len(v) for v in by_role.values())} unit(s) for {len(by_role)} host role(s)"
     )
@@ -267,6 +289,17 @@ def main(argv=None) -> int:
     )
     u.add_argument(
         "--register-path", help="where the register is installed on the host (default: REGISTER)"
+    )
+    u.add_argument(
+        "--modules-dir",
+        action="append",
+        type=pathlib.Path,
+        help="where the modules' check scripts are (repeatable; default: the checkout's modules/)",
+    )
+    u.add_argument(
+        "--checks-dir",
+        default=modsel.CHECKS_DIR,
+        help="where the role installs the checks on the host; the units run from it",
     )
     u.add_argument("--state-dir", default="/var/lib/hnx-criteria/state")
     u.add_argument("--results-dir", default="/var/lib/hnx-criteria/results")

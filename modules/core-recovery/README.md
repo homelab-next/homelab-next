@@ -49,7 +49,20 @@ hnx invariants assemble --modules-dir modules --module core-recovery --out assem
   --without core-recovery/exports-exercised --without core-recovery/dumps-current
 ```
 
-`engines-supported` stays with the runner. The two share no unit, account or results file.
+The two share no unit, account or results file.
+
+On a host, the runner runs the checks `hnx invariants units` installed (no source tree). Without
+`--without`, the first four run there too, as the unit's account, and could not measure until the
+site puts what they read, readable by that account:
+
+| What | Where |
+|---|---|
+| the drill records | `/var/lib/homelabnext/restore-drill/drills.json` |
+| the service registry | `/etc/hnx-modules/core-recovery/services.yml` |
+| the guests that must have a drill, one id per line | `/etc/hnx-modules/core-recovery/required-guests.txt` |
+| the export manifests | `/var/lib/homelabnext/recovery/manifests` |
+
+`engines-supported` gets no unit: it reads the pins of a source tree, so it runs from a checkout.
 
 Dumps are judged only with `core_recovery_manifests_dir`. Nothing brings the manifests there: the
 site does, readable by the unit's account, one folder per registry host where two hosts run one

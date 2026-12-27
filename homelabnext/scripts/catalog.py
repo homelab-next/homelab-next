@@ -202,6 +202,22 @@ def build(root: pathlib.Path, files: list[str] | None = None) -> Catalog:
     return cat
 
 
+def module_checks(mod_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
+    """The checks ``hnx scripts run <module>/<id>`` can run from one module's own files, by id,
+    each entry's ``path`` relative to the module."""
+    mod_dir = pathlib.Path(mod_dir)
+    files = sorted(
+        p.relative_to(mod_dir).as_posix()
+        for p in mod_dir.rglob("*")
+        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
+    )
+    return {
+        e["id"]: e
+        for e in build(mod_dir, files).entries
+        if e["kind"] == "check" and not e["path"].endswith(".j2")
+    }
+
+
 def render_json(cat: Catalog) -> str:
     doc = {"schema": CATALOG_SCHEMA, "scripts": cat.entries}
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"

@@ -81,6 +81,8 @@ A YAML block in comments, introduced by the exact line `# hnx-script:` within th
 | `invariant` | checks only | the criteria ids that run it: a central `X-NN` or a module's `<module>/<slug>` |
 | `fixture_arg` | no, checks only | the option through which the check takes a fixture instead of the live source, for example `--input` |
 | `input_args` | no, checks only | its other options that make it judge chosen data or rules instead of the live ones; see "Recorded inputs" below |
+| `data` | no, checks only | files of its module the check reads beside itself, as module-relative paths; `hnx invariants units` installs them with it on a host |
+| `source_tree` | no, checks only | `true`: the check reads the source tree at large, so no host unit is rendered for a criterion that runs it |
 | `installs_to` | no | the absolute path a role installs it at, so a unit's `ExecStart` resolves to it |
 
 ## Triggers: callers are discovered, never declared

@@ -164,6 +164,15 @@ decision 7). `hnx modules check` refuses any other form and names the module and
 
 The runner gives the command to a shell, so it is plain words only: letters, digits and
 `_ . , : = @ % + / -`. No quotes, variables, pipes or redirections; put that logic in the script.
+**On a host** there is no source tree. `hnx invariants units` writes, beside each host role's
+units (`<role>.checks/`), the scripts its criteria name and the data files each script's header
+lists under `data:`, at `modules/<id>/...`. Role `criteria_runner` installs them, root-owned, in
+`/usr/local/share/homelabnext/criteria`, and every unit runs from there. Rendering refuses a script
+or data file the module does not have. A script with `source_tree: true` in its header reads the
+whole tree: it gets no unit and runs from a checkout. For a site's own modules give
+`--modules-dir <overlay>/lab/modules` too. What a check reads on the host (records, settings) the
+site puts there; the module's README says where.
+
 Some in-tree criteria are older than this rule.
 [`tools/criterion_observable.allow.yml`](../../tools/criterion_observable.allow.yml) lists each
 with its exact command and a reason. The list only shrinks, and a site's own module is never on it.

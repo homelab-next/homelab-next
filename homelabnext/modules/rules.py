@@ -997,20 +997,6 @@ def _observable_allowed() -> set[tuple[str, str]]:
     return {(e["id"], e["observable"]) for e in doc.get("allow", [])}
 
 
-def _own_checks(mod_dir: Path) -> set[str]:
-    """The ids of the checks ``hnx scripts run <module>/<id>`` can run from the module's files."""
-    files = sorted(
-        p.relative_to(mod_dir).as_posix()
-        for p in mod_dir.rglob("*")
-        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
-    )
-    return {
-        e["id"]
-        for e in script_catalog.build(mod_dir, files).entries
-        if e["kind"] == "check" and not e["path"].endswith(".j2")
-    }
-
-
 def observable_problems(
     criteria: list[Doc], mid: str, mod_dir: Path, allowed: Collection[tuple[str, str]] = ()
 ) -> list[str]:
@@ -1026,7 +1012,7 @@ def observable_problems(
         match = _SCRIPT_RUN.fullmatch(text.strip())
         component, _, script = match.group(1).partition("/") if match else ("", "", "")
         if component == mid:
-            checks = _own_checks(mod_dir) if checks is None else checks
+            checks = script_catalog.module_checks(mod_dir) if checks is None else checks
             if script in checks:
                 continue
         out.append(

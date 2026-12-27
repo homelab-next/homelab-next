@@ -10,6 +10,8 @@
 #   inputs: the image pins of the roles' defaults and vars, and the end-of-life table
 #   outputs: one line per pinned engine line
 #   fixture_arg: --fixture
+#   data: [data/end-of-life.yml]
+#   source_tree: true
 #   input_args: [--pins, --table, --today]
 #   exit:
 #     "0": every pinned engine is supported (a warning is named in the output)
