@@ -118,10 +118,15 @@ this: without a token the server answers `permission denied`. The way is the adm
 2. Start a generation over the socket. Note the nonce and the one-time password.
 3. Each of `T` holders enters a share with the nonce. The last answer holds an encoded token.
    Decode it on the console with the one-time password, as that section shows.
-4. Do the repair, nothing more. Use the token from the console only.
-5. Revoke it at once: `bao token revoke -self`. Then confirm: a call with the token fails
-   with `permission denied`. Switch the socket off again.
-6. If you must abandon a generation, send `DELETE` to `sys/generate-root/attempt` on the socket.
+4. Set the token on the console: `read -rs BAO_TOKEN; export BAO_TOKEN`. Then check that it is
+   the one in use: `bao token lookup` must show `policies [root]`. Without a token set, every
+   call says `permission denied`, a revocation too, and the root token stays live.
+5. Do the repair, nothing more.
+6. Revoke it at once: `bao token revoke -self` must answer `Success`. Then, with the token still
+   set, `bao token lookup` must fail with `permission denied`. Now `unset BAO_TOKEN`, and switch
+   the socket off again.
+7. If you must abandon a generation, on the host:
+   `sudo curl -s --unix-socket /run/openbao/admin.sock -X DELETE http://local/v1/sys/generate-root/attempt`.
 
 Never leave a root token in a file, a variable or shell history.
 
@@ -133,15 +138,17 @@ one whose policy grants `read` and `update` on `sys/rotate/root/*`. The older op
 `rekey`, does not work: the server answers `unsupported operation`.
 
 1. Set the token on the console: `read -rs BAO_TOKEN; export BAO_TOKEN`.
-2. Start: `bao operator rotate-keys -init -key-shares=N -key-threshold=T`. Note the nonce.
+2. Start: `bao operator rotate-keys -init -key-shares=N -key-threshold=T`. Note the nonce. If it
+   answers `rotation already in progress`, an earlier one was left unfinished: end it with
+   `bao operator rotate-keys -cancel`, then start again.
 3. `T` holders each run `bao operator rotate-keys -nonce=NONCE`, with the token set, and enter a
    current share at the hidden prompt.
 4. The new shares print once, after the last one. Hand each to its holder at the console; do not
    copy them anywhere else.
 5. Test the new set: `bao operator seal`, then `bao operator unseal` once per holder with `T` of
    the new shares (procedure 1). The old shares no longer open this store.
-6. Revoke the token: `bao token revoke -self`. It outlives the rotation, so it is live until you
-   do.
+6. Revoke the token: `bao token revoke -self` must answer `Success`. It outlives the rotation, so
+   it is live until you do. Then `unset BAO_TOKEN`.
 7. **Keep the old shares** until a snapshot newer than the rotation exists and was checked
    (procedure 4, with the new shares): an older snapshot opens only with the old ones. Then
    destroy them, paper and password-manager entries.

@@ -95,6 +95,7 @@ EXCLUDED = (
     "docs/status/*",
     "docs/scripts/*",
     "docs/changelog/*",
+    "docs/recovery.md",  # its commands are run by a job of the code lane (secret-store-recovery)
 )
 
 #: the READMEs that may take a video link: the root's, or a module's own
