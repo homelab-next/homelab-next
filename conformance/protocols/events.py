@@ -109,7 +109,9 @@ class EventPortability(Migratable, Protocol):
     durable has dead-lettered in the store stays one of its dead letters.  Where the export holds
     another message under that number, or none, one export message that says the same (subject,
     data and ``msg_id``) takes its place, one for one: an equal message that did not fail is
-    still delivered.  A message acked since the export is
+    still delivered.  Equal messages without a ``msg_id`` cannot be told apart: where the numbers of
+    the two stores differ, one that waits can take the dead one's place.  Publish with a
+    ``msg_id``.  A message acked since the export is
     delivered again, as at-least-once delivery allows: stop consumers before the last export.
     Running it twice changes nothing more.
     It verifies the whole tree first and raises
