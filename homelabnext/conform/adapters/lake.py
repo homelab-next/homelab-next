@@ -227,7 +227,8 @@ def make_clients(
 def make_lake(
     *,
     namespace: str = "auto",
-    engine_catalog: str = "iceberg",
+    engine_catalog: str | None = None,
+    trino_catalog: str = "iceberg",
     schemas: Any = None,
     ensure: bool = True,
     evolve_additive: bool = False,
@@ -239,7 +240,8 @@ def make_lake(
     """The lake of the registry's ``lake-query`` and ``lake-catalog`` endpoints: ``clients`` are
     :func:`make_clients`' keywords (``domain``, ``warehouse``, ``user``, ``credential``, ...).
 
-    ``engine_catalog`` is the query engine's name for the lake catalog the site configured.
+    ``engine_catalog`` is the query engine's name for the lake catalog the site configured
+    (the keyword under it is the name target files use, read when this one is not given).
     ``schemas`` are the tables the lake knows (default: the core's pinned OCSF subsets) and
     ``ensure`` says whether building it creates the namespace and any missing table (default: it
     does; ``False`` creates and alters nothing, so a reader or a checker never makes a table).
@@ -254,7 +256,7 @@ def make_lake(
         engine,
         catalog,
         namespace=ns,
-        trino_catalog=engine_catalog,
+        trino_catalog=engine_catalog or trino_catalog,
         schemas=schemas,
         ensure=ensure,
         evolve_additive=evolve_additive,
