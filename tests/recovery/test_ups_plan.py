@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 
 import pytest
+import yaml
 from upslab import STOP, lab, make_plan, plan_args
 
 from homelabnext.recovery import cli, order, ups_plan
@@ -71,6 +73,30 @@ def test_the_controller_s_row_is_a_stop_point(tmp_path):
     )
     plan = make_plan(d, *EVERY)
     assert entry(plan, "vault-1")["steps"][0]["paths"] == [STOP]
+
+
+def test_a_gateway_or_broker_no_stop_point_names_is_named_with_the_option(tmp_path):
+    d = lab(tmp_path)
+    reg = yaml.safe_load((d / "services.yml").read_text())
+    assert not [n for n in make_plan(d, *EVERY)["notes"] if "fleet stop is not" in n]
+    row = next(s for s in reg["services"].values() if s["capability"] == "password-manager")
+    for name, port, capability in (
+        ("inference", 4100, "inference"),
+        ("agent-broker", 4200, "broker"),
+    ):
+        reg["services"][name] = {**copy.deepcopy(row), "capability": capability, "port": port}
+    (d / "services.yml").write_text(yaml.safe_dump(reg, sort_keys=False))
+
+    said = [n for n in make_plan(d, *EVERY)["notes"] if "fleet stop is not" in n]
+    machine = row["host"]
+    assert [n.split(":")[0] for n in said] == [
+        f"the broker service agent-broker on {machine}",
+        f"the inference service inference on {machine}",
+    ]
+    assert all(n.endswith(f"add --stop-point {machine}={STOP}") for n in said)
+    assert all("does not say whether it is a gateway or broker with a stop" in n for n in said)
+    named = make_plan(d, *EVERY, "--stop-point", f"{machine}={STOP}")["notes"]
+    assert not [n for n in named if "fleet stop is not" in n]
 
 
 def test_no_step_uses_a_credential_or_reaches_another_host(tmp_path):

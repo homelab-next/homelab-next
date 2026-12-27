@@ -18,7 +18,8 @@ import pytest
 from conformance.protocols.broker import ArgSpec, BrokerError, Denied
 from homelabnext import fleet_stop as cli
 from homelabnext.agent.schemas import schema_errors
-from homelabnext.broker import fleet
+from homelabnext.broker import cli as broker_cli
+from homelabnext.broker import fleet, server
 from homelabnext.broker.server import (
     CALLER_OPS,
     PeerMap,
@@ -229,6 +230,49 @@ def test_a_restart_stays_stopped(tmp_path):
     _refused(lambda: again.call(AGENT, "echo.one", {"text": "a"}))
     again.fleet_start(PERSON)
     assert _svc(tmp_path).call(AGENT, "echo.one", {"text": "a"}) == "ran"
+
+
+class _Up(BaseException):
+    """``serve`` got as far as listening."""
+
+
+def _served(tmp_path, monkeypatch) -> BrokerService:
+    """The service ``hnx broker serve`` answers with after its own startup; no socket."""
+    got = []
+
+    class Server:
+        def __init__(self, service, *a, **kw):
+            got.append(service)
+
+        def start(self):
+            raise _Up
+
+    monkeypatch.setattr(server, "BrokerServer", Server)
+    monkeypatch.setattr(broker_cli.signal, "signal", lambda *a: None)
+    argv = ["serve", "--manifest", str(EXAMPLE), "--state", str(tmp_path / "state")]
+    with pytest.raises(_Up):
+        broker_cli.main([*argv, "--socket", str(tmp_path / "sock")])
+    return got[0]
+
+
+def test_a_start_of_serve_does_not_lose_the_flag_a_relay_set(tmp_path, monkeypatch):
+    """The drill shows this with two uids only; here the relay is faked (handle_request with the
+    relay's uid) and ``serve`` runs up to its socket."""
+    relay = _svc(tmp_path)  # its manifest names the relay and the agent
+    peers = PeerMap(relay.manifest)
+
+    def ask(svc, uid, op, **fields):
+        raw = json.dumps({"v": 1, "op": op, **fields}).encode()
+        return handle_request(svc, peers, uid, raw)
+
+    first = _served(tmp_path, monkeypatch)
+    assert ask(first, RELAY, "fleet-stop", approver=APPROVER)["ok"]
+    again = _served(tmp_path, monkeypatch)
+    assert ask(again, RELAY, "health")["result"]["held_by"] == [
+        {"switch": "stop-flag", "reason": "set"}
+    ]
+    call = ask(again, UID, "call", action="service.status", target="svc:queue", params={})
+    assert call["error"] == "fleet-stopped", call
 
 
 def test_a_start_leaves_a_stop_file_holding(tmp_path):
