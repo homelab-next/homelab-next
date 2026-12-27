@@ -24,7 +24,7 @@ author: unknown
 <!-- hnx:gen:what -->
 - Capability: `metrics`
 - Contract: none (`metrics` is not one of the conformance capabilities)
-- Implementation: `prometheus` 3.15.1
+- Implementation: `prometheus` 3.17.0
 - Owner: platform-team
 - Tags: monitoring, ops
 <!-- /hnx:gen -->

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# a claim names a contract version (MAJOR.MINOR), never a patch
+capabilities:
+  secrets:
+    adapter: my_adapters.secrets:make_store
+    versions: ["1.0.1"]

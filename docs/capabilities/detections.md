@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.detections`](../../conformance/suites/detections.py) (9 checks: 9 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/detections.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `detections`: an engine that evaluates detection rules on events.
@@ -31,16 +39,20 @@ adapter implements `matches` by shipping the event to the engine's rule tester.
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
 
+| Operation | Since | Until |
+|---|---|---|
+| `Engine.matches` | 1.0 |  |
+
 ### `DetectionTarget` (Protocol)
 
 Defined in [`conformance.protocols.detections`](../../conformance/protocols/detections.py).
 
 Attributes the subject must expose:
 
-| Attribute | Type | Default | Notes |
-|---|---|---|---|
-| `engine` | `Engine` | required |  |
-| `root` | `Path` | required |  |
+| Attribute | Type | Since | Until | Notes |
+|---|---|---|---|---|
+| `engine` | `Engine` | 1.0 |  |  |
+| `root` | `Path` | 1.0 |  |  |
 
 ### `Engine` (Protocol)
 
@@ -99,17 +111,17 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `rules-have-both-fixture-kinds` | MUST | every rule ships at least one must-fire and one must-not-fire event |  |
-| `must-fire-fixtures-fire` | MUST | the engine fires on every must-fire fixture |  |
-| `must-not-fire-fixtures-silent` | MUST | the engine stays silent on every must-not-fire fixture |  |
-| `verdict-is-a-bool` | MUST | matches() returns a real boolean |  |
-| `deterministic` | MUST | the same rule and event give the same verdict every time |  |
-| `event-not-mutated` | MUST | evaluating a rule leaves the event untouched |  |
-| `empty-event-is-no-match` | MUST | an empty event matches no rule and does not crash |  |
-| `unrelated-event-is-no-match` | MUST | an event with no relevant fields matches no rule |  |
-| `extra-fields-do-not-break-a-match` | MUST | adding an unrelated field to a must-fire event still fires |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `rules-have-both-fixture-kinds` | MUST | 1.0 |  | every rule ships at least one must-fire and one must-not-fire event |  |
+| `must-fire-fixtures-fire` | MUST | 1.0 |  | the engine fires on every must-fire fixture |  |
+| `must-not-fire-fixtures-silent` | MUST | 1.0 |  | the engine stays silent on every must-not-fire fixture |  |
+| `verdict-is-a-bool` | MUST | 1.0 |  | matches() returns a real boolean |  |
+| `deterministic` | MUST | 1.0 |  | the same rule and event give the same verdict every time |  |
+| `event-not-mutated` | MUST | 1.0 |  | evaluating a rule leaves the event untouched |  |
+| `empty-event-is-no-match` | MUST | 1.0 |  | an empty event matches no rule and does not crash |  |
+| `unrelated-event-is-no-match` | MUST | 1.0 |  | an event with no relevant fields matches no rule |  |
+| `extra-fields-do-not-break-a-match` | MUST | 1.0 |  | adding an unrelated field to a must-fire event still fires |  |
 
 ### Features an adapter may declare
 

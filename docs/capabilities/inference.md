@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (33 checks: 31 MUST, 2 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/inference.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `inference`: an OpenAI-compatible chat/embeddings endpoint.
@@ -32,7 +40,7 @@ Subject = `homelabnext.conform.adapters.openai_compat.OpenAICompat`-shaped clien
 The embeddings checks call `embed_model` when the subject has one (an embedding role of the
 target's own, set in its config), else the model the chat checks call.
 
-A model *gateway* in front of the backends (LiteLLM; docs/llm-gateway.md) declares the
+A model *gateway* in front of the backends (docs/llm-gateway.md) declares the
 feature `gateway` and adds `GatewayClient`'s three methods, so the suite can prove what
 the gateway is for: a bad key is a clean 401, a configured limit is a 429, and `/v1/models` is
 exactly the declared role aliases.
@@ -42,7 +50,7 @@ A gateway whose keys are scoped by TLP ceiling (ADR-0033 decisions 10 and 11) de
 ceiling is above the ceiling of a role whose prompts leave the lab is refused that role (a 401 or
 403 on the chat, never a reply) while it is still served on a role it may call.  The per-request
 half of the rule (a request's own label) is the caller's (`homelabnext.registry.model_tlp.admit`):
-a gateway with no admission code of its own (LiteLLM) cannot read it.
+a gateway with no admission code of its own cannot read it.
 
 A gateway that applies that rule itself to the label a request carries in the `X-HNX-TLP` header
 (ADR-0038 decisions 5 and 7, the lab's own gateway) declares the feature `tlp-admit` and adds
@@ -67,6 +75,53 @@ which model to probe (`model`); by default the first model `models()` lists.
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `InferenceClient.models` | 1.0 |  |
+| `InferenceClient.chat` | 1.0 |  |
+| `InferenceClient.chat_stream` | 1.0 |  |
+| `InferenceClient.embed` | 1.0 |  |
+| `GatewayClient.declared_models` | 1.0 |  |
+| `GatewayClient.with_key` | 1.0 |  |
+| `GatewayClient.throttled` | 1.0 |  |
+| `GatewayClient.models` | 1.0 |  |
+| `GatewayClient.chat` | 1.0 |  |
+| `GatewayClient.chat_stream` | 1.0 |  |
+| `GatewayClient.embed` | 1.0 |  |
+| `LabelledClient.chat_fields` | 1.0 |  |
+| `LabelledClient.models` | 1.0 |  |
+| `LabelledClient.chat` | 1.0 |  |
+| `LabelledClient.chat_stream` | 1.0 |  |
+| `LabelledClient.embed` | 1.0 |  |
+| `MessagesGateway.messages_client` | 1.0 |  |
+| `MessagesGateway.messages_tlp` | 1.0 |  |
+| `MessagesGateway.declared_models` | 1.0 |  |
+| `MessagesGateway.with_key` | 1.0 |  |
+| `MessagesGateway.throttled` | 1.0 |  |
+| `MessagesGateway.models` | 1.0 |  |
+| `MessagesGateway.chat` | 1.0 |  |
+| `MessagesGateway.chat_stream` | 1.0 |  |
+| `MessagesGateway.embed` | 1.0 |  |
+| `TlpAdmitGateway.tlp_admit` | 1.0 |  |
+| `TlpAdmitGateway.refused_fallback` | 1.0 |  |
+| `TlpAdmitGateway.declared_models` | 1.0 |  |
+| `TlpAdmitGateway.with_key` | 1.0 |  |
+| `TlpAdmitGateway.throttled` | 1.0 |  |
+| `TlpAdmitGateway.models` | 1.0 |  |
+| `TlpAdmitGateway.chat` | 1.0 |  |
+| `TlpAdmitGateway.chat_stream` | 1.0 |  |
+| `TlpAdmitGateway.embed` | 1.0 |  |
+| `TlpCeilingGateway.over_ceiling` | 1.0 |  |
+| `TlpCeilingGateway.declared_models` | 1.0 |  |
+| `TlpCeilingGateway.with_key` | 1.0 |  |
+| `TlpCeilingGateway.throttled` | 1.0 |  |
+| `TlpCeilingGateway.models` | 1.0 |  |
+| `TlpCeilingGateway.chat` | 1.0 |  |
+| `TlpCeilingGateway.chat_stream` | 1.0 |  |
+| `TlpCeilingGateway.embed` | 1.0 |  |
+| `TurnRecordsGateway.turn_records` | 1.0 |  |
+| `TurnSource.turns` | 1.0 |  |
 
 ### `InferenceClient` (Protocol)
 
@@ -847,41 +902,41 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `models-lists-the-served-model` | MUST | /v1/models lists the model the target serves |  |
-| `chat-returns-text` | MUST | a chat completion has non-empty text and a finish reason |  |
-| `chat-echoes-requested-model` | MUST | the reply names the model that was asked for |  |
-| `unknown-model-rejected` | MUST | an unserved model id is a client error (4xx), not a guess |  |
-| `usage-adds-up` | SHOULD | usage totals equal prompt plus completion tokens |  |
-| `deterministic-at-temperature-zero` | MUST | the same request twice gives the same text |  |
-| `stream-matches-completion` | SHOULD | streamed pieces add up to the non-streamed text | `streaming` |
-| `embeddings-fixed-dimension` | MUST | every embedding has the same length | `embeddings` |
-| `embeddings-deterministic-and-distinct` | MUST | same text same vector; different text different vector | `embeddings` |
-| `gateway-rejects-bad-key` | MUST | a chat call with a wrong key and with no key is each a 401 that says so, never a 5xx or a store error | `gateway` |
-| `gateway-limit-throttles` | MUST | on a key limited to n requests, the first n chat calls are served and call n+1 is a 429 | `gateway` |
-| `gateway-models-match-roles` | MUST | /v1/models lists exactly the declared role aliases (no backend ids, no extras) | `gateway` |
-| `gateway-refuses-role-above-key-ceiling` | MUST | a key whose sending TLP ceiling is above a cloud role's ceiling is refused that role with a 401 or 403 on the chat, and is still served on a role it may call | `gateway`, `tlp-ceiling` |
-| `tlp-admit-unlabelled-refused` | MUST | a request with no X-HNX-TLP field to a role that leaves the lab is a 403 unlabelled, never served by a fallback; the same unlabelled request to a role that stays in the lab is served | `gateway`, `tlp-admit` |
-| `tlp-admit-within-ceiling-served` | MUST | a label within the ceiling of a role that leaves the lab, from a key whose sending ceiling is within it too, is served by that role; any accepted spelling of the label reads the same | `gateway`, `tlp-admit` |
-| `tlp-admit-above-ceiling-refused` | MUST | a label above the ceiling of a role that leaves the lab, or one that is not a label at all (unknown, a doubled prefix, a non-ASCII look-alike), is a 403 above-ceiling | `gateway`, `tlp-admit` |
-| `tlp-admit-judged-at-key-ceiling` | MUST | for a role that leaves the lab, a label below the key's sending ceiling is judged at that ceiling: a key whose ceiling is above the role's is refused (above-ceiling) whatever label it sends | `gateway`, `tlp-admit` |
-| `tlp-admit-empty-field-is-red` | MUST | an empty X-HNX-TLP field is a label that reads as red: refused as above-ceiling, not as unlabelled (one field differs from no field) | `gateway`, `tlp-admit` |
-| `tlp-admit-two-fields-are-red` | MUST | two X-HNX-TLP fields read as red, even when each is within the ceiling: refused as above-ceiling | `gateway`, `tlp-admit` |
-| `fallback-refused-at-admission-skipped` | MUST | when every deployment of a role fails, a fallback refused at admission (by its own limit: no rendered config can make one TLP-refused) is skipped, never called, and a later fallback serves the call under the requested alias; with the target's turn records, the call's turn names the deployment that must have served it | `gateway`, `tlp-admit` |
-| `messages-returns-message` | MUST | POST /v1/messages with a role alias as model answers a Messages message: type message, role assistant, the model asked for, text content, a stop_reason, and input and output tokens | `anthropic-messages` |
-| `messages-accepts-both-key-headers` | MUST | the same per-caller key is accepted as x-api-key and as Authorization: Bearer | `anthropic-messages` |
-| `messages-system-and-sampling-accepted` | MUST | a request with a system prompt (string or text blocks), stop_sequences, temperature and top_p is served, not refused for fields the protocol defines | `anthropic-messages` |
-| `messages-stream-event-sequence` | MUST | stream: true answers the Messages event sequence: message_start, then each content block as start, deltas and stop, then message_delta with the stop_reason and the output tokens, then message_stop; every event named as its type | `anthropic-messages` |
-| `messages-error-envelope` | MUST | refusals are Messages errors ({type: error, error: {type, message}}): an unknown model is a 404 not_found_error, a request with no max_tokens a 400 invalid_request_error | `anthropic-messages` |
-| `messages-rejects-bad-key` | MUST | a wrong key and no key are each a 401 authentication_error in the Messages envelope | `anthropic-messages` |
-| `messages-tlp-refused-as-chat` | MUST | TLP admission holds on the Messages route as on chat: no X-HNX-TLP field to a role that leaves the lab is a 403 permission_error tlp_refused (unlabelled), a label above its ceiling too (above-ceiling), a label within it is served, and a role that stays in the lab is served unlabelled | `anthropic-messages`, `tlp-admit` |
-| `messages-tool-use-round-trip` | MUST | a request with a tool is answered with a tool_use block (id, name, input object) and stop_reason tool_use; the tool_result sent back is answered with text | `anthropic-messages`, `anthropic-tools` |
-| `messages-tool-use-stream` | MUST | streamed, a tool call is a tool_use content block whose input arrives as input_json_delta pieces that join to a JSON object, and message_delta says stop_reason tool_use | `anthropic-messages`, `anthropic-tools` |
-| `turn-records-are-neutral` | MUST | every turn of a window known to hold some is exactly the neutral turn record (15 fields, each of its kind): nothing else of the gateway's log | `turn-records` |
-| `turn-records-only-the-asked-tags` | MUST | every turn carries one of the tags asked for; a tag no request used gives no turns, and each tag alone gives exactly that tag's turns | `turn-records` |
-| `turn-records-in-the-window` | MUST | every turn started inside the window asked for (whole seconds), and a window before any gives none | `turn-records` |
-| `turn-records-stable-ids` | MUST | reading the same window twice gives the same turn ids, once each (a re-read rewrites, never adds) | `turn-records` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `models-lists-the-served-model` | MUST | 1.0 |  | /v1/models lists the model the target serves |  |
+| `chat-returns-text` | MUST | 1.0 |  | a chat completion has non-empty text and a finish reason |  |
+| `chat-echoes-requested-model` | MUST | 1.0 |  | the reply names the model that was asked for |  |
+| `unknown-model-rejected` | MUST | 1.0 |  | an unserved model id is a client error (4xx), not a guess |  |
+| `usage-adds-up` | SHOULD | 1.0 |  | usage totals equal prompt plus completion tokens |  |
+| `deterministic-at-temperature-zero` | MUST | 1.0 |  | the same request twice gives the same text |  |
+| `stream-matches-completion` | SHOULD | 1.0 |  | streamed pieces add up to the non-streamed text | `streaming` |
+| `embeddings-fixed-dimension` | MUST | 1.0 |  | every embedding has the same length | `embeddings` |
+| `embeddings-deterministic-and-distinct` | MUST | 1.0 |  | same text same vector; different text different vector | `embeddings` |
+| `gateway-rejects-bad-key` | MUST | 1.0 |  | a chat call with a wrong key and with no key is each a 401 that says so, never a 5xx or a store error | `gateway` |
+| `gateway-limit-throttles` | MUST | 1.0 |  | on a key limited to n requests, the first n chat calls are served and call n+1 is a 429 | `gateway` |
+| `gateway-models-match-roles` | MUST | 1.0 |  | /v1/models lists exactly the declared role aliases (no backend ids, no extras) | `gateway` |
+| `gateway-refuses-role-above-key-ceiling` | MUST | 1.0 |  | a key whose sending TLP ceiling is above a cloud role's ceiling is refused that role with a 401 or 403 on the chat, and is still served on a role it may call | `gateway`, `tlp-ceiling` |
+| `tlp-admit-unlabelled-refused` | MUST | 1.0 |  | a request with no X-HNX-TLP field to a role that leaves the lab is a 403 unlabelled, never served by a fallback; the same unlabelled request to a role that stays in the lab is served | `gateway`, `tlp-admit` |
+| `tlp-admit-within-ceiling-served` | MUST | 1.0 |  | a label within the ceiling of a role that leaves the lab, from a key whose sending ceiling is within it too, is served by that role; any accepted spelling of the label reads the same | `gateway`, `tlp-admit` |
+| `tlp-admit-above-ceiling-refused` | MUST | 1.0 |  | a label above the ceiling of a role that leaves the lab, or one that is not a label at all (unknown, a doubled prefix, a non-ASCII look-alike), is a 403 above-ceiling | `gateway`, `tlp-admit` |
+| `tlp-admit-judged-at-key-ceiling` | MUST | 1.0 |  | for a role that leaves the lab, a label below the key's sending ceiling is judged at that ceiling: a key whose ceiling is above the role's is refused (above-ceiling) whatever label it sends | `gateway`, `tlp-admit` |
+| `tlp-admit-empty-field-is-red` | MUST | 1.0 |  | an empty X-HNX-TLP field is a label that reads as red: refused as above-ceiling, not as unlabelled (one field differs from no field) | `gateway`, `tlp-admit` |
+| `tlp-admit-two-fields-are-red` | MUST | 1.0 |  | two X-HNX-TLP fields read as red, even when each is within the ceiling: refused as above-ceiling | `gateway`, `tlp-admit` |
+| `fallback-refused-at-admission-skipped` | MUST | 1.0 |  | when every deployment of a role fails, a fallback refused at admission (by its own limit: no rendered config can make one TLP-refused) is skipped, never called, and a later fallback serves the call under the requested alias; with the target's turn records, the call's turn names the deployment that must have served it | `gateway`, `tlp-admit` |
+| `messages-returns-message` | MUST | 1.0 |  | POST /v1/messages with a role alias as model answers a Messages message: type message, role assistant, the model asked for, text content, a stop_reason, and input and output tokens | `anthropic-messages` |
+| `messages-accepts-both-key-headers` | MUST | 1.0 |  | the same per-caller key is accepted as x-api-key and as Authorization: Bearer | `anthropic-messages` |
+| `messages-system-and-sampling-accepted` | MUST | 1.0 |  | a request with a system prompt (string or text blocks), stop_sequences, temperature and top_p is served, not refused for fields the protocol defines | `anthropic-messages` |
+| `messages-stream-event-sequence` | MUST | 1.0 |  | stream: true answers the Messages event sequence: message_start, then each content block as start, deltas and stop, then message_delta with the stop_reason and the output tokens, then message_stop; every event named as its type | `anthropic-messages` |
+| `messages-error-envelope` | MUST | 1.0 |  | refusals are Messages errors ({type: error, error: {type, message}}): an unknown model is a 404 not_found_error, a request with no max_tokens a 400 invalid_request_error | `anthropic-messages` |
+| `messages-rejects-bad-key` | MUST | 1.0 |  | a wrong key and no key are each a 401 authentication_error in the Messages envelope | `anthropic-messages` |
+| `messages-tlp-refused-as-chat` | MUST | 1.0 |  | TLP admission holds on the Messages route as on chat: no X-HNX-TLP field to a role that leaves the lab is a 403 permission_error tlp_refused (unlabelled), a label above its ceiling too (above-ceiling), a label within it is served, and a role that stays in the lab is served unlabelled | `anthropic-messages`, `tlp-admit` |
+| `messages-tool-use-round-trip` | MUST | 1.0 |  | a request with a tool is answered with a tool_use block (id, name, input object) and stop_reason tool_use; the tool_result sent back is answered with text | `anthropic-messages`, `anthropic-tools` |
+| `messages-tool-use-stream` | MUST | 1.0 |  | streamed, a tool call is a tool_use content block whose input arrives as input_json_delta pieces that join to a JSON object, and message_delta says stop_reason tool_use | `anthropic-messages`, `anthropic-tools` |
+| `turn-records-are-neutral` | MUST | 1.0 |  | every turn of a window known to hold some is exactly the neutral turn record (15 fields, each of its kind): nothing else of the gateway's log | `turn-records` |
+| `turn-records-only-the-asked-tags` | MUST | 1.0 |  | every turn carries one of the tags asked for; a tag no request used gives no turns, and each tag alone gives exactly that tag's turns | `turn-records` |
+| `turn-records-in-the-window` | MUST | 1.0 |  | every turn started inside the window asked for (whole seconds), and a window before any gives none | `turn-records` |
+| `turn-records-stable-ids` | MUST | 1.0 |  | reading the same window twice gives the same turn ids, once each (a re-read rewrites, never adds) | `turn-records` |
 
 ### Features an adapter may declare
 
@@ -924,16 +979,16 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 
 #### [`homelabnext.conform.adapters.llm_gateway:make`](../../homelabnext/conform/adapters/llm_gateway.py)
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/inference-gateway.yml`](../../compose/lab-in-a-box/targets/inference-gateway.yml) (target `lab-inference-gateway`)
-- Factory: `make(*, roles: str, key: str='secret:llm-gateway/master-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
+- Factory: `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
 - Config in the target: `{roles: schemas/platform/examples/model_roles.valid.json, model: fast-classifier, embed_model: embedder, capability: llm-gateway, throttle_key: 'secret:llm-gateway/key-conformance-throttle', throttle_model: fast-classifier, throttle_requests: 3}`
 - Features declared: `streaming`, `embeddings`, `gateway`
 
 <details><summary>Full adapter notes</summary>
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 `make(**config)` returns a `GatewayTarget`: the library's own
 `~homelabnext.conform.adapters.openai_compat.OpenAICompat` client on the gateway endpoint
@@ -976,16 +1031,16 @@ swap (ADR-0022 names the documented exit) is a target file plus this suite (docs
 
 #### [`homelabnext.conform.adapters.llm_gateway:make`](../../homelabnext/conform/adapters/llm_gateway.py)
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/inference-own-gateway.yml`](../../compose/lab-in-a-box/targets/inference-own-gateway.yml) (target `lab-inference-own-gateway`)
-- Factory: `make(*, roles: str, key: str='secret:llm-gateway/master-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
+- Factory: `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
 - Config in the target: `{roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json, model: fast-classifier, embed_model: embedder, capability: llm-gateway, throttle_key: 'secret:llm-gateway/key-conformance-throttle', throttle_model: fast-classifier, throttle_requests: 3, over_ceiling_key: 'secret:llm-gateway/key-conformance-red', over_ceiling_model: cloud-reasoner, over_ceiling_served: fast-classifier, tlp_sender_key: 'secret:llm-gateway/key-conformance-clear', tlp_model: cloud-reasoner, tlp_local_model: fast-classifier, failover_model: failover, failover_served: fast-classifier-1, telemetry_key: 'secret:llm-gateway/key-telemetry-reader'}`
 - Features declared: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`, `anthropic-messages`, `anthropic-tools`
 
 <details><summary>Full adapter notes</summary>
 
-The `inference` contract through an LLM gateway (the LiteLLM proxy), stdlib HTTP.
+The `inference` contract through an LLM gateway, stdlib HTTP.
 
 `make(**config)` returns a `GatewayTarget`: the library's own
 `~homelabnext.conform.adapters.openai_compat.OpenAICompat` client on the gateway endpoint
@@ -1110,7 +1165,7 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
    def make(**config) -> InferenceClient: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.llm_gateway:make` is `make(*, roles: str, key: str='secret:llm-gateway/master-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`.
+   The factory this repository ships: `homelabnext.conform.adapters.llm_gateway:make` is `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 

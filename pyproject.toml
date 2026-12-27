@@ -80,7 +80,7 @@ x10_conformance = "homelabnext.conform.plugins.x10_conformance:register"
 Homepage = "https://github.com/homelab-next/homelab-next"
 Issues = "https://github.com/homelab-next/homelab-next/issues"
 
-# schemas/, profiles/ and examples/ stay at the repository root (single source of truth) and are
+# schemas/, profiles/, examples/ and conformance/versions/ stay at the repository root (single source of truth) and are
 # copied into the wheel as homelabnext/_data/ by the build_py hook in setup.py; MANIFEST.in puts
 # them in the sdist.  Runtime lookup: homelabnext/paths.py.
 
@@ -244,7 +244,8 @@ suite_budgets = [
   # 300 since the orchestration conformance harness's strict fault-injection test (stage 2.8)
   # builds the controller and runs the whole suite against it: main measured 180-186 s summed
   # over the shards (2026-11-09), and the pull request that added it 245.8 s, over 240
-  "tools/tests = 425",
+  # 860 since 2026-12-26: 1,004 s to 1,071 s scaled on eight hosted runs; 860 is 1.4x 612 s, the 2026-11-23 rule
+  "tools/tests = 860",
   # the golden suites: run whole they take about 20 s (2026-10-26, a local 4-core box), but the
   # code-mode report fixture (module scope, about 13 s) runs once in every CI shard that draws a
   # test of its module, and the merge sums every shard's time: 34.2 s in four shards (2026-10-25),
@@ -274,7 +275,10 @@ suite_budgets = [
   # 1110 since runner noise alone tripped 740 (GATE EDIT, operator-approved 2026-12-18): 1023.5 s, 1144.9 s, 1187.5 s and
   # then 1381.4 s scaled on main (b1ebac69, whose only test change was 12 lines of text checks), i.e. 789.4 s; 1110 is
   # 1.4x that, the 2026-11-23 rule
-  "tests/modules = 1350",
+  # 3810 since 2026-12-26: the module groups #1495 and #1498 brought new tests, and eight hosted runs measured 4,444 s to 4,750 s
+  # scaled (6,764 tests, all green); two of them were over 2 x 1350 x 1.75 and red for that alone. 4,750 s is 2,714 s
+  # unscaled, and 3810 is 1.4x that, the 2026-11-23 rule
+  "tests/modules = 3810",
   "tests/packaging = 120",  # builds and installs the wheel and the sdist
   # each test builds the whole repository graph (about 2s a build), so the suite grows with the docs;
   # 100 since CI measured 91s with 30 ADRs; 130 since CI measured 100.8s with 32 ADRs and the

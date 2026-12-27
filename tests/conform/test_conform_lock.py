@@ -96,6 +96,64 @@ def test_an_edit_to_a_shared_helper_changes_every_importing_suite_and_no_other(t
     assert after["conformance.suites.lonely"] == before["conformance.suites.lonely"]
 
 
+_LIBRARY = {
+    "conformance/suites/_util.py": "from homelabnext.direct import thing\n",
+    "conformance/suites/alpha.py": "from ._util import thing\n",
+    "conformance/suites/beta.py": "from . import _util\n",
+    "conformance/suites/lonely.py": "Y = 1\n",
+    "homelabnext/__init__.py": "from homelabnext import unrelated\n",
+    "homelabnext/direct.py": "from homelabnext import deep\nthing = deep\n",
+    "homelabnext/deep.py": "D = 1\n",
+    "homelabnext/unrelated.py": "U = 1\n",
+}
+_MODS = ["conformance.suites.alpha", "conformance.suites.beta", "conformance.suites.lonely"]
+
+
+def test_a_library_module_counts_when_imported_directly_and_is_not_followed(tmp_path):
+    root = _tree(tmp_path, _LIBRARY)
+    closure = import_closure("conformance.suites.alpha", root)
+    assert [m for m in closure if m.startswith("homelabnext")] == [
+        "homelabnext",
+        "homelabnext.direct",
+    ]
+
+
+@pytest.mark.parametrize(
+    "edited, changed",
+    [
+        ("homelabnext/deep.py", []),  # reached only through another library module
+        ("homelabnext/unrelated.py", []),  # imported by the package's __init__
+        ("homelabnext/direct.py", ["alpha", "beta"]),
+        ("conformance/suites/_util.py", ["alpha", "beta"]),
+    ],
+)
+def test_which_edit_changes_which_digest(tmp_path, edited, changed):
+    root = _tree(tmp_path, _LIBRARY)
+    before = {m: closure_digest(m, root) for m in _MODS}
+    path = root / edited
+    path.write_text(path.read_text() + "PLANTED = 1\n")
+    assert [m.rpartition(".")[2] for m in _MODS if closure_digest(m, root) != before[m]] == changed
+
+
+@pytest.mark.parametrize("cap", names(True))
+def test_the_protocol_a_suite_names_is_in_its_closure(cap):
+    protocol = surface.load_module(cap, ROOT).SUITE.protocol.partition(":")[0]
+    assert protocol in import_closure(surface.module_name(cap), ROOT)
+
+
+def test_a_protocol_named_only_as_a_string_changes_the_digest(tmp_path):
+    root = _tree(
+        tmp_path,
+        {
+            "conformance/suites/alpha.py": "SUITE = Suite('a', 'b', 'conformance.p:Store')\n",
+            "conformance/p.py": "X = 1\n",
+        },
+    )
+    before = closure_digest("conformance.suites.alpha", root)
+    (root / "conformance/p.py").write_text("X = 2\n")
+    assert closure_digest("conformance.suites.alpha", root) != before
+
+
 def test_a_module_that_is_not_a_file_has_no_digest(tmp_path):
     assert closure_digest("conformance.suites.missing", _tree(tmp_path, _BASE)) is None
 

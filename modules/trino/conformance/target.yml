@@ -16,6 +16,7 @@
 name: trino
 capabilities:
   lake-query:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.lake:make_lake
     config:
       domain: example.internal

@@ -11,5 +11,6 @@
 name: openproject
 capabilities:
   projects:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.openproject:make
     config: {config: openproject.yml}

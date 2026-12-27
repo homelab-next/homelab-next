@@ -13,8 +13,18 @@ SUITE = Suite(
     "lake-catalog",
     "tables, schemas and commit-then-checkpoint idempotent writes",
     "conformance.protocols.lake:LakeClient",
-    version="1.0.0",
+    version="1.0.1",
 )
+
+#: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
+SCHEMAS = {
+    "ocsf/authentication": 1,
+    "ocsf/detection_finding": 1,
+    "ocsf/dns_activity": 1,
+    "ocsf/network_activity": 1,
+    "ocsf/novelty_finding": 1,
+    "ocsf/vulnerability_finding": 1,
+}
 
 
 def _count(lake, prefix):

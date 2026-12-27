@@ -53,6 +53,7 @@ provides:
         - {format: s3, version: '2006-03-01'}
       adapter: homelabnext.conform.adapters.s3:make_object_store
       features: [metadata]
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       migration:

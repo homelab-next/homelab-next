@@ -366,6 +366,19 @@ def _ipv6_spelling(value: str) -> str:
         return value
 
 
+def raw_only_sources(values: Any) -> frozenset[str]:
+    """A list of addresses, each in its canonical spelling.  Anything else is refused whole
+    (``ValueError``)."""
+    # a set too: a loaded configuration may be loaded again
+    if not isinstance(values, (list, frozenset)) or any(not isinstance(v, str) for v in values):
+        raise ValueError("not a list of addresses")
+    return frozenset(ipaddress.ip_address(v).compressed for v in values)
+
+
+#: asked with a monitor record and its table: True leaves the typed row out
+_Skip = Callable[[Mapping[str, Any], str], bool]
+
+
 def _name_endpoints(rows: list[tuple[str, dict[str, Any]]], names: Mapping[str, str]) -> None:
     for _, row in rows:
         for key in ("src_endpoint", "dst_endpoint"):
@@ -578,9 +591,10 @@ def monitor_http(
 
 
 def monitor_record(
-    rec: Any, event: Mapping[str, Any], now: datetime, log_source: Any
+    rec: Any, event: Mapping[str, Any], now: datetime, log_source: Any, skip: _Skip | None = None
 ) -> tuple[str, dict[str, Any]] | None:
-    """(table, row) of one Zeek record of a kind the lake has a table for, or None."""
+    """(table, row) of one Zeek record of a kind the lake has a table for, or None (also when
+    ``skip`` says the row is left out)."""
     for test, table, build in (
         (_is_monitor_dns, "dns_activity", monitor_dns),
         (_is_monitor_http, "http_activity", monitor_http),
@@ -588,7 +602,9 @@ def monitor_record(
     ):
         if test(rec):
             row = build(rec, event, now, log_source)
-            return (table, row) if row else None
+            if not row or (skip is not None and skip(rec, table)):
+                return None
+            return table, row
     return None
 
 
@@ -791,7 +807,11 @@ def _sign_in(groups: set[str], line: str) -> tuple[int, int]:
 
 
 def siem(
-    event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
+    event: Mapping[str, Any],
+    seed: str,
+    now: datetime,
+    ids: Mapping[str, str],
+    skip: _Skip | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """A Wazuh alerts.json / archives.json record."""
     out: list[tuple[str, dict[str, Any]]] = []
@@ -1013,7 +1033,7 @@ def siem(
     # sensor stream; a record nothing maps here leaves its table empty.
     mon = _siem_monitor_record(event)
     if mon is not None:
-        made = monitor_record(mon, event, now, _first(agent_name, "network-monitor"))
+        made = monitor_record(mon, event, now, _first(agent_name, "network-monitor"), skip)
         if made:
             out.append(made)
 
@@ -1111,7 +1131,11 @@ def _qnap_login(
 
 
 def syslog(
-    event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
+    event: Mapping[str, Any],
+    seed: str,
+    now: datetime,
+    ids: Mapping[str, str],
+    skip: _Skip | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """A syslog line: CEF (UniFi) becomes a network activity record; a CEF record that carries
     no flow (no ``src``/``dst``) becomes none (the raw archive still holds it)."""
@@ -1145,7 +1169,11 @@ def syslog(
 
 
 def sensor(
-    event: Mapping[str, Any], seed: str, now: datetime, ids: Mapping[str, str]
+    event: Mapping[str, Any],
+    seed: str,
+    now: datetime,
+    ids: Mapping[str, str],
+    skip: _Skip | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """A Suricata EVE record or a Zeek JSON record."""
     et = event.get("event_type")
@@ -1200,7 +1228,7 @@ def sensor(
             return [("network_activity", _drop_none(row))]
         return []
     # Zeek (JSON logs)
-    made = monitor_record(event, event, now, "network-monitor")
+    made = monitor_record(event, event, now, "network-monitor", skip)
     return [made] if made else []
 
 
@@ -1229,13 +1257,18 @@ def map_event(
     names: Mapping[str, str] | None = None,
     identity: Mapping[str, Any] | None = None,
     on_mask_error: Callable[[], None] | None = None,
+    raw_only: frozenset[str] = frozenset(),
+    on_raw_only: Callable[[str], None] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
     """The rows (table, row) for one enriched event of ``kind``.  The raw archive row comes
     first; a mapper that fails on an odd record never costs the raw row (the caller counts it).
 
     Every row is made from the event with its command lines masked (:mod:`.mask`); the row ids
     alone are made from the event as it came (``identity``, else ``event``), so a replay of an
-    event stored before the masking adds no second row."""
+    event stored before the masking adds no second row.
+
+    A network monitor record opened by an address of ``raw_only`` (:func:`raw_only_sources`) gets
+    no typed row; ``on_raw_only`` is told the table of each one left out."""
     source = event if identity is None else identity
     seed = seed_of(route, {k: v for k, v in source.items() if k != "labels"})
     when = event_time(event, kind, now)
@@ -1261,7 +1294,16 @@ def map_event(
         "labels": _labels(event),
     })  # fmt: skip
     rows = [(RAW_TABLE, raw)]
-    rows += MAPPERS[kind](ev, seed, now, ids or {})
+
+    def skip(rec: Mapping[str, Any], table: str) -> bool:
+        orig = _s(_monitor_ids(rec)[0])  # the originator only, never the responder
+        if orig is None or _ipv6_spelling(orig) not in raw_only:
+            return False
+        if on_raw_only is not None:
+            on_raw_only(table)
+        return True
+
+    rows += MAPPERS[kind](ev, seed, now, ids or {}, skip if raw_only else None)
     if names:
         _name_endpoints(rows, names)
     return rows

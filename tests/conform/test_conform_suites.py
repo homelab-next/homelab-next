@@ -8,6 +8,8 @@ import pytest
 
 from homelabnext.conform import CAPABILITIES, EXTENDED, run_capability
 from homelabnext.conform.registry import load_module, load_suite
+from homelabnext.conform.surface import live_versions
+from homelabnext.conform.versions import missing_members
 
 ROOT = Path(__file__).resolve().parents[2]
 ALL = [*CAPABILITIES, *EXTENDED]
@@ -47,6 +49,29 @@ def test_capabilities_yml_matches_the_core_list():
     assert doc["capabilities"] == list(CAPABILITIES)
 
 
+def _check_set(cap: str, version: str) -> frozenset:
+    return frozenset((s.id, s.severity_at(version)) for s in load_suite(cap).specs_at(version))
+
+
+def _minors() -> list:
+    """(capability, version) for every version a lock holds and has not removed; a minor with the
+    same checks as the one before says so in its test id."""
+    out = []
+    for cap in ALL:
+        before = None
+        for v in live_versions(cap, ROOT):
+            same = before is not None and _check_set(cap, v) == _check_set(cap, before)
+            name = f"{cap}@{v}" + (f"-same-checks-as-{before}" if same else "")
+            out.append(pytest.param(cap, v, id=name))
+            before = v
+    return out
+
+
+@pytest.mark.static
+def test_every_suite_has_a_version_to_run_the_fake_at():
+    assert {p.values[0] for p in _minors()} == set(ALL)
+
+
 @pytest.mark.parametrize("cap", ALL)
 def test_suite_shape(cap):
     suite = load_suite(cap)
@@ -63,26 +88,21 @@ def test_suite_shape(cap):
     assert hasattr(importlib.import_module(mod), attr), f"protocol {suite.protocol} missing"
 
 
-@pytest.mark.parametrize("cap", ALL)
-def test_the_fake_passes_every_check_with_no_skips(cap):
-    run = run_capability(cap, "fake")
+@pytest.mark.parametrize(("cap", "version"), _minors())
+def test_the_fake_passes_every_check_with_no_skips(cap, version):
+    run = run_capability(cap, "fake", contract_version=version)
     assert run.error is None
     bad = [(r.check, r.evidence) for r in run.results if r.status != "pass"]
     assert not bad, f"{cap}: {bad}"
     assert run.passing
 
 
-@pytest.mark.parametrize("cap", ALL)
-def test_the_fake_satisfies_its_protocol(cap):
+@pytest.mark.parametrize(("cap", "version"), _minors())
+def test_the_fake_satisfies_its_protocol(cap, version):
     mod = load_module(cap)
-    suite = mod.SUITE
-    import importlib
-
-    pmod, _, attr = suite.protocol.partition(":")
-    proto = getattr(importlib.import_module(pmod), attr)
     subject = mod.make_fake()
     try:
-        assert isinstance(subject, proto), f"{type(subject).__name__} is not a {attr}"
+        assert missing_members(subject, mod.SUITE, version) == []
     finally:
         getattr(subject, "close", lambda: None)()
 

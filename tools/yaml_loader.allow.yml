@@ -67,9 +67,6 @@ allow:
   - path: homelabnext/generators/fleet_units.py
     count: 1
     reason: predates the budgeted loaders (#350); move it to homelabnext._yaml and drop the entry
-  - path: homelabnext/generators/llm_gateway.py
-    count: 2
-    reason: predates the budgeted loaders (#350); move it to homelabnext._yaml and drop the entry
   - path: homelabnext/golden/canary.py
     count: 1
     reason: predates the budgeted loaders (#350); move it to homelabnext._yaml and drop the entry

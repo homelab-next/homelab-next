@@ -48,6 +48,7 @@ provides:
   slots:
     dns:
       adapter: homelabnext.conform.adapters.dns_zone:make
+      contract_versions: ["1.0"]
       conformance:
         target: conformance/target.yml
       migration: {formats: [zone-file], export: role:technitium, import: role:technitium}

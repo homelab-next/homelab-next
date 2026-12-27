@@ -44,12 +44,14 @@ provides:
       formats:
         - {format: ocsf, version: 1.3.0}
       adapter: hnx_modules.example_lake.lake_catalog:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [parquet], export: role:example_lake, import: role:example_lake}
     lake-query:
       formats:
         - {format: sql, version: portable-1}
       adapter: hnx_modules.example_lake.lake_query:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
 contributes:
   roles:

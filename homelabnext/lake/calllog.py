@@ -2,7 +2,8 @@
 """One journal line per tool call of the lake MCP server: who, which tool, how it ended, why.
 
 The line is one JSON object with the keys ``event``, ``caller``, ``tool``, ``outcome``,
-``reason``, ``ms`` and ``rows``. It never holds anything a caller or the engine wrote: no
+``reason``, ``ms``, ``rows`` and ``wait_ms`` (the part of ``ms`` the call waited for its place
+among the reads that run at once). It never holds anything a caller or the engine wrote: no
 statement, parameter, value, table or column name and no message text, because a query holds
 addresses, accounts and search terms. ``reason`` is the engine's own error name, one of the fixed
 words of :data:`homelabnext.lake.readonly.QueryRefused.kind`, ``timeout``, ``connection``,
@@ -14,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 
 from .client_errors import EngineUnreachable, QueryTimeout
 from .errors import LakeError
@@ -24,6 +26,7 @@ __all__ = ["EVENT", "classify", "emit", "tagged"]
 EVENT = "lake_tool_call"
 _ENGINE_NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
 _CLASS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_WRITING = threading.Lock()  # calls end in different threads: one whole line at a time
 
 
 def classify(exc: BaseException) -> tuple[str, str]:
@@ -62,6 +65,7 @@ def emit(
     reason: str | None,
     ms: int,
     rows: int | None = None,
+    wait_ms: int = 0,
 ) -> None:
     """Write the line to stderr. It never raises: a log that cannot be written costs the line,
     not the call."""
@@ -74,8 +78,10 @@ def emit(
             "reason": reason,
             "ms": ms,
             "rows": rows,
+            "wait_ms": wait_ms,
         }
-        sys.stderr.write(json.dumps(line, separators=(",", ":")) + "\n")  # ASCII: one line
-        sys.stderr.flush()
+        with _WRITING:
+            sys.stderr.write(json.dumps(line, separators=(",", ":")) + "\n")  # ASCII: one line
+            sys.stderr.flush()
     except Exception:
         pass

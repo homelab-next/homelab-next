@@ -4,7 +4,7 @@
 name: controller-fail
 roles: model_roles.json
 domain: example.internal
-master_key: secret:llm-gateway/master-key
+admin_key: secret:llm-gateway/admin-key
 database_url: secret:llm-gateway/database-url
 backends:
   svc:vllm-a: {locality: local, port: 8000}

@@ -30,7 +30,7 @@ from homelabnext.registry.model import secret_env_name
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = ROOT / "compose" / "lab-in-a-box" / "targets"
-ADMIN = "sk-fake-master-key-0000"
+ADMIN = "sk-fake-admin-key-00000"
 THROTTLE = "sk-fake-throttle-0000"
 #: the aliases of schemas/platform/examples/model_roles.valid.json
 ROLES = ["embedder", "fast-classifier", "main-reasoner"]
@@ -89,7 +89,7 @@ class EarlyThrottleGateway(FakeOpenAIServer):
 def gateway(monkeypatch, cls=FakeOpenAIServer, models=ROLES, var="HNX_ENDPOINT_LLM_GATEWAY"):
     srv = cls(models=list(models), api_keys=[ADMIN, THROTTLE], key_limits={THROTTLE: 3}).start()
     monkeypatch.setenv(var, srv.url)
-    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_MASTER_KEY", ADMIN)
+    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", ADMIN)
     monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE", THROTTLE)
     return srv
 
@@ -236,7 +236,7 @@ def test_the_built_in_fake_target_declares_the_gateway_feature():
 
 def test_adapter_configuration_errors(monkeypatch, tmp_path):
     monkeypatch.delenv("HNX_ENDPOINT_LLM_GATEWAY", raising=False)
-    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_MASTER_KEY", ADMIN)
+    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", ADMIN)
     roles = "schemas/platform/examples/model_roles.valid.json"
     with pytest.raises(AdapterConfigError, match="HNX_ENDPOINT_LLM_GATEWAY is not set"):
         llm_gateway.make(roles=roles)
@@ -270,7 +270,7 @@ def _ceiling_target(monkeypatch, key_models):
         key_models=key_models,
     ).start()  # fmt: skip
     monkeypatch.setenv("HNX_ENDPOINT_LLM_GATEWAY", srv.url)
-    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_MASTER_KEY", ADMIN)
+    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", ADMIN)
     monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_KEY_OVER", OVER)
     t = llm_gateway.make(
         roles="schemas/platform/examples/model_roles.valid.json",
@@ -381,7 +381,7 @@ def _tlp_target(monkeypatch, cls=None, **server):
     }
     srv = (cls or TlpGatewayServer)(**(kw | server)).start()
     monkeypatch.setenv("HNX_ENDPOINT_LLM_GATEWAY", srv.url)
-    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_MASTER_KEY", ADMIN)
+    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", ADMIN)
     monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_CLEAR", CLEAR_KEY)
     keep = ("roles", "model", "tlp_sender_key", "tlp_model", "tlp_local_model", "failover_model")
     return srv, llm_gateway.make(**{k: cfg[k] for k in keep})
@@ -511,7 +511,7 @@ def test_turn_records_sends_tagged_calls_once_a_run_and_names_their_window(monke
         key_ceilings={ADMIN: tlp.Label.RED, CLEAR_KEY: tlp.Label.CLEAR},
     ).start()
     monkeypatch.setenv("HNX_ENDPOINT_LLM_GATEWAY", srv.url)
-    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_MASTER_KEY", ADMIN)
+    monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", ADMIN)
     monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_CLEAR", CLEAR_KEY)
     monkeypatch.setenv("HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER", "sk-fake-reader-0000")
     keep = ("roles", "model", "tlp_sender_key", "tlp_model", "tlp_local_model", "telemetry_key")

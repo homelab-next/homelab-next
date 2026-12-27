@@ -9,5 +9,6 @@
 name: caddy
 capabilities:
   edge:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.caddy:make
     config: {caddy_env: HNX_CADDY}

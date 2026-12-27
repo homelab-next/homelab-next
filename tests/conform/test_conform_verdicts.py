@@ -335,3 +335,32 @@ def test_x10_names_the_misconfigured_capabilities(tmp_path):
 
     r = x10.x10(Context(tmp_path, run))
     assert r.status == ERROR and "misconfigured for: secrets" in r.evidence
+
+
+def test_a_report_records_every_claimed_version_that_ran(monkeypatch):
+    def run(version, status):
+        check = CheckResult(f"only-{version}", True, "", "should", status)
+        return CapabilityRun("secrets", "t", results=[*_passes(8), check], contract_version=version)
+
+    monkeypatch.setattr(
+        report, "_claimed_runs", lambda *a: [run("1.0", "skip"), run("2.0", "untested")]
+    )
+    entry = build_report(target="t", mutants=False, capabilities=["secrets"])["capabilities"]
+    (entry,) = entry.values()
+    assert entry["contract_version"] == "2.0"
+    assert [(v["contract_version"], v["verdict"]) for v in entry["versions"]] == [
+        ("1.0", "pass"),
+        ("2.0", "pass"),
+    ]
+    assert entry["skipped"] == ["only-1.0"] and entry["untested"] == ["only-2.0"]
+
+
+def test_a_report_notes_a_deprecated_version(monkeypatch):
+    run = CapabilityRun("secrets", "t", results=_passes(8), contract_version="1.0")
+    run.deprecated = "0.2.0"
+    monkeypatch.setattr(report, "_claimed_runs", lambda *a: [run])
+    rep = build_report(target="t", mutants=False, capabilities=["secrets"])
+    assert rep["capabilities"]["secrets"]["deprecated"] == {"1.0": "0.2.0"}
+    assert rep["capabilities"]["secrets"]["passing"]
+    assert "1.0 is deprecated since 0.2.0" in report.render_human(rep)
+    assert "note: contract version 1.0 is deprecated" in cli._human_run(run, False)

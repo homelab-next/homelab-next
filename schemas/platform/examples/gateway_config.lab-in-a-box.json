@@ -1,5 +1,5 @@
 {
-  "admin_key_env": "HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+  "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
   "keys": [
     {
       "alias": "agent-reader",

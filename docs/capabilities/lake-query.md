@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.lake_query`](../../conformance/suites/lake_query.py) (14 checks: 14 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/lake-query.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `lake-query` and `lake-catalog`: the `LakeClient` of `homelabnext.lake`.
@@ -39,6 +47,15 @@ subclasses (`RowRejected`, `UnknownTable`, ...); a suite accepts any `Exception`
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `LakeClient.describe` | 1.0 |  |
+| `LakeClient.write_batch` | 1.0 |  |
+| `LakeClient.list_tables` | 1.0 |  |
+| `LakeClient.query` | 1.0 |  |
+| `LakeClient.named` | 1.0 |  |
+| `LakeClient.write` | 1.0 |  |
 
 ### `LakeClient` (Protocol)
 
@@ -248,22 +265,22 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `returns-written-rows-in-order` | MUST | ORDER BY returns exactly the rows written |  |
-| `rows-unique-by-key` | MUST | a query never returns the same key twice |  |
-| `named-params-are-bound` | MUST | a parameter value is data, never SQL - in any position |  |
-| `hostile-values-roundtrip-verbatim` | MUST | a bound value comes back exactly as given, whether selected or compared |  |
-| `missing-param-rejected` | MUST | a placeholder with no value is an error |  |
-| `unused-param-rejected` | MUST | a value for a placeholder that does not exist is an error |  |
-| `unknown-table-rejected` | MUST | querying a table that does not exist is an error |  |
-| `timestamps-roundtrip-as-utc` | MUST | a time column comes back as the UTC instant written (aware UTC, or naive wall time in UTC) |  |
-| `limit-and-order-respected` | MUST | ORDER BY ... DESC LIMIT n returns the top n |  |
-| `aggregates-count-rows` | MUST | count(*) agrees with the rows written |  |
-| `struct-columns-roundtrip` | MUST | nested columns come back as objects |  |
-| `count-by-groups-nested-fields-by-utc-day` | MUST | CeilingReader.count_by over the adapter's dialect groups a nested field by UTC day and label |  |
-| `cardinality-and-entity-lists` | MUST | cardinality() names entities over a bound of distinct values; count_by keeps or drops listed entities |  |
-| `unknown-named-query-rejected` | MUST | named() with an unregistered name is an error |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `returns-written-rows-in-order` | MUST | 1.0 |  | ORDER BY returns exactly the rows written |  |
+| `rows-unique-by-key` | MUST | 1.0 |  | a query never returns the same key twice |  |
+| `named-params-are-bound` | MUST | 1.0 |  | a parameter value is data, never SQL - in any position |  |
+| `hostile-values-roundtrip-verbatim` | MUST | 1.0 |  | a bound value comes back exactly as given, whether selected or compared |  |
+| `missing-param-rejected` | MUST | 1.0 |  | a placeholder with no value is an error |  |
+| `unused-param-rejected` | MUST | 1.0 |  | a value for a placeholder that does not exist is an error |  |
+| `unknown-table-rejected` | MUST | 1.0 |  | querying a table that does not exist is an error |  |
+| `timestamps-roundtrip-as-utc` | MUST | 1.0 |  | a time column comes back as the UTC instant written (aware UTC, or naive wall time in UTC) |  |
+| `limit-and-order-respected` | MUST | 1.0 |  | ORDER BY ... DESC LIMIT n returns the top n |  |
+| `aggregates-count-rows` | MUST | 1.0 |  | count(*) agrees with the rows written |  |
+| `struct-columns-roundtrip` | MUST | 1.0 |  | nested columns come back as objects |  |
+| `count-by-groups-nested-fields-by-utc-day` | MUST | 1.0 |  | CeilingReader.count_by over the adapter's dialect groups a nested field by UTC day and label |  |
+| `cardinality-and-entity-lists` | MUST | 1.0 |  | cardinality() names entities over a bound of distinct values; count_by keeps or drops listed entities |  |
+| `unknown-named-query-rejected` | MUST | 1.0 |  | named() with an unregistered name is an error |  |
 
 ### Features an adapter may declare
 

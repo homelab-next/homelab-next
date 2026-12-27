@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.idp`](../../conformance/suites/idp.py) (15 checks: 15 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/idp.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `idp`: issue and verify short-lived bearer tokens.
@@ -50,6 +58,12 @@ passed beyond its ttl, so a JWT library's clock-skew allowance must be configure
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `IdentityProvider.issue` | 1.0 |  |
+| `IdentityProvider.verify` | 1.0 |  |
+| `IdentityProvider.revoke` | 1.0 |  |
 
 ### `IdentityProvider` (Protocol)
 
@@ -134,23 +148,23 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `issue-verify-roundtrip` | MUST | verify returns the subject and scopes that were issued |  |
-| `tokens-are-unique` | MUST | two tokens for the same subject differ |  |
-| `expiry-matches-ttl` | MUST | expires_at - issued_at equals the requested ttl |  |
-| `altered-token-rejected` | MUST | changing a character in the middle of a token invalidates it |  |
-| `payload-splice-rejected` | MUST | one token's payload with another's signature is forged |  |
-| `unsigned-token-rejected` | MUST | a token with its signature emptied or removed is invalid |  |
-| `signature-tamper-rejected` | MUST | flipping a significant bit of the last signature character, or dropping it, invalidates |  |
-| `alg-none-rejected` | MUST | a JWT with alg 'none' (any spelling) or an empty signature is never accepted |  |
-| `garbage-is-invalid-not-a-crash` | MUST | empty and nonsense strings raise InvalidToken only |  |
-| `expired-token-rejected` | MUST | a token is invalid once its ttl has passed (clock hook if offered, else real time) |  |
-| `scope-enforced` | MUST | a valid token without the required scope is Forbidden, not invalid; scopes match exactly |  |
-| `revoked-token-rejected` | MUST | a revoked token fails verification, with or without a scope |  |
-| `revoke-is-idempotent-and-total` | MUST | revoking twice or revoking garbage is harmless |  |
-| `scopes-are-opaque-tokens` | MUST | issue refuses a scope that is not an RFC 6749 scope-token (empty, whitespace, non-ASCII) and a bare string for the scope list |  |
-| `issue-validates-input` | MUST | empty subject and a non-positive or non-finite ttl are refused |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `issue-verify-roundtrip` | MUST | 1.0 |  | verify returns the subject and scopes that were issued |  |
+| `tokens-are-unique` | MUST | 1.0 |  | two tokens for the same subject differ |  |
+| `expiry-matches-ttl` | MUST | 1.0 |  | expires_at - issued_at equals the requested ttl |  |
+| `altered-token-rejected` | MUST | 1.0 |  | changing a character in the middle of a token invalidates it |  |
+| `payload-splice-rejected` | MUST | 1.0 |  | one token's payload with another's signature is forged |  |
+| `unsigned-token-rejected` | MUST | 1.0 |  | a token with its signature emptied or removed is invalid |  |
+| `signature-tamper-rejected` | MUST | 1.0 |  | flipping a significant bit of the last signature character, or dropping it, invalidates |  |
+| `alg-none-rejected` | MUST | 1.0 |  | a JWT with alg 'none' (any spelling) or an empty signature is never accepted |  |
+| `garbage-is-invalid-not-a-crash` | MUST | 1.0 |  | empty and nonsense strings raise InvalidToken only |  |
+| `expired-token-rejected` | MUST | 1.0 |  | a token is invalid once its ttl has passed (clock hook if offered, else real time) |  |
+| `scope-enforced` | MUST | 1.0 |  | a valid token without the required scope is Forbidden, not invalid; scopes match exactly |  |
+| `revoked-token-rejected` | MUST | 1.0 |  | a revoked token fails verification, with or without a scope |  |
+| `revoke-is-idempotent-and-total` | MUST | 1.0 |  | revoking twice or revoking garbage is harmless |  |
+| `scopes-are-opaque-tokens` | MUST | 1.0 |  | issue refuses a scope that is not an RFC 6749 scope-token (empty, whitespace, non-ASCII) and a bare string for the scope list |  |
+| `issue-validates-input` | MUST | 1.0 |  | empty subject and a non-positive or non-finite ttl are refused |  |
 
 ### Features an adapter may declare
 

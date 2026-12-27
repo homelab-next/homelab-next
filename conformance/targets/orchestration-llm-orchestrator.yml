@@ -9,4 +9,5 @@
 name: orchestration-llm-orchestrator
 capabilities:
   orchestration:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.orchestrator:make

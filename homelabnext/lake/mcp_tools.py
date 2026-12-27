@@ -28,7 +28,9 @@ table the account may read), ``credential_file``, ``ca_file`` (optional), ``max_
 500, at most :data:`MAX_ROWS`), ``timeout_s`` (default 60, at most :data:`MAX_TIMEOUT_S`),
 ``max_bytes`` (per engine reply, default 16 MiB).  ``listen_host``, ``listen_port`` and ``path``
 (default ``/mcp``) are read by the network form only (``hnx lake mcp --http``, :mod:`.mcp_http`),
-and so is ``callers``: a list of ``{user, schemas?, tables?}`` that gives each OS user that may
+and so are ``concurrent_reads`` (default 4, 1 to
+:data:`MAX_CONCURRENT_READS`: how many tool calls run at once, each on its own engine client) and
+``callers``: a list of ``{user, schemas?, tables?}`` that gives each OS user that may
 connect its own tables (every table of its ``schemas``, and the ``schema.table`` names in
 ``tables``), see :class:`Caller` and docs/mcp-lake.md.  Without ``callers`` every caller sees every
 table of ``schemas``, as before.
@@ -68,6 +70,7 @@ from .tables import load_schemas
 
 __all__ = [
     "INSTRUCTIONS",
+    "MAX_CONCURRENT_READS",
     "MAX_ROWS",
     "MAX_TIMEOUT_S",
     "SERVER_NAME",
@@ -88,6 +91,7 @@ SERVER_NAME = "hnx-lake"
 #: the hard ceilings a settings file or a tool call cannot raise
 MAX_ROWS = 5000
 MAX_TIMEOUT_S = 300
+MAX_CONCURRENT_READS = 16
 _IDENT = re.compile(r"[a-z_][a-z0-9_]{0,127}")
 _USER = re.compile(r"[A-Za-z0-9._-]{1,64}(?::[A-Za-z0-9._-]{1,64})?")
 #: the statement's own row limit: only one at the very end limits the whole result (one inside a
@@ -207,6 +211,8 @@ class Settings:
     listen_host: str | None = None
     listen_port: int | None = None
     path: str = "/mcp"
+    # how many tool calls run at once, each on its own engine client (the network form only)
+    concurrent_reads: int = 4
     # per-caller table allowlist (the network form only; None = every caller sees every table of
     # ``schemas``, exactly as before)
     callers: tuple[Caller, ...] | None = None
@@ -318,7 +324,7 @@ def load_settings(path: str | Path) -> Settings:
     for name in (doc["catalog"], *schemas):
         if not isinstance(name, str) or not _IDENT.fullmatch(name):
             raise SettingsError(f"{path}: {str(name)[:40]!r} is not a plain catalog or schema name")
-    limits = {"max_rows": (1, MAX_ROWS), "timeout_s": (1, MAX_TIMEOUT_S), "max_bytes": (1024, 64 << 20), "large_rows": (1, 10**15)}  # fmt: skip
+    limits = {"max_rows": (1, MAX_ROWS), "timeout_s": (1, MAX_TIMEOUT_S), "max_bytes": (1024, 64 << 20), "large_rows": (1, 10**15), "concurrent_reads": (1, MAX_CONCURRENT_READS)}  # fmt: skip
     for key, (lo, hi) in limits.items():
         if key in doc and not (type(doc[key]) is int and lo <= doc[key] <= hi):
             raise SettingsError(f"{path}: {key} is an integer from {lo} to {hi}")

@@ -30,7 +30,7 @@ func TestGatewayConfigAcceptsTheContractShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the contract's own example, verbatim
-	example := `{"version":"1.0","name":"lab-in-a-box","admin_key_env":"HNX_SECRET_LLM_GATEWAY_MASTER_KEY",
+	example := `{"version":"1.0","name":"lab-in-a-box","admin_key_env":"HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
 	"roles":{"fast-classifier":{"kind":"chat","max_context_tokens":8192,"tlp_ceiling":"red","leaves_lab":false,
 	"deployments":[{"id":"fast-classifier-1","backend":"fake-inference","locality":"local","protocol":"openai",
 	"base_url":"http://fake-inference.svc.lab.example:8000","model":"backend-small","api_key_env":null}],"fallbacks":[],` + // no-raw-endpoint: allow the example's reserved .example base URL, never dialled

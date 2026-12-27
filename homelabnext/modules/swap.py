@@ -49,6 +49,7 @@ from typing import Any
 
 from homelabnext.golden import pins as gp
 from homelabnext.models.store import Store, resolve_binding
+from homelabnext.modules import claims
 from homelabnext.modules.rules import selected
 from homelabnext.registry.models import Binding, RoleTable, UnknownRole, normalize_role
 
@@ -110,6 +111,10 @@ def dependants_report(swap: Doc, mods: dict[str, Doc], site: Doc) -> list[Doc]:
                     reasons.append(f"{swap['to_module']} does not offer {', '.join(missing_f)}")
                 if missing_x:
                     reasons.append(f"{swap['to_module']} does not speak {', '.join(missing_x)}")
+                wanted = ask.get("version")
+                behind = claims.unmet(incoming, slot, wanted) if wanted else ""
+                if behind:
+                    reasons.append(behind[:300])
                 checks = {
                     "features": (
                         "not-asked"
@@ -122,6 +127,8 @@ def dependants_report(swap: Doc, mods: dict[str, Doc], site: Doc) -> list[Doc]:
                         "not-asked" if not ask.get("formats") else "fails" if missing_x else "holds"
                     ),
                 }
+                if behind:  # only when it fails: a record whose dependants hold reads as before
+                    checks["version"] = "fails"
                 verdict = "holds"
                 if reasons:
                     verdict = "blocks" if relation == "requires" else "falls-back"
@@ -608,18 +615,46 @@ def module_swap_problems(
     return out
 
 
+def _unevidenced(swap: Doc, mods: dict[str, Doc], site: Doc, reports: Sequence[Any]) -> list[str]:
+    """The versions dependants require of a moving slot that no report proves the incoming
+    provider meets (ADR-0041 decision 7)."""
+    incoming = mods[swap["to_module"]]
+    movers = {swap["from_module"], swap["to_module"]}
+    wanted = {
+        (si["slot"], ask["version"])
+        for si in swap["slots"]
+        for mid, mod in selected(site, mods).items()
+        if mid not in movers
+        for relation, ask in _asks(mod, si["slot"], si["instance"])
+        if relation == "requires" and "version" in ask
+    }
+    out = []
+    for slot, version in sorted(wanted):
+        if why := claims.evidence_gaps(incoming, slot, version, reports):
+            out.append(f"{swap['to_module']}: claim of {slot} {version} not evidenced: {why}")
+    return out
+
+
 def cutover_problems(
-    swap: Doc, mods: dict[str, Doc], site: Doc, *, models: ModelEvidence | None = None
+    swap: Doc,
+    mods: dict[str, Doc],
+    site: Doc,
+    *,
+    models: ModelEvidence | None = None,
+    reports: Sequence[Any] = (),
 ) -> list[str]:
     """The cutover gate: the record holds (:func:`module_swap_problems`, its model-role legs
-    included), no dependant blocks, and the data either moved (``migration``) or the swap starts
-    empty by a recorded decision."""
+    included), no dependant blocks, a conformance report among ``reports`` proves every contract
+    version a dependant requires of a moving slot, and the data either moved (``migration``) or the
+    swap starts empty by a recorded decision."""
     out = module_swap_problems(swap, mods, site, models=models)
     if out:
         return out
     stop = blocked(dependants_report(swap, mods, site))
     if stop:
         out.append(f"the cutover is blocked by {', '.join(stop)}")
+    else:
+        out += _unevidenced(swap, mods, site, reports)
     if "migration" not in swap and "start_empty" not in swap:
         out.append("the cutover waits on a migration or a recorded start_empty decision")
     return out
@@ -642,13 +677,18 @@ def decommission_problems(swap: Doc, mods: dict[str, Doc], after: Doc) -> list[s
 
 
 def apply_selection_diff(
-    site: Doc, swap: Doc, mods: dict[str, Doc], *, models: ModelEvidence | None = None
+    site: Doc,
+    swap: Doc,
+    mods: dict[str, Doc],
+    *,
+    models: ModelEvidence | None = None,
+    reports: Sequence[Any] = (),
 ) -> Doc:
     """The cutover of a swap whose route is a selection diff: a copy of ``site`` with each changed
     line flipped to the incoming module.  It runs :func:`cutover_problems` first and refuses on
     any, so the diff is the record's checked one; a line that does not read ``from`` refuses, so a
     diff cannot be applied to a selection it was not checked against (the result included)."""
-    problems = cutover_problems(swap, mods, site, models=models)
+    problems = cutover_problems(swap, mods, site, models=models, reports=reports)
     if problems:
         raise ValueError("cutover refused: " + "; ".join(problems))
     if "selection_diff" not in swap["route"]:
@@ -738,6 +778,7 @@ def apply_switch(
     promotion: Any,
     *,
     models: ModelEvidence | None = None,
+    reports: Sequence[Any] = (),
     today: Any = None,
 ) -> tuple[Doc, str]:
     """The switch of ADR-0040 decision 5 step 6: both halves of the one reviewed change, the
@@ -764,7 +805,7 @@ def apply_switch(
     from homelabnext.swap.flip import FlipError, promote_text
 
     _checked_promotion(registry_text, promotion, today, swap_problems=(swap, mods))
-    after_site = apply_selection_diff(site, swap, mods, models=models)
+    after_site = apply_selection_diff(site, swap, mods, models=models, reports=reports)
     try:
         after_text = promote_text(registry_text, promotion)
     except FlipError as exc:

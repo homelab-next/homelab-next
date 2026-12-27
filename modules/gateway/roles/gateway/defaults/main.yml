@@ -15,9 +15,9 @@ gateway_hnx_cli: [hnx]
 #   directory): without it the generator refuses "role table ... outside the root". Empty: the
 #   generator's own default (the checkout around the spec, only when the play runs inside it).
 gateway_spec_root: ""
-# the reference of the admin key: the spec's master_key (the generated config names its variable and
+# the reference of the admin key: the spec's admin_key (the generated config names its variable and
 # main refuses a spec that names another); health lists the served roles with it
-gateway_admin_key_ref: secret:gateway/master-key
+gateway_admin_key_ref: secret:gateway/admin-key
 # optional: a local `docker save` of the pinned image (a path on the guest). The image is built by
 # the lab, not pulled from a registry; when the daemon lacks the digest the role loads this
 # archive and refuses to go on if the digest is still missing. Empty: the daemon must have it.

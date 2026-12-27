@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.lake_catalog`](../../conformance/suites/lake_catalog.py) (13 checks: 13 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/lake-catalog.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `lake-query` and `lake-catalog`: the `LakeClient` of `homelabnext.lake`.
@@ -39,6 +47,15 @@ subclasses (`RowRejected`, `UnknownTable`, ...); a suite accepts any `Exception`
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `LakeClient.describe` | 1.0 |  |
+| `LakeClient.write_batch` | 1.0 |  |
+| `LakeClient.list_tables` | 1.0 |  |
+| `LakeClient.query` | 1.0 |  |
+| `LakeClient.named` | 1.0 |  |
+| `LakeClient.write` | 1.0 |  |
 
 ### `LakeClient` (Protocol)
 
@@ -248,21 +265,21 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `lists-pinned-tables` | MUST | list_tables is sorted and includes the OCSF tables |  |
-| `describe-reports-key-and-columns` | MUST | describe gives the content key and typed columns |  |
-| `describe-unknown-table-rejected` | MUST | describe of a missing table is an error |  |
-| `write-counts-rows` | MUST | row_count grows by exactly rows_written |  |
-| `replay-writes-nothing` | MUST | a repeated idempotency key commits nothing |  |
-| `content-key-dedups-across-batches` | MUST | same rows under a new key are skipped |  |
-| `duplicates-inside-batch-written-once` | MUST | a repeated key within one batch counts once |  |
-| `bad-row-rejects-whole-batch` | MUST | one invalid row writes nothing from the batch |  |
-| `naive-timestamp-refused` | MUST | a timestamp without a UTC offset is rejected |  |
-| `unknown-column-refused` | MUST | a column outside the pinned schema is rejected |  |
-| `source-mark-recorded` | MUST | source and high-water mark are committed with the batch |  |
-| `batch-id-bound-to-its-source` | MUST | a batch id committed by one source is refused, never replayed, for another |  |
-| `replay-judged-by-expect-source` | MUST | a batch re-sent without its mark but with expect_source is judged as that source's |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `lists-pinned-tables` | MUST | 1.0 |  | list_tables is sorted and includes the OCSF tables |  |
+| `describe-reports-key-and-columns` | MUST | 1.0 |  | describe gives the content key and typed columns |  |
+| `describe-unknown-table-rejected` | MUST | 1.0 |  | describe of a missing table is an error |  |
+| `write-counts-rows` | MUST | 1.0 |  | row_count grows by exactly rows_written |  |
+| `replay-writes-nothing` | MUST | 1.0 |  | a repeated idempotency key commits nothing |  |
+| `content-key-dedups-across-batches` | MUST | 1.0 |  | same rows under a new key are skipped |  |
+| `duplicates-inside-batch-written-once` | MUST | 1.0 |  | a repeated key within one batch counts once |  |
+| `bad-row-rejects-whole-batch` | MUST | 1.0 |  | one invalid row writes nothing from the batch |  |
+| `naive-timestamp-refused` | MUST | 1.0 |  | a timestamp without a UTC offset is rejected |  |
+| `unknown-column-refused` | MUST | 1.0 |  | a column outside the pinned schema is rejected |  |
+| `source-mark-recorded` | MUST | 1.0 |  | source and high-water mark are committed with the batch |  |
+| `batch-id-bound-to-its-source` | MUST | 1.0 |  | a batch id committed by one source is refused, never replayed, for another |  |
+| `replay-judged-by-expect-source` | MUST | 1.0 |  | a batch re-sent without its mark but with expect_source is judged as that source's |  |
 
 ### Features an adapter may declare
 

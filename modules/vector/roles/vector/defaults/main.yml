@@ -9,7 +9,7 @@ vector_sidecar_image: "docker.io/library/python:3.11.18-slim-trixie@sha256:70328
 # published on the guest's own address (the inventory's ansible_host), never on all interfaces;
 # the guest's firewall file admits each listener's senders and no one else
 vector_bind: "{{ ansible_host }}"
-# the router's UDP syslog (the UDR7 sends UDP only; the senders are held by the firewall and the
+# the router's UDP syslog (a home router often sends UDP only; the senders are held by the firewall and the
 # label by observed source, docs/log-pipeline.md "Limits"), syslog over TLS, the sensors' vector protocol
 vector_syslog_udp_port: 514
 vector_syslog_tls_port: 6514
@@ -61,6 +61,11 @@ vector_detection_ids: {}
 # address (IPv4 or IPv6) -> host name, filled into a row's src_endpoint and dst_endpoint when the source named none
 # (exact address only; empty: nothing is filled). A change restarts the sidecar.
 vector_endpoint_names: {}
+# addresses (IPv4 or IPv6, e.g. the site's own vulnerability scanner) whose connections, as the network monitor logs
+# them (Zeek conn, http and dns records they opened), stay in raw_archive only: no typed row. Detections, IDS alerts and
+# sign-ins are unchanged, and so is a record where the address only answers (empty: nothing is left out). The sidecar
+# reloads a change without a restart.
+vector_raw_only_sources: []
 # the staging bucket and prefix the lake writer reads (the object store's registry id; its url is
 # resolved from the registry unless vector_s3_url is set: scheme://host:port)
 vector_s3_bucket: soc-staging

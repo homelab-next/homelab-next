@@ -157,6 +157,7 @@ example-log-pipeline, example-detonation; features
 | `adapter` | `package.module:factory`: the module's own code (`hnx_modules.<id_>.`) or a shared conformance adapter (`homelabnext.conform.adapters.`, the allowlist); never any other callable |
 | `formats`, `features` | boundary formats and the contract features it claims |
 | `conformance.target` | a target file in the module; its features equal the entry's |
+| `contract_versions` | the contract versions the provider claims (`'1.0'`): the same list as the `versions` of the target's binding ([ADR-0041](adr/0041-capability-contracts-are-versioned.md) decision 4). Required in this repository; a site's module without it is read as `['1.0']`, with a warning, until the next module schema version |
 | `provisional` + `reason` | instead of `conformance`, **only** when the slot registry says the slot has no contract; never for a privileged slot |
 | `migration` | `{formats, export, import}`: present **exactly** when the slot is stateful, in the slot's export formats |
 | `calibration` | per (decision spec x provider) thresholds and input limits |

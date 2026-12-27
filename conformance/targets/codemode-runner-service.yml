@@ -7,4 +7,5 @@
 name: codemode-runner-service
 capabilities:
   codemode-runner:
+    versions: ["1.0"]
     adapter: conformance.fakes.codemode_runner_service:make

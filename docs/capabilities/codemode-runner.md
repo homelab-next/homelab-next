@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.codemode_runner`](../../conformance/suites/codemode_runner.py) (9 checks: 9 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/codemode-runner.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `codemode-runner`: the handler of `codemode.execute` (ADR-0031, CM-5b).
@@ -86,17 +94,22 @@ as its runner and sandbox peers) is the target's business.
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
 
+| Operation | Since | Until |
+|---|---|---|
+| `CodemodeRunner.handle` | 1.0 |  |
+| `CodemodeRunner.journal` | 1.0 |  |
+
 ### `CodemodeRunner` (Protocol)
 
 Defined in [`conformance.protocols.codemode_runner`](../../conformance/protocols/codemode_runner.py).
 
 Attributes the subject must expose:
 
-| Attribute | Type | Default | Notes |
-|---|---|---|---|
-| `runner_id` | `str` | required | the runner identity the broker issues this runner's tokens to |
-| `languages` | `frozenset[str]` | required | the program languages its executor runs |
-| `broker` | `Any` | required | the broker it is codemode.execute's handler of (Broker + CodemodeTokens) |
+| Attribute | Type | Since | Until | Notes |
+|---|---|---|---|---|
+| `runner_id` | `str` | 1.0 |  | the runner identity the broker issues this runner's tokens to |
+| `languages` | `frozenset[str]` | 1.0 |  | the program languages its executor runs |
+| `broker` | `Any` | 1.0 |  | the broker it is codemode.execute's handler of (Broker + CodemodeTokens) |
 
 #### `CodemodeRunner.handle`
 
@@ -150,17 +163,17 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `result-matches-the-schema` | MUST | an execution result is a schemas/codemode/execution_result: the execution, the actor, the program's code digest, the status and value, every call with its request ids, and printed output as single lines whatever the program printed | `codemode-tokens` |
-| `denied-call-is-a-value` | MUST | a broker refusal reaches the program as broker.Denied with the broker's reason, which it can catch and go on, and is a denied call with that reason (with request ids once the broker built the request, none for a token refusal); an uncaught one ends the run denied | `codemode-tokens` |
-| `every-call-is-journalled` | MUST | every call the broker answered with a request id has a journal_step record bound to the actor and the code digest, with its step, action, request id and digest, outcome and reason or result; a token refusal is not journalled | `codemode-tokens` |
-| `submit-pauses-the-run` | MUST | a submit leaves its request pending at the broker and ends the run paused, pending naming the step, action and request; the program makes no call after it | `codemode-tokens` |
-| `resume-without-replay` | MUST | a resume of a paused execution answers its journalled steps from the journal (replayed), runs the paused request by its id and sends only the calls after it; a finished execution never resumes | `codemode-tokens` |
-| `resume-refuses-a-different-call` | MUST | a resume whose program makes another call than the journal holds at a step never replays the journal into it: the call is refused replay-mismatch, nothing after it is sent, and the run ends error | `codemode-tokens` |
-| `denied-pause-is-a-value` | MUST | a resume of a run paused on a request its approver denied tells the program the reason with reason request-denied, a denied call naming that request | `codemode-tokens`, `approval-control` |
-| `call-cap-ends-the-run` | MUST | a call the broker refuses call-cap-reached is a denied call without request ids, and the run ends limit (calls) however the program handled the refusal | `codemode-tokens` |
-| `relay-refusals-are-reported` | MUST | a request of the program's own that the runner refuses before the broker (an action that is no action name, a target that is no svc: id) reaches no broker and is no call, and is listed in relay_refusals with the action as sent, how the program was told and why; past 64 the rest are counted in relay_refusals_omitted; a line without the run's token is never listed | `codemode-tokens` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `result-matches-the-schema` | MUST | 1.0 |  | an execution result is a schemas/codemode/execution_result: the execution, the actor, the program's code digest, the status and value, every call with its request ids, and printed output as single lines whatever the program printed | `codemode-tokens` |
+| `denied-call-is-a-value` | MUST | 1.0 |  | a broker refusal reaches the program as broker.Denied with the broker's reason, which it can catch and go on, and is a denied call with that reason (with request ids once the broker built the request, none for a token refusal); an uncaught one ends the run denied | `codemode-tokens` |
+| `every-call-is-journalled` | MUST | 1.0 |  | every call the broker answered with a request id has a journal_step record bound to the actor and the code digest, with its step, action, request id and digest, outcome and reason or result; a token refusal is not journalled | `codemode-tokens` |
+| `submit-pauses-the-run` | MUST | 1.0 |  | a submit leaves its request pending at the broker and ends the run paused, pending naming the step, action and request; the program makes no call after it | `codemode-tokens` |
+| `resume-without-replay` | MUST | 1.0 |  | a resume of a paused execution answers its journalled steps from the journal (replayed), runs the paused request by its id and sends only the calls after it; a finished execution never resumes | `codemode-tokens` |
+| `resume-refuses-a-different-call` | MUST | 1.0 |  | a resume whose program makes another call than the journal holds at a step never replays the journal into it: the call is refused replay-mismatch, nothing after it is sent, and the run ends error | `codemode-tokens` |
+| `denied-pause-is-a-value` | MUST | 1.0 |  | a resume of a run paused on a request its approver denied tells the program the reason with reason request-denied, a denied call naming that request | `codemode-tokens`, `approval-control` |
+| `call-cap-ends-the-run` | MUST | 1.0 |  | a call the broker refuses call-cap-reached is a denied call without request ids, and the run ends limit (calls) however the program handled the refusal | `codemode-tokens` |
+| `relay-refusals-are-reported` | MUST | 1.0 |  | a request of the program's own that the runner refuses before the broker (an action that is no action name, a target that is no svc: id) reaches no broker and is no call, and is listed in relay_refusals with the action as sent, how the program was told and why; past 64 the rest are counted in relay_refusals_omitted; a line without the run's token is never listed | `codemode-tokens` |
 
 ### Features an adapter may declare
 

@@ -12,6 +12,20 @@ vector_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 vector_sender_pattern: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(/([0-9]|[12][0-9]|3[0-2]))?|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?)\Z'
 # a key and a value of vector_endpoint_names: one address (no prefix length), one host name
 vector_address_pattern: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)\Z'
+# an entry of vector_raw_only_sources: stricter than the above, because the sidecar refuses a routes file holding
+# anything else. IPv4, then IPv6 in its hex forms: eight groups, or fewer around one "::"
+vector_ip_pattern: >-
+  ^({{ ['((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])',
+        '([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}',
+        '([0-9A-Fa-f]{1,4}:){1,7}:',
+        '([0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}',
+        '([0-9A-Fa-f]{1,4}:){1,5}(:[0-9A-Fa-f]{1,4}){2}',
+        '([0-9A-Fa-f]{1,4}:){1,4}(:[0-9A-Fa-f]{1,4}){1,3}',
+        '([0-9A-Fa-f]{1,4}:){1,3}(:[0-9A-Fa-f]{1,4}){1,4}',
+        '([0-9A-Fa-f]{1,4}:){1,2}(:[0-9A-Fa-f]{1,4}){1,5}',
+        '[0-9A-Fa-f]{1,4}:(:[0-9A-Fa-f]{1,4}){1,6}',
+        ':(:[0-9A-Fa-f]{1,4}){1,7}',
+        '::'] | join('|') }})\Z
 vector_host_name_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,252}\Z'
 # the same list as CIDRs (a bare address is a host route)
 vector_allowed_cidrs: >-

@@ -178,6 +178,17 @@ def test_the_environment_names_the_event_intake_and_its_ca_when_set():
     assert "TOKEN=" not in text
 
 
+@pytest.mark.static
+def test_the_environment_names_the_second_look_which_is_off_by_default():
+    d = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
+    assert d["alert_intake_event_second_look_min"] == 0
+    url = "https://intake.example.com/v1/events"
+    text = _render_env(alert_intake_event_intake_url=url)
+    assert "ALERT_INTAKE_EVENT_SECOND_LOOK_MIN=0\n" in text
+    text = _render_env(alert_intake_event_intake_url=url, alert_intake_event_second_look_min=9)
+    assert "ALERT_INTAKE_EVENT_SECOND_LOOK_MIN=9\n" in text
+
+
 @pytest.mark.parametrize(
     "url,ok",
     [

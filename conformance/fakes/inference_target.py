@@ -190,8 +190,8 @@ class FakeTurnSource:
 
 class CeilingIgnoredClient(FakeInferenceClient):
     """Defect: the gateway scopes the over-ceiling key to every role, so an amber-ceiling sender
-    reaches a role whose prompts leave the lab at clear (a gateway with no admission of its own,
-    which LiteLLM is, has only key scope to stop it)."""
+    reaches a role whose prompts leave the lab at clear (a gateway with no admission of its own has
+    only key scope to stop it)."""
 
     KEY_MODELS: ClassVar[Mapping[str, list[str]]] = {}
     SERVER = FakeOpenAIServer

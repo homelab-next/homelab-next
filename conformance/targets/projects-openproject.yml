@@ -6,5 +6,6 @@
 name: projects-openproject
 capabilities:
   projects:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.openproject:make
     config: {recorded_fake: true}

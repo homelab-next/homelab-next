@@ -161,9 +161,11 @@ def test_page_links_its_capability_reference(reg, tmp_path):
     assert "[[capabilities/secrets|secrets capability]]" in page
     # a capability without a conformance suite says so instead of linking nowhere
     assert (
-        "Contract: none (`dns` is not one of the conformance capabilities)"
-        in (tmp_path / "dns.md").read_text()
+        "Contract: none (`metrics` is not one of the conformance capabilities)"
+        in (tmp_path / "metrics.md").read_text()
     )
+    # the further suites (dns, edge, backup, ...) have a page of their own too
+    assert "[dns capability reference](../capabilities/dns.md)" in (tmp_path / "dns.md").read_text()
     # and the committed page carries the link (the systems check above pins the rest)
     assert "../capabilities/secrets.md" in (ROOT / "docs" / "systems" / "secrets.md").read_text()
 

@@ -18,7 +18,7 @@ argument_specs:
       prometheus_image: &image
         type: str
         description: "repository:tag@sha256:<digest> of the metrics service image."
-        default: "docker.io/prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2"
+        default: "docker.io/prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c"
       prometheus_bind: &bind
         type: str
         description: "The guest's own IPv4 address the port is published on (never all interfaces)."
@@ -134,7 +134,7 @@ argument_specs:
       prometheus_blackbox_image: &blackbox_image
         type: str
         description: "repository:tag@sha256:<digest> of the probe exporter image."
-        default: "docker.io/prom/blackbox-exporter:v0.28.0@sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc"
+        default: "docker.io/prom/blackbox-exporter:v0.30.0@sha256:a4b19cef2800d1ab47dd77f7feb9cd9295d45419b0354339f45c912358b5286e"
       prometheus_blackbox_mem_limit: &blackbox_mem_limit
         type: str
         description: "The probe exporter container's memory limit."

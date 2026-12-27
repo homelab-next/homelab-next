@@ -199,7 +199,7 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-alert-intake",
       "kind": "service",
       "language": "python",
-      "outputs": "a text file of when each serious alert entered the case store (only when one is named), alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines",
+      "outputs": "a text file of when each serious alert entered the case store (only when one is named), alerts (and, by the promotion policy, cases) through the cases contract, notifications, one homelabnext.ops.alert.firing event per new alert, and a second one for an alert still new after a set time (only when an events intake is set; ids and a severity, never alert text), the state file, and journal lines",
       "owner": "operator",
       "path": "modules/alert-intake/roles/alert_intake/files/hnx_alert_intake.py",
       "purpose": "Receive the SIEM's alert events over an authenticated webhook, deduplicate them, record each as an alert in the case-management provider through the cases contract, page for high severity and, when a site sets an events intake, say that a new alert is there.",
@@ -972,6 +972,25 @@
       "trigger": [
         "timer:context/reindex",
         "role:context"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every suite agrees with its lock",
+        "1": "a change is refused, or something could not be read",
+        "2": "the base commit cannot be used"
+      },
+      "id": "contract-check",
+      "inputs": "conformance/ (suites, protocols, fakes, versions/), schemas/, CHANGELOG.md, the module manifests; the base commit's locks (--base)",
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per problem (the suite, what changed, the bump it needs) and a summary",
+      "owner": "maintainers",
+      "path": "tools/contract_check.py",
+      "purpose": "Fail when a suite's contract changes without the version, patch record and lock that say so (ADR-0041 decision 9).",
+      "status": "active",
+      "trigger": [
+        "make:gates"
       ]
     },
     {
@@ -3674,7 +3693,7 @@
       "outputs": "one line per private helper or stale allowlist entry",
       "owner": "maintainers",
       "path": "tools/shared_helpers_lint.py",
-      "purpose": "Fail when a private notify, state, lake-query, schema-registry, broker-tier or records-inbox helper is re-implemented outside the shared libraries (reviewed allowlist).",
+      "purpose": "Fail when a private notify, state, lake-query, schema-registry, broker-tier, records-inbox or path-containment helper is re-implemented outside the shared libraries (reviewed allowlist).",
       "status": "active",
       "trigger": [
         "make:helpers-lint"

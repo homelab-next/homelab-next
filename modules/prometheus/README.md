@@ -15,7 +15,7 @@ names a real host, address, VM id or secret value; those live only in the privat
 |---|---|
 | Slot | `metrics`, provisional (no contract yet; see "The slot") |
 | Adapter | the shared `homelabnext.conform.adapters.metrics:make`, a read-only client of the query, alert, rule and target endpoints |
-| Product | Prometheus 3.15.1, `docker.io/prom/prometheus` pinned by tag and digest |
+| Product | Prometheus 3.17.0, `docker.io/prom/prometheus` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 2 GB, 40 GB |
 | Role | `prometheus` (role interface v1), a wrapper of the core `compose_app` |
 | Beside it | the core role `node_exporter` (control `metrics-agent`), applied to every guest |
@@ -916,7 +916,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 2. **The selection** (`lab/modules.yml`): `hosts.<name>: {guest: guest:<name>}` and
    `slots.metrics: [{provider: prometheus, instance: <instance>, placement: {server: <name>}}]`.
 3. **The registry row** (`lab/services.yml`): `registry/services.yml`'s `metrics` row renamed to the
-   instance, `host` the guest's name, `version: "3.15.1"`, plus at most `standing`, `backup_job` and
+   instance, `host` the guest's name, `version: "3.17.0"`, plus at most `standing`, `backup_job` and
    `scope`. Rows of the other services that expose metrics carry their own `metrics:` block: they
    become jobs without a line of configuration here.
 4. **The secrets**, by name, in the store (above).

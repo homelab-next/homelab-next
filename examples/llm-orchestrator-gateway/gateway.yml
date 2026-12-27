@@ -10,8 +10,7 @@
 name: llm-orchestrator-example
 roles: model_roles.json
 domain: example.internal
-master_key: secret:llm-gateway/master-key
-database_url: secret:llm-gateway/database-url
+admin_key: secret:llm-gateway/admin-key
 backends:
   svc:vllm-a: {locality: local, port: 8000}
   svc:vllm-b: {locality: local, port: 8000}
@@ -26,7 +25,7 @@ keys:
     roles: [mdl:main-reasoner-b]
     data_tier: local-only
 # the orchestration telemetry's reader (docs/llm-gateway.md): the own gateway lets its key call
-# GET /v1/usage only; the LiteLLM rendering gives it a view-only user and one key on /spend/logs/v2
+# GET /v1/usage only
 telemetry_reader:
   key: secret:llm-gateway/key-telemetry-reader
 controller:

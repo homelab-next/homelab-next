@@ -46,7 +46,7 @@ JOBS = "sk-" + "j" * 64
 READER = "sk-" + "r" * 64
 UPSTREAM = "sk-ant-" + "u" * 40
 SECRETS = {
-    "HNX_SECRET_GATEWAY_MASTER_KEY": MASTER,
+    "HNX_SECRET_GATEWAY_ADMIN_KEY": MASTER,
     "HNX_SECRET_GATEWAY_KEY_CONTROLLER": CONTROLLER,
     "HNX_SECRET_GATEWAY_KEY_JOBS": JOBS,
     "HNX_SECRET_GATEWAY_KEY_TELEMETRY_READER": READER,
@@ -231,7 +231,7 @@ def _first_main_refuses_an_unset_secret_naming_its_reference(tmp_path, name):
 @pytest.mark.parametrize(
     "name",
     [
-        "HNX_SECRET_GATEWAY_MASTER_KEY",
+        "HNX_SECRET_GATEWAY_ADMIN_KEY",
         "HNX_SECRET_GATEWAY_KEY_CONTROLLER",
         "HNX_SECRET_GATEWAY_KEY_TELEMETRY_READER",
         "HNX_SECRET_GATEWAY_UPSTREAM_CLOUD",
@@ -251,7 +251,7 @@ def test_main_refuses_an_unset_secret_naming_its_reference(first, name):
         {"HNX_SECRET_GATEWAY_KEY_CONTROLLER": "sk-short"},  # under 32 bytes
         {"HNX_SECRET_GATEWAY_KEY_JOBS": CONTROLLER},  # the same key for two callers
         {"HNX_SECRET_GATEWAY_KEY_TELEMETRY_READER": MASTER},  # the reader holds the admin key
-        {"HNX_SECRET_GATEWAY_MASTER_KEY": "sk-" + "m" * 40 + "'; rm -rf /; '"},  # a quote
+        {"HNX_SECRET_GATEWAY_ADMIN_KEY": "sk-" + "m" * 40 + "'; rm -rf /; '"},  # a quote
     ],
 )
 def test_main_refuses_a_key_the_gateway_would_refuse_at_start(tmp_path, bad):
@@ -411,12 +411,12 @@ class StandIn:
         self._httpd.server_close()
 
 
-def _installed(tmp_path: Path) -> None:
+def _installed(tmp_path: Path, admin_env: str = "HNX_SECRET_GATEWAY_ADMIN_KEY") -> None:
     """The role's own configuration on disk, as main leaves it."""
     (tmp_path / "data" / "config").mkdir(parents=True, exist_ok=True)
     shutil_copy = (FIXTURES / "model_roles.json").read_text()
     roles = json.loads(shutil_copy)["roles"]
-    doc = {"admin_key_env": "HNX_SECRET_GATEWAY_MASTER_KEY", "keys": [], "name": "x",
+    doc = {"admin_key_env": admin_env, "keys": [], "name": "x",
            "roles": {r: {} for r in roles}, "telemetry_reader": None, "version": 1}  # fmt: skip
     (tmp_path / "data" / "config" / "gateway.json").write_text(json.dumps(doc))
     (tmp_path / "data" / "state").mkdir(parents=True, exist_ok=True)
@@ -430,8 +430,8 @@ def _docker(tmp_path: Path, health: str = "healthy") -> dict:
     return {"PATH": f"{bindir}:{os.environ['PATH']}"}
 
 
-def _health(tmp_path: Path, srv: StandIn, **kw):
-    _installed(tmp_path)
+def _health(tmp_path: Path, srv: StandIn, installed: dict | None = None, **kw):
+    _installed(tmp_path, **(installed or {}))
     host, port = srv._httpd.server_address[:2]
     v = gateway_vars(tmp_path, gateway_bind=host, gateway_port=port, **kw)
     return run_role(tmp_path, ROLE, "health", v, env={**SECRETS, **_docker(tmp_path)})
@@ -454,6 +454,13 @@ def test_health_fails_when_the_served_roles_are_not_the_configured_ones(tmp_path
     with StandIn(roles=["embedder", "fast-classifier"]) as srv:
         r = _health(tmp_path, srv)
     assert r.returncode != 0 and "exactly the configured role aliases" in r.stdout
+
+
+def test_health_says_why_when_the_installed_config_still_names_the_old_admin_key(tmp_path):
+    with StandIn() as srv:
+        r = _health(tmp_path, srv, installed={"admin_env": "HNX_SECRET_GATEWAY_MASTER" + "_KEY"})
+    assert r.returncode != 0 and "Moving from `master_key`" in r.stdout
+    assert MASTER not in r.stdout
 
 
 def test_health_fails_on_dropped_usage_records(tmp_path):

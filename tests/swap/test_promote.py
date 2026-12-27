@@ -200,7 +200,7 @@ def selection(monkeypatch):
     )  # and the real date
     calls = []
 
-    def fake(site, swap, mods, *, models=None):
+    def fake(site, swap, mods, *, models=None, reports=()):
         calls.append(site)
         return {"after": True}
 
@@ -354,7 +354,9 @@ def test_a_switch_may_not_post_date_its_window_with_an_overridden_date(monkeypat
     `until` could sit up to MAX_ROLLBACK_DAYS past that day instead of past the real one."""
     future = "2999-01-01"
     monkeypatch.setenv("HNX_TODAY", future)
-    monkeypatch.setattr(ms, "apply_selection_diff", lambda site, swap, mods, *, models=None: {})
+    monkeypatch.setattr(
+        ms, "apply_selection_diff", lambda site, swap, mods, *, models=None, reports=(): {}
+    )
     text = _text()
     p = plan_promote(load_doc(text), "lake-query", "query-b", future, 14)
     with pytest.raises(ValueError, match=f"dated {future}, after today's real date"):

@@ -5,6 +5,7 @@
 name: other-object-store
 capabilities:
   object-store:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.s3:make_object_store
     config: {namespace: conformance}
     features: [metadata]

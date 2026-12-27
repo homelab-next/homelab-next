@@ -2,7 +2,7 @@
 # The registry row (platform/service) this provider contributes: keyed by the slot, renamed to the
 # instance the site selects; version is product.version, host the module's host role (docs/modules/
 # registry-rows.md). It names the syslog over TLS listener (6514), the one the lab's own senders
-# use; the router's UDP syslog (514, the UDR7 sends UDP only) and the sensors' vector protocol
+# use; the router's UDP syslog (514, a home router often sends UDP only) and the sensors' vector protocol
 # (6000) are admitted by the guest's firewall file from named sources only. Internal, no public
 # route; each sender is held by the allowed-source firewall and by its route's label declaration
 # (README, "Limits").

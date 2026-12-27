@@ -3,6 +3,8 @@
 name: example-lake
 capabilities:
   lake-catalog:
+    versions: ["1.0"]
     adapter: hnx_modules.example_lake.lake_catalog:make
   lake-query:
+    versions: ["1.0"]
     adapter: hnx_modules.example_lake.lake_query:make

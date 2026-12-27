@@ -53,10 +53,6 @@ DERIVED: tuple[tuple[str, str], ...] = (
     ("examples/codemode/*/*", "ci:codemode gen --check"),
     ("examples/mcp/clients/*/*", "ci:make mcp-check"),
     (
-        "compose/lab-in-a-box/config/llm-gateway/litellm/*",
-        "test:tests/generators/test_llm_gateway.py",
-    ),
-    (
         "compose/lab-in-a-box/config/llm-gateway/gateway/*",
         "test:tests/generators/test_llm_gateway.py",
     ),

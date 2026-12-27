@@ -40,6 +40,7 @@ provides:
   slots:
     orchestration:
       adapter: hnx_modules.example_orchestrator.orchestration:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [jsonl], export: role:example_orchestrator, import: role:example_orchestrator}
 contributes:

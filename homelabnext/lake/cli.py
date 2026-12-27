@@ -391,7 +391,8 @@ def _mcp(ns: argparse.Namespace) -> int:
     if ns.http:
         from .mcp_http import serve as serve_http
 
-        serve_http(settings, LakeReader(engine_for(settings), settings))
+        places = range(settings.concurrent_reads)  # an engine client is one thread's at a time
+        serve_http(settings, [LakeReader(engine_for(settings), settings) for _ in places])
         return 0
     from homelabnext.mcp.server import sdk_missing
 

@@ -1,6 +1,6 @@
 ---
 summary: 'The conformance harness: one suite per capability run against any target, how mutants prove a suite can fail, adding a suite, and the X-10 exporter.'
-summary_of: outline:sha256:ec0a65c1e7ec151a
+summary_of: outline:sha256:c505d756852960b7
 ---
 # Conformance harness
 
@@ -19,7 +19,7 @@ conformance/targets/     example target files naming a real implementation
 homelabnext/conform/     the harness: suite format, runner, targets, report, `hnx conform`, X-10
 ```
 
-The reference page of each capability, [docs/capabilities/](capabilities/README.md), is generated
+The reference page of each suite, [docs/capabilities/](capabilities/README.md), is generated
 from these files (`hnx docs capabilities generate`; `hnx docs capabilities check` in `make check`
 and CI): the Protocol operations and signatures, the data shapes and errors, the check table, the
 fake, the target-file adapters with their product limits, and the integration steps.
@@ -137,6 +137,23 @@ Each run in the JSON result and each capability in the report carries `contract_
 `suite_version` and `suite_digest` (the suite's import closure; `suite_sha256` stays the file's hash), all optional
 fields of `homelabnext.conform.report/1`, so an older report still reads.  No suite uses a tag yet: every check is `1.0`.
 
+### The CI matrix
+
+CI runs each implementation in this repository at every contract version it claims
+(`versions` in its target), once per claim.  `homelabnext/conform/matrix.py` gives each target file
+to one CI job, or names why no job can run it; a test fails on an entry in no job or in two.
+
+```sh
+hnx conform matrix                        # every claim and its job
+hnx conform matrix run --job precheck     # the in-process claims (make conform-check runs it)
+hnx conform run inference --target FILE --claimed     # at every version that target claims
+```
+
+The other jobs use `--claimed` or, in a module test with a stand-in server, `claimed_checks`.
+The fake is run at every minor the lock holds, and each mutant must be caught at every live minor
+of the newest major.  A report (and invariant X-10) runs a target at the versions it claims; its
+entry carries the newest one, and when there are several, `versions` with what each showed.
+
 ### The lock
 
 `conformance/versions/<capability>.json` ([schema](../schemas/conform/contract_versions.schema.json)) holds one
@@ -155,6 +172,25 @@ hnx conform versions freeze CAP | --all      # write or extend a lock; never rew
 `freeze` refuses a changed surface (that is a new contract version) and a changed digest without a higher
 patch in `Suite.version`. The gate that classifies every change (a contract_check tool under tools) is the next step.
 
+### A new major, deprecation and removal
+
+Major N+1 lands in the same suite and protocol. What it removes stays, tagged `until="N+1.0"` (checks) or
+listed in the protocol's `UNTIL` map (members); a changed signature is a new member (`since`) and an `until` on
+the old one. Tagging leaves the frozen N.x entries as they were. In the release that first ships N+1, set N's
+lock entries to `deprecated` with `deprecated_in: <release>`: they run as before, the result and the report
+say `deprecated`, and the module loader warns of a `requires`, `prefers` or claim that names one.
+
+N is marked `removed`, and its `until`-tagged code deleted, in one change. `tools/contract_check.py` refuses it
+unless a dated release after `deprecated_in` is in `CHANGELOG.md`, 30 days have passed since `deprecated_in`,
+and nothing in the tree names major N. A release with no date, one dated in the future or one named twice is an
+error. Only with `--base` does it also refuse a step from `live` to `removed` in one change, and a new or
+changed `deprecated_in` older than the base's newest release. A
+removed version does not run, and the loader refuses a module that names one.
+
+```
+hnx conform versions consumers CAP --major N [--json]   # requires, prefers, claims, target files; exit 1 if any
+```
+
 ## Targets
 
 A target maps capabilities to adapters.  `fake` and `broken[:MUTANT]` are built in.  Anything
@@ -171,7 +207,27 @@ capabilities:
     config: {namespace: conformance}       # keyword arguments; never a raw URL
     features: [metadata]
     waive: {list-unicode-keys: "backend normalises keys"}   # SHOULD checks only
+    versions: ["1.0"]                      # contract versions claimed
 ```
+
+`versions` lists at most one minor per major, the highest the implementation meets
+([ADR-0041](adr/0041-capability-contracts-are-versioned.md) decision 4). The harness does not read
+it yet. The targets and modules in this repository must declare it (`tools/contract_check.py`); a
+site's own files may leave it out. `hnx modules check --site ... --reports report.json` warns about
+a required version no report proves ([how a swap works](modules/swap-flow.md)).
+
+**Contract version claims** ([ADR-0041](adr/0041-capability-contracts-are-versioned.md) decision 7).
+A swap's re-check holds the incoming provider's claim (`contract_versions`) against the version each
+dependant asks for: an unmet requirement blocks (`checks.version: fails`), an unmet preference falls
+back. The cutover gate takes conformance reports (`reports=`) and refuses a required version that no
+report proves: the report ran the incoming provider's adapter at that minor or a higher one, its
+`suite_digest` is a patch record of the version's lock, and it passed every MUST check. A report
+made before reports carried a version is "not judged" and proves nothing. A provider with no claim
+is read as `1.0`; a `provisional` one claims nothing. An unmet requirement is refused for this
+repository's modules and a warning where the site's own are involved (its module asks, or its
+provider declares no claim; behind a `provisional` provider it is "not judged"). A site's claim of a
+version no lock holds is a warning too. The wheel carries the locks. Two providers behind one shared adapter cannot be told apart
+by a report.
 
 A target file is validated against `schemas/conform/target.schema.json` before it is used, and
 `capabilities.yml` against `schemas/conform/capabilities.schema.json`: a key either schema does not
@@ -226,7 +282,8 @@ The <!-- hnx:gen:fact:capability-count-word -->eighteen<!-- /hnx:gen --> names a
 | `codemode-executor` | `CodeExecutor` | one program per fresh sandbox (ADR-0031 decision 5), in the vocabulary of `schemas/codemode`: no connection or name lookup but the broker endpoint (served where the executor declares, `broker_bind`), no caller environment, files or token in the sandbox environment, CPU, resident-memory, wall-clock and output caps end the run as `limit` naming the cap, the call cap refuses a call as `call-cap-reached`, nothing survives into the next run, an oversized value comes back as a truncated prefix of its pinned JSON, errors are `{kind, message}` with a bounded single-line message, a denial's reason reaches the program, a pending call pauses the run however the program catches it, programs over 65536 characters or not UTF-8 text are refused; the client-side pause and call cap are behaviour, the broker's refusal on the token (CM-5) is the enforcement; checks hold their programs per language and a declared language without one is untested; the reference fake forks each run from a warm process and puts it behind an audit hook, test-only and not a boundary |
 | `codemode-runner` | `CodemodeRunner` | the handler of `codemode.execute` (ADR-0031 decisions 2, 6, 7 and 10), asked through the broker as an agent: a result that is the `schemas/codemode/execution_result` (the actor, the program's code digest, every call with its request ids, printed output as single lines), a broker refusal reaching the program as `broker.Denied` with the broker's reason and recorded as a denied call (with request ids once the broker built the request, none for a token refusal), a `journal_step` record of every call the broker answered with a request id, a submit pausing the run with `pending` naming it and nothing sent after, a resume answering journalled steps from the journal (`replayed`) and running the paused request by its id without sending a journalled step again, a resume refusing a call that differs from the journal's, a denied pause told to the program as `request-denied`, and the broker's `call-cap-reached` ending the run `limit` (`calls`); proved over the fake broker and the reference service (`broker-reference`), with the forking test executor |
 
-Extended suites (listed with `--all`, not among the eighteen): `backup` (immutable snapshots,
+Extended suites (listed with `--all`, not among the eighteen; each has a contract page like the
+core ones): `backup` (immutable snapshots,
 verified restores, retention), `dns` (zone semantics the registry's aliases rely on), `edge`
 (reverse-proxy routing and forward-auth hygiene), `broker-tokens` (the broker's Code Mode tokens),
 `migration` (a stateful slot's export and its validated `import_`: the import MUST of ADR-0027

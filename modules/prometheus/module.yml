@@ -23,7 +23,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: prometheus
-  version: 3.15.1
+  version: 3.17.0
 licence:
   kind: open-source
   spdx: Apache-2.0

@@ -20,7 +20,7 @@ from homelabnext.lake.mcp_tools import Allow, Caller, LakeReader, engine_for
 from homelabnext.lake.readonly import QueryRefused, select_only
 
 MARK = "zzmarker7"
-KEYS = ["event", "caller", "tool", "outcome", "reason", "ms", "rows"]
+KEYS = ["event", "caller", "tool", "outcome", "reason", "ms", "rows", "wait_ms"]
 
 
 class Raising(Engine):

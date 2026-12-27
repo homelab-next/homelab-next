@@ -41,7 +41,7 @@ the names ADR-0038's amendment gives them (R15 to R18).
 
 ```sh
 cd orchestrator && go build -o ../build/bin/llm-gateway ./cmd/gateway && cd ..
-export HNX_SECRET_LLM_GATEWAY_MASTER_KEY=...   # every *_env the config names
+export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY=...   # every *_env the config names
 build/bin/llm-gateway -config /etc/llm-gateway/gateway.json -usage /var/lib/llm-gateway/usage.jsonl
 ```
 
@@ -244,8 +244,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   reports none); the usage record's `call_type` is `decision`. `questions` must be an object (else 400
   `invalid_request`). A decision role refuses chat and embeddings, and a chat or embedding role refuses
   `/v1/systemone`, with a 400 `wrong_model_kind`. A decision role cannot be served by an Anthropic
-  deployment, and LiteLLM (the legacy rendering) cannot route it: `hnx gen gateway render` leaves it out of
-  the LiteLLM files and writes it to `gateway/gateway.json` only.
+  deployment.
 - **URL parts never reach a local backend.** A request body with a key named `url` or `*_url` at
   any depth (a part's `image_url.url`, an `input_file`'s `file_url`, a top-level `messages`
   object, an extra top-level field alike; `data:` URLs included), or with a part of type

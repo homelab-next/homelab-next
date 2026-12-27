@@ -34,6 +34,7 @@ from conformance.suites import inference as inference_suite
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.conform.adapters.openai_compat import InferenceError
 from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
@@ -44,16 +45,23 @@ ROOT = Path(__file__).resolve().parents[2]
 ADAPTER = "homelabnext.conform.adapters.inference_server:make"
 
 
-def _find() -> Path:
-    """The provider this file pins: the module the environment names (HNX_INFERENCE_MODULE; default
-    the one provider that runs a published image, i.e. has no image/Dockerfile). The slot has more than one
-    provider; each one's own facts have their own test file."""
-    hits = [
+def _providers() -> list[Path]:
+    return [
         p.parent
         for p in sorted((ROOT / "modules").glob("*/module.yml"))
         if ld.load_yaml(p).get("provides", {}).get("slots", {}).get("inference", {}).get("adapter")
         == ADAPTER
     ]
+
+
+PROVIDERS = [p.name for p in _providers()]
+
+
+def _find() -> Path:
+    """The provider this file pins: the module the environment names (HNX_INFERENCE_MODULE; default
+    the one provider that runs a published image, i.e. has no image/Dockerfile). The slot has more than one
+    provider; each one's own facts have their own test file."""
+    hits = _providers()
     assert hits, hits
     prebuilt = [h for h in hits if not (h / "image" / "Dockerfile").is_file()]
     assert len(prebuilt) == 1, (
@@ -314,10 +322,15 @@ def test_the_target_matches_the_slot_entry():
     assert "http" not in yaml.safe_dump(target["capabilities"])  # an endpoint is never in the file
 
 
-def test_the_inference_suite_passes_through_the_target_against_the_library_fake(monkeypatch):
+@pytest.mark.parametrize("module", PROVIDERS)
+def test_the_inference_suite_passes_through_the_target_against_the_library_fake(
+    module, monkeypatch
+):
+    target = ROOT / "modules" / module / "conformance" / "target.yml"
     with FakeOpenAIServer(models=["served"]) as srv:
         monkeypatch.setenv("HNX_ENDPOINT_INFERENCE", srv.url)
-        results = run_checks(inference_suite.SUITE, _target_factory())
+        binding = load_target(str(target), root=ROOT).binding("inference")
+        results = claimed_checks(target, "inference", make_factory(binding, root=ROOT))
     assert sorted(r.check for r in results if r.status == "fail") == []
     assert any(r.check == "stream-matches-completion" and r.status == "pass" for r in results)
 

@@ -93,8 +93,7 @@ GEN_USAGE = """usage: hnx gen {registry,check,fleet-units,gateway,agent-units,li
   registry REGISTRY OUT_DIR [--only NAME]   render every generator from a service registry
   check REGISTRY OUT_DIR [--only NAME]      fail on drift between the registry and OUT_DIR
   fleet-units SPEC OUT_DIR                  render systemd units from a fleet_units spec
-  gateway render SPEC OUT_DIR [--check]     LiteLLM config from the model-role table
-  gateway provision KEYS_JSON               create LiteLLM virtual keys on a running proxy
+  gateway render SPEC OUT_DIR [--check]     LLM gateway config from the model-role table
   gateway homes --roles ROLES HOME...       no HERMES_HOME names an IP or an engine model id
   agent-units --config CFG --out DIR [--check]
                                             the unit launcher's templates, grants files and
@@ -225,7 +224,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.swap.cli").main(a),
     ),
     "conform": (
-        "capability conformance suites: list|run|mutants|report|versions (the lock of each suite's contract versions, ADR-0041)",
+        "capability conformance suites: list|run|mutants|report|matrix (provider by contract version)|versions (the lock of each suite's contract versions, who still asks for one, ADR-0041)",
         lambda a: importlib.import_module("homelabnext.conform.cli").main(a),
     ),
     "decommission": (
