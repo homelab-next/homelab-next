@@ -1430,7 +1430,7 @@ jobs:
   fleet-stop-drill:
     needs: lane
     if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HNX_CI_POOL == 'on' && fromJSON('["self-hosted","linux","x64","hnx-ci"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest  # it needs root for its network namespace and a second user id: never the pool
     timeout-minutes: 20
     env:
       GOFLAGS: -mod=readonly
