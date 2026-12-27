@@ -180,6 +180,10 @@ class NutSession:
         self.tls = False
         self.sock: socket.socket = socket.create_connection((host, port), timeout=timeout)
 
+    def renew(self, timeout: float) -> None:
+        """A new deadline, for a session that is held open."""
+        self._deadline = self._clock() + timeout
+
     def _remaining(self) -> float:
         left = self._deadline - self._clock()
         if left <= 0:

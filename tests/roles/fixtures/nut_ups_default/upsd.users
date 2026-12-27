@@ -1,0 +1,4 @@
+# Managed by homelabnext (role nut_ups, control ups-protection); local changes are overwritten.
+[upsmon]
+  password = @PASSWORD@
+  upsmon primary

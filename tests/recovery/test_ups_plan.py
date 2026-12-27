@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The UPS shutdown plan (ADR-0042 decision 9): who stops, in which order, and who never is."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from upslab import STOP, lab, make_plan, plan_args
+
+from homelabnext.recovery import cli, order, ups_plan
+
+EVERY = ("--monitor", "ups-a=main-1", "--monitor", "ups-b=sensor-1")
+ONE = {"sensor-1": "ups-a", "detonation-1": "ups-a"}
+
+
+def hosts(plan, ups):
+    return [e["host"] for p in plan["ups"] if p["id"] == ups for e in p["hosts"]]
+
+
+def entry(plan, host):
+    return ups_plan.find(plan, host)[1]
+
+
+def test_hosts_stop_in_reverse_start_order_and_the_monitor_last(tmp_path):
+    plan = make_plan(lab(tmp_path, power=ONE), "--monitor", "ups-a=main-1")
+    # detonation's row starts in tier 6, dns-2 and sensor-1 in 5, main-1 carries DNS (4)
+    assert hosts(plan, "ups-a") == ["detonation-1", "dns-2", "sensor-1", "main-1"]
+    assert [e["wave"] for p in plan["ups"][:1] for e in p["hosts"]] == [0, 1, 1, 2]
+    assert entry(plan, "main-1")["role"] == "primary"
+
+
+def test_the_monitor_is_last_even_when_it_would_stop_first(tmp_path):
+    plan = make_plan(lab(tmp_path, power=ONE), "--monitor", "ups-a=detonation-1")
+    assert hosts(plan, "ups-a")[-1] == "detonation-1"
+    assert entry(plan, "detonation-1")["role"] == "primary"
+
+
+def test_each_ups_plan_holds_only_what_it_feeds(tmp_path):
+    plan = make_plan(lab(tmp_path), *EVERY, "--stop-point", f"bus-1={STOP}")
+    assert hosts(plan, "ups-a") == ["dns-2", "main-1"]
+    assert hosts(plan, "ups-b") == ["detonation-1", "sensor-1"]
+    assert [p["stop_only"] for p in plan["ups"] if p["id"] == "ups-b"] == [[]]
+    assert [s["host"] for p in plan["ups"] for s in p["stop_only"]] == ["bus-1"]
+
+
+def test_stop_files_are_every_entry_s_first_step_and_only_local(tmp_path):
+    plan = make_plan(
+        lab(tmp_path), *EVERY, "--stop-point", f"main-1={STOP}", "--stop-point", f"bus-1={STOP}"
+    )
+    entries = [e for p in plan["ups"] for e in (*p["hosts"], *p["stop_only"])]
+    assert all(e["steps"][0]["do"] == "stop-files" for e in entries)
+    assert entry(plan, "main-1")["steps"][0]["paths"] == [STOP]
+    assert entry(plan, "bus-1") == {
+        "host": "bus-1",
+        "on": "main-1",
+        "role": "stop-only",
+        "steps": [{"do": "stop-files", "paths": [STOP]}],
+    }
+    # main-1 gives its guest time to write its own stop file before stopping it
+    wait = next(s for s in entry(plan, "main-1")["steps"] if s["do"] == "wait")
+    assert wait["for_guest_stop_files"] is True
+
+
+def test_the_controller_s_row_is_a_stop_point(tmp_path):
+    d = lab(tmp_path)
+    reg = (d / "services.yml").read_text()
+    assert "capability: password-manager" in reg
+    (d / "services.yml").write_text(
+        reg.replace("capability: password-manager", "capability: orchestration")
+    )
+    plan = make_plan(d, *EVERY)
+    assert entry(plan, "vault-1")["steps"][0]["paths"] == [STOP]
+
+
+def test_no_step_uses_a_credential_or_reaches_another_host(tmp_path):
+    plan = make_plan(lab(tmp_path), *EVERY, "--stop-point", f"bus-1={STOP}")
+    allowed = {
+        "stop-files": {"do", "paths"},
+        "wait-secondaries": {"do"},
+        "wait": {"do", "wave", "for_guest_stop_files"},
+        "guests": {"do"},
+        "self": {"do"},
+    }
+    for p in plan["ups"]:
+        for e in (*p["hosts"], *p["stop_only"]):
+            assert set(e) <= {"host", "on", "role", "wave", "steps"}
+            for step in e["steps"]:
+                assert set(step) == allowed[step["do"]]
+    assert not any(w in json.dumps(plan) for w in ("secret:", "password", "token", "ssh", "https"))
+
+
+def test_what_no_ups_feeds_is_named_and_never_planned(tmp_path):
+    plan = make_plan(
+        lab(tmp_path, power={"sensor-1": "none", "detonation-1": "ups-a+ups-b"}),
+        "--monitor",
+        "ups-a=main-1",
+    )
+    why = {n["machine"]: n["why"] for n in plan["not_planned"]}
+    assert "no UPS feeds it" in why["sensor-1"]
+    assert "ups-a and ups-b" in why["detonation-1"]
+    assert "network device" in why["switch:core-sw"]
+    planned = [h for p in plan["ups"] for h in hosts(plan, p["id"])]
+    assert set(planned) == {"dns-2", "main-1"}
+
+
+def test_a_ups_not_read_through_nut_is_not_planned(tmp_path):
+    d = lab(tmp_path)
+    site = d / "site.yml"
+    text = site.read_text()
+    head, sep, tail = text.partition("id: ups-b")
+    site.write_text(head + sep + tail.replace("monitored_by: nut", "monitored_by: usb", 1))
+    plan = make_plan(d, "--monitor", "ups-a=main-1")
+    assert [p["id"] for p in plan["ups"]] == ["ups-a"]
+    assert (
+        "not read through NUT" in {n["machine"]: n["why"] for n in plan["not_planned"]}["sensor-1"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["--monitor", "ups-a=main-1"], "name the host that runs its monitor"),
+        ([*EVERY, "--monitor", "ups-c=main-1"], "names no UPS"),
+        (["--monitor", "ups-a=bus-1", "--monitor", "ups-b=sensor-1"], "not a hypervisor"),
+        ([*EVERY, "--stop-point", f"nowhere={STOP}"], "no live guest"),
+        ([*EVERY, "--stop-point", "main-1=/etc/x/../stop"], "plain absolute path"),
+    ],
+)
+def test_what_would_have_to_be_guessed_is_refused(tmp_path, args, why):
+    with pytest.raises(order.Refused, match=why):
+        make_plan(lab(tmp_path), *args)
+
+
+def test_a_site_without_power_is_refused(tmp_path):
+    d = lab(tmp_path)
+    site = (d / "site.yml").read_text()
+    start = site.index("\npower:")
+    (d / "site.yml").write_text(site[:start] + site[site.index("\nrouter:", start) :])
+    with pytest.raises(order.Refused, match="no power section"):
+        make_plan(d, *EVERY)
+
+
+def test_a_cycle_in_the_start_graph_is_refused(tmp_path):
+    d = lab(tmp_path)
+    reg = (d / "services.yml").read_text()
+    head, sep, tail = reg.partition("capability: dns\n")
+    (d / "services.yml").write_text(head + sep + "    upstreams: [idp]\n" + tail)
+    with pytest.raises(order.Refused, match="cycle"):
+        make_plan(d, *EVERY)
+
+
+def test_the_command_prints_who_removes_the_stop_files_and_writes_nothing_on_check(
+    tmp_path, capsys
+):
+    d = lab(tmp_path)
+    out = tmp_path / "plan.json"
+    args = ["ups", "plan", *plan_args(d, *EVERY, "--stop-point", f"main-1={STOP}")]
+    assert cli.main([*args, "--out", str(out), "--check"]) == 1
+    assert not out.exists()
+    capsys.readouterr()
+    assert cli.main([*args, "--out", str(out)]) == 0
+    said = capsys.readouterr().out
+    assert "the operator removes each stop file by hand" in said
+    assert f"main-1: sudo rm {STOP}" in said
+    assert said.index(f"1. create {STOP}") < said.index("5. itself")
+    assert cli.main([*args, "--out", str(out), "--check"]) == 0
+    assert cli.main(["ups", "plan", *plan_args(d)]) == 1
+    assert cli.main(["ups", "plan"]) == 2

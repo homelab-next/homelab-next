@@ -75,6 +75,17 @@
         content: |
           # Managed by homelabnext (role nut_ups, control ups-protection); local changes are overwritten.
           LISTEN localhost 3493
+          {% for address in nut_ups_listen_addresses %}
+          LISTEN {{ address }} 3493
+          {% endfor %}
+          {% if nut_ups_tls_certfile %}
+          CERTFILE {{ nut_ups_tls_certfile }}
+          {% endif %}
+          {% if nut_ups_tls_certpath %}
+          CERTPATH {{ nut_ups_tls_certpath }}
+          CERTIDENT "{{ nut_ups_tls_certident_name }}" "{{ lookup('hnx_secret', nut_ups_tls_certident_ref) }}"
+          {% endif %}
+      no_log: "{{ nut_ups_tls_certpath | length > 0 }}"
       notify: Restart nut
 
     - name: upsd.users (the monitor's login, primary role, nothing else)

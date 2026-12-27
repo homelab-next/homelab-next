@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# This host's part of the UPS shutdown plan (ADR-0042 decision 9). Both switches ship off: enabled installs
+# the runner, which only says what it would do; act lets it create stop files and shut this host down.
+ups_shutdown_enabled: false
+ups_shutdown_act: false
+# the plan, a file on the controller (hnx recovery ups plan --out)
+ups_shutdown_plan_src: ""
+# this host's name in the plan
+ups_shutdown_host: "{{ inventory_hostname }}"
+# upsd as host or host:port (the monitoring host: localhost), this host's own user and its secret
+ups_shutdown_upsd: ""
+ups_shutdown_user: ""
+ups_shutdown_password_ref: ""
+# the authority that signed upsd's certificate, a file on the controller; empty: the system's
+ups_shutdown_ca_src: ""
+# the triggers and waits, in seconds (docs/recovery.md, "When the power fails")
+ups_shutdown_on_battery_s: 600
+ups_shutdown_runtime_below_s: 300
+ups_shutdown_stale_polls: 24
+ups_shutdown_poll_s: 5
+ups_shutdown_wave_wait_s: 60
+ups_shutdown_guest_stop_wait_s: 30
+ups_shutdown_monitor_wait_s: 300
+# argument lists; empty halt: /sbin/shutdown -h +0; empty guests: the host's own shutdown stops them
+ups_shutdown_halt_command: []
+ups_shutdown_guests_command: []
+ups_shutdown_config_dir: /etc/hnx-modules/ups
+ups_shutdown_owner: root
+ups_shutdown_owner_group: root
+ups_shutdown_unit_dir: /etc/systemd/system
+ups_shutdown_systemctl_cli: systemctl
+ups_shutdown_hnx_bin: /opt/hnx/bin/hnx
