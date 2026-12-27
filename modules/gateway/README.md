@@ -158,9 +158,10 @@ is not guaranteed to give the same digest; the pin is the digest the operator bu
 A request for a role that leaves the lab is checked for secrets, private addresses and raw logs
 before it is sent ([how](../../docs/llm-gateway.md#the-prompt-check-on-model-requests)). It enforces
 without any setting. `gateway_prompt_check` changes it (`mode: observe`, `denylist`, `allow`,
-`max_bytes`). `gateway_prompt_check_operator_uids` (for example `[0]`) keeps refused prompts under
-`<data root>/prompts/held`, in clear, and lets those users release one:
-`hnx prompt-check release <sha256> --by NAME --settings <data root>/config/prompt-check.json`.
+`max_bytes`). `gateway_prompt_check_operator_uids: [0]` keeps refused prompts under
+`<data root>/prompts/held`, in clear, and lets root release one (no other account: the folders'
+modes allow none):
+`sudo hnx prompt-check release <sha256> --by NAME --settings <data root>/config/prompt-check.json`.
 Both need an image built from a commit that has the check.
 
 ## Using it in a site

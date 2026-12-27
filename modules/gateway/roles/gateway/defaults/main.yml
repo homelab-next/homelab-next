@@ -75,8 +75,8 @@ gateway_mem_limit: 512m
 # and send), max_bytes, raw_log_max_lines, raw_log_max_share, raw_log_share_min_lines, denylist,
 # allow, hold_max_items. The folders are the role's, not settings.
 gateway_prompt_check: {}
-# gateway_prompt_check_operator_uids: user ids on the guest that may release a held prompt. Not
-# empty: refused prompts are kept under <data root>/prompts/held, in clear, and a release written to
+# gateway_prompt_check_operator_uids: who on the guest may release a held prompt: [] (nobody) or [0]
+# (root, so with sudo); the folders' modes allow no other account. Not empty: refused prompts are kept under <data root>/prompts/held, in clear, and a release written to
 # <data root>/prompts/release lets one through once.
 gateway_prompt_check_operator_uids: []
 # the memory bounds, sized to gateway_mem_limit (validate.yml refuses a set that cannot fit): the

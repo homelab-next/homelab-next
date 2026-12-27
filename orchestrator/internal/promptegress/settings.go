@@ -183,3 +183,6 @@ func lineBreak(r rune) bool {
 }
 
 func isUTF8(data []byte) bool { return utf8.Valid(data) }
+
+// NamesSecret says whether a key's name is one the keyed rules act on.
+func NamesSecret(name string) bool { return hasKeyWord(strings.Map(foldRune, name)) }

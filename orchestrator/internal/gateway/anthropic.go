@@ -43,6 +43,13 @@ type anthropicUsage struct {
 // is refused rather than silently answered without it.
 var unsupported = []string{"tools", "tool_choice", "functions", "function_call", "response_format", "logprobs", "top_logprobs"}
 
+// How the translation joins texts. The prompt check reads them joined the same way
+// (promptcheck.go), so a change here changes what it reads.
+const (
+	partJoin   = ""     // the text parts of one message
+	systemJoin = "\n\n" // the system and developer messages
+)
+
 // toAnthropic translates an OpenAI chat request into a Messages request: system and developer
 // messages become system, consecutive turns of one role merge, max_tokens is the request's (or
 // max_completion_tokens, or 1024). Only text content is translated.
@@ -107,7 +114,7 @@ func toAnthropic(body map[string]json.RawMessage, model string) ([]byte, *apiErr
 	if len(req.Messages) == 0 {
 		return nil, badRequest("invalid_request", "messages hold no user or assistant turn")
 	}
-	req.System = strings.Join(system, "\n\n")
+	req.System = strings.Join(system, systemJoin)
 	return mustJSON(req), nil
 }
 
@@ -128,6 +135,9 @@ func messageText(raw json.RawMessage) (string, *apiError) {
 	for _, p := range parts {
 		if p.Type != "text" {
 			return "", badRequest("unsupported_parameter", "content part "+p.Type+" is not supported by this role's anthropic deployment")
+		}
+		if b.Len() > 0 {
+			b.WriteString(partJoin)
 		}
 		b.WriteString(p.Text)
 	}

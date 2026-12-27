@@ -659,6 +659,222 @@
       ]
     },
     {
+      "name": "type annotations",
+      "class": "secret",
+      "parts": [
+        "def f(pass",
+        "word: str, to",
+        "ken: int) -> None:\n    api_",
+        "key: Optional[str] = None\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a union type and an empty default",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str | None = None\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a type name run on into more",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=None1\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a type with a literal default",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str = 'open sesame'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a type with a bare default",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str = hunter2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a bare word after the key",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = hunter2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "calls and lookups",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key = os.environ[\"API_KEY\"]\nto",
+        "ken = response.json()[\"access_token\"]\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a call with a literal in it",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = SecretStr(\"hunter2\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a lookup with a literal default",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = get(\"PW\", \"s3cret\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a keyed literal inside a call",
+      "class": "secret",
+      "parts": [
+        "login(pass",
+        "word=\"hunter2\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "an annotated call with a literal default",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: Union[str] = \"abc\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "environment references",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = process.env.API_TOKEN;\npass",
+        "word=%DB_PASS%\nsec",
+        "ret=${APP_SECRET}\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a percent sign that names no variable",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=%DB_PASS\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "the key's own word",
+      "class": "secret",
+      "parts": [
+        "self.pass",
+        "word = pass",
+        "word\nto",
+        "ken=config.to",
+        "ken,\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "another word than the key's",
+      "class": "secret",
+      "parts": [
+        "self.pass",
+        "word = passw0rd\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a quoted word that is the key's",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = \"password\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a bearer token after an expression",
+      "class": "token",
+      "parts": [
+        "Bear",
+        "er ",
+        "Zq8xK2mVp9Lr4TnAbC\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
+      "name": "a token shape stays a token inside a call",
+      "class": "token",
+      "parts": [
+        "to",
+        "ken = wrap(AK",
+        "IAABCDEFGHIJKLMNOP)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
       "name": "an IPv4 address inside IPv6",
       "class": "private-address",
       "parts": [

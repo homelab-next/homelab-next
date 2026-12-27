@@ -116,6 +116,8 @@ class _Rule:
     # <value>"), which a match running on to the end would consume.  Only that last run can
     # start a key whose value lies past this one, so each character is rescanned at most once.
     rescan: bool = False
+    # an unquoted "key = value": with ``code_values`` a value that is plainly code is no secret
+    code: bool = False
 
 
 @dataclass(frozen=True)
@@ -191,6 +193,60 @@ def _is_prose_secret(m: re.Match[str], _text: str) -> bool:
     v = m.group("v")
     # "the password was changed": a plain lower-case word after prose is not a credential
     return not (_NOT_SECRET_VALUE_RE.search(v) or re.fullmatch(r"[a-z]+", v))
+
+
+# ---- values that are code, not secrets (``code_values``; the prompt check turns it on): a closed
+# list, matched ASCII, each part bounded.  A quoted value never gets here.
+_TYPE = r"(?:string|String|str|int|bytes|bool|None|null|nil|undefined|True|False)"
+_ANNOTATION_RE = re.compile(
+    rf"(?:Optional\[[\w., |]*(?:\[[\w., |]*\])?\]|{_TYPE})(?:[ \t]*\|[ \t]*{_TYPE})*"
+    r"(?=[ \t]*(?:[,)\]}=]|\r?$))",
+    re.M | re.A,
+)
+_DEFAULT_RE = re.compile(r"[ \t]*=(?!=)[ \t]*")
+_EXPRESSION_RE = re.compile(
+    r"(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*[(\[]|process\.env\.[A-Za-z_]\w*|os\.environ(?![\w-])"
+    r"|%[A-Za-z_]\w*%(?![\w%]))",
+    re.A,
+)
+_DOTTED_RE = re.compile(r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*", re.A)
+_LITERAL_RE = re.compile(r"([\"'])((?:(?!\1)[^\r\n])*)\1")
+_ASSIGNED_LITERAL_RE = re.compile(r"=[ \t]*(?:\"[^\"\r\n]|'[^'\r\n])")
+_UPPER_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
+#: how much of an expression's line is looked at for a literal
+_CODE_LINE = 512
+
+
+def _holds_literal(rest: str) -> bool:
+    """A quoted literal that is being assigned, or has a digit and is no variable's name."""
+    if _ASSIGNED_LITERAL_RE.search(rest):
+        return True
+    return any(
+        any(c in "0123456789" for c in m.group(2)) and not _UPPER_NAME_RE.fullmatch(m.group(2))
+        for m in _LITERAL_RE.finditer(rest)
+    )
+
+
+def _is_code(text: str, start: int, value: str, key: str, depth: int = 0) -> bool:
+    if text[start - 1 : start] in ('"', "'"):
+        return False  # a quoted literal
+    if a := _ANNOTATION_RE.match(text, start):
+        d = _DEFAULT_RE.match(text, a.end())
+        if d is None:
+            return True
+        pos = d.end()
+        if text[pos : pos + 2] in ('""', "''") or text[pos : pos + 1] in ("", "\r", "\n"):
+            return True
+        # "password: str = x": x is judged as the key's value
+        m = _DOTTED_RE.match(text, pos)
+        word = m.group(0) if m else ""
+        return depth == 0 and _is_code(text, pos, word, key, 1)
+    name = key.rsplit(".", 1)[-1]
+    same = _DOTTED_RE.fullmatch(value) is not None and value.rsplit(".", 1)[-1] == name
+    if not (same or _EXPRESSION_RE.match(text, start)):
+        return False
+    rest = text[start : start + _CODE_LINE].split("\n", 1)[0]
+    return not _holds_literal(rest)
 
 
 def _private(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -287,9 +343,15 @@ def _ascii_bounds(rx: str) -> str:
 
 
 def _r(
-    type_: str, rx: str, group: str | int = 0, accept=None, flags: int = 0, rescan: bool = False
+    type_: str,
+    rx: str,
+    group: str | int = 0,
+    accept=None,
+    flags: int = 0,
+    rescan: bool = False,
+    code: bool = False,
 ) -> _Rule:
-    return _Rule(type_, re.compile(_ascii_bounds(rx), flags), group, accept, rescan)
+    return _Rule(type_, re.compile(_ascii_bounds(rx), flags), group, accept, rescan, code)
 
 
 def _matches(rule: _Rule, text: str) -> Iterable[re.Match[str]]:
@@ -385,6 +447,7 @@ _RULES: tuple[_Rule, ...] = (
         "v",
         _is_keyed_secret,
         rescan=True,
+        code=True,
     ),
     # --password value / --api-key=value
     _r(
@@ -466,10 +529,14 @@ class Screener:
         denylist: Iterable[str] | None = None,
         types: Iterable[str] | None = None,
         private_ips_only: bool = False,
+        code_values: bool = False,
     ) -> None:
         self.redact_private_ips = bool(redact_private_ips)
         #: report no public address at all (the prompt check: what must not leave the lab)
         self.private_ips_only = bool(private_ips_only)
+        #: a type name, an expression or the key's own word after "key=" is no secret.  Only for
+        #: judging whether text may leave; redaction and storage stay strict
+        self.code_values = bool(code_values)
         lines = list(denylist or [])
         self._deny = [rx for _, rx in shapes.compile_denylist(lines)]
         self.denylist_terms = len(self._deny)
@@ -525,6 +592,8 @@ class Screener:
                 if rule.accept is not None and not rule.accept(m, text):
                     continue
                 s, e = m.span(rule.group)
+                if rule.code and self.code_values and _is_code(text, s, text[s:e], m.group("k")):
+                    continue
                 add(rule.type, s, e, _normalise(rule.type, m.group(rule.group)))
         for rx in self._deny:
             for m in rx.finditer(text):

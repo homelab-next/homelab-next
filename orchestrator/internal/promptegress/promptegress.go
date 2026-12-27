@@ -82,6 +82,9 @@ type Prompt struct {
 	// Fields is the same call as "name: value" lines (and JSON that a value holds, decoded): every
 	// rule but the raw-log count reads it, which the names would dilute.
 	Fields string
+	// Also is other readings of the same call, judged by every rule: text parts joined as a
+	// translation joins them, and the strings decoded out of JSON that a value holds.
+	Also []string
 	// Unread is a class the caller already knows: Unscannable for content that is not text,
 	// CallShape for a body the caller could not read whole. "" is none.
 	Unread string
@@ -129,17 +132,30 @@ func (s *Settings) CheckPrompt(ctx context.Context, p Prompt) (v Verdict) {
 		return unchecked(Unscannable, true)
 	}
 	counts := map[string]int{}
-	s.scan(ctx, p.Text, counts)
-	if n := rawLog(ctx, p.Text, s); n > 0 {
-		counts[RawLog] = n
-	}
-	if p.Fields != "" {
-		also := map[string]int{}
-		s.scan(ctx, p.Fields, also)
-		for c, n := range also {
+	// the readings are of the same text: a class counts what the reading that finds most finds
+	read := func(text string, prose bool) {
+		if text == "" {
+			return
+		}
+		found := map[string]int{}
+		s.scan(ctx, text, found)
+		if prose {
+			if n := rawLog(ctx, text, s); n > 0 {
+				found[RawLog] = n
+			}
+		}
+		for c, n := range found {
 			counts[c] = max(counts[c], n)
 		}
 	}
+	read(p.Text, true)
+	for _, text := range p.Also {
+		if !utf8.ValidString(text) {
+			return unchecked(Unscannable, true)
+		}
+		read(text, true)
+	}
+	read(p.Fields, false)
 	if ctx.Err() != nil {
 		return unchecked(Error, false)
 	}

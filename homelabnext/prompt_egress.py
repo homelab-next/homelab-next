@@ -259,7 +259,7 @@ def _line_starts(text: str) -> list[int]:
 
 def _detect_screen(text: str, settings: Settings, starts: list[int]) -> Hits:
     out: Hits = {}
-    screener = Screener(types=_SCREEN_CLASSES, denylist=list(settings.denylist))
+    screener = Screener(types=_SCREEN_CLASSES, denylist=list(settings.denylist), code_values=True)
     allow = set(settings.allow)
     for s, e, typ, value in screener.find(text):
         if text[s:e] in allow or value in allow:

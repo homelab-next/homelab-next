@@ -241,8 +241,9 @@ Go (`orchestrator/internal/promptegress`); both pass
 **What is read.** The body as it would be sent (on `/v1/messages`, after translation), before
 credential masking: every name and value at any depth, so system and developer text, messages,
 content parts, names, tool definitions, tool results, tool call arguments (JSON inside a string is
-decoded), `stop`, and any field the gateway does not know. The raw-log count looks at string values
-only. Not judged as prompt text: the `model` alias (it must equal a configured role) and the
+decoded), `stop`, and any field the gateway does not know. Message texts are also read run together,
+as the Anthropic translation joins parts and system texts, so a value split over them is seen. The
+raw-log count looks at string values, decoded ones too. Not judged as prompt text: the `model` alias (it must equal a configured role) and the
 protocol's own `role` and `type` words. Not read: HTTP headers (the gateway forwards none of the
 caller's) and fields the Messages translation drops (they are not sent).
 
@@ -265,7 +266,7 @@ deny-list term that uses `\b`, look-arounds or back references is refused at sta
 clear; the newest `hold_max_items`). With `release_dir` and `operator_uids` too, an operator runs
 `hnx prompt-check held`, `show` and `release <sha256> --by NAME` with `--settings` on that file; the
 same bytes then pass once. The gateway still masks credentials in what it sends. `call-shape` and
-`error` cannot be released. The module sets this up with `gateway_prompt_check_operator_uids`.
+`error` cannot be released. The module sets this up with `gateway_prompt_check_operator_uids: [0]` (root only).
 
 The check costs about 0.5 to 1.5 s for 1 MB of text on a server CPU, and grows with size.
 

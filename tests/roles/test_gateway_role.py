@@ -898,7 +898,7 @@ def test_the_prompt_check_settings_reach_the_container(tmp_path):
     r, v = main(
         tmp_path,
         gateway_prompt_check={"mode": "observe", "denylist": ["amber-orchard"]},
-        gateway_prompt_check_operator_uids=[os.getuid()],
+        gateway_prompt_check_operator_uids=[0],
     )
     assert r.returncode == 0, r.stdout + r.stderr
     svc = compose(tmp_path)["services"]["gateway"]
@@ -912,7 +912,7 @@ def test_the_prompt_check_settings_reach_the_container(tmp_path):
         "denylist": ["amber-orchard"],
         "hold_dir": held,
         "release_dir": release,
-        "operator_uids": [os.getuid()],
+        "operator_uids": [0],
     }
     assert oct(config.stat().st_mode & 0o777) == "0o640" and "amber-orchard" not in r.stdout
     assert oct(Path(held).stat().st_mode & 0o777) == "0o700"
@@ -925,5 +925,12 @@ def test_the_prompt_check_settings_reach_the_container(tmp_path):
 )
 def test_main_refuses_prompt_check_settings_it_does_not_take(tmp_path, bad):
     r, _ = main(tmp_path, gateway_prompt_check=bad)
+    assert r.returncode != 0
+    assert not (tmp_path / "data" / "config" / "prompt-check.json").exists()
+
+
+@pytest.mark.parametrize("uids", [[1000], [0, 1000], ["0"], "0"])
+def test_main_accepts_only_root_as_the_releasing_user(tmp_path, uids):
+    r, _ = main(tmp_path, gateway_prompt_check_operator_uids=uids)
     assert r.returncode != 0
     assert not (tmp_path / "data" / "config" / "prompt-check.json").exists()

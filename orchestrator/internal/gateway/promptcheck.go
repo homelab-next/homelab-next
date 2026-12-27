@@ -117,7 +117,8 @@ type promptReader struct {
 	ctx          context.Context
 	kind         string
 	text, fields strings.Builder
-	unreadable   bool // content that is not text
+	decoded      strings.Builder // strings out of JSON that a value holds
+	unreadable   bool            // content that is not text
 	n            int
 }
 
@@ -146,10 +147,84 @@ func readPrompt(ctx context.Context, kind string, raw, data []byte) (p promptegr
 		return p
 	}
 	p.Text, p.Fields = r.text.String(), r.fields.String()
+	p.Also = joinedReadings(data)
+	if r.decoded.Len() > 0 {
+		p.Also = append(p.Also, r.decoded.String())
+	}
 	if r.unreadable {
 		p.Unread = promptegress.Unscannable
 	}
 	return p
+}
+
+// joinedReadings are the message texts as they can reach a model: the parts of one message and the
+// merged turns of one role run together, and the system texts joined. Only what a join changed is
+// returned. toAnthropic's joins are partJoin and systemJoin.
+func joinedReadings(data []byte) []string {
+	var body struct {
+		Messages []map[string]json.RawMessage `json:"messages"`
+	}
+	if json.Unmarshal(data, &body) != nil {
+		return nil // not a chat: nothing is joined
+	}
+	var turns, turn strings.Builder
+	var system []string
+	last, pieces, systemParts := "", 0, 0
+	flush := func() {
+		if pieces > 1 {
+			turns.WriteString(turn.String())
+			turns.WriteByte('\n')
+		}
+		turn.Reset()
+		pieces = 0
+	}
+	for _, m := range body.Messages {
+		var role string
+		_ = json.Unmarshal(m["role"], &role)
+		text, n := joinedContent(m["content"])
+		if role == "system" || role == "developer" {
+			system = append(system, text)
+			systemParts += n
+			continue
+		}
+		if role != last {
+			flush()
+			last = role
+		} else if turn.Len() > 0 {
+			turn.WriteString(partJoin)
+		}
+		turn.WriteString(text)
+		pieces += n
+	}
+	flush()
+	var out []string
+	if turns.Len() > 0 {
+		out = append(out, turns.String())
+	}
+	if len(system) > 1 || systemParts > 1 {
+		out = append(out, strings.Join(system, systemJoin), strings.Join(system, partJoin))
+	}
+	return out
+}
+
+// joinedContent is a message's content as one text, and the number of pieces it was in.
+func joinedContent(raw json.RawMessage) (string, int) {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s, 1
+	}
+	var parts []struct {
+		Text    string `json:"text"`
+		Refusal string `json:"refusal"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return "", 0
+	}
+	texts := make([]string, 0, len(parts))
+	for _, p := range parts {
+		texts = append(texts, p.Text+p.Refusal)
+	}
+	return strings.Join(texts, partJoin), len(parts)
 }
 
 // value reads the next value. name is its key ("" in a list), path the keys above it. forwarded
@@ -168,7 +243,6 @@ func (r *promptReader) value(dec *json.Decoder, name string, path []string, dept
 			return errPromptShape
 		}
 		if name != "" {
-			r.fields.WriteString(name + "\n")
 			path = append(path, name)
 		}
 		if t == '[' {
@@ -188,7 +262,11 @@ func (r *promptReader) value(dec *json.Decoder, name string, path []string, dept
 		if forwarded && r.kind == "embedding" && (name == "input" || len(path) > 0 && path[0] == "input") {
 			r.unreadable = true // token ids are text the check cannot read
 		}
-		r.line(name, t.String())
+		r.line(name, t.String(), false)
+	case bool:
+		r.line(name, strconv.FormatBool(t), false)
+	case nil:
+		r.line(name, "null", false)
 	}
 	return nil
 }
@@ -208,12 +286,14 @@ func (r *promptReader) object(dec *json.Decoder, path []string, depth int, forwa
 			return errPromptShape
 		}
 		seen[k] = true
+		// every name on a line of its own, whatever its value is
+		r.fields.WriteString(k + "\n")
 		if part && k == "type" {
 			var typ string
 			if err := dec.Decode(&typ); err != nil || !textParts[typ] {
 				r.unreadable = true
 			}
-			r.line(k, typ)
+			r.line(k, typ, true)
 			continue
 		}
 		if err := r.value(dec, k, path, depth, forwarded); err != nil {
@@ -227,7 +307,11 @@ func (r *promptReader) object(dec *json.Decoder, path []string, depth int, forwa
 }
 
 func (r *promptReader) str(v, name string, path []string, depth int, forwarded bool) {
-	r.line(name, v)
+	r.line(name, v, true)
+	if !forwarded {
+		r.decoded.WriteString(v)
+		r.decoded.WriteByte('\n')
+	}
 	if forwarded {
 		top := len(path) == 0
 		switch {
@@ -253,14 +337,13 @@ func (r *promptReader) str(v, name string, path []string, depth int, forwarded b
 
 var quoteEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
-// line writes one value into Fields, with its name when it has one, so "password" and its value
-// are seen together.
-func (r *promptReader) line(name, v string) {
-	if name != "" {
+// line writes one value into Fields, with its name when it has one, so "password" and its value are
+// seen together. A string under a name of a secret is quoted: it is a literal, whatever it says.
+func (r *promptReader) line(name, v string, str bool) {
+	if name != "" && !strings.ContainsAny(v, "\r\n") {
 		r.fields.WriteString(name + ": ")
-		if !strings.ContainsAny(v, "\r\n") {
-			r.fields.WriteString(`"` + quoteEscaper.Replace(v) + `"` + "\n")
-			return
+		if str && promptegress.NamesSecret(name) {
+			v = `"` + quoteEscaper.Replace(v) + `"`
 		}
 	}
 	r.fields.WriteString(v)
