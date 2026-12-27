@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import grp
 import importlib.util
 import json
@@ -525,8 +526,8 @@ def test_a_folder_that_was_filled_and_is_empty_now_is_said_for_as_long_as_it_is_
         capsys.readouterr()
         assert mod.main(["--manifest", str(mf)]) == 0
         got = entry_of(export)
-        assert got["count"] == 0 and got["had"] == 2
-        assert "EMPTIED: the folder held 2 file(s)" in got["note"]
+        assert got["count"] == 0 and got["had"] is True
+        assert "EMPTIED: the folder holds no file now" in got["note"]
         assert "EMPTIED" in capsys.readouterr().out
     # a night with the folder gone fails and forgets nothing
     src.rmdir()
@@ -534,10 +535,10 @@ def test_a_folder_that_was_filled_and_is_empty_now_is_said_for_as_long_as_it_is_
     (env / "other").mkdir()
     mf, export = manifest(env, [job, other])
     assert mod.main(["--manifest", str(mf)]) == 1
-    assert entry_of(export)["had"] == 2 and entry_of(export)["stale"] is True
+    assert entry_of(export)["stale"] is True and entry_of(export)["files"] == ["state.tar.gz"]
     src.mkdir()
     assert mod.main(["--manifest", str(mf)]) == 0
-    assert entry_of(export)["had"] == 2
+    assert entry_of(export)["had"] is True
     (src / "c").write_text("z")
     assert mod.main(["--manifest", str(mf)]) == 0
     got = entry_of(export)
@@ -568,6 +569,63 @@ def test_the_last_copy_that_held_something_outlives_every_empty_one(env):
     assert (held("state"), held("state.prev")) == (["tree/b"], ["tree/b"])
 
 
+def test_a_night_that_died_before_the_manifest_loses_no_filled_copy(env, monkeypatch):
+    import tarfile
+
+    def night(filled, dies=False):
+        with contextlib.suppress(FileNotFoundError):
+            (src / "a").unlink()
+        if filled:
+            (src / "a").write_text(filled)
+        with monkeypatch.context() as m:
+            if dies:
+                m.setattr(mod, "record", lambda *_: sys.exit(1))
+            with contextlib.suppress(SystemExit):
+                mod.main(["--manifest", str(mf)])
+
+    def last_held():
+        for folder in ("state", "state.prev"):
+            with tarfile.open(export / folder / "state.tar.gz") as tar:
+                for m in tar:
+                    if m.isfile():
+                        return tar.extractfile(m).read().decode()
+
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    mf, export = manifest(env, [job])
+    night("")
+    night("one", dies=True)
+    night("")
+    assert last_held() == "one" and entry_of(export)["had"] is True
+    night("two")
+    night("", dies=True)
+    night("")
+    (export / "manifest.json").unlink()
+    night("")
+    assert last_held() == "two"
+    # killed between the two renames: the filled copy is the .prev, and nothing is in its place
+    (src / "a").write_text("three")
+    assert mod.main(["--manifest", str(mf)]) == 0
+    mod.shutil.rmtree(export / "state.prev")
+    (export / "state").rename(export / "state.prev")
+    night("")
+    assert last_held() == "three" and entry_of(export)["had"] is True
+
+
+def test_keep_empty_takes_no_link_and_no_folder_of_links_for_an_empty_folder(env):
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    mf, _ = manifest(env, [job])
+    (src / "to").symlink_to("/nowhere")
+    assert mod.main(["--manifest", str(mf)]) == 1
+    (src / "to").unlink()
+    real = env / "real"
+    real.mkdir()
+    src.rmdir()
+    src.symlink_to(real)
+    assert mod.main(["--manifest", str(mf)]) == 1
+
+
 def test_a_folder_copied_before_it_said_keep_empty_is_seen_as_emptied(env):
     mod = load()
     src, job = state_job(env)
@@ -577,7 +635,10 @@ def test_a_folder_copied_before_it_said_keep_empty_is_seen_as_emptied(env):
     (src / "a").unlink()
     mf, export = manifest(env, [{**job, "keep_empty": True}])
     assert mod.main(["--manifest", str(mf)]) == 0
-    assert "EMPTIED: the folder held files" in entry_of(export)["note"]
+    assert (
+        entry_of(export)["note"].startswith("EMPTIED")
+        and (export / "state.prev" / "state.tar.gz").exists()
+    )
 
 
 def test_keep_empty_is_a_bool_and_not_together_with_may_be_empty(env):
