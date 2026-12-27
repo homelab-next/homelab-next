@@ -3,6 +3,34 @@ argument_specs:
   main:
     short_description: 'Install the sensor: package, configuration, rules, HOME_NET from the enrolled guests, the deploy gate (suricata -T), rotation rule, then start it.'
     options:
+      suricata_criteria_config_dir:
+        type: path
+        description: Where the criteria settings file is written.
+        default: /etc/hnx-modules/suricata
+      suricata_criteria_user:
+        type: str
+        description: The account the criteria units run as.
+        default: hnx-suricata
+      suricata_criteria_manage_account:
+        type: bool
+        description: Create that account and its group.
+        default: true
+      suricata_criteria_stopped_minutes:
+        type: int
+        description: No packet counted for this many minutes is a stopped capture.
+        default: 30
+      suricata_criteria_drop_minutes:
+        type: int
+        description: The window over which the drop share is judged.
+        default: 60
+      suricata_criteria_min_packets:
+        type: int
+        description: With fewer packets than this in the window the drop share is not judged.
+        default: 1000
+      suricata_criteria_max_rules_failed:
+        type: int
+        description: Rules the running engine may fail to load.
+        default: 0
       suricata_logical_id: &id001
         type: str
         description: The instance's registry id (the service row the site binds, e.g. sensor).

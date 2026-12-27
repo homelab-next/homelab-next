@@ -119,7 +119,7 @@
         mode: "0644"
       vars:
         suricata_placeholder_groups: >-
-          {{ (lookup('ansible.builtin.file', role_path ~ '/../../../../ansible/roles/suricata_enroll/vars/main.yml')
+          {{ (lookup('ansible.builtin.file', role_path ~ '/../suricata_enroll/vars/main.yml')
               | from_yaml).suricata_enroll_standard_groups }}
       when: >-
         not suricata_groups_now.stat.exists
@@ -133,12 +133,13 @@
     - name: The address groups besides HOME_NET, with this sensor's EXTERNAL_NET
       ansible.builtin.set_fact:
         suricata_address_groups: >-
-          {{ (lookup('ansible.builtin.file', role_path ~ '/../../../../ansible/roles/suricata_enroll/vars/main.yml')
+          {{ (lookup('ansible.builtin.file', role_path ~ '/../suricata_enroll/vars/main.yml')
               | from_yaml).suricata_enroll_standard_groups | combine({'EXTERNAL_NET': suricata_external_net}) }}
 
     - name: Generate HOME_NET from the enrolled guests (tested with the whole configuration)
       ansible.builtin.include_role:
-        name: suricata_enroll
+        # by path: a site's roles path names the core's roles, not the module's
+        name: "{{ role_path }}/../suricata_enroll"
       vars:
         suricata_enroll_guests: "{{ suricata_guests }}"
         suricata_enroll_standard_groups: "{{ suricata_address_groups }}"
@@ -285,6 +286,9 @@
 - name: Rotation rule
   ansible.builtin.include_tasks: units.yml
 
+- name: The account and the settings of the module's criteria
+  ansible.builtin.include_tasks: criteria.yml
+
 - name: Start the sensor, or restart it only when its configuration changed
   when: suricata_service_manage | bool
   block:
@@ -304,7 +308,7 @@
     - name: A fresh start read the address groups, so no reload of them is pending
       ansible.builtin.file:
         path: >-
-          {{ suricata_config_dir }}/{{ (lookup('ansible.builtin.file', role_path ~ '/../../../../ansible/roles/suricata_enroll/vars/main.yml')
+          {{ suricata_config_dir }}/{{ (lookup('ansible.builtin.file', role_path ~ '/../suricata_enroll/vars/main.yml')
               | from_yaml).suricata_enroll_pending_file }}
         state: absent
       when: suricata_conf is changed or (suricata_was_active.rc | default(1)) != 0

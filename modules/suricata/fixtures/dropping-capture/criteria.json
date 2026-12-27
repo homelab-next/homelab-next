@@ -1,0 +1,12 @@
+{
+  "eve": "eve.jsonl",
+  "rules": "suricata.rules",
+  "now": 1767225600,
+  "rules_mtime": 1766505600,
+  "stopped_minutes": 30,
+  "drop_minutes": 60,
+  "min_packets": 1000,
+  "max_drop_ratio": 0.05,
+  "max_rules_age_hours": 72,
+  "max_rules_failed": 0
+}

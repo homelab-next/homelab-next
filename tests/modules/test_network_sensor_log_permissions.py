@@ -16,8 +16,9 @@ def test_the_log_root_and_every_capture_directory_are_not_world_accessible():
     by_name = {t["name"]: t for t in tasks}
     root = by_name["Create the build and log directories"]
     modes = [i["mode"] for i in root["loop"] if i["path"].endswith("_log_root }}")]
-    assert modes == ["0750"]
-    assert by_name["Create one log directory per capture"]["ansible.builtin.file"]["mode"] == "0750"
+    # 2750: nothing for others; setgid, so what a capture writes is readable by the criteria's group
+    assert modes == ["2750"]
+    assert by_name["Create one log directory per capture"]["ansible.builtin.file"]["mode"] == "2750"
 
 
 def test_the_capture_runs_under_umask_027_and_still_execs_the_sensor():

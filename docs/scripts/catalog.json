@@ -4099,6 +4099,36 @@
     },
     {
       "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read, or too little has been written yet)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "suricata-criteria",
+      "input_args": [
+        "--config",
+        "--now"
+      ],
+      "inputs": "criteria.json (written by role suricata), the eve log's stats records and the rules file's age",
+      "invariant": [
+        "suricata/capture-running",
+        "suricata/capture-drops",
+        "suricata/rules-current",
+        "suricata/rules-loaded"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line saying what was counted",
+      "owner": "platform",
+      "path": "modules/suricata/checks/suricata-criteria.py",
+      "purpose": "Fail when the sensor's capture stopped, drops too much, runs old rules or could not load some of them.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "metrics written (hnx_network_sensor_up is 0 when the engine did not answer)",
         "2": "the metrics could not be written"
       },
@@ -4925,6 +4955,34 @@
       "status": "active",
       "trigger": [
         "make:gates"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read, or too little has been written yet)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "zeek-criteria",
+      "input_args": [
+        "--config",
+        "--now"
+      ],
+      "inputs": "criteria.json (written by role zeek) and each capture's stats.log",
+      "invariant": [
+        "zeek/capture-running",
+        "zeek/capture-drops"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per capture",
+      "owner": "platform",
+      "path": "modules/zeek/checks/zeek-criteria.py",
+      "purpose": "Fail when a capture of the network monitor stopped or drops too much.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     }
   ]

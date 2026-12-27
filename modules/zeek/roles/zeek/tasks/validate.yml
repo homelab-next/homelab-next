@@ -15,6 +15,11 @@
       - zeek_stats_window | int >= 1
       - zeek_stats_max_age_seconds | int > zeek_stats_interval | int
       - zeek_max_drop_ratio | float > 0 and zeek_max_drop_ratio | float <= 1
+      - zeek_criteria_config_dir is match(zeek_path_pattern)
+      - zeek_criteria_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - zeek_criteria_stopped_minutes | int >= 5 and zeek_criteria_stopped_minutes | int * 60 >= zeek_stats_interval | int * 3
+      - zeek_criteria_drop_minutes | int >= 5 and zeek_criteria_drop_minutes | int * 60 >= zeek_stats_interval | int * 3
+      - zeek_criteria_min_packets | int >= 0
       - zeek_container_memory is match('^[1-9][0-9]{0,5}[mg]\\Z')
       - zeek_logrotate_max_size is match('^[1-9][0-9]{0,3}[MG]\\Z')
       - zeek_logrotate_keep | int >= 1

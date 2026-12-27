@@ -291,8 +291,7 @@ installs one host role's rendered units, the check scripts they name (root-owned
 render; docs/modules/contributes.md), the results and state directories (setgid, group-writable) and the
 reader account whose only key line is `restrict,command="hnx-status-reader --dir <results dir>"`.
 Not built: the OpenBao-issued SSH certificate for the hub's pull account (the pull uses the static key,
-`status_hub_pull_key_ref`), and the criteria of the two network-capture modules, lake-writer and alert-intake
-(only source-census and velociraptor contribute criteria today).
+`status_hub_pull_key_ref`), and the criteria of lake-writer and alert-intake.
 
 ## 3. Views (`examples/status/views.yml`)
 

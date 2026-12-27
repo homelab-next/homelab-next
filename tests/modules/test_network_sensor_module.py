@@ -109,11 +109,14 @@ def test_the_public_tree_loads_clean(capsys):
 
 
 @pytest.mark.static
-def test_the_module_contributes_one_role_one_row_and_no_credential():
+def test_the_module_contributes_its_two_roles_one_row_and_no_credential():
     manifest = ld.load_yaml(MODULE / "module.yml")
-    assert sorted(p.name for p in (MODULE / "roles").iterdir()) == [MID]
+    assert sorted(p.name for p in (MODULE / "roles").iterdir()) == [MID, f"{MID}_enroll"]
     assert not any(p.is_symlink() for p in MODULE.rglob("*"))
-    assert [c["file"] for c in manifest["contributes"]["roles"]] == [f"roles/{MID}"]
+    assert [c["file"] for c in manifest["contributes"]["roles"]] == [
+        f"roles/{MID}",
+        f"roles/{MID}_enroll",
+    ]
     assert manifest["credentials"] == []
     assert list(manifest["provides"]["slots"]) == ["network-sensor"]
     assert manifest["provides"]["slots"]["network-sensor"]["provisional"] is True

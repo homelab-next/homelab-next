@@ -66,6 +66,9 @@ def _invocation(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False,
         # read the remote command lines Ansible prints, which a piped module does not have
         ANSIBLE_PIPELINING="False" if verbose else "True",
     )
+    if not (ANSIBLE / "roles" / role).is_dir():  # a module's role: its folder joins the roles path
+        where = [p.parent for p in ROOT.glob(f"modules/*/roles/{role}")]
+        run_env["ANSIBLE_ROLES_PATH"] = os.pathsep.join(map(str, [ANSIBLE / "roles", *where]))
     run_env.update(env or {})  # after the defaults: a test may set its own pipelining
     cmd = ["ansible-playbook", "-i", "localhost,", "-e", f"@{ev}", str(pb)]
     if verbose:
@@ -349,3 +352,30 @@ def _run_case_chunk(tmp_path, tag, role, tasks_from, base_vars, overrides, env):
     return [
         (c["failed"], c["msg"]) for c in json.loads((tmp_path / f"cases{tag}.json").read_text())
     ]
+
+
+def host_writes_into_mounts(unit_text: str, engine: str) -> tuple[list[str], list[str]]:
+    """``(mounted, offending)`` of one unit: the host folders its container mounts writable, and the lines by which the
+    host (not the engine) names a path below one of them.  A container can plant a link there that root then follows."""
+    text = unit_text.replace("\\\n", " ").replace("%S", "/var/lib")
+    mounted = [
+        m.group(1)
+        for m in re.finditer(r"(?:^|\s)(?:-v|--volume)[ =](/[^:\s]*):[^:\s]+(?::([\w,]+))?", text)
+        if "ro" not in (m.group(2) or "").split(",")
+    ]
+    offending = []
+    for line in text.splitlines():
+        key, eq, value = line.partition("=")
+        if not eq or line.startswith("#"):
+            continue
+        if key.startswith("Exec"):
+            if value.lstrip("-@+!:").split()[0] == engine:
+                continue
+        elif key in ("StateDirectory", "LogsDirectory"):
+            base = "/var/lib" if key == "StateDirectory" else "/var/log"
+            value = " ".join(f"{base}/{v}" for v in value.split())
+        elif key not in ("WorkingDirectory", "StandardOutput", "StandardError", "ReadWritePaths"):
+            continue
+        if any(re.search(re.escape(path) + r"(?![\w.-])", value) for path in mounted):
+            offending.append(line)
+    return mounted, offending
