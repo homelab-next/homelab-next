@@ -1321,8 +1321,11 @@ def _step(entry: dict[str, Any] | None, rec: Mapping[str, Any]) -> dict[str, Any
                 out[name] = rec[name]
     waiting = (entry or {}).get("suggestion")
     decided = rec.get("by") and rec.get("reason") in ("approved", "rejected")
-    if waiting and "suggestion" not in out and not decided:  # only a person ends it
+    # a write of the same live entry keeps it waiting; a retire or a fresh add ends it
+    if waiting and "suggestion" not in out and not decided and op not in ("retire", "add"):
         out["suggestion"] = waiting
+    if (out.get("suggestion") or {}).get("ended"):  # a purge ended it (end_suggestion)
+        del out["suggestion"]
     rejected = rec.get("rejected") or (entry or {}).get("rejected")
     if rejected:  # outlives a retire and a later add
         out["rejected"] = list(rejected)
@@ -2333,8 +2336,6 @@ def pending_revisions(stored: Mapping[str, Any]) -> list[dict[str, Any]]:
                     row["changed_since"] = {"suggested_at_rev": s["at_rev"], **base}
                 if "replaces" in s:
                     row["replaces"] = dict(s["replaces"])
-                if s["what"] == "change" and "value" not in s:
-                    row["purged"], proposed = True, None
                 if e.get("pending"):  # a suggestion replaces what was pending
                     row["drops_pending"] = True
             else:
@@ -2400,9 +2401,6 @@ def operator_review(
         rev = max(cur["rev"], high.get(scope, 0)) + 1
         s = cur.get("suggestion")
         if approved:
-            if row.get("purged"):
-                raise ReviewError(["the proposed value was purged, so there is nothing to "
-                                   "approve: reject it"], "deny")  # fmt: skip
             closure = row["closure"]
             if deny.reaches(closure) or transcript_denied(stored["exposure"], closure, deny):
                 raise ReviewError(["a pending revision rests on a retracted source; reject it"],
@@ -2547,6 +2545,31 @@ def operator_restore(
         stored["entries"][scope][key] = _step(cur, rec)
         restored.append({"scope": scope, "key": key, "rev": rev})
     return restored, missing
+
+
+def end_suggestion(stored: Stored, scope: str, key: str, why: str) -> None:
+    """End, in place, the suggestion waiting on ``scope/key``: its record says ``ended``, which
+    the fold and ``history`` read."""
+    waiting = stored["entries"].get(scope, {}).get(key, {}).get("suggestion")
+    if not waiting:
+        return
+    for r in state_records(stored):
+        if (r["scope"], r["key"], r["rev"]) == (scope, key, waiting["at_rev"]):
+            r["suggestion"] = {**r["suggestion"], "ended": why}
+
+
+def _mark_ended(records: list[Record]) -> None:
+    """For ``history``: say on each retire or add that it ended a waiting suggestion."""
+    waiting: Mapping[str, Any] | None = None
+    for r in records:
+        s = r.get("suggestion")
+        if s:
+            waiting = None if s.get("ended") else s
+        elif r.get("by") and r.get("reason") in ("approved", "rejected"):
+            waiting = None
+        elif waiting and r["op"] in ("retire", "add"):
+            r["ends_suggestion"] = {"what": waiting["what"], "at_rev": waiting["at_rev"]}
+            waiting = None
 
 
 def scrub_digest(records: Iterable[Record], digest: str, token: str) -> None:
@@ -3033,6 +3056,7 @@ class MemoryStore:
         shown, withheld = _readable(profile, [r for r in log_ if r["key"] == key])
         if not shown:
             return {"records": [], "withheld": _readable(profile, log_)[1]}
+        _mark_ended(shown)
         # a value a pass only proposed is the operator's to see (review), never a run's
         for r in shown:
             if "value" in (r.get("suggestion") or {}):

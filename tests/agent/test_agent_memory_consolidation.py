@@ -896,16 +896,52 @@ def test_the_run_that_wrote_a_hypothesis_does_not_confirm_it(world):
     world.consolidate(confirm)
 
 
-def test_a_purged_proposal_cannot_be_approved(world, tmp_path):
+def test_a_retire_and_a_fresh_add_end_the_waiting_suggestion(world, tmp_path):
+    world.note("a", "A")
+    world.consolidate(up("retire", "a", reason="contradicted", expect=world.rev("a")))
+    [old] = world.review(tmp_path)
+    world.run(up("retire", "a"))
+    world.run(up("add", "a", "NEW", [uid(1)]))
+    assert world.review(tmp_path) == []
+    with pytest.raises(MemoryAdminError, match="does not match"):
+        world.review(tmp_path, approve=[old])
+    assert (world.entry("a")["status"], world.entry("a")["value"]) == ("live", "NEW")
+    records = world.store.history(world.profile, "analyst", "a")["records"]
+    [ended] = [r for r in records if "ends_suggestion" in r]
+    assert ended["op"] == "retire" and ended["ends_suggestion"]["what"] == "retirement"
+
+
+@pytest.mark.parametrize("purged", ["PROPOSED", "A"])
+def test_a_purge_ends_the_waiting_suggestion(world, tmp_path, purged):
     world.note("a", "A")
     world.consolidate(up("replace", "a", "PROPOSED", reason="corrected", expect=world.rev("a")))
-    world.admin().purge(world.profile["id"], digest("PROPOSED"), "leaked", by=operator(tmp_path))
-    [row] = world.review(tmp_path)
+    [old] = world.review(tmp_path)
+    world.admin().purge(world.profile["id"], digest(purged), "leaked", by=operator(tmp_path))
+    assert world.review(tmp_path) == []
     before = world.entry("a")
-    with pytest.raises(MemoryAdminError, match="purged"):
-        world.review(tmp_path, approve=[row])
+    with pytest.raises(MemoryAdminError, match="does not match"):
+        world.review(tmp_path, approve=[old])
     assert world.entry("a") == before
-    assert world.review(tmp_path, reject=[row]) == []
+    records = world.store.history(world.profile, "analyst", "a")["records"]
+    # the line that says so: on the suggestion itself, or on the retire the purge made
+    said = [r for r in records if "ends_suggestion" in r or "ended" in r.get("suggestion", {})]
+    assert len(said) == 1
+    stored = world.backend.load(world.profile["id"])
+    assert fold(state_records(stored))["analyst"]["a"].get("suggestion") is None
+
+
+def test_a_run_that_only_verified_an_entry_does_not_confirm_it(world):
+    world.run(up("add", "a", "A", [uid(1)]))
+    world.run(up("verify", "a", sources=[uid(2)]), findings=(2,))
+    confirm = up("verify", "a", reason="confirmed", expect=world.rev("a"))
+    world.refused("source", confirm, transcripts=[world.transcript(pack_id=world.last_pack)])
+
+
+def test_the_stated_limit_a_clock_wrong_for_hours_with_a_write_between_expires(world):
+    world.run(up("add", "a", "A", [uid(1)]))
+    world.clock.tick(days=400)
+    world.later()  # a write under the wrong clock, then two more wrong hours
+    assert world.store.expire(world.profile) == 1
 
 
 def test_review_end_to_end_through_the_command(tmp_path, monkeypatch, capsys):

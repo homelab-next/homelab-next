@@ -1123,9 +1123,10 @@ In an opted-in profile's own scopes:
   one as a note from a later transcript, and proposes a promotion. A correction, retirement, merge
   or demotion is stored beside the entry as a suggestion and changes nothing. So is a merge that
   adds sources to an index entry. A merge that changes nothing writes no revision. A run that
-  wrote an entry cannot be what confirms it.
+  wrote an entry cannot be what confirms it, a run that only verified it included.
 - **A suggestion waits** until the operator decides it or a newer one replaces it, which says
-  what it replaced. Other writes keep it; the review then shows that the entry changed.
+  what it replaced. Other writes keep it; the review then shows that the entry changed. A retire,
+  a fresh add or a purge of the key ends it, and `history` says so.
 - **Review.** `hnx agent memory review OWNER` lists promotions and suggestions.
   `--approve scope/key@rev=sha256:… --apply` decides them, `--reject` refuses them for good.
   At most `max_pending` changes of the index wait at once; past that a pass is refused and the
@@ -1133,7 +1134,8 @@ In an opted-in profile's own scopes:
 - **Expiry.** A hypothesis older than `hypothesis_ttl` leaves every memory block at once and is
   retired after a later pass, or goes back to its shadow. `MemoryStore.expire` does the same, at
   most 500 in one call. It retires only what had also expired at a time the store recorded an
-  hour or more before, so one wrong clock retires nothing.
+  hour or more before, so one jump of the clock retires nothing; a clock that stays wrong for
+  over an hour while the store is written to does expire entries.
   Entries from before the opt-in start their clocks at the first pass, spread over one ttl.
 - **What may be shown.** `MemoryStore.index_entries` returns approved index entries only.
 - **Retraction** follows the transcripts a pass cited, and undoes a retirement that rested on a

@@ -676,3 +676,8 @@ Where step 3 differs from the text above:
   what had also expired at a time the log recorded an hour or more before. An entry therefore
   outlives its ttl until the store is written to again, hidden from every memory block meanwhile.
 - **The cursor** moves only for a pass whose report is `ok`.
+- **What ends a suggestion.** Besides a decision or a newer suggestion: a retire, a fresh add or a
+  purge of the key, so an approval can never act on a different entry under the same name.
+- **A verifying run does not confirm.** Its pack is on the entry's record, like a writing run's.
+- **The limit of the expiry check.** It covers one jump of the clock. A clock that stays wrong for
+  over an hour while the store is written to does expire entries, and nothing brings them back.

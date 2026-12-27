@@ -74,6 +74,7 @@ from homelabnext.agent.memory import (
     Record,
     ReviewError,
     Stored,
+    end_suggestion,
     fold,
     last_record,
     log_clock,
@@ -891,6 +892,7 @@ def _purge(
     if digest:
         scrub_digest(state_records(stored), digest, token)
     for h in hits:
+        end_suggestion(stored, h["scope"], h["key"], "purge")
         recs = [
             r for r in state_records(stored) if (r["scope"], r["key"]) == (h["scope"], h["key"])
         ]
