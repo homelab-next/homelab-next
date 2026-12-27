@@ -50,6 +50,13 @@ exports:
 # Plain words for the signed-in pages, never part of the public status document: what each part is
 # called and does, and per source what is missing, what an empty answer or one of its readings means.
 words:
+  # the site's own text in the task of an agent the hub sends (docs/status.md, "Send an agent")
+  sent_agents:
+    all: |
+      The read-only checks you may run are listed in your notes under "checks".
+      Times in this lab are UTC.
+    agents:
+      host-health: Start with the free space and the last restarts of the machine.
   modules:
     invariants:
       title: Standing checks

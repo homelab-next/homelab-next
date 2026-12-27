@@ -373,14 +373,20 @@ def words_problems(
     doc: Mapping[str, Any], specs: Sequence[SourceSpec] | None, registry: Registry | None = None
 ) -> list[str]:
     """The cross-checks of the optional ``words`` block: a module or source it names is
-    registered, so that a renamed one does not quietly lose its words, and a source's seat is one
-    of the block's seats.  A module or source without words is no problem: it is named from its
+    registered, so that a renamed one does not quietly lose its words, a source's seat is one
+    of the block's seats, and a text for a sent agent is for one that a source names.  A module or source without words is no problem: it is named from its
     id."""
     words = doc.get("words") or {}
     seats = [
         f"words sources {name}: seat {said['seat']!r} has no words in words.seats"
         for name, said in sorted((words.get("sources") or {}).items())
         if "seat" in said and said["seat"] not in (words.get("seats") or {})
+    ]
+    agents = {said.get("agent") for said in (words.get("sources") or {}).values()}
+    seats += [
+        f"words sent_agents: no source names the agent {agent!r}"
+        for agent in sorted((words.get("sent_agents") or {}).get("agents") or {})
+        if agent not in agents
     ]
     if specs is None:
         return seats

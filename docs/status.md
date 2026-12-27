@@ -2069,6 +2069,31 @@ untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outsid
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
 
+The task asks for a short answer to this one item: it says that this is not the agent's scheduled
+round, and asks for the cause first (or that it was not found, and what would be needed), then what
+was checked, then what to do. A fix comes as a request to approve; a step that only the person can
+take is written out.
+
+**The site's own text** (views 1.29, optional) is for what every sent agent should know, such as
+which read-only checks the site offers it:
+
+```yaml
+words:
+  sent_agents:
+    all: |                    # every agent the sender sends, at most 600 characters
+      The read-only checks you may run are listed in your notes under "checks".
+    agents:                   # one agent alone, after `all`, at most 300 characters each
+      host-health: Start with the free space and the last restarts of the machine.
+```
+
+It stands in the task under "From this site, for every agent it sends:", outside the envelope, as
+it is the site's own. No page or app shows it, and the public status document never holds it. It may
+have line breaks, and neither `<`, `>` nor a template marker; `hnx status views check` also refuses a
+key under `agents` that no source names as its agent. The limits leave room in the task's 4000
+characters for the longest facts: where it would not fit, the reading's own text is cut shorter
+(never under 100 characters), not the site's. A card of readings from many sources holds a line per
+source as well and can still be too long, which is answered `refused`.
+
 **The job of a second send** has the hash of the same input and the run id it follows as its key, so
 a repeated press or an unconfirmed send asked again makes no further job. Its task says, in the hub's
 own words, that an agent was sent for this same failure before, with that run's id and how long ago,
