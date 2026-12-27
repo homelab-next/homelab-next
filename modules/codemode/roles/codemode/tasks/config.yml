@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# The search index (which actions each profile holds), the health probe, the unit and the limits of
+# the slice the programs' scopes live in. No secret is written here: the service holds none.
+- name: The search index
+  ansible.builtin.include_tasks: index.yml
+
+- name: Install the health probe
+  ansible.builtin.copy:
+    src: probe.py
+    dest: "{{ codemode_probe_file }}"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+
+- name: The directory of the runner slice's drop-in
+  ansible.builtin.file:
+    path: "{{ codemode_unit_dir }}/user-{{ codemode_uid }}.slice.d"
+    state: directory
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0755"
+
+- name: Write the units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ codemode_unit_dir }}/{{ item.dest }}"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+  loop:
+    - {src: codemode.service.j2, dest: "{{ codemode_unit }}"}
+    - {src: codemode-slice.conf.j2, dest: "user-{{ codemode_uid }}.slice.d/50-hnx-codemode.conf"}
+  loop_control:
+    label: "{{ item.dest }}"

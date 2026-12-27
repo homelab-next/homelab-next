@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# What the role does not bring itself: systemd, user namespaces and the runtime release. Whether the box
+# can be made is the service's own test, at every start (it refuses to start otherwise).
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for systemd on the host
+      ansible.builtin.stat:
+        path: /run/systemd/system
+      register: codemode_systemd_stat
+    - name: The host runs systemd
+      ansible.builtin.assert:
+        that: codemode_systemd_stat.stat.isdir | default(false)
+        fail_msg: "codemode: the host does not run systemd"
+    - name: Ask how many user namespaces the kernel allows
+      ansible.builtin.command:
+        argv: [cat, /proc/sys/user/max_user_namespaces]
+      register: codemode_userns
+      changed_when: false
+      check_mode: false
+    - name: User namespaces are on
+      ansible.builtin.assert:
+        that: codemode_userns.stdout | trim | int > 0
+        fail_msg: "codemode: user namespaces are off (user.max_user_namespaces is 0): bubblewrap cannot make its box"
+    - name: The runtime release's interpreter can import the service and the executor
+      ansible.builtin.command:
+        argv: ["{{ codemode_runtime_python }}", -I, -c, "import homelabnext.codemode.service, homelabnext.codemode.bwrap_executor"]
+      register: codemode_runtime_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: It can
+      ansible.builtin.assert:
+        that: codemode_runtime_probe.rc == 0
+        fail_msg: >-
+          codemode: {{ codemode_runtime_python }} cannot import the Code Mode runner (exit
+          {{ codemode_runtime_probe.rc }}); apply the hnx_runtime role to this guest first
+  tags: [readiness]

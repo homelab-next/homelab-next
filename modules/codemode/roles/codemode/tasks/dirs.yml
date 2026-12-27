@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# The data root is root's and traversable (the links' keys and the inbound home are below it, each
+# closed by its own mode); state/ is the runner's alone, as `serve` requires.
+- name: The module's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ codemode_config_dir }}", owner: "{{ codemode_root_owner }}", group: "{{ codemode_root_owner }}", mode: "0755"}
+    - {path: "{{ codemode_data_root }}", owner: "{{ codemode_root_owner }}", group: "{{ codemode_root_owner }}", mode: "0755"}
+    - {path: "{{ codemode_state_dir }}", owner: "{{ codemode_user }}", group: "{{ codemode_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Keep the listen socket's directory across restarts
+  ansible.builtin.copy:
+    dest: "{{ codemode_tmpfiles_dir }}/hnx-{{ codemode_logical_id }}.conf"
+    content: "d {{ codemode_run_dir }} 0750 {{ codemode_user }} {{ codemode_inbound_group }} -\n"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+
+- name: Create it now
+  ansible.builtin.command:
+    argv: [systemd-tmpfiles, --create, "{{ codemode_tmpfiles_dir }}/hnx-{{ codemode_logical_id }}.conf"]
+  changed_when: false
+  when: codemode_systemd_manage | bool and not ansible_check_mode
+
+# A program runs in a scope of the runner's own user manager, which must run with nobody signed in.
+- name: The runner's user manager runs without a login
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ codemode_user }}"]
+    creates: "/var/lib/systemd/linger/{{ codemode_user }}"
+  when: codemode_systemd_manage | bool

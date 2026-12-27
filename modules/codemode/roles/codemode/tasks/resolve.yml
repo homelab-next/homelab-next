@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service is told which uids may connect to it, and reaches its user manager under /run/user/<uid>.
+- name: Look up the runner's and the inbound login's uid
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ item }}"
+    fail_key: "{{ not ansible_check_mode }}"  # a first --check run has no accounts yet
+  loop: ["{{ codemode_user }}", "{{ codemode_inbound_user }}"]
+  register: codemode_passwd
+  no_log: true  # reads getent_passwd (RL011)
+  check_mode: false  # read-only
+
+- name: Keep the two uids
+  ansible.builtin.set_fact:
+    codemode_uid: "{{ (codemode_passwd.results[0].ansible_facts.getent_passwd[codemode_user] or ['', '0'])[1] }}"
+    codemode_inbound_uid: "{{ (codemode_passwd.results[1].ansible_facts.getent_passwd[codemode_inbound_user] or ['', '0'])[1] }}"
+  no_log: true

@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# The two broker logins (docs/codemode.md, CM-8a): the service holds a runner socket and a sandbox
+# socket, each a role broker_link whose every connection is one ssh login to the broker host. Only the
+# runner's account may open them (mode 0600), and their directories are root's: `serve` refuses a
+# socket in a directory that someone else owns.
+- name: The runner login's link
+  ansible.builtin.include_role:
+    name: broker_link
+  vars: &link
+    broker_link_name: "{{ codemode_runner_link }}"
+    broker_link_host: "{{ codemode_broker_address }}"
+    broker_link_ssh_user: "{{ codemode_broker_runner_login }}"
+    broker_link_ssh_port: "{{ codemode_broker_ssh_port | int }}"
+    broker_link_host_key: "{{ codemode_broker_host_key }}"
+    broker_link_key_ref: "{{ codemode_runner_key_ref }}"
+    broker_link_socket_dir: "{{ codemode_runner_link_dir }}"
+    broker_link_socket_dir_owner: "{{ codemode_root_owner }}"
+    broker_link_socket_user: "{{ codemode_user }}"
+    broker_link_socket_mode: "0600"
+    broker_link_user: "{{ codemode_runner_link_user }}"
+    broker_link_group: "{{ codemode_runner_link_user }}"
+    broker_link_state_dir: "{{ codemode_data_root }}/link-run"
+    broker_link_max_connections: 16
+    broker_link_unit_dir: "{{ codemode_unit_dir }}"
+    broker_link_tmpfiles_dir: "{{ codemode_tmpfiles_dir }}"
+    broker_link_systemctl_cli: /usr/bin/systemctl
+    broker_link_start: "{{ codemode_systemd_manage | bool }}"
+    broker_link_accounts: "{{ codemode_manage_accounts | bool }}"
+    broker_link_root_owner: "{{ codemode_root_owner }}"
+
+- name: The sandbox login's link
+  ansible.builtin.include_role:
+    name: broker_link
+  vars:
+    <<: *link
+    broker_link_name: "{{ codemode_sandbox_link }}"
+    broker_link_ssh_user: "{{ codemode_broker_sandbox_login }}"
+    broker_link_key_ref: "{{ codemode_sandbox_key_ref }}"
+    broker_link_socket_dir: "{{ codemode_sandbox_link_dir }}"
+    broker_link_user: "{{ codemode_sandbox_link_user }}"
+    broker_link_group: "{{ codemode_sandbox_link_user }}"
+    broker_link_state_dir: "{{ codemode_data_root }}/link-box"

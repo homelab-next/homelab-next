@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Install (and converge) the Code Mode sandbox host on the guest the site placed the module's `server`
+# role on. Needs the runtime release (role hnx_runtime) on the guest and the two logins on the broker host.
+#   ansible-playbook -i <inventory with --selection> modules/codemode/playbooks/install.yml
+- name: Install the Code Mode sandbox host
+  hosts: mod_codemode_server
+  become: true
+  pre_tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: codemode
+        tasks_from: readiness
+      tags: [mod_codemode]
+  roles:
+    - role: codemode
+      tags: [mod_codemode]

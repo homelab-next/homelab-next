@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+# Four accounts, one job each: the runner (the service, and so every program in its box), the inbound
+# login (one key, one command: the service's socket) and one per broker link (its ssh).
+- name: The runner's and the inbound login's groups
+  ansible.builtin.group:
+    name: "{{ item }}"
+    system: true
+  loop: "{{ [codemode_group, codemode_inbound_group] + ([codemode_ssh_group] if codemode_ssh_group != '' else []) }}"
+  when: codemode_manage_accounts | bool
+
+# It is in the inbound group only to give the socket that group (chown needs the membership).
+- name: The runner's account (no shell)
+  ansible.builtin.user:
+    name: "{{ codemode_user }}"
+    group: "{{ codemode_group }}"
+    groups: ["{{ codemode_inbound_group }}"]
+    append: true
+    system: true
+    create_home: false
+    home: "{{ codemode_data_root }}"
+    shell: /usr/sbin/nologin
+    password: "!"
+  when: codemode_manage_accounts | bool
+
+# a login shell is needed for sshd to run the forced command; the password stays locked
+- name: The inbound login's account
+  ansible.builtin.user:
+    name: "{{ codemode_inbound_user }}"
+    group: "{{ codemode_inbound_group }}"
+    groups: "{{ [codemode_ssh_group] if codemode_ssh_group != '' else omit }}"
+    append: "{{ codemode_ssh_group != '' }}"
+    system: true
+    create_home: false
+    home: "{{ codemode_inbound_home }}"
+    shell: /bin/sh
+    password: "!"
+  when: codemode_manage_accounts | bool
+
+# the firewall table names the link users, so they exist before it is loaded (role broker_link keeps them)
+- name: The link users' groups
+  ansible.builtin.group:
+    name: "{{ item }}"
+    system: true
+  loop: ["{{ codemode_runner_link_user }}", "{{ codemode_sandbox_link_user }}"]
+  when: codemode_manage_accounts | bool
+
+- name: The link users (no shell, no home)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    group: "{{ item }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+  loop: ["{{ codemode_runner_link_user }}", "{{ codemode_sandbox_link_user }}"]
+  when: codemode_manage_accounts | bool
