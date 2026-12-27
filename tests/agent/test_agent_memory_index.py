@@ -4,6 +4,7 @@
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -16,18 +17,25 @@ from agent_support import (
     uid,
     write_policy_lock,
 )
-from memory_admin_support import operator
+from memory_admin_support import RUNTIME_UID, operator, operators_file, trusted
 from memory_index_support import ROLES, T0, backend, profile, record
 
 from homelabnext.agent import AgentError, SpecError, assemble_pack, memory_index
 from homelabnext.agent.cli import main as agent_cli
 from homelabnext.agent.compiler import _VERIFIED
 from homelabnext.agent.consolidation import digest
-from homelabnext.agent.memory import FileBackend, MemoryStore
+from homelabnext.agent.memory import TRANSCRIPT_PREFIX, FileBackend, MemoryStore
 from homelabnext.agent.memory_index import IndexFiles, check, load, render, serialise, size_bound
-from homelabnext.memory_admin import MemoryAdmin
+from homelabnext.memory_admin import MemoryAdmin, MemoryAdminError, cli
 
 GOLDEN = Path(__file__).parent / "fixtures" / "memory_index"
+
+
+@pytest.fixture(autouse=True)
+def _trusted_above_tmp(tmp_path, monkeypatch):
+    """/tmp is writable by all: the ownership walk stops above the test's own directory."""
+    monkeypatch.setattr(memory_index, "_TRUST_ABOVE", tmp_path.parent)
+    tmp_path.chmod(0o755)
 
 
 def store(prof, records, **kw):
@@ -216,7 +224,7 @@ def test_a_profile_without_memory_index_gets_no_file_and_the_same_outputs(tmp_pa
     out = [s.apply_updates(prof, update, pack=pack, pack_hash=h) for s in (plain, hooked)]
     assert out[0] == out[1]
     assert plain._backend.load(prof["id"]) == hooked._backend.load(prof["id"])
-    assert render(hooked, prof) is None and files.write(prof, hooked) is None
+    assert render(hooked, prof) is None and files.renew(prof, hooked) is None
     assert list(tmp_path.iterdir()) == []
 
 
@@ -233,11 +241,11 @@ def test_a_pack_without_an_index_is_the_pack_as_before():
 def test_the_file_is_renamed_into_place(tmp_path, monkeypatch):
     prof = profile()
     files = IndexFiles(tmp_path, store(prof, some()))
-    path = files.write(prof)
+    path = files.renew(prof)
     moved = []
     real = os.replace
     monkeypatch.setattr(os, "replace", lambda a, b: (moved.append((a, b)), real(a, b)))
-    files.write(prof)
+    files.renew(prof)
     [(source, target)] = moved
     assert Path(target) == path and Path(source).parent == tmp_path and Path(source) != path
     assert path.name == "profile-reader.json" and path.stat().st_mode & 0o777 == 0o644
@@ -268,7 +276,7 @@ def test_it_is_rendered_after_an_approval(tmp_path):
     prof = profile()
     b = backend(prof, [note()])
     files = IndexFiles(tmp_path, MemoryStore(b, now=lambda: T0), [prof])
-    files.write(prof)
+    files.renew(prof)
     assert text_of(tmp_path) == ""
     admin = MemoryAdmin(b, now=lambda: T0, index=files)
     who = operator(tmp_path)
@@ -281,7 +289,7 @@ def test_it_is_rendered_after_an_approval(tmp_path):
 def test_a_retraction_without_the_profile_removes_the_file(tmp_path):
     prof = profile()
     b = backend(prof, some())
-    IndexFiles(tmp_path, MemoryStore(b, now=lambda: T0)).write(prof)
+    IndexFiles(tmp_path, MemoryStore(b, now=lambda: T0)).renew(prof)
     admin = MemoryAdmin(b, now=lambda: T0, index=IndexFiles(tmp_path))
     who = operator(tmp_path)
     admin.retract(uid(1), "bad", by=who, confirm=admin.dependents(uid(1), by=who)["confirm"])
@@ -291,7 +299,7 @@ def test_a_retraction_without_the_profile_removes_the_file(tmp_path):
 def test_a_file_that_cannot_be_rendered_is_removed(tmp_path, monkeypatch, caplog):
     prof = profile()
     st = store(prof, some(), index=IndexFiles(tmp_path))
-    IndexFiles(tmp_path, st).write(prof)
+    IndexFiles(tmp_path, st).renew(prof)
 
     def broken(*a):
         raise RuntimeError("boom")
@@ -317,8 +325,7 @@ def cli_files(tmp_path, prof):
 
 
 @pytest.fixture
-def trusted_tmp(tmp_path, monkeypatch):
-    monkeypatch.setattr(memory_index, "_TRUST_ABOVE", tmp_path.parent)
+def trusted_tmp(tmp_path):
     return tmp_path
 
 
@@ -449,7 +456,7 @@ def test_memory_index_needs_a_profile_that_sets_it():
 
 def test_load_takes_only_this_profiles_file_within_the_bound(tmp_path):
     prof = profile()
-    path = IndexFiles(tmp_path, store(prof, some())).write(prof)
+    path = IndexFiles(tmp_path, store(prof, some())).renew(prof)
     assert load(path, prof)["memory"]
     with pytest.raises(AgentError, match="another profile"):
         load(path, profile(index={"max_entries": 5}))
@@ -469,3 +476,179 @@ def test_the_golden_file_and_bounds():
     assert serialise(doc_of(profile(), some())) == (GOLDEN / "profile-reader.json").read_text()
     for case in json.loads((GOLDEN / "bounds.json").read_text()):
         assert size_bound(case["max_bytes"], case["max_entries"]) == case["bound"]
+
+
+# ------------------------------------------------------------ a purged value never stays
+
+
+def held(tmp_path, owner="reader"):
+    return tmp_path / f"profile-{owner}.json"
+
+
+def test_an_older_render_cannot_land_after_a_newer_one(tmp_path, monkeypatch):
+    prof = profile()
+    old, new = store(prof, [record("a", "PURGED-VALUE", 1)]), store(prof, [record("b", "B", 1)])
+    read, go = threading.Event(), threading.Event()
+    real = memory_index.render
+
+    def slow(st, p):
+        doc = real(st, p)
+        if st is old:  # read, not yet written
+            read.set()
+            go.wait(10)
+        return doc
+
+    monkeypatch.setattr(memory_index, "render", slow)
+    older = threading.Thread(target=IndexFiles(tmp_path).renew, args=(prof, old))
+    older.start()
+    assert read.wait(10)
+    newer = threading.Thread(target=IndexFiles(tmp_path).renew, args=(prof, new))
+    newer.start()
+    newer.join(0.5)
+    go.set()
+    older.join(10)
+    newer.join(10)
+    assert "PURGED-VALUE" not in held(tmp_path).read_text()
+
+
+def two_owners(prof):
+    """``prof`` and a second owner, both holding the value ``SHARED``."""
+    b = backend(prof, [record("a", "SHARED", 1)])
+    backend({"id": "profile:zulu"}, [record("a", "SHARED", 1)], into=b)
+    return b
+
+
+def test_a_purge_that_fails_part_way_still_renders_what_it_purged(tmp_path, monkeypatch):
+    prof = profile()
+    b = two_owners(prof)
+    files = IndexFiles(tmp_path, profiles=[prof])
+    files.renew(prof, MemoryStore(b, now=lambda: T0))
+    held(tmp_path, "zulu").write_text("SHARED")
+    real = b.transact
+
+    def second_fails(owner, fn):
+        if owner == "profile:zulu":
+            raise OSError("disk")
+        return real(owner, fn)
+
+    monkeypatch.setattr(b, "transact", second_fails)
+    admin = MemoryAdmin(b, now=lambda: T0, index=files)
+    with pytest.raises(OSError, match="disk"):
+        admin.purge("*", digest("SHARED"), "leak", by=operator(tmp_path))
+    assert "SHARED" not in held(tmp_path).read_text() and not held(tmp_path, "zulu").exists()
+
+
+def test_a_rerun_of_a_purge_renders_its_targets(tmp_path):
+    prof = profile()
+    b = backend(prof, [record("a", "SHARED", 1)])
+    IndexFiles(tmp_path).renew(prof, MemoryStore(b, now=lambda: T0))
+    who = operator(tmp_path)
+    MemoryAdmin(b, now=lambda: T0).purge(prof["id"], digest("SHARED"), "leak", by=who)
+    assert "SHARED" in held(tmp_path).read_text()  # that run had no index
+    again = MemoryAdmin(b, now=lambda: T0, index=IndexFiles(tmp_path))
+    assert again.purge(prof["id"], digest("SHARED"), "leak", by=who)["purged"] == []
+    assert not held(tmp_path).exists()
+
+
+def test_a_purge_that_cannot_remove_a_file_fails_and_does_the_others(tmp_path):
+    prof = profile()
+    b = two_owners(prof)
+    held(tmp_path).mkdir()  # cannot be unlinked
+    held(tmp_path, "zulu").write_text("SHARED")
+    admin = MemoryAdmin(b, now=lambda: T0, index=IndexFiles(tmp_path))
+    with pytest.raises(MemoryAdminError, match="profile:reader"):
+        admin.purge("*", digest("SHARED"), "leak", by=operator(tmp_path))
+    assert not held(tmp_path, "zulu").exists()
+
+
+@pytest.mark.parametrize(
+    "flags, code",
+    [([], 1), (["--no-index"], 0), (["--index-dir", "{}"], 0),
+     (["--index-dir", "{}/absent"], 1), (["--index-dir", "{}", "--no-index"], 1)],
+)  # fmt: skip
+def test_a_purge_must_say_where_the_index_is(tmp_path, monkeypatch, capsys, flags, code):
+    prof = profile()
+    state = tmp_path / "memory.json"
+    b = backend(
+        prof,
+        [record("a", "SHARED", 1)],
+        into=FileBackend(state, deny_path=tmp_path / "memory-deny.json"),
+    )
+    held(tmp_path).write_text("SHARED")
+    monkeypatch.setattr(cli, "DEFAULT_OPERATORS", str(operators_file(tmp_path)))
+    monkeypatch.setattr(cli, "_owner", lambda path: RUNTIME_UID)
+    monkeypatch.setattr(cli, "check_root_owned", lambda *a, **k: [])
+    argv = ["purge", prof["id"], digest("SHARED"), "--reason", "leak", "--state", str(state)]
+    with trusted(tmp_path):
+        got = cli.main([*argv, "--apply", *(f.format(tmp_path) for f in flags)])
+    assert got == code, capsys.readouterr().err
+    left = json.dumps(b.load(prof["id"]))
+    assert ("SHARED" in left) == bool(code)  # a refusal purges nothing
+    assert held(tmp_path).exists() == (flags[:1] != ["--index-dir"] or bool(code))
+
+
+def test_render_tries_every_profile_and_leaves_no_file_for_a_failed_one(tmp_path, capsys):
+    prof = profile()
+    policy, lock, compiled, state, deny = cli_files(tmp_path, prof)
+    bad = tmp_path / "bad.profile.json"
+    bad.write_text(json.dumps({**dict(prof), "id": "profile:zulu"}))  # not the reviewed digest
+    held(tmp_path, "zulu").write_text("OLD")
+    argv = ["render", "--profile", str(bad), "--profile", str(compiled)]
+    argv += ["--policy", str(policy), "--lock", str(lock), "--state", str(state)]
+    assert memory_index.main([*argv, "--deny", str(deny), "--out", str(tmp_path)]) == 1
+    assert "z is up" in held(tmp_path).read_text() and not held(tmp_path, "zulu").exists()
+    assert "failed: " + str(bad) in capsys.readouterr().err
+
+
+def test_the_tail_leaves_out_what_a_transcript_or_an_older_mark_taints(tmp_path):
+    later = "2026-01-14T00:00:00.000000Z"
+    hyp = {"rung": "hypothesis", "kind": None, "at": later, "hyp_since": later}
+    seen = "01900000-0000-7000-8000-00000000aaaa"
+    records = [
+        record("marked", "M", 1, **hyp),
+        record("marked", "M", 2, op="verify", **hyp),
+        record("seen", "S", 3, closure=[seen], **hyp),
+        record("clean", "C", 4, **hyp),
+    ]
+    prof = profile(reads_untrusted=False, index={"tail": "keys"})
+    b = backend(prof, records)
+    stored = b.load(prof["id"])
+    stored["exposure"] = {TRANSCRIPT_PREFIX + seen: {"rendered": [uid(9)], "memory": []}}
+    b.transact(prof["id"], lambda _old, _deny: stored)
+    reach = {"deny_id": "deny:t", "owner": prof["id"], "scope": "analyst", "key": "marked"}
+    b.transact_deny(lambda d: {"log": [{
+        "op": "retract", "deny_id": "deny:t", "at": "2026-01-12T00:00:00.000000Z",
+        "source": uid(9), "revision": "all", "name": uid(9), "reason": "r", "by": "op",
+    }], "reach": [{**reach, "rev_from": 1, "rev": 1}]})  # fmt: skip
+    text = render(MemoryStore(b, now=lambda: T0), prof)["text"]
+    assert text.splitlines()[1:] == ["- analyst/clean"]
+
+
+def test_check_does_not_collapse_a_dotdot(tmp_path):
+    (tmp_path / "real").mkdir(mode=0o755)
+    (tmp_path / "open" / "sub").mkdir(parents=True)
+    (tmp_path / "open").chmod(0o777)
+    (tmp_path / "link").symlink_to(tmp_path / "open" / "sub")
+    assert any("'..'" in p for p in check(tmp_path / "link" / "..", os.getuid()))
+
+
+def test_a_hook_writes_nothing_into_an_untrusted_directory(tmp_path, caplog):
+    out = tmp_path / "index"
+    out.mkdir()
+    prof = profile()
+    (out / "profile-reader.json").write_text("stale")
+    out.chmod(0o777)
+    with caplog.at_level(logging.ERROR):
+        IndexFiles(out).refresh(prof, store(prof, some()))
+    assert not list(out.iterdir()) and "not trusted" in caplog.text
+
+
+def test_the_next_render_removes_what_a_killed_write_left(tmp_path):
+    prof = profile()
+    mine = tmp_path / ".profile-reader.json.123.0011aabb.tmp"
+    others = [tmp_path / n for n in (".profile-reader.json.bak", ".profile-zulu.json.1.0011aabb.tmp",
+                                     "profile-reader.json.1.0011aabb.tmp")]  # fmt: skip
+    for p in (mine, *others):
+        p.write_text("VALUE")
+    IndexFiles(tmp_path).renew(prof, store(prof, some()))
+    assert not mine.exists() and all(p.exists() for p in others)

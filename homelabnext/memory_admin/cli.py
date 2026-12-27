@@ -24,7 +24,8 @@ that owner.
 ``lift SOURCE --reason R [--apply]``             lift SOURCE's active retractions.
 ``purge OWNER TARGET --reason R [--apply]``      blank a value: TARGET is a ``sha256:`` value
                                                 digest (OWNER ``*`` for every owner holding it) or
-                                                ``<scope>/<key>@<rev>``.
+                                                ``<scope>/<key>@<rev>``.  ``--apply`` needs
+                                                ``--index-dir DIR`` or ``--no-index``.
 ``restamp OWNER --reason R [--apply --expect-now T]``
                                                 re-stamp records stamped in the future (the dry
                                                 run lists from -> to); ``--expect-now`` is the
@@ -122,6 +123,8 @@ def _parser() -> argparse.ArgumentParser:
         common(p)
     for p in (r, rv, lf, pg):
         p.add_argument("--index-dir", help="the memory index files to bring up to date")
+    pg.add_argument("--no-index", action="store_true",
+                    help="there are no memory index files (purge --apply needs this or --index-dir)")  # fmt: skip
     rv.add_argument("--profile", action="append", default=[],
                     help="a compiled profile whose index to re-render (with --policy, --lock)")  # fmt: skip
     rv.add_argument("--policy", help="the ceiling policy that verifies --profile")
@@ -163,12 +166,20 @@ def _pinned(path: str) -> tuple[int, int]:
     return st.st_uid, st.st_gid
 
 
-def _index(args: argparse.Namespace) -> IndexFiles | None:
+def _index(args: argparse.Namespace, owner: int) -> IndexFiles | None:
     """The index files ``--index-dir`` names.  Without a verified ``--profile`` a changed
     owner's file is removed, so nothing stale stays; the next render writes it again."""
     directory = getattr(args, "index_dir", None)
+    none = getattr(args, "no_index", False)
+    if args.cmd == "purge" and args.apply and (directory is None) != none:
+        raise MemoryAdminError(
+            "a purge must bring the memory index files up to date, else the value stays in them: "
+            "give --index-dir DIR, or --no-index where there are none"
+        )
     if directory is None:
         return None
+    if not os.path.isdir(directory):
+        raise MemoryAdminError(f"--index-dir {directory} is not a directory")
     profiles = []
     if getattr(args, "profile", None):
         if not (args.policy and args.lock):
@@ -177,7 +188,7 @@ def _index(args: argparse.Namespace) -> IndexFiles | None:
 
         policy, lock = _policy(args.policy), _lock(args.lock)
         profiles = [load_verified_profile(p, policy, lock) for p in args.profile]
-    return IndexFiles(directory, profiles=profiles)
+    return IndexFiles(directory, profiles=profiles, owner=owner)
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
@@ -218,7 +229,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
             "the deny file must be owned by root or the operator and writable by no one else: "
             + "; ".join(unsafe)
         )
-    admin = MemoryAdmin(backend, index=_index(args))
+    admin = MemoryAdmin(backend, index=_index(args, state_owner))
     scope = {}
     if args.cmd in ("dependents", "retract"):
         scope = {

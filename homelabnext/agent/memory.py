@@ -3208,7 +3208,7 @@ class MemoryStore:
         seen: dict[str, Any] = {"entries": out, "withheld": withheld}
         block = profile.get("memory_index") or {}
         if block.get("tail") == "keys" and profile.get("reads_untrusted", True) is False:
-            seen["tail"] = self._tail(profile, scopes, stored, last, deny)
+            seen["tail"] = self._tail(profile, scopes, stored, last, carried, deny)
         return seen
 
     def _tail(
@@ -3217,6 +3217,7 @@ class MemoryStore:
         scopes: Iterable[str],
         stored: Mapping[str, Any],
         last: Mapping[tuple[str, str], Record],
+        carried: Mapping[tuple[str, str], tuple[Any, list[int]]],
         deny: DenySet,
     ) -> list[dict[str, str]]:
         """The keys written since the last pass moved its cursor, as ``{scope, key, tlp}``:
@@ -3240,7 +3241,11 @@ class MemoryStore:
                 ):
                     continue
                 closure = last[(scope, key)].get("closure") or ()
-                if deny.marked(owner, scope, key, e["rev"]) or deny.reaches(closure):
+                if (
+                    any(deny.marked(owner, scope, key, r) for r in carried[(scope, key)][1])
+                    or deny.reaches(closure)
+                    or transcript_denied(stored["exposure"], closure, deny)
+                ):
                     continue
                 out.append({"scope": scope, "key": key, "tlp": e["tlp"]})
         return out

@@ -677,8 +677,17 @@ class MemoryAdmin:
         if self._index is None:
             return
         store = MemoryStore(self._backend, now=self._now)
+        failed = []
         for owner in sorted(set(owners)):
-            self._index.changed(owner, store)
+            try:
+                self._index.changed(owner, store)
+            except Exception as exc:  # the others are still brought up to date
+                failed.append(f"{owner}: {exc}")
+        if failed:
+            raise MemoryAdminError(
+                "the change to memory stands, but these memory index files could not be brought "
+                "up to date (look at each and remove it if it stays): " + "; ".join(failed)
+            )
 
     # ------------------------------------------------------------ lift
     def lift(self, source: str, reason: str, *, by: Any, dry_run: bool = False) -> dict[str, Any]:
@@ -732,21 +741,23 @@ class MemoryAdmin:
             owners = [owner]
         token = _PURGED + secrets.token_hex(16)  # one token per purged value, never its digest
         done: list[dict[str, Any]] = []
-        for o in owners:
+        try:
+            for o in owners:
 
-            def fn(raw: Any, deny: Any, o: str = o) -> Stored:
-                now = stamp(self._now())
-                stored = stored_of(raw, now)
-                hits = _purge(stored, target, rev_target, now, reason, who, o, dry_run, token)
-                done.extend({"owner": o, **h} for h in hits)
-                if dry_run or not hits:
-                    raise _NoChange
-                return stored
+                def fn(raw: Any, deny: Any, o: str = o) -> Stored:
+                    now = stamp(self._now())
+                    stored = stored_of(raw, now)
+                    hits = _purge(stored, target, rev_target, now, reason, who, o, dry_run, token)
+                    done.extend({"owner": o, **h} for h in hits)
+                    if dry_run or not hits:
+                        raise _NoChange
+                    return stored
 
-            with contextlib.suppress(_NoChange):
-                self._backend.transact(o, fn)
-        if not dry_run:
-            self._reindex(h["owner"] for h in done)
+                with contextlib.suppress(_NoChange):
+                    self._backend.transact(o, fn)
+        finally:  # every target, hit or not: an owner may be purged when a later one fails
+            if not dry_run:
+                self._reindex(owners)
         return {"purged": done, "dry_run": dry_run}
 
     # ------------------------------------------------------------ restamp

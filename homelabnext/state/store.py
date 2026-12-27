@@ -108,6 +108,20 @@ def file_lock(lock_path: str | os.PathLike, *, timeout: float | None = None) -> 
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+@contextlib.contextmanager
+def directory_lock(directory: str | os.PathLike, *, timeout: float) -> Iterator[None]:
+    """Hold an exclusive ``flock`` on ``directory`` itself for the ``with`` body: no lock file,
+    so writers under different users need nothing made for them.  :class:`StateLockBusy` after
+    ``timeout`` seconds."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if fcntl is not None:
+            _bounded_flock(fd, directory, timeout)
+        yield
+    finally:
+        os.close(fd)  # which releases the lock
+
+
 def _bounded_flock(fd: int, lock_path: str | os.PathLike, timeout: float) -> None:
     step = 0.05
     waited = 0.0

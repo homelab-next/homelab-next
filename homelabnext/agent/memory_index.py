@@ -18,18 +18,21 @@ ownership and mode of a file or directory and everything above it.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
 import pwd
+import re
 import stat
 import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from homelabnext import tlp
-from homelabnext.state import atomic_write_text
+from homelabnext import _yaml, tlp
+from homelabnext.state import StateLockBusy, atomic_write_text
+from homelabnext.state.store import directory_lock
 
 from .compiler import VerifiedProfile, load_verified_profile, require_verified
 from .digest import sha256_text
@@ -43,6 +46,9 @@ VERSION = 1
 #: everything that is neither text nor row
 ROW_BYTES, HEADER_BYTES = 10_240, 4_096
 FILE_MODE = 0o644
+#: how long a writer waits for another one's render
+LOCK_WAIT = 30.0
+_PROFILE_ID = re.compile(r"profile:[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 #: tests only: stop the ownership walk at this directory, and who stands for root
 _TRUST_ABOVE: Path | None = None
 _ROOT_OWNERS = frozenset({0})
@@ -171,71 +177,101 @@ def load(path: str | Path, profile: VerifiedProfile) -> dict[str, Any]:
 class IndexFiles:
     """The index files under ``directory``, kept current by the store and the operator's admin
     (``MemoryStore(index=...)``, ``MemoryAdmin(index=...)``).  A file that cannot be brought up
-    to date is removed, never left stale."""
+    to date is removed, never left stale.
+
+    Every write and removal holds a lock on the directory from the read of the store to the
+    rename, so an older render cannot land after a newer one (a purged value would come back).
+    A lock, not a revision in the file: a lift or a changed deny file changes what may be shown
+    without moving any count in the store.  ``owner`` is the uid that, beside root, may own the
+    directory and what is above it (default: the caller)."""
 
     def __init__(
         self,
         directory: str | Path,
         store: MemoryStore | None = None,
         profiles: Iterable[VerifiedProfile] = (),
+        owner: int | None = None,
     ) -> None:
         self.directory = Path(directory)
         self.store = store
         self.profiles = {p["id"]: p for p in profiles}
+        self.owner = os.geteuid() if owner is None else owner
 
     def path(self, profile_id: str) -> Path:
         return self.directory / file_name(profile_id)
 
     def refresh(self, profile: VerifiedProfile, store: MemoryStore) -> None:
-        """Re-render ``profile``'s file from ``store`` (nothing without ``memory_index``)."""
+        """The store's hook: re-render ``profile``'s file (nothing without ``memory_index``).
+        A failure is logged, not raised: the memory write stands."""
         self.profiles[profile["id"]] = profile
         if not profile.get("memory_index"):
             return
         try:
             self.renew(profile, store)
-        except Exception:  # the memory write stands
+        except Exception:
             log.exception("the memory index of %s could not be rendered", profile["id"])
 
     def changed(self, owner: str, store: MemoryStore) -> None:
         """``owner``'s memory changed under the operator: re-render it, or without its profile
-        remove its file (the next render writes it again)."""
+        remove its file (the next render writes it again).  Raises when that fails."""
         profile = self.profiles.get(owner)
         if profile is None or not profile.get("memory_index"):
             self.remove(owner)
         else:
-            self.refresh(profile, store)
-
-    def write(self, profile: VerifiedProfile, store: MemoryStore | None = None) -> Path | None:
-        doc = render(store or self.store, profile)
-        if doc is None:
-            return None
-        return atomic_write_text(self.path(profile["id"]), serialise(doc), mode=FILE_MODE)
+            self.renew(profile, store)
 
     def renew(self, profile: VerifiedProfile, store: MemoryStore | None = None) -> Path | None:
-        """:meth:`write`, leaving no file behind when there is nothing to write or it fails."""
+        """Write ``profile``'s file, leaving none behind when there is nothing to write (None)
+        or it fails (raised)."""
+        name = profile["id"]
         try:
-            path = self.write(profile, store)
+            with directory_lock(self.directory, timeout=LOCK_WAIT):
+                self._sweep(name)
+                problems = check(self.directory, self.owner)
+                if problems:
+                    raise AgentError("the index directory is not trusted: " + "; ".join(problems))
+                doc = render(store or self.store, profile)
+                if doc is None:
+                    self._unlink(name)
+                    return None
+                return atomic_write_text(self.path(name), serialise(doc), mode=FILE_MODE)
         except BaseException:
-            self.remove(profile["id"])
+            self._unlink(name)  # even without the lock: no file is safer than a stale one
             raise
-        if path is None:
-            self.remove(profile["id"])
-        return path
 
     def remove(self, profile_id: str) -> None:
+        """Remove ``profile_id``'s file; :class:`OSError` when it stays."""
         try:
-            self.path(profile_id).unlink()
+            with directory_lock(self.directory, timeout=LOCK_WAIT):
+                self._sweep(profile_id)
+                self._unlink(profile_id)
         except FileNotFoundError:
-            pass
-        except OSError:
-            log.exception("a stale memory index of %s could not be removed", profile_id)
+            pass  # no directory, so no file
+        except StateLockBusy:
+            self._unlink(profile_id)
+
+    def _unlink(self, profile_id: str) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            self.path(profile_id).unlink()
+
+    def _sweep(self, profile_id: str) -> None:
+        """Remove what a killed write of this profile's file left (it holds values): only the
+        exact temporary names ``atomic_write_text`` gives that file.  Under the lock, so none is
+        in use."""
+        own = re.compile(rf"\.{re.escape(file_name(profile_id))}\.[0-9]+\.[0-9a-f]{{8}}\.tmp")
+        for p in self.directory.iterdir():
+            if own.fullmatch(p.name):
+                p.unlink(missing_ok=True)
 
 
 def check(path: str | Path, owner: int) -> list[str]:
     """Why ``path`` or a directory above it is not trusted: each must be owned by root or
     ``owner`` (the platform's memory user), be no symbolic link and be writable by no group or
     other.  ACLs are not read."""
-    path = Path(os.path.abspath(path))
+    given = Path(path)
+    if ".." in given.parts:  # collapsing it would check another place than the one used
+        return [f"{given} has '..': name the file or directory itself"]
+    path = given.absolute()
     problems = []
     for p in (path, *path.parents):
         if p == _TRUST_ABOVE:
@@ -291,19 +327,38 @@ def main(argv: list[str]) -> int:
 
 
 def _render_command(args: argparse.Namespace) -> int:
+    """Every profile is tried: one that fails loses its old file and makes the run fail."""
     from .cli import _lock, _policy  # the agent CLI's readers; it imports this module lazily
 
-    policy, lock = _policy(args.policy), _lock(args.lock)
-    unsafe = check(args.out, os.geteuid())
-    if unsafe:
-        raise AgentError("the output directory is not trusted: " + "; ".join(unsafe))
     store = MemoryStore(FileBackend(args.state, deny_path=args.deny, quarantine=False))
     files = IndexFiles(args.out, store)
+    failed = []
     for path in args.profile:
-        profile = load_verified_profile(path, policy, lock)
-        written = files.renew(profile)
+        profile = None
+        try:
+            policy, lock = _policy(args.policy), _lock(args.lock)
+            profile = load_verified_profile(path, policy, lock)
+            written = files.renew(profile)
+        except Exception as exc:  # named below; the others are still rendered
+            failed.append(path)
+            print(f"hnx agent memory index render: {path}: {exc}", file=sys.stderr)
+            if profile is None:  # renew removes its own; this one never got that far
+                _remove_named(files, path)
+            continue
         if written is None:  # it opted out: no index of it remains
             print(f"{profile['id']}: no memory_index, nothing written")
         else:
             print(f"{profile['id']}: {written}")
-    return 0
+    if failed:
+        print(f"hnx agent memory index render: failed: {', '.join(failed)}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _remove_named(files: IndexFiles, path: str) -> None:
+    """Remove the index of the profile ``path`` names, though the file does not verify."""
+    try:
+        name = _yaml.safe_load(Path(path).read_text(encoding="utf-8"))["id"]
+        if isinstance(name, str) and _PROFILE_ID.fullmatch(name):
+            files.remove(name)
+    except Exception as exc:
+        print(f"hnx agent memory index render: {path}: its index stays: {exc}", file=sys.stderr)

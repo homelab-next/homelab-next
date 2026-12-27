@@ -1151,7 +1151,10 @@ hnx agent memory index render --profile COMPILED.json ... --policy P --lock L --
 hnx agent memory index check DIR [FILE ...] [--owner MEMORY_USER]
 ```
 
-A deploy runs `render`. `MemoryStore(index=IndexFiles(DIR))` renders after an applied report and an
+A deploy runs `render`; it renders every profile it is given and fails if one of them did, leaving
+no file for that one. Writers hold a lock on the directory from the read of memory to the rename, so
+an older render cannot put a purged value back. `purge --apply` needs `--index-dir DIR` or
+`--no-index`. `MemoryStore(index=IndexFiles(DIR))` renders after an applied report and an
 expiry; `hnx agent memory review|retract|lift|purge --index-dir DIR` after the operator's change
 (`review` also takes `--profile`, `--policy`, `--lock`; without them the changed file is removed);
 `hnx agent compile --index-dir DIR --index-state S --index-deny D --lock L` after a recompile the
