@@ -233,11 +233,13 @@ def _installed(tmp: Path) -> set[str]:
     (tmp / "etc/indexer-auth").write_text("u:p\n")
     (tmp / "state/position.json").write_text("{}")
     (tmp / "data/manager/logs/alerts/alerts.json").write_text("{}\n")
+    # the reader's own user has it on a machine: root's reads as handed over already
+    if os.getuid() == 0:
+        os.chown(tmp / "state", 4242, 4242)
     return _files(tmp)
 
 
 @pytest.mark.requires_tool("ansible-playbook")
-@pytest.mark.skipif(os.getuid() == 0, reason="root's state directory reads as already handed over")
 def test_switching_off_shows_in_a_dry_run_what_goes_and_touches_nothing(tmp_path):
     before = _installed(tmp_path)
     r = run_role(tmp_path, "wazuh", "index_reader_off", _vars(tmp_path), ENV, check=True)
@@ -334,7 +336,6 @@ def test_a_link_where_another_account_writes_is_refused(tmp_path, where):
 
 
 @pytest.mark.requires_tool("ansible-playbook")
-@pytest.mark.skipif(os.getuid() == 0, reason="root's state directory reads as already handed over")
 def test_switching_off_refuses_a_link_before_it_hands_anything_on(tmp_path):
     _installed(tmp_path)
     (tmp_path / "units" / UNIT).unlink()  # nothing for systemctl to do
