@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# What this host runs is the image the rendered compose file names, never a variable: the pin may
+# already name a newer one. No file leaves the image and its tag empty.
+- name: Look for the rendered compose file
+  ansible.builtin.stat:
+    path: "{{ media_dir }}/docker-compose.yml"
+  register: media_running_file
+
+- name: Read the rendered compose file
+  ansible.builtin.slurp:
+    src: "{{ media_dir }}/docker-compose.yml"
+  register: media_running_compose
+  when: media_running_file.stat.exists
+  check_mode: false
+
+- name: The image it names
+  ansible.builtin.set_fact:
+    media_running_image: >-
+      {{ (media_running_compose.content | b64decode | from_yaml).services.media.image
+         if media_running_file.stat.exists else '' }}
+
+- name: Its tag
+  ansible.builtin.set_fact:
+    media_running_tag: >-
+      {{ media_running_image.split('@')[0] | regex_search(':[^:/]+$') | default('', true) | regex_replace('^:', '') }}
+
+- name: The version numbers of both tags (empty for a tag that is not a version)
+  ansible.builtin.set_fact:
+    media_running_number: "{{ media_running_tag | regex_search(media_version_pattern) | default('', true) }}"
+    media_wanted_number: "{{ media_wanted_tag | regex_search(media_version_pattern) | default('', true) }}"
+
+- name: Refuse a version older than the one that runs (going back is not supported)
+  ansible.builtin.assert:
+    that: >-
+      media_running_number == '' or media_wanted_number == ''
+      or media_running_number is version(media_wanted_number, '<=')
+    fail_msg: >-
+      media: the compose file on this host names {{ media_running_tag }} and the run asks for the
+      older {{ media_wanted_tag }}. If that newer server ever started it may have changed the database,
+      and the maker does not support going back. Keep the newer pin, or follow "Going back" in the
+      module's README.
