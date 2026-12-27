@@ -257,6 +257,11 @@ prometheus_alert_siem_delivery_expected: false
 # IntelIngestStale (README "Indicator ingest alerts"): true in a site that runs module intel-ingest, so that
 # no hnx_intel_ingest_* series at all (never ran, textfile not served) pages too.
 prometheus_alert_intel_ingest_expected: false
+# The broker's risk gate (README "The broker's risk gate"), from the gauges role broker writes when
+# broker_gate_metrics_dir is set.  "off" (quote it): no rule.  wired: the test actions must reach the gate and be
+# scored by the site's policy; for the time the gate runs in shadow.  enforcing: also that the gate gives them the
+# enforcing answers and that its mode is enforce; from the day it enforces.
+prometheus_alert_broker_gate: "off"
 # a scheduled job whose last run failed (JobLastRunFailed), and one past the next run its own timer's
 # calendar promised (JobNotRunRecently), for this long
 prometheus_alert_job_failed_for: 15m

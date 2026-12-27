@@ -714,8 +714,8 @@ cover what retention keeps.
 ### The test actions
 
 A gate that is switched on is not yet a gate that is in the way. Three actions exist only to prove
-it. They are for an automatic response that asks for all three every 15 minutes, through the same
-login and the same socket as every other response:
+it. The pack `gate-canary` (`workflows/packs/gate-canary.yml`, [G01](stackstorm.md)) asks for all
+three every 15 minutes, through the same login and the same socket as every other automatic response:
 
 | Action | What the gate must say | Answer in `enforce` | In `shadow` |
 |---|---|---|---|
@@ -725,8 +725,8 @@ login and the same socket as every other response:
 
 Each writes the time into a file of its own in the lane `gate-canary`, over the last one: three
 files of at most 64 bytes, however long it goes on. The manifest itself lets all three run, so a
-refusal can only come from the gate. They are asked for with `call`, which never files a request:
-nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
+refusal can only come from the gate. The pack's steps say `on_hold: drop`, so a held one is given up
+and never filed: nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
 action's.
 
 One exception: a risk line changed to a score of the notify band sends that band's ordinary notice
@@ -734,7 +734,8 @@ once the gate enforces. *wired* is NO then as well.
 
 A site needs the lane, the three actions with these risk lines and the grant to
 `profile:workflow-agents` in its manifest (copy them from `workflows/broker.manifest.json`), and
-`gate.canary-never` in its policy's `hard_deny`.
+`gate.canary-never` in its policy's `hard_deny`. It binds the pack like any scheduled one. While that
+rule is in shadow it asks the broker nothing, so *wired* stays NO until the rule is live.
 
 `gate status` reads the answers back **from the broker's own audit trail**, never from the asker:
 
@@ -763,6 +764,13 @@ a setting says. The command exits 0 whatever it finds; `--check wired` or `--che
 makes it exit 1 when that one is not yes. `hnx broker gate metrics` prints the same as
 `hnx_broker_gate_*` gauges for the host exporter's textfile collector, from the last day of the
 trail; `--out FILE` writes them into a file that already exists.
+
+On a host the role `broker` deploys, `broker_gate_metrics_dir` (off by default) installs a timer that
+does this every five minutes, two minutes after the rounds begin. It runs as the broker's user, the
+only one who may read the trail, and sees nothing else of the broker's. The metrics module's
+`prometheus_alert_broker_gate` turns the gauges into alerts in two steps, `wired` and `enforcing`
+([its README](../modules/prometheus/README.md#the-brokers-risk-gate)), so that neither the time
+before the test actions run nor the time in shadow stands red.
 
 The trail does grow: a round leaves 6 records in `shadow` and 4 in `enforce`, 576 or 384 a day,
 kept as long as every other record (`retention.audit_days`).
@@ -1384,7 +1392,7 @@ a handler that acts.
 |---|---|
 | `hnx_runtime` | homelab-next itself: a wheel pinned by sha256 and every dependency by the hashes of the same commit's `constraints/ci.txt` (`pip --require-hashes --only-binary=:all:`), one virtualenv per release under `/opt/hnx/releases/`, switched to (`/opt/hnx/current`, `/opt/hnx/bin/hnx`) only after it installed and passed `pip check`. After the switch every system service with a process still running a replaced release is restarted (`hnx_runtime_restart_stale`, on; `hnx_runtime_restart_exclude` names units to leave): a oneshot in the middle of a run is left to finish and a process outside a system service (a login session) is reported, never signalled; `--check` only reports. A release a live process still runs from is never pruned. `health` fails while a service runs a replaced release, and the `runtime_release` collector of `hardware_metrics` exports it (alert `RuntimeServiceOnReplacedRelease`) |
 | `events_bus` | the events bus ([events](events.md)): the pinned NATS server release (sha256), the streams and the operator's user in the bus account and every client in an account of its own that imports only its own calls (a reply subject is not permission-checked: [The bus ACL](#publishing-events-the-outbox-relay)), each user an allow-list and nothing else (the lab's grants), bcrypt-hashed passwords, loopback only until a TLS listener exists, the standing stream and its DLQ provisioned with limits by the operator's user |
-| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
+| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files; with `broker_gate_metrics_dir`, the timer that writes the [risk gate's verdicts](#the-test-actions) for the host exporter |
 | `status_hub` | `hnx status serve` under `hnx-hub` over the lab's registry, the private tier and the [Approvals page](#front-door-approvals), bound to one address (the edge reaches it, [status hub](status.md#the-private-tier-caddy--auth-proxy--idp-setup)) |
 
 Every secret is a `secret:<name>` reference resolved on the controller by the `hnx_secret` lookup

@@ -462,6 +462,23 @@ metrics"). A host without the job never fires them, unless the site says it expe
 | `IntelIngestFirstPassStuck` | the first full pass is not over and no event was recorded in two days | 1h | warning |
 | `IntelIngestStale` | no run finished in a day, held for another; with `prometheus_alert_intel_ingest_expected: true`, also no series at all (held a day, so that a long first run does not fire it) | 1d | warning |
 
+## The broker's risk gate
+
+Rule group `hnx-broker-gate`, on the gauges role `broker` writes with `broker_gate_metrics_dir`
+([the test actions](../../docs/broker.md#the-test-actions)). `prometheus_alert_broker_gate` says how much
+of it is on: `"off"` (default) none, `wired` the first three while the gate runs in shadow, `enforcing` all
+five from the day it enforces. So neither period stands red for what it is.
+
+| Alert | Fires when | For | Severity | From |
+|---|---|---|---|---|
+| `BrokerGateMetricsMissing` | the gauges are older than 20 minutes, or there are none | 10m | warning | `wired` |
+| `BrokerGateCanaryStale` | the last full set of test actions is older than 45 minutes, or there was none in a day | 5m | warning | `wired` |
+| `BrokerGateNotWired` | a fresh set, and the gate did not score each into its band by the site's policy | 5m | critical | `wired` |
+| `BrokerGateNotEnforcing` | a fresh set, and one of the answers is not the enforcing one | 5m | critical | `enforcing` |
+| `BrokerGateModeNotEnforce` | the gate's last judgement was not made in mode `enforce` | 5m | critical | `enforcing` |
+
+Switch `wired` on only once the rule that asks for the test actions is live: until then no set exists.
+
 ## Hardware alerts
 
 A rule group `hnx-hardware`, always rendered (a host without a family never fires its rules), on the

@@ -23,10 +23,11 @@ import json
 import os
 import pty
 import pwd
+import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -3584,6 +3585,119 @@ def test_an_incident_topic_that_cannot_be_reached_fails_before_the_timer_starts(
     assert r.returncode != 0 and "did not deliver its test message" in out, out
     assert called == [] and not list((tmp_path / "units").iterdir())
     assert "tk_fake" not in out
+
+
+# ----------------------------------------------------------------------------- the broker's risk gate
+
+
+def _gate_rules(tmp_path, **over) -> list[str]:
+    assert render(tmp_path, **over).returncode == 0
+    rules = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    return [
+        x["alert"] for g in rules["groups"] if g["name"] == "hnx-broker-gate" for x in g["rules"]
+    ]
+
+
+def test_the_gate_alerts_come_in_two_steps_and_are_off_by_default(tmp_path):
+    wired = ["BrokerGateMetricsMissing", "BrokerGateCanaryStale", "BrokerGateNotWired"]
+    enforcing = [*wired, "BrokerGateNotEnforcing", "BrokerGateModeNotEnforce"]
+    assert _gate_rules(tmp_path) == []
+    assert _gate_rules(tmp_path, prometheus_alert_broker_gate="wired") == wired
+    assert _gate_rules(tmp_path, prometheus_alert_broker_gate="enforcing") == enforcing
+    assert render(tmp_path, prometheus_alert_broker_gate="on").returncode != 0
+
+
+def test_the_gate_alerts_read_the_gauges_the_broker_writes(tmp_path):
+    from homelabnext.broker import gate
+
+    now = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
+    page = gate.metrics_text(gate.verdict([], now), now)
+    assert render(tmp_path, prometheus_alert_broker_gate="enforcing").returncode == 0
+    text = (tmp_path / "data/config/rules.yml").read_text()
+    read = set(re.findall(r"hnx_broker_gate_\w+", text))
+    assert read and read <= set(re.findall(r"^hnx_broker_gate_\w+", page, re.M))
+    assert f"_timestamp_seconds > {gate.CANARY_MAX_AGE_S}\n" in text  # both call the same set old
+
+
+#: instance -> its gauges: well in shadow; well and enforcing; no test action since minute 0;
+#: judged by something else than the site's policy; measured last at minute 0
+_NOW, _THEN = "0+60x90", "0x90"
+GATE_HOSTS = {
+    "shadow": {"mode": 1, "wired": 1, "enforcing": 0},
+    "good": {"mode": 2, "wired": 1, "enforcing": 1},
+    "quiet": {"mode": 2, "wired": 0, "enforcing": 0, "canary_set_timestamp_seconds": _THEN},
+    "wrong": {"mode": 2, "wired": 0, "enforcing": 0},
+    "dead": {"mode": 2, "wired": 1, "enforcing": 1, "export_timestamp_seconds": _THEN},
+}
+#: minute, alert, severity, who fires it, the start of its summary
+GATE_CHECKS = [
+    (25, "BrokerGateMetricsMissing", "warning", [], ""),
+    (40, "BrokerGateMetricsMissing", "warning", ["dead"], "nothing has measured the risk gate"),
+    (44, "BrokerGateCanaryStale", "warning", [], ""),
+    (55, "BrokerGateCanaryStale", "warning", ["quiet"], "no full set of test actions reached"),
+    (55, "BrokerGateNotWired", "critical", ["wrong"], "the risk gate did not judge"),
+    (55, "BrokerGateNotEnforcing", "critical", ["shadow", "wrong"], "a test action got the wrong"),
+    (55, "BrokerGateModeNotEnforce", "critical", ["shadow"], "the risk gate last judged in mode 1"),
+]
+
+
+def test_the_gate_alerts_fire_for_the_right_broker(tmp_path):
+    assert render(tmp_path, prometheus_alert_broker_gate="enforcing").returncode == 0
+    groups = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())["groups"]
+    [rules] = [g["rules"] for g in groups if g["name"] == "hnx-broker-gate"]
+    said = {r["alert"]: r["annotations"]["summary"] for r in rules}
+
+    def expected(alert, severity, host, start):
+        summary = said[alert].replace("{{ $labels.instance }}", host)
+        summary = summary.replace("{{ $value }}", str(GATE_HOSTS[host]["mode"]))
+        assert summary.startswith(f"{host} broker: {start}"), summary
+        return {
+            "exp_labels": {"severity": severity, "instance": host},
+            "exp_annotations": {"summary": summary},
+        }
+
+    clocks = {"canary_set_timestamp_seconds": _NOW, "export_timestamp_seconds": _NOW}
+    series = [
+        {
+            "series": f'hnx_broker_gate_{name}{{instance="{host}"}}',
+            "values": f"{value}x90" if isinstance(value, int) else value,
+        }
+        for host, gauges in GATE_HOSTS.items()
+        for name, value in {**clocks, **gauges}.items()
+    ]
+    checks = [
+        {
+            "eval_time": f"{minute}m",
+            "alertname": alert,
+            "exp_alerts": [expected(alert, severity, host, start) for host in hosts],
+        }
+        for minute, alert, severity, hosts, start in GATE_CHECKS
+    ]
+    tests = [{"interval": "1m", "input_series": series, "alert_rule_test": checks}]
+    tests.append(  # no broker writes them at all
+        {
+            "interval": "1m",
+            "input_series": [{"series": "up", "values": "1x90"}],
+            "alert_rule_test": [
+                {
+                    "eval_time": "15m",
+                    "alertname": "BrokerGateMetricsMissing",
+                    "exp_alerts": [
+                        {
+                            "exp_labels": {"severity": "warning"},
+                            "exp_annotations": {
+                                "summary": said["BrokerGateMetricsMissing"].replace(
+                                    "{{ $labels.instance }}", ""
+                                )
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    doc = {"rule_files": ["/etc/prometheus/rules.yml"], "evaluation_interval": "1m", "tests": tests}
+    _rule_unit_test(tmp_path, yaml.safe_dump(doc), prometheus_alert_broker_gate="enforcing")
 
 
 # ----------------------------------------------------------------------------- held alerts

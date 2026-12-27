@@ -8,7 +8,8 @@ what the step may answer (a decide step's label must be one its decision spec ca
 Action steps become broker requests and go through an :class:`Executor`; the reference
 :class:`BrokerExecutor` asks :func:`homelabnext.broker.decide`, so a risky action (tier
 ``execute``/``privileged`` or ``requires_approval``) runs only when the fixture presents an
-approval bound to the digest of exactly that request (R-04).
+approval bound to the digest of exactly that request (R-04).  A step with ``on_hold: drop`` never
+takes an approval: a request that needs one ends ``dropped``.
 
 References: a string value starting with ``$`` is ``$event.<path>`` or ``$steps.<id>.<path>``
 (a numeric path part indexes a list; a missing part is ``null``); ``$$`` escapes a literal ``$``.
@@ -238,7 +239,8 @@ def _enrich(step: Mapping[str, Any], scope: Mapping[str, Any], lookups: Mapping)
 # ---------------------------------------------------------------- executing actions
 @dataclass(frozen=True)
 class Outcome:
-    """What happened to one action request.  ``result``: executed | held | denied | shadow."""
+    """What happened to one action request.  ``result``: executed | held | denied | shadow (and,
+    for a step with ``on_hold: drop``, dropped)."""
 
     result: str
     reason: str
@@ -260,6 +262,11 @@ def is_risky(manifest: Mapping[str, Any], action: str) -> bool:
     An action the manifest does not list is treated as risky (and the broker denies it anyway)."""
     entry = action_entry(manifest, action)
     return entry is None or entry["tier"] in RISKY_TIERS or bool(entry["requires_approval"])
+
+
+def drops(step: Mapping[str, Any]) -> bool:
+    """Whether a request of this action step that needs an approval is given up, not filed."""
+    return step.get("on_hold") == "drop"
 
 
 class BrokerExecutor:
@@ -412,10 +419,12 @@ def run_fixture(
             if tamper is not None:
                 req = tamper(step, req)
             req["digest"] = broker.request_digest(req)
-            approval = by_request.get(req["request_id"])
+            approval = None if drops(step) else by_request.get(req["request_id"])
             if approval is not None:
                 used_approvals.add(req["request_id"])
             out = executor.execute(req, approval)
+            if drops(step) and out.result == "held":
+                out = Outcome("dropped", out.reason, out.decision)
             res.outputs[sid] = {"result": out.result, "reason": out.reason}
             if sid in handler_outputs:
                 res.outputs[sid]["output"] = copy.deepcopy(handler_outputs[sid])

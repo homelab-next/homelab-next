@@ -2533,6 +2533,7 @@
         "timer:assemblyline/hnx-assemblyline-handoff",
         "timer:assemblyline/hnx-assemblyline-results",
         "timer:atomic_red_team/run",
+        "timer:broker/hnx-broker-gate-metrics",
         "timer:caddy/acme-renew",
         "timer:cape/cape-results",
         "timer:clamav/scan",
