@@ -9,7 +9,7 @@
 counts:
   product-names-allow: 151
   no-raw-endpoints-allow: 94
-  scripts-allow: 44
+  scripts-allow: 46
   caddy-lint-allow: 4
   credential-headers-allow: 1
   identifier-names-allow: 26
@@ -31,7 +31,7 @@ counts:
 digests:
   product-names-allow: sha256:9f67c1c13cfdd99b6a317a8680e5799985a7aa4dd63ce99996d726a952f1b9ac
   no-raw-endpoints-allow: sha256:65414e59ec8a7678d55f2ff96afb192062c28f4afa569b36604f4ef3204d1e70
-  scripts-allow: sha256:78b8f4dd23c3c57208933b4ada56b9ccf2f4904b1379ed894f8ec5e8ad644582
+  scripts-allow: sha256:fae0cdc5232a0f6db7db3cef2307dd6f868222acd54497f578066bcf725de05a
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56

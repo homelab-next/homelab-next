@@ -15,10 +15,13 @@ from __future__ import annotations
 import copy
 import itertools
 import threading
+from datetime import UTC, datetime
 from typing import Any
 
 from ._loopback import LoopbackAPI
 
+#: the user the token belongs to
+ME = 7
 TOKEN = "fake-api-key-for-the-stand-in"
 SEVERITIES = {"Medium": 1, "Unspecified": 2, "Informational": 3, "Low": 4, "High": 5, "Critical": 6}
 ALERT_STATUS = {
@@ -76,6 +79,12 @@ class FakeIris(LoopbackAPI):
         except (KeyError, ValueError):
             raise _Error(400, f"{what} not found") from None
 
+    @staticmethod
+    def _noted(alert: dict, action: str, user: int = ME) -> None:
+        """The product's own history of an object: a time, the user and what they did."""
+        entry = {"user": f"user-{user}", "user_id": user, "action": action}
+        alert["modification_history"][f"{len(alert['modification_history'])}.0"] = entry
+
     def _alert_view(self, a: dict) -> dict:
         view = copy.deepcopy(a)
         sid = view.pop("_status")
@@ -103,6 +112,8 @@ class FakeIris(LoopbackAPI):
             return _ok([{"status_id": i, "status_name": n} for n, i in ALERT_STATUS.items()])
         if method == "GET" and path == "/manage/case-states/list":
             return _ok([{"state_id": i, "state_name": n} for n, i in CASE_STATES.items()])
+        if method == "GET" and path == "/user/whoami":
+            return _ok({"user_id": ME, "user_login": "svc-test"})
         if method == "POST" and path == "/alerts/add":
             n = next(self._ids["alert"])
             b = body or {}
@@ -114,7 +125,11 @@ class FakeIris(LoopbackAPI):
                 "alert_tags": b.get("alert_tags", ""), "alert_context": b.get("alert_context"),
                 "alert_note": b.get("alert_note"), "_status": b["alert_status_id"],
                 "_severity": b["alert_severity_id"],
+                "alert_creation_time": datetime.now(UTC).replace(tzinfo=None).isoformat(),
+                "alert_customer_id": b["alert_customer_id"], "alert_owner_id": None, "comments": [],
+                "modification_history": {},
             }  # fmt: skip
+            self._noted(self._alerts[n], "Alert created")
             return _ok(self._alert_view(self._alerts[n]))
         if method == "GET" and path == "/alerts/filter":
             rows = list(self._alerts.values())
@@ -122,6 +137,10 @@ class FakeIris(LoopbackAPI):
                 rows = [a for a in rows if q["alert_tags"] in (a["alert_tags"] or "")]
             if "alert_status_id" in q:
                 rows = [a for a in rows if str(a["_status"]) == q["alert_status_id"]]
+            if "alert_customer_id" in q:
+                rows = [a for a in rows if str(a["alert_customer_id"]) == q["alert_customer_id"]]
+            if "alert_source" in q:  # the product's filter is a substring match
+                rows = [a for a in rows if q["alert_source"].lower() in a["alert_source"].lower()]
             if "case_id" in q:
                 linked = {
                     c["_alert"] for c in self._cases.values() if str(c["case_id"]) == q["case_id"]
@@ -144,6 +163,9 @@ class FakeIris(LoopbackAPI):
                     a["_status"] = value
                 else:
                     a[key] = value
+            if a["alert_owner_id"] is None:  # the product gives it to whoever updates it
+                a["alert_owner_id"] = ME
+            self._noted(a, "updated alert")
             return _ok(self._alert_view(a))
         if len(parts) == 3 and parts[:2] == ["alerts", "escalate"] and method == "POST":
             a = self._by_id(self._alerts, parts[2], "Alert")

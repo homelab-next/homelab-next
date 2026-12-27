@@ -100,7 +100,7 @@ def test_validate_checks_a_served_manifest_against_a_decision_table(tmp_path, ca
     doc.pop("handler_docs")
     doc["actions"] = []
     doc["grants"] = [{"profile": "profile:workflow-agents", "actions": ["dns.block-domains"],
-                      "max_tier": "execute"}]  # fmt: skip
+                      "max_tier": "privileged"}]  # fmt: skip
     served.write_text(json.dumps(doc))
     assert main(["validate", str(served)]) == 0
     capsys.readouterr()

@@ -1,0 +1,58 @@
+{
+  "action": "case.open",
+  "audit": true,
+  "description": "Open one alert in the case store for a metrics alert. The handler asks the metrics service itself whether that alert fires at that severity and refuses otherwise; while the alert it made is open, a second request answers already-open and writes nothing. The other form, follow_up, names no alert: it closes the alerts this handler made that have stopped firing, each only when its name is on the site's list and no other account has touched it, and opens the requested ones whose wait is over.",
+  "handler": "handlers/case-open.sh",
+  "handler_digest": "sha256:1c96dbd01933f15b8eab99a489141824d036d41ed47746b01e4196d0d474a4fc",
+  "idempotent": true,
+  "max_output_bytes": 65536,
+  "params_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "alert_ref": {
+        "type": "string",
+        "maxLength": 210,
+        "pattern": "^alert:[A-Za-z_:][A-Za-z0-9_:]{0,99}(@[A-Za-z0-9_.:/-]{1,100})?$(?!\\n)",
+        "description": "which alert: its name and its instance label, as the alert event writes them"
+      },
+      "severity": {
+        "enum": [
+          "info",
+          "warning",
+          "critical"
+        ],
+        "description": "the alert's severity label; refused when the metrics service says another"
+      },
+      "follow_up": {
+        "const": true,
+        "description": "look after the alerts made before, instead of asking for one"
+      }
+    },
+    "oneOf": [
+      {
+        "required": [
+          "alert_ref",
+          "severity"
+        ],
+        "not": {
+          "required": [
+            "follow_up"
+          ]
+        }
+      },
+      {
+        "required": [
+          "follow_up"
+        ],
+        "maxProperties": 1
+      }
+    ]
+  },
+  "requires_approval": false,
+  "secrets": [
+    "CASES_KEY"
+  ],
+  "tier": "write",
+  "timeout_s": 90
+}

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# D06: every 15 minutes the handler of D05 looks after the alerts it made.  A metrics alert that stops
+# firing leaves an alert in the case store that nobody would close, so the handler closes it, with a note
+# that says when it stopped and after how long: only when its name is on the site's list of alerts whose
+# silence means that the fault is over, and never one that another account has touched
+# (homelabnext.case_open).  With a wait in the site's settings it opens those whose wait is over.  D05 is
+# not to run live without this one.  The step names no alert: the handler finds its own.
+# Schedule: `*/15 * * * *` (UTC), schedule id alert-case-follow-up (the site's binding sets the schedule).
+pack: alert-case-follow-up
+version: 1
+description: Close the listed kinds of alerts case.open made once they have stopped firing and nobody has touched them (every 15 minutes).
+trigger:
+  event: homelabnext.schedule.fired
+  where:
+    - {ref: $event.data.schedule, equals: alert-case-follow-up}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: follow-up
+    kind: action
+    action: case.open
+    params:
+      follow_up: true
+fixtures:
+  - name: the-schedule-asks-for-one-follow-up
+    event:
+      specversion: "1.0"
+      id: evt-alert-case-follow-up-0001
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T00:15:00Z"
+      data: {schedule: alert-case-follow-up, fired_at: "2026-01-01T00:15:00Z", cron: "*/15 * * * *"}
+    expect:
+      calls:
+        - action: case.open
+          params: {follow_up: true}
+          result: executed
+  - name: another-schedule-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-alert-case-follow-up-0002
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T00:30:00Z"
+      data: {schedule: approved-sweep, fired_at: "2026-01-01T00:30:00Z", cron: "*/30 * * * *"}
+    expect:
+      triggered: false
+      calls: []
