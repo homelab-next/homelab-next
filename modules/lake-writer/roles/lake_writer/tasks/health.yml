@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Healthy means: the script, the schemas, the environment and the logins are in place, every table's
-# timer is armed, and (the script's own judgement, nothing is written) every table has run, its last
-# run succeeded and is recent, its staged backlog is small, and the soc tables exist with exactly the
-# pinned columns. A pipeline that stages nothing is a finding of the source census, not of this hook.
+# timer is armed, and (the script's own judgement, nothing is written) every table has run (a new one
+# may still wait for its timer's first turn), its last run succeeded and is recent, its staged backlog
+# is small, and the soc tables exist with exactly the pinned columns. A pipeline that stages nothing is a finding of the source census, not of this hook.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
@@ -30,6 +30,12 @@
       ansible.builtin.assert:
         that: lake_writer_active.rc == 0
         fail_msg: "lake-writer: a timer is not active ({{ lake_writer_active.stdout_lines | join(', ') }})"
+    # a table added by this install has not run yet: its timer's first turn is minutes away
+    - name: Ask systemd which table's writer was never started since the boot
+      ansible.builtin.command:
+        argv: "{{ [lake_writer_systemctl_cli, 'show', '-p', 'Id,Result,ExecMainStartTimestampMonotonic'] + lake_writer_services }}"
+      register: lake_writer_starts
+      changed_when: false
     - name: The soc tables exist with the pinned columns
       ansible.builtin.command:
         argv: ["{{ lake_writer_runtime_python }}", -I, "{{ lake_writer_script }}", schema-check]
@@ -45,15 +51,10 @@
         fail_msg: "lake-writer: a soc table is missing or differs from its pinned columns: {{ lake_writer_schema.stdout | default('') | truncate(500) }} {{ lake_writer_schema.stderr | default('') | truncate(300) }}"
     - name: Judge every table's last run and backlog
       ansible.builtin.command:
-        argv:
-          - "{{ lake_writer_runtime_python }}"
-          - -I
-          - "{{ lake_writer_script }}"
-          - status
-          - --max-pending
-          - "{{ lake_writer_health_max_pending | int }}"
-          - --max-age-s
-          - "{{ lake_writer_health_max_age_s | int }}"
+        argv: >-
+          {{ [lake_writer_runtime_python, '-I', lake_writer_script, 'status',
+              '--max-pending', lake_writer_health_max_pending | string, '--max-age-s', lake_writer_health_max_age_s | string]
+             + lake_writer_not_due | map('regex_replace', '^', '--not-due=') | list }}
       environment: "{{ lake_writer_script_env }}"
       no_log: true
       register: lake_writer_status

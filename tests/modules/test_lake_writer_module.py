@@ -226,3 +226,39 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_table_waits_for_its_first_turn_only_while_systemd_never_started_its_writer(tmp_path):
+    shown = "\n\n".join(
+        f"Result={result}\nExecMainStartTimestampMonotonic={at}\nId=hnx-lw@{t}.service"
+        for t, at, result in [
+            ("dns_activity", 0, "success"),
+            ("authentication", 553189233180, "success"),
+            ("deployment", 0, "success"),
+            ("raw_archive", 0, "resources"),
+        ]
+    )
+    tables = ["dns_activity", "authentication", "deployment", "raw_archive"]
+    check = [
+        "lake_writer_not_due == ['dns_activity', 'deployment']",
+        "lake_writer_services[1].split('@') == ['hnx-lw', 'authentication.service']",
+        "empty == []",
+    ]
+    play = {
+        "hosts": "localhost", "connection": "local", "gather_facts": False,
+        "vars_files": [str(ROLE / "vars" / "main.yml")],
+        "vars": {"lake_writer_logical_id": "lw", "lake_writer_tables": tables,
+                 "lake_writer_starts": {"stdout": shown}},
+        "tasks": [
+            {"ansible.builtin.set_fact": {"empty": "{{ lake_writer_not_due }}"},
+             "vars": {"lake_writer_starts": {}}},  # check mode: nothing was asked
+            {"ansible.builtin.assert": {"that": check}},
+        ],
+    }  # fmt: skip
+    (tmp_path / "play.yml").write_text(yaml.safe_dump([play]))
+    out = subprocess.run(["ansible-playbook", "-i", "localhost,", "play.yml"], cwd=tmp_path,
+                         capture_output=True, text=True, timeout=120)  # fmt: skip
+    assert out.returncode == 0, out.stdout + out.stderr
+    health = (ROLE / "tasks" / "health.yml").read_text()
+    assert health.index("Every table's timer is armed") < health.index("lake_writer_not_due")

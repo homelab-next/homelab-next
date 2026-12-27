@@ -5,7 +5,7 @@ build: partly
 ---
 # ADR-0031: Agents may compose broker actions as sandboxed programs (Code Mode)
 
-- **Status:** accepted (by the operator, 2026-12-25; unfrozen 2026-12-19, and the build resumes at CM-7 (docs/codemode.md))
+- **Status:** accepted (by the operator, 2026-12-25; unfrozen 2026-12-19; CM-7 is done, the build resumes at CM-8b (docs/codemode.md))
 - **Date:** 2026-10-25
 - **Frozen:** 2026-10-31, operator decision (v0 cuts): Code Mode stayed at CM-6 with phase 2's
   CM-10 to CM-12; CM-7 and CM-8 (the sandbox spike and the real executor) were not built until the
@@ -76,7 +76,10 @@ OpenShell could not be measured there.
    endpoint. Each run gets a fresh child process or isolate inside a long-lived, hardened sandbox
    from a small pool; a container per run is not required. The executor is a capability with a
    contract, so gVisor and OpenShell are swappable; the first is chosen by a spike against these
-   requirements.
+   requirements. *Amended 2026-12-25 (CM-7, [the trial](../codemode-sandbox.md)):* the first is
+   bubblewrap inside a systemd scope that sets the limits, gVisor the exchange behind the same
+   contract; OpenShell was not measured (a platform with its own gateway, not a runtime to start
+   per run).
 6. **A run carries a capability token** from the broker, bound to the caller, the execution id,
    its allowed actions and a call cap, and short-lived. It works for no other execution.
 7. **A call that needs approval pauses the run.** The runner returns the pending request ids; on

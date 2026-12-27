@@ -1,0 +1,19 @@
+{
+  "schema": "hnx-cti-research/1",
+  "run_id": "00000000000000000000000000000001",
+  "job": "threat-weekly",
+  "status": "ok",
+  "tlp": "amber",
+  "finished": "2031-03-04T18:59:00Z",
+  "report": "# An invented brief\n\n## How it is observed\n\nThe invented group gets in through an exposed application and signs in with a stolen account (T1078) [1][2].\nA second claim names T1059.001 with no source.\n\n## Sources\n\nA list.\n\n## Sources\n\n[1] An invented advisory (source nr: 1)\n   URL: https://reports.example.org/a\n\n[2] An invented write-up (source nr: 2)\n   URL: https://cert.example.net/b\n",
+  "sources": [
+    {
+      "url": "https://reports.example.org/a",
+      "title": "An invented advisory"
+    },
+    {
+      "url": "https://cert.example.net/b",
+      "title": "An invented write-up"
+    }
+  ]
+}

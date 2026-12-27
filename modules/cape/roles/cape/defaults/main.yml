@@ -31,6 +31,7 @@ cape_analysis_network_name: cape-analysis
 cape_analysis_bridge: virbr1
 cape_analysis_prefix: 24
 cape_analysis_egress: none
+cape_default_network_off: true
 cape_analysis_domain: cape-win1
 cape_analysis_disk_bus: sata
 cape_analysis_nic_model: e1000

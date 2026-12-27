@@ -40,6 +40,11 @@ lake_writer_export_dir: "{{ lake_writer_data_root }}/export"
 lake_writer_service_unit: "hnx-{{ lake_writer_logical_id }}@.service"
 lake_writer_timer_unit: "hnx-{{ lake_writer_logical_id }}@.timer"
 lake_writer_timers: "{{ lake_writer_tables | map('regex_replace', '^', 'hnx-' ~ lake_writer_logical_id ~ '@') | map('regex_replace', '$', '.timer') | list }}"
+lake_writer_services: "{{ lake_writer_timers | map('regex_replace', '[.]timer$', '.service') | list }}"
+# the tables whose writer systemd never started since the boot, nor failed to start (tasks/health.yml reads
+# lake_writer_starts): with an armed timer and no last-run record such a table waits for its first turn, no fault
+lake_writer_not_due: "{{ (lake_writer_starts.stdout | default('')).split('\n\n') | select('search', '(?m)^ExecMainStartTimestampMonotonic=0$')
+  | select('search', '(?m)^Result=success$') | map('regex_search', '(?m)^Id=.*@.*$') | map('regex_replace', '^Id=.*@(.*)[.]service$', '\\1') | list }}"
 # the names the script's clients read a login under, whatever secret the site keeps it in: the role
 # writes the site's value into the matching HNX_SECRET_* variable (the credentials file, the hooks' environment)
 lake_writer_login_alias: secret:lake-writer/lake-password

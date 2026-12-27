@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Healthy means: the four services run, the analysis network has the reach that was chosen, the
+# Healthy means: the four services run, the analysis network has the reach that was chosen, libvirt's
+# own routed network is off (cape_default_network_off), the
 # analysis guest is defined, and the web UI answers on the guest's own address and is refused on
 # the loopback of nothing else (it is bound to that address only). Read-only.
 - block:
@@ -19,6 +20,9 @@
         fail_msg: "cape: services not active: {{ cape_active.results | rejectattr('stdout', 'equalto', 'active') | map(attribute='item') | list }}"
     - name: The analysis network has the reach that was chosen
       ansible.builtin.include_tasks: network_reach.yml
+    - name: Libvirt's own routed network is off
+      ansible.builtin.include_tasks: default_network.yml
+      when: cape_default_network_off | bool and cape_analysis_network_name != 'default'
     - name: The analysis guest is defined
       ansible.builtin.command:
         argv: [virsh, -c, "qemu:///system", dominfo, "{{ cape_analysis_domain }}"]
