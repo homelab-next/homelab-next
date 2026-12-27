@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# The platform/lake_table record of threat_intel.indicators, the capability's table: the module of
+# the selected threat-intel provider is its sole writer (ADR-0049 decisions 3 and 6).
+id: table:threat_intel.indicators
+owner: misp
+schema: roles/misp/files/schemas/indicators.v1.json
+retention_days: 400
+tlp: red
+maintenance:
+  compact: true
+  expire_snapshots_days: 7
+freshness:
+  cadence: batch
+  stale_after_s: 172800

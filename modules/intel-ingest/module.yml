@@ -26,7 +26,7 @@ requires:
       version: "1.0"
       purpose: the platform key, the graph password and the CA are read by name at deploy time
     - cap: cap:threat-intel
-      provisional: true
+      version: "1.0"
       purpose: the job reads the platform's actionable attributes over its HTTPS API with a dedicated account's key
     - cap: cap:graph-store
       provisional: true

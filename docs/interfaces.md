@@ -384,7 +384,7 @@ Suite(name, summary, protocol) ; @suite.check(id, summary, *, severity="must", r
 run(capability, binding_mapping, root=None) -> list[CheckResult]           # {"fake": True} or {"adapter": "pkg.mod:factory", ...}
 run_capability(capability, target, root=None, *, only=None) -> CapabilityRun  # target: "fake" | "broken[:M]" | file | name
 build_report(root=None, target="fake", ...) -> dict                          # capabilities_without_passing_test
-CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner) ; ConformError (misconfiguration, exit 2)
+CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner, threat-intel) ; ConformError (misconfiguration, exit 2)
 # agent-runner is the agent-runtime slot's contract (cap:agent-runtime 1.0); it tracks the x-draft
 # schemas/runner (ADR-0051, accepted)
 # the suites, Protocols and fakes live in conformance/ of the source tree (hnx conform --root DIR); an

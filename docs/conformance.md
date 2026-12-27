@@ -299,7 +299,10 @@ provider's target supplies only its runner body's argv and `exit_classes`
 (`adapter: conformance.fakes.agent_runner_launcher:make`) and so runs under the reference
 launcher, which a launcher's own target certifies: no target can skip the checks of the
 launcher's rules) and
-`orchestration-features`. The last one holds the optional features of the `orchestration`
+`orchestration-features`, then `threat-intel` (reading a threat-intelligence platform without
+losing an indicator: lookup, changed since a mark, a STIX 2.1 export, labels never loosened; its
+subject also carries the hooks that add and withdraw records, so a live platform is not a target).
+`orchestration-features` holds the optional features of the `orchestration`
 contract (clauses f-j): priority ordering (a SHOULD, needing a reported limit), shadow runs on the
 shadow lane only with one unfinished per job, placement constraints (tags, minimum context,
 exclusive), local-only jobs never re-run on cloud, a run list with each run once in its
@@ -330,7 +333,7 @@ MUTANTS = {
 for every suite) and
 `tests/conform_sweeps/test_conform_mutants.py` (every suite, extended ones included) assert each mutant is
 caught **by that check**, and for the newer suites (`ONLY_ITS_OWN` there: `agent-runner`, `broker-tokens`, `codemode-executor`,
-`codemode-runner`, `log-pipeline`, `migration`, `orchestration-features`) by that check alone, so a regression in a suite shows up as a named check, not as silence.  The named check
+`codemode-runner`, `log-pipeline`, `migration`, `orchestration-features`, `threat-intel`) by that check alone, so a regression in a suite shows up as a named check, not as silence.  The named check
 must be a `must` that always executes against the mutant (not `skippable`, and every feature it
 `requires` declared by the mutant: `Mutant(..., features=frozenset({"admission"}))` says what the
 mutant's factory supports, and the mutant runs with those declared): a mutant caught only by a
