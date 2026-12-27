@@ -19,9 +19,8 @@
 # for one find. A member's name is written raw by the scanner, newlines and all, so it is never read from the
 # run's own report, where it could write lines that look like other finds: each found file (the first 20) is
 # scanned again alone with --archive-verbose, and all that this prints is that one file's.
-# A file's own name is written raw too.  Before the report is read, each name under the scanned paths that
-# holds a line break or another control character is written with "?" for it, and a find that names no file
-# scanned is marked "not verified".  A report this step could not check is kept aside, not handed on.
+# A file's own name is written raw too.  Nothing in the report is changed or left out for that: where a name
+# under the scanned paths holds a control or line-breaking character, one line is added that says so.
 set -u
 STATE={{ clamav_state_dir | quote }}
 mkdir -p "$STATE"
@@ -34,60 +33,6 @@ rm -f "$STATE/clamscan.log.tmp"
 {{ clamav_cli | quote }} --recursive --infected --no-summary{% for d in clamav_exclude_dirs %} --exclude-dir={{ d | quote }}{% endfor %} \
   --log="$STATE/clamscan.log.tmp" "$@" > /dev/null 2>&1
 rc=$?
-fi
-if [ "$#" -gt 0 ] && [ -s "$STATE/clamscan.log.tmp" ]; then
-if ! python3 - "$STATE/clamscan.log.tmp" "$@" <<'NAMES'
-import os, re, shutil, sys, unicodedata
-
-report, roots = sys.argv[1], [os.fsencode(os.path.normpath(p)) for p in sys.argv[2:]]
-
-
-def printable(path):
-    """``path`` with "?" for every control or line-breaking character."""
-    text = path.decode("utf-8", "surrogateescape")
-    text = "".join("?" if unicodedata.category(c)[0] == "C" or c in "\u2028\u2029" else c for c in text)
-    return text.encode()
-
-
-def under(path):
-    path = os.path.normpath(path)
-    return any(path == r or path.startswith(os.path.join(r, b"")) for r in roots)
-
-
-unsafe = {}  # as the scanner writes it: as it may be shown
-for root in roots:
-    paths = [root]
-    for top, dirs, files in os.walk(root):
-        paths += [os.path.join(top, n) for n in dirs + files]
-    for path in paths:
-        if printable(path) != path:
-            unsafe[path] = printable(path)
-with open(report, "rb") as f:
-    text = f.read()
-# the scanner joins the path it was given and the names: both spellings of a trailing "/" are read
-for root in sys.argv[2:]:
-    root = os.fsencode(root)
-    if root.endswith(b"/"):
-        text = text.replace(root + b"/", root)
-for path in sorted(unsafe, key=len, reverse=True):
-    text = text.replace(path, unsafe[path])
-shown = set(unsafe.values())
-lines = text.split(b"\n")
-for n, line in enumerate(lines):
-    found = re.fullmatch(rb"(.+?): \S+ FOUND", line)
-    if found and not (found[1] in shown or (under(found[1]) and os.path.isfile(found[1]))):
-        lines[n] = printable(line) + b" (not verified: names no file scanned)"
-    else:
-        lines[n] = printable(line)
-with open(report + ".checked", "wb") as f:
-    f.write(b"\n".join(lines))
-shutil.copymode(report, report + ".checked")  # the scanner keeps its report from other users
-os.replace(report + ".checked", report)
-NAMES
-then
-mv "$STATE/clamscan.log.tmp" "$STATE/clamscan.log.unchecked"
-echo "the scan's report was not checked: see $STATE/clamscan.log.unchecked, its lines may be forged by a file's name" > "$STATE/clamscan.log.tmp"
-fi
 fi
 if [ "$rc" -eq 1 ]; then
 python3 - "$STATE/clamscan.log.tmp" {{ clamav_cli | quote }} <<'MEMBERS' || :
@@ -135,6 +80,17 @@ os.replace(report + b".named", report)
 MEMBERS
 fi
 [ -e "$STATE/clamscan.log.tmp" ] || : > "$STATE/clamscan.log.tmp"
+if [ "$#" -gt 0 ]; then
+# bytes, not characters (LC_ALL=C): the ASCII controls, then U+0080 to U+009F, U+2028 and U+2029 in UTF-8
+odd=$(LC_ALL=C find -H "$@" \( -name '*[[:cntrl:]]*' \
+  -o -name "*$(printf '\302')[$(printf '\200')-$(printf '\237')]*" \
+  -o -name "*$(printf '\342\200\250')*" -o -name "*$(printf '\342\200\251')*" \) -print -quit 2>/dev/null)
+if [ -n "$odd" ]; then
+shown=$(printf '%s' "$odd" | LC_ALL=C tr -c ' -~' '?' | cut -c1-300)
+printf 'WARNING: names in this report may be forged by a file'\''s name; one such name: %s (shown with ?, check every find)\n' \
+  "$shown" >> "$STATE/clamscan.log.tmp"
+fi
+fi
 mv "$STATE/clamscan.log.tmp" "$STATE/clamscan.log"
 echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run"
 exit 0
