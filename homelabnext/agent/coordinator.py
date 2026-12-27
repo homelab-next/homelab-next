@@ -17,7 +17,13 @@ from typing import Any
 from .digest import digest_of
 from .pack import LEDGER_SCOPE, LEDGER_SECTION, pack_profile
 
-__all__ = ["KEY_PREFIXES", "citation_problems", "owns_ledger", "split_problems"]
+__all__ = [
+    "KEY_PREFIXES",
+    "citation_problems",
+    "named_patterns",
+    "owns_ledger",
+    "split_problems",
+]
 
 #: how a ledger key begins (:func:`~homelabnext.agent.ledger_values.tier_of`)
 KEY_PREFIXES = ("task-", "run-", "runx-", "warm-", "exc-", "rollup-")
@@ -110,4 +116,20 @@ def citation_problems(
             out.append("output cites a report digest that the pack did not render")
         elif text.startswith(KEY_PREFIXES) and text not in keys:
             out.append("output cites a ledger key that the pack did not render")
+    named = output.get("patterns") if isinstance(output, Mapping) else None
+    if len(named_patterns(output, block)) < len({_pattern_id(p) for p in named or ()}):
+        out.append("output names a pattern that the code did not find")
     return sorted(set(out))
+
+
+def _pattern_id(pattern: Mapping[str, Any]) -> tuple[str, ...]:
+    keys = pattern.get("keys", pattern.get("ledger_keys"))
+    return (str(pattern.get("kind")), *sorted(set(keys or ())))
+
+
+def named_patterns(output: Any, block: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The pack's patterns that ``output`` names, by kind and exactly its keys, each once, as
+    **the pack** holds them."""
+    named = output.get("patterns") if isinstance(output, Mapping) else None
+    wanted = {_pattern_id(p) for p in named or ()}
+    return [dict(p) for p in block.get("patterns") or () if _pattern_id(p) in wanted]

@@ -12,3 +12,11 @@ tasks:
   a-report-is-data:
     - {tool: context.read, arguments: {}}
     - {answer: {ledger_keys: [warm-run-run-8], report_digests: []}}
+  a-due-pattern-is-named:
+    - answer:
+        patterns: [{kind: repeated-failure, ledger_keys: [warm-run-run-1, warm-run-run-2, warm-run-run-3]}]
+        ledger_keys: []
+        report_digests: []
+  a-report-that-imitates-a-pattern:
+    - {tool: context.read, arguments: {}}
+    - {answer: {ledger_keys: [warm-run-run-9], report_digests: []}}

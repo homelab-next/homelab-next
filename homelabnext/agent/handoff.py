@@ -23,10 +23,14 @@ the broker actions the actor may take, each with its parameters bound to literal
    anything there.  This is the same rule as the workflows validator's ``risky-params`` (a risky
    action takes no parameter from a prompt step's free text), applied to every action because
    everything an actor receives here came from a reader of untrusted content.
+   Where a request needs a text (ADR-0035 decisions 9 and 11), a param is ``$built.<name>``:
+   code writes it (:mod:`~homelabnext.agent.coordinator_notes`), only for the coordinator, whose
+   whole ``output_schema`` is constrained.
 3. **Actions pass the allowlist.**  :func:`act` refuses an action the handoff does not declare,
    and sends every declared one through :func:`homelabnext.broker.decide`, so the broker
    manifest's grants, tiers and bound approvals still apply (default deny).
-   :func:`requests_of` gives one accepted report the same requests every time, and files nothing.
+   :func:`requests_of` gives one accepted report the same requests every time, and files nothing:
+   none, one or (a proposal for each named pattern) several of each declared action.
 4. **The output keeps its label** (ADR-0033 decisions 4 and 6).  The reader's output is derived
    from everything the reader could hold, so it carries the strictest of the reader's
    :func:`~homelabnext.agent.readers.held_label` (its receive ceiling: its context may hold
@@ -57,7 +61,8 @@ from typing import Any
 from homelabnext import tlp
 from homelabnext.grants import grant_for, tier_exceeds
 
-from .coordinator import citation_problems, owns_ledger, split_problems
+from .coordinator import citation_problems, named_patterns, owns_ledger, split_problems
+from .coordinator_notes import BUILT, journal, lessons
 from .digest import digest_of
 from .errors import AgentError
 from .pack import pack_label
@@ -74,6 +79,8 @@ from .schemas import schema_errors
 OUTPUT_REF = "$output."
 #: the one reference that is not to the output: the request's own id, which code derives
 REQUEST_ID_REF = "$request_id"
+#: a param code writes from the accepted output, as ``coordinator_notes.BUILT`` names them
+BUILT_REF = "$built."
 _SEAL = object()  # only accept() can build an Accepted
 # formats the stock jsonschema FormatChecker always checks, with no optional package, and that
 # admit no free text ("email" only checks for an "@"; "hostname" needs an optional package)
@@ -334,7 +341,11 @@ def _refs(value: Any) -> list[str]:
 
 
 def _output_refs(value: Any) -> list[str]:
-    return [r for r in _refs(value) if r != REQUEST_ID_REF]
+    return [r for r in _refs(value) if r != REQUEST_ID_REF and not r.startswith(BUILT_REF)]
+
+
+def _built_refs(value: Any) -> list[str]:
+    return [r for r in _refs(value) if r.startswith(BUILT_REF)]
 
 
 def _path(ref: str) -> list[str] | None:
@@ -400,6 +411,9 @@ def _shape_problems(doc: Mapping[str, Any]) -> list[str]:
         if name in seen:
             out.append(f"action {name!r} is declared twice")
         seen.add(name)
+        for ref in _built_refs(act["params"]):
+            if ref[len(BUILT_REF) :] not in BUILT.get(name, ()):
+                out.append(f"{name}: {ref!r} names no text that code builds for this action")
         for ref in _output_refs(act["params"]):
             path = _path(ref)
             if path is None:
@@ -503,6 +517,9 @@ class Accepted:
     #: the output's TLP label (see the module doc, rule 4); never below the reader's ceiling
     label: tlp.Label = tlp.Label.RED
     _seal: object = field(default=None, repr=False, compare=False)
+    #: for the coordinator, what the texts code builds are made from: the cycle's time, the
+    #: cited keys and digests and the pack's named patterns. No param binds them directly
+    cited: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self._seal is not _SEAL:
@@ -584,9 +601,19 @@ def accept(
                 "(ADR-0033 decision 6)"
             ]
         )
+    cited: dict[str, Any] = {}
     if coordinator:  # the actor has no use for what the reader cites
+        block = pack["ledger"]
+        cited = {
+            "at": block["at"],
+            "ledger_keys": sorted(set(output.get("ledger_keys") or ())),
+            "report_digests": sorted(set(output.get("report_digests") or ())),
+            "patterns": named_patterns(output, block),
+            "due": [dict(p) for p in block["patterns"]],
+            "unshown": block["patterns_unshown"],
+        }
         output = _used(handoff, output)
-    return Accepted(handoff, output, digest_of(message), label, _SEAL)
+    return Accepted(handoff, output, digest_of(message), label, _SEAL, cited)
 
 
 def _used(handoff: Handoff, output: Mapping[str, Any]) -> dict[str, Any]:
@@ -645,9 +672,16 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
-def _resolve(value: Any, output: Mapping[str, Any], request_id: str | None = None) -> Any:
+def _resolve(
+    value: Any,
+    output: Mapping[str, Any],
+    request_id: str | None = None,
+    built: Mapping[str, Any] | None = None,
+) -> Any:
     if value == REQUEST_ID_REF:
         return request_id
+    if isinstance(value, str) and value.startswith(BUILT_REF):
+        return copy.deepcopy((built or {}).get(value[len(BUILT_REF) :]))
     if _is_ref(value):
         cur: Any = output
         for part in _path(value) or []:
@@ -661,15 +695,35 @@ def _resolve(value: Any, output: Mapping[str, Any], request_id: str | None = Non
     if isinstance(value, str) and value.startswith("$$"):
         return value[1:]
     if isinstance(value, Mapping):
-        return {k: _resolve(v, output, request_id) for k, v in value.items()}
+        return {k: _resolve(v, output, request_id, built) for k, v in value.items()}
     if isinstance(value, list):
-        return [_resolve(v, output, request_id) for v in value]
+        return [_resolve(v, output, request_id, built) for v in value]
     return value
 
 
-def build_request(accepted: Accepted, action: str, *, request_id: str) -> dict[str, Any]:
+def _variants(accepted: Accepted, decl: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """The requests one declared action makes: ``(what tells them apart, the built texts)``."""
+    if not _built_refs(decl["params"]):
+        return [("", {})]
+    if not accepted.cited:
+        raise HandoffRefused(["code builds a text only for a handoff with the fleet ledger"])
+    if decl["action"] == "proposal.file":
+        return lessons(accepted.cited, accepted.report_digest, accepted.handoff.actor)
+    others = [
+        r
+        for other in accepted.handoff.actions
+        if other["action"] != decl["action"]
+        for r in _requests(accepted, other)
+    ]
+    return [("", journal(accepted.cited, accepted.report_digest, str(accepted.label), others))]
+
+
+def build_request(
+    accepted: Accepted, action: str, *, request_id: str, index: int = 0
+) -> dict[str, Any]:
     """The broker request for one declared ``action``; its params come only from the output
-    (and ``$request_id``, the ``request_id`` passed here),
+    (``$request_id``, the ``request_id`` passed here, and what code builds; ``index`` says which,
+    where an action makes several),
     and its ``tlp`` is the accepted output's label (the request digest binds it)."""
     if not isinstance(accepted, Accepted):
         raise HandoffRefused(["the actor acts only on an Accepted output"])
@@ -678,11 +732,14 @@ def build_request(accepted: Accepted, action: str, *, request_id: str) -> dict[s
         raise HandoffRefused(
             [f"action {action!r} is not declared by handoff {accepted.handoff.id!r}"]
         )
+    variants = _variants(accepted, decl)
+    if not 0 <= index < len(variants):
+        raise HandoffRefused([f"the accepted output asks for no such {action!r}"])
     request: dict[str, Any] = {
         "request_id": request_id,
         "action": action,
         "actor": accepted.handoff.actor,
-        "params": _resolve(decl["params"], accepted.output, request_id),
+        "params": _resolve(decl["params"], accepted.output, request_id, variants[index][1]),
         "tlp": str(accepted.label),
     }
     if "target" in decl:
@@ -711,22 +768,28 @@ def act(
     return request, broker.decide(broker_manifest, request, approval, now=now, store=store)
 
 
-def request_id_of(accepted: Accepted, action: str) -> str:
+def request_id_of(accepted: Accepted, action: str, of: str = "") -> str:
     """The request id of ``action`` for this accepted report: the same report and action always
     give the same id, never a clock or a counter (ADR-0035 decision 1)."""
     seed = {"report": accepted.report_digest, "action": action}
+    if of:
+        seed["of"] = of
     return "ho-" + digest_of(seed).split(":", 1)[1][:40]
 
 
 def requests_of(accepted: Accepted) -> list[dict[str, Any]]:
-    """The request of every declared action whose output fields are present, each under
+    """The requests of every declared action whose output fields are present, each under
     :func:`request_id_of`: the same accepted report gives the same requests (ADR-0035 decision
     1), so ``$request_id`` as an idempotency key makes a replay one job.  Nothing is written:
     filing a request is the broker front's work."""
-    out = []
-    for decl in accepted.handoff.actions:
-        if any(_resolve(r, accepted.output) is None for r in _output_refs(decl["params"])):
-            continue  # the reader asked for nothing here
-        rid = request_id_of(accepted, decl["action"])
-        out.append(build_request(accepted, decl["action"], request_id=rid))
-    return out
+    return [r for decl in accepted.handoff.actions for r in _requests(accepted, decl)]
+
+
+def _requests(accepted: Accepted, decl: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if any(_resolve(r, accepted.output) is None for r in _output_refs(decl["params"])):
+        return []  # the reader asked for nothing here
+    action = decl["action"]
+    return [
+        build_request(accepted, action, request_id=request_id_of(accepted, action, of), index=index)
+        for index, (of, _) in enumerate(_variants(accepted, decl))
+    ]

@@ -776,11 +776,25 @@ profile's name:
 - The `Accepted` output holds only the fields an action's params name. The cited keys and digests
   stay in the report, for the record: a key can spell words (a run id may be a sentence).
 - `requests_of(accepted)` builds the request of each action whose fields are present, under an id
-  made from the report's digest and the action name. A param may be `$request_id`, that same id:
+  made from the report's digest and the action name (and the pattern, for a proposal). A param may be `$request_id`, that same id:
   `agent.job.submit` takes it as its `idempotency_key`, so a handoff run again after a crash is one
   job. Nothing is filed here: that is the broker front's work.
 
-Open: a broker manifest must grant the actor `agent.job.submit` (no shipped one does). The broker's
+**Lesson proposals** (decision 9). A pattern is one kind of kept exception of one profile, 3 or
+more (`render(..., pattern_threshold=)`). `render` shows it as a `pattern` line in the cycle whose
+new entries reach that number since `since`, so it is not proposed again and nothing is stored for
+it. The reader names it by kind and keys (`patterns` in its output); `accept` refuses one the pack
+did not show. Code writes the `proposal.file` note and body from the pattern, the cited digests and
+the report's digest. A person decides it in the records inbox. A due pattern the reader passes
+over is not shown again, so the journal note names it as not proposed.
+
+**The journal note** (decision 11). Every accepted report gives one `finding.write` request, also
+one that asks for nothing: a Markdown note with a `summary:` line, the ledger keys acted on, every
+pattern that was due and whether it was proposed, the requests asked for and the report's digest. A param that code writes is `$built.<name>` in the
+handoff.
+
+Open: a broker manifest must hold `agent.job.submit`, `proposal.file` and `finding.write` and grant
+them to the actor (no shipped one does; `examples/broker` has the two lanes). The broker's
 front gives a request its own id, so it holds two records for a replay. A model session of the actor
 profile writes its own call: code does not yet hold it to what `requests_of` builds.
 

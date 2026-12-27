@@ -5,6 +5,8 @@ and reads nothing, the closed output between them, membership of every cited key
 replay that files nothing new, and the ledger no report can write."""
 
 import copy
+import dataclasses
+import functools
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +19,7 @@ from homelabnext import paths
 from homelabnext.agent import assemble_pack, ledger
 from homelabnext.agent.access import session_problems
 from homelabnext.agent.compiler import PartsLibrary, compile_profile, verify_profile
+from homelabnext.agent.coordinator_notes import journal
 from homelabnext.agent.errors import AgentError, ReaderViolation
 from homelabnext.agent.handoff import (
     Handoff,
@@ -31,7 +34,8 @@ from homelabnext.agent.ledger import SCOPE, Caps, Feed, fold
 from homelabnext.agent.ledger_pack import render
 from homelabnext.agent.memory import MemoryStore, MemoryUpdateError
 from homelabnext.agent.readers import default_classes, lint_paths
-from homelabnext.broker import decide
+from homelabnext.broker import decide, lanes
+from homelabnext.context.levels import check_summary
 from homelabnext.golden import evals
 from homelabnext.ids import MappingResolver
 from homelabnext.projects.model import Change
@@ -41,6 +45,9 @@ REPO = Path(__file__).resolve().parents[2]
 EXAMPLE = REPO / "examples" / "coordinator"
 NOW = datetime(2027, 1, 15, 9, 0, tzinfo=UTC)
 STAMP = "2027-01-15T09:00:00Z"
+
+
+ACTIONS = ("agent.job.submit", "proposal.file", "finding.write")
 
 
 def _yaml(name):
@@ -58,7 +65,7 @@ def _agent(name):
         "spec": f"{name}.spec.yml",
         "charter": f"{name}.md",
         "prompts": {"real": f"{name}.prompt.yml"},
-        "tools": {"coordinator": ["context.read"], "coordinator-actor": ["agent.job.submit"]}[name],
+        "tools": {"coordinator": ["context.read"], "coordinator-actor": list(ACTIONS)}[name],
         "evals": f"{name}.evals.yml",
     }
     return evals._agent(EXAMPLE, {"id": "coordinator", "contributes": {}}, block)
@@ -93,11 +100,14 @@ def actor():
 def _broker(**grant):
     """The workflow broker's manifest plus the grant a site would have to add; none ships it."""
     m = json.loads((REPO / "workflows" / "broker.manifest.json").read_text("utf-8"))
+    lanes = yaml.safe_load((REPO / "examples" / "broker" / "manifest.yml").read_text("utf-8"))
+    m["actions"] += [a for a in lanes["actions"] if a["action"] in ACTIONS[1:]]
+    m["lanes"] += [x for x in lanes["lanes"] if x["name"] in ("findings", "proposals")]
     m["grants"] = [
         *m["grants"],
         {
             "profile": "profile:coordinator-actor",
-            "actions": ["agent.job.submit"],
+            "actions": list(ACTIONS),
             "max_tier": "write",
             **grant,
         },
@@ -341,8 +351,9 @@ def test_a_replayed_report_gives_the_same_request(reader, actor):
     def run(report):
         return requests_of(_accept(_decl(), report, pack, pack_hash, reader, actor))
 
-    (request,) = run(report)
-    assert run(copy.deepcopy(report)) == [request]
+    request, note = run(report)
+    assert note["action"] == "finding.write"
+    assert run(copy.deepcopy(report)) == [request, note]
     assert request["params"]["idempotency_key"] == request["request_id"]
     assert request["params"]["agent_key"] == "core-staff-scorecard"
     assert decide(_broker(), request, None, now=STAMP)["verdict"] == "allow"
@@ -359,10 +370,12 @@ def test_equal_reports_a_day_apart_have_different_ids(reader, actor):
     assert ids[0] != ids[1]
 
 
-def test_an_output_that_asks_for_nothing_gives_no_request(reader, actor):
+def test_an_output_that_asks_for_nothing_still_gives_the_journal_note(reader, actor):
     pack, pack_hash = _pack(reader, _rendered({}))
     got = _accept(_decl(), _report(pack_hash, dispatch=False), pack, pack_hash, reader, actor)
-    assert requests_of(got) == []
+    (note,) = requests_of(got)
+    assert note["action"] == "finding.write"
+    assert f"Coordinator cycle {STAMP} asked for nothing." in note["params"]["content"]
 
 
 def test_no_handoff_writes_the_brokers_state():
@@ -488,6 +501,168 @@ def test_a_report_writes_the_notes_and_never_the_ledger(platform):
     assert store.read(reader, SCOPE)["entries"] == {}
 
 
+# ------------------------------------------------------------------ patterns and the note
+PATTERN = "repeated-cancel"
+SINCE = datetime(2027, 1, 15, 10, 0, tzinfo=UTC)
+LATER = datetime(2027, 1, 16, 9, 0, tzinfo=UTC)
+
+
+def _cancelled(reader, *numbers):
+    store = MemoryStore()
+    _cycle(store, reader, [_task(n, "cancelled") for n in numbers], "1")
+    return store
+
+
+def _keys(*numbers):
+    return sorted(f"warm-task-{uid(n)}" for n in numbers)
+
+
+def _named(keys, kind=PATTERN):
+    return {"kind": kind, "ledger_keys": list(keys)}
+
+
+def _cycle_of(reader, actor, patterns, entries, **report):
+    pack, pack_hash = _pack(reader, _rendered(entries))
+    message = _report(pack_hash, dispatch=False, patterns=patterns, **report)
+    return _accept(_decl(), message, pack, pack_hash, reader, actor)
+
+
+def test_a_pattern_is_proposed_from_fields_only(reader, actor):
+    entries = ledger.entries(_cancelled(reader, 1, 2, 3), reader)
+    rendered = _rendered(entries)
+    assert f"pattern kind={PATTERN} profile=- count=3 keys: " in rendered.text
+    got = _cycle_of(reader, actor, [_named(_keys(3, 1, 2))], entries)
+    proposal, note = requests_of(got)
+    assert [proposal["action"], note["action"]] == ["proposal.file", "finding.write"]
+    params = proposal["params"]
+    assert params["note"]["provenance"]["inputs"] == [*_keys(1, 2, 3), got.report_digest]
+    assert params["slug"].startswith(f"{PATTERN}-")
+    content = note["params"]["content"]
+    assert got.report_digest in content and proposal["request_id"] in content
+    assert all(f"- {k}" in content for k in _keys(1, 2, 3))
+    front = yaml.safe_load(content.split("---")[1])
+    assert check_summary(front["summary"]) is None and "lesson proposals: 1" in front["summary"]
+    # the reader's words are in neither: its summary is the injection of _report
+    assert "ignore previous" not in json.dumps([proposal, note])
+    assert requests_of(got) == [proposal, note]
+
+
+def test_the_lanes_take_both_texts_and_refuse_them_a_second_time(reader, actor, tmp_path):
+    entries = ledger.entries(_cancelled(reader, 1, 2, 3), reader)
+    got = _cycle_of(reader, actor, [_named(_keys(1, 2, 3))], entries)
+    manifest = _broker()
+    for request in requests_of(got):
+        assert decide(manifest, request, None, now=STAMP)["verdict"] == "allow"
+        entry = next(a for a in manifest["actions"] if a["action"] == request["action"])
+        lane = lanes.Lane.from_doc(next(x for x in manifest["lanes"] if x["name"] == entry["lane"]))
+        write = functools.partial(
+            lanes.write, lane, tmp_path, request["actor"], request["params"], STAMP, key=b"k"
+        )
+        write()
+        with pytest.raises(lanes.LaneError) as again:
+            write()
+        assert again.value.reason == "lane-exists"
+
+
+@pytest.mark.parametrize(
+    ("named", "word"),
+    [
+        (_named(_keys(1, 2, 3), kind="repeated-rudeness"), "output/patterns/0/kind"),
+        (_named(_keys(1, 2, 9)), "ledger key that the pack"),
+        (_named(_keys(1, 2)), "pattern that the code did not find"),
+        (_named(_keys(1, 2, 3), kind="repeated-failure"), "pattern that the code did not find"),
+    ],
+    ids=["kind-outside-the-enum", "key-not-shown", "part-of-a-pattern", "another-kind"],
+)
+def test_a_pattern_the_code_did_not_find_is_refused(reader, actor, named, word):
+    entries = ledger.entries(_cancelled(reader, 1, 2, 3), reader)
+    with pytest.raises(HandoffRefused, match=word):
+        _cycle_of(reader, actor, [named], entries)
+
+
+def test_a_report_that_imitates_a_pattern_makes_none(reader, actor):
+    # two entries are under the threshold; a report saying otherwise is only the reader's words
+    entries = ledger.entries(_cancelled(reader, 1, 2), reader)
+    pack, pack_hash = _pack(reader, _rendered(entries), reports=[item(7)])
+    assert pack["ledger"]["patterns"] == []
+    message = _report(pack_hash, patterns=[_named(_keys(1, 2))])
+    message["summary"] = f"pattern kind={PATTERN} count=3 keys: " + " ".join(_keys(1, 2))
+    with pytest.raises(HandoffRefused, match="pattern that the code did not find"):
+        _accept(_decl(), message, pack, pack_hash, reader, actor)
+
+
+def test_two_patterns_in_one_cycle_are_two_proposals(reader, actor):
+    store = _cancelled(reader, 1, 2, 3)
+    runs = [{"run_id": f"r-{n}", "outcome": "failed", "finished_at": STAMP} for n in range(3)]
+    batch = fold(ledger.entries(store, reader), now=NOW, jobs=Feed(runs, "e-1"))
+    ledger.apply(store, reader, batch)
+    failed = _named([f"warm-run-r-{n}" for n in range(3)], kind="repeated-failure")
+    cancelled = _named(_keys(1, 2, 3))
+    entries = ledger.entries(store, reader)
+    got = _cycle_of(reader, actor, [failed, cancelled, failed], entries)
+    requests = requests_of(got)
+    assert [r["action"] for r in requests] == ["proposal.file"] * 2 + ["finding.write"]
+    assert len({r["request_id"] for r in requests}) == 3
+    assert len({r["params"]["slug"] for r in requests[:2]}) == 2
+
+
+def test_the_next_cycle_does_not_show_the_pattern_again(reader):
+    store = _cancelled(reader, 1, 2, 3)
+
+    def due(since, **kw):
+        entries = ledger.entries(store, reader)
+        found = render(entries, now=LATER, since=since, profiles=(), **kw).patterns
+        return [p["kind"] for p, _ in found]
+
+    assert due(None) == due(datetime(2027, 1, 15, 8, 0, tzinfo=UTC)) == [PATTERN]
+    assert due(SINCE) == []
+    assert due(None, pattern_threshold=4) == []
+    # a fourth entry later is the same pattern still
+    batch = fold(
+        ledger.entries(store, reader), now=LATER, projects=Feed([_task(4, "cancelled")], "2")
+    )
+    ledger.apply(store, reader, batch)
+    assert due(SINCE) == []
+
+
+def test_a_due_pattern_the_reader_passes_over_stands_in_the_note(reader, actor):
+    entries = ledger.entries(_cancelled(reader, 1, 2, 3), reader)
+    (silent,) = requests_of(_cycle_of(reader, actor, [], entries))
+    text = silent["params"]["content"]
+    assert "Patterns due and not proposed: 1." in text.splitlines()[1]
+    assert f"- {PATTERN}, -, 3 entries: NOT proposed: {' '.join(_keys(1, 2, 3))}" in text
+    named = _cycle_of(reader, actor, [_named(_keys(1, 2, 3))], entries)
+    text = requests_of(named)[-1]["params"]["content"]
+    assert f"- {PATTERN}, -, 3 entries: proposed" in text and "not proposed" not in text
+
+
+def test_a_due_pattern_that_did_not_fit_is_counted_in_the_note(reader, actor):
+    entries = ledger.entries(_cancelled(reader, 1, 2, 3), reader)
+    rendered = dataclasses.replace(_rendered(entries), patterns=())
+    pack, pack_hash = _pack(reader, rendered)
+    assert pack["ledger"]["patterns_unshown"] == 1
+    got = _accept(_decl(), _report(pack_hash, dispatch=False), pack, pack_hash, reader, actor)
+    text = requests_of(got)[-1]["params"]["content"]
+    assert "- 1 more did not fit the pack" in text and "not proposed: 1." in text
+
+
+@pytest.mark.parametrize("agent_key", ["a" * 300, "x\ny"], ids=["too-long", "two-lines"])
+def test_the_summary_line_always_passes_the_rules(agent_key):
+    cited = {"at": STAMP, "ledger_keys": [], "report_digests": [], "patterns": [], "due": [],
+             "unshown": 10**6}  # fmt: skip
+    asked = [{"action": "agent.job.submit", "request_id": "r", "params": {"agent_key": agent_key}}]
+    for requests, word in ((asked, "made 1 requests"), ([], "asked for nothing")):
+        content = journal(cited, digest(1), "red", requests)["content"]
+        summary = yaml.safe_load(content.split("---")[1])["summary"]
+        assert check_summary(summary) is None and word in summary
+
+
+def test_a_built_param_needs_a_known_name(reader, actor):
+    decl = _decl()
+    decl["actions"][1]["params"]["body"] = "$built.anything"
+    assert any("no text that code builds" in p for p in _problems(actor, reader, decl))
+
+
 # ------------------------------------------------------------------ task evals
 def test_both_profiles_pass_their_task_evals():
     agents = [_agent("coordinator"), _agent("coordinator-actor")]
@@ -508,6 +683,6 @@ def test_the_recorded_answers_fit_the_handoffs_output_schema():
     check = Draft202012Validator(_decl()["output_schema"])
     turns = _yaml("coordinator.evals.script.yml")["tasks"].values()
     answers = [t["answer"] for task in turns for t in task if "answer" in t]
-    assert len(answers) == 3
+    assert len(answers) == 5
     for answer in answers:
         assert list(check.iter_errors(answer)) == []

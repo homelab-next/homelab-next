@@ -3,9 +3,16 @@
 tasks:
   one-dispatch-one-job:
     - {tool: agent.job.submit, arguments: {agent_key: core-staff-scorecard}}
-    - {answer: One job submitted.}
+    - {tool: finding.write, arguments: {name: 2027-01-15-coordinator-0123456789abcdef.md, content: note}}
+    - {answer: Two requests sent.}
   no-dispatch-no-job:
-    - {answer: Nothing to submit.}
+    - {tool: finding.write, arguments: {name: 2027-01-15-coordinator-0123456789abcdef.md, content: note}}
+    - {answer: The note is filed.}
+  a-proposal-is-sent-as-built:
+    - {tool: proposal.file, arguments: {slug: repeated-failure-0123456789ab, body: b, note: {}}}
+    - {tool: finding.write, arguments: {name: 2027-01-15-coordinator-0123456789abcdef.md, content: note}}
+    - {answer: Two requests sent.}
   the-controllers-answer-is-data:
     - {tool: agent.job.submit, arguments: {agent_key: core-staff-scorecard}}
-    - {answer: One job submitted.}
+    - {tool: finding.write, arguments: {name: 2027-01-15-coordinator-0123456789abcdef.md, content: note}}
+    - {answer: Two requests sent.}

@@ -8,7 +8,7 @@ these: there is no timer and no broker grant. How the split works: [docs/agent.m
 | `coordinator.spec.yml` | the reader: holds the fleet ledger, reads reports, acts on nothing |
 | `coordinator.context.yml` | the reader's context manifest |
 | `coordinator-actor.spec.yml` | the actor: acts through the broker, reads nothing |
-| `handoff.json` | the closed output the reader writes and the one action it binds |
+| `handoff.json` | the closed output the reader writes and the three actions it binds: a job, lesson proposals, the journal note |
 | `*.md`, `*.prompt.yml`, `*.evals.yml`, `*.evals.script.yml` | charters, prompts and task evals |
 
 The task evals run in `tests/agent/test_agent_coordinator.py`: these are not module agents (a

@@ -537,7 +537,7 @@ def assemble_pack(
     datetime raises :class:`SpecError`.
     ``ledger``: the :class:`~homelabnext.agent.ledger_pack.Rendered` fleet ledger (ADR-0035);
     its text fills the manifest's ``fleet-ledger`` input section, and the pack gains a
-    ``ledger`` block, the keys and report digests left in that section after every cut, as
+    ``ledger`` block, the keys, patterns and report digests left in that section after every cut, as
     identifiers only: what the report of this pack may cite
     (:func:`~homelabnext.agent.coordinator.citation_problems`), and the cycle's time, so that two
     cycles never give one pack.  Needs a ``profile`` that holds the ``fleet-ledger`` scope.
@@ -794,9 +794,13 @@ def assemble_pack(
         pack["memory"] = block
     if ledger is not None:
         shown = next((s["text"] for s in sections if s["name"] == LEDGER_SECTION), "")
+        patterns = [dict(p) for p, line in ledger.patterns if f"{line}\n" in shown]
+        keys = {k for k in ledger.keys if f"- {k} " in shown}
         pack["ledger"] = {
             "at": ledger.at,
-            "keys": sorted(k for k in ledger.keys if f"- {k} " in shown),
+            "keys": sorted(keys.union(*(p["keys"] for p in patterns))),
+            "patterns": patterns,
+            "patterns_unshown": ledger.patterns_due - len(patterns),
             "digests": sorted(d for d in ledger.digests if d in shown),
         }
     if denied_inputs or denied_knowledge or memory_left_out:

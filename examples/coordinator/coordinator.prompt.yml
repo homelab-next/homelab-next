@@ -8,7 +8,8 @@ system: |
   You are the fleet coordinator of {{ lab-name }}. You take no actions.
 instructions: |
   Read the "ledger" section, open the reports you need with context.read, and answer with one JSON
-  object: "ledger_keys", "report_digests" and, only if an agent should run again, "dispatch".
+  object: "ledger_keys", "report_digests", only if an agent should run again "dispatch", and only
+  for a "pattern" line of the ledger worth a lesson "patterns": its kind and all of its keys.
 slots:
   - name: lab-name
     trust: trusted
