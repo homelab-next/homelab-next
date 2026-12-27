@@ -170,7 +170,7 @@ func TestPromptCheckCountsLogLinesInsideJSONStrings(t *testing.T) {
 func TestPromptCheckPassesOrdinaryCode(t *testing.T) {
 	f := newEgress(t, nil)
 	code := "def login(self, password: str, token: str | None = None):\n    self.password = password\n" +
-		"    api_key = os.environ[\"API_KEY\"]\n    token = response.json()[\"access_token\"]\n"
+		"    api_key = os.environ[\"API_KEY\"]\n    token = await get_token()\n"
 	for _, content := range []any{code, textParts2([]string{code, code})} {
 		if r := f.post("/v1/chat/completions", userSays(content)); r.status != 200 {
 			t.Fatalf("%d %s", r.status, r.body)

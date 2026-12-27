@@ -169,7 +169,7 @@ func (s *Settings) CheckPrompt(ctx context.Context, p Prompt) (v Verdict) {
 
 // scan counts the screener's and the address rules' finds in one text.
 func (s *Settings) scan(ctx context.Context, text string, counts map[string]int) {
-	hits := screenPass(ctx, text, s.deny)
+	hits := screenPass(ctx, text, s.deny, true)
 	addrs := addressPass(ctx, text)
 	if !isASCII(text) && ctx.Err() == nil {
 		f := fold(text)
@@ -179,7 +179,7 @@ func (s *Settings) scan(ctx context.Context, text string, counts map[string]int)
 			}
 			return in
 		}
-		hits = union(hits, back(screenPass(ctx, f.s, s.deny)))
+		hits = union(hits, back(screenPass(ctx, f.s, s.deny, true)))
 		addrs = union(addrs, back(addressPass(ctx, f.s)))
 	}
 	for _, h := range hits {

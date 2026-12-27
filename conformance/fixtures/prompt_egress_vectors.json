@@ -659,29 +659,618 @@
       ]
     },
     {
-      "name": "type annotations",
+      "name": "code: a bare annotation",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a bare annotation, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str",
+        " or \"hunter\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a union of types",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str | None\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a union of types, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str | None",
+        "Zq8x\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: an Optional",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key: Optional[str]\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: an Optional, a secret behind",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key: Optional[str]",
+        "\n    or 'x y'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a None default",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: Optional[str] = None\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a None default, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: Optional[str] = None",
+        " or \"hunter\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: an empty string default",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "ret: str = \"\"\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: an empty string default, a secret behind",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "ret: str = \"\"",
+        "Zq8x\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: annotations in a signature",
       "class": "secret",
       "parts": [
         "def f(pass",
         "word: str, to",
-        "ken: int) -> None:\n    api_",
-        "key: Optional[str] = None\n"
+        "ken: int = nil) -> None:\n"
       ],
       "verdict": "allowed",
       "classes": []
     },
     {
-      "name": "a union type and an empty default",
+      "name": "code: os.environ[]",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key = os.environ[\"API_KEY\"]\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: os.environ[], a secret behind",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key = os.environ[\"API_KEY\"]",
+        " Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: os.environ.get",
       "class": "secret",
       "parts": [
         "pass",
-        "word: str | None = None\n"
+        "word = os.environ.get('DB_PASSWORD')\n"
       ],
       "verdict": "allowed",
       "classes": []
     },
     {
-      "name": "a type name run on into more",
+      "name": "code: os.environ.get, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = os.environ.get('DB_PASSWORD')",
+        " || 'hunter'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: os.getenv",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key = os.getenv(\"API_KEY\")\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: os.getenv, a secret behind",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key = os.getenv(\"API_KEY\")",
+        " # Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: process.env",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = process.env.API_TOKEN;\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: process.env, a secret behind",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = process.env.API_TOKEN",
+        " Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a percent variable",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=%DB_PASS%\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a percent variable, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=%DB_PASS%",
+        " || 'hunter'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a dollar variable",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "ret=${APP_SECRET}\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a PowerShell variable",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=$env:DB_PASS\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: the key's own name",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = pass",
+        "word\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: the key's own name, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = pass",
+        "word",
+        " Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a path to the key's name",
+      "class": "secret",
+      "parts": [
+        "self.pass",
+        "word = config.db.pass",
+        "word\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a path to the key's name, a secret behind",
+      "class": "secret",
+      "parts": [
+        "self.pass",
+        "word = config.db.pass",
+        "word",
+        " || 'hunter'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: the key's name in a call",
+      "class": "secret",
+      "parts": [
+        "connect(pass",
+        "word=pass",
+        "word, port=5432)\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a call with no argument",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = await get_to",
+        "ken()\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a call with no argument, a secret behind",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = await get_to",
+        "ken()",
+        "\n    or 'x y'\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a call with a name",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = read_sec",
+        "ret(path)\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a call with a name, a secret behind",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = read_sec",
+        "ret(path)",
+        " or \"hunter\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: a method with names",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = self.client.fetch(user.name, scope)\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "code: a method with names, a secret behind",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = self.client.fetch(user.name, scope)",
+        " Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 1",
+      "class": "secret",
+      "parts": [
+        "DB_PASS",
+        "WORD=Summer(2024)!\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 2",
+      "class": "secret",
+      "parts": [
+        "Pass",
+        "word=Pa(ss)w0rd9;Encrypt=true\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 3",
+      "class": "secret",
+      "parts": [
+        "DB_PASS",
+        "WORD=Kx9[vQ2m!pL7\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 4",
+      "class": "secret",
+      "parts": [
+        "export API_",
+        "KEY=abc(9f8e7d6c5b4a\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 5",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word: str = Zq8x(Kp2!m\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 6",
+      "class": "secret",
+      "parts": [
+        "api_",
+        "key = os.getenv(\"API_KEY\", \"live-qzvbnmxkjhgfds\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 7",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = os.environ.get(\"DB_PASSWORD\", \"correct-horse-battery\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 8",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = os.environ.get(\"PW\") or \"troubadour\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 9",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = process.env.PW || \"hunter\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 10",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=process.env.PW||hunter2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 11",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "ret = pyotp.TOTP(\"JBSWY3DPEHPK3PXP\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 12",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = wrap(`hunter two`)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 13",
+      "class": "secret",
+      "parts": [
+        "sec",
+        "ret = base64.b64decode(aHVudGVyMjpodW50ZXIy)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 14",
+      "class": "secret",
+      "parts": [
+        "PASS",
+        "WORD=%Summer%!2024\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 15",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = SecretStr(\"correcthorse\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 16",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = SecretStr(\n    \"correcthorse\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 17",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=Ab1cd[2]\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 18",
+      "class": "secret",
+      "parts": [
+        "to",
+        "ken = response.json()[\"access_token\"]\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 19",
       "class": "secret",
       "parts": [
         "pass",
@@ -693,7 +1282,7 @@
       ]
     },
     {
-      "name": "a type with a literal default",
+      "name": "code: looks like it 20",
       "class": "secret",
       "parts": [
         "pass",
@@ -705,19 +1294,7 @@
       ]
     },
     {
-      "name": "a type with a bare default",
-      "class": "secret",
-      "parts": [
-        "pass",
-        "word: str = hunter2\n"
-      ],
-      "verdict": "refused",
-      "classes": [
-        "secret"
-      ]
-    },
-    {
-      "name": "a bare word after the key",
+      "name": "code: looks like it 21",
       "class": "secret",
       "parts": [
         "pass",
@@ -729,103 +1306,7 @@
       ]
     },
     {
-      "name": "calls and lookups",
-      "class": "secret",
-      "parts": [
-        "api_",
-        "key = os.environ[\"API_KEY\"]\nto",
-        "ken = response.json()[\"access_token\"]\n"
-      ],
-      "verdict": "allowed",
-      "classes": []
-    },
-    {
-      "name": "a call with a literal in it",
-      "class": "secret",
-      "parts": [
-        "to",
-        "ken = SecretStr(\"hunter2\")\n"
-      ],
-      "verdict": "refused",
-      "classes": [
-        "secret"
-      ]
-    },
-    {
-      "name": "a lookup with a literal default",
-      "class": "secret",
-      "parts": [
-        "pass",
-        "word = get(\"PW\", \"s3cret\")\n"
-      ],
-      "verdict": "refused",
-      "classes": [
-        "secret"
-      ]
-    },
-    {
-      "name": "a keyed literal inside a call",
-      "class": "secret",
-      "parts": [
-        "login(pass",
-        "word=\"hunter2\")\n"
-      ],
-      "verdict": "refused",
-      "classes": [
-        "secret"
-      ]
-    },
-    {
-      "name": "an annotated call with a literal default",
-      "class": "secret",
-      "parts": [
-        "pass",
-        "word: Union[str] = \"abc\"\n"
-      ],
-      "verdict": "refused",
-      "classes": [
-        "secret"
-      ]
-    },
-    {
-      "name": "environment references",
-      "class": "secret",
-      "parts": [
-        "to",
-        "ken = process.env.API_TOKEN;\npass",
-        "word=%DB_PASS%\nsec",
-        "ret=${APP_SECRET}\n"
-      ],
-      "verdict": "allowed",
-      "classes": []
-    },
-    {
-      "name": "a percent sign that names no variable",
-      "class": "secret",
-      "parts": [
-        "pass",
-        "word=%DB_PASS\n"
-      ],
-      "verdict": "refused",
-      "classes": [
-        "secret"
-      ]
-    },
-    {
-      "name": "the key's own word",
-      "class": "secret",
-      "parts": [
-        "self.pass",
-        "word = pass",
-        "word\nto",
-        "ken=config.to",
-        "ken,\n"
-      ],
-      "verdict": "allowed",
-      "classes": []
-    },
-    {
-      "name": "another word than the key's",
+      "name": "code: looks like it 22",
       "class": "secret",
       "parts": [
         "self.pass",
@@ -837,7 +1318,7 @@
       ]
     },
     {
-      "name": "a quoted word that is the key's",
+      "name": "code: looks like it 23",
       "class": "secret",
       "parts": [
         "pass",
@@ -849,29 +1330,63 @@
       ]
     },
     {
-      "name": "a bearer token after an expression",
-      "class": "token",
+      "name": "code: looks like it 24",
+      "class": "secret",
       "parts": [
-        "Bear",
-        "er ",
-        "Zq8xK2mVp9Lr4TnAbC\n"
+        "pass",
+        "word=password,Zq8xK2mVp9\n"
       ],
       "verdict": "refused",
       "classes": [
-        "token"
+        "secret"
       ]
     },
     {
-      "name": "a token shape stays a token inside a call",
-      "class": "token",
+      "name": "code: looks like it 25",
+      "class": "secret",
       "parts": [
-        "to",
-        "ken = wrap(AK",
-        "IAABCDEFGHIJKLMNOP)\n"
+        "pass",
+        "word = read(correcthorsebatterystaplexyz)\n"
       ],
       "verdict": "refused",
       "classes": [
-        "token"
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 26",
+      "class": "secret",
+      "parts": [
+        "login(pass",
+        "word=\"hunter2\")\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 27",
+      "class": "secret",
+      "parts": [
+        "def f(pass",
+        "word: str Zq8xK2mVp9) -> None:\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 28",
+      "class": "secret",
+      "parts": [
+        "connect(pass",
+        "word=password Zq8xK2mVp9)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
       ]
     },
     {

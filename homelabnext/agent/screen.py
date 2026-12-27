@@ -195,58 +195,90 @@ def _is_prose_secret(m: re.Match[str], _text: str) -> bool:
     return not (_NOT_SECRET_VALUE_RE.search(v) or re.fullmatch(r"[a-z]+", v))
 
 
-# ---- values that are code, not secrets (``code_values``; the prompt check turns it on): a closed
-# list, matched ASCII, each part bounded.  A quoted value never gets here.
+# ---- values that are code, not secrets (``code_values``; the prompt check turns it on).  The
+# rule is turned round: a value is refused unless the WHOLE rest of it, to the end of its line, is
+# one of these forms.  Matched ASCII.  When in doubt it is refused.
 _TYPE = r"(?:string|String|str|int|bytes|bool|None|null|nil|undefined|True|False)"
+_TYPES = rf"{_TYPE}(?:[ \t]*\|[ \t]*{_TYPE})*"
+_DOTTED = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+# a) a bare annotation, without a default or with an empty one
 _ANNOTATION_RE = re.compile(
-    rf"(?:Optional\[[\w., |]*(?:\[[\w., |]*\])?\]|{_TYPE})(?:[ \t]*\|[ \t]*{_TYPE})*"
-    r"(?=[ \t]*(?:[,)\]}=]|\r?$))",
-    re.M | re.A,
+    rf"(?:Optional\[{_TYPES}\]|{_TYPES})(?:[ \t]*=[ \t]*(?:None|null|nil|undefined|\"\"|''))?", re.A
 )
-_DEFAULT_RE = re.compile(r"[ \t]*=(?!=)[ \t]*")
-_EXPRESSION_RE = re.compile(
-    r"(?:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*[(\[]|process\.env\.[A-Za-z_]\w*|os\.environ(?![\w-])"
-    r"|%[A-Za-z_]\w*%(?![\w%]))",
+# b) an environment lookup with only the variable's name ($NAME and ${NAME} are never secrets)
+_NAME = r"[A-Za-z_]\w*"
+_LOOKUP_RE = re.compile(
+    rf"os\.environ\[(?:\"{_NAME}\"|'{_NAME}')\]"
+    rf"|os\.(?:environ\.get|getenv)\((?:\"{_NAME}\"|'{_NAME}')\)"
+    rf"|process\.env\.{_NAME}|%{_NAME}%",
     re.A,
 )
-_DOTTED_RE = re.compile(r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*", re.A)
-_LITERAL_RE = re.compile(r"([\"'])((?:(?!\1)[^\r\n])*)\1")
-_ASSIGNED_LITERAL_RE = re.compile(r"=[ \t]*(?:\"[^\"\r\n]|'[^'\r\n])")
-_UPPER_NAME_RE = re.compile(r"[A-Z_][A-Z0-9_]*")
-#: how much of an expression's line is looked at for a literal
-_CODE_LINE = 512
+# c) the key's own name, or a dotted path that ends in it
+_DOTTED_RE = re.compile(_DOTTED, re.A)
+# d) a call with no argument, or only plain names: no digit, at most 24 characters each
+_CALL_RE = re.compile(rf"(?:await[ \t]+)?{_DOTTED}\((?P<args>[A-Za-z_., \t]*)\)", re.A)
+_ARG_RE = re.compile(r"[A-Za-z_]+(?:\.[A-Za-z_]+)*")
+_ARG_MAX = 24
+_BLANK_RE = re.compile(r"[ \t]*")
+# a next line that goes on with the value
+_GOES_ON_RE = re.compile(r"\r?\n[ \t\r\n]*(?:\|\||\?\?|[+.?|\[(]|(?:or|and)(?!\w))", re.A)
+#: how far back on its line the bracket a closer belongs to is looked for
+_OPENED_WITHIN = 512
 
 
-def _holds_literal(rest: str) -> bool:
-    """A quoted literal that is being assigned, or has a digit and is no variable's name."""
-    if _ASSIGNED_LITERAL_RE.search(rest):
+def _opened(text: str, key_start: int) -> dict[str, int]:
+    """The brackets opened before the key on its line and not closed again, by their closer."""
+    window = text[max(0, key_start - _OPENED_WITHIN) : key_start].rsplit("\n", 1)[-1]
+    open_ = {")": 0, "}": 0, "]": 0}
+    for c in window:
+        if c in "({[":
+            open_[{"(": ")", "{": "}", "[": "]"}[c]] += 1
+        elif open_.get(c):
+            open_[c] -= 1
+    return open_
+
+
+def _line_ends(text: str, pos: int) -> bool:
+    """Nothing but blanks from ``pos`` to the line's end, and the next line does not go on."""
+    pos = _BLANK_RE.match(text, pos).end()
+    if pos == len(text):
         return True
-    return any(
-        any(c in "0123456789" for c in m.group(2)) and not _UPPER_NAME_RE.fullmatch(m.group(2))
-        for m in _LITERAL_RE.finditer(rest)
-    )
+    return text.startswith(("\n", "\r\n"), pos) and not _GOES_ON_RE.match(text, pos)
 
 
-def _is_code(text: str, start: int, value: str, key: str, depth: int = 0) -> bool:
+def _value_ends(text: str, pos: int, key_start: int) -> bool:
+    """The value is over at ``pos``: the line ends, or a ``, ; ) }`` closes something that was
+    opened before the key."""
+    if _line_ends(text, pos):
+        return True
+    pos = _BLANK_RE.match(text, pos).end()
+    c = text[pos : pos + 1]
+    if not c or c not in ",;)}":
+        return False
+    if c in ",;" and _line_ends(text, pos + 1):
+        return True
+    opened = _opened(text, key_start)
+    if c == ",":
+        return any(opened.values())
+    return opened["}" if c == ";" else c] > 0
+
+
+def _is_code(text: str, start: int, key: str, key_start: int) -> bool:
     if text[start - 1 : start] in ('"', "'"):
         return False  # a quoted literal
-    if a := _ANNOTATION_RE.match(text, start):
-        d = _DEFAULT_RE.match(text, a.end())
-        if d is None:
-            return True
-        pos = d.end()
-        if text[pos : pos + 2] in ('""', "''") or text[pos : pos + 1] in ("", "\r", "\n"):
-            return True
-        # "password: str = x": x is judged as the key's value
-        m = _DOTTED_RE.match(text, pos)
-        word = m.group(0) if m else ""
-        return depth == 0 and _is_code(text, pos, word, key, 1)
-    name = key.rsplit(".", 1)[-1]
-    same = _DOTTED_RE.fullmatch(value) is not None and value.rsplit(".", 1)[-1] == name
-    if not (same or _EXPRESSION_RE.match(text, start)):
-        return False
-    rest = text[start : start + _CODE_LINE].split("\n", 1)[0]
-    return not _holds_literal(rest)
+    ends = [m.end() for rx in (_ANNOTATION_RE, _LOOKUP_RE) if (m := rx.match(text, start))]
+    if (m := _DOTTED_RE.match(text, start)) and m.group(0).rsplit(".", 1)[-1] == key.rsplit(".", 1)[
+        -1
+    ]:
+        ends.append(m.end())
+    if m := _CALL_RE.match(text, start):
+        args = m.group("args").strip(" \t")
+        if not args or all(
+            len(a) <= _ARG_MAX and _ARG_RE.fullmatch(a)
+            for a in (x.strip(" \t") for x in args.split(","))
+        ):
+            ends.append(m.end())
+    return any(_value_ends(text, end, key_start) for end in ends)
 
 
 def _private(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -534,7 +566,7 @@ class Screener:
         self.redact_private_ips = bool(redact_private_ips)
         #: report no public address at all (the prompt check: what must not leave the lab)
         self.private_ips_only = bool(private_ips_only)
-        #: a type name, an expression or the key's own word after "key=" is no secret.  Only for
+        #: a few exact forms of code after "key=" are no secret (:func:`_is_code`).  Only for
         #: judging whether text may leave; redaction and storage stay strict
         self.code_values = bool(code_values)
         lines = list(denylist or [])
@@ -592,7 +624,7 @@ class Screener:
                 if rule.accept is not None and not rule.accept(m, text):
                     continue
                 s, e = m.span(rule.group)
-                if rule.code and self.code_values and _is_code(text, s, text[s:e], m.group("k")):
+                if rule.code and self.code_values and _is_code(text, s, m.group("k"), m.start("k")):
                     continue
                 add(rule.type, s, e, _normalise(rule.type, m.group(rule.group)))
         for rx in self._deny:

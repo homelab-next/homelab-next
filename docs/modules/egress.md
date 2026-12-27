@@ -172,7 +172,7 @@ or a deny-list term. Exit 0 means allowed, 3 refused.
 
 | Class | Refused when |
 |---|---|
-| `private-key`, `jwt`, `token`, `secret` | `Screener.find()` reports one; code after `key=` (a type, a call, `$VAR`, the key's own word) is no `secret` |
+| `private-key`, `jwt`, `token`, `secret` | `Screener.find()` reports one; a bare type, variable lookup, plain call or the key's own name after `key=` is no `secret` |
 | `denylist` | a term of the site's deny-list appears |
 | `private-address` | an RFC 1918, CGNAT, link-local, loopback or ULA address appears (public and documentation addresses pass) |
 | `raw-log` | log-shaped lines pass a line count or a share of the prompt (both are settings) |

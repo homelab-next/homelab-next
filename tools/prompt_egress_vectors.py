@@ -66,6 +66,89 @@ def _v(
     return out
 
 
+# Code after "key=" (``code_values``): every allowed form passes, the same with a secret behind it
+# is refused, and so is all that only looks like one.  Text is split where a scanner would read it.
+_PASSED = {
+    "a bare annotation": ("pass", "word: str\n"),
+    "a union of types": ("pass", "word: str | None\n"),
+    "an Optional": ("api_", "key: Optional[str]\n"),
+    "a None default": ("pass", "word: Optional[str] = None\n"),
+    "an empty string default": ("sec", 'ret: str = ""\n'),
+    "annotations in a signature": ("def f(pass", "word: str, to", "ken: int = nil) -> None:\n"),
+    "os.environ[]": ("api_", 'key = os.environ["API_KEY"]\n'),
+    "os.environ.get": ("pass", "word = os.environ.get('DB_PASSWORD')\n"),
+    "os.getenv": ("api_", 'key = os.getenv("API_KEY")\n'),
+    "process.env": ("to", "ken = process.env.API_TOKEN;\n"),
+    "a percent variable": ("pass", "word=%DB_PASS%\n"),
+    "a dollar variable": ("sec", "ret=${APP_SECRET}\n"),
+    "a PowerShell variable": ("pass", "word=$env:DB_PASS\n"),
+    "the key's own name": ("pass", "word = pass", "word\n"),
+    "a path to the key's name": ("self.pass", "word = config.db.pass", "word\n"),
+    "the key's name in a call": ("connect(pass", "word=pass", "word, port=5432)\n"),
+    "a call with no argument": ("to", "ken = await get_to", "ken()\n"),
+    "a call with a name": ("pass", "word = read_sec", "ret(path)\n"),
+    "a method with names": ("to", "ken = self.client.fetch(user.name, scope)\n"),
+}
+#: these end at a bracket opened before the key, so what follows the line's rest is not theirs
+_CLOSED = ("annotations in a signature", "the key's name in a call")
+_BEHIND = (" Zq8xK2mVp9", ' or "hunter"', " || 'hunter'", "Zq8x", " # Zq8xK2mVp9", "\n    or 'x y'")
+_REFUSED = (
+    ("DB_PASS", "WORD=Summer(2024)!\n"),
+    ("Pass", "word=Pa(ss)w0rd9;Encrypt=true\n"),
+    ("DB_PASS", "WORD=Kx9[vQ2m!pL7\n"),
+    ("export API_", "KEY=abc(9f8e7d6c5b4a\n"),
+    ("pass", "word: str = Zq8x(Kp2!m\n"),
+    ("api_", 'key = os.getenv("API_KEY", "live-qzvbnmxkjhgfds")\n'),
+    ("pass", 'word = os.environ.get("DB_PASSWORD", "correct-horse-battery")\n'),
+    ("pass", 'word = os.environ.get("PW") or "troubadour"\n'),
+    ("pass", 'word = process.env.PW || "hunter"\n'),
+    ("pass", "word=process.env.PW||hunter2\n"),
+    ("sec", 'ret = pyotp.TOTP("JBSWY3DPEHPK3PXP")\n'),
+    ("to", "ken = wrap(`hunter two`)\n"),
+    ("sec", "ret = base64.b64decode(aHVudGVyMjpodW50ZXIy)\n"),
+    ("PASS", "WORD=%Summer%!2024\n"),
+    ("to", 'ken = SecretStr("correcthorse")\n'),
+    ("to", 'ken = SecretStr(\n    "correcthorse")\n'),
+    ("pass", "word=Ab1cd[2]\n"),
+    ("to", 'ken = response.json()["access_token"]\n'),
+    ("pass", "word=None1\n"),
+    ("pass", "word: str = 'open sesame'\n"),
+    ("pass", "word = hunter2\n"),
+    ("self.pass", "word = passw0rd\n"),
+    ("pass", 'word = "password"\n'),
+    ("pass", "word=password,Zq8xK2mVp9\n"),
+    ("pass", "word = read(correcthorsebatterystaplexyz)\n"),
+    ("login(pass", 'word="hunter2")\n'),
+    ("def f(pass", "word: str Zq8xK2mVp9) -> None:\n"),
+    ("connect(pass", "word=password Zq8xK2mVp9)\n"),
+)
+
+
+def _code_vectors() -> list[dict]:
+    out = []
+    for name, parts in _PASSED.items():
+        out.append(_v("secret", f"code: {name}", False, list(parts)))
+        # behind the form, before the end of its line (a variable's "$" value is never judged)
+        if name not in _CLOSED and ("variable" not in name or name == "a percent variable"):
+            behind = _BEHIND[len(out) % len(_BEHIND)]
+            last = parts[-1].removesuffix("\n").removesuffix(";")
+            if last.endswith(")") and behind == "Zq8x":
+                behind = " Zq8xK2mVp9"
+            out.append(
+                _v(
+                    "secret",
+                    f"code: {name}, a secret behind",
+                    True,
+                    [*parts[:-1], last, behind + "\n"],
+                )
+            )
+    out += [
+        _v("secret", f"code: looks like it {n}", True, list(parts))
+        for n, parts in enumerate(_REFUSED, 1)
+    ]
+    return out
+
+
 _B64 = "MIIEowIBAAKCAQEA" * 4
 _LOG = "2025-03-01T10:00:0{}Z host-a sshd[10{}]: connection closed\n"
 
@@ -268,65 +351,7 @@ VECTORS = (
         True,
         ["the password is : ", "-----x, y\n"],
     ),
-    # code after "key=" is not a secret: a type or empty value, an expression, the key's own word
-    _v(
-        "secret",
-        "type annotations",
-        False,
-        [
-            "def f(pass",
-            "word: str, to",
-            "ken: int) -> None:\n    api_",
-            "key: Optional[str] = None\n",
-        ],
-    ),
-    _v("secret", "a union type and an empty default", False, ["pass", "word: str | None = None\n"]),
-    _v("secret", "a type name run on into more", True, ["pass", "word=None1\n"]),
-    _v("secret", "a type with a literal default", True, ["pass", "word: str = 'open sesame'\n"]),
-    _v("secret", "a type with a bare default", True, ["pass", "word: str = hunter2\n"]),
-    _v("secret", "a bare word after the key", True, ["pass", "word = hunter2\n"]),
-    _v(
-        "secret",
-        "calls and lookups",
-        False,
-        ["api_", 'key = os.environ["API_KEY"]\nto', 'ken = response.json()["access_token"]\n'],
-    ),
-    _v("secret", "a call with a literal in it", True, ["to", 'ken = SecretStr("hunter2")\n']),
-    _v("secret", "a lookup with a literal default", True, ["pass", 'word = get("PW", "s3cret")\n']),
-    _v("secret", "a keyed literal inside a call", True, ["login(pass", 'word="hunter2")\n']),
-    _v(
-        "secret",
-        "an annotated call with a literal default",
-        True,
-        ["pass", 'word: Union[str] = "abc"\n'],
-    ),
-    _v(
-        "secret",
-        "environment references",
-        False,
-        ["to", "ken = process.env.API_TOKEN;\npass", "word=%DB_PASS%\nsec", "ret=${APP_SECRET}\n"],
-    ),
-    _v("secret", "a percent sign that names no variable", True, ["pass", "word=%DB_PASS\n"]),
-    _v(
-        "secret",
-        "the key's own word",
-        False,
-        ["self.pass", "word = pass", "word\nto", "ken=config.to", "ken,\n"],
-    ),
-    _v("secret", "another word than the key's", True, ["self.pass", "word = passw0rd\n"]),
-    _v("secret", "a quoted word that is the key's", True, ["pass", 'word = "password"\n']),
-    _v(
-        "token",
-        "a bearer token after an expression",
-        True,
-        ["Bear", "er ", "Zq8xK2mVp9Lr4TnAbC\n"],
-    ),
-    _v(
-        "token",
-        "a token shape stays a token inside a call",
-        True,
-        ["to", "ken = wrap(AK", "IAABCDEFGHIJKLMNOP)\n"],
-    ),
+    *_code_vectors(),
     _v(
         "private-address",
         "an IPv4 address inside IPv6",

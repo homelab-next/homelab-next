@@ -230,7 +230,7 @@ func quotedValue(s string, i int, closing string, escapes bool) (end int, ok boo
 
 // keyedRules are the reference's rules that start at a key: quoted and unquoted "key = value",
 // and the "--key value" flags.
-func keyedRules(ctx context.Context, t scanText, add func(typ, start, end int)) {
+func keyedRules(ctx context.Context, t scanText, codeValues bool, add func(typ, start, end int)) {
 	s := t.s
 	// "key": "a quoted value", escaped quotes included
 	eachKey(ctx, s, true, func(start, end int) int {
@@ -256,7 +256,7 @@ func keyedRules(ctx context.Context, t scanText, add func(typ, start, end int)) 
 			return end
 		}
 		from, to := end+m[2], end+m[3]
-		if keyed(s[start:end], s[from:to]) && !isCode(s, from, s[from:to], s[start:end], 0) {
+		if keyed(s[start:end], s[from:to]) && !(codeValues && isCode(s, from, s[start:end], start)) {
 			add(tSecret, from, to)
 		}
 		return rescan(s, start, from, to, end+m[1])
@@ -481,7 +481,8 @@ func isSpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f 
 var ownLabel = must(`\[REDACTED:(?:private-key|jwt|token|secret|denylist|card|email|national-id|ip|phone):[1-9][0-9]{0,5}\]`, ascii)
 
 // screenPass is every rule over one text: non-overlapping hits by position.
-func screenPass(ctx context.Context, text string, deny []*denyTerm) []hit {
+// codeValues is screen.py's code_values: the check's own passes turn it on.
+func screenPass(ctx context.Context, text string, deny []*denyTerm, codeValues bool) []hit {
 	t := newScanText(text)
 	var found []hit
 	add := func(typ, start, end int) {
@@ -525,7 +526,7 @@ func screenPass(ctx context.Context, text string, deny []*denyTerm) []hit {
 			}
 		}
 	}
-	keyedRules(ctx, t, add)
+	keyedRules(ctx, t, codeValues, add)
 	prose(ctx, t, add)
 	for _, d := range deny {
 		d.find(ctx, text, add)
