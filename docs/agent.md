@@ -787,7 +787,8 @@ stored for it (a clock that went back, or a rollup, can make it due a second tim
 it by kind and keys (`patterns` in its output); `accept` refuses one the pack did not show. Code
 writes the `proposal.file` note and body from the pattern, the cited digests and the report's
 digest. A person decides it in the records inbox. A due pattern the reader passes over is not shown
-again, so the journal note names it as not proposed (past 20 that did not fit the pack it only counts them).
+again, so the journal note names it as not proposed (past 20 that did not fit the pack it only
+counts them).
 
 **The journal note** (decision 11). Every accepted report gives one `finding.write` request, also
 one that asks for nothing: a Markdown note with a `summary:` line, the ledger keys acted on, every

@@ -26,6 +26,7 @@ __all__ = [
     "PATTERN_KINDS",
     "PATTERN_MAX",
     "PATTERN_THRESHOLD",
+    "UNSHOWN_MAX",
     "due_patterns",
     "journal",
     "lessons",

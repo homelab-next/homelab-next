@@ -19,7 +19,7 @@ from homelabnext import paths
 from homelabnext.agent import assemble_pack, ledger
 from homelabnext.agent.access import session_problems
 from homelabnext.agent.compiler import PartsLibrary, compile_profile, verify_profile
-from homelabnext.agent.coordinator_notes import journal, lessons
+from homelabnext.agent.coordinator_notes import UNSHOWN_MAX, journal, lessons
 from homelabnext.agent.errors import AgentError, ReaderViolation
 from homelabnext.agent.handoff import (
     Handoff,
@@ -664,7 +664,7 @@ def test_the_most_a_cycle_can_ask_for_fits_the_actors_prompt():
     ]
     digests = [digest(n) for n in range(most["report_digests"]["maxItems"])]
     cited = {"at": STAMP, "ledger_keys": keys, "report_digests": digests, "patterns": patterns,
-             "due": patterns, "unshown": []}  # fmt: skip
+             "due": patterns, "unshown": patterns * 9}  # fmt: skip
     asked = [
         {"action": "proposal.file", "request_id": "ho-" + "0" * 40, "params": params}
         for _, params in lessons(cited, digest(99), "profile:coordinator-actor")
@@ -672,6 +672,8 @@ def test_the_most_a_cycle_can_ask_for_fits_the_actors_prompt():
     asked.append({"action": "agent.job.submit", "request_id": "ho-" + "0" * 40,
                   "params": decl["actions"][0]["params"] | {"agent_key": "a" * 64}})  # fmt: skip
     note = journal(cited, digest(99), "red", asked)
+    more = 9 * len(patterns) - UNSHOWN_MAX
+    assert more > 0 and f"- {more} more" in note["content"]
     asked.append({"action": "finding.write", "request_id": "ho-" + "0" * 40, "params": note})
     prompt = yaml.safe_load((EXAMPLE / "coordinator-actor.prompt.yml").read_text())
     (slot,) = [s for s in prompt["slots"] if s["name"] == "requests"]
