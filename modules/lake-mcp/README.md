@@ -67,8 +67,12 @@ anything but one `SELECT` through HTTP exactly as through stdio, the server sign
 reader account from the same owner-only password file (an HTTP client never holds a credential
 and cannot pick the account, endpoint or catalog), and the catalog is the engine's read-only one.
 Rows are bounded by `max_rows`, the engine client's byte and time limits and the 64 KiB request.
-Reads are served one at a time. The listener has no login of its own, so **who may connect is the
-firewall's**: the role writes an nftables table that accepts the declared clients to the port and
+Up to `concurrent_reads` tool calls (4; 1 to 16, in the server's settings file, which the role leaves
+at the default) run at once, each on its own engine client. With more than one, a caller (its OS user
+with `callers`, else its client address) runs at most one less than that; a further call waits. The row,
+byte and time limits are per call, so the engine and this host may carry that many at once. The
+listener has no login of its own, so **who may connect is the firewall's**: the role writes an
+nftables table that accepts the declared clients to the port and
 drops every other source, and the server binds one plain address, never `0.0.0.0` or `::`.
 
 The settings file gains `listen_host`, `listen_port` and `path` (the stdio form ignores them;
