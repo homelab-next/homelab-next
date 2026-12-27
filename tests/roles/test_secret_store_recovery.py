@@ -67,6 +67,16 @@ def call(sock: str, method: str, path: str, body=None, token: str | None = None)
     return resp.status, (json.loads(raw) if raw else {})
 
 
+def wait_active(sock: str) -> None:
+    """Return once the server leads its own cluster.  An unsealed raft node is a standby for a
+    moment, answers a read, and refuses a write: 500 "local node not active", or a redirect."""
+    deadline = time.monotonic() + 30  # hermetic: allow a bounded wait for the child's election
+    while (code := call(sock, "GET", "sys/health")[0]) != 200:
+        if time.monotonic() > deadline:
+            pytest.fail(f"the unsealed server did not become active: sys/health says {code}")
+        time.sleep(0.05)
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("localhost", 0))
@@ -143,13 +153,14 @@ def test_root_token_is_regenerated_from_the_shares_after_the_initial_root_is_rev
         code, st = call(sock, "PUT", "sys/unseal", {"key": key})
         assert code == 200, st
     assert st["sealed"] is False
+    wait_active(sock)
 
     code, who = call(sock, "GET", "auth/token/lookup-self", token=first_root)
     assert code == 200 and who["data"]["policies"] == ["root"]
 
     # ADR-0042 decision 6: the initial root token is revoked, so nothing authenticates as root.
-    code, _ = call(sock, "POST", "auth/token/revoke-self", token=first_root)
-    assert code in (200, 204)
+    code, said = call(sock, "POST", "auth/token/revoke-self", token=first_root)
+    assert code in (200, 204), said
     code, _ = call(sock, "GET", "auth/token/lookup-self", token=first_root)
     assert code == 403
 

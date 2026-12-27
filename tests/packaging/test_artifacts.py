@@ -29,6 +29,9 @@ WHEEL_ALLOW = re.compile(
     r"|homelabnext/status/maps/static/maps\.(?:js|css)"  # the interactive maps' script and style
     r"|homelabnext/status/static/[\w-]+\.png"  # the installed web app's icons
     r"|homelabnext/status/static/app/(?:app\.(?:html|js|css)|sw(?:-gone)?\.js)"  # the phone app
+    # the agent board's page (ADR-0067): its notice and licences, scripts, styles and fonts
+    r"|homelabnext/status/agents/static/board/(?:index\.html|(?:NOTICE|LICENSE-[A-Z]+)\.txt"
+    r"|app/(?:lang/)?[\w-]+\.(?:js|css)|app/fonts/(?:DejaVu\w+(?:-Bold)?\.woff2|LICENSE-DejaVu\.txt))"
     # the ATT&CK technique to tactic table the risk scorer reads (tools/build_attack_tactics.py)
     r"|homelabnext/risk/attack_tactics\.json"
     # what a range manifest and the list of templates must look like (homelabnext/range/plan.py)
@@ -177,15 +180,18 @@ def test_unpacked_artefacts_are_leak_clean(artefacts, tmp_path):
             rest.append(str(f))
     assert len(rest) < sum(1 for _ in (tmp_path / "wheel").rglob("*"))  # some were the sdist's
     hits += leak_scan.scan_paths(rest, skipped=skipped)
-    # the only files the scan cannot read: the hub's app icons, each the tracked file byte for byte
-    # (tests/status/test_hub_app.py holds them to pixels only: no text chunk to hide a name in)
-    icons = {_same_file_key(f) for f in (ROOT / "homelabnext" / "status" / "static").glob("*.png")}
+    # the only files the scan cannot read, each the tracked file byte for byte: the hub's app icons
+    # (tests/status/test_hub_app.py holds them to pixels only: no text chunk to hide a name in) and
+    # the agent board's three fonts, which its NOTICE.txt names as the base's
+    status = ROOT / "homelabnext" / "status"
+    icons = {_same_file_key(f) for f in (status / "static").glob("*.png")}
+    fonts = {_same_file_key(f) for f in (status / "agents/static/board/app/fonts").glob("*.woff2")}
     unread = [
         s
         for s in skipped
-        if not (s.reason == "binary (NUL byte)" and _same_file_key(Path(s.path)) in icons)
+        if not (s.reason == "binary (NUL byte)" and _same_file_key(Path(s.path)) in icons | fonts)
     ]
-    assert len(icons) == 4 and hits == [] and unread == []
+    assert (len(icons), len(fonts)) == (4, 3) and hits == [] and unread == []
 
 
 def test_wheel_from_the_sdist_needs_no_git_and_matches(artefacts, tmp_path):
