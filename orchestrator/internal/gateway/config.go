@@ -47,6 +47,10 @@ type Config struct {
 	// may stop the gateway and read its stop, and nothing else. Absent: only the admin key may.
 	FleetStopKeyEnv *string `json:"fleet_stop_key_env,omitempty"`
 
+	// Honeytokens turns on the scan of cloud-bound bodies (ADR-0047 decision 10,
+	// honeytoken.go). Absent: nothing is scanned.
+	Honeytokens *HoneytokenConfig `json:"honeytokens,omitempty"`
+
 	requiredFrom time.Time
 }
 

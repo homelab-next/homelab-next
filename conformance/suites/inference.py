@@ -988,9 +988,10 @@ def _(c):
 )
 def _(c):
     run = _run_of(c, tool_calls=0)
-    tools = ["lake.query", "finding.file"]
-    call = _served(c.budget_call(run, tools=tools, calls=["finding.file"]), "wrap-up")
-    assert _offered(call) == ["finding.file"], f"offered {_offered(call)} in wrap-up"
+    # the finding's tool as a runtime offers the broker's: a prefix of its own and no dot
+    finding = "mcp__broker__finding_write"
+    call = _served(c.budget_call(run, tools=["lake.query", finding], calls=[finding]), "wrap-up")
+    assert _offered(call) == [finding], f"offered {_offered(call)} in wrap-up"
     assert call.upstream[-1].get("tool_choice") == "auto", call.upstream[-1].get("tool_choice")
     turn = _one_turn(call)
     got = (turn.get("budget_phase"), turn.get("wrap_up_violation"))

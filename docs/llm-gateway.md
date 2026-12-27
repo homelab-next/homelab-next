@@ -1,6 +1,6 @@
 ---
 summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:d1c169ada57e8ba6
+summary_of: outline:sha256:e4516149d9863226
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -163,9 +163,10 @@ keys:
 
 `gateway.json` then carries `run_token_keys` (kid to environment name), `run_binding_required_from`
 and `run_binding` on the bound keys. A run token key is at least 32 bytes and no caller's,
-provider's or other kid's value. `profile_keys` has no default on purpose: **nothing mints run
-tokens yet**, so `required` refuses every one of that profile's model calls at once. Keep
-`optional` and a `required_from` in the future until a controller mints them.
+provider's or other kid's value. `profile_keys` has no default on purpose: `required` refuses every model call of a profile whose
+runs carry no token. Keep `optional` and a `required_from` in the future until the controller mints
+them ([orchestration-controller.md](orchestration-controller.md#run-traces-tokens-and-budgets)) and
+the usage records of every such key say `trace_verified: true`.
 
 Only model calls are judged (chat, embeddings, decisions, Messages), right after the caller's key
 and before the body is read or a slot is taken. The listing, usage and metrics routes and
@@ -221,10 +222,14 @@ has no budget and is served as before.
   spent.
 - **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
   `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
-  (`finding.file`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
+  (`finding.file`, `finding.write`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
   all. Their records say `budget_phase: wrap-up`. A call of another tool, or one too many, ends it
   and is recorded `wrap_up_violation`, and the run is refused. Once the turns are taken, a call that
   needs wrap-up is refused; a smaller one that fits outside the reserve is still served.
+- **Matching names.** Every character outside `[A-Za-z0-9]` is read as `_`; a tool matches a
+  listed name when the two are then equal or the tool's name ends with `_` and that name, so
+  `mcp__broker__finding_write` is `finding.write`. It is not a security boundary: the broker decides
+  what may be done. When no offered tool matches, the call is sent without tools.
 - **The reserve** is `run_wrap_up_reserve_tokens` (4096), at most a quarter of each budget. A role without `cost_per_1k_tokens` costs nothing.
 - **The spec** may set `wrap_up_turns` (0 to 16) and `wrap_up_reserve_tokens` in `run_tokens`.
 - **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what
@@ -299,6 +304,15 @@ not: create the stop file. `hnx fleet` drives these routes
 switch that is set. Only a first install creates the stop directory: if it has gone, the deploy,
 upgrade and restore refuse, because a new empty one would start the fleet. Docker itself may
 create a missing mount source when it starts the container, so do not remove the directory.
+
+## Honeytokens
+
+Off unless the spec has a `honeytokens` block (`digests_file`, `digest_key`, `canary_zone`; all
+three). With it, a request to a role that leaves the lab is scanned for planted decoys and for the
+lab's own credentials, and a hit is answered as a TLP refusal of that call (ADR-0047 decision 10;
+[honeytokens.md](honeytokens.md)). The gateway holds digests, never values. The usage record gains
+`trip` and `trip_tokens`; the event `agent.honeytoken.seen` is made from those records by the
+collector (`hnx honeytokens collect`), so the gateway needs no new network path.
 
 ## The locality rule
 

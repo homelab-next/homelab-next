@@ -1,0 +1,5 @@
+-- det:honeytoken-hostname-request
+-- title: A canary hostname was requested
+-- level: critical
+-- tags: attack.exfiltration, attack.t1567
+WHERE ((url.domain ~endswith ".canary.example.com" OR url.domain ~endswith ".canary.example.com."))

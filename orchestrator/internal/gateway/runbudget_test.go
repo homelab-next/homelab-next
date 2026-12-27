@@ -684,6 +684,70 @@ func TestRunBudgetWithoutFinalUsageChargesTheReservation(t *testing.T) {
 	}
 }
 
+// The names a runtime offers a wrap-up tool under, and ones that are not it.
+var wrapUpNames = []struct {
+	tool  string
+	list  []string // nil: the default
+	match bool
+}{
+	{"finding.write", nil, true},
+	{"finding_write", nil, true},
+	{"finding.file", nil, true},
+	{"recall_ack", nil, true},
+	{"mcp__broker__finding_write", nil, true},
+	{"mcp_broker_finding_write", nil, true},
+	{"finding_writer", nil, false},
+	{"xfinding_write", nil, false},
+	{"finding", nil, false},
+	{"mcp__broker__report_send", []string{"report.send"}, true},
+	{"report_send", []string{"mcp__broker__report_send"}, false},
+	{"finding_write", []string{}, false},
+}
+
+// post is a call of agent-a's run on the Chat or the Messages route offering the one tool.
+func (f *fixture) post(token, protocol, tool string, stream bool) reply {
+	f.t.Helper()
+	path, body := "/v1/chat/completions", chatBody("chat-a", "stream", stream, "tools", []any{fnTool(tool)}, "tool_choice", "auto")
+	if protocol == "messages" {
+		path = "/v1/messages"
+		body = map[string]any{"model": "chat-a", "max_tokens": 50, "stream": stream,
+			"messages": []any{map[string]any{"role": "user", "content": "report"}},
+			"tools":    []any{map[string]any{"name": tool, "input_schema": map[string]any{"type": "object"}}}}
+	}
+	return f.do("POST", path, agentKey, body, trace.RunTokenHeader, token, trace.Header, parentHdr)
+}
+
+// One comparison narrows the tools and judges the reply's calls.
+func TestRunBudgetWrapUpNameMatching(t *testing.T) {
+	for _, c := range wrapUpNames {
+		for _, protocol := range []string{"chat", "messages"} {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprint(c.tool, " ", c.list, " ", protocol, " stream ", stream), func(t *testing.T) {
+					f := newFixture(t, one()...)
+					f.up1.set(calling(c.tool))
+					tok := f.budgeted(runTraceID, "agent-a", roomy(func(b *trace.Budgets) {
+						b.MaxToolCalls, b.WrapUpTools = 0, c.list
+					}))
+					served(t, f.post(tok, protocol, c.tool, stream))
+					names, choice, _ := f.sentTools()
+					if c.match && (!slices.Equal(names, []string{c.tool}) || choice != "auto") {
+						t.Errorf("sent tools %v, choice %v", names, choice)
+					}
+					sent := f.up1.calls()[0].body
+					for _, field := range []string{"tools", "tool_choice", "parallel_tool_calls"} {
+						if _, has := sent[field]; !c.match && has {
+							t.Errorf("no tool matches, and %s was sent: %v", field, sent[field])
+						}
+					}
+					if got := f.records()[0]["wrap_up_violation"] == true; got == c.match {
+						t.Errorf("violation %v", got)
+					}
+				})
+			}
+		}
+	}
+}
+
 // askCloud is askTrace for the role that leaves the lab, labelled so it may.
 func (f *fixture) askCloud(traceID, token string, extra ...any) reply {
 	f.t.Helper()

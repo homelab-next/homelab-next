@@ -181,7 +181,7 @@ func TestGatewayTLPRefusal(t *testing.T) {
 	}
 	r = f.chat(agentKey, "cloud", "X-HNX-TLP", "amber")
 	msg = r.json(t)["error"].(map[string]any)["message"].(string)
-	if r.status != 403 || !strings.Contains(msg, "above-ceiling") || !strings.Contains(msg, "amber") {
+	if r.status != 403 || !strings.Contains(msg, "above-ceiling") || strings.Contains(msg, "amber") || !strings.Contains(msg, "green") {
 		t.Fatalf("amber: %d %s", r.status, r.body)
 	}
 	if r := f.chat(agentKey, "cloud", "X-HNX-TLP", "clear", "X-HNX-TLP", "clear"); r.status != 403 {

@@ -186,8 +186,9 @@ def _variables(where: str, values: Mapping[str, Any], out: Pins) -> None:
                 continue
             if _pinned_through(leaf, values, set()):
                 continue
-            if _expanded(leaf, values).startswith(("/", "localhost/")):
-                continue
+            text = _expanded(leaf, values)
+            if not text or text.startswith(("/", "localhost/")):
+                continue  # a variable of the site's that is empty here, a file, a local build
             out.unread.append((f"{where}: {'.'.join(keys)}", f"cannot put {leaf!r} together"))
 
 

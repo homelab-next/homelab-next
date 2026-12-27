@@ -26,7 +26,7 @@ counts:
   in-house-waivers: 51
   in-house-ledger: 1
   scrub-allow-markers: 94
-  no-raw-endpoint-markers: 430
+  no-raw-endpoint-markers: 431
   rl009-floating-markers: 7
 digests:
   product-names-allow: sha256:5f633733d2f2a2798c592018192ad7a5208d8a4caa0568282c6b43fc6603d26f
@@ -46,4 +46,4 @@ digests:
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
   codeql-baseline: sha256:61a2a9a5f94d5c9c1440eed3b0acdf33164efa5591685622aad4723391107d12
   in-house-waivers: sha256:5766badeef1e9b2dbdc5d12069e78e91749c183d55739e4fe35e8008fb2eb9f3
-  in-house-ledger: sha256:b9f89ded320ca401225bd8c6ef9e8f9fcd4e2b94ec5fb6c955fcefbe55550ffa
+  in-house-ledger: sha256:7e9e9cf8559ddff7bd4fd6bdd632cc6f4fce9cb6938769c515eda3cd903a070b

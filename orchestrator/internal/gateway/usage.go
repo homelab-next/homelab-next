@@ -81,6 +81,8 @@ type UsageRecord struct {
 	// TraceFields are the call's trace (ADR-0047 decision 3): all five on a call by a key bound
 	// to run tokens, none on any other.
 	*TraceFields
+	// TripFields are a honeytoken or lab-credential trip's (honeytoken.go), else absent.
+	*TripFields
 }
 
 // TraceFields are the trace fields of the neutral turn record. TraceVerified says a run token
@@ -303,6 +305,10 @@ func (u *UsageLog) enqueue(lane int, r UsageRecord, answered time.Time) error {
 func (h *heldRefusal) merge(r UsageRecord, answered time.Time) {
 	h.rec.Count++
 	h.rec.TraceFields = h.rec.TraceFields.merged(r.TraceFields)
+	// only trips are merged across tags (refusalKey)
+	if h.rec.GatewayTag != nil && (r.GatewayTag == nil || *r.GatewayTag != *h.rec.GatewayTag) {
+		h.rec.GatewayTag = nil
+	}
 	if answered.Before(h.answered) {
 		h.answered = answered
 	}
@@ -313,6 +319,14 @@ func (h *heldRefusal) merge(r UsageRecord, answered time.Time) {
 // included), so a merged record says nothing that is not true of every refusal it counts.
 func refusalKey(r UsageRecord) string {
 	r.TS, r.TurnID, r.DurationMS, r.Count = "", "", 0, 0
+	if r.TripFields != nil {
+		// the tag is the caller's to choose, so it does not split trips; an unverified trace id
+		// neither (the merged record drops what differs)
+		r.GatewayTag = nil
+		if r.TraceFields != nil && !r.TraceVerified {
+			r.TraceFields = nil
+		}
+	}
 	if r.TraceFields != nil {
 		// every call has spans of its own: they would keep a refused run from being aggregated
 		t := *r.TraceFields
@@ -339,7 +353,10 @@ func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 		h.merge(r, answered)
 		return
 	}
-	overflow := u.aggPerKy[r.Key] >= MaxHeldRefusalsPerKey
+	// a trip is never folded into another refusal's record, which would lose it: its kinds are
+	// few (the planted tokens, a key, a role, a verified trace), so it is outside the per-key cap
+	trip := r.TripFields != nil
+	overflow := !trip && u.aggPerKy[r.Key] >= MaxHeldRefusalsPerKey
 	if overflow {
 		code := ""
 		if r.ErrorCode != nil {
@@ -351,12 +368,13 @@ func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 			return
 		}
 		r.GatewayTag, r.AggregatedOverflow = nil, true
-	} else {
+	} else if !trip {
 		u.aggPerKy[r.Key]++
 	}
 	r.Count = 1
 	u.aggSeq++
-	u.agg[k] = &heldRefusal{rec: r, since: time.Now(), answered: answered, seq: u.aggSeq, overflow: overflow}
+	u.agg[k] = &heldRefusal{rec: r, since: time.Now(), answered: answered, seq: u.aggSeq,
+		overflow: overflow || trip} // neither was counted in aggPerKy
 }
 
 // releaseRefusals queues the held refusal records older than refusalHold (all of them when all).

@@ -229,11 +229,11 @@ class SystemCommands:
         self._halt, self._guests = list(halt), list(guests)
 
     def stop_file(self, path: str) -> None:
-        """Present means stopped; an existing one is left as it is."""
+        """Present means stopped: nobody reads it.  An existing one is left as it is."""
         p = Path(path)
         p.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         try:
-            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except FileExistsError:
             return
         os.close(fd)
@@ -423,11 +423,7 @@ class UpsdLink:
             session = nut.NutSession(self.host, self.port, self.timeout)
             try:
                 if not is_loopback(self.host):
-                    import ssl
-
-                    context = ssl.create_default_context(cafile=self.ca_file)
-                    context.minimum_version = ssl.TLSVersion.TLSv1_2
-                    session.starttls(context)
+                    session.starttls(nut.client_context(self.ca_file))
                 session.login(self.user, self.password)
                 if self.login:
                     self._log_in(session)

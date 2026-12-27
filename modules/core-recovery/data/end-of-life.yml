@@ -168,6 +168,7 @@ not_engines:
   - docker.io/intelowlproject/intelowl_nginx
   - docker.io/jellyfin/jellyfin
   - docker.io/library/caddy
+  - docker.io/library/composer
   - docker.io/library/debian
   - docker.io/library/golang
   - docker.io/library/memcached
@@ -213,8 +214,11 @@ not_engines:
   - ghcr.io/linuxserver/sonarr
   - ghcr.io/misp/misp-docker/misp-core
   - ghcr.io/misp/misp-docker/misp-modules
+  - ghcr.io/misp/misp-docker/misp-nginx
+  - ghcr.io/nginx/nginx-unprivileged
   - ghcr.io/open-webui/open-webui
   - ghcr.io/paperless-ngx/paperless-ngx
+  - ghcr.io/php/pie
   - ghcr.io/seerr-team/seerr
   - quay.io/keycloak/keycloak
   - quay.io/lakekeeper/catalog

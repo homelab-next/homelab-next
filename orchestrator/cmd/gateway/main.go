@@ -111,6 +111,11 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 			return 1
 		}
 	}
+	// -check holds the digest set and its key to the same rules as serving
+	if _, err := gateway.LoadHoneytokens(cfg, filepath.Dir(o.config), lookup); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if o.checkOnly {
 		fmt.Fprintf(stdout, "gateway config ok: %d roles, %d keys\n", len(cfg.Roles), len(cfg.Keys))
 		return 0
@@ -140,7 +145,12 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 			log.Warn("the fleet is stopped", "scope", scope, "held_by", st.HeldBy)
 		}
 	}
-	handler := gateway.New(gateway.Options{Fleet: fleet, Config: cfg, Secrets: secrets, Usage: usage,
+	honey, err := gateway.LoadHoneytokens(cfg, filepath.Dir(o.config), lookup)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	handler := gateway.New(gateway.Options{Fleet: fleet, Honeytokens: honey, Config: cfg, Secrets: secrets, Usage: usage,
 		UpstreamTimeout: o.upstreamTimeout, ReserveTokens: o.reserveTokens,
 		WriteTimeout: o.writeTimeout, MaxInFlight: o.maxInFlight, MaxInFlightPerKey: o.maxPerKey,
 		MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey,

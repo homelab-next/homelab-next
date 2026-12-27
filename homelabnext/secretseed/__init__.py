@@ -13,7 +13,7 @@ one of those values has to exist before the first deploy.  This module:
   asked for with ``--ask``, read with ``--from-file`` or reported as still needed).  A name no
   rule matches is ``unclassified`` and is never generated: a value made up for a key some other
   system issues would only fail later, and could not be replaced by a later run;
-* :func:`seed` creates each missing value in OpenBao's KV v2 with check-and-set 0, so an existing
+* :func:`seed` creates each missing value in the store's KV v2 with check-and-set 0, so an existing
   secret is never overwritten (not even by a concurrent run), and optionally copies it into
   Vaultwarden through the Bitwarden CLI.  The mount must be KV version 2: version 1 ignores
   check-and-set, so a write there would overwrite, and the client refuses it before any write.
@@ -360,7 +360,7 @@ def _deleted_by(deletion_time: object, now: datetime) -> bool:
     m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)", text)
     if not m:
         return True
-    frac = (m[2] or "")[:7]  # OpenBao writes nanoseconds; datetime holds microseconds
+    frac = (m[2] or "")[:7]  # the store writes nanoseconds; datetime holds microseconds
     tz = "+00:00" if m[3] == "Z" else m[3]
     try:
         when = datetime.fromisoformat(m[1] + frac + tz)
@@ -370,6 +370,16 @@ def _deleted_by(deletion_time: object, now: datetime) -> bool:
 
 
 # ------------------------------------------------------------------------------ Vaultwarden
+#: the slot: the store that holds a secret's value
+ValueStore = OpenBaoKV
+
+
+def value_store_from_env() -> ValueStore:
+    """The secret store as the environment names it, for a caller that only needs the slot
+    (``create``, ``read``, ``state``)."""
+    return ValueStore.from_env()
+
+
 class Vaultwarden:
     """A Vaultwarden (or Bitwarden) vault through the official ``bw`` CLI, already pointed at the
     server (``bw config server``), logged in and unlocked: ``BW_SESSION`` holds the session.
@@ -493,7 +503,7 @@ def _refuse_supplied(
 def seed(
     names: Iterable[str],
     spec: Spec,
-    bao: OpenBaoKV | None,
+    bao: ValueStore | None,
     vault: Vaultwarden | None = None,
     *,
     dry_run: bool = False,
@@ -550,7 +560,7 @@ def seed(
 
 
 def _to_vault(
-    name: str, spec: Spec, bao: OpenBaoKV | None, vault: Vaultwarden, value: str | None,
+    name: str, spec: Spec, bao: ValueStore | None, vault: Vaultwarden, value: str | None,
     o: Outcome, dry_run: bool,
 ) -> str:  # fmt: skip
     if not spec.to_vaultwarden(name):

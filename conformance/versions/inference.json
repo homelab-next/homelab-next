@@ -2149,7 +2149,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "ddc2a6ded5c685da24b67ef683b95ce2e8be6c120d5e6c089b5dd3e33ccbc050",
+          "suite_digest": "c28955f02e2aecfaf8302cc0378dfe9481fe16c2bbe974f7bf7026193217f52f",
           "closure": [
             "conformance.fakes.inference_target",
             "conformance.fakes.openai_server",

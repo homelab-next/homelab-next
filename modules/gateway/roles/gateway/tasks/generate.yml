@@ -85,9 +85,13 @@
   tags: [readiness]
 
 # variable names only; no_log because the config's key is named like a credential (RL011)
-- name: List the run token keys' variables (a spec with run_tokens), none otherwise
+# the honeytoken digest key is held to the same form and apartness as a run token key
+- name: List the run token keys' and the honeytoken digest key's variables, none without them
   ansible.builtin.set_fact:
-    gateway_run_envs: "{{ (gateway_config.run_token_keys | default({})).values() | unique | list }}"
+    gateway_run_envs: >-
+      {{ (((gateway_config.run_token_keys | default({})).values() | list)
+          + ([gateway_config.honeytokens.digest_key_env] if gateway_config.honeytokens is defined else []))
+         | unique | list }}
   no_log: true
   tags: [readiness]
 
@@ -155,4 +159,33 @@
       exactly one reference each: {{ gateway_unplaced }}. A key the generator names itself
       (one per agent profile, say) belongs in gateway_key_refs_extra, e.g.
       secret:gateway/key-reader for the profile reader
+  tags: [readiness]
+
+# the digest set is made by `hnx honeytokens digests` and kept beside the spec: it holds no value.
+# A file name only; no_log because the config's block is named like a credential (RL011)
+- name: Name the decoy digest set the spec asks for, none without one
+  ansible.builtin.set_fact:
+    gateway_decoy_file: >-
+      {{ gateway_config.honeytokens.digests_file if gateway_config.honeytokens is defined else '' }}
+  no_log: true
+  tags: [readiness]
+
+- name: Look for the decoy digest set beside the spec
+  ansible.builtin.stat:
+    path: "{{ gateway_spec | dirname }}/{{ gateway_decoy_file }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  register: gateway_digests
+  when: gateway_decoy_file != ''
+  tags: [readiness]
+
+- name: A spec with decoys has its digest set
+  ansible.builtin.assert:
+    that: gateway_digests.stat.exists and gateway_digests.stat.isreg
+    quiet: true
+    fail_msg: >-
+      gateway: the spec has a honeytokens block and {{ gateway_decoy_file }}
+      is not beside {{ gateway_spec }}: make it with `hnx honeytokens digests` (docs/honeytokens.md)
+  when: gateway_decoy_file != ''
   tags: [readiness]

@@ -153,8 +153,10 @@ func tlpRefused(role string, a Admission, ceiling Label) *apiError {
 		msg = "tlp refused (unlabelled): the request carries no X-HNX-TLP label, is read as red, " +
 			"and red is above the ceiling " + ceiling.String() + " of role " + role
 	} else {
-		msg = "tlp refused (above-ceiling): the request is judged at " + a.Label.String() +
-			", above the ceiling " + ceiling.String() + " of role " + role
+		// the label judged is not said: a honeytoken's trip answers these same bytes, whatever
+		// label its call carried. The usage record holds it
+		msg = "tlp refused (above-ceiling): the request is above the ceiling " + ceiling.String() +
+			" of role " + role
 	}
 	return &apiError{status: 403, message: msg, typ: "permission_error", code: "tlp_refused"}
 }

@@ -1,0 +1,13 @@
+{
+  "schema": "homelabnext.detections.fixture/v1",
+  "spdx": "Apache-2.0",
+  "name": "zone-as-label",
+  "description": "another domain that only contains the zone's words",
+  "event": {
+    "dns": {
+      "question": {
+        "name": "canary.example.com.example.org"
+      }
+    }
+  }
+}

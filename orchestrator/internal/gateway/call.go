@@ -56,7 +56,8 @@ type call struct {
 	names     []string // their names, of a reply served in wrap-up
 	violation bool     // a wrap-up reply broke its bounds
 
-	stopped bool // the fleet stop came: nothing more is sent upstream for this call
+	stopped bool        // the fleet stop came: nothing more is sent upstream for this call
+	trip    *TripFields // what the honeytoken check found (honeytoken.go), else nil
 
 	// outcome, for the usage record
 	status     int
@@ -237,7 +238,7 @@ func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 	return cl, nil
 }
 
-// admit applies scope, TLP, the prompt check, the run budget and limits, in that order; only a
+// admit applies scope, TLP, the honeytoken check, the prompt check, the run budget and limits, in that order; only a
 // request that passes all of them is counted. The run budget is before the key's and role's
 // limits, so that a spent budget is a 403 and never their 429 (ADR-0047 decision 13). A TLP or prompt refusal of the requested role is final: it never leads to
 // a fallback (ADR-0038 d5, ADR-0061 d6).
@@ -252,8 +253,18 @@ func (s *Server) admit(cl *call) *apiError {
 	a := s.tlpAdmit(cl, role)
 	cl.tlp = &TLPRecord{Label: a.Label.String(), Ceiling: role.ceiling.String(),
 		LeavesLab: role.LeavesLab, Allowed: a.Allowed, Reason: a.Reason}
+	// one scan of a call that would leave the lab, refused by its label or not: a decoy sent with
+	// no label, or a red one, is as moved as any
+	if role.LeavesLab && s.honey != nil {
+		cl.trip = s.scanHoneytokens(cl)
+	}
 	if !a.Allowed {
 		return tlpRefused(cl.alias, a, role.ceiling)
+	}
+	if cl.trip != nil {
+		// the answer is, byte for byte, a TLP refusal of this call: nothing tells the caller
+		// which of its strings is a decoy. Only the record says
+		return tlpRefused(cl.alias, Admission{Label: Red, Reason: ReasonAbove}, role.ceiling)
 	}
 	var check *promptDecision
 	if role.LeavesLab {
@@ -798,7 +809,7 @@ func (s *Server) record(cl *call) {
 		CacheReadTokens: cl.usage.cacheRead, CostUSD: cost,
 		DurationMS: s.now().Sub(cl.start).Milliseconds(), Fallbacks: cl.fallbacks,
 		MaskedCredentials: cl.masked, UsageEstimated: cl.usage.estimated, LengthStop: cl.lengthStop,
-		ThinkingBudgetTokens: cl.budget, TLP: cl.tlp, Count: 1,
+		ThinkingBudgetTokens: cl.budget, TLP: cl.tlp, Count: 1, TripFields: cl.trip,
 	}
 	if t := cl.run; t != nil {
 		rec.TraceFields = &TraceFields{TraceID: optional(t.TraceID), SpanID: optional(t.SpanID),

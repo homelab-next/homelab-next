@@ -317,6 +317,15 @@ func (c *Config) validateRunTokens(p *problems) {
 			}
 		}
 	}
+	if h := c.Honeytokens; h != nil {
+		for _, what := range h.validate() {
+			p.add("%s", what)
+		}
+		if h.DigestKeyEnv != "" {
+			checkEnv(p, "honeytokens.digest_key_env", h.DigestKeyEnv)
+			claimEnv(p, envs, h.DigestKeyEnv, "honeytokens.digest_key_env")
+		}
+	}
 	if env := c.FleetStopKeyEnv; env != nil {
 		checkEnv(p, "fleet_stop_key_env", *env)
 		claimEnv(p, envs, *env, "fleet_stop_key_env")

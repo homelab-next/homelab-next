@@ -32,6 +32,8 @@ import pytest
 import yaml
 from rolerun import fake, first_run, run_role
 
+from homelabnext.honeytokens import key_check
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = str(ROOT / "modules" / "gateway" / "roles" / "gateway")
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gateway"
@@ -1050,3 +1052,95 @@ def test_a_stop_directory_that_is_a_link_is_a_directory(tmp_path):
     for _ in range(2):  # the first deploy, and one over the installed application
         r, _env = stop_main(tmp_path, link, gateway_spec=stop_spec(tmp_path))
         assert r.returncode == 0 and link.is_symlink(), r.stdout + r.stderr
+
+
+def honeytoken_spec(tmp_path: Path, digests: bool = True) -> Path:
+    block = (
+        "honeytokens:\n  digests_file: gateway.digests.json\n"
+        "  digest_key: secret:gateway/honeytoken-digest-key\n"
+        "  canary_zone: canary.example.com\n"
+    )
+    spec = spec_dir(tmp_path, (FIXTURES / "gateway.yml").read_text() + block)
+    if digests:
+        write_digests(spec, "d" * 64)
+    return spec
+
+
+def write_digests(spec: Path, key: str) -> None:
+    doc = {"version": 1, "verifier": "gateway", "key_check": key_check(key.encode()), "digests": []}
+    (spec.parent / "gateway.digests.json").write_text(json.dumps(doc) + "\n")
+
+
+@pytest.mark.parametrize("broken", ["", "{not json", "[1, 2]", '{"honeytokens": "on"}'])
+def test_a_broken_installed_config_names_no_old_set_and_is_replaced(tmp_path, broken):
+    r, v = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    config = tmp_path / "data" / "config" / "gateway.json"
+    config.write_text(broken)
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert json.loads(config.read_text())["roles"]
+
+
+def test_a_stale_digest_set_changes_no_file_on_the_host(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    spec = honeytoken_spec(tmp_path)
+    r, v = main(tmp_path, env=key, gateway_spec=spec)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    def host() -> dict:
+        roots = (tmp_path / "data", tmp_path / "app")
+        return {str(p): p.read_bytes() for d in roots for p in d.rglob("*") if p.is_file()}
+
+    before = host()
+    write_digests(spec, "n" * 64)
+    spec.write_text(spec.read_text().replace("canary.example.com", "canary.example.org"))
+    r = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **key})
+    assert r.returncode != 0
+    assert "made with another key: run hnx honeytokens digests" in r.stdout
+    assert "d" * 64 not in r.stdout + r.stderr
+    assert host() == before
+
+
+def test_main_installs_the_honeytoken_digest_set_read_only_and_only_when_set(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    r, v = main(tmp_path, env=key, gateway_spec=honeytoken_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    installed = tmp_path / "data" / "config" / "gateway.digests.json"
+    assert installed.stat().st_mode & 0o777 == 0o440
+    config = json.loads((installed.parent / "gateway.json").read_text())
+    assert config["honeytokens"]["digest_key_env"] == next(iter(key))
+    assert "d" * 64 not in (tmp_path / "app" / "docker-compose.yml").read_text()
+    again = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **key})
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_a_site_without_honeytokens_gets_no_digest_set(tmp_path):
+    r, _ = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not list((tmp_path / "data" / "config").glob("*.digests.json"))
+
+
+def test_taking_the_block_out_removes_the_digest_set_the_role_installed(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    r, v = main(tmp_path, env=key, gateway_spec=honeytoken_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    config = tmp_path / "data" / "config"
+    theirs = config / "theirs.digests.json"
+    theirs.write_text("{}")
+    spec_dir(tmp_path)  # the same spec without the block
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert not (config / "gateway.digests.json").exists()
+    assert theirs.exists(), "only the set the role installed is removed"
+
+
+@pytest.mark.parametrize("missing", ["file", "key", "short"])
+def test_main_refuses_honeytokens_without_its_digest_set_or_key(tmp_path, missing):
+    env = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * (8 if missing == "short" else 64)}
+    if missing == "key":
+        env = {}
+    spec = honeytoken_spec(tmp_path, digests=missing != "file")
+    r, _ = main(tmp_path, env=env, gateway_spec=spec)
+    assert r.returncode != 0
+    assert not (tmp_path / "data" / "config" / "gateway.json").exists()
