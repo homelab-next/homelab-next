@@ -860,6 +860,9 @@ the cloud, such a job moves to the cloud leg. A program that leaves a daemon beh
 therefore sends its local jobs to the cloud; it must close its standard output (or not detach)
 before it exits.
 
+The bundled runtime also reports a gateway's `fleet_stopped` as `ConcurrencyLimited`, so such a run
+never moves to another backend or the cloud.
+
 `ConcurrencyLimited` is the class of a session the gateway refused with `429
 concurrency_limited` (its backend at the `max_in_flight` the gateway enforces, ADR-0026 decision
 10). It is a wait, never a fault: the pool pauses (`Policy.ConcurrencyWait`, one second, the

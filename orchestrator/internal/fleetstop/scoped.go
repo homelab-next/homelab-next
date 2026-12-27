@@ -40,6 +40,19 @@ func NewScoped(stopFile, flagPath string) *Scoped {
 // State reads both switches; the scope is "" when nothing holds.
 func (s *Scoped) State() (State, string) {
 	st := s.sw.State()
+	// a wider scope held in memory only is not what a restart would keep: say so
+	if unstored := s.unstoredScope(); unstored != "" {
+		for i, h := range st.HeldBy {
+			stored := s.flag.stored()
+			if h.Switch != SwitchStopFlag || h.Reason != ReasonSet || wider(stored, unstored) == stored {
+				continue
+			}
+			st.HeldBy[i].Reason = ReasonNotStored
+			if s.sw.pending.Load() > 0 {
+				st.HeldBy[i].Reason = ReasonBeingStored
+			}
+		}
+	}
 	scope := ""
 	for _, h := range st.HeldBy {
 		held := ScopeAll

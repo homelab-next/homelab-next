@@ -453,6 +453,10 @@
           "description": "optional: whether this key's model calls carry a run token in X-HNX-Run-Token (ADR-0047 decision 5). required: a call without one is refused; optional: served and recorded unverified until run_binding_required_from; a present token that fails is refused on both. Absent or none: not looked at. required and optional need run_token_keys",
           "enum": ["required", "optional", "none"]
         },
+        "agent": {
+          "description": "optional: the key carries agent traffic without a run token; the fleet stop (ADR-0047 decision 11) counts it as an agent's, as it does a profile's key and a key with run_binding",
+          "type": "boolean"
+        },
         "thinking_budget_tokens": {
           "description": "optional: the most reasoning tokens one chat answer to this key may take on a deployment with thinking_budget; the gateway sets it on the request, or lowers a larger one. Absent: the request is left as sent",
           "type": "integer",

@@ -33,10 +33,10 @@ func (s *Server) fleetState() fleetBody {
 	return fleetBody{st, scope}
 }
 
-// carriesAgents says whether the key carries agent traffic: a profile owns it, or it is bound to run
-// tokens (optional: a backend-level key; required: a run's own calls).
+// carriesAgents says whether the key carries agent traffic: a profile owns it, the config marks it
+// (agent), or it is bound to run tokens (optional: a backend-level key; required: a run's own calls).
 func carriesAgents(k *Key) bool {
-	return strings.HasPrefix(k.Owner, "profile:") || k.binding() != bindingNone
+	return strings.HasPrefix(k.Owner, "profile:") || k.Agent || k.binding() != bindingNone
 }
 
 // fleetAdmits says whether c may be served now. The admin and telemetry keys always are, so the
@@ -83,11 +83,14 @@ func (s *Server) serveFleet(w http.ResponseWriter, r *http.Request, route string
 	case routeFleetStop:
 		scope := fleetstop.ScopeAgents
 		if q := r.URL.Query(); q.Has("scope") {
-			scope = q.Get("scope")
-		}
-		if scope != fleetstop.ScopeAgents && scope != fleetstop.ScopeAll {
-			badRequest("invalid_request", "scope is agents or all").write(w)
-			return
+			switch q.Get("scope") { // the scope is one of ours from here, never the request's text
+			case fleetstop.ScopeAgents:
+			case fleetstop.ScopeAll:
+				scope = fleetstop.ScopeAll
+			default:
+				badRequest("invalid_request", "scope is agents or all").write(w)
+				return
+			}
 		}
 		if err := s.fleet.Stop(scope); err != nil {
 			s.log.Error("fleet stop not stored", "by", by, "scope", scope, "err", err)

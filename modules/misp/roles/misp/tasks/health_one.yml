@@ -3,7 +3,7 @@
 # one.
 - name: Ask the platform its version with the account's key
   ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_KEY, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_body_script }}"]
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_KEY, -e, HNX_PATH, "{{ misp_web_service }}", sh, -c, "{{ misp_api_body_script }}"]
     expand_argument_vars: false
   environment:
     HNX_KEY: "{{ lookup('hnx_secret', misp_acct.key_ref) }}"

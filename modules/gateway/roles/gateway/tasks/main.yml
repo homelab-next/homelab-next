@@ -37,6 +37,7 @@
 - name: Look at the fleet stop's directory
   ansible.builtin.stat:
     path: "{{ gateway_fleet_stop_dir }}"
+    follow: true  # a link to a directory is one
   register: gateway_stop_dir
   when: gateway_fleet_stop_dir != '' and not ansible_check_mode
 

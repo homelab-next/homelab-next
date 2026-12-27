@@ -9,11 +9,12 @@ build_total: 13
 
 - **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
-  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
+  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; of step 9 the controller's part of the fleet
-  and the gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the broker's `request` and `audit`
-  minors, steps 4 to 8, the broker's part of step 9, the broker's and the lake's part of step 11, and steps 12 and 13)
+  token admission, trace fields and `traceparent`; step 4; of step 9 the controller's and the
+  gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the
+  broker's `request` and `audit` minors, steps 5 to 8, the broker's part of step 9, the broker's
+  and the lake's part of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -687,7 +688,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
    the gateway's stop file, stop flag, stop key and routes, `hnx fleet` for both with `--scope all`,
    and the `fleet-stop` feature of `orchestration-features` and `inference`. Not in: the broker, the
    drill job and the UPS hook. A run admitted but not started goes back to the queue rather than
-   being cancelled. A gateway call already sent upstream finishes.*
+   being cancelled. A gateway call whose sending has begun counts as sent and finishes.*
 10. **Task evals.** This step adds `hnx evals run|check`, the graders, the `harness` mode,
     and a suite for every example agent, with `hnx evals check` in `make check`. Its tests prove
     that each grader catches its mutant, that a change to a prompt, a profile, a pin or a fixture

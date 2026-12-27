@@ -1,14 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
-# Upgrade: validate and record a pinned bump of the application and its modules service
-# (misp_target_core_image and misp_target_modules_image, tag and digest; the same or a newer version,
+# Upgrade: validate and record a pinned bump of the application, its web server and its modules service
+# (misp_target_core_image, misp_target_nginx_image and misp_target_modules_image, tag and digest; the same or a newer version,
 # never an older one: the application migrates its schema forward on first start and cannot go
 # back), export the database first, then converge with the new pins.
 #   ansible-playbook -i <inventory> modules/misp/playbooks/upgrade.yml \
-#     -e misp_target_core_image=<ref> -e misp_target_modules_image=<ref>
+#     -e misp_target_core_image=<ref> -e misp_target_nginx_image=<ref> -e misp_target_modules_image=<ref>
 - name: Upgrade the threat-intel provider
   hosts: mod_misp_server
   become: true
   tasks:
+    # -e outranks what the converge below sets: the hooks would judge the old image as the target, and
+    # the run would end after the export with nothing upgraded
+    - name: Refuse a pin given on the command line beside its target
+      ansible.builtin.assert:
+        that:
+          - misp_core_image == misp_target_core_image
+          - misp_nginx_image == misp_target_nginx_image
+          - misp_modules_image == misp_target_modules_image
+        fail_msg: >-
+          misp: misp_core_image, misp_nginx_image or misp_modules_image was given with -e. Give only the
+          misp_target_*_image values; the current pins come from the inventory. Nothing was changed
+        quiet: true
+      vars:
+        misp_core_image: "{{ misp_target_core_image }}"
+        misp_nginx_image: "{{ misp_target_nginx_image }}"
+        misp_modules_image: "{{ misp_target_modules_image }}"
     - name: Validate and record the bump
       ansible.builtin.include_role:
         name: misp
@@ -17,9 +33,12 @@
       ansible.builtin.include_role:
         name: misp
         tasks_from: export
+      vars:
+        misp_export_for_upgrade: "{{ misp_target_core_image }}"
     - name: Converge on the new pins
       ansible.builtin.include_role:
         name: misp
       vars:
         misp_core_image: "{{ misp_target_core_image }}"
+        misp_nginx_image: "{{ misp_target_nginx_image }}"
         misp_modules_image: "{{ misp_target_modules_image }}"

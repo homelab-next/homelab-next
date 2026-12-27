@@ -126,6 +126,9 @@ type Key struct {
 	// RunBinding says whether the key's model calls carry a run token (runtoken.go): required,
 	// optional or none. Absent is none.
 	RunBinding *string `json:"run_binding,omitempty"`
+	// Agent marks a key that carries agent traffic without a run token: the fleet stop counts it
+	// as an agent's (fleet.go). Absent is false.
+	Agent bool `json:"agent,omitempty"`
 
 	ceiling Label
 	roleSet map[string]bool

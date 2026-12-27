@@ -221,6 +221,28 @@ func TestPromptCheckPassesCleanCallsAndRecordsThem(t *testing.T) {
 	}
 }
 
+// Nothing a caller writes reaches the record as text: the role in it is a configured name, since any
+// other is answered before the check, and every value stands on the record's own line.
+func TestPromptCheckRecordHoldsNoTextOfTheCaller(t *testing.T) {
+	f := newEgress(t, nil)
+	forged := "\ntime=2026-01-01T00:00:00Z level=INFO msg=forged-line"
+	if r := f.post("/v1/chat/completions", chatBody("far"+forged)); !strings.Contains(string(r.body), `"model_not_found"`) {
+		t.Fatalf("a role nobody configured was answered %d %s", r.status, r.body)
+	}
+	body := chatBody("far")
+	body["user"] = "someone" + forged
+	r := f.do("POST", "/v1/chat/completions", agentKey, body, "X-HNX-TLP", "clear",
+		"X-Request-Id", "mine-forged-line")
+	f.waitIdle()
+	logs := f.logs.String()
+	if n := strings.Count(logs, `msg="prompt check"`); n != 1 {
+		t.Fatalf("%d records of one check (%d): %s", n, r.status, logs)
+	}
+	if strings.Contains(logs, "forged-line") {
+		t.Fatalf("the caller's text is in the log: %s", logs)
+	}
+}
+
 func TestPromptCheckRefusalUsesNoLimit(t *testing.T) {
 	f := newEgress(t, nil, func(cfg map[string]any) {
 		roleOf(cfg, "far")["limits"] = map[string]any{"window_s": 60, "max_requests": 1, "max_tokens": nil, "max_cost": nil}

@@ -216,7 +216,7 @@ failed request, the runtime's own exit reason), never from text the model may ha
 `400 context_length_exceeded` (or `upstream_rejected`), `budget_exhausted` from its `403 run_budget_exhausted`,
 `ConcurrencyLimited` (exit 75) from its `429 concurrency_limited`, and `BackendFault` (exit 69)
 when a model call got no HTTP answer at all. A `signal` record `backend_absent` is written when
-the gateway answered `upstream_unavailable`.
+the gateway answered `upstream_unavailable`. The gateway's `403 fleet_stopped` exits 75 too: no other backend, no cloud.
 
 The context window is always set (`--context-length`, default 131072). A runtime left to find it
 out probes the model endpoint, and a probe is a gateway call that no usage record accounts for;

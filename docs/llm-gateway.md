@@ -252,10 +252,13 @@ and spends nothing.
 
 | Scope | Refused | Served |
 |---|---|---|
-| `agents` (default) | keys owned by a profile, keys with `run_binding` (`required` or `optional`) | service, admin and telemetry keys |
+| `agents` (default) | keys owned by a profile, keys with `run_binding` (`required` or `optional`), keys marked `agent: true` | service, admin and telemetry keys |
 | `all` | those and every service key | admin and telemetry keys |
 
-A call already sent upstream finishes. Nothing new is sent: a call waiting to be admitted, a retry
+A key that carries agent traffic without a run token is served at scope `agents` unless its spec
+entry says `agent: true`; `render` and `--check` list both kinds by alias.
+
+A call whose sending upstream has begun (dialling included) counts as sent and finishes. Nothing new is sent: a call waiting to be admitted, a retry
 and a fallback are all refused. The log names the refused key, at most once a second; no usage
 record is written.
 
@@ -267,6 +270,12 @@ record is written.
 
 A switch that cannot be read (a directory at the name, no permission, a half-written flag, a
 missing stop directory) reads as stopped at scope `all`. A restart stays stopped.
+
+**Stop the controller as well** (`hnx fleet stop` with both listed does). With only the gateway
+stopped, a controller that runs on waits a while on each run, then ends it `failed` with class
+`capacity`: its queue drains into failed runs, which have to be submitted again. A chat front end
+that is restarted while the gateway is stopped at scope `all` may list only its always-on model
+until the gateway serves again.
 
 **In a container, use the file, never the directory.** A running container keeps the directory it
 started with: removing the directory on the host stops nothing, Docker makes an empty one at the next

@@ -41,3 +41,8 @@ regexes = ['''^plainquoted1$''']
 description = "github-audit job: the NAME of the environment variable that carries the object-store secret key (secret_key_env=...), not a value"
 regexTarget = "secret"
 regexes = ['''^HNX_GHA_S3_SECRET_KEY$''']
+
+[[allowlists]]
+description = "exercise result tests: the made-up sign-ins on curl command lines that prove a scored command line is redacted"
+regexTarget = "secret"
+regexes = ['''^admin:hunter2$''', '''^admin:Hunter2$''', '''^admin:Hunter2xyz$''', '''^'admin:Hunter2 xyz'$''']

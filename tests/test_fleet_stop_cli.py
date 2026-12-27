@@ -25,9 +25,12 @@ class Stub:
         self.unstored = False
         self.scope = ""  # a gateway's; "" as the controller, which reports none
         self.narrow = False
+        self.old = False  # a release, or a set-up, with no fleet stop
         self.requests: list[tuple[str, str]] = []
 
     def state(self) -> dict:
+        if self.old:
+            return {"status": "ok"}
         held = [{"switch": "stop-file", "reason": "set"}] if self.stop_file else []
         if self.flag:
             held.append({"switch": "stop-flag", "reason": "set"})
@@ -56,6 +59,8 @@ def serve(stub: Stub) -> Iterator[str]:
 
         def do_POST(self) -> None:
             stub.requests.append((self.command, self.path))
+            if stub.old:
+                return self._answer(404)
             token = self.headers.get("Authorization", "").removeprefix("Bearer ")
             path, _, query = self.path.partition("?")
             start = path == "/admin/fleet/start"
@@ -237,3 +242,25 @@ def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path,
     else:
         assert code == 1 and "NOT STORED" in text
         assert "sudo touch /etc/hnx-fleet-stop/stop" in text
+
+
+def test_a_wider_scope_that_was_not_stored_fails_beside_a_stop_file(tmp_path, capsys):
+    """The stop file keeps the agents' keys over a restart, not a service's."""
+    controller, gateway = Stub(), Stub()
+    gateway.scope, gateway.broken_stop, gateway.stop_file = "all", True, True
+    gateway.unstored = True
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        code, text = run(capsys, "stop", "--scope", "all", "--config", both(tmp_path, c_url, g_url))
+    assert code == 1 and "gateway: NOT STORED" in text
+
+
+@pytest.mark.parametrize("cmd", ["stop", "start", "status"])
+def test_a_gateway_with_no_fleet_stop_is_told_apart(tmp_path, capsys, cmd):
+    controller, gateway = Stub(), Stub()
+    gateway.old = True
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        code, text = run(capsys, cmd, "--config", both(tmp_path, c_url, g_url))
+    assert code == 1 and "this gateway has no fleet stop" in text
+    gateway_text = text[text.index("gateway:") :]
+    assert "sudo touch" not in gateway_text
+    assert ("stop its service" in gateway_text) == (cmd == "stop")
