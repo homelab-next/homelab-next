@@ -108,6 +108,7 @@ NEWER_THAN_1_0 = {
     "script_header.check.yml": "platform/script_header 1.1: fixture_arg",
     "script_header.module-check.yml": "platform/script_header 1.2: a module's criterion id",
     "invariant.module.json": "registers/invariant 1.1: the module form",
+    "script_header.module-criterion.yml": "platform/script_header 1.2: a module's criterion id",
 }
 
 

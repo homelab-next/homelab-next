@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+version: 1
+engines:
+  - product: example-db
+    line: "12"
+    images: [registry.example.com/example-db]
+    end_of_support: "2025-01-31"
+    source: https://example.com/support
+    looked_up: "2026-12-01"
+not_engines: []

@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The core-recovery module's criteria (ADR-0042 decision 4): each control fails for its own
+reason, and what cannot be measured is never a pass."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from homelabnext.invariants.controls import run_controls
+from homelabnext.invariants.modules import load_module_criteria, schedule
+from homelabnext.modules.rules import criterion_problems
+from homelabnext.scripts.catalog import build, tracked_files
+from homelabnext.scripts.reality import discover, load_allow, runner_problems
+
+ROOT = Path(__file__).resolve().parents[2]
+MODULE = ROOT / "modules" / "core-recovery"
+CHECK = MODULE / "checks" / "recovery-drills.py"
+ALL = load_module_criteria(ROOT / "modules", "core-recovery")
+CRITERIA = [c for c in ALL if "recovery-drills" in c["observable"]]
+
+
+def check(*args) -> tuple[int, str]:
+    done = subprocess.run(
+        [sys.executable, str(CHECK), *map(str, args)], capture_output=True, text=True, cwd=ROOT
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+@pytest.fixture
+def good(tmp_path):
+    """The missed-rto fixture with a restore fast enough: every criterion passes."""
+    shutil.copytree(ROOT / "tests" / "recovery" / "fixtures" / "missed-rto", tmp_path / "good")
+    path = tmp_path / "good" / "drills.json"
+    doc = json.loads(path.read_text())
+    doc["guests"]["guest:app-01"]["duration_s"] = 600
+    path.write_text(json.dumps(doc))
+    return tmp_path / "good"
+
+
+def test_the_three_criteria_have_a_cadence_and_a_control_and_are_well_formed():
+    assert [c["id"].split("/")[1] for c in CRITERIA] == [
+        "restores-proven",
+        "recovery-targets-met",
+        "exports-exercised",
+    ]
+    for c in CRITERIA:
+        assert not criterion_problems(c, "core-recovery", set())
+        assert c["positive_control"]["fixture"]
+    assert len(schedule(CRITERIA)) == 1  # one unit, hourly
+
+
+@pytest.mark.parametrize("criterion", ["restores", "targets", "exports"])
+def test_every_criterion_passes_on_good_records(good, criterion):
+    rc, out = check("--criterion", criterion, "--fixture", good)
+    assert rc == 0, out
+
+
+@pytest.mark.parametrize(
+    ("criterion", "fixture", "why"),
+    [
+        ("restores", "stale-drill", "d ago (limit 90 d)"),
+        ("targets", "missed-rto", "the drill took 7200 s (rto 1h)"),
+        ("exports", "no-export", "no drill restored an export of tracker"),
+    ],
+)
+def test_each_control_fails_for_its_own_reason(criterion, fixture, why):
+    rc, out = check(
+        "--criterion", criterion, "--fixture", ROOT / "tests" / "recovery" / "fixtures" / fixture
+    )
+    assert rc == 1 and why in out, out
+
+
+def test_the_runner_of_controls_catches_all_three():
+    report = run_controls(CRITERIA, build(ROOT), ROOT)
+    assert report.exit_code == 0 and len(report.caught) == 3, report.lines()
+
+
+@pytest.mark.parametrize("missing", ["drills.json", "services.yml", "required-guests.txt", "now"])
+def test_a_missing_file_is_could_not_measure(good, missing):
+    (good / missing).unlink()
+    criterion = "restores" if missing == "required-guests.txt" else "targets"
+    rc, out = check("--criterion", criterion, "--fixture", good)
+    assert rc == 100, out
+
+
+def test_an_empty_guest_list_or_unreadable_records_never_pass(good):
+    (good / "required-guests.txt").write_text("# none yet\n")
+    assert check("--criterion", "restores", "--fixture", good)[0] == 100
+    (good / "drills.json").write_text("{")
+    assert check("--criterion", "exports", "--fixture", good)[0] == 100
+
+
+def test_the_lab_paths_that_do_not_exist_are_could_not_measure(tmp_path):
+    rc, out = check(
+        "--criterion", "exports", "--records", tmp_path / "none.json", "--registry", tmp_path / "r"
+    )
+    assert rc == 100, out
+
+
+def test_a_guest_that_was_never_drilled_fails(good):
+    (good / "required-guests.txt").write_text("guest:app-01\nguest:app-02\n")
+    rc, out = check("--criterion", "restores", "--fixture", good)
+    assert rc == 1 and "required and never drilled" in out, out
+
+
+def test_the_module_is_a_core_module_with_nothing_to_run():
+    doc = yaml.safe_load((MODULE / "module.yml").read_text())
+    assert doc["kind"] == "core" and doc["requires"] == {} and "data" not in doc
+
+
+def test_the_criteria_count_as_the_runner_of_the_check():
+    """M-04 reads a module's criteria as callers, not only the central registers'."""
+    cat = build(ROOT, tracked_files(ROOT))
+    allow = load_allow(ROOT, "tools/scripts.allow.yml")
+    real = discover(ROOT, cat, tracked_files(ROOT), allow)
+    path = CHECK.relative_to(ROOT).as_posix()
+    assert real.invariants[path] == {c["id"] for c in CRITERIA}
+    assert not [p for p in runner_problems(cat, real, allow) if path in p]

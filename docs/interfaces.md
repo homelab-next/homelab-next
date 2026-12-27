@@ -565,6 +565,7 @@ change until its ADR is accepted):
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
 | `platform/capability` | 1.0 | `schemas/platform/capability.schema.json` | stable |
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
+| `platform/end_of_life` | 1.0 | `schemas/platform/end_of_life.schema.json` | stable |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
 | `platform/guest` | 1.13 | `schemas/platform/guest.schema.json` | stable |

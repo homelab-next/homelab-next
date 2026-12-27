@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The core's recovery criteria as a module (docs/modules.md; README.md beside this file; ADR-0042 decision 4,
+# ADR-0049 decision 7): contribution only. It has no guest, no service, no role and no data; the drills, the
+# dumps and the boot order are built elsewhere (homelabnext/recovery/, the restore_drill and compose_app roles).
+manifest_version: "1.0"
+id: core-recovery
+kind: core
+title: Recovery criteria
+description: Contributes the criteria that say whether restores are proven, recovery targets are met and export
+  hooks are exercised, each with a check, a cadence and a positive control.
+owner: platform-team
+author: agent:claude
+status: draft
+state: git
+version: 0.1.0
+origin: {kind: in-tree}
+requires: {}
+contributes:
+  invariants:
+    - file: criteria/criteria.yml
+  docs:
+    - file: README.md

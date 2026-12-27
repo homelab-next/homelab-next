@@ -1,0 +1,11 @@
+{
+  "guests": {
+    "guest:app-01": {
+      "name": "app-01",
+      "last_verified": "2026-11-20T03:00:00Z",
+      "snapshot": "snap-1",
+      "duration_s": 600
+    }
+  },
+  "services": {}
+}

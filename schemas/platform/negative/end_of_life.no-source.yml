@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# a row says where its date is read
+version: 1
+engines:
+  - product: example-db
+    line: "17"
+    images: [registry.example.com/example-db]
+    end_of_support: "2030-01-31"
+    looked_up: "2026-12-01"
+not_engines: []

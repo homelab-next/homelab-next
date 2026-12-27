@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/platform/end_of_life/1.0",
+  "title": "End-of-life table",
+  "description": "One row per data engine and version line that a module pins, with the date its support ends (ADR-0042 decision 10). Every other pinned image is named under not_engines, so a new image cannot go unjudged. Consumed by homelabnext.recovery.eol.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "engines", "not_engines"],
+  "properties": {
+    "version": {"const": 1},
+    "engines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["product", "line", "images", "end_of_support", "source", "looked_up"],
+        "properties": {
+          "product": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+          "line": {
+            "description": "The version line: a tag belongs to it when, without a leading v, it is the line or starts with the line and then a dot or a dash.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.]*$"
+          },
+          "images": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 3}
+          },
+          "end_of_support": {
+            "description": "The last supported day; null when nobody has one.",
+            "type": ["string", "null"],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "source": {"type": "string", "pattern": "^https://"},
+          "looked_up": {
+            "description": "The day a person read the date on the source page; null when nobody has. A date that was not looked up never passes.",
+            "type": ["string", "null"],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        }
+      }
+    },
+    "not_engines": {
+      "description": "Image repositories that are no data engine: they keep no store of their own that an upgrade must dump and restore.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 3}
+    }
+  }
+}

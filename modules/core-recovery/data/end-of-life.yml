@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: Apache-2.0
+# End of support of the data engines the modules pin (ADR-0042 decision 10;
+# schemas/platform/end_of_life.schema.json). `end_of_support` is the last supported day.
+# `looked_up` is the day a person read it on the `source` page: fill both together. Without
+# that day the engine is "not looked up" and never passes (a date already past still fails).
+# Every other pinned image is under not_engines; a new one must be put in one of the two.
+# An application that keeps its own embedded store is under not_engines too: the table follows
+# engines, not applications.
+version: 1
+engines:
+  - product: elasticsearch
+    line: "8"
+    images: [docker.elastic.co/elasticsearch/elasticsearch]
+    end_of_support: null
+    source: https://www.elastic.co/support/eol
+    looked_up: null
+  - product: garage
+    line: "2"
+    images: [docker.io/dxflrs/garage]
+    end_of_support: null
+    source: https://garagehq.deuxfleurs.fr/documentation/working-documents/migration-guides/
+    looked_up: null
+  - product: iceberg-rest-fixture
+    line: "2026"
+    images: [docker.io/apache/iceberg-rest-fixture]
+    end_of_support: null
+    source: https://iceberg.apache.org/releases/
+    looked_up: null
+  - product: iris-db
+    line: "2"
+    images: [ghcr.io/dfir-iris/iriswebapp_db]
+    end_of_support: null
+    source: https://github.com/dfir-iris/iris-web/releases
+    looked_up: null
+  - product: mariadb
+    line: "10.11"
+    images: [docker.io/library/mariadb]
+    end_of_support: "2028-02-16"
+    source: https://mariadb.org/about/#maintenance-policy
+    looked_up: null
+  - product: minio-cccs
+    line: "pinned"
+    images: [docker.io/cccs/minio]
+    end_of_support: null
+    source: https://hub.docker.com/r/cccs/minio
+    looked_up: null
+  - product: mongodb
+    line: "4.4"
+    images: [docker.io/library/mongo]
+    end_of_support: "2024-02-29"
+    source: https://www.mongodb.com/legal/support-policy/lifecycles
+    looked_up: null
+  - product: nifi
+    line: "2"
+    images: [docker.io/apache/nifi]
+    end_of_support: null
+    source: https://nifi.apache.org/download/
+    looked_up: null
+  - product: pg-gvm
+    line: "stable"
+    images: [registry.community.greenbone.net/community/pg-gvm]
+    end_of_support: null
+    source: https://greenbone.github.io/docs/latest/
+    looked_up: null
+  - product: postgresql
+    line: "17"
+    images: [docker.io/library/postgres]
+    end_of_support: "2029-11-08"
+    source: https://www.postgresql.org/support/versioning/
+    looked_up: null
+  - product: prometheus
+    line: "3"
+    images: [docker.io/prom/prometheus]
+    end_of_support: null
+    source: https://prometheus.io/docs/introduction/release-cycle/
+    looked_up: null
+  - product: rabbitmq
+    line: "3.12"
+    images: [docker.io/library/rabbitmq]
+    end_of_support: null
+    source: https://www.rabbitmq.com/release-information
+    looked_up: null
+  - product: redis
+    line: "7.2"
+    images: [docker.io/library/redis]
+    end_of_support: null
+    source: https://redis.io/docs/latest/operate/oss_and_stack/
+    looked_up: null
+  - product: redis-greenbone
+    line: "stable"
+    images: [registry.community.greenbone.net/community/redis-server]
+    end_of_support: null
+    source: https://greenbone.github.io/docs/latest/
+    looked_up: null
+  - product: synapse-cortex
+    line: "2"
+    images: [docker.io/vertexproject/synapse-cortex]
+    end_of_support: null
+    source: https://synapse.docs.vertex.link/en/latest/
+    looked_up: null
+  - product: valkey
+    line: "7.2"
+    images: [docker.io/valkey/valkey]
+    end_of_support: null
+    source: https://valkey.io/topics/releases/
+    looked_up: null
+  - product: velociraptor
+    line: "0.77"
+    images: [ghcr.io/velocidex/velociraptor-server]
+    end_of_support: null
+    source: https://docs.velociraptor.app/
+    looked_up: null
+  - product: wazuh-indexer
+    line: "4"
+    images: [docker.io/wazuh/wazuh-indexer]
+    end_of_support: null
+    source: https://documentation.wazuh.com/current/release-notes/
+    looked_up: null
+not_engines:
+  - docker.io/binwiederhier/ntfy
+  - docker.io/cccs/assemblyline-core
+  - docker.io/cccs/assemblyline-rust
+  - docker.io/cccs/assemblyline-socketio
+  - docker.io/cccs/assemblyline-ui
+  - docker.io/cccs/assemblyline-ui-frontend
+  - docker.io/cccs/nginx-ssl-frontend
+  - docker.io/cloudflare/cloudflared
+  - docker.io/freshrss/freshrss
+  - docker.io/gitea/gitea
+  - docker.io/intelowlproject/intelowl
+  - docker.io/intelowlproject/intelowl_nginx
+  - docker.io/jellyfin/jellyfin
+  - docker.io/library/caddy
+  - docker.io/library/memcached
+  - docker.io/library/python
+  - docker.io/localdeepresearch/local-deep-research
+  - docker.io/nginxinc/nginx-unprivileged
+  - docker.io/openproject/openproject
+  - docker.io/prom/blackbox-exporter
+  - docker.io/prom/snmp-exporter
+  - docker.io/qmcgaw/gluetun
+  - docker.io/searxng/searxng
+  - docker.io/technitium/dns-server
+  - docker.io/timberio/vector
+  - docker.io/trinodb/trino
+  - docker.io/ubuntu/squid
+  - docker.io/wazuh/wazuh-dashboard
+  - docker.io/wazuh/wazuh-manager
+  - docker.io/zeek/zeek
+  - ghcr.io/astral-sh/uv
+  - ghcr.io/dfir-iris/iriswebapp_app
+  - ghcr.io/dfir-iris/iriswebapp_nginx
+  - ghcr.io/flaresolverr/flaresolverr
+  - ghcr.io/ggml-org/llama.cpp
+  - ghcr.io/haveagitgat/tdarr
+  - ghcr.io/linuxserver/lidarr
+  - ghcr.io/linuxserver/nzbget
+  - ghcr.io/linuxserver/prowlarr
+  - ghcr.io/linuxserver/qbittorrent
+  - ghcr.io/linuxserver/radarr
+  - ghcr.io/linuxserver/sonarr
+  - ghcr.io/misp/misp-docker/misp-core
+  - ghcr.io/misp/misp-docker/misp-modules
+  - ghcr.io/open-webui/open-webui
+  - ghcr.io/paperless-ngx/paperless-ngx
+  - ghcr.io/seerr-team/seerr
+  - localhost/hnx-strata
+  - quay.io/keycloak/keycloak
+  - quay.io/lakekeeper/catalog
+  - quay.io/oauth2-proxy/oauth2-proxy
+  - registry.community.greenbone.net/community/cert-bund-data
+  - registry.community.greenbone.net/community/data-objects
+  - registry.community.greenbone.net/community/dfn-cert-data
+  - registry.community.greenbone.net/community/gpg-data
+  - registry.community.greenbone.net/community/gsa
+  - registry.community.greenbone.net/community/gsad
+  - registry.community.greenbone.net/community/gvm-tools
+  - registry.community.greenbone.net/community/gvmd
+  - registry.community.greenbone.net/community/notus-data
+  - registry.community.greenbone.net/community/openvas-scanner
+  - registry.community.greenbone.net/community/ospd-openvas
+  - registry.community.greenbone.net/community/pg-gvm-migrator
+  - registry.community.greenbone.net/community/report-formats
+  - registry.community.greenbone.net/community/scap-data
+  - registry.community.greenbone.net/community/vulnerability-tests

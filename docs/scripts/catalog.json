@@ -1300,6 +1300,29 @@
     },
     {
       "exit": {
+        "0": "every pinned engine is supported (a warning is named in the output)",
+        "1": "an engine is past its end of support, or a pinned image is unclassified",
+        "100": "could not measure (a date not looked up, no pin found, or a table that cannot be read)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "end-of-life",
+      "inputs": "the image pins of the roles' defaults and vars, and the end-of-life table",
+      "invariant": [
+        "core-recovery/engines-supported"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per pinned engine line",
+      "owner": "platform",
+      "path": "modules/core-recovery/checks/end-of-life.py",
+      "purpose": "Fail when a pinned data engine is past its end of support or no row of the table names it.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "every stream, its DLQ and every durable exist (each durable a pull durable on its filter)",
         "1": "the bus refused or could not be reached, or an existing durable is not one a client may bind to or differs from its declaration (each field named)",
         "2": "usage error"
@@ -3406,6 +3429,31 @@
       "status": "active",
       "trigger": [
         "ci:prune-branches/prune"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every row passes",
+        "1": "a row fails",
+        "100": "could not measure (a file is missing or cannot be read, or nothing says what must be there)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "recovery-drills",
+      "inputs": "drills.json, the service registry and the list of guests that must have a drill",
+      "invariant": [
+        "core-recovery/exports-exercised",
+        "core-recovery/recovery-targets-met",
+        "core-recovery/restores-proven"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per judged row",
+      "owner": "platform",
+      "path": "modules/core-recovery/checks/recovery-drills.py",
+      "purpose": "Judge the restore drill records for one of F-10, F-14 or X-07, from the lab's records or a fixture.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {

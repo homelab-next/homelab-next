@@ -36,6 +36,8 @@ products:
 allow:
   - path: "modules/prometheus/roles/prometheus/templates/alert-notify.py.j2"
     reason: "the alert forwarder's never-muted list: it matches the security monitoring by the product names that appear in alert labels (a stopped SIEM or sensor part must still ring), so the names are its data; the role, its variables and every other file of the module name slots only"
+  - path: "modules/core-recovery/data/end-of-life.yml"
+    reason: "the end-of-life table: one row per pinned data engine and every other pinned image under not_engines, so the image repositories, which carry product names, are its data; no code of the check names a product"
   - path: "homelabnext/autodecide/hardnever.py"
     reason: "the auto-decide evaluator's hard never-automatic list: it matches the sign-in, host-access and network products by the names that appear in proposal text (the operator's lock-out list), so the names are its data; the policy file, schema, docs and every other file of the package name slots only"
   - path: "tests/roles/test_no_secret_in_task_environment.py"

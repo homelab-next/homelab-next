@@ -1,0 +1,32 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# core-recovery
+
+The recovery criteria of the core ([ADR-0042](../../docs/adr/0042-restores-are-tested-and-the-lab-can-cold-start.md)
+decision 4). A core module: every site has it. It adds no guest, service or role.
+
+| Criterion | Passes when |
+|---|---|
+| `core-recovery/restores-proven` (F-10) | every listed guest was verified in a drill within 90 days |
+| `core-recovery/recovery-targets-met` (F-14) | each `recovery` entry's export was restored and the drill's time is within its `rto` |
+| `core-recovery/exports-exercised` (X-07) | each `recovery` entry's export was verified in a drill within 90 days |
+| `core-recovery/engines-supported` | no pinned data engine is past its end of support, and every date was looked up |
+
+The first three run hourly, the last daily. Exit 100 (could not measure) when a file it needs is missing; that is never a pass.
+
+## What the site provides
+
+On the host that runs them, which must have a homelabnext checkout as the runner's root:
+
+- `/var/lib/homelabnext/restore-drill/drills.json`: written by the `restore_drill` role.
+- `/etc/hnx-modules/core-recovery/services.yml`: the site's service registry.
+- `/etc/hnx-modules/core-recovery/required-guests.txt`: one guest id per line, the ids that must be drilled.
+
+No role installs these two files or the schedule. The time judged by F-14 is the guest restore and
+its checks: no drill starts a service yet.
+
+## End of life
+
+[data/end-of-life.yml](data/end-of-life.yml) has one row per data engine and version line the modules
+pin, and names every other pinned image under `not_engines`. It warns 90 days before an end date and
+fails after it. A row with no date, or a date with no `looked_up` day, is "not looked up" (exit 100):
+read the source page, then record both.
