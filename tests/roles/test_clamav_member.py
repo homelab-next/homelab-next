@@ -27,7 +27,11 @@ SIG = "Test.Sample.UNOFFICIAL"
 
 
 def scan(tmp_path, share, cli):
-    env = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True)  # noqa: S701 - a shell script
+    env = jinja2.Environment(
+        trim_blocks=True,
+        keep_trailing_newline=True,
+        autoescape=jinja2.select_autoescape(default_for_string=False),  # a shell script
+    )
     env.filters["quote"] = lambda v: "'" + str(v).replace("'", "'\\''") + "'"
     state = tmp_path / "state"
     script = tmp_path / "scan"
