@@ -5,13 +5,13 @@ summary_of: outline:sha256:8001b9c1f560da4d
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Code Mode build plan
 
-**Unfrozen 2026-12-19; current step CM-8c.** Code Mode was frozen on 2026-10-31 at CM-6. The operator unfroze it:
+**Unfrozen 2026-12-19; current step CM-8c (built, its staging run is not done).** Code Mode was frozen on 2026-10-31 at CM-6. The operator unfroze it:
 its component left `tools/experimental.yml`, so `hnx codemode gen --check` and `hnx golden codemode --check` run in
 `make gates`, `tests/codemode/` and `tests/golden/test_golden_codemode.py` run in the blocking test job, and the
 conformance suites `codemode-executor` and `codemode-runner` are in `make conform-check` and invariant X-10 again.
 
 The order in which [ADR-0031](adr/0031-code-mode-through-the-broker.md) (accepted 2026-12-25) is built.
-CM-1 to CM-7, CM-8a and the executor of CM-8b have landed (described below), and of phase 2
+CM-1 to CM-7, CM-8a, the executor of CM-8b and the module of CM-8c have landed (described below), and of phase 2
 ([hardening](#phase-2-hardening)) CM-10, CM-11 and CM-12; nothing else here is built yet. Steps
 tagged **PUBLIC-NOW** are provable in CI with fakes, like the [build order](build-order.md)'s P
 phases; steps tagged **SERVER** need the lab and are documented, not run, here; steps that also
@@ -47,7 +47,7 @@ CM-13, CM-14 (operator-gated) ---+
 | CM-7 | SERVER, **landed** | [The trial](codemode-sandbox.md) chose bubblewrap first, gVisor as the exchange; the cost of a run from a warm pool is left to CM-8b. As planned: sandbox spike on the sandbox host: OpenShell against gVisor, judged against ADR-0031 decision 5; cold start, per-run cost with a warm pool, syscall overhead, real handler latency; the stubs are synchronous, so a TypeScript executor must offer a blocking host call to the broker (`Atomics.wait` on a worker, or a sync bridge): check it before choosing; a TypeScript executor also needs a TypeScript runtime prelude generated for it (CM-10 generates the Python one) | a short decision note picks the executor and records the numbers |
 | CM-8a | PUBLIC-NOW, **landed** | The runner as a service ([below](#cm-8a-the-runner-as-a-service); `homelabnext/codemode/service.py`, `client.py`, `hnx codemode serve` and `execute-client`): the runner behind a Unix socket (mode `0660`, the inbound login's group, peer-uid checked), `codemode.execute`'s handler document and script as its client, tokens that list read actions only (an explicit allowlist or the read tier, no list no start), paths refused when loose, and the test fake refused without `--test-only-fake`. Still no sandbox | the `codemode-runner` suite passes over the service socket (`--target codemode-runner-service`); `tests/codemode/test_service.py` |
 | CM-8b | SERVER, **partly built** | [The executor](#cm-8b-the-bubblewrap-executor) is built (bubblewrap in a systemd scope) and passes the CM-4 suite; it is **not called an isolation boundary** before CM-13 and CM-14 have run against it. As planned: the real executor adapter: a warm pool with a fresh child or isolate per run, egress only to the broker (host firewall), no credentials; for a TypeScript executor, the generated TypeScript prelude | the CM-4 suite, with the probes of [CM-13 and CM-14](#phase-2-hardening), passes against the real executor on staging |
-| CM-8c | SERVER | The module and an Ansible role for the sandbox host: the service and its relay units, the two broker logins, the inbound login, the host firewall by user | the role's checks and goldens pass; the staging run reaches the broker only through the relays |
+| CM-8c | SERVER, **partly built** | The module [`codemode`](../modules/codemode/README.md) and its role are written and tested against fakes; no staging run yet. They are the sandbox host: the service and its relay units, the two broker logins, the inbound login, the host firewall by user | the role's checks and goldens pass; the staging run reaches the broker only through the relays |
 | CM-9 | SERVER | One role enabled in the private overlay with read actions only (DNS and DHCP lookups, hypervisor nodes and guests, network clients and devices, one lake query) | the correlation task passes on the lab; the live golden run beats MCP mode for that role, or the role stays on MCP mode and the result is recorded |
 
 CM-4 as landed: the contract is `conformance/protocols/codemode_executor.py`, in the vocabulary of

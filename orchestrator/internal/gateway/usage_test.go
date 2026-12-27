@@ -27,6 +27,7 @@ func TestGatewayUsageRecordsAreContentFree(t *testing.T) {
 	f.up3.set(openAIBackend("REPLY-SENTINEL-9e2a"))
 	body := map[string]any{"model": "chat-b", "messages": []any{map[string]any{"role": "user", "content": prompt}}}
 	f.do("POST", "/v1/chat/completions", agentKey, body, "X-HNX-Tag", "job-7")
+	f.records()                // written before the refusals, whose records take another queue: the file is read as it is
 	f.chat(localKey, "chat-a") // scope refusal: recorded
 	f.chat(agentKey, "cloud")  // tlp refusal: recorded
 	f.chat(agentKey, "nope")   // 400 before the decision: not recorded

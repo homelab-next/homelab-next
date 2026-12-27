@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# These values end up in unit files, a firewall table and an authorized_keys line: refuse anything
+# that could add an argument, a directive, a rule or a key.
+- name: A token's actions are listed, or are the read tier (no list, no service)
+  ansible.builtin.assert:
+    that:
+      - codemode_allow_actions | type_debug == 'list'
+      - codemode_read_tier_only is boolean
+      - codemode_read_tier_only or codemode_allow_actions | length > 0
+      - codemode_allow_actions | reject('match', codemode_action_pattern) | list | length == 0
+    fail_msg: >-
+      codemode: set codemode_allow_actions (broker action names, never codemode.*) or codemode_read_tier_only: true.
+      With neither a token would list everything an agent holds, so nothing is installed
+  tags: [readiness, health, backup, export, restore, upgrade]
+
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - codemode_logical_id is match('^[a-z][a-z0-9-]{0,30}\Z')
+      - codemode_broker_address is match(codemode_ipv4_pattern)
+      - codemode_broker_ssh_port | int >= 1 and codemode_broker_ssh_port | int <= 65535
+      - codemode_broker_host_key is match('^[A-Za-z0-9.,:\[\]-]+ ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+\Z')
+      - codemode_runner_key_ref is match(codemode_ref_pattern)
+      - codemode_sandbox_key_ref is match(codemode_ref_pattern)
+      - codemode_runner_key_ref != codemode_sandbox_key_ref
+      - codemode_broker_runner_login is match(codemode_name_pattern)
+      - codemode_broker_sandbox_login is match(codemode_name_pattern)
+      # two logins: a runner that could present tokens, or a sandbox that could issue them, is one peer too few
+      - codemode_broker_runner_login != codemode_broker_sandbox_login
+      - codemode_accounts | reject('match', codemode_name_pattern) | list | length == 0
+      - codemode_accounts | unique | length == 4
+      - "'root' not in codemode_accounts"
+      - codemode_group is match(codemode_name_pattern)
+      - codemode_inbound_group is match(codemode_name_pattern)
+      - codemode_group != codemode_inbound_group
+      - codemode_ssh_group == '' or codemode_ssh_group is match(codemode_name_pattern)
+      - >-
+        [codemode_config_dir, codemode_data_root, codemode_run_dir, codemode_unit_dir, codemode_tmpfiles_dir,
+         codemode_hnx_bin, codemode_runtime_python, codemode_socat_bin, codemode_nft_bin, codemode_sshd_dropin]
+        | reject('match', codemode_path_pattern) | list | length == 0
+      - codemode_run_dir is match('^/run/')
+      - codemode_memory_max is match('^[0-9]+[KMG]\Z') and codemode_box_memory_max is match('^[0-9]+[KMG]\Z')
+      - codemode_cpu_quota is match('^[0-9]+%\Z') and codemode_box_cpu_quota is match('^[0-9]+%\Z')
+      - codemode_tasks_max | int >= 16 and codemode_box_tasks_max | int >= 64
+      - codemode_probe_port | int >= 1 and codemode_probe_port | int <= 65535
+    fail_msg: >-
+      codemode: an input is invalid (the instance id, the broker's IPv4 address, port and pinned host key, two
+      different key references and logins, four different non-root accounts, two different groups, absolute paths,
+      the socket directory under /run, and the limits are all checked)
+  tags: [readiness, health, backup, export, restore, upgrade]
+
+- name: The inbound login's keys carry no options of their own, and name where they come from
+  ansible.builtin.assert:
+    that:
+      - codemode_inbound_keys | type_debug == 'list' and codemode_inbound_from | type_debug == 'list'
+      - codemode_inbound_keys | reject('match', codemode_key_pattern) | list | length == 0
+      - codemode_inbound_from | reject('match', codemode_from_pattern) | list | length == 0
+      - codemode_inbound_keys | length == 0 or codemode_inbound_from | length > 0
+    fail_msg: >-
+      codemode: codemode_inbound_keys holds bare public keys (type, base64, comment), and codemode_inbound_from
+      (required with a key) the addresses they come from: a host, or at the widest a /24 or /64
+  tags: [readiness, health, backup, export, restore, upgrade]
+
+- name: The search index is a directory on the controller
+  ansible.builtin.assert:
+    that: codemode_index_src is directory
+    fail_msg: >-
+      codemode: codemode_index_src is not a directory on the controller; write it with
+      `hnx codemode gen --manifest <the broker's manifest> --out <dir>`
+  tags: [readiness]

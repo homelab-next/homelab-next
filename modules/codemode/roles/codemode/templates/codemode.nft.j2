@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module codemode, instance {{ codemode_logical_id }}); local changes are overwritten.
+# What these four users may open. The link users reach the broker host's SSH port; nothing else leaves,
+# the loopback included. Only this table is replaced.
+table inet {{ codemode_nft_table }}
+delete table inet {{ codemode_nft_table }}
+table inet {{ codemode_nft_table }} {
+	chain output {
+		type filter hook output priority filter - 5; policy accept;
+{% for user in [codemode_runner_link_user, codemode_sandbox_link_user] %}
+		meta skuid "{{ user }}" ip daddr {{ codemode_broker_address }} tcp dport {{ codemode_broker_ssh_port | int }} accept comment "hnx-codemode-broker"
+{% endfor %}
+{% for user in codemode_accounts %}
+		meta skuid "{{ user }}" counter reject with icmpx admin-prohibited comment "hnx-codemode-closed"
+{% endfor %}
+	}
+}

@@ -1,0 +1,5 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module codemode); local changes are overwritten.
+{% for key in codemode_inbound_keys %}
+restrict,from="{{ codemode_inbound_from | join(',') }}",command="{{ codemode_forced_command }}" {{ key }}
+{% endfor %}

@@ -14,6 +14,7 @@
       - broker_link_socket_user == '' or broker_link_socket_user is match(broker_link_account_pattern)
       - broker_link_socket_user == '' or broker_link_socket_mode == '0600'
       - broker_link_socket_user != broker_link_user
+      - broker_link_socket_dir_owner == '' or broker_link_socket_dir_owner is match(broker_link_account_pattern)
       - broker_link_max_connections | int >= 1 and broker_link_max_connections | int <= 64
       - >-
         [broker_link_socket_dir, broker_link_state_dir, broker_link_unit_dir]

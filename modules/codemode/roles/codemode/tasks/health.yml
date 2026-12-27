@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy, and held: the units are active (the service starts only once the executor made one box with
+# its limits), the service answers its inbound login, a peer that is not listed is refused, and the
+# runner and sandbox link users cannot open a TCP connection. The probe's target is a closed port of
+# the guest's own loopback: root is refused by the port, the two users by the firewall before it.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The units are active
+      ansible.builtin.command:
+        argv: ["{{ codemode_systemctl_cli }}", is-active, "{{ item }}"]
+      register: codemode_active
+      loop:
+        - "{{ codemode_firewall_unit }}"
+        - "{{ codemode_runner_link }}.socket"
+        - "{{ codemode_sandbox_link }}.socket"
+        - "{{ codemode_unit }}"
+      changed_when: false
+      check_mode: false
+    - name: The service answers its inbound login
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ codemode_inbound_user }}", --, /usr/bin/python3, -I, "{{ codemode_probe_file }}", ask, "{{ codemode_listen_socket }}"]
+      register: codemode_answer
+      until: codemode_answer.stdout | trim == 'request-malformed'
+      retries: 6
+      delay: 2
+      changed_when: false
+      check_mode: false
+    - name: Each link reaches the broker, as its own login (two refusals, nothing changed)
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ codemode_user }}", --, "{{ codemode_runtime_python }}", -I, "{{ codemode_probe_file }}", link, "{{ item.role }}", "{{ item.dir }}/broker.sock"]
+      loop:
+        - {role: runner, dir: "{{ codemode_runner_link_dir }}", says: unknown-token}
+        - {role: sandbox, dir: "{{ codemode_sandbox_link_dir }}", says: token-invalid}
+      loop_control:
+        label: "{{ item.role }}"
+      register: codemode_linked
+      changed_when: false
+      failed_when: codemode_linked.stdout | trim != item.says
+      check_mode: false
+    - name: A peer that is not listed is refused (root passes the file mode, not the list)
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, "{{ codemode_probe_file }}", ask, "{{ codemode_listen_socket }}"]
+      register: codemode_stranger
+      changed_when: false
+      failed_when: codemode_stranger.stdout | trim != 'peer-refused'
+      check_mode: false
+    - name: The probed port is closed (else the next check would prove nothing)
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, "{{ codemode_probe_file }}", tcp, "{{ codemode_probe_port }}"]
+      register: codemode_control
+      changed_when: false
+      failed_when: codemode_control.stdout | trim != 'ECONNREFUSED'
+      check_mode: false
+    - name: The runner (so every program) and the sandbox link user cannot open a TCP connection
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ item }}", --, /usr/bin/python3, -I, "{{ codemode_probe_file }}", tcp, "{{ codemode_probe_port }}"]
+      loop: ["{{ codemode_user }}", "{{ codemode_sandbox_link_user }}"]
+      register: codemode_closed
+      changed_when: false
+      failed_when: codemode_closed.stdout | trim in ['', 'connected', 'ECONNREFUSED']
+      check_mode: false
+  tags: [health]
