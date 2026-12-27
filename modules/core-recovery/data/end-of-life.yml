@@ -119,12 +119,16 @@ engines:
     rolling: true
     note: 3.13 is the long-term line, to 2027-07-31.
   - product: rabbitmq
-    line: "3.12"
+    line: "3.13"
     images: [docker.io/library/rabbitmq]
-    end_of_support: "2024-02-29"
+    end_of_support: "2024-09-30"
     source: https://endoflife.date/rabbitmq
     looked_up: "2026-12-27"
-    note: Paid support ran to 2025-06-30.
+    note: The last 3.x line; paid support runs to 2029-12-31.
+    accepted:
+      until: "2027-03-31"
+      reason: DFIR-IRIS 2.4 and StackStorm 3.9 name no 4.x broker, and it answers only inside its compose network
+      decided_in: modules/dfir-iris/README.md
   - product: redis
     line: "7.2"
     images: [docker.io/library/redis]

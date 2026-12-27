@@ -9,6 +9,11 @@
         argv: [systemctl, is-active, hnx-broker-relay.service]
       changed_when: false
       when: broker_relay | bool
+    - name: Ask systemd whether the gate metrics timer is active
+      ansible.builtin.command:
+        argv: [systemctl, is-active, hnx-broker-gate-metrics.timer]
+      changed_when: false
+      when: broker_gate_metrics_dir | length > 0
     - name: Look at the socket
       ansible.builtin.stat:
         path: "{{ broker_socket_dir }}/broker.sock"

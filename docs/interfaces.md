@@ -635,7 +635,7 @@ change until its ADR is accepted):
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
 | `telemetry/agent_span` | 1.0 | `schemas/telemetry/agent_span.schema.json` | draft |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
-| `workflows/pack` | 1.2 | `schemas/workflows/pack.schema.json` | stable |
+| `workflows/pack` | 1.3 | `schemas/workflows/pack.schema.json` | stable |
 | `workflows/stackstorm` | 1.4 | `schemas/workflows/stackstorm.schema.json` | stable |
 <!-- /hnx:gen -->
 

@@ -48,7 +48,11 @@ may run the pack's actions at all is StackStorm RBAC's (``docs/stackstorm.md``).
   a risky action (the broker manifest's ``execute``/``privileged`` tier or ``requires_approval``)
   is *submitted* - the broker holds it and emits ``homelabnext.decision.requested`` - and any other
   action is *called*.  StackStorm holds no credential for any target; the broker decides, runs the
-  pinned handler and audits.
+  pinned handler and audits.  A call the broker refuses ends the step ``denied`` with the broker's
+  reason and the execution goes on: also ``approval-required``, when the broker (its risk gate)
+  holds an action the manifest does not call risky.  Nothing is filed for it.
+* an action with ``on_hold: drop`` is always *called*, whatever its risk, and ``approval-required``
+  ends it ``dropped``: a result the pack asked for, with nothing filed and nobody told.
 * a held request is recorded in the runner state file (:func:`submitted_name`) with its pack, step and
   fingerprint; the built-in approved-run pack's one ``broker-run`` step (:func:`run_approved`)
   runs such a request once a person approved it, and nothing else;
@@ -88,6 +92,7 @@ from .runner import (
     SCHEDULE_EVENT,
     _enrich,
     action_request,
+    drops,
     holds,
     pinned_sources,
     resolve,
@@ -461,7 +466,7 @@ def run_step(
         raise ValueError("live mode needs a broker")
     else:
         try:
-            if risky:
+            if risky and not drops(step):
                 got = broker.submit(req["action"], req["params"], target=req.get("target"))
                 rec["broker_request_id"] = got.get("request_id")
                 held = bool(got.get("awaiting_approval"))
@@ -484,7 +489,9 @@ def run_step(
                 answer = got.get("output") if isinstance(got, Mapping) else None
                 rec.update(result="executed", reason="allowed")
         except Denied as exc:
-            rec.update(result="denied", reason=str(getattr(exc, "reason", "denied")))
+            reason = str(getattr(exc, "reason", "denied"))
+            dropped = drops(step) and reason == "approval-required"
+            rec.update(result="dropped" if dropped else "denied", reason=reason)
     outputs[sid] = {"result": rec["result"], "reason": rec["reason"]}
     if isinstance(answer, Mapping):
         outputs[sid]["output"] = dict(answer)  # what a later step reads: $steps.<id>.output.<path>

@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role broker); local changes are overwritten.
+# On the calendar, never an interval (OnBootSec plus OnUnitActiveSec can stop firing for good after a
+# reboot at the wrong moment).
+[Unit]
+Description=homelab-next broker: is the risk gate in the way ({{ broker_logical_id }})
+
+[Timer]
+OnCalendar={{ broker_gate_metrics_oncalendar }}
+AccuracySec=1s
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

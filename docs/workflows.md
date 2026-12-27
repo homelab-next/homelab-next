@@ -13,10 +13,10 @@ digest from a passing commit. Contract: `schemas/workflows/` (`pack`, `deploy`).
 deploy pins: `workflows/deploy.yml`.
 
 `workflows/broker.manifest.json` is a **decision table**: the actions, tiers, approvals and grants
-the packs are checked against. `agent.job.submit`'s and `notify.page`'s handlers are in the tree
-(each pinned by its handler document); `case.open`, `notify.post`, `dns.block-domains` and
-`host.isolate` act on the site's own systems, so their handlers are the site's and the table
-cannot be served as it is (`hnx broker validate` names exactly those four). The manifest the
+the packs are checked against. Most handlers are in the tree (each pinned by its handler document);
+`notify.post`, `dns.block-domains`, `host.isolate` and `escalation.file` act on the site's own
+systems, so their handlers are the site's and the table cannot be served as it is
+(`hnx broker validate` names exactly those four). The manifest the
 broker serves is the site's: it adds the handler documents (and the `callers` its peers need) and
 may leave out any action it does not serve, and
 `hnx broker validate SERVED --decision-table workflows/broker.manifest.json` refuses it where it is
@@ -67,11 +67,16 @@ fixtures: [...]
 | `enrich` `extract-iocs` | URLs, their host names, IPv4 addresses, sha256 hashes in text; defanged forms refanged; nothing invented | `{urls, domains, ipv4, sha256, count}` |
 | `decide` | a decision spec (`homelabnext.decide`) tracked in git, by `id` | `{label, confidence}`; `label` is the cascade's verdict (`DecisionSpec.verdicts`): a label from the spec's decision table other than `escalate`, or `human` when every tier declined (`raise`/`hold`/`human` for a safety spec) |
 | `prompt` | a prompt template (`homelabnext.agent.template`), every required slot bound | the template's JSON reply |
-| `action` | one broker action: a request `{action, actor, target, params}` | executed / held / denied / shadow |
+| `action` | one broker action: a request `{action, actor, target, params}`; `on_hold` says what becomes of one that needs an approval | executed / held / dropped / denied / shadow |
 
 A string starting with `$` is a reference - `$event.<path>` or `$steps.<id>.<path>`, a number
 indexes a list, a missing part is `null`; `$$` escapes a literal `$`. A step may only read
 earlier steps.
+
+An action step's **`on_hold`** is `submit` (the default: a risky action is filed with the broker and
+waits for a person) or `drop`: the step only ever makes the call, and when the broker answers that
+an approval is needed the step ends `dropped`, with nothing filed and nobody asked. `drop` is for an
+action not worth a person's time later, and for the [test actions](broker.md#the-test-actions).
 
 A **fixture** is an event plus everything the outside world would have answered: `lookups`
 (table -> key -> row), `model` (step id -> the model's output), `approvals` (broker approval
@@ -102,7 +107,8 @@ names are in the module docstring of `homelabnext/workflows/validate.py`; in sho
 - **R-04, risky actions need bound approval.** Risky = the broker manifest gives the action tier
   `execute`/`privileged` or `requires_approval`. Action steps execute through `BrokerExecutor`,
   which asks `homelabnext.broker.decide`; only an enforced `allow` runs the (fake) handler. Each
-  risky step must execute under approval in at least one fixture (`risky-untested`); for each such
+  risky step must execute under approval in at least one fixture (`risky-untested`; not one with
+  `on_hold: drop`, which never takes an approval); for each such
   fixture the validator re-runs it without the approval (must be `held`) and with the action's
   payload altered after approval (must not execute) - `approval-binding`. The table test in
   `tests/workflows/test_workflows_approval.py` also covers another request's approval, denial,
@@ -122,12 +128,14 @@ pins each deployable pack to one digest. `hnx workflows validate` fails when the
 is untracked, a pin names a missing pack or names one twice, a pin's digest differs from the pack
 in the tree, a pinned pack does not validate, or a pinned pack cannot run
 (`deployable_problems`): an action's handler is not in the tree pinned by its
-`<handler>.handler.json`, or an event-triggered pack does not pin its producer (`$event.source`
+`<handler>.handler.json` (a lane write, `builtin/lane`, is the broker's own code and needs none),
+or an event-triggered pack does not pin its producer (`$event.source`
 `equals` one logical id) and so would start for any service emitting that event type. The
 StackStorm render refuses the same two (`st2-handler`, `st2-source`), so "deployable" means one
 thing on every path. `case-opened-notify`, `new-critical-alert` and `phishing-report` are reference
 packs - their handlers are site code and their triggers pin no producer - and are not pinned.
-`cti-watch-site` and `cti-watch-lake` are deployable but not pinned either: nothing writes their
+`unhealthy-container-restart` is one too: it names an invented guest and container, and a site
+writes its own. `cti-watch-site` and `cti-watch-lake` are deployable but not pinned either: nothing writes their
 table yet. To
 change a deployed pack: edit it, run `hnx workflows digest workflows/packs`, update its pin in the
 same commit.

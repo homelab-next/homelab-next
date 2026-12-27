@@ -14,6 +14,44 @@ stackstorm_c_state: /opt/hnx-state
 # where the declared tables appear in the action runner, one directory per stackstorm_table_mounts entry
 stackstorm_c_tables: /opt/hnx-tables
 stackstorm_c_export: /export
+# the broker's step to a new image (tasks/rabbitmq_step.yml): 24 retries, 5 s apart, for the queues to drain
+stackstorm_rabbitmq_hostname: rabbitmq
+stackstorm_rabbitmq_repository: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[0] }}"
+stackstorm_rabbitmq_digest: "{{ stackstorm_rabbitmq_image.split('@')[1] | default('') }}"
+stackstorm_rabbitmq_tag: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[1] }}"
+stackstorm_rabbitmq_compose: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml"]
+# Who reads which durable queue (StackStorm 3.9): st2scheduler st2.actionrunner.req; st2actionrunner
+# st2.actionrunner.work, .cancel, .pause, .resume; st2workflowengine st2.workflow.work, .resume and
+# .action.update; st2rulesengine st2.trigger_instances_dispatch.rules_engine. st2stream's queues go with it.
+stackstorm_rabbitmq_producers: [st2web, st2api, st2auth, st2stream, st2timersengine, st2garbagecollector]
+stackstorm_rabbitmq_consumers: [st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine]
+# every service declares these, but their readers are not in this stack: never handled, upgrade or not
+stackstorm_rabbitmq_unread_queues: [st2.notifiers.execution.work, st2.resultstracker.work]
+# --no-deps and the data stores by name: the consumers' depends_on names st2api, which is a producer
+stackstorm_rabbitmq_drain_up: >-
+  {{ ['up', '-d', '--no-deps', '--no-recreate', 'rabbitmq', 'mongo', 'redis'] + stackstorm_rabbitmq_consumers }}
+# what the step may start, in the order to stop it
+stackstorm_rabbitmq_started_here: "{{ stackstorm_rabbitmq_consumers + ['rabbitmq', 'mongo', 'redis'] }}"
+stackstorm_rabbitmq_was_up: >-
+  {{ stackstorm_rabbitmq_running.stdout_lines
+     | select('in', stackstorm_rabbitmq_producers + stackstorm_rabbitmq_consumers) | list | length > 0 }}
+# the reading of the queues, and whether it shows them empty (an unreadable one does not)
+stackstorm_rabbitmq_list_queues: >-
+  {{ stackstorm_rabbitmq_compose + ['exec', '-T', 'rabbitmq', 'rabbitmqctl', '-q', 'list_queues', '--timeout', '30',
+     'name', 'messages', 'durable', '--formatter', 'json'] }}
+stackstorm_rabbitmq_drained: >-
+  {{ stackstorm_rabbitmq_queues.rc == 0 and stackstorm_rabbitmq_queues.stdout | trim | length > 0
+     and stackstorm_rabbitmq_queues.stdout | from_json is sequence
+     and stackstorm_rabbitmq_queues.stdout | from_json is not mapping
+     and stackstorm_rabbitmq_queues.stdout | from_json is not string
+     and stackstorm_rabbitmq_queues.stdout | from_json | rejectattr('durable', 'defined') | list | length == 0
+     and stackstorm_rabbitmq_queues.stdout | from_json | selectattr('durable') | rejectattr('messages', 'defined') | list | length == 0
+     and stackstorm_rabbitmq_queues.stdout | from_json | selectattr('durable')
+        | rejectattr('name', 'in', stackstorm_rabbitmq_unread_queues) | map(attribute='messages') | sum == 0 }}
+stackstorm_rabbitmq_readings: [Wait for the durable queues to empty, Read the queues once more, Refuse what was published since]
+stackstorm_rabbitmq_drain_retries: 24
+stackstorm_rabbitmq_drain_delay: 5
+stackstorm_rabbitmq_copy_dir: "{{ stackstorm_data_root }}/export/broker-before-{{ stackstorm_rabbitmq_tag }}"
 stackstorm_c_broker_dir: /run/hnx-broker
 stackstorm_c_broker_socket: /run/hnx-broker/broker.sock
 stackstorm_c_conf: /etc/st2/st2.user.conf

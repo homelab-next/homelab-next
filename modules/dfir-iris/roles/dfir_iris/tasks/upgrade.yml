@@ -2,9 +2,9 @@
 # Validate and record an image bump (compose_app upgrade) for one image: the app
 # (dfir_iris_target_image, which the worker shares), the front (dfir_iris_target_nginx_image), the
 # database image (dfir_iris_target_db_image) or the broker (dfir_iris_target_broker_image, within
-# its major version). A product image must NOT be older than the one running: a newer IRIS migrates
-# its database forward as it starts, and an older one cannot open that database. The playbook
-# exports first, then converges with the new pin (set the image in the overlay).
+# its minor line, or 3.12 -> 3.13, never older). A product image must NOT be older than the one running: a newer
+# IRIS migrates its database forward as it starts, and an older one cannot open that database. The
+# playbook exports first, then converges with the new pin (set the image in the overlay).
 - block:
     - name: Name the target
       ansible.builtin.set_fact:
@@ -39,12 +39,16 @@
           - >-
             dfir_iris_up_broker | length == 0 or (dfir_iris_up_broker is match(dfir_iris_pinned_ref_pattern)
             and dfir_iris_up_broker.split('@')[0].rsplit(':', 1)[0] == dfir_iris_broker_repository
-            and dfir_iris_up_broker.split('@')[0].rsplit(':', 1)[1].split('.')[0] == dfir_iris_broker_tag.split('.')[0])
+            and dfir_iris_up_broker.split('@')[0].rsplit(':', 1)[1] | regex_search('^[0-9]+(\.[0-9]+)+') | default('0', true)
+                is version(dfir_iris_broker_tag | regex_search('^[0-9]+(\.[0-9]+)+'), '>=')
+            and (dfir_iris_up_broker.split('@')[0].rsplit(':', 1)[1].split('.')[:2] == dfir_iris_broker_tag.split('.')[:2]
+                 or (dfir_iris_broker_tag.split('.')[:2] == ['3', '12']
+                     and dfir_iris_up_broker.split('@')[0].rsplit(':', 1)[1].split('.')[:2] == ['3', '13'])))
         fail_msg: >-
           case-management: name one target, {{ dfir_iris_app_repository }}:vX.Y.Z@sha256:<64 hex>
           (not older than {{ dfir_iris_app_tag }}), the same for the front ({{ dfir_iris_nginx_repository }})
-          or the database image ({{ dfir_iris_db_repository }}), or {{ dfir_iris_broker_repository }}:<same
-          major>.<minor>.<patch>@sha256:<64 hex>
+          or the database image ({{ dfir_iris_db_repository }}), or {{ dfir_iris_broker_repository }}:<the
+          same major.minor, or 3.13 from 3.12, not older>.<patch>@sha256:<64 hex>
     - name: Validate and record the bump (compose_app upgrade)
       ansible.builtin.include_role:
         name: compose_app

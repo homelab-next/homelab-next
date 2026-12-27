@@ -1,0 +1,36 @@
+{
+  "action": "container.restart",
+  "audit": true,
+  "description": "Restart one container on one guest. The guest's own program decides, from a list only root there can change: it restarts only a listed, running container whose own health check says unhealthy, at most once an hour, waits a bounded time and says what health it saw.",
+  "handler": "handlers/container-restart.sh",
+  "handler_digest": "sha256:b7a92c447380212653605011b8df45f681ab73eece91fd3f4b8076d7cec071b8",
+  "idempotent": false,
+  "max_output_bytes": 8192,
+  "params_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "guest": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^[a-z0-9][a-z0-9-]*$(?!\\n)",
+        "description": "the guest, by the name the site's guests file gives it"
+      },
+      "container": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$(?!\\n)",
+        "description": "the container's exact name"
+      }
+    },
+    "required": [
+      "guest",
+      "container"
+    ]
+  },
+  "requires_approval": true,
+  "secrets": [],
+  "target": "required",
+  "tier": "execute",
+  "timeout_s": 300
+}

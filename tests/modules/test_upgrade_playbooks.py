@@ -79,8 +79,40 @@ def test_every_playbook_with_a_conditional_converge_has_a_case():
     "module,case", [(m, c) for m, cases in CASES.items() for c in cases], ids=str
 )
 def test_the_upgrade_playbook_converges_once_with_the_target(tmp_path, module, case):
+    given = {target: f"new-{image}" for target, image in case.items()}
+    got = _run_to_its_end(tmp_path, module, ROLES[module], given)
+    targeted = {role for role, images in ROLES[module].items() if set(images) & set(case.values())}
+    assert sorted(g["role"] for g in got) == sorted(targeted), "one converge per targeted role"
+    for g in got:
+        role = g.pop("role")
+        assert g == {
+            i: f"new-{i}" if i in case.values() else f"old-{i}" for i in ROLES[module][role]
+        }
+
+
+def test_the_upgrade_playbook_with_one_plain_converge_runs_to_its_end_for_the_broker(tmp_path):
+    """The automation playbook converges on the site's own variables, so it has no case above."""
+    module = next(
+        p.parts[-2]
+        for p in (ROOT / "modules").glob("*/module.yml")
+        if "automation" in (yaml.safe_load(p.read_text()).get("provides") or {}).get("slots", {})
+    )
+    defaults = yaml.safe_load(
+        (ROOT / "modules" / module / "roles" / module / "defaults" / "main.yml").read_text()
+    )
+    image = next(k for k in defaults if k.endswith("mq_image"))
+    given = {
+        f"{module}_target_service": image[len(module) + 1 : -len("_image")],
+        f"{module}_target_image": f"new-{image}",
+    }
+    got = _run_to_its_end(tmp_path, module, {module: [image]}, given)
+    assert got == [{"role": module, image: f"old-{image}"}]
+
+
+def _run_to_its_end(tmp_path, module, roles, given):
+    """The module's real upgrade playbook over stand-in roles: what each converge was handed."""
     record = tmp_path / "converges.jsonl"
-    for role, images in ROLES[module].items():
+    for role, images in roles.items():
         base = tmp_path / "roles" / role
         (base / "tasks").mkdir(parents=True)
         (base / "defaults").mkdir()
@@ -104,8 +136,7 @@ def test_the_upgrade_playbook_converges_once_with_the_target(tmp_path, module, c
         if line.strip().startswith("hosts:")
     )
     (tmp_path / "inv.ini").write_text(f"[{hosts}]\nlocalhost ansible_connection=local\n")
-    given = {target: f"new-{image}" for target, image in case.items()}
-    given.update(ansible_become=False, ansible_python_interpreter=sys.executable)
+    given = dict(given, ansible_become=False, ansible_python_interpreter=sys.executable)
     (tmp_path / "vars.json").write_text(json.dumps(given))
     env = dict(
         os.environ,
@@ -118,14 +149,7 @@ def test_the_upgrade_playbook_converges_once_with_the_target(tmp_path, module, c
         capture_output=True, text=True, env=env, cwd=tmp_path,
     )  # fmt: skip
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]
-    got = [json.loads(line) for line in record.read_text().splitlines()]
-    targeted = {role for role, images in ROLES[module].items() if set(images) & set(case.values())}
-    assert sorted(g["role"] for g in got) == sorted(targeted), "one converge per targeted role"
-    for g in got:
-        role = g.pop("role")
-        assert g == {
-            i: f"new-{i}" if i in case.values() else f"old-{i}" for i in ROLES[module][role]
-        }
+    return [json.loads(line) for line in record.read_text().splitlines()]
 
 
 def test_a_run_without_the_slice_of_the_running_containers_is_refused(tmp_path):

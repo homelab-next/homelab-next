@@ -47,10 +47,17 @@
       - >-
         broker_risk_emergency_file == ''
         or (broker_risk_emergency_file is match('^/(etc|var/lib|run)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\Z'))
+      - broker_gate_metrics_dir == '' or broker_gate_metrics_dir is match('^(/[A-Za-z0-9_-][A-Za-z0-9._-]*){2,}\Z')
+      - broker_gate_metrics_dir == '' or not (broker_gate_metrics_dir ~ '/').startswith(broker_state_root ~ '/')
+      - broker_gate_metrics_oncalendar is match('^[A-Za-z0-9*:/.,~ -]{1,128}\Z')
+      - broker_last_run_dir is match('^(/[A-Za-z0-9_-][A-Za-z0-9._-]*){2,}\Z')
+      - broker_last_run_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
     fail_msg: >-
       broker: broker_risk_mode is off, shadow or enforce (quote "off" in YAML); shadow and enforce
       need broker_risk_policy; broker_risk_emergency_file is a plain absolute path under /etc,
-      /var/lib or /run (the unit has a private /tmp), or empty
+      /var/lib or /run (the unit has a private /tmp), or empty; broker_gate_metrics_dir is a plain
+      absolute path outside the broker's state root, or empty, its schedule a systemd calendar, and
+      the last-run directory and group plain names
 
 # The notifier: what serve would refuse at start is refused here, before anything is written.
 - name: Validate the notifier's settings

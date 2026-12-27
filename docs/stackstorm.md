@@ -113,8 +113,8 @@ binding declares ([Tables](#tables)); a `lookup` on any other table, and `decide
 do not run on StackStorm, and the renderer refuses a pack that has one (`st2-step`). The two packs that
 use them (`new-critical-alert` and `phishing-report`) stay unbound until the runtime can reach the
 table and decision services. Those two and `case-opened-notify` are also not in `workflows/deploy.yml`:
-their handlers (`case-open`, `notify-post`, `dns-block-domains`) are site code that is not in this
-tree, and their triggers pin no producer, which `hnx workflows validate` refuses for any pin
+their handlers (`notify-post`, `dns-block-domains`, and a `case-open` that takes a SIEM event's title) are
+site code that is not in this tree, and their triggers pin no producer, which `hnx workflows validate` refuses for any pin
 (`docs/workflows.md`, Deploying) just as the render does (`st2-handler`, `st2-source`).
 
 ### Tables
@@ -164,6 +164,18 @@ a `call`, and the broker decides it as usual (`executed` or `denied`). The appro
 binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm inquiries
 (`core.ask`) are not used.
 
+What a live step ends as, by what the broker answers:
+
+| The broker answers | default (`on_hold: submit`), risky | default, any other action | `on_hold: drop`, any action |
+|---|---|---|---|
+| it may run | `submitted`: filed, nothing to wait for | `executed` | `executed` |
+| it needs an approval | `held`: filed, waits for a person, A03 runs it | `denied`, reason `approval-required`: **nothing is filed** | `dropped`, reason `approval-required`: nothing is filed |
+| `risk-operator-only` or any other refusal | `denied` | `denied` | `denied` |
+
+None of them fails the execution; a broker that cannot be reached does. The middle column matters
+once the broker's [risk gate](broker.md#risk-gate) enforces: an action the manifest does not call
+risky, and the gate holds, is refused and not put before a person.
+
 ## The automations
 
 | Id | Pack | Trigger | Does | Replaces |
@@ -178,10 +190,13 @@ binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm in
 | X01 | `approved-dispatch` | `homelabnext.decision.returned` from `svc:broker` with `verdict: accept`, any `tier_used` the broker emits (`human`, or `agent` for the policy approver) | `agent.job.submit` of one `executor-dispatch` job, **no task** (the dispatcher lists `human/approved/` itself), the event id as idempotency key; the site's rule coalesces on the source for 300 s | waiting for the next sweep |
 | X02 | `approved-sweep` | `homelabnext.schedule.fired`, schedule `approved-sweep`, `*/30 * * * *` (UTC) | the same single step as X01 (priority 40): the guarantee behind it, for bridge lag and lost events | nothing (new) |
 | X03 | `executor-digest` | `homelabnext.schedule.fired`, schedule `executor-digest`, `0 13 * * *` (UTC) | `agent.job.submit` of one `executor-digest` job at priority 70, no task; the job itself pages (counts per state and lane, stuck items, "none" when idle), the pack only wakes it | a person reading the approved folder |
+| G01 | `gate-canary` | `homelabnext.schedule.fired`, schedule `gate-canary`, `*/15 * * * *` (UTC) | `call` of the broker's three test actions, each `on_hold: drop`: one the risk gate must let run, one it must hold, one on its deny list. The broker's audit trail judges the answers, not this run ([broker](broker.md#the-test-actions)); pinned, and bound by the site, not in the committed binding | nothing (new) |
 | D01 | `alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:metrics`: a metrics alert started firing (the forwarder of `modules/prometheus`, off until a site sets its intake URL) | `agent.job.submit` of one `alert-triage` job at priority 70, the event id as idempotency key, **no task** (the profile's standing task reads the firing alerts itself); one job per ten minutes, however many alerts start | a person reading the alert page and opening an agent session |
 | D02 | `crash-loop-triage` | `homelabnext.ops.alert.firing` from `svc:metrics` for `ContainerCrashLooping` or `ContainerRestartingRepeatedly`, with an instance | `container.triage` (broker tier `read`): the handler reads the crash-looping containers of its host (`docker ps`, `inspect`, `logs --tail`) and returns the deterministic classifier's verdict per container; one that stopped more than seven days ago and never restarted is left out, and the result says how many were (`homelabnext.container_triage`; its evidence lines have credentials redacted by the agents' screener, addresses and names kept); one triage per instance per ten minutes. Nothing acts on the verdict: it is evidence for a person and for the watch-keeper agent (PRJ-067) | a person running `docker inspect` and `docker logs` on the host |
 | D03 | `security-alert-diagnose` | `homelabnext.ops.alert.firing` from `svc:alert-intake`: the SIEM's alert webhook recorded a new security alert (`modules/alert-intake`, off until a site sets its intake URL) | `agent.job.submit` of one `security-triage` job at priority 65, the event id as idempotency key, **no task** (the profile's standing task reads the alerts itself); one job per eight minutes, however many alerts arrive | a person reading the page and opening an agent session |
 | D04 | `actor-update-detect` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `actor-analyst`, real lane only (`shadow` false): the analyst had its turn at the threat-actor dossiers | `agent.job.submit` of one `detection-engineering` job at priority 80, the event id as idempotency key, **no task** (the event names the run, not the dossier; the profile's standing task picks the dossier updated last); one job per hour, however many runs | the detection agent finding the update by chance on its own schedule |
+| D05 | `alert-case` | `homelabnext.ops.alert.firing` from `svc:metrics` with severity `critical` | `case.open` with the alert's reference and severity: the handler asks the metrics service whether that alert fires and opens one alert in the case store while none is open for it ([broker](broker.md#opening-a-case-from-a-metrics-alert-caseopen)); pinned, and bound by the site, in shadow first, with `coalesce: {key: $event.data.alert_ref, window_s: 600}` (never longer than 900: the alert can be closed after that) | a person remembering an alert that rang and stopped |
+| D06 | `alert-case-follow-up` | `homelabnext.schedule.fired`, schedule `alert-case-follow-up`, `*/15 * * * *` (UTC) | `case.open` with `follow_up: true` and nothing else: the handler closes the alerts D05 opened that have stopped firing, each only when its name is on the site's list (`self_ending`) and no other account has touched it ([broker](broker.md#opening-a-case-from-a-metrics-alert-caseopen)). D05 goes live only together with it | nothing |
 | D07 | `patch-report-followup` | `homelabnext.agent.job.accepted` from the controller (the same sources as N02) with `agent_key` = `j66-patch-manager`, real lane only, verdict `no-page` | `agent.job.submit` of one `pm-agent` job at priority 80, the event id as idempotency key, with a fixed task: read the newest patch report and file at most one proposal; one job per 20 hours | a person reading the report and putting its proposals on the board |
 
 **Acceptance packs (N02, N04).** The orchestration controller's acceptance verifier
@@ -483,13 +498,12 @@ What A03 does not do, or cannot do yet:
   does not show it in `status`, so the fingerprint of what the broker shows never matches the one
   the step recorded: `request-mismatch`, and nothing runs. This fails closed on purpose; a pack
   whose risky step takes a secret runs only by hand.
-- **It cannot fire with today's manifest.** The broker identity of the binding
-  (`profile:workflow-agents`) has one action, `agent.job.submit`, at tier `write` without
-  `requires_approval`, so every live step is a `call` and nothing is ever held. A pack that needs
-  A03 needs, in the broker manifest that identity uses, an action of tier `execute` or
-  `privileged` (or `requires_approval: true`) with its handler pinned in the tree (`st2-handler`),
-  a risky `action` step that calls it, the pack's rule live, and `approved_run: {mode: live}` with
-  its own `promotion`.
+- **One action of today's manifest can reach it.** Of what the broker identity of the binding
+  (`profile:workflow-agents`) may ask for, only `container.restart` is held (tier `execute`,
+  `requires_approval`), and the pack that asks for it, `unhealthy-container-restart`, is a reference
+  that no binding names: nothing is held until a site binds it. Every other action of that identity
+  is a plain `call`. For its approved request to run by itself, the pack's rule must be live and the
+  pack needs `approved_run: {mode: live}` with its own `promotion`; without that a person runs it.
 - **`tier_used` is advisory.** The broker emits `tier_used: agent` for an approval by an agent
   approver the manifest admits (`allow_agent_approvers`) and `human` otherwise, and the rule
   filters on it, but a forged event (published by anyone the bus ACL lets publish

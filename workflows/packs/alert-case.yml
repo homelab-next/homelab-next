@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# D05: a critical metrics alert that begins to fire opens one alert in the case store, so that a person
+# follows it up and somebody can see who did.  Security alerts have their own way there (the SIEM's alert
+# webhook, modules/alert-intake), which this pack does not touch: it pins the metrics service as source.
+# The step sends the alert's reference and its severity and nothing else.  The handler
+# (homelabnext.case_open) asks the metrics service whether that alert fires, because an event can be
+# forged, and answers already-open while the one it opened before is still open.  An alert whose rule has
+# no severity label, or a lower one, opens nothing; a site that wants warnings too binds a pack of its own.
+# The step names no target: the handler has one case store, the one in the site's settings file.
+pack: alert-case
+version: 1
+description: Open one alert in the case store when a critical metrics alert starts firing.
+trigger:
+  event: homelabnext.ops.alert.firing
+  where:
+    - {ref: $event.source, equals: "svc:metrics"}  # the producer: the metrics service's alert forwarder
+    - {ref: $event.data.severity, equals: critical}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: open-case
+    kind: action
+    action: case.open
+    params:
+      alert_ref: $event.data.alert_ref
+      severity: $event.data.severity
+fixtures:
+  - name: critical-alert-opens-a-case
+    event:
+      specversion: "1.0"
+      id: evt-alert-case-0001
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:ProbeDown@https://app.example.test/healthz
+        alertname: ProbeDown
+        severity: critical
+        instance: https://app.example.test/healthz
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      calls:
+        - action: case.open
+          params:
+            alert_ref: alert:ProbeDown@https://app.example.test/healthz
+            severity: critical
+          result: executed
+  - name: warning-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-alert-case-0002
+      source: svc:metrics
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:DiskAlmostFull@host-a.example:9100
+        alertname: DiskAlmostFull
+        severity: warning
+        instance: host-a.example:9100
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []
+  - name: security-alert-not-triggered
+    event:
+      specversion: "1.0"
+      id: evt-alert-case-0003
+      source: svc:alert-intake
+      type: homelabnext.ops.alert.firing
+      time: "2026-01-01T00:00:00Z"
+      data:
+        alert_ref: alert:SecurityAlert@42
+        alertname: SecurityAlert
+        severity: critical
+        instance: "42"
+        active_at: "2026-01-01T00:00:00Z"
+    expect:
+      triggered: false
+      calls: []

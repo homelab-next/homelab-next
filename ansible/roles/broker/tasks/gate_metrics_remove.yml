@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Without broker_gate_metrics_dir nothing of the timer stays behind: an old page would go on telling
+# the metrics service what was true once, and an old run record would stand for a job that is gone.
+- name: Look for the gate metrics units
+  ansible.builtin.stat:
+    path: "{{ broker_systemd_dir }}/hnx-broker-gate-metrics.{{ item }}"
+  loop: [service, timer]
+  register: broker_gate_metrics_left
+
+- name: Read which page the installed service writes
+  ansible.builtin.slurp:
+    src: "{{ broker_systemd_dir }}/hnx-broker-gate-metrics.service"
+  register: broker_gate_metrics_old
+  when: broker_gate_metrics_left.results[0].stat.exists
+
+- name: Stop the gate metrics timer
+  ansible.builtin.systemd_service:
+    name: hnx-broker-gate-metrics.timer
+    state: stopped
+    enabled: false
+  when: broker_gate_metrics_left.results[1].stat.exists and broker_start | bool and not ansible_check_mode
+
+- name: Remove the gate metrics units, the page and the last-run record
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ (broker_gate_metrics_old.content | default('') | b64decode | regex_findall(broker_gate_metrics_page_line, multiline=True))
+       + [broker_last_run_dir ~ '/timer%3Abroker%2Fhnx-broker-gate-metrics.json',
+          broker_systemd_dir ~ '/hnx-broker-gate-metrics.timer', broker_systemd_dir ~ '/hnx-broker-gate-metrics.service'] }}
+  when: broker_gate_metrics_left.results | map(attribute='stat.exists') is any
+  register: broker_gate_metrics_removed
+
+- name: Reload systemd after removing the gate metrics units
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: broker_gate_metrics_removed is changed and broker_start | bool and not ansible_check_mode
