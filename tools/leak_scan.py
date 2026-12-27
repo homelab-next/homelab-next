@@ -1289,8 +1289,10 @@ def read_text_file(path: Path) -> str | Skipped:
 
 
 def printable_path(path: str) -> str:
-    """``path`` with its control characters escaped, so that it prints as one line."""
-    return path.translate(_CONTROL)
+    """``path`` with its control characters escaped, so that it prints as one line, and ``": ["``
+    broken, so that a name cannot read as the ``path:line: [pattern]`` or ``path: [not-scanned]``
+    that follows it."""
+    return path.translate(_CONTROL).replace(": [", ": \\x5b")
 
 
 def _allowed_skip(path: str, globs: Iterable[str]) -> bool:

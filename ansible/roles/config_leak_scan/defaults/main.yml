@@ -11,7 +11,8 @@
 # The scanner walks the directories itself (--walk), so files a git work tree ignores (etckeeper's
 # /etc/.gitignore hides *.dpkg-old, *.dpkg-dist, ...) are scanned too; .git is never scanned, and is
 # reported as not scanned (name it in config_leak_scan_unscanned_accepted: /etc/.git under etckeeper).
-# A file that is unreadable or larger than the scanner's limit fails health unless a glob in
+# Anything unreadable or larger than the scanner's limit, and each link to a folder outside the paths,
+# fails health too unless a glob in
 # config_leak_scan_unscanned_accepted names it.
 config_leak_scan_accepted:
   - /etc/ssh/ssh_host_*_key

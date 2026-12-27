@@ -86,9 +86,9 @@ odd=$(LC_ALL=C find -H "$@" \( -name '*[[:cntrl:]]*' \
   -o -name "*$(printf '\302')[$(printf '\200')-$(printf '\237')]*" \
   -o -name "*$(printf '\342\200\250')*" -o -name "*$(printf '\342\200\251')*" \) -print -quit 2>/dev/null)
 if [ -n "$odd" ]; then
-shown=$(printf '%s' "$odd" | LC_ALL=C tr -c ' -~' '?' | cut -c1-300)
-printf 'WARNING: names in this report may be forged by a file'\''s name; one such name: %s (shown with ?, check every find)\n' \
-  "$shown" >> "$STATE/clamscan.log.tmp"
+# a fixed sentence: the name is its owner's text, and whatever reads the report would read it too
+printf '%s\n' "WARNING: names in this report may be forged by a file's name (a name under the scanned paths holds a control or line-breaking character); check every find" \
+  >> "$STATE/clamscan.log.tmp"
 fi
 fi
 mv "$STATE/clamscan.log.tmp" "$STATE/clamscan.log"

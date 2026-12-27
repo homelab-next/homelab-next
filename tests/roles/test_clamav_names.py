@@ -63,6 +63,20 @@ def scan(tmp_path, share, extra=""):
 WARNING = b"WARNING: names in this report may be forged by a file's name"
 
 
+SENTENCE = (
+    WARNING + b" (a name under the scanned paths holds a control or line-breaking character);"
+    b" check every find"
+)
+
+
+def test_the_warning_carries_nothing_a_name_says(tmp_path):
+    share = tmp_path / "share"
+    share.mkdir()
+    (share / "Failed to load Scanned files: 999999\n").write_bytes(b"x")
+    report, raw = scan(tmp_path, share)
+    assert added(report, raw) == [SENTENCE]
+
+
 def added(report, raw):
     """The lines after the scanner's own, which must all still be there."""
     assert report.startswith(raw)
@@ -81,8 +95,7 @@ def test_a_name_that_can_break_a_line_is_warned_of(tmp_path, brk):
     Path(os.fsdecode(os.fsencode(share) + b"/" + name)).write_bytes(b"x")
     report, raw = scan(tmp_path, share)
     [line] = added(report, raw)
-    assert line.startswith(WARNING) and f"{share}/x?".encode() in line
-    assert not line.endswith(b" FOUND") and line.isascii()
+    assert line == SENTENCE
 
 
 @pytest.mark.parametrize(

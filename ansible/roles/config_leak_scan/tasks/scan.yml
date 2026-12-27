@@ -9,7 +9,8 @@
 # being passed over; config_leak_scan_unscanned_accepted accepts them by path (/etc/.git, say).
 # No --allow-skip: every file the scanner could not scan comes back as a [not-scanned] line, and
 # only binaries and special files (sockets, FIFOs, devices: never opened, cannot hold a secret at
-# rest) are dropped here; an unreadable or oversized file or directory is a gap health reports.
+# rest) are dropped here; an unreadable or oversized file or directory, a .git and a link to a folder
+# outside the paths are gaps health reports.
 # The scanner escapes control characters in the paths it prints, and the parse below is checked
 # against the scanner's own counts, so a crafted file name cannot forge or hide a line.
 - name: Validate the paths and accepted globs
