@@ -74,9 +74,11 @@ These are formats only so far: no component mints, checks or enforces them yet.
 - **Trace.** One run has one trace id, carried as a W3C `traceparent`. Parsing is strict: version
   `00`, lower-case hex, no all-zero id.
 - **Run token.** `hnxrun1.<claims>.<HMAC-SHA256>` binds a trace and a budget to a run, one per
-  verifier. The code is `homelabnext/orchestration/trace.py`; other implementations are held to
+  verifier. The code is `homelabnext/orchestration/trace.py`; the Go package
+  `orchestrator/internal/trace` and any other implementation are held to
   `conformance/fixtures/run_token_vectors.json` and `trace_context_vectors.json`, whose test keys
-  are public. A token may be 60 seconds "from the future" (`iat`); it is refused from `exp` on,
+  are public. Their `description`s state the claims, their limits, the order of the checks and the
+  refusal codes. A token may be 60 seconds "from the future" (`iat`); it is refused from `exp` on,
   which already holds the 60-second grace after the run's deadline.
 - **Records.** `agent.job.finished` 1.3 may carry `trace_id`, `parent_trace_id` and `budget` (the
   budget that was spent). A turn record may carry `trace_id`, `span_id`, `parent_span_id`,

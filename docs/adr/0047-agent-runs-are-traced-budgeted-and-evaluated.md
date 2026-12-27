@@ -7,8 +7,10 @@ build: partly
 
 - **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
-  profile budget schemas, the turn record's trace fields and the compiler's ceiling check. Not in:
-  broker `request` and `audit` minors, `task_eval`, the Go fuzz targets (step 3) and steps 3 to 13)
+  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
+  the Go package `orchestrator/internal/trace` with its fuzz targets. Not in: broker `request` and
+  `audit` minors, `task_eval`, the gateway's use of the package (the rest of step 3) and steps 4
+  to 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
