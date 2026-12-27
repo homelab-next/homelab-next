@@ -224,7 +224,14 @@ def test_the_commands_print_no_value(tmp_path, monkeypatch, capsys):
     assert cli.main(["check", *args, *keyed]) == 0
     store.values["honeytoken/digest-key"] = "n" * 40
     assert cli.main(["check", *args, *keyed]) == 1
+    leaked = tmp_path / "tree" / "notes.txt"
+    leaked.parent.mkdir()
+    leaked.write_text("\n".join(store.values.values()))
+    for step in (["init", "-q"], ["add", "."]):
+        subprocess.run(["git", "-C", str(leaked.parent), *step], check=True)
+    assert cli.main(["check", *args, "--tree", str(leaked.parent)]) == 1
     said = out + "".join(capsys.readouterr()) + digests.read_text()
+    assert "its value is in notes.txt" in said
     assert not any(v in said for v in store.values.values())
     assert cli.main(["new", "--kind", "hostname", "--planted-in", "decoy-file:x"]) == 1
     assert cli.main(["new", "--kind", "credential", "--planted-in", "nowhere"]) == 1

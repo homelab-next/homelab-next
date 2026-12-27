@@ -60,14 +60,29 @@ _spec.loader.exec_module(ctl)  # type: ignore[union-attr]
 
 
 # ------------------------------------------------------------------------------ the fakes
+def _udp_socket() -> tuple[socket.socket, socket.socket]:
+    """A bound UDP socket, and a TCP one that holds the same number: the role refuses one number
+    for its DNS and its API port, and the fake API's TCP port is as random as this one."""
+    while True:
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.bind((LOOPBACK, 0))
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            tcp.bind((LOOPBACK, udp.getsockname()[1]))
+        except OSError:
+            udp.close()
+            tcp.close()
+            continue
+        return udp, tcp
+
+
 class Answerer:
     """A loopback DNS server answering from a table ``{(name, type): [values]}``: NOERROR with
     the values (A only; any other type gets one empty record), NXDOMAIN for an unknown name."""
 
     def __init__(self, table: dict[tuple[str, str], list[str]]):
         self.table = table
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind((LOOPBACK, 0))
+        self.sock, self._tcp = _udp_socket()
         self.sock.settimeout(0.2)
         self.port = self.sock.getsockname()[1]
         self._stop = False
@@ -81,6 +96,7 @@ class Answerer:
         self._stop = True
         self._t.join()
         self.sock.close()
+        self._tcp.close()
 
     def _run(self):
         while not self._stop:

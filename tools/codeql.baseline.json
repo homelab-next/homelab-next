@@ -49,6 +49,12 @@
       "reason": "The run lock is an empty file that is only opened for reading. A second account on the host must be able to open it to see that a run is active."
     },
     {
+      "rule": "py/clear-text-logging-sensitive-data",
+      "path": "homelabnext/honeytokens/cli.py",
+      "fingerprint": "c2ac1fc2858427e6:1",
+      "reason": "The line names what is wrong with a placement: its id, a file's path, the store's name of its secret. test_the_commands_print_no_value looks for every stored value in what the commands print."
+    },
+    {
       "rule": "py/overly-permissive-file",
       "path": "homelabnext/invariants/runner.py",
       "fingerprint": "7ccaed9fe2af3533:1",

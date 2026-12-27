@@ -44,6 +44,7 @@
   when: orchestration_start | bool
 
 - name: Decide how the running controller moves onto what was written
+  no_log: true  # names the run key settings (RL011); no key is in it
   ansible.builtin.set_fact:
     orchestration_do_start: "{{ orchestration_start | bool and (orchestration_active.stdout | trim != 'active' or orchestration_migrated | default(false) | bool) }}"
     orchestration_do_restart: >-

@@ -32,7 +32,9 @@ def pytest_configure(config):
     import rolerun
 
     # under pytest-xdist: this worker's share of the CPUs, and only its module's first runs
-    rolerun.XDIST_WORKERS = max(1, int(getattr(config, "workerinput", {}).get("workercount", 1)))
+    given = getattr(config, "workerinput", {})
+    rolerun.XDIST_WORKERS = max(1, int(given.get("workercount", 1)))
+    rolerun.XDIST_WHOLE_FILES = given.get("hnx_dist", "loadfile") == "loadfile"
     # a bad HNX_ROLERUN_WORKERS fails the session once, here, not every first-run test later
     try:
         workers()

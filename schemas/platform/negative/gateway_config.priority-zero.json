@@ -118,8 +118,7 @@
           "id": "small-local-2",
           "locality": "local",
           "model": "small-model",
-          "protocol": "openai",
-          "priority": 1
+          "protocol": "openai"
         }
       ],
       "fallbacks": [],
