@@ -19,6 +19,9 @@ from typing import Any
 
 from homelabnext import honeytokens as ht
 
+#: how long a lake run waits for another one on the same state file
+LAKE_LOCK_S = 600.0
+
 
 def _store() -> ht.Store:
     from homelabnext.secretseed import value_store_from_env
@@ -28,6 +31,12 @@ def _store() -> ht.Store:
 
 def _text(path: str) -> str:
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+
+
+def _positive(text: str) -> int:
+    if (n := int(text)) <= 0:
+        raise argparse.ArgumentTypeError("a number of seconds above 0")
+    return n
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -74,7 +83,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--secrets-dir")
     p.add_argument("--state", required=True, type=Path, help="a state file")
     p.add_argument("--notify-config", type=Path, help="YAML: notify: {topic, token_file, ceiling}")
-    p.add_argument("--since-s", type=int, default=86400, help="the window, back from now")
+    p.add_argument(
+        "--since-s",
+        type=_positive,
+        default=86400,
+        help="how far back at most; a table is read from where its last whole read ended",
+    )
     p = sub.add_parser("drill", help="a throw-away token against the real gateway and fakes")
     p.add_argument("--gateway-binary", required=True, type=Path)
     p.add_argument("--evidence", required=True, type=Path)
@@ -209,6 +223,18 @@ def _notifier(path: Path, store: Any) -> Any:
 
 
 def _lake(a: argparse.Namespace, clock: Callable[[], float]) -> int:
+    from homelabnext.state import StateLockBusy, file_lock
+
+    try:
+        # one run at a time on a state file: two would file one find with two times, and the
+        # publisher would refuse the second for good
+        with file_lock(a.state.with_name(f"{a.state.name}.run.lock"), timeout=LAKE_LOCK_S):
+            return _lake_pass(a, clock)
+    except StateLockBusy as exc:
+        raise ht.HoneytokenError(str(exc)) from None
+
+
+def _lake_pass(a: argparse.Namespace, clock: Callable[[], float]) -> int:
     from homelabnext.events.cli import _forwarder
     from homelabnext.events.publisher import Publisher
     from homelabnext.state import StateStore

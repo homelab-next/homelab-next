@@ -19,7 +19,7 @@ from homelabnext.events.forwarder import FakeForwarder
 from homelabnext.events.publisher import Publisher, PublishResult
 from homelabnext.honeytokens import cli, drill, drill_lake, lake
 from homelabnext.notify import FakeSender, Notifier
-from homelabnext.state import StateStore
+from homelabnext.state import StateStore, file_lock
 
 ZONE = "canary.example.com"
 KEY = "k" * 40
@@ -51,7 +51,7 @@ class Site:
         self.tmp = tmp_path
         self.store = drill._Memory()
         self.records = [
-            ht.new(self.store, k, "lake-row", "soc.planted.note", zone=ZONE)
+            ht.new(self.store, k, "lake-row", "soc.planted:note", zone=ZONE)
             for k in ("credential", "hostname", "record")
         ]
         values = [self.store.read(r["secret"].removeprefix("secret:")) for r in self.records]
@@ -126,7 +126,7 @@ def test_the_table_and_column_a_token_was_planted_in_do_not_count(site, capsys):
     assert site.run() == 0 and not site.sent
     assert "clean" in capsys.readouterr().out
     # a record's other fields, in the further columns its ref names
-    site.records[2]["planted_in"]["ref"] = "soc.planted.note other"
+    site.records[2]["planted_in"]["ref"] = "soc.planted:note:other"
     site.lake.columns = {"soc.planted.other": [site.tag, site.cred]}
     site.run()
     assert [e["data"]["decoy_id"] for e in site.sent] == [site.records[0]["id"]]
@@ -239,9 +239,11 @@ def test_an_injected_catalog_or_planted_ref_is_refused(site):
     with pytest.raises(ht.HoneytokenError, match="catalog"):
         site.run()
     site.cfg["lake"]["catalog"] = "lake"
-    site.records[0]["planted_in"]["ref"] = "soc.planted"
-    with pytest.raises(ht.HoneytokenError, match=r"namespace\.table\.column"):
-        site.run()
+    # an older row name must not be read as a column: that would hide what is there
+    for ref in ("soc.planted", "soc.planted.note", "soc.planted:note soc.seen"):
+        site.records[0]["planted_in"]["ref"] = ref
+        with pytest.raises(ht.HoneytokenError, match=r"namespace\.table:column"):
+            site.run()
     assert not site.lake.sql
 
 
@@ -317,3 +319,103 @@ def test_the_reader_bounds_rows_and_time_and_signs_in_from_the_file(tmp_path, mo
     assert read("SELECT 1", 7) == ([{"v": "a"}], True)
     assert asked == [("SELECT 1", 7, 30.0)]
     assert made["password_reader"]() == "p" * 20 and made["credential"] == lake.CREDENTIAL_REF
+
+
+def test_a_placement_names_every_place_it_was_planted_in(site):
+    site.records[0]["planted_in"]["ref"] = "soc.planted:note soc.seen:query"
+    site.lake.columns = {"soc.planted.note": [site.cred], "soc.seen.query": [site.cred]}
+    assert site.run() == 0 and not site.sent
+
+
+def test_a_later_find_in_another_table_pages_again_and_retiring_clears_both(site):
+    token = site.records[0]["id"]
+    site.lake.columns = {"soc.seen.query": [site.cred]}
+    site.run(notify=True)
+    site.lake.columns["soc.planted.other"] = [site.cred]
+    site.run(now=NOW + datetime.timedelta(hours=1), notify=True)
+    assert len(site.pages.sent) == 2
+    notifier = Notifier(site.pages, site.state)
+    keys = [f"honeytoken:{token}:{t}" for t in ("soc.seen", "soc.planted")]
+    assert all(notifier.state_of(k) != "ok" for k in keys)
+    site.records[0]["state"] = "retired"
+    site.lake.columns = {}
+    site.run(now=NOW + datetime.timedelta(hours=2), notify=True)
+    assert all(notifier.state_of(k) == "ok" for k in keys)
+
+
+def _starts(site):
+    """``{table: where its last read started}``."""
+    out = {}
+    for sql in site.lake.sql:
+        table = sql.split("FROM ", 1)[1].split(" ", 1)[0].replace('"', "").removeprefix("lake.")
+        out[table] = sql.split("TIMESTAMP '", 1)[1][:19]
+    return out
+
+
+def _at(hours=0):
+    return NOW + datetime.timedelta(hours=hours)
+
+
+def test_the_next_run_starts_at_the_last_whole_read_less_the_overlap(site, capsys):
+    assert site.run() == 0
+    assert _starts(site)["soc.seen"] == "2026-12-01 11:00:00"  # the lookback of one hour
+    assert "soc.seen: no earlier read recorded" in capsys.readouterr().out
+    site.cfg["overlap_s"] = 600
+    assert site.run(now=_at(0.5)) == 0
+    assert _starts(site)["soc.seen"] == "2026-12-01 11:50:00"
+    del site.cfg["overlap_s"]
+    assert site.run(now=_at(1.5)) == 0
+    assert _starts(site)["soc.seen"] == "2026-12-01 11:30:00"  # an hour before 12:30
+    assert "no earlier read" not in capsys.readouterr().out
+
+
+def test_a_gap_longer_than_the_lookback_is_said_and_not_clean(site, capsys):
+    site.run()
+    capsys.readouterr()
+    assert site.run(now=_at(3)) == 100
+    out = capsys.readouterr().out
+    assert "soc.seen: not read from 2026-12-01T12:00:00Z to 2026-12-01T14:00:00Z" in out
+    assert "clean: no planted" not in out
+    assert site.run(now=_at(3.5)) == 0
+
+
+def test_a_table_not_read_whole_keeps_its_mark(site):
+    site.run()
+    site.lake.columns = {"soc.seen.query": OSError("gone")}
+    assert site.run(now=_at(0.5)) == 100
+    site.lake.columns = {}
+    site.run(now=_at(0.75))
+    # soc.planted moved to 12:30; soc.seen still stands at 12:00
+    assert _starts(site) == {
+        "soc.planted": "2026-12-01 11:30:00",
+        "soc.seen": "2026-12-01 11:00:00",
+    }
+
+
+def test_a_table_whose_event_is_owed_keeps_its_mark(site):
+    site.run()
+    site.lake.columns = {"soc.seen.query": [site.cred]}
+    site.run(now=_at(0.5), publish=lambda e: PublishResult(e["id"], "pending", 1))
+    site.run(now=_at(0.75))
+    assert _starts(site)["soc.seen"] == "2026-12-01 11:00:00"
+
+
+@pytest.mark.parametrize("since", ["0", "-5"])
+def test_a_window_of_nothing_is_a_usage_error(since, capsys):
+    args = ["lake", "--config", "c", "--forwarder", "u", "--state", "s", "--since-s", since]
+    with pytest.raises(SystemExit) as exc:
+        cli.main(args)
+    assert exc.value.code == 2 and "above 0" in capsys.readouterr().err
+
+
+def test_a_second_run_on_the_state_file_waits_and_does_nothing(site, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_store", lambda: site.store)
+    monkeypatch.setattr(lake, "_reader", site.lake.reader)
+    monkeypatch.setattr(cli, "LAKE_LOCK_S", 0.1)
+    site.run()
+    site.lake.sql.clear()
+    state = site.tmp / "cli.json"
+    args = ["lake", "--config", str(site.tmp / "lake.yml"), "--forwarder", "https://example.com/i"]
+    with file_lock(state.with_name("cli.json.run.lock")):
+        assert cli.main([*args, "--state", str(state)], clock=NOW.timestamp) == 1
+    assert not site.lake.sql and "locked" in capsys.readouterr().err

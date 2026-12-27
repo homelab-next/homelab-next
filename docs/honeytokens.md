@@ -111,12 +111,18 @@ The lake is looked at by its own job, below.
 ## In the lake
 
 `hnx honeytokens lake` is one read-only pass over declared columns of declared tables. A planted
-value anywhere but the table and column it was planted in files one `agent.honeytoken.seen` for
-each token and table (component `svc:lake-query`, `action` the table), and pages once per token.
+value anywhere but the columns it was planted in files one `agent.honeytoken.seen` for each token
+and table (component `svc:lake-query`, `action` the table), and pages once for each token and table.
+
+Before you switch the job on, put the event intake on `agent.honeytoken.seen` 1.1: an intake on 1.0
+rejects these events, and each then needs `hnx events requeue --state FILE` after the upgrade.
 
 For a token planted in the lake, the record's `planted_in` is
-`{type: lake-row, ref: namespace.table.column}`; a record decoy names its further columns after
-spaces.
+`{type: lake-row, ref: "namespace.table:column"}`; further columns follow with `:` and further places
+after a space. A reference without `:` is refused.
+The raw archive keeps a copy of every ingested row, so a token planted on the way in is there too:
+name that column as well, as in `ref: "soc.contacts:email:name soc.raw_archive:message"`, and know
+that a later copy into a named column is not seen.
 
 Make its own digest set and key (the set also holds the fields of `record` decoys):
 
@@ -138,6 +144,7 @@ tables:
   - {table: soc.detection_finding, columns: [finding_title, message]}   # time_column: time
 max_values: 100000               # distinct values of one column
 max_chars: 65536                 # of one value
+overlap_s: 3600                  # read again this far back, for late rows
 ```
 
 ```bash
@@ -153,11 +160,16 @@ that data: give it its own account.
 
 **Read rights a site gives** (none is granted here): `SELECT` on the declared tables only, the
 placements file, and the secret store references of the digest key (and of the set, when it is
-stored there). Nothing schedules it: add a timer, and let each window overlap the last, because a
-row can reach the lake late. A find is filed once, however often it is read.
+stored there). Nothing schedules it: add a timer. A find is filed once, however often it is read.
+
+**What a run reads.** For each table, from where its last whole read ended, less `overlap_s`, because
+a row can reach the lake late. The state file holds that mark; without one the read starts
+`--since-s` back (default a day), and says so. A table left unread for longer than that has a gap,
+which the run names and counts as not clean. A table that could not be read whole keeps its mark.
+Runs on one state file wait for each other.
 
 Exit 0: everything declared was read whole. 100: not clean and not proof of anything missing, because
-the job is off, a column could not be read, or a bound cut the read. 1: an event is still owed, or
+the job is off, a column could not be read, a bound cut the read, or there is a gap. 1: an event is still owed, or
 the settings are wrong. Only declared columns are looked at, and a value that was encoded or split
 is not found.
 

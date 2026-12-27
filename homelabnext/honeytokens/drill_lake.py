@@ -24,7 +24,7 @@ from .collect import events_of
 def drill_lake(store: Any) -> dict[str, bool]:
     """Run the lake's drill with its throw-away values in ``store``: ``{check: passed}``."""
     zone = "canary.example.com"
-    records = [ht.new(store, k, "lake-row", "soc.planted.note", zone=zone) for k in ht.KINDS]
+    records = [ht.new(store, k, "lake-row", "soc.planted:note", zone=zone) for k in ht.KINDS]
     cred, host, decoy = (store.read(r["secret"].removeprefix("secret:")) for r in records)
     field = json.loads(decoy)["asset_tag"]
     key = secrets.token_hex(32)
@@ -46,7 +46,9 @@ def drill_lake(store: Any) -> dict[str, bool]:
         return [{"v": v} for v in values[:most]], len(values) > most
 
     until = datetime.datetime(2026, 1, 2, tzinfo=datetime.UTC)
-    window = {"catalog": "lake", "since": until - datetime.timedelta(days=1), "until": until}
+    start = until - datetime.timedelta(days=1)
+    since = {"soc.planted": start, "soc.seen": start}
+    window = {"catalog": "lake", "since": since, "until": until}
     tables = lake.tables_of(
         [
             {"table": "soc.planted", "columns": ["note", "other"]},
@@ -54,7 +56,7 @@ def drill_lake(store: Any) -> dict[str, bool]:
         ]
     )
     own = lake.planted(records)
-    found, problems = lake.scan(read, detector, tables, own, **window)
+    found, problems, _ = lake.scan(read, detector, tables, own, **window)
     ids = [r["id"] for r in records]
     checks = {
         "credential-in-another-column": ("soc.planted", ids[0]) in found,

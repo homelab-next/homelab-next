@@ -27,11 +27,14 @@ from homelabnext.events.publisher import PublishResult
 from homelabnext.lake.defence_graph import literal
 
 from . import MIN_KEY_BYTES, HoneytokenError, Store, parse_placements, zone_of
-from .collect import collect
+from .collect import LAKE_SOURCE, collect
 
-SOURCE = "svc:lake-query"
 CREDENTIAL_REF = "secret:honeytokens/lake-password"
 MAX_VALUES, MAX_CHARS, DEADLINE_S = 100_000, 65_536, 600
+#: how far before a table's mark the next read starts, for rows that reach the lake late
+OVERLAP_S = 3600
+_READ_TO = "honeytokens/lake_read_to/"
+_SEEN = "honeytokens/lake/"
 _NAME = r"[a-z_][a-z0-9_]{0,62}"
 #: ``namespace.table``; it is also the event's ``action``, so at most 64 characters
 _TABLE = re.compile(rf"{_NAME}\.{_NAME}")
@@ -41,7 +44,7 @@ _CATALOG = re.compile(_NAME)
 _ERROR_NAME = re.compile(r"[A-Z0-9_]{1,64}")
 _KEYS = {
     "enabled", "lake", "canary_zone", "digest_key", "digests", "placements", "tables",
-    "max_values", "max_chars", "deadline_s",
+    "max_values", "max_chars", "deadline_s", "overlap_s",
 }  # fmt: skip
 
 #: ``(statement, most rows) -> (rows, cut)``
@@ -79,22 +82,24 @@ def tables_of(declared: Any) -> list[Table]:
     return out
 
 
-def planted(records: Sequence[Mapping[str, Any]]) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """``{token id: (table, columns)}`` of the tokens planted in the lake.  Their ``ref`` is
-    ``namespace.table.column``, further columns of the same row after spaces."""
+def planted(records: Sequence[Mapping[str, Any]]) -> dict[str, set[tuple[str, str]]]:
+    """``{token id: {(table, column)}}`` of the tokens planted in the lake.  A ``ref`` names each
+    place as ``namespace.table:column[:column]``, spaces between places.  The ``:`` is required: an
+    older ``namespace.table.row`` must not be read as a column and hide what is there."""
     out = {}
     for r in records:
         if r["planted_in"]["type"] != "lake-row":
             continue
-        first, *more = r["planted_in"]["ref"].split() or [""]
-        parts = first.split(".", 2)
-        columns = (parts[2:] or [""]) + more
-        table = ".".join(parts[:2])
-        if not (_TABLE.fullmatch(table) and all(_COLUMN.fullmatch(c) for c in columns)):
-            raise HoneytokenError(
-                f"{r['id']}: a lake-row ref is namespace.table.column [column ...]"
-            )
-        out[r["id"]] = (table, tuple(columns))
+        places: set[tuple[str, str]] = set()
+        for item in r["planted_in"]["ref"].split() or [""]:
+            table, _, rest = item.partition(":")
+            columns = rest.split(":")
+            if not (_TABLE.fullmatch(table) and all(_COLUMN.fullmatch(c) for c in columns)):
+                raise HoneytokenError(
+                    f"{r['id']}: a lake-row ref is namespace.table:column, one for each place"
+                )
+            places |= {(table, c) for c in columns}
+        out[r["id"]] = places
     return out
 
 
@@ -126,23 +131,25 @@ def scan(
     read: Read,
     detector: Decoys,
     tables: Sequence[Table],
-    own: Mapping[str, tuple[str, tuple[str, ...]]],
+    own: Mapping[str, set[tuple[str, str]]],
     *,
     catalog: str,
-    since: datetime.datetime,
+    since: Mapping[str, datetime.datetime],
     until: datetime.datetime,
     max_values: int = MAX_VALUES,
     max_chars: int = MAX_CHARS,
-) -> tuple[dict[tuple[str, str], str], list[str]]:
-    """``({(table, token id): kind}, what was not measured)``."""
+) -> tuple[dict[tuple[str, str], str], list[str], set[str]]:
+    """``({(table, token id): kind}, what was not measured, the tables not read whole)``; each
+    table is read from its ``since``."""
     found: dict[tuple[str, str], str] = {}
     problems: list[str] = []
+    unread: set[str] = set()
     if not _CATALOG.fullmatch(catalog):
         raise HoneytokenError("lake.catalog: a lower-case identifier")
     for table in tables:
         for column in table.columns:
             where = f"{table.name}.{column}"
-            sql = statement(catalog, table, column, since, until, max_values, max_chars)
+            sql = statement(catalog, table, column, since[table.name], until, max_values, max_chars)
             try:
                 rows, cut = read(sql, max_values + 1)
                 values = [r["v"] for r in rows]
@@ -150,28 +157,30 @@ def scan(
                 code = str(getattr(exc, "error_name", ""))
                 code = code if _ERROR_NAME.fullmatch(code) else type(exc).__name__
                 problems.append(f"could not measure {where} ({code})")
+                unread.add(table.name)
                 continue
             if cut or len(values) > max_values:
                 problems.append(f"cut: {where} has more than {max_values} distinct values")
+                unread.add(table.name)
             long = False
             for v in values[:max_values]:
                 if not isinstance(v, str):
                     continue
                 long = long or len(v) > max_chars
                 for hit in detector.found([v]):
-                    home, columns = own.get(hit["id"], ("", ()))
-                    if not (home == table.name and column in columns):
+                    if (table.name, column) not in own.get(hit["id"], ()):
                         found[table.name, hit["id"]] = hit["kind"]
             if long:
                 problems.append(f"cut: {where} has a value longer than {max_chars} characters")
-    return found, problems
+                unread.add(table.name)
+    return found, problems, unread
 
 
 def trip_record(table: str, token: str, kind: str, at: str) -> dict[str, Any]:
     """A find as :func:`~homelabnext.honeytokens.collect.events_of` reads it.  Its event id comes
     from the table and the token alone."""
     return {
-        "source": SOURCE,
+        "source": LAKE_SOURCE,
         "turn_id": f"lake:{table}",
         "ts": at,
         "trip": "honeytoken",
@@ -190,11 +199,17 @@ def file(
 ) -> dict[str, Any]:
     """One event for each (table, token) never filed before, and the pages of ``collect``."""
     placements = list(placements)
-    out: dict[str, Any] = {"new": 0, "pending": 0, "rejected": []}
+    out: dict[str, Any] = {"new": 0, "pending": 0, "rejected": [], "owed": set()}
+    if notifier is not None:  # nothing stands red for a retired token, in any table
+        retired = {r.get("id") for r in placements if r.get("state") == "retired"}
+        for key in state.keys():  # noqa: SIM118 (a store, not a dict)
+            table, _, token = key.removeprefix(_SEEN).partition("/")
+            if key.startswith(_SEEN) and token in retired:
+                notifier.clear(f"honeytoken:{token}:{table}")
     for (table, token), kind in sorted(found.items()):
-        mark = f"honeytokens/lake/{table}/{token}"
+        mark = f"{_SEEN}{table}/{token}"
         # the first find's time: a retry must build the very same event
-        seen = state.get(mark) or {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "filed": False}
+        seen = state.get(mark) or {"at": _stamp(now), "filed": False}
         state.put(mark, seen)
 
         def send(event: dict[str, Any], filed: bool = seen["filed"]) -> Any:
@@ -203,10 +218,43 @@ def file(
         done = collect([trip_record(table, token, kind, seen["at"])], send, notifier, placements)
         out["pending"] += done["pending"]
         out["rejected"] += done["rejected"]
+        if done["pending"]:
+            out["owed"].add(table)
         if not seen["filed"] and done["accepted"]:
             out["new"] += 1
             state.put(mark, {**seen, "filed": True})
     return out
+
+
+def windows(
+    tables: Sequence[Table],
+    state: Any,
+    now: datetime.datetime,
+    lookback: datetime.timedelta,
+    overlap: datetime.timedelta,
+) -> tuple[dict[str, datetime.datetime], list[str], list[str]]:
+    """``({table: where its read starts}, notes, gaps)``.  A table is read from where its last
+    whole read ended, less ``overlap``; never read before, or unread for longer than
+    ``lookback``, from ``now - lookback``.  A gap is time nobody has read."""
+    floor = now - lookback
+    since, notes, gaps = {}, [], []
+    for table in tables:
+        mark = state.get(_READ_TO + table.name)
+        if mark is None:
+            notes.append(f"{table.name}: no earlier read recorded: started at {_stamp(floor)}")
+            since[table.name] = floor
+            continue
+        end = datetime.datetime.fromtimestamp(mark, datetime.UTC)
+        if end < floor:
+            gaps.append(f"{table.name}: not read from {_stamp(end)} to {_stamp(floor)}")
+            since[table.name] = floor
+        else:
+            since[table.name] = end - overlap
+    return since, notes, gaps
+
+
+def _stamp(at: datetime.datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _settings(path: str) -> Mapping[str, Any]:
@@ -277,7 +325,7 @@ def run(
     now: datetime.datetime,
     reader: Callable[[Mapping[str, Any], float], Read] | None = None,
 ) -> int:
-    """One pass.  0: read whole (a find is an event); 1: an event is still owed; 100: something
+    """One pass, at most ``since_s`` back.  0: read whole (a find is an event); 1: an event is still owed; 100: something
     was not measured, or the job is off."""
     cfg = _settings(config)
     if cfg.get("enabled") is not True:
@@ -292,18 +340,35 @@ def run(
     records = parse_placements(Path(str(cfg["placements"])).read_text(encoding="utf-8"))
     tables = tables_of(cfg.get("tables"))
     own = planted(records)
-    found, problems = scan(
+    overlap = cfg.get("overlap_s", OVERLAP_S)
+    if type(overlap) is not int or overlap < 0:
+        raise HoneytokenError("settings: overlap_s is a number of seconds, 0 or more")
+    since, notes, gaps = windows(
+        tables,
+        state,
+        now,
+        datetime.timedelta(seconds=since_s),
+        datetime.timedelta(seconds=overlap),
+    )
+    found, problems, unread = scan(
         (reader or _reader)(live, float(cfg.get("deadline_s", DEADLINE_S))),
         detector(cfg, store()),
         tables,
         own,
         catalog=str(live["catalog"]),
-        since=now - datetime.timedelta(seconds=since_s),
+        since=since,
         until=now,
         max_values=int(cfg.get("max_values", MAX_VALUES)),
         max_chars=int(cfg.get("max_chars", MAX_CHARS)),
     )
     done = file(found, publish, state, now, notifier, records)
+    # a table's mark moves only past what was read whole and whose finds the bus has
+    for table in tables:
+        if table.name not in unread | done["owed"]:
+            state.put(_READ_TO + table.name, now.timestamp())
+    for n in notes:
+        print(f"honeytokens lake: {n}")
+    problems = gaps + problems
     for (table, token), kind in sorted(found.items()):
         print(f"found: {token} ({kind}) in {table}")
     for p in problems:
