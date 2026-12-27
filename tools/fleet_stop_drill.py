@@ -1102,10 +1102,13 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--service-uid and --agent-uid need root and two different uids")
     drill = Drill(args)
     began = time.monotonic()
+    # a time limit or a cancelled job sends SIGTERM, which by default skips the clean-up below
+    before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     try:
         results = drill.run_checks()
     finally:
         drill.close()
+        signal.signal(signal.SIGTERM, before)
     if left := drill.left_behind():
         results["left-behind"] = (FAIL, f"processes of the drill are still running: {left}")
     print("--- the eleven checks of decision 11")
