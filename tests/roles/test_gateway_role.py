@@ -32,6 +32,8 @@ import pytest
 import yaml
 from rolerun import fake, first_run, run_role
 
+from homelabnext.honeytokens import key_check
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = str(ROOT / "modules" / "gateway" / "roles" / "gateway")
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gateway"
@@ -1060,9 +1062,44 @@ def honeytoken_spec(tmp_path: Path, digests: bool = True) -> Path:
     )
     spec = spec_dir(tmp_path, (FIXTURES / "gateway.yml").read_text() + block)
     if digests:
-        doc = '{"version": 1, "verifier": "gateway", "digests": []}\n'
-        (spec.parent / "gateway.digests.json").write_text(doc)
+        write_digests(spec, "d" * 64)
     return spec
+
+
+def write_digests(spec: Path, key: str) -> None:
+    doc = {"version": 1, "verifier": "gateway", "key_check": key_check(key.encode()), "digests": []}
+    (spec.parent / "gateway.digests.json").write_text(json.dumps(doc) + "\n")
+
+
+@pytest.mark.parametrize("broken", ["", "{not json", "[1, 2]", '{"honeytokens": "on"}'])
+def test_a_broken_installed_config_names_no_old_set_and_is_replaced(tmp_path, broken):
+    r, v = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    config = tmp_path / "data" / "config" / "gateway.json"
+    config.write_text(broken)
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert json.loads(config.read_text())["roles"]
+
+
+def test_a_stale_digest_set_changes_no_file_on_the_host(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    spec = honeytoken_spec(tmp_path)
+    r, v = main(tmp_path, env=key, gateway_spec=spec)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    def host() -> dict:
+        roots = (tmp_path / "data", tmp_path / "app")
+        return {str(p): p.read_bytes() for d in roots for p in d.rglob("*") if p.is_file()}
+
+    before = host()
+    write_digests(spec, "n" * 64)
+    spec.write_text(spec.read_text().replace("canary.example.com", "canary.example.org"))
+    r = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **key})
+    assert r.returncode != 0
+    assert "made with another key: run hnx honeytokens digests" in r.stdout
+    assert "d" * 64 not in r.stdout + r.stderr
+    assert host() == before
 
 
 def test_main_installs_the_honeytoken_digest_set_read_only_and_only_when_set(tmp_path):

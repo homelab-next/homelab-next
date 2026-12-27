@@ -236,7 +236,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.fleet_stop").main(a),
     ),
     "honeytokens": (
-        "decoys planted where agents read: new|digests|check|collect|drill (ADR-0047 decision 10, docs/honeytokens.md)",
+        "decoys planted where agents read: new|digests|key-check|check|collect|drill (ADR-0047 decision 10, docs/honeytokens.md)",
         lambda a: importlib.import_module("homelabnext.honeytokens.cli").main(a),
     ),
     "decommission": (
