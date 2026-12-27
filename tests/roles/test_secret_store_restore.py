@@ -93,7 +93,10 @@ def role_request(tasks: str, method: str, *, force: bool = False) -> str:
         if "sys/storage/raft" in t.get("ansible.builtin.uri", {}).get("url", "")
     ]
     assert uri["method"] == method
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined)  # noqa: S701 - a URL, no HTML
+    env = jinja2.Environment(
+        autoescape=jinja2.select_autoescape(default_for_string=False),  # a URL, no HTML
+        undefined=jinja2.StrictUndefined,
+    )
     env.filters["bool"] = bool
     variables = {f"{ROLE.name}_api_addr": "", f"{ROLE.name}_restore_force": force}
     url = env.from_string(uri["url"]).render(variables)

@@ -227,8 +227,11 @@ def test_the_checks_role_takes_all_three_settings_or_none_and_https(tmp_path, va
 def test_the_runners_unit_names_the_settings_only_with_a_client():
     import jinja2
 
-    env = jinja2.Environment(  # noqa: S701  (a unit file, not HTML)
-        trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.ChainableUndefined
+    env = jinja2.Environment(
+        autoescape=jinja2.select_autoescape(default_for_string=False),  # a unit file, not HTML
+        trim_blocks=True,
+        keep_trailing_newline=True,
+        undefined=jinja2.ChainableUndefined,
     )
     env.filters["regex_replace"] = lambda v, *a: v
     text = (CHECKS / "templates" / "lab-checks.service.j2").read_text()

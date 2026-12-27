@@ -187,6 +187,18 @@
       "reason": "The model name is a key of the configured roles at this point (any other name was answered with model not found), so no free text reaches the log."
     },
     {
+      "rule": "go/log-injection",
+      "path": "orchestrator/internal/gateway/promptcheck.go",
+      "fingerprint": "f64e728459abd722:1",
+      "reason": "The role is a key of the configured roles at this point (any other name was answered with model not found), the request id is the gateway's own, and the rest are fixed words, counts and a digest: no text of the caller's reaches the log (TestPromptCheckRecordHoldsNoTextOfTheCaller)."
+    },
+    {
+      "rule": "go/log-injection",
+      "path": "orchestrator/internal/gateway/promptcheck.go",
+      "fingerprint": "4b59f7182b81d94e:1",
+      "reason": "The role is a key of the configured roles at this point (any other name was answered with model not found), the request id is the gateway's own, and the rest are fixed words, counts and a digest: no text of the caller's reaches the log (TestPromptCheckRecordHoldsNoTextOfTheCaller)."
+    },
+    {
       "rule": "py/incomplete-url-substring-sanitization",
       "path": "tests/hunt/test_hunt_build.py",
       "fingerprint": "3896bfd46b05ca7c:1",

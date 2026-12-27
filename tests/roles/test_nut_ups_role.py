@@ -90,7 +90,11 @@ def _render(tmp_path, **kw):
     }
     v.update(kw)
     out = tmp_path / "check.py"
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+    env = jinja2.Environment(
+        autoescape=jinja2.select_autoescape(default_for_string=False),  # configuration, no HTML
+        undefined=jinja2.StrictUndefined,
+        keep_trailing_newline=True,
+    )
     env.filters["to_json"] = json.dumps
     out.write_text(env.from_string(TEMPLATE.read_text()).render(**v))
     return out
