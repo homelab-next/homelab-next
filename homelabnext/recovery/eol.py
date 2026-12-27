@@ -33,6 +33,7 @@ from typing import Any
 import yaml
 
 from .. import paths
+from .._yaml import BudgetedLoader, load_unique
 
 WARN_DAYS = 90
 ROLLING_DAYS = 180
@@ -80,7 +81,7 @@ def _reader():
     return module
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(BudgetedLoader):
     """Role variables: ``!unsafe`` and ``!vault`` read as their text."""
 
 
@@ -244,7 +245,7 @@ def load(path: Path) -> dict[str, Any]:
 
     import jsonschema
 
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc = load_unique(path, ValueError)
     schema = json.loads(
         paths.schema_file("platform", "end_of_life.schema.json").read_text(encoding="utf-8")
     )

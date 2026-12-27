@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,11 @@ CRITERIA = [c for c in ALL if "recovery-drills" in c["observable"]]
 
 def check(*args) -> tuple[int, str]:
     done = subprocess.run(
-        [sys.executable, str(CHECK), *map(str, args)], capture_output=True, text=True, cwd=ROOT
+        [sys.executable, str(CHECK), *map(str, args)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},  # this tree's package, not an installed one
     )
     return done.returncode, done.stdout + done.stderr
 

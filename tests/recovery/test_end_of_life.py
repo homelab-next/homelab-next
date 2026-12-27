@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -226,7 +227,11 @@ def test_a_line_listed_twice_or_an_impossible_date_is_refused(tmp_path):
 
 def check(*args):
     done = subprocess.run(
-        [sys.executable, str(CHECK), *map(str, args)], capture_output=True, text=True, cwd=ROOT
+        [sys.executable, str(CHECK), *map(str, args)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},  # this tree's package, not an installed one
     )
     return done.returncode, done.stdout + done.stderr
 

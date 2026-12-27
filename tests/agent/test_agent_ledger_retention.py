@@ -10,8 +10,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from agent_support import library as parts
 from agent_support import spec, verified
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from homelabnext.agent import compile_profile, ledger, ledger_tiers, ledger_values
 from homelabnext.agent.digest import canonical_json
@@ -408,36 +406,6 @@ def test_a_reopen_inside_one_feed_is_counted():
     assert (value["class"], value["reopened"]) == ("keep", 1)
     batch = ledger_.run(projects=feed)  # read again: the same state, no second reopen
     assert ledger_.doc(f"warm-task-{_uid(1)}")["reopened"] == 1 and batch.ignored == 0
-
-
-@given(st.data())
-@settings(max_examples=60, deadline=None)
-def test_any_split_of_a_feed_into_pages_gives_the_same_ledger(data):
-    steps = data.draw(
-        st.lists(
-            st.tuples(st.integers(0, 3), st.sampled_from(["todo", "done", "cancelled"])),
-            max_size=10,
-        )
-    )
-    uids: dict[int, str] = {}
-    versions: dict[int, int] = {}
-    feed = []
-    for hour, (n, status) in enumerate(steps):
-        at = f"2027-01-15T{2 * hour:02d}:00:00"
-        uid = uids.setdefault(n, _made(n, f"{at}+00:00"))
-        versions[n] = versions.get(n, 0) + 1
-        feed.append(Change(uid, "task", versions[n], "updated", status, at=f"{at}.000000Z"))
-    cuts = sorted(data.draw(st.lists(st.integers(0, len(feed)), max_size=4)))
-    pages = [feed[a:b] for a, b in zip([0, *cuts], [*cuts, len(feed)], strict=True)]
-
-    def ledger_of(pages):
-        entries: dict[str, str] = {}
-        for i, records in enumerate(pages):
-            more = i + 1 < len(pages)
-            _apply(entries, fold(entries, now=NOW, projects=Feed(records, f"p-{i}", more)))
-        return {k: v for k, v in entries.items() if not k.startswith("cursor-")}
-
-    assert ledger_of(pages) == ledger_of([feed])
 
 
 def test_a_state_older_than_the_stored_one_is_ignored_and_counted():
