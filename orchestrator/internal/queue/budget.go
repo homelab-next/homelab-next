@@ -5,11 +5,13 @@ package queue
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
@@ -72,23 +74,27 @@ func sessionBudgets(p *profile.Profile) runner.Budgets {
 }
 
 // runLimit is how long this admission's attempts may take: the job deadline, and for a profile
-// with budgets what is left of max_runtime_s. The budgeted end is stored on the row, so a run
-// that went back to the queue between attempts gets no new one; one that did no work (no attempt
-// counted) does. A stored end further off than a whole budget (a clock set back) is cut to one.
-func (sch *Scheduler) runLimit(job *store.Job, prof *profile.Profile) time.Duration {
-	limit := sch.jobDeadline()
+// with budgets what is left of max_runtime_s. store records the budgeted end on the row; it is
+// called as a session starts, so a run that did no work starts a new one at its next admission
+// and every later admission keeps the first session's. A stored end further off than a whole
+// budget (a clock set back) is cut to one.
+func (sch *Scheduler) runLimit(job *store.Job, prof *profile.Profile) (limit time.Duration, started func()) {
+	limit = sch.jobDeadline()
 	if prof.Budgets == nil {
-		return limit
+		return limit, nil
 	}
 	now := time.Now()
 	runtime := time.Duration(prof.Budgets.MaxRuntimeS) * time.Second
 	end := now.Add(runtime)
-	if job.Attempts > 0 && job.Deadline != nil && job.Deadline.Before(end) {
+	if job.Deadline != nil && job.Deadline.Before(end) {
 		end = *job.Deadline
-	} else if err := sch.cfg.Store.SetDeadline(job.RunID, end); err != nil {
-		sch.logf("queue: run=%s cannot record its deadline: %v", job.RunID, err)
 	}
-	return min(limit, end.Sub(now))
+	runID := job.RunID
+	return min(limit, end.Sub(now)), sync.OnceFunc(func() {
+		if err := sch.cfg.Store.SetDeadline(runID, end); err != nil {
+			sch.logf("queue: run=%s cannot record its deadline: %v", runID, err)
+		}
+	})
 }
 
 // issue mints the run's tokens, which expire with ctx's deadline, names them on the session and
@@ -147,9 +153,13 @@ func (sch *Scheduler) refusedCheck(d *dispatch) func(context.Context) bool {
 	if sch.cfg.Usage == nil || d.job.TraceID == "" {
 		return nil
 	}
+	w := &watched{traceID: d.job.TraceID, tag: d.session.GatewayTag, since: d.job.CreatedAt}
 	return func(ctx context.Context) bool {
-		s, ok := sch.spend(ctx, &watched{traceID: d.job.TraceID, tag: d.session.GatewayTag, since: d.job.CreatedAt})
-		return ok && s.Refused
+		s, err := sch.spend(ctx, w)
+		if ctx.Err() == nil {
+			sch.noteReads(err)
+		}
+		return err == nil && s.Refused
 	}
 }
 
@@ -160,20 +170,25 @@ type watched struct {
 	budgets             runspend.Budgets
 }
 
-// backstop is the reader's state: whether its last read failed, and how many have.
+// backstop is the reader's state: whether its last read failed, how many have, and whether the
+// last finished run that had done model work was found in the records.
 type backstop struct {
-	mu         sync.Mutex
-	unreadable bool
-	errors     uint64
+	mu                sync.Mutex
+	unreadable, blind bool
+	errors            uint64
 }
 
-// spend reads one run's spend; false when the gateway could not be read, which is said once
-// until a read works again.
-func (sch *Scheduler) spend(ctx context.Context, w *watched) (runspend.Spend, bool) {
+func (sch *Scheduler) spend(ctx context.Context, w *watched) (runspend.Spend, error) {
 	records, err := sch.cfg.Usage.Records(ctx, w.tag, w.since.Add(-usageMargin), time.Now().Add(usageMargin))
-	if err != nil && ctx.Err() != nil {
-		return runspend.Spend{}, false // the run ended: not the gateway's fault
+	if err != nil {
+		return runspend.Spend{}, err
 	}
+	return runspend.Sum(records, w.traceID, w.tag), nil
+}
+
+// noteReads records how a round of reads went: err is one failure of it, nil when all worked. A
+// change either way is said once.
+func (sch *Scheduler) noteReads(err error) {
 	sch.backstop.mu.Lock()
 	was := sch.backstop.unreadable
 	sch.backstop.unreadable = err != nil
@@ -182,26 +197,73 @@ func (sch *Scheduler) spend(ctx context.Context, w *watched) (runspend.Spend, bo
 	}
 	sch.backstop.mu.Unlock()
 	switch {
-	case err != nil:
-		if !was {
-			sch.logf("queue: budget backstop: the gateway's usage records cannot be read, so no run is cancelled for its spend: %v", err)
-		}
-		return runspend.Spend{}, false
-	case was:
+	case err != nil && !was:
+		sch.logf("queue: budget backstop: the gateway's usage records cannot be read, so a run whose records are not read is not cancelled for its spend: %v", err)
+	case err == nil && was:
 		sch.logf("queue: budget backstop: the gateway's usage records are readable again")
 	}
-	return runspend.Sum(records, w.traceID), true
 }
 
-// UsageReads is whether there is a reader, whether its last read worked and how many failed.
+// checkCovered reads the records of a budgeted run that finished having done model work: none
+// found means the backstop sees nothing of such a run, and it must not read as working.
+func (sch *Scheduler) checkCovered(e *runExec, res *backends.Result) {
+	if sch.cfg.Usage == nil || e == nil || !modelWork(res) {
+		return
+	}
+	w := e.watch.Load()
+	if w == nil {
+		return
+	}
+	s, err := sch.spend(context.Background(), w)
+	sch.noteReads(err)
+	if err != nil {
+		return
+	}
+	sch.backstop.mu.Lock()
+	was := sch.backstop.blind
+	sch.backstop.blind = s.Records == 0
+	sch.backstop.mu.Unlock()
+	if s.Records == 0 && !was {
+		sch.logf("queue: budget backstop: run=%s did model work and the gateway has no record of it under its tag or its trace: its spend is not watched", w.runID)
+	}
+}
+
+// modelWork reports whether the sessions say they called a model.
+func modelWork(res *backends.Result) bool {
+	for _, k := range []string{"api_calls", "input_tokens", "output_tokens"} {
+		switch v := res.Usage[k].(type) {
+		case int:
+			if v > 0 {
+				return true
+			}
+		case int64:
+			if v > 0 {
+				return true
+			}
+		case float64:
+			if v > 0 {
+				return true
+			}
+		case json.Number:
+			if n, err := v.Int64(); err == nil && n > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// UsageReads is whether there is a reader, whether it works (its last reads did, and the last
+// run that did model work was in the records) and how many reads failed.
 func (sch *Scheduler) UsageReads() (configured, readable bool, errs uint64) {
 	sch.backstop.mu.Lock()
 	defer sch.backstop.mu.Unlock()
-	return sch.cfg.Usage != nil, !sch.backstop.unreadable, sch.backstop.errors
+	return sch.cfg.Usage != nil, !sch.backstop.unreadable && !sch.backstop.blind, sch.backstop.errors
 }
 
 // CheckSpend is one pass of the backstop: every running run with budgets and a trace is read and
-// one past a budget is cancelled; it ends failed, class budget.
+// one past a budget is cancelled; it ends failed, class budget. A read that fails leaves its run
+// alone; the pass ends early only when the gateway cannot be reached.
 func (sch *Scheduler) CheckSpend(ctx context.Context) {
 	if sch.cfg.Usage == nil {
 		return
@@ -214,22 +276,34 @@ func (sch *Scheduler) CheckSpend(ctx context.Context) {
 		}
 	}
 	sch.mu.Unlock()
+	if len(runs) == 0 {
+		return
+	}
 	order := make([]*runExec, 0, len(runs))
 	for e := range runs {
 		order = append(order, e)
 	}
 	sort.Slice(order, func(i, j int) bool { return runs[order[i]].runID < runs[order[j]].runID })
+	var failed error
 	for _, e := range order {
 		w := runs[e]
-		s, ok := sch.spend(ctx, w)
-		if !ok {
-			return // the next pass asks again
+		s, err := sch.spend(ctx, w)
+		if ctx.Err() != nil {
+			return // a shutdown: not the gateway's fault
+		}
+		if err != nil {
+			failed = err
+			if errors.Is(err, runspend.ErrUnreachable) {
+				break // the next pass asks again
+			}
+			continue
 		}
 		if dim := s.Over(w.budgets); dim != "" {
 			sch.logf("queue: budget backstop: run=%s is past its %s budget: cancelling it", w.runID, dim)
 			e.cancel(overBudget(dim))
 		}
 	}
+	sch.noteReads(failed)
 }
 
 // RunBackstop runs CheckSpend every interval until ctx ends; a nil reader returns at once.

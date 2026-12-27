@@ -605,7 +605,7 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 		m.Sample(metrics.Name("backend_in_flight"), float64(pool.InFlight(h.Backend)), metrics.Label{Name: "backend", Value: h.Backend})
 	}
 	if configured, readable, errs := sch.UsageReads(); configured {
-		m.Family(metrics.Name("budget_usage_readable"), "gauge", "Whether the last read of the gateway's usage records for run budgets worked (1) or not (0).")
+		m.Family(metrics.Name("budget_usage_readable"), "gauge", "Whether run budgets are watched (1): the last reads of the gateway's usage records worked and the last run that did model work was in them; else 0.")
 		m.Sample(metrics.Name("budget_usage_readable"), metrics.Bool(readable))
 		m.Family(metrics.Name("budget_usage_read_errors_total"), "counter", "Reads of the gateway's usage records for run budgets that failed since the controller started.")
 		m.Sample(metrics.Name("budget_usage_read_errors_total"), float64(errs))

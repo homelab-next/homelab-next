@@ -60,6 +60,7 @@ type call struct {
 	status     int
 	errorCode  string
 	upstreamEr string // the upstream's error summary, when its refusal or failed stream was the answer
+	budgetHeld bool   // errorCode is a run budget held by calls in flight
 	streamEr   string // the last attempt's empty stream: the reason on the record if nothing served
 	servedRole string
 	deployment string
@@ -149,7 +150,7 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 		w.Header().Set(HeaderBudgetRemaining, cl.remaining)
 	}
 	if err != nil {
-		cl.status, cl.errorCode, cl.refused = err.status, err.code, true
+		cl.status, cl.errorCode, cl.refused, cl.budgetHeld = err.status, err.code, true, err.held
 		err.write(w)
 		return
 	}
@@ -802,6 +803,7 @@ func (s *Server) record(cl *call) {
 		}
 		rec.WrapUpViolation = cl.violation
 	}
+	rec.BudgetHeld = cl.budgetHeld
 	if cl.usage.cacheRead != nil {
 		hit := *cl.usage.cacheRead > 0
 		rec.CacheHit = &hit

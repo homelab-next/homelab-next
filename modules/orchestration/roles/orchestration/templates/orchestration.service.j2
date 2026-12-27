@@ -24,6 +24,12 @@ ExecStart={{ orchestration_bin }} serve --config {{ orchestration_controller_yam
 # environment variable: the controller reads the file at start and then is not dumpable
 LoadCredential=events-token:{{ orchestration_events_token_file }}
 {% endif %}
+{% for k in orchestration_run_token_keys %}
+LoadCredential=run-token-{{ k.kid }}:{{ orchestration_config_dir }}/run-token-{{ k.kid }}.key
+{% endfor %}
+{% if orchestration_run_usage_gateway_url != '' %}
+LoadCredential=run-usage-key:{{ orchestration_config_dir }}/run-usage.key
+{% endif %}
 # SIGHUP reloads the tokens file; a rotation needs no restart (which would end every running job)
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure

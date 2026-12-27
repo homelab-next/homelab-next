@@ -153,8 +153,8 @@ The stop flag is a new table, so an existing database needs the migration below
 
 ## Run traces, tokens and budgets
 
-ADR-0047 step 6. The orchestration module's role has no settings for this yet, and everything but
-the trace is off until a configuration and a profile ask for it.
+ADR-0047 step 6. Everything but the trace is off until a configuration and a profile ask for it
+(the orchestration module's README has the role's settings).
 
 **Trace.** Every submitted run gets a new trace id (`trace_id` on the job row and in the job API).
 Its attempts and its cloud leg share it, each session with a span of its own, and a restart or a
@@ -171,8 +171,8 @@ gateway_key_alias: watcher   # the alias of the gateway key the profile's sessio
 ```
 
 - `max_runtime_s` is the run's deadline: one for all its attempts, never longer than the job
-  deadline, failure class `deadline`. The end is stored on the row, so a run that went back to the
-  queue after spending an attempt keeps it; a run that did no work starts a new one.
+  deadline, failure class `deadline`. The end is stored on the row as the first session starts, so
+  a run that goes back to the queue keeps it; a run no session started for gets a new one.
 - A spent budget ends the run `failed` with class `budget`: no retry, no other backend, no cloud
   leg. It takes a typed signal: the runtime's usage report `budget_exhausted: <budget>` with the
   gateway's refusal (the agent runner's check), a `run_budget_exhausted` record of the run's trace
@@ -207,11 +207,17 @@ run_usage:
   interval_seconds: 30                   # the default
 ```
 
-The controller sums each running run's records by trace and cancels one past a budget by more
-than its largest single call; the gateway's wrap-up turns' tool calls are not counted. A gateway
-it cannot read cancels nothing: it is logged once and counted
-(`budget_usage_read_errors_total`, `budget_usage_readable`). A run the fleet stop ended stays
-`cancelled`.
+The controller sums each running run's records, those under its gateway tag or its trace, each
+once, so a key bound to no run token is covered too. It is the backstop behind the gateway, slower
+than it and never its replacement: it cancels a run only when it is past a budget by more than the
+replies that can be in flight at once, taken as twice the run's largest call, and leaves a run the
+gateway has in wrap-up alone. A refusal marked `budget_held` (only calls in flight hold the rest)
+spends nothing. A read that fails leaves that run alone, and a gateway that cannot be reached ends
+the pass; both are logged once and counted (`budget_usage_read_errors_total`).
+`budget_usage_readable` reads 0 also when the last finished run that did model work was nowhere in
+the records. A run the fleet stop ended stays `cancelled`.
+
+The automatic retry after a kill or a shutdown is a new run, with a full budget and a new trace.
 
 **Upgrade and rollback.** The store gains three nullable columns (`trace_id`, `parent_trace_id`,
 `budget_exhausted`), a migration like any other: the role needs `orchestration_migrate: true`.
@@ -1784,7 +1790,16 @@ A sixth, `fleet-stop` (contract 1.1; see "Fleet stop"), adds `stop()` and `start
 checks: `stopped-fleet-refuses-submits`, `fleet-stop-cancels-running-runs`,
 `fleet-stop-keeps-queued-runs` and `fleet-stop-survives-a-restart`.
 
-The `orchestrator` adapter declares `priority` and `fleet-stop` and none of the others. The job API takes a
+Two more (contract 1.1; see "Run traces, tokens and budgets") add five MUST checks. `budgets`:
+`define(..., max_runtime_s)`, `failure(run_id)` and a typed `BudgetSpent` signal, held by
+`budget-exhausted-run-is-never-retried-or-moved`, `budget-class-needs-a-typed-signal` (text that
+only says a budget is spent is not one) and `runtime-budget-is-the-run-deadline`. `trace`:
+`trace(run_id)`, `attempt_traces(run_id)` and `resubmit`, held by
+`every-attempt-shares-the-run-trace` and `resubmit-gets-a-new-linked-trace`.
+
+The `orchestrator` adapter declares `priority` and `fleet-stop`, `budgets` and `trace` when its
+harness configures what they need (a stand-in usage route and the session's `traceparent`), and
+none of the others. The job API takes a
 priority from 1 to 100 and admits the lowest number first, then submit order. The adapter sends
 the number it is given and refuses one outside that range. Its `capacity()` reports no limit, so
 the priority check skips there, and no target file binds `orchestration-features`. The claim is

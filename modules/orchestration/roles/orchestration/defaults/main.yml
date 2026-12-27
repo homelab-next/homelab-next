@@ -281,6 +281,13 @@ orchestration_gateway_key_ref: secret:orchestration/gateway-key
 # corroborate a budget or context refusal. It stops no run (this role leaves liveness at cpu) and is not a budget: the gateway and the
 # broker enforce budgets. The key sees every caller's records. "" (default): no file, no read.
 orchestration_gateway_usage_key_ref: ""
+# Run tokens (ADR-0047 step 6; kind profile only, off by default): [{kid, secret}], one entry, or two while a key rotates. kid is the
+# id the gateway's run_tokens names the same key by, secret its secret: reference (32 to 256 characters). The first entry signs.
+orchestration_run_token_keys: []
+# The budget backstop (ADR-0047 decision 8; off by default): the gateway's https base URL, by name, and the secret: reference of a key
+# with its telemetry role. The controller reads the running runs' spend there and cancels one past its budget.
+orchestration_run_usage_gateway_url: ""
+orchestration_run_usage_key_ref: ""
 # Explicit opt-in, LAN only, for an events forwarder or a gateway that has no TLS: the bearer token
 # or the gateway key then travels in clear. Off: the role refuses either over plain http.
 orchestration_allow_plain_http: false

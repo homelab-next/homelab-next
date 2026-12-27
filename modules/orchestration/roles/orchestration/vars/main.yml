@@ -9,6 +9,8 @@ orchestration_smoke_argv:
   - -c
   - "while read -r line; do :; done; echo hnx-orchestration-ok"
 orchestration_health_agent_key: hnx-health
+# a run token key id, as the controller and the gateway take it
+orchestration_kid_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z'
 orchestration_health_answer: hnx-orchestration-ok
 orchestration_health_job_on: >-
   {{ orchestration_health_job == 'yes' or

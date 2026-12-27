@@ -1020,3 +1020,28 @@ func TestRunBudgetConfig(t *testing.T) {
 		}
 	}
 }
+
+// A refusal that only calls in flight cause is marked budget_held in its record; one of a spent
+// budget is not.
+func TestRunBudgetHeldRefusalIsMarked(t *testing.T) {
+	f := newFixture(t, one(noReserve)...)
+	h, _, release := holding(calling())
+	f.up1.set(h)
+	tok := f.budgeted(runTraceID, "agent-a", outputBudget(100))
+	together(t, 2, release, func() reply { return f.ask(tok, "max_tokens", 100) })
+	f.ask(tok, "max_tokens", 100000) // more than the budget ever had
+	var held, spent int
+	for _, r := range f.records() {
+		if r["error_code"] != codeRunBudgetExhausted {
+			continue
+		}
+		if r["budget_held"] == true {
+			held++
+		} else {
+			spent++
+		}
+	}
+	if held != 1 || spent != 1 {
+		t.Fatalf("%d held and %d spent refusals recorded, want 1 and 1", held, spent)
+	}
+}

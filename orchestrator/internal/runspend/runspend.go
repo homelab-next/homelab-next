@@ -30,17 +30,23 @@ type Record struct {
 	BudgetPhase   string  `json:"budget_phase"`
 	TraceID       string  `json:"trace_id"`
 	TraceVerified bool    `json:"trace_verified"`
+	GatewayTag    string  `json:"gateway_tag"`
+	// BudgetHeld: the refusal is only of calls in flight holding the rest, not a spent budget.
+	BudgetHeld bool `json:"budget_held"`
 }
 
 // Spend is a run's recorded spend, and the largest single call's part of each.
 type Spend struct {
 	Total, Largest Amounts
-	// Refused: the gateway refused a verified call of the run with run_budget_exhausted.
+	// Records is how many records of the run were found.
+	Records int
+	// Refused: the gateway refused a verified call of the run because a budget is spent.
 	Refused bool
+	// WrapUp: the gateway has served the run in wrap-up, so it is enforcing the run's budget.
+	WrapUp bool
 }
 
-// Amounts are the four budgeted quantities. ToolCalls leaves out the wrap-up turns', which the
-// gateway grants past the budget.
+// Amounts are the four budgeted quantities.
 type Amounts struct {
 	InputTokens, OutputTokens, ToolCalls int64
 	CostUSD                              float64
@@ -54,49 +60,62 @@ type Budgets struct {
 	ToolCalls                 *int64
 }
 
-// Over is the first budget s passed by more than one call (decision 8 allows one call's
-// reservation and one reply's tool calls, which the gateway itself lets through), "" for none.
+// inFlight is how many replies past a limit Over allows. The gateway lets through one reply a
+// call in flight and nothing here says how many a run has, so it is taken to be two of the
+// largest.
+const inFlight = 2
+
+// Over is the first budget s is past by more than the replies that can be in flight at once, ""
+// for none. It is the backstop behind the gateway, slower than it and never its replacement: a
+// run the gateway has in wrap-up is left to the gateway.
 func (s Spend) Over(b Budgets) string {
+	past := func(total, largest, limit int64) bool { return total-inFlight*largest > limit }
 	switch {
-	case b.InputTokens > 0 && s.Total.InputTokens-s.Largest.InputTokens > b.InputTokens:
+	case s.WrapUp:
+		return ""
+	case b.InputTokens > 0 && past(s.Total.InputTokens, s.Largest.InputTokens, b.InputTokens):
 		return "input_tokens"
-	case b.OutputTokens > 0 && s.Total.OutputTokens-s.Largest.OutputTokens > b.OutputTokens:
+	case b.OutputTokens > 0 && past(s.Total.OutputTokens, s.Largest.OutputTokens, b.OutputTokens):
 		return "output_tokens"
-	case b.CostUSD != nil && s.Total.CostUSD-s.Largest.CostUSD > *b.CostUSD+1e-9:
+	case b.CostUSD != nil && s.Total.CostUSD-inFlight*s.Largest.CostUSD > *b.CostUSD+1e-9:
 		return "cost_usd"
-	case b.ToolCalls != nil && s.Total.ToolCalls-s.Largest.ToolCalls > *b.ToolCalls:
+	case b.ToolCalls != nil && past(s.Total.ToolCalls, s.Largest.ToolCalls, *b.ToolCalls):
 		return "tool_calls"
 	}
 	return ""
 }
 
-// Sum adds up the records of trace traceID, each turn once.
-func Sum(records []Record, traceID string) Spend {
+// Sum adds up the run's records, each turn once: those of its gateway tag, which every call of
+// the run carries whatever the key, and those of its trace. Only a verified record of the trace
+// says the budget is refused.
+func Sum(records []Record, traceID, tag string) Spend {
 	var s Spend
 	seen := map[string]bool{}
 	for _, r := range records {
-		if traceID == "" || r.TraceID != traceID || (r.TurnID != "" && seen[r.TurnID]) {
+		ofTrace := traceID != "" && r.TraceID == traceID
+		if (!ofTrace && (tag == "" || r.GatewayTag != tag)) || (r.TurnID != "" && seen[r.TurnID]) {
 			continue
 		}
 		seen[r.TurnID] = true
-		if r.TraceVerified && r.Status == http.StatusForbidden && r.ErrorCode == "run_budget_exhausted" {
+		s.Records++
+		if ofTrace && r.TraceVerified && !r.BudgetHeld && r.Status == http.StatusForbidden && r.ErrorCode == "run_budget_exhausted" {
 			s.Refused = true
 		}
-		calls := r.ToolCalls
-		if r.BudgetPhase == "wrap-up" {
-			calls = 0
-		}
+		s.WrapUp = s.WrapUp || (ofTrace && r.TraceVerified && r.BudgetPhase == "wrap-up")
 		s.Total.InputTokens += max(r.InputTokens, 0)
 		s.Total.OutputTokens += max(r.OutputTokens, 0)
 		s.Total.CostUSD += max(r.CostUSD, 0)
-		s.Total.ToolCalls += max(calls, 0)
+		s.Total.ToolCalls += max(r.ToolCalls, 0)
 		s.Largest.InputTokens = max(s.Largest.InputTokens, r.InputTokens)
 		s.Largest.OutputTokens = max(s.Largest.OutputTokens, r.OutputTokens)
 		s.Largest.CostUSD = max(s.Largest.CostUSD, r.CostUSD)
-		s.Largest.ToolCalls = max(s.Largest.ToolCalls, calls)
+		s.Largest.ToolCalls = max(s.Largest.ToolCalls, r.ToolCalls)
 	}
 	return s
 }
+
+// ErrUnreachable is a read that got no reply: the next read would get none either.
+var ErrUnreachable = errors.New("the gateway cannot be reached")
 
 // Client reads GET /v1/usage.
 type Client struct {
@@ -114,7 +133,8 @@ func NewClient(base, key string) *Client {
 }
 
 const (
-	maxReply = 8 << 20
+	// a full page (10000 records) is about 8.5 MB
+	maxReply = 32 << 20
 	maxPages = 20
 )
 
@@ -132,7 +152,7 @@ func (c *Client) Records(ctx context.Context, tag string, since, until time.Time
 		req.Header.Set("Authorization", "Bearer "+c.key)
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("read the gateway's usage records: %w", err)
+			return nil, fmt.Errorf("read the gateway's usage records: %w: %w", ErrUnreachable, err)
 		}
 		var body struct {
 			Records   *[]Record `json:"records"`

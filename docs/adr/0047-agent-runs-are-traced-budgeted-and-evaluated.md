@@ -2,7 +2,7 @@
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
 summary_of: outline:sha256:7a47fc64da68e619
 build: partly
-build_done: 4
+build_done: 5
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
@@ -725,7 +725,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; nothing mints tokens yet |
 | 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. Nothing mints tokens yet |
 | 5 Broker | Not built |
-| 6 Controller | Part: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals and the backstop (`run_usage`). Missing: the conformance features `budgets` and `trace` with their five checks, and the role's settings |
+| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles |
 | 7 Runner contract | Not built |
 | 8 The `agent-ops` module | Not built |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`. Missing: the gateway, the broker and `hnx fleet stop --scope all` |

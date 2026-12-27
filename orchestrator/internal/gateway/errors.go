@@ -18,6 +18,7 @@ type apiError struct {
 	code       string
 	retryAfter time.Duration
 	extra      map[string]any // further members of the error object (a run budget's names and counts)
+	held       bool           // a run budget's refusal only because calls in flight hold the rest
 }
 
 func (e *apiError) write(w http.ResponseWriter) {

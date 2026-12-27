@@ -364,6 +364,30 @@
       "surface": {
         "checks": [
           {
+            "id": "budget-class-needs-a-typed-signal",
+            "severity": "must",
+            "summary": "an error that only says the budget is spent is an ordinary failure: it is retried and not classed as a budget",
+            "requires": [
+              "budgets"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-exhausted-run-is-never-retried-or-moved",
+            "severity": "must",
+            "summary": "a run whose budget is spent ends failed as a budget after that attempt: no retry, on this backend or another",
+            "requires": [
+              "budgets"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "every-attempt-meets-the-constraints",
             "severity": "must",
             "summary": "each attempt of a constrained run, its retry included, executes on a backend with every required tag and at least the minimum context",
@@ -372,6 +396,18 @@
             ],
             "skippable": false,
             "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "every-attempt-shares-the-run-trace",
+            "severity": "must",
+            "summary": "a run has one trace id that each of its attempts carries, and another run has another",
+            "requires": [
+              "trace"
+            ],
+            "skippable": false,
+            "since": "1.1",
             "until": null,
             "severity_since": null
           },
@@ -462,6 +498,18 @@
             "severity_since": null
           },
           {
+            "id": "resubmit-gets-a-new-linked-trace",
+            "severity": "must",
+            "summary": "the resubmit of a failed run has a trace of its own that names the failed run's",
+            "requires": [
+              "trace"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "runs-lists-every-run-once-in-its-state",
             "severity": "must",
             "summary": "runs() lists every submitted run exactly once (a repeated key or a retry adds no row) in its current state, and runs(state) only runs in that state",
@@ -470,6 +518,18 @@
             ],
             "skippable": false,
             "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "runtime-budget-is-the-run-deadline",
+            "severity": "must",
+            "summary": "max_runtime_s is one deadline for all of a run's attempts: the run ends failed as a deadline, and its hold is released",
+            "requires": [
+              "budgets"
+            ],
+            "skippable": false,
+            "since": "1.1",
             "until": null,
             "severity_since": null
           },
@@ -754,20 +814,22 @@
         ],
         "features": [
           "admission",
+          "budgets",
           "constraints",
           "fault-injection",
           "fleet-stop",
           "list-runs",
           "local-only",
           "priority",
-          "shadow"
+          "shadow",
+          "trace"
         ],
         "schemas": {}
       },
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "c47fdbc1af6636dad1fc39c4008c1895534a3bc268deb95d53aa1a0d3a6b3f85",
+          "suite_digest": "7f74e4498accbd0b080a99d89569bbccab180d98e0d8c3deb2a6b3b502299ccc",
           "closure": [
             "conformance.fakes.orchestrator",
             "conformance.protocols",

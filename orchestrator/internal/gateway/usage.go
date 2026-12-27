@@ -67,6 +67,9 @@ type UsageRecord struct {
 	// that its reply broke wrap-up's bounds (ADR-0047 decision 7). Absent from every other record.
 	BudgetPhase     string `json:"budget_phase,omitempty"`
 	WrapUpViolation bool   `json:"wrap_up_violation,omitempty"`
+	// BudgetHeld marks a run_budget_exhausted refusal made only because calls of the run in
+	// flight hold the rest: the budget is not spent. Absent from every other record.
+	BudgetHeld bool `json:"budget_held,omitempty"`
 	// Count is how many decisions the record stands for: 1, or for an aggregated refusal the
 	// identical refusals within its second (AppendRefusal: every field but ts, turn_id and
 	// duration_ms is the same).

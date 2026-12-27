@@ -28,11 +28,13 @@ from typing import Any
 from conformance.protocols.orchestration import (
     TERMINAL,
     Backend,
+    BudgetSpent,
     Capacity,
     ConstraintsUnsatisfiable,
     OrchestrationError,
     Placement,
     RunStatus,
+    RunTrace,
     ShadowRunPending,
     UnknownJob,
 )
@@ -59,6 +61,8 @@ class FakeOrchestrator:
             "local-only",
             "list-runs",
             "fleet-stop",
+            "budgets",
+            "trace",
         }
     )
     cancel_grace_s = 0.01  # every release is synchronous here; this only bounds a leak's wait
@@ -77,13 +81,23 @@ class FakeOrchestrator:
         self._tokens = itertools.count(1)
         self._timers: list[threading.Timer] = []
         self._stopped = False  # kept through a restart
+        self._traces = itertools.count(1)
 
     # ---------------------------------------------------------------- contract
-    def define(self, name, handler, *, retries=0, constraints=None, local_only=False):
+    def define(
+        self,
+        name,
+        handler,
+        *,
+        retries=0,
+        constraints=None,
+        local_only=False,
+        max_runtime_s=None,
+    ):
         if retries < 0:
             raise ValueError("retries must be >= 0")
         c = _constraints(constraints)
-        opts = {"constraints": c, "local_only": bool(local_only)}
+        opts = {"constraints": c, "local_only": bool(local_only), "runtime": max_runtime_s}
         with self._cv:
             if self._reject_unsatisfiable() and not any(
                 self._meets(b, opts) for b in self.backends()
@@ -129,6 +143,11 @@ class FakeOrchestrator:
                 "wanted": False,  # a caller has waited on it: only such a run is admitted
                 "backend": None,
                 "placements": [],
+                "trace": self._new_trace(),
+                "parent_trace": None,
+                "attempt_traces": [],
+                "failure": None,
+                "timed": False,
             }
             self._keys[key] = run_id
             if deadline_s is not None:
@@ -183,6 +202,56 @@ class FakeOrchestrator:
                 for rid, r in self._runs.items()
                 if state is None or r["state"] == state
             ]
+
+    # ---------------------------------------------------------------- budgets, trace
+    def failure(self, run_id: str) -> str | None:
+        with self._cv:
+            return self._runs[run_id]["failure"]
+
+    def trace(self, run_id: str) -> RunTrace:
+        with self._cv:
+            r = self._runs[run_id]
+            return RunTrace(r["trace"], r["parent_trace"])
+
+    def attempt_traces(self, run_id: str) -> tuple[str, ...]:
+        with self._cv:
+            return tuple(self._runs[run_id]["attempt_traces"])
+
+    def resubmit(self, run_id: str) -> str:
+        with self._cv:
+            old = self._runs[run_id]
+            if old["state"] != "failed":
+                raise OrchestrationError(
+                    f"{run_id} is {old['state']}: only a failed run is resubmitted"
+                )
+            new = self.submit(old["name"], old["params"], idempotency_key=f"resubmit-{run_id}")
+            self._link(self._runs[new], old)
+            return new
+
+    def _new_trace(self) -> str:
+        return f"{next(self._traces):032x}"
+
+    def _link(self, new: dict[str, Any], old: Mapping[str, Any]) -> None:
+        new["parent_trace"] = old["trace"]
+
+    def _attempt_trace(self, r: Mapping[str, Any]) -> str:
+        return r["trace"]
+
+    def _budget_spent(self, exc: Exception) -> bool:
+        """Only the typed signal spends a budget, never what an error says."""
+        return isinstance(exc, BudgetSpent)
+
+    def _arm_deadline(self, run_id: str) -> None:
+        """One timer for the whole run, started with its first attempt."""
+        r = self._runs[run_id]
+        seconds = self._opts[r["name"]]["runtime"]
+        if seconds is None or r["timed"]:
+            return
+        r["timed"] = True
+        timer = threading.Timer(seconds, self._expire, (run_id,))
+        timer.daemon = True
+        self._timers.append(timer)
+        timer.start()
 
     # ---------------------------------------------------------------- fleet stop
     def stop(self) -> None:
@@ -252,6 +321,7 @@ class FakeOrchestrator:
         r = self._runs[run_id]
         r["backend"] = self._place(run_id)
         r["state"] = "running"
+        self._arm_deadline(run_id)
         r["placements"].append(Placement(len(r["placements"]) + 1, r["backend"], self._lane(r)))
         self._holds[run_id] = token
         threading.Thread(target=self._work, args=(run_id, token), daemon=True).start()
@@ -335,20 +405,27 @@ class FakeOrchestrator:
                 if not self._live(run_id, token):
                     return
                 r["attempts"] += 1
+                r["attempt_traces"].append(self._attempt_trace(r))
                 if n:  # the first attempt was placed when the run started
                     r["backend"] = self._retry_backend(run_id)
                     r["placements"].append(Placement(n + 1, r["backend"], self._retry_lane(r)))
                 params = copy.deepcopy(r["params"])
+            spent = False
             try:
                 result, error = handler(params), None
             except Exception as exc:
                 result, error = None, f"{type(exc).__name__}: {exc}"
+                spent = self._budget_spent(exc)
             with self._cv:
                 if not self._accepts(run_id, token):
                     return  # stopped while the body ran: its result is discarded
                 r["result"], r["error"] = result, error
                 if error is None:
                     break
+                if spent:
+                    r["failure"] = "budget"
+                    if self._ends_on_budget():
+                        break
                 self._attempt_failed(run_id)
         with self._cv:
             if self._accepts(run_id, token):
@@ -356,6 +433,9 @@ class FakeOrchestrator:
                 self._release(run_id, "done")
                 self._admit()
             self._cv.notify_all()
+
+    def _ends_on_budget(self) -> bool:
+        return True
 
     def _attempt_failed(self, run_id: str) -> None:
         """An attempt failed and the run may retry: it stays live and keeps its hold."""
@@ -375,6 +455,7 @@ class FakeOrchestrator:
             r = self._runs.get(run_id)
             if r is None or r["state"] in TERMINAL:
                 return
+            r["failure"] = "deadline"
             if r["state"] == "queued":
                 r["state"], r["error"] = "failed", "deadline exceeded before the run started"
                 self._cv.notify_all()
@@ -655,3 +736,51 @@ class RestartForgetsStopOrchestrator(FakeOrchestrator):
     def _reconcile(self) -> None:
         self._stopped = False
         super()._reconcile()
+
+
+class BudgetRetriedOrchestrator(FakeOrchestrator):
+    """Defect: a spent budget is retried like any other failure (and escalates as one)."""
+
+    def _ends_on_budget(self) -> bool:
+        return False
+
+
+class BudgetFromTextOrchestrator(FakeOrchestrator):
+    """Defect: the budget class is read from what an error says."""
+
+    def _budget_spent(self, exc: Exception) -> bool:
+        return super()._budget_spent(exc) or "run_budget_exhausted" in str(exc)
+
+
+class DeadlinePerAttemptOrchestrator(FakeOrchestrator):
+    """Defect: every attempt gets the whole ``max_runtime_s`` again."""
+
+    def _arm_deadline(self, run_id: str) -> None:
+        pass
+
+    def _attempt_failed(self, run_id: str) -> None:
+        r = self._runs[run_id]
+        seconds = self._opts[r["name"]]["runtime"]
+        if seconds is None:
+            return
+        for timer in r.get("attempt_timers", []):
+            timer.cancel()
+        r["attempt_timers"] = [threading.Timer(seconds, self._expire, (run_id,))]
+        for timer in r["attempt_timers"]:
+            timer.daemon = True
+            self._timers.append(timer)
+            timer.start()
+
+
+class TracePerAttemptOrchestrator(FakeOrchestrator):
+    """Defect: every attempt starts a trace of its own."""
+
+    def _attempt_trace(self, r: Mapping[str, Any]) -> str:
+        return self._new_trace() if r["attempts"] > 1 else r["trace"]
+
+
+class ResubmitKeepsTraceOrchestrator(FakeOrchestrator):
+    """Defect: a resubmit reuses its parent's trace, so two runs cannot be told apart."""
+
+    def _link(self, new: dict[str, Any], old: Mapping[str, Any]) -> None:
+        new["trace"], new["parent_trace"] = old["trace"], old["trace"]

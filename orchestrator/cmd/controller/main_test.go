@@ -1011,6 +1011,18 @@ func TestCheck_TheRunKeysAreSecrets(t *testing.T) {
 	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitOK {
 		t.Errorf("a key file: %d\n%s%s", code, out, errs)
 	}
+	if err := os.WriteFile(key, []byte("too-short-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code == exitOK || !strings.Contains(out+errs, "keys.k1") || strings.Contains(out+errs, "too-short-value") {
+		t.Errorf("a short key: %d\n%s%s", code, out, errs)
+	}
+	unset, _ := siteConfig(t, func(s string) string {
+		return s + "run_tokens: {gateway: {signing_kid: k1, keys: {k1: {env: EXAMPLE_UNSET_RUN_KEY}}}}\n"
+	})
+	if code, out, errs := runCmd(t, "check", "--config", unset); code == exitOK || !strings.Contains(out+errs, "EXAMPLE_UNSET_RUN_KEY") {
+		t.Errorf("an unset variable: %d\n%s%s", code, out, errs)
+	}
 	c, err := config.Load(cfg)
 	if err != nil {
 		t.Fatal(err)

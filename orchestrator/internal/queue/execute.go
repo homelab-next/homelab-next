@@ -109,8 +109,12 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	}
 	// The job's deadline bounds its whole attempt chain, every max_attempts retry included: it
 	// goes on the context once, here, so a retry gets no fresh budget.
-	ctx, cancel := context.WithTimeout(ctx, sch.runLimit(job, prof))
+	limit, started := sch.runLimit(job, prof)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	if started != nil {
+		ctx = backends.WithStarted(ctx, started)
+	}
 	release := sch.issue(ctx, d)
 	defer release()
 	// the pool asks before every session it starts, a fallover's and the cloud leg's included
@@ -128,7 +132,7 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		requeued = true
 		return
 	}
-	if err != nil && over == "" && sch.requeueBackendDown(d, err, attempt, &reserved) {
+	if err != nil && sch.requeueBackendDown(d, err, attempt, &reserved) {
 		requeued = true
 		return
 	}
@@ -152,6 +156,10 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		}
 	}
 	sch.record(runID, res, err, class)
+	sch.mu.Lock()
+	entry := sch.execs[runID]
+	sch.mu.Unlock()
+	sch.checkCovered(entry, res)
 	if err != nil {
 		sch.fail(ctx, d, res, err, class, attempt)
 		return

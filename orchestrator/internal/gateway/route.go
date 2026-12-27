@@ -54,7 +54,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 			e = spent
 		}
 	}
-	cl.status, cl.errorCode, cl.upstreamEr = e.status, e.code, cl.streamEr
+	cl.status, cl.errorCode, cl.upstreamEr, cl.budgetHeld = e.status, e.code, cl.streamEr, e.held
 	cl.unserved()
 	e.write(w)
 }

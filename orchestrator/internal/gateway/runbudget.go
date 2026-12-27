@@ -444,7 +444,8 @@ func runBudgetRefusal(b *trace.Budgets, st *runState, dim string, held bool) *ap
 	}
 	return &apiError{status: http.StatusForbidden, typ: "permission_error", code: codeRunBudgetExhausted,
 		message: fmt.Sprintf("%s: budget %s, limit %s, used %s: %s", codeRunBudgetExhausted, dim, limit, have, why),
-		extra:   map[string]any{"budget": dim, "limit": json.Number(limit), "used": json.Number(have)}}
+		extra:   map[string]any{"budget": dim, "limit": json.Number(limit), "used": json.Number(have)},
+		held:    held}
 }
 
 // ---- the request body ----

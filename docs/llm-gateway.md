@@ -216,7 +216,9 @@ has no budget and is served as before.
 - **Unknown usage.** A reply without its final usage (a broken or abandoned stream, no `usage`)
   is charged at least what it reserved.
 - **Calls in flight.** A call that only their reservations leave no room for is served in
-  wrap-up and takes no turn, or is refused with a message that says so.
+  wrap-up and takes no turn, or is refused with a message that says so. That refusal's record says
+  `budget_held: true`: the budget is not spent, and a reader (the controller) must not take it for
+  spent.
 - **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
   `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
   (`finding.file`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in

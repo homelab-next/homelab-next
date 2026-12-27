@@ -382,6 +382,7 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 		setLocalFailure(out, lastErr)
 		return out, ErrStopped
 	}
+	starting(ctx)
 	rr, err := p.Runner.Run(ctx, cs)
 	for waits := 0; errors.Is(err, runner.ConcurrencyLimited) && waits < p.cloudConcurrencyWaits() && p.pause(ctx); waits++ {
 		out.Attempts = append(out.Attempts, Attempt{Cloud: true, Failed: true, Class: runner.ClassOf(err)})
@@ -391,6 +392,7 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 			rr, err = nil, ErrStopped
 			break
 		}
+		starting(ctx)
 		rr, err = p.Runner.Run(ctx, cs)
 	}
 	err = spentRefusal(ctx, err)
@@ -459,6 +461,7 @@ func (p *Policy) callLocal(ctx context.Context, backend Backend, s runner.Sessio
 	if halted(ctx) {
 		return &Result{}, ErrStopped
 	}
+	starting(ctx)
 	rr, err := p.Runner.Run(ctx, s)
 	err = spentRefusal(ctx, err)
 	if rr == nil {
@@ -535,6 +538,19 @@ type haltKey struct{}
 // WithHalt is ctx with a check Call makes before every session it starts (the fleet stop).
 func WithHalt(ctx context.Context, halt func() bool) context.Context {
 	return context.WithValue(ctx, haltKey{}, halt)
+}
+
+type startedKey struct{}
+
+// WithStarted is ctx with a func Call calls as it hands each session to the runner.
+func WithStarted(ctx context.Context, started func()) context.Context {
+	return context.WithValue(ctx, startedKey{}, started)
+}
+
+func starting(ctx context.Context) {
+	if f, ok := ctx.Value(startedKey{}).(func()); ok {
+		f()
+	}
 }
 
 type spentKey struct{}

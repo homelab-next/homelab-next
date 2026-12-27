@@ -580,6 +580,14 @@ mapping (docs/orchestration-controller.md has the whole table):
 * `stop` / `start` (feature `fleet-stop`) -> `POST /admin/fleet/stop` and `start`,
   declared when `GET /admin/fleet` answers; a submit's `503 fleet_stopped` is
   `OrchestrationError`.  The token needs the `admin` scope.
+* `budgets` (only with `usage_listen`, the loopback address the controller's `run_usage`
+  reads): the adapter plays the gateway's usage records.  A job body that raises
+  `BudgetSpent` gets a `run_budget_exhausted` record of its run's trace there, which is
+  the controller's typed signal; `define(..., max_runtime_s=n)` writes the profile's
+  `budgets`, and `failure` is the job's `failure_class`.
+* `trace` (only with `session_trace`, for a runner whose session spec carries the trace):
+  `trace` is the job's `trace_id` and `parent_trace_id`, `attempt_traces` what each
+  session told the handler host, `resubmit` a `POST /jobs` with `retry_of_run_id`.
 * `deadline` is not declared, so `deadline-expiry-frees-capacity` skips: the job API takes no
   per-run deadline.  The controller does end a job at its deadline (`failed`, failure class
   `deadline`), but that deadline is the pool's `runner.job_timeout_seconds` from the
@@ -655,6 +663,14 @@ mapping (docs/orchestration-controller.md has the whole table):
 * `stop` / `start` (feature `fleet-stop`) -> `POST /admin/fleet/stop` and `start`,
   declared when `GET /admin/fleet` answers; a submit's `503 fleet_stopped` is
   `OrchestrationError`.  The token needs the `admin` scope.
+* `budgets` (only with `usage_listen`, the loopback address the controller's `run_usage`
+  reads): the adapter plays the gateway's usage records.  A job body that raises
+  `BudgetSpent` gets a `run_budget_exhausted` record of its run's trace there, which is
+  the controller's typed signal; `define(..., max_runtime_s=n)` writes the profile's
+  `budgets`, and `failure` is the job's `failure_class`.
+* `trace` (only with `session_trace`, for a runner whose session spec carries the trace):
+  `trace` is the job's `trace_id` and `parent_trace_id`, `attempt_traces` what each
+  session told the handler host, `resubmit` a `POST /jobs` with `retry_of_run_id`.
 * `deadline` is not declared, so `deadline-expiry-frees-capacity` skips: the job API takes no
   per-run deadline.  The controller does end a job at its deadline (`failed`, failure class
   `deadline`), but that deadline is the pool's `runner.job_timeout_seconds` from the

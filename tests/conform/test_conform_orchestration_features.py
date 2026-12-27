@@ -31,7 +31,16 @@ from tests.conform.controller_rig import controller_binary, harness, live_contro
 __all__ = ["controller_binary"]  # the session fixture, imported for its tests
 
 PRIORITY = "lower-priority-number-starts-first"
-OPTIONAL = {"priority", "shadow", "constraints", "local-only", "list-runs", "fleet-stop"}
+OPTIONAL = {
+    "priority",
+    "shadow",
+    "constraints",
+    "local-only",
+    "list-runs",
+    "fleet-stop",
+    "budgets",
+    "trace",
+}
 
 
 def test_first_come_first_served_fails_the_priority_check_and_nothing_else():

@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
@@ -163,9 +165,9 @@ func TestAReadmittedRunKeepsItsDeadline(t *testing.T) {
 		stored   time.Duration
 		min, max time.Duration
 	}{
-		{"spent an attempt", 1, 100 * time.Second, 90 * time.Second, 100 * time.Second},
+		{"a session had started", 1, 100 * time.Second, 90 * time.Second, 100 * time.Second},
 		{"the clock was set back", 1, 10 * time.Hour, 590 * time.Second, 600 * time.Second},
-		{"did no work", 0, 100 * time.Second, 590 * time.Second, 600 * time.Second},
+		{"a session had started, its attempt uncounted", 0, 100 * time.Second, 90 * time.Second, 100 * time.Second},
 		{"past its deadline", 1, -time.Second, -time.Hour, 0},
 	} {
 		r := newRig(t, rigOptions{profiles: map[string]string{defaultProfile: budgeted}})
@@ -180,7 +182,7 @@ func TestAReadmittedRunKeepsItsDeadline(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := r.sch.runLimit(r.job("run-1"), p); got < c.min || got > c.max {
+		if got, _ := r.sch.runLimit(r.job("run-1"), p); got < c.min || got > c.max {
 			t.Errorf("%s: %s, want %s to %s", c.name, got, c.min, c.max)
 		}
 	}
@@ -275,12 +277,11 @@ func TestTheBackstopCancelsAnOverspentRunAndNothingElse(t *testing.T) {
 		}
 		list := []runspend.Record{{TraceID: traceID, TurnID: "1", Status: 200, InputTokens: 900, ToolCalls: 10},
 			{TraceID: traceID, TurnID: "2", Status: 200, InputTokens: 100, ToolCalls: 2},
-			// another run's and a wrap-up turn's calls count for nothing
-			{TraceID: "0123", TurnID: "3", Status: 200, InputTokens: 99999},
-			{TraceID: traceID, TurnID: "4", Status: 200, ToolCalls: 50, BudgetPhase: "wrap-up"}}
+			// another run's calls count for nothing
+			{TraceID: "0123", TurnID: "3", Status: 200, InputTokens: 99999}}
 		if over {
-			list = append(list, runspend.Record{TraceID: traceID, TurnID: "5", Status: 200, ToolCalls: 5},
-				runspend.Record{TraceID: traceID, TurnID: "6", Status: 200, ToolCalls: 5})
+			list = append(list, runspend.Record{TraceID: traceID, TurnID: "5", Status: 200, ToolCalls: 10},
+				runspend.Record{TraceID: traceID, TurnID: "6", Status: 200, ToolCalls: 10})
 		}
 		return list, nil
 	}
@@ -330,7 +331,8 @@ func TestAStoppedRunIsCancelledNotBudget(t *testing.T) {
 	u := &records{}
 	var traceID string
 	u.list = func(string) ([]runspend.Record, error) {
-		return []runspend.Record{{TraceID: traceID, TurnID: "1", InputTokens: 5000}, {TraceID: traceID, TurnID: "2", InputTokens: 5000}}, nil
+		return []runspend.Record{{TraceID: traceID, TurnID: "1", InputTokens: 5000}, {TraceID: traceID, TurnID: "2", InputTokens: 5000},
+			{TraceID: traceID, TurnID: "3", InputTokens: 5000}}, nil
 	}
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
@@ -378,4 +380,173 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func TestTheRuntimeNeverPassesTheJobDeadline(t *testing.T) {
+	r := newRig(t, rigOptions{jobLimit: time.Minute, profiles: map[string]string{defaultProfile: budgeted}})
+	r.submit("run-1", defaultProfile)
+	p, err := r.sch.resolve(defaultProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.sch.runLimit(r.job("run-1"), p); got > time.Minute {
+		t.Fatalf("%s is past the job deadline", got)
+	}
+}
+
+// The deadline is stored as a session starts, and only then.
+func TestTheDeadlineIsStoredByTheFirstSession(t *testing.T) {
+	r := newRig(t, rigOptions{profiles: map[string]string{defaultProfile: budgeted}})
+	r.submit("run-1", defaultProfile)
+	p, err := r.sch.resolve(defaultProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, started := r.sch.runLimit(r.job("run-1"), p)
+	if r.job("run-1").Deadline != nil {
+		t.Fatal("stored before any session")
+	}
+	r.tick()
+	stored := r.job("run-1").Deadline
+	if started == nil || stored == nil || time.Until(*stored) > 600*time.Second {
+		t.Fatalf("%v", stored)
+	}
+}
+
+// The records are read with a margin around the run, for a gateway whose clock differs.
+func TestTheUsageReadHasATimeMargin(t *testing.T) {
+	u := &windowed{}
+	r := newRig(t, rigOptions{runner: runnertest.New(runnertest.Fail(runner.TurnFailed, "no")),
+		profiles: map[string]string{defaultProfile: budgeted}, tweak: func(c *Config) { c.Usage = u }})
+	j := r.submit("run-1", defaultProfile)
+	r.tick()
+	if u.since.IsZero() || u.since.After(j.CreatedAt.Add(-59*time.Minute)) || u.until.Before(time.Now().Add(59*time.Minute)) {
+		t.Fatalf("read %v to %v for a run created %v", u.since, u.until, j.CreatedAt)
+	}
+}
+
+type windowed struct{ since, until time.Time }
+
+func (w *windowed) Records(_ context.Context, _ string, since, until time.Time) ([]runspend.Record, error) {
+	w.since, w.until = since, until
+	return nil, nil
+}
+
+// A run that did model work and is nowhere in the records shows the backstop sees nothing of it.
+func TestARunMissingFromTheRecordsIsNotReadable(t *testing.T) {
+	for _, found := range []bool{true, false} {
+		var tag string
+		u := &records{}
+		u.list = func(got string) ([]runspend.Record, error) {
+			tag = got
+			if !found {
+				return nil, nil
+			}
+			return []runspend.Record{{GatewayTag: got, TurnID: "1", InputTokens: 5}}, nil
+		}
+		run := runnertest.New(func(context.Context, runner.Session) (*runner.Result, error) {
+			return &runner.Result{Response: "ok", Usage: map[string]any{"input_tokens": 5}}, nil
+		})
+		r := newRig(t, rigOptions{runner: run, profiles: map[string]string{defaultProfile: budgeted},
+			tweak: func(c *Config) { c.Usage = u }})
+		r.submit("run-1", defaultProfile)
+		r.tick()
+		if _, readable, _ := r.sch.UsageReads(); readable != found || tag == "" {
+			t.Errorf("found %v: readable %v, tag %q", found, readable, tag)
+		}
+	}
+}
+
+// One run whose read fails leaves the others watched; a gateway that cannot be reached ends the
+// pass.
+func TestAFailedReadDoesNotEndThePass(t *testing.T) {
+	for _, unreachable := range []bool{false, true} {
+		var mu sync.Mutex
+		ids := map[string]string{} // tag -> trace
+		reads := 0
+		u := &records{}
+		u.list = func(tag string) ([]runspend.Record, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			reads++
+			if strings.HasSuffix(tag, "run-1") {
+				if unreachable {
+					return nil, runspend.ErrUnreachable
+				}
+				return nil, errors.New("not a reply")
+			}
+			var list []runspend.Record
+			for n := range 3 {
+				list = append(list, runspend.Record{TraceID: ids[tag], GatewayTag: tag, TurnID: fmt.Sprint(n), InputTokens: 1500})
+			}
+			return list, nil
+		}
+		release := make(chan struct{})
+		started := make(chan struct{}, 2)
+		block := runnertest.Block(release, "ok", nil)
+		run := runnertest.New(func(ctx context.Context, s runner.Session) (*runner.Result, error) {
+			started <- struct{}{} // one for each session
+			return block(ctx, s)
+		})
+		r := newRig(t, rigOptions{runner: run, concur: 2, backends: []backends.Backend{{Name: "engine-a", Home: "home-a", MaxConcurrent: 2}},
+			profiles: map[string]string{defaultProfile: budgeted}, tweak: func(c *Config) { c.Usage = u }})
+		for _, id := range []string{"run-1", "run-2"} {
+			j := r.submit(id, defaultProfile)
+			ids["hnx/"+id] = j.TraceID
+		}
+		done := r.tickAsync(context.Background())
+		<-started
+		<-started
+		r.sch.CheckSpend(context.Background())
+		want := 2
+		if unreachable {
+			want = 1
+		}
+		mu.Lock()
+		got := reads
+		mu.Unlock()
+		if got != want {
+			t.Errorf("unreachable %v: %d reads, want %d", unreachable, got, want)
+		}
+		if !unreachable {
+			r.waitState("run-2", store.StateFailed)
+		}
+		close(release)
+		waitClosed(t, done, "the tick")
+	}
+}
+
+// The backstop cancels a run as the controller shuts down: it ends as the budget and no retry is
+// made of it, by either.
+func TestABackstopCancelDuringAShutdownIsNotRetried(t *testing.T) {
+	u := &records{}
+	var traceID string
+	u.list = func(tag string) ([]runspend.Record, error) {
+		var list []runspend.Record
+		for n := range 3 {
+			list = append(list, runspend.Record{TraceID: traceID, TurnID: fmt.Sprint(n), InputTokens: 1500})
+		}
+		return list, nil
+	}
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	// the session outlives its cancel until released, so the shutdown arrives in between
+	run := runnertest.New(signalled(started, func(ctx context.Context, _ runner.Session) (*runner.Result, error) {
+		<-ctx.Done()
+		<-release
+		return &runner.Result{Usage: map[string]any{}, ExitCode: -1}, runner.Wrap(runner.KilledByController, errors.New("killed"))
+	}))
+	r := newRig(t, rigOptions{runner: run, profiles: map[string]string{defaultProfile: budgeted}, tweak: func(c *Config) { c.Usage = u }})
+	traceID = r.submit("run-1", defaultProfile).TraceID
+	ctx, shutdown := context.WithCancel(context.Background())
+	done := r.tickAsync(ctx)
+	<-started
+	r.sch.CheckSpend(context.Background())
+	shutdown()
+	close(release)
+	waitClosed(t, done, "the tick")
+	j := r.job("run-1")
+	if j.State != store.StateFailed || j.FailureClass != store.FailureBudget || j.RetriedByRunID != "" || j.BudgetExhausted != "input_tokens" {
+		t.Fatalf("%s %s %q retried by %q", j.State, j.FailureClass, j.BudgetExhausted, j.RetriedByRunID)
+	}
 }

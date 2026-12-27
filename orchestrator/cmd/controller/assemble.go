@@ -243,13 +243,7 @@ func loadSite(path string) (*site, []error) {
 		s.notes = append(s.notes, notes...)
 	}
 	s.tokens = runauth.NewSource()
-	for _, ref := range cfg.SecretRefs() {
-		if ref.File != "" {
-			if err := checkSecretFile(ref.File); err != nil {
-				problems = append(problems, fmt.Errorf("run_tokens/run_usage key file: %w", err))
-			}
-		}
-	}
+	problems = append(problems, checkRunKeys(cfg)...)
 	if r, err := newRunner(cfg, s.tokens); err != nil {
 		problems = append(problems, fmt.Errorf("runner: %w", err))
 	} else if r == nil {
@@ -276,6 +270,31 @@ func joined(prefix string, err error) []error {
 		return out
 	}
 	return []error{fmt.Errorf("%s: %w", prefix, err)}
+}
+
+// checkRunKeys reads the run-token and usage keys as serve will, so that check refuses what
+// serve would: a file that cannot be read, a variable that is not set, a key too short.
+func checkRunKeys(cfg config.Config) []error {
+	var problems []error
+	for _, ref := range cfg.SecretRefs() {
+		if ref.File != "" {
+			if err := checkSecretFile(ref.File); err != nil {
+				problems = append(problems, fmt.Errorf("run_tokens/run_usage key file %s: %w", ref.File, err))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return problems
+	}
+	if _, err := runauth.Load(cfg.RunTokens, os.LookupEnv); err != nil {
+		problems = append(problems, err)
+	}
+	if u := cfg.RunUsage; u != nil {
+		if _, err := runauth.Read(u.Key, os.LookupEnv); err != nil {
+			problems = append(problems, fmt.Errorf("run_usage.key: %w", err))
+		}
+	}
+	return problems
 }
 
 // checkSecretFile checks a secret file without reading it: set, a regular file (no link), and one

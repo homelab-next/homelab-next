@@ -709,6 +709,29 @@ rows:
     adr:
       - '0026'
     revisit: '2027-12-20'
+  - id: run-tokens
+    paths:
+      - orchestrator/internal/runauth
+      - orchestrator/internal/runspend
+    does: Signs each run's gateway token, and reads the gateway's usage records to cancel a run far past its budget.
+    owner: '@PeteSampras'
+    why: The controller decides which run gets which token and budget; no product knows its runs.
+    alternative:
+      name: none-known
+      looked_at: ADR-0047, which names the gateway and the controller's backstop and no product for either
+    entrypoints:
+      - orchestrator/internal/runauth/runauth.go:Read
+      - orchestrator/internal/runspend/runspend.go:Client.Records
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/runauth/runauth.go:Read
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runauth/runauth_test.go
+      - entrypoint: orchestrator/internal/runspend/runspend.go:Client.Records
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runspend/runspend_test.go
+    vectors: []
+    adr:
+      - '0047'
+    revisit: '2027-12-20'
   - id: go-test-helpers
     paths:
       - orchestrator/internal/errtext
