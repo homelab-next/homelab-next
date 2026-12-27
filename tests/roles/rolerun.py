@@ -133,6 +133,10 @@ MAX_WORKERS = 8  # first runs started at once: enough for CI's runners, gentle o
 #: collects every test but runs only the files the scheduler (``--dist loadfile``) hands it, so it
 #: starts the first runs of its current module's tests only, and takes its share of the CPUs.
 XDIST_WORKERS = 1
+#: under xdist, whether a file's tests stay with one worker (``--dist loadfile``). When they do
+#: not, every worker that draws one test of a file would start the first runs of all of them, so
+#: each test starts its own alone.
+XDIST_WHOLE_FILES = True
 
 
 def workers(env=None, cpus=None) -> int:
@@ -174,8 +178,14 @@ def prefetch_first_runs(request, tmp_path_factory):
             if (case is None or item.nodeid in _FIRST_RUNS
                     or not (item is node or _will_run(item))):  # fmt: skip
                 continue
-            if XDIST_WORKERS > 1 and getattr(item, "path", None) != getattr(node, "path", None):
-                continue  # another worker runs that file: starting its first runs here is waste
+            if (
+                XDIST_WORKERS > 1
+                and item is not node
+                and not (
+                    XDIST_WHOLE_FILES and getattr(item, "path", None) == getattr(node, "path", None)
+                )
+            ):
+                continue  # another worker runs that test: starting its first run here is waste
             # named as tmp_path names a test's directory (30 characters: gpg's agent socket
             # path under it must stay short)
             tmp = tmp_path_factory.mktemp(re.sub(r"[\W]", "_", item.name)[:30], numbered=True)
