@@ -6,6 +6,9 @@ the suite and its mutants do not pin by themselves.
 mutant (only a MUST failure fails a capability, ``docs/conformance.md``); it is pinned here, as
 the records deciders are."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from conformance.fakes.orchestrator import (
@@ -20,14 +23,24 @@ from conformance.protocols.orchestration import (
     SubmitOptions,
 )
 from conformance.suites import orchestration_features as suite
+from homelabnext.conform.adapters.orchestrator import ProcessFaults
 from homelabnext.conform.core import run_checks
 from homelabnext.conform.registry import load_suite
-from tests.conform.controller_rig import controller_binary, live_controller
+from tests.conform.controller_rig import controller_binary, harness, live_controller
 
 __all__ = ["controller_binary"]  # the session fixture, imported for its tests
 
 PRIORITY = "lower-priority-number-starts-first"
-OPTIONAL = {"priority", "shadow", "constraints", "local-only", "list-runs"}
+OPTIONAL = {
+    "priority",
+    "shadow",
+    "constraints",
+    "local-only",
+    "list-runs",
+    "fleet-stop",
+    "budgets",
+    "trace",
+}
 
 
 def test_first_come_first_served_fails_the_priority_check_and_nothing_else():
@@ -92,8 +105,24 @@ def test_the_controller_adapter_declares_priority_and_sends_it(controller_binary
         for bad in (0, 101, True):
             with pytest.raises(ValueError, match="1 to 100"):
                 o.submit("j", {}, idempotency_key=f"b{bad}", priority=bad)
-        # the only optional feature it declares: the job API shows no backend, lane or run list
-        assert not (o.features & (OPTIONAL - {"priority"}))
+        # the only optional features it declares: the job API shows no backend, lane or run list
+        assert not (o.features & (OPTIONAL - {"priority", "fleet-stop"}))
+
+
+def test_the_controller_passes_the_fleet_stop_checks(controller_binary, tmp_path):
+    """On the binary, its restart a real kill: the harness's concurrency 1 keeps a run queued."""
+    checks = [s.id for s in suite.SUITE.specs if "fleet-stop" in s.requires]
+    assert len(checks) == 4
+    work = tmp_path / "work"
+    restart = [sys.executable, str(Path(harness.__file__)), "restart", "--work", str(work)]
+    with live_controller(controller_binary, work) as o:
+        o._faults = ProcessFaults(work / "pids", restart, o.healthy)
+        close, o.close = o.close, lambda: None  # run_checks closes after each check
+        try:
+            res = run_checks(suite.SUITE, lambda: o, only=checks)
+        finally:
+            o.close = close
+    assert all(r.status == "pass" for r in res), [(r.check, r.status, r.evidence) for r in res]
 
 
 class _Eager(FakeOrchestrator):

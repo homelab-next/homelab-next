@@ -33,13 +33,16 @@ def _path_rules(role: Path) -> list[tuple[str, re.Pattern[str]]]:
 
 @pytest.mark.parametrize("role", ROLES, ids=lambda p: f"{p.parent.parent.name}/{p.name}")
 def test_role_defaults_pass_its_own_path_pattern(role: Path) -> None:
-    v = _vars(role)
-    for prefix, pattern in _path_rules(role):
-        for key, val in v.items():
-            if not key.startswith(prefix + "_") or not isinstance(val, str):
-                continue
-            if key.endswith(("_dir", "_root")) and val.startswith("/") and "{{" not in val:
-                assert pattern.match(val), f"{key}={val!r} fails {prefix}_path_pattern"
+    for key, val in _vars(role).items():
+        if not (isinstance(val, str) and key.endswith(("_dir", "_root"))):
+            continue
+        if not val.startswith("/") or "{{" in val:
+            continue
+        # a variable with a rule of its own (<longer prefix>_path_pattern) is held to that one
+        rules = [r for r in _path_rules(role) if key.startswith(r[0] + "_")]
+        if rules:
+            prefix, pattern = max(rules, key=lambda r: len(r[0]))
+            assert pattern.match(val), f"{key}={val!r} fails {prefix}_path_pattern"
 
 
 @pytest.mark.static

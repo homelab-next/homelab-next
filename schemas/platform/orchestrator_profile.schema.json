@@ -167,6 +167,59 @@
       "type": "integer",
       "minimum": 0
     },
+    "budgets": {
+      "description": "The compiled agent profile's run budgets (ADR-0047 decision 6), copied as compiled: max_runtime_s is the run's deadline, and the run's token carries them all.",
+      "type": "object",
+      "properties": {
+        "max_input_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_output_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_runtime_s": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_tool_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_cost_usd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "wrap_up_tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$(?!\\n)"
+          },
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "wrap_up_calls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "max_input_tokens",
+        "max_output_tokens",
+        "max_runtime_s",
+        "max_tool_calls"
+      ],
+      "additionalProperties": false
+    },
+    "gateway_key_alias": {
+      "description": "The alias of the gateway key this profile's sessions present; the run's gateway token is bound to it. Absent: the run gets no token.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)"
+    },
     "grants": {
       "type": "object",
       "additionalProperties": false,

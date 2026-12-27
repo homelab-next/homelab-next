@@ -23,6 +23,7 @@ detection to decision to swap). Other event families are added later as separate
 | `schedule.fired` | `homelabnext.schedule.fired` (a named schedule fired; a StackStorm CronTimer builds it, id from schedule and time; a scheduled workflow pack triggers on it: `docs/stackstorm.md`) |
 | `ops.alert.firing` | `homelabnext.ops.alert.firing` (one firing episode of a metrics alert, names only: the alert reference, name, instance, severity label and start time, never an alert's text; source `svc:metrics`; StackStorm's D01 starts a diagnosis agent: `docs/stackstorm.md`) |
 | `swap.step` (1.1) | `homelabnext.swap.step` (steps 1..9 of the swap procedure; 1.1 adds the nine step names of the swap record, `homelabnext.swap.events` builds them from a record) |
+| `agent.honeytoken.seen` | `homelabnext.agent.honeytoken.seen` (a planted honeytoken or one of the lab's own credentials was on its way out of the lab: reason, decoy id, kind, component, trace id, profile, role or action; never a value or a digest; `hnx honeytokens collect` makes it from the gateway's usage records, ADR-0047 decision 10, `docs/honeytokens.md`) |
 
 Envelope: `specversion` (`"1.0"`), `id` (idempotency key; redelivery of the same id is harmless),
 `source` (a `svc:`/`cap:`/`profile:` logical id, never a URL), `type`, `time` (RFC 3339), optional

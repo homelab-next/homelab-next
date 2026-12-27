@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable.
+ups_shutdown_marker: "# Managed by homelabnext (role ups_shutdown)"
+ups_shutdown_unit: hnx-ups-shutdown.service
+ups_shutdown_config_file: "{{ ups_shutdown_config_dir }}/runner.json"
+ups_shutdown_plan_file: "{{ ups_shutdown_config_dir }}/plan.json"
+ups_shutdown_login_file: "{{ ups_shutdown_config_dir }}/upsd-password"
+ups_shutdown_ca_file: "{{ ups_shutdown_config_dir }}/upsd-ca.pem"

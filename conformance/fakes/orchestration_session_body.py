@@ -62,8 +62,10 @@ CALL_TIMEOUT_S = 120.0
 LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the handler host is local by design
 EXIT_FAILED = 1
 EXIT_REFUSED = 70
+#: the handler raised ``Unavailable``: the gateway's concurrency cap, to the runner
+EXIT_BUSY = 75
 #: the exit_classes the harness configures for this body
-EXIT_CLASSES = {EXIT_FAILED: "turn-failed"}
+EXIT_CLASSES = {EXIT_FAILED: "turn-failed", EXIT_BUSY: "concurrency-limited"}
 
 
 def run_url(callback: Any) -> str | None:
@@ -125,9 +127,13 @@ def _post(url: str, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def answer(
-    prompt: str, *, post: Callable[[str, dict[str, Any]], dict[str, Any]] = _post
+    prompt: str,
+    *,
+    post: Callable[[str, dict[str, Any]], dict[str, Any]] = _post,
+    traceparent: str = "",
 ) -> tuple[int, str, str, str]:
-    """``(exit status, answer, error, session id)`` for one session given ``prompt``."""
+    """``(exit status, answer, error, session id)`` for one session given ``prompt``;
+    ``traceparent`` (the spec's, the agent runner's session) is told to the handler host."""
     job = decode(prompt)
     if job is None:
         return EXIT_FAILED, "", f"no {JOB_MARKER} line in the prompt: not a conformance job", ""
@@ -136,6 +142,8 @@ def answer(
         return EXIT_FAILED, "", f"job callback is not http://{LOOPBACK}:<port>: refused", ""
     session = f"hnx-{job.get('token')}"
     body = {k: job.get(k) for k in ("token", "mac", "job", "params")}
+    if traceparent:
+        body["traceparent"] = traceparent
     try:
         got = post(url, body)
     except urllib.error.HTTPError as exc:
@@ -150,7 +158,8 @@ def answer(
             "",
             session,
         )
-    return EXIT_FAILED, "", str(got.get("error") or "handler failed"), session
+    code = EXIT_BUSY if got.get("busy") else EXIT_FAILED
+    return code, "", str(got.get("error") or "handler failed"), session
 
 
 #: where the session records its pid for the conformance harness's fault injection: the
@@ -259,7 +268,10 @@ def main() -> int:  # pragma: no cover - exercised as a subprocess in the live r
     try:
         prompt = _cred(spec["prompt"]["credential"]).decode()
         probed = probe(prompt, "agent", os.environ)
-        code, text, err, session = (*probed, "") if probed is not None else answer(prompt)
+        if probed is not None:
+            code, text, err, session = (*probed, "")
+        else:
+            code, text, err, session = answer(prompt, traceparent=spec.get("trace") or "")
         end: dict[str, Any] = {"type": "end", "turns": 1}
         if _SESSION_ID.fullmatch(session):
             end["session_id"] = session

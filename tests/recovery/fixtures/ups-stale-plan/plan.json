@@ -1,0 +1,134 @@
+{
+  "after_power_returns": {
+    "remove": [
+      {
+        "machine": "main-1",
+        "paths": [
+          "/etc/hnx/fleet-stop/stop"
+        ]
+      }
+    ],
+    "who": "After power returns the operator removes each stop file by hand, as root on that machine, and starts the fleet. Nothing in this plan removes a stop file or starts anything."
+  },
+  "hnx_ups_plan": 1,
+  "not_planned": [
+    {
+      "machine": "edge:isp-modem",
+      "why": "a network device: no runner can run on it"
+    },
+    {
+      "machine": "router:anchor-gw",
+      "why": "a network device: no runner can run on it"
+    },
+    {
+      "machine": "switch:core-sw",
+      "why": "a network device: no runner can run on it"
+    }
+  ],
+  "notes": [
+    "no plan finds a gateway's or a broker's fleet-stop point by itself: name its host with --stop-point"
+  ],
+  "ups": [
+    {
+      "hosts": [
+        {
+          "host": "dns-2",
+          "role": "secondary",
+          "steps": [
+            {
+              "do": "stop-files",
+              "paths": []
+            },
+            {
+              "do": "wait",
+              "for_guest_stop_files": false,
+              "wave": 1
+            },
+            {
+              "do": "guests"
+            },
+            {
+              "do": "self"
+            }
+          ],
+          "wave": 1
+        },
+        {
+          "host": "detonation-1",
+          "role": "secondary",
+          "steps": [
+            {
+              "do": "stop-files",
+              "paths": []
+            },
+            {
+              "do": "wait",
+              "for_guest_stop_files": false,
+              "wave": 0
+            },
+            {
+              "do": "guests"
+            },
+            {
+              "do": "self"
+            }
+          ],
+          "wave": 0
+        },
+        {
+          "host": "sensor-1",
+          "role": "secondary",
+          "steps": [
+            {
+              "do": "stop-files",
+              "paths": []
+            },
+            {
+              "do": "wait",
+              "for_guest_stop_files": false,
+              "wave": 1
+            },
+            {
+              "do": "guests"
+            },
+            {
+              "do": "self"
+            }
+          ],
+          "wave": 1
+        },
+        {
+          "host": "main-1",
+          "role": "primary",
+          "steps": [
+            {
+              "do": "stop-files",
+              "paths": [
+                "/etc/hnx/fleet-stop/stop"
+              ]
+            },
+            {
+              "do": "wait-secondaries"
+            },
+            {
+              "do": "wait",
+              "for_guest_stop_files": false,
+              "wave": 2
+            },
+            {
+              "do": "guests"
+            },
+            {
+              "do": "self"
+            }
+          ],
+          "wave": 2
+        }
+      ],
+      "id": "ups-a",
+      "monitor": "main-1",
+      "nut_name": "ups-a",
+      "stop_only": []
+    }
+  ]
+}

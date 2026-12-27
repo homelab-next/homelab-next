@@ -3,17 +3,24 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import types
+from pathlib import Path
 
 import pytest
 import rolerun
 from rolerun import MAX_WORKERS, workers
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
 def _not_under_xdist(monkeypatch):
     """These tests state the serial arithmetic whatever runs them (``-n`` sets the real figure)."""
     monkeypatch.setattr(rolerun, "XDIST_WORKERS", 1)
+    monkeypatch.setattr(rolerun, "XDIST_WHOLE_FILES", True)
 
 
 @pytest.mark.parametrize(
@@ -155,3 +162,28 @@ def test_an_xdist_worker_starts_only_its_own_modules_first_runs(monkeypatch, tmp
         it.session = session
     run = rolerun.prefetch_first_runs(types.SimpleNamespace(node=items[0]), tmp_path_factory)
     assert run[0] == "ran a.py::t1" and sorted(started) == ["a.py::t1", "a.py::t2"]
+    # a file spread over the workers: each test starts its own first run and no other
+    started.clear()
+    monkeypatch.setattr(rolerun, "_FIRST_RUNS", {})
+    monkeypatch.setattr(rolerun, "XDIST_WHOLE_FILES", False)
+    run = rolerun.prefetch_first_runs(types.SimpleNamespace(node=items[1]), tmp_path_factory)
+    assert run[0] == "ran a.py::t2" and started == ["a.py::t2"]
+
+
+@pytest.mark.parametrize(("dist", "whole"), [("loadfile", "True"), ("worksteal", "False")])
+def test_a_worker_knows_whether_a_file_stays_whole(tmp_path, dist, whole):
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(
+        "import pytest, rolerun\n"
+        "@pytest.mark.parametrize('n', range(2))\n"
+        f"def test_probe(n):\n    assert rolerun.XDIST_WHOLE_FILES is {whole}\n"
+    )
+    pytest.importorskip("xdist")
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "2", "--dist", dist,
+         "--confcutdir", str(ROOT), "-c", str(ROOT / "pyproject.toml"), "--rootdir", str(ROOT),
+         "-p", "tests.suite_policy", "-p", "tests.roles.conftest", str(probe)],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+        env={**os.environ, "PYTHONPATH": f"{ROOT}:{Path(__file__).parent}"},
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr

@@ -82,3 +82,17 @@
                          if gateway_prompt_check_operator_uids | length > 0 else [])}}}}, recursive=true) }}
   when: gateway_prompt_check_on | bool
   tags: [health, backup, restore, export, upgrade]
+
+# only when the site sets it: the stop file's directory, read-only, and the flag naming the file
+- name: Give the gateway the fleet stop file's directory
+  ansible.builtin.set_fact:
+    gateway_app: >-
+      {{ gateway_app | combine({'compose_app_bind_extra': [
+           {'path': gateway_fleet_stop_dir, 'reason': 'the fleet stop file directory, read only (ADR-0047)'}],
+         'compose_app_spec': {'services': {'gateway': {
+           'command': gateway_app.compose_app_spec.services.gateway.command
+                      + ['-fleet-stop-file', gateway_container_fleet_stop_dir ~ '/stop'],
+           'volumes': gateway_app.compose_app_spec.services.gateway.volumes
+                      + [gateway_fleet_stop_dir ~ ':' ~ gateway_container_fleet_stop_dir ~ ':ro']}}}}, recursive=true) }}
+  when: gateway_fleet_stop_dir != ''
+  tags: [health, backup, restore, export, upgrade]

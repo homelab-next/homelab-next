@@ -124,6 +124,10 @@ type JobResponse struct {
 	ProfileRevision       string `json:"profile_revision,omitempty"`
 	ParentProfileRevision string `json:"parent_profile_revision,omitempty"`
 	ProfileRevisionDrift  bool   `json:"profile_revision_drift,omitempty"`
+	// TraceID is the run's trace (ADR-0047 decision 1), ParentTraceID the retried run's. A
+	// trace id is an identifier and grants nothing.
+	TraceID       string `json:"trace_id,omitempty"`
+	ParentTraceID string `json:"parent_trace_id,omitempty"`
 }
 
 func newRunID() string {
@@ -212,8 +216,12 @@ func validProfileID(id string) bool {
 	return true
 }
 
-func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.SubmitLimits) http.HandlerFunc {
+func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.SubmitLimits, fleet Fleet) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if fleet != nil && fleet.State().Stopped {
+			refuseStopped(w)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, MaxSubmitBytes)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -288,14 +296,23 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			CreatedAt: time.Now().UTC(), TaskDescription: req.TaskDescription,
 			SubmittedBy: CallerFrom(ctx), RetryOfRunID: req.RetryOfRunID,
 		}
-		if req.RetryOfRunID != "" {
-			err = s.CreateResubmit(j, store.ResubmitCheck{
-				MayAccess: func(submittedBy string) bool { return mayAccessJob(ctx, submittedBy) },
-				Reason:    req.Reason,
-				Limits:    limits,
-			})
-		} else {
-			err = s.CreateSubmit(j, limits)
+		create := func() {
+			if req.RetryOfRunID != "" {
+				err = s.CreateResubmit(j, store.ResubmitCheck{
+					MayAccess: func(submittedBy string) bool { return mayAccessJob(ctx, submittedBy) },
+					Reason:    req.Reason,
+					Limits:    limits,
+				})
+			} else {
+				err = s.CreateSubmit(j, limits)
+			}
+		}
+		// Under the switch: a stop that has returned has no submit still storing its job.
+		if fleet == nil {
+			create()
+		} else if fleet.Unless(create).Stopped {
+			refuseStopped(w)
+			return
 		}
 		var refusal *store.ResubmitRefusal
 		switch {
@@ -402,6 +419,7 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 			FailureClass: j.FailureReason(), ProfileRevision: j.ProfileRevision,
 			ParentProfileRevision: j.ParentProfileRevision, ProfileRevisionDrift: j.ProfileRevisionDrift(),
+			TraceID: j.TraceID, ParentTraceID: j.ParentTraceID,
 		})
 	}
 }

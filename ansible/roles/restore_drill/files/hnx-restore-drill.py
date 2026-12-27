@@ -34,6 +34,7 @@ of the verdict: a drill that leaves scratch behind fails.  A record never carrie
 import argparse
 import contextlib
 import datetime
+import fcntl
 import glob
 import hashlib
 import json
@@ -171,7 +172,14 @@ def atomic_write(path, text):
 
 def save_records(path, doc):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    atomic_write(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    # a service drill writes this file too (services.<row>.service), under the same lock: what it
+    # wrote since this run read the file is kept
+    with open(path + ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for name, entry in load_records(path)["services"].items():
+            if isinstance(entry, dict) and "service" in entry:
+                doc["services"].setdefault(name, {})["service"] = entry["service"]
+        atomic_write(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
 
 
 # ---------------------------------------------------------------- the backup server

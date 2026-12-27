@@ -22,6 +22,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 	if s.tryRole(w, r, cl, cl.role, &credsRefused) {
 		return
 	}
+	if cl.stopped {
+		s.stopCall(w, cl)
+		return
+	}
 	for _, name := range cl.role.Fallbacks {
 		if r.Context().Err() != nil {
 			break
@@ -39,6 +43,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		if s.tryRole(w, r, cl, fr, &credsRefused) {
 			return
 		}
+		if cl.stopped {
+			s.stopCall(w, cl)
+			return
+		}
 	}
 	if r.Context().Err() != nil {
 		cl.status = statusClientGone
@@ -49,8 +57,26 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		// no deployment could take the request: that is the caller's error, not the upstream's
 		e = cl.unsupported
 	}
-	cl.status, cl.errorCode, cl.upstreamEr = e.status, e.code, cl.streamEr
+	if cl.hold != nil {
+		if spent := cl.runs.refusalAfter(cl.hold); spent != nil {
+			e = spent
+		}
+	}
+	cl.status, cl.errorCode, cl.upstreamEr, cl.budgetHeld = e.status, e.code, cl.streamEr, e.held
+	cl.unserved()
 	e.write(w)
+}
+
+// stopCall answers a call the fleet stop caught between attempts or before its first. One that
+// never reached a deployment spends nothing.
+func (s *Server) stopCall(w http.ResponseWriter, cl *call) {
+	if !cl.called && len(cl.discarded) == 0 {
+		s.limits.Cancel(cl.res)
+		cl.refused = true
+	}
+	cl.status, cl.errorCode = errFleetStopped.status, errFleetStopped.code
+	cl.unserved()
+	errFleetStopped.write(w)
 }
 
 // markServed sets HeaderAttemptedFallbacks on a success answered by a fallback role; called just
@@ -138,9 +164,22 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	if r.Context().Err() != nil {
 		return false
 	}
+	if cl.hold != nil {
+		cl.price = s.price(role.alias)
+		in, out := s.attemptParts(cl, role)
+		if !cl.runs.cover(cl.hold, spendOf(in, out, cl.price), cl.price) {
+			s.log.Info("deployment skipped: run budget", "request_id", cl.id, "deployment", d.ID)
+			return false
+		}
+		cl.emitted, cl.names = 0, nil
+	}
 	d.inflight.Add(1)
 	res := s.attempt(w, r, cl, d)
 	d.inflight.Add(-1)
+	if res.stopped {
+		cl.stopped = true
+		return true
+	}
 	s.counters.attempt(role.alias, d.ID, res.answered)
 	s.streamOutcome(cl, role, d, res)
 	if res.emptyStream {
@@ -148,16 +187,23 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if res.upstreamOK && (!res.answered || res.code == errOverloaded.code) {
 		// the reply was discarded: charge the attempt what it reserved (settled in record)
-		tokens := s.estimate(cl, role)
+		in, out := s.attemptParts(cl, role)
+		tokens := in + out
 		if res.hungUp {
 			tokens = res.usage.total()
+			if cl.hold != nil {
+				in, out = cl.hold.charge(res.usage)
+			}
+		}
+		if cl.hold != nil {
+			cl.runs.charge(cl.hold, spendOf(in, out, cl.price))
 		}
 		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: tokens})
 	}
 	if res.answered {
 		cl.status, cl.errorCode, cl.servedRole, cl.deployment = res.status, res.code, role.alias, d.ID
 		cl.usage, cl.ttft, cl.upstreamEr, cl.lengthStop = res.usage, res.ttft, res.upstreamErr, res.lengthStop
-		cl.budget = res.budget
+		cl.budget, cl.toolCalls = res.budget, res.toolCalls
 		if res.broken != "" {
 			// the caller got a 200 and then an error event: the record says the call failed
 			cl.status, cl.errorCode = http.StatusBadGateway, codeStreamBroken

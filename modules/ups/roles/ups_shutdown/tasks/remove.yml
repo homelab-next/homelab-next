@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Takes away what main installed, only where the unit carries this role's marker. Stop files are never
+# removed: only the operator does that.
+- name: Look for this role's unit
+  ansible.builtin.stat:
+    path: "{{ ups_shutdown_unit_dir }}/{{ ups_shutdown_unit }}"
+  register: ups_shutdown_unit_file
+
+- name: Read it
+  ansible.builtin.slurp:
+    src: "{{ ups_shutdown_unit_dir }}/{{ ups_shutdown_unit }}"
+  register: ups_shutdown_unit_text
+  when: ups_shutdown_unit_file.stat.exists
+
+- name: Remove what was installed
+  when:
+    - ups_shutdown_unit_file.stat.exists
+    - ups_shutdown_marker in ups_shutdown_unit_text.content | b64decode
+  block:
+    - name: Stop and disable the runner
+      ansible.builtin.command:
+        argv: ["{{ ups_shutdown_systemctl_cli }}", disable, --now, "{{ ups_shutdown_unit }}"]
+      changed_when: true
+
+    - name: Remove the runner's files (the unit last, so a half remove runs again)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ ups_shutdown_config_file }}"
+        - "{{ ups_shutdown_plan_file }}"
+        - "{{ ups_shutdown_login_file }}"
+        - "{{ ups_shutdown_ca_file }}"
+        - "{{ ups_shutdown_unit_dir }}/{{ ups_shutdown_unit }}"
+
+    - name: Reload systemd (the unit is gone)
+      ansible.builtin.command:
+        argv: ["{{ ups_shutdown_systemctl_cli }}", daemon-reload]
+      changed_when: true

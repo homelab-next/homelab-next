@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
 // maxReplyBytes bounds a non-streamed upstream reply the gateway reads. The reply is held once
@@ -62,6 +64,8 @@ type result struct {
 	// deployment may, and if none can this is the caller's answer.
 	unsupported *apiError
 	upstreamOK  bool // the upstream answered 2xx (whatever the gateway then did with the reply)
+	// stopped: the fleet stop came before this attempt was sent
+	stopped bool
 	// upstreamErr: the bounded, scrubbed summary of the upstream's error reply that ended the
 	// call (upstream_error.go); on the usage record when the upstream's refusal was the answer
 	upstreamErr string
@@ -70,6 +74,7 @@ type result struct {
 	broken      string // why a stream failed after part of it reached the caller
 	lengthStop  string // the usage record's length_stop
 	budget      *int   // the thinking budget the attempt was sent with (budget.go)
+	toolCalls   int    // the tool calls the reply emitted (toolcalls.go)
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -130,6 +135,11 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		// this deployment cannot take the request; another one may (design review 4)
 		return result{unsupported: err, reason: err.message}
 	}
+	// every attempt, retry or fallback, is a new upstream request: a stop since the call was
+	// admitted sends none
+	if !s.fleetAdmits(cl.caller) {
+		return result{stopped: true}
+	}
 	cl.called = true
 	at := newAttemptTimer(r.Context(), s.timeout)
 	defer at.stop()
@@ -138,6 +148,11 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		return failed("request: %v", rerr)
 	}
 	s.setUpstreamHeaders(req, d, cl.stream)
+	// the gateway's own span, to an engine in the lab only: a trace id never leaves it
+	// (ADR-0047 decision 2). The caller's header is never forwarded.
+	if tp := cl.run.traceparent(); tp != "" && d.Locality == "local" {
+		req.Header.Set(trace.Header, tp)
+	}
 	client := s.localClient
 	if d.Locality == "cloud" {
 		client = s.cloudClient
@@ -166,6 +181,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		excerpt := uerr.excerpt(s.secrets.upstreamKey(d))
 		s.log.Warn("upstream rejected the request", "request_id", cl.id, "deployment", d.ID,
 			"upstream_status", st, "upstream_error", excerpt)
+		cl.unserved() // an upstream error status costs nothing
 		e.write(w)
 		return result{answered: true, status: st, code: e.code, upstreamErr: excerpt}
 	case st < 200 || st >= 300:
@@ -193,6 +209,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 	case errors.Is(rerr, errOverBudget):
 		// the gateway is holding as many reply bytes as it may: the caller is told so, at once
 		s.log.Warn("reply refused: the in-flight reply budget is spent", "request_id", cl.id, "deployment", d.ID)
+		cl.unserved() // the discarded reply is charged by the caller of this attempt
 		errOverloaded.write(w)
 		return result{answered: true, status: errOverloaded.status, code: errOverloaded.code}
 	case rerr != nil:
@@ -281,9 +298,16 @@ func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
 		u = estimateUsage(cl, replyContentBytes(last(data, vals["choices"])))
 	}
 	cl.markServed(w)
+	if cl.run != nil { // only a bound call's record says how many
+		cl.emitted = replyToolCalls(last(data, vals["choices"]))
+	}
+	if cl.wrapping() {
+		cl.names = replyToolNames(last(data, vals["choices"]))
+	}
+	cl.replying(u)
 	writeParts(w, http.StatusOK, replaceValues(data, vals["model"], open, "model", mustJSON(cl.alias))...)
 	return result{answered: true, status: http.StatusOK, usage: u,
-		lengthStop: replyLengthStop(last(data, vals["choices"]))}
+		lengthStop: replyLengthStop(last(data, vals["choices"])), toolCalls: cl.emitted}
 }
 
 // relayDecisionReply returns a decision backend's reply unchanged (it names no model: there is
@@ -307,6 +331,7 @@ func relayDecisionReply(w http.ResponseWriter, data []byte, cl *call) result {
 		}
 	}
 	cl.markServed(w)
+	cl.replying(u)
 	writeParts(w, http.StatusOK, data)
 	return result{answered: true, status: http.StatusOK, usage: u}
 }

@@ -64,6 +64,11 @@ type dispatch struct {
 // once on the way out (the claim held then, which a retry may have replaced).
 func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved string) {
 	runID := job.RunID
+	// A stop put this admission back in the queue; a later pass may own the row by now.
+	if errors.Is(context.Cause(ctx), errFleetStopped) {
+		sch.release(reserved, runID)
+		return
+	}
 	if err := sch.cfg.Store.UpdateState(runID, store.StateAdmitted, store.StateRunning); err != nil {
 		sch.release(reserved, runID)
 		sch.logf("queue: run=%s cannot mark running: %v", runID, err)
@@ -86,6 +91,12 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		return
 	}
 	job = full
+	// a run queued before the upgrade has none, and without one it would get no token
+	if job.TraceID == "" {
+		if job.TraceID, err = sch.cfg.Store.EnsureTrace(runID); err != nil {
+			sch.logf("queue: run=%s gets no trace: %v", runID, err)
+		}
+	}
 
 	prof, err := sch.resolve(job.AgentKey)
 	if err != nil {
@@ -97,11 +108,32 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		sch.failRunning(runID, reason)
 		return
 	}
+	// A stop file set since the last pass: no session starts.
+	if sch.stopped() {
+		sch.cancelForStop(runID)
+		return
+	}
 	// The job's deadline bounds its whole attempt chain, every max_attempts retry included: it
 	// goes on the context once, here, so a retry gets no fresh budget.
-	ctx, cancel := context.WithTimeout(ctx, sch.jobDeadline())
+	limit, started := sch.runLimit(job, prof)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	if started != nil {
+		ctx = backends.WithStarted(ctx, started)
+	}
+	release := sch.issue(ctx, d)
+	defer release()
+	// the pool asks before every session it starts, a fallover's and the cloud leg's included
+	ctx = backends.WithHalt(ctx, sch.stopped)
+	if spent := sch.refusedCheck(d); spent != nil {
+		ctx = backends.WithSpent(ctx, spent)
+	}
 	res, attempt, outcome, err := sch.attempts(ctx, d, &reserved)
+	// a session that finished as the backstop cancelled it keeps its success
+	over := overBudgetOf(ctx)
+	if over != "" && err != nil && !errors.Is(err, runner.BudgetExhausted) {
+		err = fmt.Errorf("%w (the backstop: %s past the budget): %w", runner.BudgetExhausted, over, err)
+	}
 	if outcome == retryRequeued {
 		requeued = true
 		return
@@ -114,7 +146,26 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	if err != nil {
 		class = classify(ctx, err, res)
 	}
+	// the class of a spent budget stands whatever ended the context after it
+	if err != nil && over != "" {
+		class = store.FailureBudget
+	}
+	if class == store.FailureBudget && errors.Is(err, runner.BudgetExhausted) {
+		name := over
+		if name == "" {
+			name, _ = res.Usage["budget_exhausted"].(string)
+		}
+		if name != "" {
+			if uerr := sch.cfg.Store.SetBudgetExhausted(runID, name); uerr != nil {
+				sch.logf("queue: run=%s cannot record the spent budget: %v", runID, uerr)
+			}
+		}
+	}
 	sch.record(runID, res, err, class)
+	sch.mu.Lock()
+	entry := sch.execs[runID]
+	sch.mu.Unlock()
+	sch.checkCovered(entry, res)
 	if err != nil {
 		sch.fail(ctx, d, res, err, class, attempt)
 		return
@@ -271,6 +322,7 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			Toolsets:   toolsets,
 			Servers:    servers,
 			GatewayTag: tag,
+			Budgets:    sessionBudgets(prof),
 		},
 		usage:    usage,
 		affinity: backends.AffinityOf(prof.BackendAffinity),
@@ -320,12 +372,18 @@ func (sch *Scheduler) attempts(ctx context.Context, d *dispatch, reserved *strin
 		}
 		s := d.session
 		s.UsagePath = attemptUsagePath(d.usage, attempt)
+		s.Trace = traceparent(d.job.TraceID)
 		res, err = sch.cfg.Pool.Call(ctx, s, d.locality, d.affinity, *reserved)
 		if res == nil {
 			res = &backends.Result{}
 		}
+		sch.cfg.Tokens.Scrub(runID, res)
 		if uerr := sch.cfg.Store.UpdateAttempts(runID, attempt); uerr != nil {
 			sch.logf("queue: run=%s cannot record the attempt count: %v", runID, uerr)
+		}
+		if errors.Is(err, backends.ErrStopped) {
+			sch.cancelForStop(runID)
+			return res, attempt, retryStop, err
 		}
 		if err == nil || attempt >= maxAttempts || !mayRetryAttempt(ctx, err) {
 			// Another attempt was due and the job's deadline ended it: that is the class, whatever
@@ -365,6 +423,10 @@ func (sch *Scheduler) retryGate(ctx context.Context, d *dispatch, reserved *stri
 		}
 	}
 	if ctx.Err() != nil {
+		return retryStop
+	}
+	if sch.stopped() {
+		sch.cancelForStop(runID)
 		return retryStop
 	}
 	cur, err := sch.cfg.Store.GetJob(runID)
@@ -512,7 +574,7 @@ func (sch *Scheduler) fail(ctx context.Context, d *dispatch, res *backends.Resul
 			retry = retryOf(job)
 		}
 	}
-	if retry == nil && errors.Is(ctx.Err(), context.Canceled) && !spentSessionBudget(callErr) && attempt <= 1 &&
+	if retry == nil && errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), errFleetStopped) && !spentSessionBudget(callErr) && attempt <= 1 &&
 		job.RetryOfRunID == "" && !sch.identicalQueued(job) {
 		// The controller is shutting down (an operator's cancel moved the row first, so its CAS
 		// below loses and nothing is created): the job ran into no fault of its own. Bounded like

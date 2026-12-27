@@ -180,6 +180,10 @@ class NutSession:
         self.tls = False
         self.sock: socket.socket = socket.create_connection((host, port), timeout=timeout)
 
+    def renew(self, timeout: float) -> None:
+        """A new deadline, for a session that is held open."""
+        self._deadline = self._clock() + timeout
+
     def _remaining(self) -> float:
         left = self._deadline - self._clock()
         if left <= 0:
@@ -388,16 +392,21 @@ def unreadable(name: str, code: str, prefix: str = "") -> Draft:
 
 
 # ---------------------------------------------------------------- the collector
+def client_context(ca_file: str | None) -> ssl.SSLContext:
+    """What :meth:`NutSession.starttls` takes: the server verified, TLS 1.2 or later."""
+    context = ssl.create_default_context(cafile=ca_file)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def _tls_context(spec: SourceSpec, ctx: CollectContext) -> ssl.SSLContext:
     from .collectors import CollectError, _inside
 
     ca = spec.mapping.get("ca_file")
     try:
-        context = ssl.create_default_context(cafile=str(_inside(ctx.root, str(ca))) if ca else None)
+        return client_context(str(_inside(ctx.root, str(ca))) if ca else None)
     except (OSError, ssl.SSLError) as exc:
         raise CollectError(f"source {spec.id}: ca_file: {exc}") from None
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
-    return context
 
 
 def _endpoint(spec: SourceSpec, ctx: CollectContext) -> tuple[str, int]:

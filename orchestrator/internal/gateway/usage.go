@@ -63,6 +63,13 @@ type UsageRecord struct {
 	// ended the reasoning: the engine's reply does not tell.
 	ThinkingBudgetTokens *int       `json:"thinking_budget_tokens,omitempty"`
 	TLP                  *TLPRecord `json:"tlp"`
+	// BudgetPhase is "wrap-up" on a call of a run served in wrap-up, and WrapUpViolation says
+	// that its reply broke wrap-up's bounds (ADR-0047 decision 7). Absent from every other record.
+	BudgetPhase     string `json:"budget_phase,omitempty"`
+	WrapUpViolation bool   `json:"wrap_up_violation,omitempty"`
+	// BudgetHeld marks a run_budget_exhausted refusal made only because calls of the run in
+	// flight hold the rest: the budget is not spent. Absent from every other record.
+	BudgetHeld bool `json:"budget_held,omitempty"`
 	// Count is how many decisions the record stands for: 1, or for an aggregated refusal the
 	// identical refusals within its second (AppendRefusal: every field but ts, turn_id and
 	// duration_ms is the same).
@@ -71,6 +78,43 @@ type UsageRecord struct {
 	// MaxHeldRefusalsPerKey distinct kinds held at once: count is per key and error_code only,
 	// gateway_tag is null, and its other fields are those of the first refusal folded into it.
 	AggregatedOverflow bool `json:"aggregated_overflow"`
+	// TraceFields are the call's trace (ADR-0047 decision 3): all five on a call by a key bound
+	// to run tokens, none on any other.
+	*TraceFields
+	// TripFields are a honeytoken or lab-credential trip's (honeytoken.go), else absent.
+	*TripFields
+}
+
+// TraceFields are the trace fields of the neutral turn record. TraceVerified says a run token
+// bound the trace; without it the ids are only what the caller said. ParentSpanID is the
+// caller's span, SpanID the gateway's.
+type TraceFields struct {
+	TraceID       *string `json:"trace_id"`
+	SpanID        *string `json:"span_id"`
+	ParentSpanID  *string `json:"parent_span_id"`
+	TraceVerified bool    `json:"trace_verified"`
+	ToolCalls     int     `json:"tool_calls"`
+}
+
+// merged is the trace fields of one record that counts a and b: what differs between them is
+// left out, so the record says nothing that is not true of both.
+func (a *TraceFields) merged(b *TraceFields) *TraceFields {
+	if a == nil || b == nil {
+		return nil
+	}
+	m := *a
+	same := func(x, y *string) bool { return x == y || x != nil && y != nil && *x == *y }
+	if !same(a.TraceID, b.TraceID) {
+		m.TraceID, m.TraceVerified = nil, false
+	}
+	if !same(a.SpanID, b.SpanID) {
+		m.SpanID = nil
+	}
+	if !same(a.ParentSpanID, b.ParentSpanID) {
+		m.ParentSpanID = nil
+	}
+	m.TraceVerified = m.TraceVerified && b.TraceVerified
+	return &m
 }
 
 // The two values of a usage record's length_stop.
@@ -257,9 +301,14 @@ func (u *UsageLog) enqueue(lane int, r UsageRecord, answered time.Time) error {
 	return nil
 }
 
-// merge counts one more refusal into a held record, which is owed from the earliest of them.
-func (h *heldRefusal) merge(answered time.Time) {
+// merge counts one more refusal, r, into a held record, which is owed from the earliest of them.
+func (h *heldRefusal) merge(r UsageRecord, answered time.Time) {
 	h.rec.Count++
+	h.rec.TraceFields = h.rec.TraceFields.merged(r.TraceFields)
+	// only trips are merged across tags (refusalKey)
+	if h.rec.GatewayTag != nil && (r.GatewayTag == nil || *r.GatewayTag != *h.rec.GatewayTag) {
+		h.rec.GatewayTag = nil
+	}
 	if answered.Before(h.answered) {
 		h.answered = answered
 	}
@@ -270,6 +319,20 @@ func (h *heldRefusal) merge(answered time.Time) {
 // included), so a merged record says nothing that is not true of every refusal it counts.
 func refusalKey(r UsageRecord) string {
 	r.TS, r.TurnID, r.DurationMS, r.Count = "", "", 0, 0
+	if r.TripFields != nil {
+		// the tag is the caller's to choose, so it does not split trips; an unverified trace id
+		// neither (the merged record drops what differs)
+		r.GatewayTag = nil
+		if r.TraceFields != nil && !r.TraceVerified {
+			r.TraceFields = nil
+		}
+	}
+	if r.TraceFields != nil {
+		// every call has spans of its own: they would keep a refused run from being aggregated
+		t := *r.TraceFields
+		t.SpanID, t.ParentSpanID = nil, nil
+		r.TraceFields = &t
+	}
 	return string(mustJSON(r))
 }
 
@@ -287,10 +350,13 @@ func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 	u.aggMu.Lock()
 	defer u.aggMu.Unlock()
 	if h := u.agg[k]; h != nil {
-		h.merge(answered)
+		h.merge(r, answered)
 		return
 	}
-	overflow := u.aggPerKy[r.Key] >= MaxHeldRefusalsPerKey
+	// a trip is never folded into another refusal's record, which would lose it: its kinds are
+	// few (the planted tokens, a key, a role, a verified trace), so it is outside the per-key cap
+	trip := r.TripFields != nil
+	overflow := !trip && u.aggPerKy[r.Key] >= MaxHeldRefusalsPerKey
 	if overflow {
 		code := ""
 		if r.ErrorCode != nil {
@@ -298,16 +364,17 @@ func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 		}
 		k = "overflow\x00" + r.Key + "\x00" + code
 		if h := u.agg[k]; h != nil {
-			h.merge(answered)
+			h.merge(r, answered)
 			return
 		}
 		r.GatewayTag, r.AggregatedOverflow = nil, true
-	} else {
+	} else if !trip {
 		u.aggPerKy[r.Key]++
 	}
 	r.Count = 1
 	u.aggSeq++
-	u.agg[k] = &heldRefusal{rec: r, since: time.Now(), answered: answered, seq: u.aggSeq, overflow: overflow}
+	u.agg[k] = &heldRefusal{rec: r, since: time.Now(), answered: answered, seq: u.aggSeq,
+		overflow: overflow || trip} // neither was counted in aggPerKy
 }
 
 // releaseRefusals queues the held refusal records older than refusalHold (all of them when all).

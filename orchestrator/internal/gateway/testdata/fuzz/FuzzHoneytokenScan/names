@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("see a1.c.test and www.a2.C.Test./x")

@@ -459,3 +459,11 @@ func (c *Claims) canonical() []byte {
 	out, _ := json.Marshal((*wireClaims)(c))
 	return out
 }
+
+// ValidBudgets reports whether a run token can carry b: the rules MintRunToken holds the budgets
+// claim to, so a site's budgets are refused when they are loaded, not when a run starts.
+func ValidBudgets(b Budgets) bool {
+	c := Claims{Audience: AudienceGateway, KeyID: "k", RunID: "r", Profile: "profile:p",
+		TraceID: strings.Repeat("1", traceIDChars), IssuedAt: 1, Expires: 2, Budgets: b}
+	return c.valid()
+}

@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import functools
 import json
 import os
@@ -93,6 +94,7 @@ from homelabnext._mcp_serve import sigterm_ends_at_once
 from homelabnext.notify.ceiling import ceiling_arg
 from homelabnext.registry.model import RegistryError, load
 
+from ..registry.model import STANDINGS
 from . import catalog, messages
 from .model import parse_iso, sources_from_registry
 from .views import ViewsError, ViewsUnreadable, build_status, load_views
@@ -633,7 +635,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     except RegistryError as exc:
         print(f"hnx status: {exc}", file=sys.stderr)
         return 2
-    specs = sources_from_registry(reg)
+    specs = _drill_specs(reg, sources_from_registry(reg))
     try:
         specs = _power_specs(args, specs)
     except ValueError as exc:
@@ -941,6 +943,18 @@ def _serve(srv, store) -> None:
     finally:
         stop.set()
         srv.server_close()
+
+
+def _drill_specs(reg, specs):
+    """``specs`` with each ``drill-records`` source told the registry's stateful rows, so that one
+    never drilled is shown (:func:`homelabnext.status.mapping.drill_records`)."""
+    rows = sorted(r.name for r in reg.rows(*STANDINGS) if r.recovery)
+    return [
+        dataclasses.replace(s, mapping={**s.mapping, "rows": rows})
+        if rows and s.mapping.get("builtin") == "drill-records"
+        else s
+        for s in specs
+    ]
 
 
 def _power_specs(args, specs):

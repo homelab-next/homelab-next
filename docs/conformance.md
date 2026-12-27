@@ -114,7 +114,7 @@ def _(store):  # the subject: any implementation of the Protocol
 
 ## Contract versions
 
-Every suite has a `version` (`MAJOR.MINOR.PATCH`, `1.0.0` for all of them today); its first two
+Every suite has a `version` (`MAJOR.MINOR.PATCH`, `1.0.0` for most of them); its first two
 parts are the **contract version** ([ADR-0041](adr/0041-capability-contracts-are-versioned.md)).  A check
 says where it sits in that history, and a protocol module does the same for its members:
 
@@ -135,7 +135,7 @@ contract version.  A version above `Suite.version`, not `MAJOR.MINOR`, or that n
 (`versions.minors`), that the lock lacks or marks `removed`, is misconfiguration, exit `2`.
 Each run in the JSON result and each capability in the report carries `contract_version`,
 `suite_version` and `suite_digest` (the suite's import closure; `suite_sha256` stays the file's hash), all optional
-fields of `homelabnext.conform.report/1`, so an older report still reads.  No suite uses a tag yet: every check is `1.0`.
+fields of `homelabnext.conform.report/1`, so an older report still reads.  The first tags are `1.1`: the `trace-context` and `run-budgets` checks of `inference`, and the fleet stop, run budgets and run traces of `orchestration` (`FleetStop`, `Budgets`, `Tracing` and nine `orchestration-features` checks); every other check is `1.0`.
 
 ### The CI matrix
 
@@ -302,8 +302,8 @@ launcher's rules) and
 `orchestration-features`. The last one holds the optional features of the `orchestration`
 contract (clauses f-j): priority ordering (a SHOULD, needing a reported limit), shadow runs on the
 shadow lane only with one unfinished per job, placement constraints (tags, minimum context,
-exclusive), local-only jobs never re-run on cloud, and a run list with each run once in its
-state. Each of its checks requires its own feature, so a target that declares none of them skips
+exclusive), local-only jobs never re-run on cloud, a run list with each run once in its
+state, the fleet stop, run budgets and run traces. Each of its checks requires its own feature, so a target that declares none of them skips
 the suite ([orchestration-controller.md](orchestration-controller.md)). It is a suite of its own
 because the `orchestration` suite would reach the 24-check ceiling with these checks. Its priority check is a
 `should` (ordering is observable only while one slot is free), so its defect, a queue served first

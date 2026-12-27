@@ -365,3 +365,46 @@ def test_the_adapter_and_the_record_share_one_name_rule():
             (turn,) = turn_from_record(records()[0] | {field: value}, ["run-0001"])
             assert turn_problems(turn) == [], (field, value)
             assert turn[key] == (value if is_name(key, value) else None), (field, value)
+
+
+# --- the trace fields (ADR-0047 decision 3) -----------------------------------------------------
+
+TRACE = {
+    "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "span_id": "00f067aa0ba902b7",
+    "parent_span_id": "b7ad6b7169203331",
+    "trace_verified": True,
+    "tool_calls": 2,
+}
+_REC = {"gateway_tag": "run-1", "turn_id": "r1", "ts": "2026-01-01T00:00:00Z", "status": 200}
+
+
+def test_a_record_with_trace_fields_keeps_all_five():
+    (turn,) = turn_from_record({**_REC, **TRACE}, ["run-1"])
+    assert {k: turn[k] for k in TRACE} == TRACE
+    assert turn_problems(turn) == []
+    (plain,) = turn_from_record(_REC, ["run-1"])
+    assert not set(TRACE) & set(plain)
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("trace_id", "0" * 32),
+        ("trace_id", "4BF92F3577B34DA6A3CE929D0E0E4736"),
+        ("span_id", "example"),
+        ("parent_span_id", 7),
+        ("tool_calls", -1),
+    ],
+)
+def test_a_trace_value_outside_its_kind_is_null(key, value):
+    (turn,) = turn_from_record({**_REC, **TRACE, key: value}, ["run-1"])
+    assert turn[key] is None
+    assert turn["trace_verified"] is (key != "trace_id")
+    assert turn_problems(turn) == []
+
+
+def test_refusals_counted_together_carry_the_trace_on_every_turn():
+    rec = {**_REC, **TRACE, "status": 403, "count": 2, "span_id": None, "tool_calls": 0}
+    turns = turn_from_record(rec, ["run-1"])
+    assert [t["trace_id"] for t in turns] == [TRACE["trace_id"]] * 2

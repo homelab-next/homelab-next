@@ -1,0 +1,13 @@
+{
+  "schema": "homelabnext.detections.fixture/v1",
+  "spdx": "Apache-2.0",
+  "name": "lookalike-zone",
+  "description": "a zone that only ends in the same letters",
+  "event": {
+    "dns": {
+      "question": {
+        "name": "releases.notcanary.example.com"
+      }
+    }
+  }
+}

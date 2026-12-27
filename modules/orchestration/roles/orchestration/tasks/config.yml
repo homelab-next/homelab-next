@@ -98,6 +98,32 @@
     state: absent
   when: orchestration_gateway_usage_key_ref == ''
 
+- name: Write the run tokens' signing keys (root's, the unit takes them as credentials)
+  ansible.builtin.copy:
+    dest: "{{ orchestration_config_dir }}/run-token-{{ item.kid }}.key"
+    content: "{{ lookup('hnx_secret', item.secret) }}\n"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0600"
+  loop: "{{ orchestration_run_token_keys }}"
+  loop_control:
+    label: "{{ item.kid }}"
+  register: orchestration_run_token_files
+  no_log: true
+  diff: false
+
+- name: Write the backstop's telemetry reader key (root's)
+  ansible.builtin.copy:
+    dest: "{{ orchestration_config_dir }}/run-usage.key"
+    content: "{{ lookup('hnx_secret', orchestration_run_usage_key_ref) }}\n"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0600"
+  register: orchestration_run_usage_file
+  no_log: true
+  diff: false
+  when: orchestration_run_usage_gateway_url != ''
+
 - name: Copy the MCP catalog
   ansible.builtin.copy:
     src: "{{ orchestration_grants_catalog_src }}"
