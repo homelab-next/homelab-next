@@ -64,6 +64,8 @@ type result struct {
 	// deployment may, and if none can this is the caller's answer.
 	unsupported *apiError
 	upstreamOK  bool // the upstream answered 2xx (whatever the gateway then did with the reply)
+	// stopped: the fleet stop came before this attempt was sent
+	stopped bool
 	// upstreamErr: the bounded, scrubbed summary of the upstream's error reply that ended the
 	// call (upstream_error.go); on the usage record when the upstream's refusal was the answer
 	upstreamErr string
@@ -132,6 +134,11 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 	if err != nil {
 		// this deployment cannot take the request; another one may (design review 4)
 		return result{unsupported: err, reason: err.message}
+	}
+	// every attempt, retry or fallback, is a new upstream request: a stop since the call was
+	// admitted sends none
+	if !s.fleetAdmits(cl.caller) {
+		return result{stopped: true}
 	}
 	cl.called = true
 	at := newAttemptTimer(r.Context(), s.timeout)

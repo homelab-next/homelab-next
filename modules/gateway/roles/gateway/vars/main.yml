@@ -6,6 +6,9 @@ gateway_container_config_dir: /etc/llm-gateway
 gateway_container_state_dir: /var/lib/llm-gateway
 gateway_container_port: 4100
 gateway_config_file: gateway.json
+gateway_container_fleet_stop_dir: /etc/llm-gateway-fleet-stop
+# the gateway's own stop flag, where it keeps it by default: beside the usage file
+gateway_fleet_stop_flag: "{{ gateway_data_root }}/state/fleet-stop.flag"
 gateway_prompt_check_file: prompt-check.json
 gateway_prompt_check_keys: [mode, max_bytes, raw_log_max_lines, raw_log_max_share, raw_log_share_min_lines, denylist, allow, hold_max_items]
 # the hold and release folders are mounted at their host paths, so one settings file serves the

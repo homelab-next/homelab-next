@@ -41,6 +41,7 @@ class _Fake(http.server.BaseHTTPRequestHandler):
     refuse = False
     hits: ClassVar[list[dict]] = []
     status: ClassVar[int] = 200
+    error_code: ClassVar[str | None] = None
     raw: ClassVar[bytes | None] = None
     gate: ClassVar[threading.Event | None] = None
     first_sent: ClassVar[threading.Event] = threading.Event()
@@ -76,7 +77,9 @@ class _Fake(http.server.BaseHTTPRequestHandler):
             }
         )
         if self.status != 200:
-            return self._send(self.status, {"error": {"message": "refused"}})
+            return self._send(
+                self.status, {"error": {"message": "refused", "code": self.error_code}}
+            )
         if self.raw is not None:
             return self._send(200, self.raw)
         if body.get("stream") and self.gate is not None:
@@ -340,6 +343,17 @@ def test_a_gateway_auth_failure_is_a_502_not_a_wrong_token(stack):
     assert code == 502 and b"upstream_auth_failed" in body
     _Fake.status = 403
     assert chat(url)[0] == 502
+
+
+def test_a_fleet_stop_is_passed_through_not_called_an_auth_failure(stack):
+    _, url = stack
+    _Fake.status = 403
+    _Fake.error_code = "fleet_stopped"
+    try:
+        code, body = chat(url)
+    finally:
+        _Fake.error_code = None
+    assert code == 403 and json.loads(body)["error"]["code"] == "fleet_stopped"
 
 
 def test_a_non_json_upstream_200_is_a_502(stack):

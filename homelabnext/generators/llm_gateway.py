@@ -22,6 +22,12 @@ is no default: ``required`` refuses a profile's calls at once, so it is for a si
 controller mints tokens.  A key under ``keys:`` may set ``run_binding`` (a backend-level key:
 ``optional``).  Without the block nothing about run tokens is rendered.
 
+**The fleet stop key** (ADR-0047 decision 11): ``fleet_stop: {stop_key: secret:...}`` renders
+``fleet_stop_key_env``, the key that may stop this gateway and read its stop, and nothing else.
+A key under ``keys:`` may set ``agent: true``: the stop counts it as an agent's (as a profile's key
+and a key with ``run_binding`` are).  ``render`` and ``--check`` list both kinds by alias.
+Without the block nothing is rendered.
+
 Rules enforced at render time (a violation raises :class:`GatewaySpecError`, nothing is written):
 
 * **No cross-provider fallback on an agent role, and no cloud anywhere behind a local-only one.**
@@ -213,6 +219,8 @@ class Key:
     tlp_ceiling: tlp.Label = tlp.Label.RED
     #: ``required``, ``optional`` or ``none`` (ADR-0047 decision 5), "" when not rendered
     run_binding: str = ""
+    #: a spec key's ``agent: true``: the fleet stop counts it as an agent's (ADR-0047 decision 11)
+    agent: bool = False
 
 
 @dataclass
@@ -235,6 +243,8 @@ class Spec:
     controller: ControllerRef | None = None
     #: the telemetry reader's key (``telemetry_reader.key``, a secret reference), or None
     telemetry_reader: str | None = None
+    #: the fleet stop key (``fleet_stop.stop_key``, a secret reference), or None
+    fleet_stop_key: str | None = None
     #: role -> its TLP ceiling as the gateway holds it (:func:`role_ceilings`); a role absent here
     #: is read as clear (:func:`ceiling_of`)
     ceilings: dict[str, tlp.Label] = field(default_factory=dict)
@@ -571,6 +581,7 @@ def spec_from_dict(
         "roles", "profiles", "registry", "domain", "svc_label", "admin_key", "database_url",
         "backends", "local_only", "keys", "serving", "name", "controller",
         "telemetry_reader", "conformance", "run_tokens",
+        "fleet_stop",
     }  # fmt: skip
     spec_name = doc.get("name", "")
     if spec_name != "" and not (isinstance(spec_name, str) and SLUG_RE.match(spec_name)):
@@ -822,6 +833,8 @@ def spec_from_dict(
             binding = ""
         if binding and "run_tokens" not in doc:
             problems.append(f"{where}: run_binding needs the run_tokens block")
+        if "agent" in k and not isinstance(k["agent"], bool):
+            problems.append(f"{where}: agent must be true or false")
         for rn in rs:
             if tier == "local-only":
                 local_only.setdefault(rn, f"key {k['name']} is data_tier local-only")
@@ -836,6 +849,7 @@ def spec_from_dict(
                 max_tokens=lim.get("max_tokens"),
                 thinking_budget_tokens=k.get("thinking_budget_tokens"),
                 run_binding=binding,
+                agent=k.get("agent") is True,
                 tlp_ceiling=ceiling,
             )
         )
@@ -873,6 +887,17 @@ def spec_from_dict(
     if reader is not None:
         others["telemetry_reader.key"] = reader
     others |= {f"run_tokens.keys.{kid}": ref for kid, ref in run_keys.items()}
+    stop_key = None
+    if "fleet_stop" in doc:
+        raw_stop = doc["fleet_stop"]
+        if not isinstance(raw_stop, Mapping) or set(raw_stop) != {"stop_key"}:
+            problems.append(
+                "fleet_stop takes stop_key (a secret: reference for the key that may only stop)"
+            )
+        else:
+            stop_key = others["fleet_stop.stop_key"] = _secret(
+                "fleet_stop.stop_key", raw_stop["stop_key"], problems
+            )
     problems += _secret_collisions(keys, admin_key, backends, others)
     test_only = _conformance(
         doc.get("conformance"), conformance, conformance_host, service_domain, problems
@@ -898,6 +923,7 @@ def spec_from_dict(
         registry_hosts=frozenset(registry_hosts),
         controller=controller,
         telemetry_reader=reader,
+        fleet_stop_key=stop_key,
         raw_roles=dict(raw_roles) if isinstance(raw_roles, Mapping) else {},
         conformance=test_only,
         run_token_keys=run_keys,
@@ -1355,6 +1381,7 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
                 else {}
             ),
             **({"run_binding": k.run_binding} if k.run_binding else {}),
+            **({"agent": True} if k.agent else {}),
             "owner": k.owner or k.name,
             "data_tier": k.data_tier,
             "tlp_ceiling": str(k.tlp_ceiling),
@@ -1385,6 +1412,8 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
         }
         doc["run_binding_required_from"] = spec.run_binding_required_from
         doc |= spec.run_wrap_up
+    if spec.fleet_stop_key is not None:  # only a spec with fleet_stop: else unchanged
+        doc["fleet_stop_key_env"] = secret_env_name(spec.fleet_stop_key)
     if spec.conformance is not None:  # contract R14
         doc["conformance_only"] = True
     return doc
@@ -1664,6 +1693,11 @@ def _audit_neutral(text: str, hosts: set[str], strict: Mapping[str, str], spec: 
             if isinstance(doc.get("run_token_keys"), Mapping)
             else []
         ),
+        *(
+            [("fleet_stop_key_env", doc["fleet_stop_key_env"])]
+            if "fleet_stop_key_env" in doc
+            else []
+        ),
     ]:
         client.setdefault(str(env), []).append(who)
     for env, whos in sorted(client.items()):
@@ -1708,6 +1742,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
     for name in (
         "version", "name", "admin_key_env", "telemetry_reader", "run_token_keys",
         "run_binding_required_from", "run_wrap_up_turns", "run_wrap_up_reserve_tokens",
+        "fleet_stop_key_env",
     ):  # fmt: skip
         if not _same(doc.get(name), want.get(name)):
             problems.append(f"{name} must be {json.dumps(want.get(name))}, the spec's")
@@ -1747,7 +1782,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             have, w = have_keys[alias].get(name), want_keys[alias][name]
             if not _same(have, w):
                 problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
-        for name in ("thinking_budget_tokens", "run_binding"):
+        for name in ("thinking_budget_tokens", "run_binding", "agent"):
             have, w = (k[alias].get(name) for k in (have_keys, want_keys))
             if not _same(have, w):
                 problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
@@ -1772,6 +1807,25 @@ def _host(url: Any) -> str:
 
 
 # ---------------------------------------------------------------------------- CLI
+def fleet_report(spec: Spec) -> list[str]:
+    """Who a fleet stop at scope ``agents`` refuses, by alias, as ``fleet.go`` judges a key; empty
+    for a spec without ``fleet_stop``."""
+    if spec.fleet_stop_key is None:
+        return []
+    agents = [
+        k.name
+        for k in spec.keys
+        if k.owner.startswith("profile:") or k.agent or k.run_binding in ("required", "optional")
+    ]
+    services = [k.name for k in spec.keys if k.name not in agents]
+    return [
+        "gateway: fleet stop: agents' keys (refused at scope agents): "
+        + (", ".join(sorted(agents)) or "none"),
+        "gateway: fleet stop: services' keys (refused at scope all only): "
+        + (", ".join(sorted(services)) or "none"),
+    ]
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="hnx gen gateway",
@@ -1834,10 +1888,14 @@ def main(argv: Iterable[str] | None = None) -> int:
             return 1
         also = " and the controller's backends agree with it" if spec.controller else ""
         print(f"gateway: {len(files)} files match {args.spec} and pass the locality audit{also}")
+        for line in fleet_report(spec):
+            print(line)
         return 0
     res = write_tree(out, files)
     pruned = f", pruned {len(res.pruned)}" if res.pruned else ""
     print(f"gateway: wrote {len(res.written)}, unchanged {len(res.unchanged)}{pruned} in {out}")
+    for line in fleet_report(spec):
+        print(line)
     return 0
 
 

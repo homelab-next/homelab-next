@@ -11,6 +11,8 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
+    - name: A run that starts the gateway keeps its fleet stop
+      ansible.builtin.include_tasks: fleet_stop_kept.yml
     - name: Validate and record the bump (compose_app upgrade)
       ansible.builtin.include_role:
         name: compose_app
@@ -21,6 +23,7 @@
         compose_app_owner: "{{ gateway_app.compose_app_owner }}"
         compose_app_group: "{{ gateway_app.compose_app_group }}"
         compose_app_spec: "{{ gateway_app.compose_app_spec }}"
+        compose_app_bind_extra: "{{ gateway_app.compose_app_bind_extra | default([]) }}"
         compose_app_upgrade_service: gateway
         compose_app_upgrade_tag: "{{ gateway_target_image.split('@')[0].rsplit(':', 1)[1] }}"
         compose_app_upgrade_digest: "{{ gateway_target_image.split('@')[1] }}"

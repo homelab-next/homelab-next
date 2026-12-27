@@ -144,10 +144,15 @@ func (s *Switch) Stop() error {
 	return nil
 }
 
-// Start clears the flag. The stop file stays: only root on the host removes it.
+// Start clears the flag. The stop file stays: only root on the host removes it. A flag whose
+// removal fails half-way may be gone while the caller is told that the fleet stays stopped: this
+// process then holds the stop itself, until a Start succeeds.
 func (s *Switch) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if set, err := s.flag.IsSet(); set || err != nil {
+		s.unstored.Store(true)
+	}
 	if err := s.flag.Clear(); err != nil {
 		return err
 	}
@@ -206,14 +211,18 @@ func (f FileFlag) IsSet() (bool, error) {
 	}
 }
 
-// Set creates the file: a rename of a written one, so a crash leaves it there or not.
-func (f FileFlag) Set() error {
+// Set creates the file.
+func (f FileFlag) Set() error { return f.write("stopped\n") }
+
+// write puts content at the flag's name: a rename of a written file, so a crash leaves the old
+// state or the new one.
+func (f FileFlag) write(content string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(f.Path), ".stop-flag-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name()) // gone already after the rename
-	_, werr := tmp.WriteString("stopped\n")
+	_, werr := tmp.WriteString(content)
 	if err := errors.Join(werr, tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}

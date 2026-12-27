@@ -1886,3 +1886,61 @@ def test_the_audit_refuses_an_edited_run_token_setting(tmp_path, path, value):
     files[gw.NEUTRAL] = json.dumps(doc)
     del files[gw.NEUTRAL_MARKER]
     assert [p for p in gw.audit(files, spec) if "the spec's" in p]
+
+
+# ------------------------------------------------------------- the fleet stop key (ADR-0047)
+
+STOP_BLOCK = {"stop_key": "secret:llm-gateway/fleet-stop-key"}
+
+
+def test_the_fleet_stop_key_is_rendered_only_for_a_spec_that_has_it(tmp_path):
+    plain = gw.render_file(make_spec(tmp_path))[gw.NEUTRAL]
+    assert "fleet_stop_key_env" not in plain
+    path = make_spec(tmp_path, fleet_stop=STOP_BLOCK)
+    files = gw.render_file(path)
+    doc = json.loads(files[gw.NEUTRAL])
+    assert doc.pop("fleet_stop_key_env") == "HNX_SECRET_LLM_GATEWAY_FLEET_STOP_KEY"
+    assert doc == json.loads(plain)
+    spec = gw.load_spec(path)
+    assert gw.audit(files, spec) == []
+    # a hand edit that drops the key, or gives it another credential's variable, is refused
+    for edit in (None, doc["admin_key_env"]):
+        changed = json.loads(files[gw.NEUTRAL])
+        changed.pop("fleet_stop_key_env")
+        if edit:
+            changed["fleet_stop_key_env"] = edit
+        assert gw.audit({**files, gw.NEUTRAL: json.dumps(changed)}, spec)
+
+
+@pytest.mark.parametrize(
+    "block, words",
+    [
+        ({}, "takes stop_key"),
+        ({**STOP_BLOCK, "start_key": "secret:x/y"}, "takes stop_key"),
+        (None, "takes stop_key"),
+        ({"stop_key": "a-literal"}, "secret:<name> reference"),
+        ({"stop_key": "secret:llm-gateway/admin-key"}, "use the same secret"),
+    ],
+)
+def test_a_bad_fleet_stop_block_is_refused(tmp_path, block, words):
+    with pytest.raises(gw.GatewaySpecError, match=words):
+        gw.load_spec(make_spec(tmp_path, fleet_stop=block))
+
+
+def test_a_key_marked_agent_is_rendered_and_listed_as_an_agents(tmp_path):
+    keys = spec_doc()["keys"]
+    assert not any("agent" in k for k in json.loads(
+        gw.render_file(make_spec(tmp_path, fleet_stop=STOP_BLOCK))[gw.NEUTRAL])["keys"])  # fmt: skip
+    keys[0]["agent"] = True
+    path = make_spec(tmp_path, keys=keys, fleet_stop=STOP_BLOCK)
+    files = gw.render_file(path)
+    rows = {k["alias"]: k for k in json.loads(files[gw.NEUTRAL])["keys"]}
+    assert rows["local-agent"]["agent"] is True and "agent" not in rows["cloud-tool"]
+    spec = gw.load_spec(path)
+    assert gw.audit(files, spec) == []
+    agents, services = gw.fleet_report(spec)
+    assert agents.endswith("local-agent") and services.endswith("cloud-tool")
+    assert gw.fleet_report(gw.load_spec(make_spec(tmp_path, keys=keys))) == []
+    keys[0]["agent"] = "yes"
+    with pytest.raises(gw.GatewaySpecError, match="agent must be true or false"):
+        gw.load_spec(make_spec(tmp_path, keys=keys))

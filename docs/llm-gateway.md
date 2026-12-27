@@ -1,6 +1,6 @@
 ---
 summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:692fedad29067095
+summary_of: outline:sha256:d1c169ada57e8ba6
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -230,6 +230,75 @@ has no budget and is served as before.
 - **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what
   holds then. At most 65536 runs are held. When full, only runs whose token has expired are
   forgotten; a new run is otherwise refused with a 503 `run_budget_unavailable`.
+
+## Fleet stop
+
+One switch for every agent's model traffic
+([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md) decision 11). It is **off**
+unless the site sets it up; without it, `gateway.json`, the compose file and the routes are as
+before.
+
+```yaml
+fleet_stop:                                   # in the spec
+  stop_key: secret:llm-gateway/fleet-stop     # may stop and read status, nothing else
+```
+
+The role takes `gateway_fleet_stop_dir` (use `/etc/hnx-fleet-stop`, the directory every point on a
+host shares; never under `/etc/hnx`). The spec's key needs it; the directory alone gives the stop
+file and no routes. The binary's flags are `-fleet-stop-file` and `-fleet-stop-flag` (by default
+`fleet-stop.flag` beside the usage file).
+
+**While stopped** a refused call is 403 `fleet_stopped`, in the protocol's own error form, right
+after authentication and before the run-token checks and the in-flight cap. It reaches no upstream
+and spends nothing.
+
+| Scope | Refused | Served |
+|---|---|---|
+| `agents` (default) | keys owned by a profile, keys with `run_binding` (`required` or `optional`), keys marked `agent: true` | service, admin and telemetry keys |
+| `all` | those and every service key | admin and telemetry keys |
+
+A key that carries agent traffic without a run token is served at scope `agents` unless its spec
+entry says `agent: true`; `render` and `--check` list both kinds by alias.
+
+A call whose sending upstream has begun (dialling included) counts as sent and finishes. Nothing new is sent: a call waiting to be admitted, a retry
+and a fallback are all refused. The log names the refused key, at most once a second; no usage
+record is written.
+
+**Two switches**, and either one stops:
+
+- The **stop file** `stop` in the stop directory: root's, read-only in the container. It works with
+  no network: `sudo touch /etc/hnx-fleet-stop/stop`. Alone it means scope `agents`.
+- The **stop flag** in the gateway's state directory, set by the routes, holding the scope.
+
+A switch that cannot be read (a directory at the name, no permission, a half-written flag, a
+missing stop directory) reads as stopped at scope `all`. A restart stays stopped.
+
+**Stop the controller as well** (`hnx fleet stop` with both listed does). With only the gateway
+stopped, a controller that runs on waits a while on each run, then ends it `failed` with class
+`capacity`: its queue drains into failed runs, which have to be submitted again. A chat front end
+that is restarted while the gateway is stopped at scope `all` may list only its always-on model
+until the gateway serves again.
+
+**In a container, use the file, never the directory.** A running container keeps the directory it
+started with: removing the directory on the host stops nothing, Docker makes an empty one at the next
+start of the container, and a stop file in a directory that was removed and made again is not seen
+until the container is restarted. Check with `GET /healthz`.
+
+| Route | Key | Does |
+|---|---|---|
+| `POST /admin/fleet/stop?scope=agents\|all` | stop or admin | stops; a scope only widens |
+| `GET /admin/fleet` | stop or admin | the state |
+| `POST /admin/fleet/start` | admin only | clears the flag; the stop file stays until root removes it |
+
+`GET /healthz` reports `fleet_stopped`, and while stopped `scope` and `held_by`. If the flag cannot
+be stored, the stop route answers 500 and the running gateway stays stopped, but a restart would
+not: create the stop file. `hnx fleet` drives these routes
+([Fleet stop](orchestration-controller.md#fleet-stop)).
+
+**Deploys.** The role never removes the stop file, and refuses a run that would move or drop a
+switch that is set. Only a first install creates the stop directory: if it has gone, the deploy,
+upgrade and restore refuse, because a new empty one would start the fleet. Docker itself may
+create a missing mount source when it starts the container, so do not remove the directory.
 
 ## The locality rule
 
@@ -479,6 +548,19 @@ A TLP-refused fallback cannot be built from a rendered config (a role's ceiling 
 include its whole chain, so a fallback is never judged stricter than the role admitted), so the
 skip check uses a fallback refused by its own token limit, and the gateway's unit tests cover the
 TLP case (ADR-0038, amendment).
+
+A target that also declares `fleet-stop` (`FleetStopGateway`) adds five checks. **They stop the
+gateway under test** and start it again with the admin key, so only the conformance target claims
+the feature, never a gateway something depends on. They need `fleet_stop_key`, the two run keys,
+`telemetry_key` and `tlp_sender_key` (the service key).
+
+| Check | Fails when |
+|---|---|
+| `fleet-stop-refuses-agent-keys` | a key that requires a run token is not answered 403 `fleet_stopped` while stopped |
+| `fleet-stop-refuses-optional-keys` | the same, for a `run_binding: optional` key |
+| `fleet-stop-scope` | a service key is refused at scope `agents`, or served at scope `all` |
+| `fleet-stop-serves-operator-reads` | the admin or telemetry key cannot read at scope `all` |
+| `fleet-stop-key-cannot-start` | the stop key starts the fleet or calls a model |
 
 ## Running the suite against the lab's own gateway
 

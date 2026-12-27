@@ -26,7 +26,7 @@
     }
   ],
   "notes": [
-    "the gateway and the broker have no stop file yet, so no plan creates one"
+    "no plan finds a gateway's or a broker's fleet-stop point by itself: name its host with --stop-point"
   ],
   "ups": [
     {

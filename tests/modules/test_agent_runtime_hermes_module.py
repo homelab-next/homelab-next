@@ -254,6 +254,13 @@ def _err(status):
             {"class": "ConcurrencyLimited"},
             75,
         ),
+        (  # the fleet stop: never another backend or the cloud (ADR-0047 decision 11)
+            2,
+            [_err(403), _code("fleet_stopped", 403), _turn("error", False)],
+            False,
+            {"class": "ConcurrencyLimited"},
+            75,
+        ),
         (2, [_err(None), _turn("error", False)], False, None, 69),
         (  # the runtime's no-chunk timer cut the call: a stall, however it surfaced
             2,

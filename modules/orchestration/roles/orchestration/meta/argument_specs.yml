@@ -118,7 +118,7 @@ argument_specs:
       orchestration_fleet_stop_dir:
         type: str
         description: 'Root''s directory (0755) holding the fleet stop file <dir>/stop, outside the install, configuration and data directories; "": no stop file.'
-        default: /etc/hnx/fleet-stop
+        default: /etc/hnx-fleet-stop
       orchestration_orphan_grace_seconds:
         type: int
         description: 'Seconds a job may have no live executor before the orphan sweep ends it (0: the controller''s default, negative: no sweep).'

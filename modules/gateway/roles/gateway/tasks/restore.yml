@@ -9,6 +9,8 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
+    - name: A run that starts the gateway keeps its fleet stop
+      ansible.builtin.include_tasks: fleet_stop_kept.yml
     - name: Create the data directories
       ansible.builtin.include_tasks: dirs.yml
     - name: Check the export before changing anything

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# The fleet stop's directory (ADR-0047 decision 11): root's, and only the directory is managed, so a
+# stop file in it stays through every deploy. Only `main` makes it, after fleet_stop_kept.yml: a missing
+# directory holds the fleet stopped, and a backup, an export or a restore must not end that.
+- name: Create the fleet stop's directory
+  ansible.builtin.file:
+    path: "{{ orchestration_fleet_stop_dir }}"
+    state: directory
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0755"
+  when: orchestration_fleet_stop_dir != ''
+
+# a directory on the way that is closed to the service user reads as "permission denied", which is
+# stopped, and no start would clear it
+- name: Read the ids of the service user and of this run
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  register: orchestration_stop_ids
+  changed_when: false
+  loop:
+    - [id, "-u"]
+    - [id, "-u", "{{ orchestration_user }}"]
+    - [id, "-g", "{{ orchestration_user }}"]
+  when: orchestration_fleet_stop_dir != '' and not ansible_check_mode
+
+- name: Try the fleet stop's directory as the service user
+  ansible.builtin.command:
+    argv: >-
+      {{ ([] if orchestration_stop_ids.results[0].stdout == orchestration_stop_ids.results[1].stdout else
+          ['setpriv', '--reuid=' ~ orchestration_stop_ids.results[1].stdout,
+           '--regid=' ~ orchestration_stop_ids.results[2].stdout, '--clear-groups', '--no-new-privs'])
+         + ['test', '-x', orchestration_fleet_stop_dir] }}
+  register: orchestration_stop_reached
+  changed_when: false
+  failed_when: orchestration_stop_reached.rc not in [0, 1]
+  when: orchestration_fleet_stop_dir != '' and not ansible_check_mode
+
+- name: Refuse a fleet stop directory the controller cannot reach
+  ansible.builtin.assert:
+    that: orchestration_stop_reached.rc == 0
+    quiet: true
+    fail_msg: >-
+      orchestration: {{ orchestration_user }} cannot reach {{ orchestration_fleet_stop_dir }}
+      (orchestration_fleet_stop_dir), so the controller would read the fleet as stopped for ever.
+      Choose a directory whose every parent is open to it (0755).
+  when: orchestration_fleet_stop_dir != '' and not ansible_check_mode

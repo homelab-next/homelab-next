@@ -101,13 +101,14 @@ the same without the build; it needs no network beyond loopback.
 
 ## Fleet stop
 
-To stop every agent run (ADR-0047 decision 11; only the controller has a stop so far):
+To stop every agent run (ADR-0047 decision 11; the controller and the [gateway](llm-gateway.md#fleet-stop)
+have a stop, the broker not yet):
 
-1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx/fleet-stop/stop`
+1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx-fleet-stop/stop`
 2. Or from your terminal: `hnx fleet stop --config fleet.yml`
 3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
 4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
-5. The gateway and the broker have no stop yet: to cut their traffic too, stop their services by hand.
+5. The broker has no stop yet: to cut its traffic too, stop its service by hand.
 
 If the network is gone, open the console of the controller's host and create the stop file as in
 step 1; the controller reads it within a second and needs nothing else.
@@ -125,7 +126,8 @@ switch that cannot be read, a missing directory of the stop file included, reads
 restart stays stopped. A database from before a stop has a clear flag: the role's `restore`
 refuses to install one while the flag is set, unless the stop file is there (a copy put back by
 hand is not checked). The role also refuses a run that would move or drop `fleet_stop_file` while
-that file exists. A release without the fleet stop knows neither switch: rolling back to one
+that file exists, one that would make its missing directory again, and a directory the service
+user cannot reach. A release without the fleet stop knows neither switch: rolling back to one
 starts the fleet.
 
 **Routes.** `POST /admin/fleet/stop` and `GET /admin/fleet` need the `stop` scope (or `admin`);
@@ -144,9 +146,11 @@ points:
     start_token_file: /path/to/admin-token # or start_token_env; scope admin
 ```
 
-It exits non-zero unless every listed point reports what was asked, and prints the stop file to
-create by hand for a point it cannot reach. `--scope all` exits non-zero: refusing other services'
-keys is the gateway's part, which is not built.
+A `gateway` point takes the same settings: its token is the gateway's stop key, its start token the
+admin key. It exits non-zero unless every listed point reports what was asked, names a point that is
+not listed, and prints the stop file to create by hand for one it cannot reach. `--scope all` is the
+gateway's: it also refuses service keys, and is NOT DONE when no gateway is listed. A stop file
+alone stops only the agents' keys.
 
 The stop flag is a new table, so an existing database needs the migration below
 (`orchestration_migrate: true` in the role).
@@ -931,6 +935,9 @@ held open past the kill grace is `TurnFailed`, which is attributable: under a pr
 the cloud, such a job moves to the cloud leg. A program that leaves a daemon behind on purpose
 therefore sends its local jobs to the cloud; it must close its standard output (or not detach)
 before it exits.
+
+The bundled runtime also reports a gateway's `fleet_stopped` as `ConcurrencyLimited`, so such a run
+never moves to another backend or the cloud.
 
 `ConcurrencyLimited` is the class of a session the gateway refused with `429
 concurrency_limited` (its backend at the `max_in_flight` the gateway enforces, ADR-0026 decision

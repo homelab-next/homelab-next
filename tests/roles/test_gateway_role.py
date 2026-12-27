@@ -970,3 +970,83 @@ def test_main_refuses_a_run_token_key_the_gateway_would_refuse(tmp_path, value):
     assert r.returncode != 0, r.stdout
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
     assert not value or value not in r.stdout
+
+
+# ----------------------------------------------------------------------------- the fleet stop
+
+STOP_KEY = "sk-" + "s" * 64
+
+
+def stop_spec(tmp_path: Path) -> Path:
+    text = (FIXTURES / "gateway.yml").read_text()
+    return spec_dir(tmp_path, text + "fleet_stop: {stop_key: secret:gateway/fleet-stop-key}\n")
+
+
+def stop_main(tmp_path: Path, stop_dir: Path | str, **kw):
+    env = {"HNX_SECRET_GATEWAY_FLEET_STOP_KEY": STOP_KEY}
+    return main(tmp_path, env=env, gateway_fleet_stop_dir=str(stop_dir), **kw)
+
+
+def test_the_fleet_stop_is_mounted_read_only_and_a_stop_file_stays(tmp_path):
+    stop = tmp_path / "fleet-stop"
+    r, _ = stop_main(tmp_path, stop, gateway_spec=stop_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    svc = compose(tmp_path)["services"]["gateway"]
+    assert f"{stop}:/etc/llm-gateway-fleet-stop:ro" in svc["volumes"]
+    cmd = svc["command"]
+    assert cmd[cmd.index("-fleet-stop-file") + 1] == "/etc/llm-gateway-fleet-stop/stop"
+    assert oct(stop.stat().st_mode & 0o777) == "0o755"
+    config = json.loads((tmp_path / "data" / "config" / "gateway.json").read_text())
+    assert config["fleet_stop_key_env"] == "HNX_SECRET_GATEWAY_FLEET_STOP_KEY"
+    assert STOP_KEY not in (tmp_path / "app" / "docker-compose.yml").read_text() + r.stdout
+
+    # a deploy while stopped leaves the file; one that would move or drop it is refused
+    (stop / "stop").write_text("")
+    r, _ = stop_main(tmp_path, stop, gateway_spec=stop_spec(tmp_path))
+    assert r.returncode == 0 and (stop / "stop").is_file(), r.stdout + r.stderr
+    before = (tmp_path / "app" / "docker-compose.yml").read_text()
+    for other in (tmp_path / "elsewhere", ""):
+        r, _ = main(tmp_path, gateway_fleet_stop_dir=str(other))
+        assert r.returncode != 0 and "starts the fleet again" in r.stdout, r.stdout
+        assert (tmp_path / "app" / "docker-compose.yml").read_text() == before
+
+
+def test_a_stop_flag_keeps_the_setting(tmp_path):
+    r, _ = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "data" / "state" / "fleet-stop.flag").write_text("agents\n")
+    r, _ = main(tmp_path)
+    assert r.returncode != 0 and "starts the fleet again" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("where", ["data/state/stop", "app/stop", ".", "/etc/hnx/fleet-stop"])
+def test_the_stop_directory_is_apart_from_what_the_role_writes(tmp_path, where):
+    r, _ = main(tmp_path, gateway_fleet_stop_dir=str(tmp_path / where).rstrip("/."))
+    assert r.returncode != 0 and "outside the data root" in r.stdout, r.stdout
+
+
+def test_a_stop_key_needs_the_stop_file(tmp_path):
+    r, _ = stop_main(tmp_path, "", gateway_spec=stop_spec(tmp_path))
+    assert r.returncode != 0 and "stop file as well as its routes" in r.stdout, r.stdout
+
+
+def test_only_a_first_install_creates_the_stop_directory(tmp_path):
+    stop = tmp_path / "fleet-stop"
+    r, _ = main(tmp_path)
+    assert r.returncode == 0 and not stop.exists(), r.stdout + r.stderr
+    r, _ = stop_main(tmp_path, stop, gateway_spec=stop_spec(tmp_path))
+    assert r.returncode == 0 and stop.is_dir(), r.stdout + r.stderr
+    stop.rmdir()
+    for args in ({"gateway_fleet_stop_dir": str(stop)}, {"gateway_fleet_stop_dir": ""}):
+        r, _ = main(tmp_path, **args)
+        assert r.returncode != 0 and "would start the fleet again" in r.stdout, r.stdout
+        assert not stop.exists()
+
+
+def test_a_stop_directory_that_is_a_link_is_a_directory(tmp_path):
+    real, link = tmp_path / "real-stop", tmp_path / "fleet-stop"
+    real.mkdir(mode=0o755)
+    link.symlink_to(real)
+    for _ in range(2):  # the first deploy, and one over the installed application
+        r, _env = stop_main(tmp_path, link, gateway_spec=stop_spec(tmp_path))
+        assert r.returncode == 0 and link.is_symlink(), r.stdout + r.stderr

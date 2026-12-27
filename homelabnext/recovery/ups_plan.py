@@ -40,7 +40,10 @@ BY_HAND = (
     "After power returns the operator removes each stop file by hand, as root on that machine, and "
     "starts the fleet. Nothing in this plan removes a stop file or starts anything."
 )
-NO_STOP_FILE_YET = "the gateway and the broker have no stop file yet, so no plan creates one"
+NO_STOP_FILE_YET = (
+    "no plan finds a gateway's or a broker's fleet-stop point by itself: name its host with "
+    "--stop-point"
+)
 
 
 class PlanError(ValueError):

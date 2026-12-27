@@ -17,7 +17,7 @@ capabilities:
   inference:
     versions: ["1.1"]
     adapter: homelabnext.conform.adapters.llm_gateway:make
-    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools, trace-context, run-budgets]
+    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools, trace-context, run-budgets, fleet-stop]
     config:
       roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json
       model: fast-classifier
@@ -48,3 +48,5 @@ capabilities:
       run_optional_key: secret:llm-gateway/key-conformance-run-optional
       run_optional_alias: conformance-run-optional
       upstream_capability: inference-upstream
+      # fleet-stop: the checks stop this gateway and start it again
+      fleet_stop_key: secret:llm-gateway/conformance-stop-key

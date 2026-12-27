@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "four-box-lab"
 RECORDED = ROOT / "tests" / "status" / "fixtures" / "nut"
 DERIVED = ROOT / "tests" / "recovery" / "fixtures" / "ups-replay"
-STOP = "/etc/hnx/fleet-stop/stop"
+STOP = "/etc/hnx-fleet-stop/stop"
 
 
 def lab(tmp: Path, *, power: dict[str, str] | None = None) -> Path:

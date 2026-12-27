@@ -32,9 +32,10 @@ orchestration_config_dir: /etc/hnx/orchestration
 orchestration_data_root: /var/lib/hnx-modules/orchestration
 # The fleet stop's local switch (ADR-0047 decision 11; docs/orchestration-controller.md, "Fleet stop"):
 # while anything is at <dir>/stop, or <dir> is missing, the controller is stopped. The directory is
-# root's (0755), outside everything a deploy rewrites; the role creates it and never touches what is in
-# it, and the unit sees it read-only. "": no stop file (only for a rollback to a release without it).
-orchestration_fleet_stop_dir: /etc/hnx/fleet-stop
+# root's (0755), outside everything a deploy rewrites and not under /etc/hnx, which other roles close to
+# everyone but root; the role creates it once and never touches what is in it, and the unit sees it
+# read-only. "": no stop file (only for a rollback to a release without it).
+orchestration_fleet_stop_dir: /etc/hnx-fleet-stop
 orchestration_systemd_dir: /etc/systemd/system
 orchestration_systemctl_cli: systemctl
 orchestration_start: true

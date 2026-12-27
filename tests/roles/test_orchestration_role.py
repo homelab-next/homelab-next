@@ -248,6 +248,47 @@ def test_a_run_that_would_leave_a_stop_file_behind_is_refused(tmp_path, to):
     assert again.returncode == 0, again.stdout + again.stderr
 
 
+def test_a_missing_stop_directory_is_not_made_again(tmp_path):
+    binary = Path(fake(tmp_path / "controller-src", "import sys\nsys.exit(0)\n"))
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    stops = tmp_path / "etc" / "fleet-stop"
+    stops.rmdir()
+    (tmp_path / "real").mkdir()
+    stops.symlink_to(tmp_path / "real")  # a link to a directory is there
+    linked = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert linked.returncode == 0, linked.stdout + linked.stderr
+    stops.unlink()
+    for changed in (v, {**v, "orchestration_fleet_stop_dir": ""}):
+        again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
+        assert again.returncode != 0 and "holds the fleet stopped" in " ".join(again.stdout.split())
+        assert not stops.exists()
+
+
+def test_a_stop_directory_the_service_user_cannot_reach_is_refused(tmp_path, binary):
+    v = vars_for(tmp_path, binary)
+    # `test -x` as the service user says no, as under a parent another role closed
+    (tmp_path / "shims").mkdir()
+    shims = Path(fake(tmp_path / "shims" / "test", "import sys\nsys.exit(1)\n")).parent
+    env = {**SECRETS, "PATH": f"{shims}:{os.environ['PATH']}"}
+    r = run_role(tmp_path, ROLE, "main", v, env=env)
+    out = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "cannot reach" in out, r.stdout + r.stderr
+    assert not (tmp_path / "etc" / "orchestration" / "controller.yaml").exists()
+
+
+def test_only_an_install_makes_the_stop_directory():
+    tasks = Path(ROLE) / "tasks"
+    makes = [p.name for p in tasks.glob("*.yml") if "fleet_stop_dir.yml" in p.read_text()]
+    assert makes == ["main.yml"]
+    named = [
+        p.name
+        for p in tasks.glob("*.yml")
+        if 'path: "{{ orchestration_fleet_stop_dir }}"' in p.read_text()
+    ]
+    assert named == ["fleet_stop_dir.yml"]
+
+
 @pytest.mark.parametrize("inside", ["config_dir", "data_root", "install_dir"])
 def test_a_stop_directory_a_deploy_rewrites_is_refused(tmp_path, binary, inside):
     v = vars_for(tmp_path, binary)

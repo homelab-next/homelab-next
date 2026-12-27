@@ -1,6 +1,7 @@
 {
   "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
   "conformance_only": true,
+  "fleet_stop_key_env": "HNX_SECRET_LLM_GATEWAY_CONFORMANCE_STOP_KEY",
   "keys": [
     {
       "alias": "conformance-clear",

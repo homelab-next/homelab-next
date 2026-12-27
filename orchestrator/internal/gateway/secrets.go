@@ -70,6 +70,9 @@ type Secrets struct {
 	upstream map[string]string
 	// runKeys are the run token keys by kid
 	runKeys map[string]trace.Key
+	// stopKey is the digest of the fleet stop key, nil without one. It is no caller: it opens no
+	// model route.
+	stopKey *[sha256.Size]byte
 }
 
 // LoadSecrets reads every *_env the config names through lookup (os.LookupEnv in production). A
@@ -142,6 +145,19 @@ func LoadSecrets(c *Config, lookup func(string) (string, bool)) (*Secrets, error
 		}
 		s.runKeys[kid] = key
 	}
+	if c.FleetStopKeyEnv != nil {
+		env := *c.FleetStopKeyEnv
+		if v, ok := read(env); ok {
+			if len(v) < MinClientKeyBytes {
+				p.add("environment variable %s holds a key shorter than %d bytes", env, MinClientKeyBytes)
+			}
+			digest := sha256.Sum256([]byte(v))
+			if who, used := others[digest]; used {
+				p.add("environment variable %s holds the same key as %s", env, who)
+			}
+			s.stopKey = &digest
+		}
+	}
 	for i, a := range s.callers {
 		for _, b := range s.callers[i+1:] {
 			if a.digest == b.digest {
@@ -174,6 +190,16 @@ func (s *Secrets) authenticateAnthropic(r *http.Request) *caller {
 		return s.authenticate(r)
 	}
 	return s.byToken(strings.TrimSpace(r.Header.Get("X-Api-Key")))
+}
+
+// isStopKey says whether the request's bearer token is the fleet stop key, in constant time.
+func (s *Secrets) isStopKey(r *http.Request) bool {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || s.stopKey == nil {
+		return false
+	}
+	d := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return subtle.ConstantTimeCompare(d[:], s.stopKey[:]) == 1
 }
 
 func (s *Secrets) byToken(token string) *caller {

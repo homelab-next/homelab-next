@@ -38,6 +38,9 @@ run_tokens:
   keys: {k1: secret:llm-gateway/conformance-run-token}
   required_from: 2099-01-01
   profile_keys: optional  # this spec has no profiles
+# fleet-stop (ADR-0047 decision 11): the key that may stop this gateway and nothing else
+fleet_stop:
+  stop_key: secret:llm-gateway/conformance-stop-key
 telemetry_reader:
   key: secret:llm-gateway/key-telemetry-reader
 keys:

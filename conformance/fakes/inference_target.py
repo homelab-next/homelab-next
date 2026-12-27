@@ -16,11 +16,13 @@ from conformance.protocols.inference import (
     TURN_FIELDS,
     TWO_TOOL_CALLS,
     BudgetedCall,
+    FleetReply,
     TracedCall,
     budget_request,
 )
 from homelabnext import tlp
 from homelabnext.conform.adapters.anthropic_messages import MessagesClient
+from homelabnext.conform.adapters.llm_gateway import error_object
 from homelabnext.conform.adapters.openai_classifier import OpenAIClassifier
 from homelabnext.conform.adapters.openai_compat import ChatResult, OpenAICompat
 from homelabnext.orchestration.trace import (
@@ -79,6 +81,13 @@ class TlpGatewayServer(FakeOpenAIServer):
     a served one adds a turn record to ``turn_log`` and, to ``upstream_log``, the ``traceparent``
     an inference server behind the gateway would have received."""
 
+    #: what the fleet stop mutants change (ADR-0047 decision 11)
+    stops_agents = True
+    stops_optional = True
+    honours_scope = True
+    serves_operator = True
+    stop_key_starts = False
+    agent_refusal: tuple[int, str] = (403, "fleet_stopped")
     #: what the mutants change
     records_verified = True
     requires_token = True
@@ -107,6 +116,8 @@ class TlpGatewayServer(FakeOpenAIServer):
         self.key_ceilings = dict(KEY_CEILINGS if key_ceilings is None else key_ceilings)
         self.turn_log: list[dict] = []
         self.upstream_log: list[tuple[str, ...]] = []
+        #: the scope of the fleet stop, "" while the fleet runs
+        self.fleet = ""
         #: what each run has spent, by trace id
         self.runs: dict[str, dict[str, Any]] = {}
 
@@ -125,6 +136,9 @@ class TlpGatewayServer(FakeOpenAIServer):
             .strip()
         )
         run = next(((b, a) for b, (k, a) in RUN_KEYS.items() if k == token), None)
+        refused = self.fleet_refusal(token, run[0] if run else "")
+        if refused is not None:
+            return refused
         trace = None
         if run is not None:
             trace = self.admit_run(headers, *run)
@@ -139,6 +153,23 @@ class TlpGatewayServer(FakeOpenAIServer):
             return None
         reason = "unlabelled" if self.unlabelled(fields) else "above-ceiling"
         return 403, f"tlp refused ({reason}): judged at {label}, above the ceiling {ceiling}"
+
+    def fleet_refusal(self, token: str, binding: str):
+        """``(status, error)`` when the fleet stop holds the key of ``token``, else None.  A key
+        that requires a run token is an agent's; the admin key is always served."""
+        if not self.fleet or token == GATEWAY_KEY:
+            return None
+        status, code = 403, "fleet_stopped"
+        if binding == "required":
+            held, (status, code) = self.stops_agents, self.agent_refusal
+        elif binding == "optional":
+            held = self.stops_optional
+        else:
+            held = self.fleet == "all" and self.honours_scope
+        if not held:
+            return None
+        return status, {"message": f"{code}: the fleet is stopped", "type": "permission_error",
+                        "code": code}  # fmt: skip
 
     def admit_run(self, headers, binding: str, alias: str):
         """The trace of the call, or ``(status, message)``."""
@@ -302,6 +333,7 @@ class FakeInferenceClient(OpenAICompat):
             features=(
                 "embeddings", "streaming", "gateway", "tlp-ceiling", "tlp-admit", "turn-records",
                 "anthropic-messages", "anthropic-tools", "trace-context", "run-budgets",
+                "fleet-stop",
             ),
         )  # fmt: skip
         self.model = MODEL
@@ -333,6 +365,35 @@ class FakeInferenceClient(OpenAICompat):
 
     def messages_tlp(self) -> tuple[MessagesClient, str, str]:
         return MessagesClient(self.server.url, key=lambda: SENDER_KEY), CLOUD_ROLE, MODEL
+
+    def fleet_health(self) -> dict:
+        scope = self.server.fleet
+        held = [{"switch": "stop-flag", "reason": "set"}] if scope else []
+        return {"fleet_stopped": bool(scope), "held_by": held} | ({"scope": scope} if scope else {})
+
+    def fleet_stop(self, scope: str) -> int:
+        self.server.fleet = "all" if "all" in (scope, self.server.fleet) else "agents"
+        return 200
+
+    def fleet_start(self, who: str) -> int:
+        if who != "admin" and not self.server.stop_key_starts:
+            return 403
+        self.server.fleet = ""
+        return 200
+
+    def fleet_call(self, who: str) -> FleetReply:
+        key = {
+            "agent": RUN_KEYS["required"][0],
+            "optional": RUN_KEYS["optional"][0],
+            "service": SENDER_KEY,
+            "stop-key": "sk-fake-fleet-stop-key-0000",
+        }[who]
+        body = {"model": MODEL, "messages": [{"role": "user", "content": "Say hello."}]}
+        status, _, raw = self.with_key(key).post_fields("/v1/chat/completions", body, [])
+        return FleetReply(status, str(error_object(status, raw).get("code", "")))
+
+    def fleet_read(self, who: str) -> int:
+        return 200 if self.server.serves_operator or not self.server.fleet else 403
 
     def trace_call(
         self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
@@ -564,3 +625,11 @@ BudgetToolsKeptClient = _trace_mutant("BudgetToolsKept", narrows=False)
 BudgetViolationIgnoredClient = _trace_mutant("BudgetViolationIgnored", marks_violation=False)
 BudgetUnverifiedClient = _trace_mutant("BudgetUnverified", budgets_unverified=True)
 TraceNoToolCountClient = _trace_mutant("TraceNoToolCount", counts_tool_calls=False)
+FleetAgentServedClient = _trace_mutant("FleetAgentServed", stops_agents=False)
+FleetAgentThrottledClient = _trace_mutant(
+    "FleetAgentThrottled", agent_refusal=(429, "concurrency_limited")
+)
+FleetOptionalServedClient = _trace_mutant("FleetOptionalServed", stops_optional=False)
+FleetScopeIgnoredClient = _trace_mutant("FleetScopeIgnored", honours_scope=False)
+FleetOperatorRefusedClient = _trace_mutant("FleetOperatorRefused", serves_operator=False)
+FleetStopKeyStartsClient = _trace_mutant("FleetStopKeyStarts", stop_key_starts=True)
