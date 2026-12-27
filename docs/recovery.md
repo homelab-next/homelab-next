@@ -101,17 +101,18 @@ only say `refuses-until-ready`. Declare what the service does today, not what wo
 ## 2. A root token for a repair, and its revocation
 
 Use this only when no normal policy can do the repair. The initial root token was revoked
-after bootstrap, so a new one is made from the shares.
+after bootstrap, so a new one is made from the shares. `bao operator generate-root` cannot do
+this: without a token the server answers `permission denied`. The way is the admin socket.
 
-1. Start a generation: `bao operator generate-root -init`. Note the nonce and the one-time
-   password it prints.
-2. Each of `T` holders runs `bao operator generate-root` with the nonce and enters a share.
-3. The last holder gets an encoded token. Decode it with the one-time password:
-   `bao operator generate-root -decode=ENCODED -otp=OTP`.
+1. Follow [A new root token (the admin socket)](../ansible/roles/openbao/README.md#a-new-root-token-the-admin-socket):
+   switch the socket on, restart and unseal (procedure 1).
+2. Start a generation over the socket. Note the nonce and the one-time password.
+3. Each of `T` holders enters a share with the nonce. The last answer holds an encoded token.
+   Decode it on the console with the one-time password, as that section shows.
 4. Do the repair, nothing more. Use the token from the console only.
 5. Revoke it at once: `bao token revoke -self`. Then confirm: a call with the token fails
-   with `permission denied`.
-6. If you must abandon a generation, cancel it: `bao operator generate-root -cancel`.
+   with `permission denied`. Switch the socket off again.
+6. If you must abandon a generation, send `DELETE` to `sys/generate-root/attempt` on the socket.
 
 Never leave a root token in a file, a variable or shell history.
 
@@ -135,14 +136,24 @@ principal can read the snapshot path only.
 
 1. Restore into a new instance in the restore zone, never over the running store, unless the
    running store is lost.
-2. Start the instance and initialise nothing. Run `bao operator raft snapshot restore -force
-   FILE`.
-3. Unseal with the shares that were current when the snapshot was taken (procedure 1). A
+2. Check the file against the `sha256` in its manifest (`FILE.json`): `sha256sum FILE`. Do not
+   leave this to the server: it accepts a file that has lost its last few bytes. (The role's
+   `restore` hook checks it itself.)
+3. Start the instance. A server that was never initialised takes no restore (it answers
+   `Vault is sealed`). Initialise it with one share
+   (`bao operator init -key-shares=1 -key-threshold=1`) and unseal it. This share and root token
+   are throw-away ones: keep them nowhere.
+4. With that root token (`read -rs BAO_TOKEN; export BAO_TOKEN`), run
+   `bao operator raft snapshot restore -force FILE`.
+5. The instance now seals itself, a moment after the command returns. Wait until `bao status`
+   shows `Sealed true`. The throw-away share and token no longer work.
+6. Unseal with the shares that were current when the snapshot was taken (procedure 1). A
    snapshot taken before a rekey needs the old shares; keep them until the newest snapshot is
    newer than the rekey.
-4. Read back a few secrets you know. If they read, the restore worked.
-5. When this is only an exercise: destroy the instance, and revoke any root token made during
-   it, before teardown.
+7. Read back a few secrets you know, with a login the snapshot holds or a root token from those
+   shares (procedure 2). If they read, the restore worked.
+8. When this is only an exercise: revoke any root token made during it, then destroy the
+   instance.
 
 ## 5. The break-glass SSH key
 
@@ -197,8 +208,12 @@ The overlay keeps the record; this repository holds the criterion only.
 The exercise on the real lab includes a restored snapshot unsealed in the restore zone with
 the real shares (procedure 4). That instance is destroyed afterwards.
 
-A rehearsal runs nightly in CI with throw-away shares. It proves the steps work, not that the
-people can do them; it does not replace the exercise.
+Every night CI rehearses, on throw-away servers of the pinned release, with throw-away shares:
+a root token from the shares (procedure 2); and the snapshot-only principal's snapshot restored
+into a rebuilt server, which then answers to the old shares only and holds the same data
+(procedure 4, over the API the role's tasks use). It does not try your own host's snapshot, your
+shares in your holders' hands, the role's run on a host or the `bao` commands above, and it does
+not replace the exercise.
 
 ## Checking the dumps and the drills
 

@@ -117,7 +117,10 @@ and a `-use-limit=3` one, which would leave a spare restore after this one, repo
 refused) and its TTL is at most 900 seconds; it refuses it equal to the snapshot token. A refusal
 message names only `hnx-restore` and `default` and counts any other policy, so a hostile server
 cannot have a token (or anything else) echoed into the logs. A snapshot is only as readable as the unseal keys of the cluster that wrote
-it.
+it. After the restore of another cluster's snapshot the server seals itself **a moment after** it
+has answered: wait until `bao status` shows `Sealed true` before anyone enters a share (one entered
+in that moment is thrown away, and `health` run in it still passes), then unseal with the original
+shares.
 
 **Handing in a token** (`openbao_restore_token`, `openbao_snapshot_token`): never as
 `-e name=value`, which puts it in the controller's process list (`ps`) and the shell's history.
@@ -163,9 +166,10 @@ is removed afterwards (and a staging directory a killed run left is swept at the
 restore, once it is older than any restore can still be running, `2 x openbao_snapshot_timeout +
 10 x openbao_health_timeout`, so a concurrent restore's is left alone), so the bytes restored are the bytes checked even if the source changes meanwhile. The manifest's sha256 protects against **corruption, not
 tampering**: the manifest is unauthenticated, and whoever can rewrite a snapshot can rewrite its
-manifest too. What protects a snapshot from tampering is where it lives (root's alone) and the
-barrier: a snapshot is encrypted with this cluster's keys, and a forged one does not restore
-without `openbao_restore_force`.
+manifest too. The server alone does not refuse every damaged file (it accepts one that has lost its
+last few bytes), so check the sha256 yourself before a restore by hand. What protects a snapshot
+from tampering is where it lives (root's alone) and the barrier: a snapshot is encrypted with this
+cluster's keys, and a forged one does not restore without `openbao_restore_force`.
 
 **Downgrades.** main and upgrade refuse a pin older than any release this host has run unless
 `openbao_allow_downgrade: true`, and they do not trust `sys/health` alone, which says nothing
@@ -210,10 +214,12 @@ and restore into that:
    and root token in `/dev/shm` only), unseal it with that share, and from its root token create
    the two policies (`hnx-snapshot`, and `hnx-restore` with `snapshot-force`) and mint **two
    distinct** tokens: one for `openbao_snapshot_token` (the pre-restore copy of the empty cluster)
-   and one `-use-limit=2` token for `openbao_restore_token`.
+   and one `-orphan -ttl=15m -use-limit=2` token for `openbao_restore_token` (without `-ttl` the
+   token lives too long and the hook refuses it).
 4. Run the `restore` hook on `pre-upgrade-<old version>.snap` with `openbao_restore_force: true`
    and the two tokens (handed in as above).
-5. The server now holds the original cluster's data and is sealed with the **original** keys:
+5. The server now holds the original cluster's data and is sealed with the **original** keys
+   (it seals a moment after the restore answers: wait for `Sealed true`):
    unseal it with the original shares (threshold times), run `health`, and destroy the throwaway
    share and tokens (they belonged to the cluster the restore replaced).
 
