@@ -361,7 +361,7 @@ rows:
       - entrypoint: orchestrator/internal/fleetstop/fleetstop.go:New
         reason: reads no input, only whether a file and a flag are there; its cases are listed in orchestrator/internal/fleetstop/fleetstop_test.go
       - entrypoint: homelabnext/fleet_stop.py:main
-        reason: a person runs it; answers it does not understand are cases of tests/test_fleet_stop_cli.py
+        reason: a person runs it; answers it does not understand are cases of tests/orchestration/test_fleet_stop_cli.py
     vectors: []
     adr:
       - '0047'

@@ -83,7 +83,7 @@ LIMIT_S = 15.0
 SLOW_CONTROL_S = 3.0
 UP_S = 60.0
 #: every route the gateway serves a caller's key on (orchestrator/internal/gateway, server.go and
-#: messages.go; tests/test_fleet_stop_drill.py holds this list to them): a stopped fleet answers an
+#: messages.go; tests/orchestration/test_fleet_stop_drill.py holds this list to them): a stopped fleet answers an
 #: agent's key 403 fleet_stopped on each
 _TURN = [{"role": "user", "content": "drill"}]
 _ANTHROPIC = {"anthropic-version": "2023-06-01"}
