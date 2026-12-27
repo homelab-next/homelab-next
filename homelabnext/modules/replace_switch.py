@@ -344,14 +344,16 @@ def resume(
 
 def merged_day(r: Replacement, args: argparse.Namespace) -> dt.date | None:
     """The committer date (UTC) of the commit on the base that first selects TO, following the
-    base's first parents; None when it cannot be told (not merged, or the history is cut)."""
+    base's first parents; None when it cannot be told (not merged, or the history is cut).  A
+    file that was moved since then has no older commits under its name: in a whole history its
+    oldest one counts, which is later, so the window only gets longer."""
     rel = site_path(args).relative_to(r.repo).as_posix()
-    done = subprocess.run(
-        ["git", "-C", str(r.repo), "log", "--first-parent", "--format=%H %ct", r.sha, "--", rel],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+
+    def git(*argv: str) -> subprocess.CompletedProcess[str]:
+        cmd = ["git", "-C", str(r.repo), *argv]
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+
+    done = git("log", "--first-parent", "--format=%H %ct", r.sha, "--", rel)
     first = None
     for line in done.stdout.splitlines() if done.returncode == 0 else []:
         sha, _, when = line.partition(" ")
@@ -361,9 +363,12 @@ def merged_day(r: Replacement, args: argparse.Namespace) -> dt.date | None:
         except (se.EvidenceError, ValueError, KeyError, TypeError, AttributeError):
             return None
         if not now_to:
-            return dt.datetime.fromtimestamp(int(first), dt.UTC).date() if first else None
+            break
         first = when
-    return None
+    else:  # every commit of the file selects TO
+        if git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            return None
+    return dt.datetime.fromtimestamp(int(first), dt.UTC).date() if first else None
 
 
 def window_end(r: Replacement, args: argparse.Namespace, row: Doc, on: str) -> tuple[dt.date, bool]:

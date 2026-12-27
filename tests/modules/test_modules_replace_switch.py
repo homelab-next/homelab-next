@@ -667,6 +667,21 @@ def test_the_window_counts_from_the_merge(tmp_path, capsys, monkeypatch):
         assert "cannot be found" in capsys.readouterr().err
 
 
+def test_a_moved_site_file_only_makes_the_window_longer(tmp_path, capsys):
+    lab = World(tmp_path)
+    lab.switched()
+    lab.commit("switch merged")
+    lab.later(5)
+    lab.site = lab.site.rename(lab.site.with_name("moved-modules.yml"))
+    lab.commit("the site file has another name")
+    lab.later(12)  # seven days after the move, twelve after the merge
+    assert lab.go("--decommission") == 1
+    assert "window runs until 2026-01-27" in capsys.readouterr().err
+    lab.later(13)
+    assert lab.go("--rollback") == 1
+    assert "window ended on 2026-01-27" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("patch", [True, False])
 def test_undo_says_that_a_copy_of_the_switch_must_be_discarded(tmp_path, capsys, patch):
     lab = World(tmp_path)

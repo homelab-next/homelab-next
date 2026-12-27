@@ -78,7 +78,8 @@ The window is `rollback_days` of the one cutover ledger row (on the base) with `
 and `module:FROM` in `old`. It counts from the commit on the base that first selects TO (committer
 date, first parents), or from the switch's date if that is later, and includes its last day. So
 the retiring registry row's `until`, which counts from the switch's date, can be earlier than the
-real end. If that commit cannot be found (a shallow clone), rollback, decommission and close refuse. A run
+real end. Merge the switch with a merge or squash commit: a fast-forward keeps the day the change
+was committed. If that commit cannot be found (a shallow clone), rollback, decommission and close refuse. A run
 with no step flag and `--ledger` says until when FROM is kept.
 
 Step 7 of the decision also reduces FROM's outbound credentials to read-only for a `privileged` or
