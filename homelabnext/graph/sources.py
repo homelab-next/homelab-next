@@ -329,7 +329,6 @@ def read_capabilities(b: Builder) -> None:
         CAPABILITIES,
         EXTENDED,
         declared_capabilities,
-        load_module,
     )
     from homelabnext.sop import capabilities as caps
 
@@ -391,26 +390,6 @@ def read_capabilities(b: Builder) -> None:
                     b.edge(aid, product, "for", f"{bd.target_file} + compose/{parts[1]}")
         for schema, module in c.schemas:
             b.edge(cid, f"schema:{schema}", "loads_schema", module)
-    for name in EXTENDED:
-        smod = load_module(name, b.root)
-        for spec in smod.SUITE.specs:
-            b.define(
-                f"check:{name}/{spec.id}",
-                "check",
-                spec.summary,
-                _suite_file(smod.__name__),
-                f"{smod.__name__}.SUITE",
-                severity=spec.severity,
-                requires=list(spec.requires),
-            )
-            b.edge(f"cap:{name}", f"check:{name}/{spec.id}", "checked_by", f"{smod.__name__}.SUITE")
-        fake = caps._fake(smod, b.root)
-        if fake[1]:
-            ref = f"{fake[1]}:{fake[0]}"
-            aid = adapter(
-                ref, name, f"{smod.__name__}.make_fake", False, caps._module_file(fake[1], b.root)
-            )
-            b.edge(f"cap:{name}", aid, "faked_by", f"{smod.__name__}.make_fake")
     # compose services named after a capability provide it in their stack
     for n in list(b.nodes.values()):
         if n.kind == "compose":

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build hook: package only reviewed files, and copy the repo-level data trees into the package.
 
-``schemas/``, ``profiles/`` and ``examples/`` at the repository root stay the single source of
+``schemas/``, ``profiles/``, ``examples/`` and ``conformance/versions/`` at the repository root stay the single source of
 truth (``tools/schema_check.py`` and the frozen-baseline workflow work on them in place).  A wheel
 cannot reach outside the package directory, so ``build_py`` copies those trees into
 ``homelabnext/_data/`` *inside the build directory only*; nothing is written into the source
@@ -33,7 +33,8 @@ from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
 HERE = Path(__file__).resolve().parent
-DATA_TREES = ("schemas", "profiles", "examples")  # keep in sync with homelabnext/paths.py KINDS
+#: paths.py KINDS, and the contract version locks (paths.version_lock)
+DATA_TREES = ("schemas", "profiles", "examples", "conformance/versions")
 SKIP_PARTS = {"__pycache__"}
 #: tracked paths under the data trees that hnx never reads at run time, so they are not packaged
 #: (keep in sync with tests/packaging/test_wheel_install.py)

@@ -617,7 +617,7 @@ services:
       GOMEMLIMIT: 409MiB  # 80% of mem_limit, as the module sets it
       # the names gateway.json gives its keys; each at least 32 bytes and all different, or the
       # gateway refuses to start
-      HNX_SECRET_LLM_GATEWAY_MASTER_KEY: ${LAB_GATEWAY_MASTER_KEY:?see .env.example}
+      HNX_SECRET_LLM_GATEWAY_ADMIN_KEY: ${LAB_GATEWAY_ADMIN_KEY:?see .env.example}
       HNX_SECRET_LLM_GATEWAY_KEY_READER: ${LAB_GATEWAY_KEY_READER:?see .env.example}
       HNX_SECRET_LLM_GATEWAY_KEY_RESPONDER: ${LAB_GATEWAY_KEY_RESPONDER:?see .env.example}
       HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE: ${LAB_GATEWAY_KEY_THROTTLE:?see .env.example}

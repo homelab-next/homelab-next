@@ -5,6 +5,8 @@
 name: lake-iceberg
 capabilities:
   lake-query:
+    versions: ["1.0"]
     adapter: conformance.fakes.lake_iceberg:make
   lake-catalog:
+    versions: ["1.0"]
     adapter: conformance.fakes.lake_iceberg:make

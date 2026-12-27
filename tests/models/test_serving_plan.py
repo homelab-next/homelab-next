@@ -261,12 +261,12 @@ def test_the_gateway_declares_its_local_backends_from_the_plan():
         "inference-triage": ("local", "inference-triage.svc.example.internal", 8002),
     }
     files = gw.render(spec_)
-    litellm = yaml.safe_load(files["litellm/config.yaml"])
-    by_role = {m["model_name"]: m["litellm_params"] for m in litellm["model_list"]}
-    assert by_role["main-reasoner"]["model"] == "openai/example-27b"  # --served-model-name
+    roles = json.loads(files[gw.NEUTRAL])["roles"]
+    (main,) = roles["main-reasoner"]["deployments"]
+    assert main["model"] == "example-27b"  # --served-model-name
     assert (
-        by_role["main-reasoner"]["api_base"]
-        == "http://inference-large.svc.example.internal:8000/v1"  # no-raw-endpoint: allow the rendered example address
+        main["base_url"]
+        == "http://inference-large.svc.example.internal:8000"  # no-raw-endpoint: allow the rendered example address
     )
     assert hnx(["gen", "gateway", "render", str(EXAMPLE / "gateway.yml"),
                 str(EXAMPLE / "gateway"), "--check"]) == 0  # fmt: skip
@@ -354,9 +354,8 @@ def test_a_registry_service_port_that_is_not_the_plans_is_refused(tmp_path):
     assert any("port 8000 (the spec or the serving plan) is not registry service" in p
                for p in exc.value.problems), exc.value.problems  # fmt: skip
     files = render(8000)
-    lt = yaml.safe_load(files["litellm/config.yaml"])
-    bases = {d["model_name"]: d["litellm_params"].get("api_base") for d in lt["model_list"]}
-    assert bases["main-reasoner"].endswith(":8000/v1")
+    (main,) = json.loads(files[gw.NEUTRAL])["roles"]["main-reasoner"]["deployments"]
+    assert main["base_url"].endswith(":8000")
 
 
 def test_a_backend_id_with_a_trailing_newline_is_refused(tmp_path):

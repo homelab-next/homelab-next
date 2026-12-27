@@ -187,6 +187,17 @@ def resource_file(kind: str, *parts: str, **inject) -> Path:
     return p
 
 
+def version_lock(cap: str) -> Path | None:
+    """``conformance/versions/<cap>.json``: the wheel's copy, else the checkout's, else None."""
+    for base in (_package_data_root(), checkout_root()):
+        if (
+            base is not None
+            and (path := base / "conformance" / "versions" / f"{cap}.json").is_file()
+        ):
+            return path
+    return None
+
+
 def schemas_dir(**inject) -> Path:
     return resource_dir("schemas", **inject)
 

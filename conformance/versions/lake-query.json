@@ -400,7 +400,14 @@
         ],
         "constants": [],
         "features": [],
-        "schemas": {}
+        "schemas": {
+          "ocsf/authentication": 1,
+          "ocsf/detection_finding": 1,
+          "ocsf/dns_activity": 1,
+          "ocsf/network_activity": 1,
+          "ocsf/novelty_finding": 1,
+          "ocsf/vulnerability_finding": 1
+        }
       },
       "patches": [
         {
@@ -689,6 +696,25 @@
             "homelabnext.workflows.validate"
           ],
           "date": "2026-12-19",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "5eb94c4ac777e40588806229a66f5e37d2c0c043211cd3929b999e1ad19a3529",
+          "closure": [
+            "conformance.protocols",
+            "conformance.protocols.lake",
+            "conformance.suites",
+            "conformance.suites._lake",
+            "conformance.suites._util",
+            "conformance.suites.lake_query",
+            "homelabnext",
+            "homelabnext.lake",
+            "homelabnext.lake.ceiling",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-25",
           "retroactive": []
         }
       ]

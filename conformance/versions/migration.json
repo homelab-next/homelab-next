@@ -235,6 +235,23 @@
           ],
           "date": "2026-12-19",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "80532bc544ee98ca3df3197b8019f33341e92014251f620aa5eadc23f95d5ab0",
+          "closure": [
+            "conformance.fakes.migration_store",
+            "conformance.protocols",
+            "conformance.protocols.migration",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.migration",
+            "homelabnext",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck"
+          ],
+          "date": "2026-12-25",
+          "retroactive": []
         }
       ]
     }

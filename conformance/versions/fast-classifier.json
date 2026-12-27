@@ -168,6 +168,20 @@
           ],
           "date": "2026-12-19",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "8596a6213bf0e7cf0c82343fe4a3c235ed6d4775277e2379c93e478743c6d524",
+          "closure": [
+            "conformance.fakes.keyword_classifier",
+            "conformance.protocols",
+            "conformance.protocols.classifier",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.fast_classifier"
+          ],
+          "date": "2026-12-25",
+          "retroactive": []
         }
       ]
     }

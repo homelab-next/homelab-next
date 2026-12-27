@@ -68,7 +68,7 @@ argument_specs:
       stackstorm_redis_image: &id012
         type: str
         description: repository:tag@sha256:<digest> of the Redis image (coordination locks only).
-        default: docker.io/library/redis:7.2.16@sha256:1009f15ccd9ed271996d1c65745a1ab1dadedea188feb3f1ab938602a32e50a3
+        default: docker.io/library/redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5
       stackstorm_python_provisioner_image: &id013
         type: str
         description: repository:tag@sha256:<digest> of the one-shot image that downloads the interpreter

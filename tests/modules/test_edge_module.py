@@ -43,6 +43,7 @@ import yaml
 from conformance.protocols.edge import Request, Response
 from conformance.suites import edge as edge_suite
 from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.edge_identity import AUTH_PROXY_COOKIE, IDENTITY_HEADERS
 from homelabnext.generators import generate
@@ -264,7 +265,7 @@ def _factory():
 
 def test_the_edge_suite_passes_through_the_target_against_a_real_caddy(monkeypatch):
     monkeypatch.setenv("HNX_CADDY", caddy_binary())
-    results = run_checks(edge_suite.SUITE, _factory())
+    results = claimed_checks(MODULE / "conformance" / "target.yml", "edge", _factory())
     failed = sorted(r.check for r in results if r.status != "pass")
     assert failed == ["forwarded-for-appended"], results  # SHOULD: Caddy replaces a client's XFF
     assert next(r for r in results if r.check == "forwarded-for-appended").severity == "should"

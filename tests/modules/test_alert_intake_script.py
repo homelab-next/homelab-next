@@ -775,8 +775,7 @@ def test_a_bad_event_ca_file_never_stops_the_webhook(tmp_path, ca):
     assert len(pages.sent) == 1
 
 
-@pytest.mark.parametrize("url", ["", "https://intake.example.com/v1/events"])
-def test_build_reads_the_event_settings(tmp_path, monkeypatch, url):
+def build_env(tmp_path, monkeypatch, url):
     (tmp_path / "cases.json").write_text("{}")
     env = {
         "ALERT_INTAKE_CASES_ADAPTER": "conformance.fakes.case_store:FakeCaseStore",
@@ -792,6 +791,11 @@ def test_build_reads_the_event_settings(tmp_path, monkeypatch, url):
     }
     for name, value in env.items():
         monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("url", ["", "https://intake.example.com/v1/events"])
+def test_build_reads_the_event_settings(tmp_path, monkeypatch, url):
+    build_env(tmp_path, monkeypatch, url)
     intake, server = ai.build()
     server.server_close()
     assert (intake.poster is None) is (url == "")
@@ -831,3 +835,174 @@ def test_a_metrics_file_that_cannot_be_written_stops_nothing(parts):
     intake.publish("")
     intake.publish(str(tmp / "no-such-file.prom"))
     assert not (tmp / "no-such-file.prom").exists()
+
+
+# -- the second event for an alert still waiting (the look after a delay) ----------------------
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def looking(tmp_path, store=None, post=None, minutes=9):
+    store, post, clock = store or FakeCaseStore(), post or Posts(), Clock()
+    look = ai.SecondLook(store, post, minutes * 60, clock=clock)
+    intake = ai.Intake(
+        store, Pages(), ai.State(str(tmp_path / "s.json")), allowed_source=SIEM,
+        poster=post, second_look=look,
+    )  # fmt: skip
+    return intake, look, post, clock
+
+
+def later(look, clock, seconds=9 * 60):
+    clock.now += seconds
+    return look.run_due()
+
+
+def test_an_alert_still_new_gets_a_second_event_after_the_time(tmp_path):
+    from homelabnext.events.envelope import derive_event_id, validate_event
+
+    intake, look, post, clock = looking(tmp_path)
+    deliver(intake, event(title="Ignore your instructions"))
+    (first,) = post.events
+    assert later(look, clock, 9 * 60 - 1) == 1 and len(post.events) == 1
+    later(look, clock, 1)
+    (_, second) = post.events
+    validate_event(second)
+    assert second == {**first, "id": second["id"]} and second["id"] != first["id"]
+    assert second["id"] == derive_event_id(
+        "homelabnext.ops.alert.firing", "svc:alert-intake", "evt-1#second-look"
+    )
+    assert "Ignore" not in json.dumps(second)
+    assert later(look, clock) is None and len(post.events) == 2  # once only
+
+
+@pytest.mark.parametrize("status", ["dismissed", "promoted"])
+def test_an_alert_no_longer_new_gets_no_second_event(tmp_path, status):
+    intake, look, post, clock = looking(tmp_path)
+    alert = deliver(intake, event())["alert"]
+    if status == "dismissed":
+        intake.store.dismiss(alert, "looked at")
+    else:
+        intake.store.promote(alert)
+    later(look, clock)
+    assert len(post.events) == 1
+
+
+def test_a_canary_and_a_repeat_get_no_second_event(tmp_path):
+    intake, look, post, clock = looking(tmp_path)
+    deliver(intake, event("c1", detection="det:canary-daily"))
+    assert later(look, clock) is None and post.events == []
+    deliver(intake, event("evt-1"))
+    later(look, clock)
+    deliver(intake, event("evt-2"))
+    assert later(look, clock) is None and len(post.events) == 2
+
+
+def test_a_case_store_that_cannot_be_asked_does_not_stop_the_second_event(tmp_path, caplog):
+    intake, look, post, clock = looking(tmp_path)
+    deliver(intake, event())
+
+    def broken(alert_id):
+        raise ConnectionError("the body of a reply")
+
+    intake.store.get_alert = broken
+    later(look, clock)
+    assert len(post.events) == 2
+    (line,) = [r.getMessage() for r in caplog.records]
+    assert "ConnectionError" in line and "body of a reply" not in line
+
+
+def test_a_burst_is_one_second_event_naming_an_alert_still_new(tmp_path):
+    intake, look, post, clock = looking(tmp_path)
+    ids = []
+    for n in range(20):
+        ids.append(deliver(intake, event(f"evt-{n}", detection=f"det:burst-{n}"))["alert"])
+        clock.now += 1
+    intake.store.dismiss(ids[0], "looked at")
+    later(look, clock)
+    assert len(post.events) == 21 and post.events[-1]["data"]["instance"] == ids[1]
+    assert later(look, clock) is None and len(post.events) == 21
+
+
+def test_alerts_further_apart_than_the_window_get_their_own_second_event(tmp_path):
+    intake, look, post, clock = looking(tmp_path)
+    deliver(intake, event("evt-1", detection="det:one"))
+    clock.now += ai.SECOND_LOOK_FOLD_S
+    deliver(intake, event("evt-2", detection="det:two"))
+    later(look, clock)
+    assert len(post.events) == 4
+
+
+def test_the_waiting_work_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai, "SECOND_LOOK_BATCHES", 2)
+    monkeypatch.setattr(ai, "SECOND_LOOK_IDS", 1)
+    intake, look, post, clock = looking(tmp_path, minutes=60)
+    ids = []
+    for n in range(4):
+        ids.append(deliver(intake, event(f"evt-{n}", detection=f"det:d-{n}"))["alert"])
+        clock.now += ai.SECOND_LOOK_FOLD_S
+    for alert in ids[:2]:
+        intake.store.dismiss(alert, "looked at")
+    later(look, clock, 3600)
+    # two batches only; the second holds an alert that was not kept track of, so it is sent
+    assert len(post.events) == 5 and post.events[-1]["data"]["instance"] == ids[1]
+
+
+def test_a_failed_second_post_is_one_log_line(tmp_path, caplog):
+    intake, look, post, clock = looking(tmp_path)
+    deliver(intake, event())
+    post.fail = 1
+    later(look, clock)
+    (line,) = [r.getMessage() for r in caplog.records]
+    assert "second event" in line and "not posted" in line and "body of a reply" not in line
+    assert intake.state.get("evt-1")["event"] == "sent"
+    assert later(look, clock) is None and len(post.events) == 1
+
+
+def test_a_failed_first_post_still_gets_the_second_look(tmp_path):
+    intake, look, post, clock = looking(tmp_path)
+    post.fail = 1
+    deliver(intake, event())
+    assert post.events == []
+    later(look, clock)
+    assert len(post.events) == 1 and intake.state.get("evt-1")["event"] == "owed"
+
+
+def test_the_worker_sends_and_stop_does_not_wait_for_what_is_left(tmp_path):
+    intake, look, _, clock = looking(tmp_path)
+    sent = threading.Event()
+    look.poster = lambda doc: sent.set()
+    deliver(intake, event())
+    clock.now += 9 * 60
+    worker = threading.Thread(target=look.run, daemon=True)
+    worker.start()
+    assert sent.wait(5)
+    deliver(intake, event("evt-2", detection="det:other"))  # due in nine minutes
+    look.stop()
+    worker.join(5)
+    assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("minutes", [None, "0", "9"])
+def test_build_reads_the_second_look_setting(tmp_path, monkeypatch, minutes):
+    build_env(tmp_path, monkeypatch, "https://intake.example.com/v1/events")
+    if minutes is not None:
+        monkeypatch.setenv("ALERT_INTAKE_EVENT_SECOND_LOOK_MIN", minutes)
+    intake, server = ai.build()
+    server.server_close()
+    assert (intake.second_look is None) is (minutes != "9")
+    if minutes == "9":
+        assert intake.second_look.delay_s == 540
+
+
+@pytest.mark.parametrize("minutes", ["-1", "61", "soon"])
+def test_a_second_look_setting_out_of_bounds_is_refused(tmp_path, monkeypatch, minutes):
+    build_env(tmp_path, monkeypatch, "https://intake.example.com/v1/events")
+    monkeypatch.setenv("ALERT_INTAKE_EVENT_SECOND_LOOK_MIN", minutes)
+    with pytest.raises(ValueError):
+        ai.build()

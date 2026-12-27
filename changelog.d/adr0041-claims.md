@@ -1,0 +1,4 @@
+---
+group: Added
+---
+ADR-0041 step 5: providers claim contract versions (`versions` in a conformance target, `conform/target` 1.1; `contract_versions` in a module), and the module rules match them against what modules require or prefer. A swap's cutover (`cutover_problems`, `apply_selection_diff`, `apply_switch`) now needs a conformance report, passed as `reports=`, that proves each required version; `hnx modules check --reports` warns about the same at selection. Every target and provider module here declares its claim. A site's own module without one is read as `['1.0']` with a warning, and features that differ from its target's are a warning, until the next module schema version. A requirement a site's own modules do not meet is a warning that says what to write, not a refusal (behind a `provisional` provider: not judged). The wheel now carries `conformance/versions/`.

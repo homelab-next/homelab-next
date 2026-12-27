@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from homelabnext.modules import swap as ms
+from tests.modules.claim_reports import report_for
 from tests.modules.example_root import examples_with_publishing
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +43,10 @@ def before() -> dict:
     return site
 
 
+#: what proves the incoming store's claim, which every cutover needs
+REPORTS = [report_for(MODULES["other-object-store"], "object-store")]
+
+
 @pytest.fixture
 def swap() -> dict:
     return json.loads(EXAMPLE.read_text(encoding="utf-8"))
@@ -66,8 +71,8 @@ def test_the_documented_swap_runs_from_plan_to_decommission(swap, mods):
     }
     assert ms.blocked(report) == []
     assert ms.module_swap_problems(swap, mods, site) == []
-    assert ms.cutover_problems(swap, mods, site) == []
-    after = ms.apply_selection_diff(site, swap, mods)
+    assert ms.cutover_problems(swap, mods, site, reports=REPORTS) == []
+    after = ms.apply_selection_diff(site, swap, mods, reports=REPORTS)
     assert after == AFTER
     # example-object-store still serves `objects`: its credentials stay, none is owed
     assert ms.decommission_problems(swap, mods, after) == []
@@ -99,11 +104,11 @@ def test_a_dependant_that_no_longer_holds_blocks_the_cutover(swap, mods):
     # an honest record (its report recomputed) holds, but its cutover is refused
     swap["dependants"] = {"report": report, "blocked": ms.blocked(report)}
     assert ms.module_swap_problems(swap, mods, before()) == []
-    assert ms.cutover_problems(swap, mods, before()) == [
+    assert ms.cutover_problems(swap, mods, before(), reports=REPORTS) == [
         "the cutover is blocked by external-collector"
     ]
     with pytest.raises(ValueError, match="cutover refused: the cutover is blocked"):
-        ms.apply_selection_diff(before(), swap, mods)
+        ms.apply_selection_diff(before(), swap, mods, reports=REPORTS)
 
 
 def test_a_failed_preference_falls_back_rather_than_blocks(swap, mods):
@@ -219,11 +224,11 @@ def test_a_bad_swap_is_refused(swap, mods, mutate, needle):
 
 
 def test_a_selection_diff_applies_once_and_only_to_its_own_start(swap, mods):
-    after = ms.apply_selection_diff(before(), swap, mods)
+    after = ms.apply_selection_diff(before(), swap, mods, reports=REPORTS)
     with pytest.raises(
         ValueError, match=r"served by .*other-object-store.* not example-object-store"
     ):
-        ms.apply_selection_diff(after, swap, mods)
+        ms.apply_selection_diff(after, swap, mods, reports=REPORTS)
 
 
 def test_a_diff_that_strays_from_the_record_is_never_applied(swap, mods):
@@ -231,19 +236,19 @@ def test_a_diff_that_strays_from_the_record_is_never_applied(swap, mods):
     than the swap moves, is refused before anything changes."""
     swap["route"]["selection_diff"][0]["to"] = "example-object-store"
     with pytest.raises(ValueError, match=r"route\.selection_diff is"):
-        ms.apply_selection_diff(before(), swap, mods)
+        ms.apply_selection_diff(before(), swap, mods, reports=REPORTS)
 
 
 def test_the_cutover_waits_on_the_data_decision(swap, mods):
     del swap["migration"]
-    assert ms.cutover_problems(swap, mods, before()) == [
+    assert ms.cutover_problems(swap, mods, before(), reports=REPORTS) == [
         "the cutover waits on a migration or a recorded start_empty decision"
     ]
     swap["start_empty"] = {
         "reason": "the samples are re-collected within a day",
         "decided_by": "platform-team",
     }
-    assert ms.cutover_problems(swap, mods, before()) == []
+    assert ms.cutover_problems(swap, mods, before(), reports=REPORTS) == []
 
 
 def test_a_slot_the_site_turns_off_is_reported_not_a_crash(swap, mods):
@@ -277,3 +282,46 @@ def test_a_site_naming_an_unknown_module_is_a_problem_not_a_crash(swap, mods):
     site = before()
     site["slots"]["object-store"].append({"provider": "ghost-store", "instance": "spare"})
     assert any("no manifest" in p for p in ms.module_swap_problems(swap, mods, site))
+
+
+def _require(mods, version):
+    for ask in mods["external-collector"]["requires"]["capabilities"]:
+        if ask["cap"] == "cap:object-store":
+            ask["version"] = version
+
+
+@pytest.mark.parametrize(
+    ("claim", "wanted", "holds"),
+    [
+        (["1.0"], "1.0", True),
+        (["1.2"], "1.0", True),
+        (["1.0"], "1.1", False),
+        (["2.0"], "1.0", False),
+    ],
+)
+def test_the_cutover_rechecks_the_versions_dependants_require(swap, mods, claim, wanted, holds):
+    mods["other-object-store"]["provides"]["slots"]["object-store"]["contract_versions"] = claim
+    _require(mods, wanted)
+    entry = next(
+        e for e in ms.dependants_report(swap, mods, before()) if e["module"] == "external-collector"
+    )
+    assert (entry["verdict"] == "holds") is holds
+    assert ("version" in entry["checks"]) is not holds  # a record that holds reads as before
+
+
+def test_a_cutover_is_blocked_without_a_report_that_proves_the_claim(swap, mods):
+    (problem,) = ms.cutover_problems(swap, mods, before())
+    assert problem.endswith("no conformance report is given")
+    entry = REPORTS[0]["capabilities"]["object-store"]
+    for change, why in (
+        ({"suite_digest": "0" * 64}, "a stale report"),
+        ({"failed_must": ["x"], "passing": False}, "did not pass every MUST check"),
+        ({"contract_version": None}, "not judged: it carries no contract version"),
+        ({"provenance": {"adapter": "a.b:c"}}, "it ran 'a.b:c'"),
+    ):
+        report = copy.deepcopy(REPORTS[0])
+        report["capabilities"]["object-store"] = {**entry, **change}
+        (problem,) = ms.cutover_problems(swap, mods, before(), reports=[report])
+        assert why in problem, problem
+    (problem,) = ms.cutover_problems(swap, mods, before(), reports=[["not a report"]])
+    assert "not judged: not a homelabnext.conform.report/1" in problem

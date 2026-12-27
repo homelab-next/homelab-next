@@ -29,8 +29,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conformance.suites import object_store as object_store_suite
-from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
@@ -329,7 +328,11 @@ def test_the_object_store_suite_passes_through_the_garage_target(monkeypatch):
         )
         binding = target.binding("object-store")
         assert binding.adapter == "homelabnext.conform.adapters.s3:make_object_store"
-        results = run_checks(object_store_suite.SUITE, make_factory(binding, root=ROOT))
+        results = claimed_checks(
+            ROOT / "modules" / "garage" / "conformance" / "target.yml",
+            "object-store",
+            make_factory(binding, root=ROOT),
+        )
     assert sorted(r.check for r in results if r.status != "pass") == []
 
 

@@ -3,20 +3,29 @@
 name: example-platform
 capabilities:
   secrets:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.secrets:make
   idp:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.idp:make
   edge:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.edge:make
   dns:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.dns:make
   backup:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.backup:make
   events:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.events:make
   broker:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.broker:make
   records:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.records:make
   orchestration:
+    versions: ["1.0"]
     adapter: hnx_modules.example_platform.orchestration:make

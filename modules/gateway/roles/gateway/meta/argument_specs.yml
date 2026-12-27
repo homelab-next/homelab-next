@@ -26,8 +26,8 @@ argument_specs:
         default: [hnx]
       gateway_admin_key_ref: &adminkey
         type: str
-        description: "secret:<name> of the admin key: the gateway spec's master_key (the role refuses a spec that names another); health lists the served roles with it."
-        default: secret:gateway/master-key
+        description: "secret:<name> of the admin key: the gateway spec's admin_key (the role refuses a spec that names another); health lists the served roles with it."
+        default: secret:gateway/admin-key
       gateway_build_repositories: &repos
         type: list
         elements: str

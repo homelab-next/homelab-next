@@ -1786,11 +1786,11 @@ jobs:
         run: |
           set -a; . compose/lab-in-a-box/.env.example; set +a
           export HNX_ENDPOINT_LLM_GATEWAY="http://${LAB_BIND}:${LAB_PORT_GATEWAY}"
-          export HNX_SECRET_LLM_GATEWAY_MASTER_KEY="$LAB_GATEWAY_MASTER_KEY"
+          export HNX_SECRET_LLM_GATEWAY_ADMIN_KEY="$LAB_GATEWAY_ADMIN_KEY"
           export HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_THROTTLE="$LAB_GATEWAY_KEY_THROTTLE"
           rc=0
           python -m homelabnext.cli conform run inference \
-            --target compose/lab-in-a-box/targets/inference-gateway.yml \
+            --target compose/lab-in-a-box/targets/inference-gateway.yml --claimed \
             --out build/lab-gateway/conform-inference.json > build/lab-gateway/conform-inference.log 2>&1 || rc=$?
           cat build/lab-gateway/conform-inference.log
           exit "$rc"

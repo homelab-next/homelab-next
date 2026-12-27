@@ -200,7 +200,9 @@
         "types": [],
         "constants": [],
         "features": [],
-        "schemas": {}
+        "schemas": {
+          "records/note": 1
+        }
       },
       "patches": [
         {
@@ -224,6 +226,25 @@
             "homelabnext.schema_registry"
           ],
           "date": "2026-12-19",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "cdbb5aed474da8540b90667280c49354bc36da8fe24db350cca7c4af707ff0b0",
+          "closure": [
+            "conformance.fakes.records_target",
+            "conformance.protocols",
+            "conformance.protocols.records",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.records",
+            "homelabnext",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.notes"
+          ],
+          "date": "2026-12-25",
           "retroactive": []
         }
       ]

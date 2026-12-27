@@ -66,8 +66,13 @@ SUITE = Suite(
     "codemode-executor",
     "the sandbox for one Code Mode program: broker-only egress, no credentials, caps, disposable",
     "conformance.protocols.codemode_executor:CodeExecutor",
-    version="1.0.0",
+    version="1.0.1",
 )
+
+#: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
+SCHEMAS = {
+    "agent/report_result": 1,
+}
 
 #: the caps of a check's run unless it sets its own: small, so a check that hits one is quick
 LIMITS = Limits(cpu_s=2.0, memory_bytes=256 << 20, wall_s=5.0, output_bytes=4096, result_bytes=4096)

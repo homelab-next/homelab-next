@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from homelabnext.conform.registry import CAPABILITIES
+from homelabnext.conform.registry import CAPABILITIES, EXTENDED
 from homelabnext.registry.model import load
 from homelabnext.sop import capabilities as caps
 from homelabnext.sop.cli import main
@@ -38,7 +38,84 @@ def generated(reg, tmp_path):
 
 
 def test_one_page_per_capability_plus_index(pages):
-    assert set(pages) == {f"{c}.md" for c in CAPABILITIES} | {"README.md"}
+    assert set(pages) == {f"{c}.md" for c in (*CAPABILITIES, *EXTENDED)} | {"README.md"}
+
+
+@pytest.mark.parametrize("cap", EXTENDED)
+def test_every_extended_suite_has_a_deterministic_page(reg, pages, cap):
+    """ADR-0041 decision 10: the extended suites have pages like the core ones."""
+    page = pages[f"{cap}.md"]
+    assert caps.render_all(ROOT, reg)[f"{cap}.md"] == page
+    assert (PAGES / f"{cap}.md").read_text(encoding="utf-8") == page
+    assert "- Tier: extended suite, not one of the core capabilities" in page
+    assert "| 1.0 | live |  |  |" in page
+
+
+@pytest.mark.parametrize(
+    ("cap", "core", "protocol"),
+    [
+        ("broker-tokens", "broker", "CodemodeTokens"),
+        ("orchestration-features", "orchestration", "OrchestrationFeatures"),
+    ],
+)
+def test_a_page_says_which_core_protocol_it_extends(pages, cap, core, protocol):
+    page = pages[f"{cap}.md"]
+    assert f"- Extends [{core}]({core}.md)" in page and f"`{protocol}` is an optional" in page
+    assert "- Extends" not in pages["backup.md"] and "- Tier:" not in pages[f"{core}.md"]
+
+
+def test_the_index_has_a_table_of_extended_suites(pages):
+    core, _, rest = pages["README.md"].partition("## Extended suites")
+    extended = rest.partition("## Registry services")[0]
+    for cap in EXTENDED:
+        assert f"| [{cap}]({cap}.md)" in extended and f"| [{cap}]({cap}.md)" not in core
+    assert "[dns](dns.md)" in rest.partition("## Registry services")[2]
+
+
+def test_versions_and_tags_come_from_the_lock_and_the_code(reg):
+    """A minor, a deprecation, a retroactive check and a tagged member all reach the page."""
+    from dataclasses import replace
+
+    c = next(c for c in caps.collect(ROOT, reg) if c.name == "backup")
+    first = c.checks[0]
+    changed = replace(
+        c,
+        checks=[replace(first, since="1.1", until="2.0"), *c.checks[1:]],
+        member_tags={"BackupStore.restore": ("1.1", "2.0")},
+        versions=[
+            caps.LockedVersion("1.0", "deprecated", "0.2.0", (first.id,)),
+            caps.LockedVersion("1.1", "live", "", ()),
+        ],
+    )
+    page = caps.render_page(changed, ROOT)
+    assert f"| 1.0 | deprecated | 0.2.0 | `{first.id}` |\n| 1.1 | live |  |  |" in page
+    assert f"| `{first.id}` | MUST | 1.1 | 2.0 |" in page
+    assert "| `BackupStore.restore` | 1.1 | 2.0 |" in page
+    assert "| `BackupStore.snapshot` | 1.0 |  |" in page
+    data = caps.contract_data(changed)
+    assert data["versions"][0] == {
+        "version": "1.0",
+        "status": "deprecated",
+        "deprecated_in": "0.2.0",
+        "retroactive": [first.id],
+    }
+    assert (data["checks"][0]["since"], data["checks"][0]["until"]) == ("1.1", "2.0")
+    restore = next(o for o in data["operations"] if o["name"] == "restore")
+    assert (restore["since"], restore["until"]) == ("1.1", "2.0")
+
+
+def test_a_tree_without_a_lock_says_so(reg):
+    from dataclasses import replace
+
+    c = next(iter(caps.collect(ROOT, reg)))
+    assert "holds no version lock" in caps.render_page(replace(c, versions=[]), ROOT)
+
+
+@pytest.mark.parametrize("cap", EXTENDED)
+def test_check_fails_with_an_extended_page_removed(reg, generated, cap):
+    (generated / f"{cap}.md").unlink()
+    rep = caps.check(generated, ROOT, reg)
+    assert rep.missing == [f"{cap}.md"] and not rep.ok()
 
 
 def test_rendering_is_deterministic(reg, pages, tmp_path):
@@ -207,9 +284,9 @@ def test_every_page_and_the_index_carry_a_valid_derived_summary(pages):
         fm, _ = front_matter(text)
         assert check_summary(fm["summary"]) is None, name
         assert summary_of(text, name) == (fm["summary"], "generated")
-    for c in CAPABILITIES:
+    for c in (*CAPABILITIES, *EXTENDED):
         fm, _ = front_matter(pages[f"{c}.md"])
-        assert fm["summary"].endswith(".") and fm["title"] == c
+        assert fm["summary"].endswith((".", "…")) and fm["title"] == c  # "…": cut
     assert front_matter(pages["README.md"])[0]["summary"] == caps.INDEX_SUMMARY
 
 

@@ -8,5 +8,6 @@
 name: cases-iris
 capabilities:
   cases:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.cases_iris:make
     config: {recorded_fake: true}

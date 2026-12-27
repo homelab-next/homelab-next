@@ -547,12 +547,12 @@ def test_negative_a_gateway_service_the_gateway_cannot_start_from_is_caught(comp
     svc = broken["services"]["llm-gateway"]
     del svc["tmpfs"]
     del svc["environment"]["HNX_SECRET_LLM_GATEWAY_KEY_READER"]
-    short = env_vars | {"LAB_GATEWAY_MASTER_KEY": "fake-short-key"}
+    short = env_vars | {"LAB_GATEWAY_ADMIN_KEY": "fake-short-key"}
     problems = "\n".join(gateway_service_problems(broken, short))
     assert "not writable" in problems
     assert "gateway.json names" in problems
-    assert "HNX_SECRET_LLM_GATEWAY_MASTER_KEY: no key of 32 bytes" in problems
-    same = env_vars | {"LAB_GATEWAY_KEY_READER": env_vars["LAB_GATEWAY_MASTER_KEY"]}
+    assert "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY: no key of 32 bytes" in problems
+    same = env_vars | {"LAB_GATEWAY_KEY_READER": env_vars["LAB_GATEWAY_ADMIN_KEY"]}
     assert gateway_service_problems(compose, same) == ["two callers have the same key"]
 
 
@@ -1468,7 +1468,7 @@ CREDENTIALS = (
     "LAB_HUB_FRONT_DOOR_SECRET",
     "LAB_BROKER_DEMO_TOKEN",
     "LAB_ORCHESTRATOR_TOKEN",
-    "LAB_GATEWAY_MASTER_KEY",
+    "LAB_GATEWAY_ADMIN_KEY",
     "LAB_GATEWAY_KEY_READER",
     "LAB_GATEWAY_KEY_RESPONDER",
     "LAB_GATEWAY_KEY_THROTTLE",

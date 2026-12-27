@@ -23,7 +23,7 @@ author: unknown
 
 <!-- hnx:gen:what -->
 - Capability: `dns`
-- Contract: none (`dns` is not one of the conformance capabilities)
+- Contract: [dns capability reference](../capabilities/dns.md) ([[capabilities/dns|dns capability]]): operations, data shapes, conformance checks, adapters
 - Implementation: `technitium` 13.0
 - Owner: platform-team
 - Tags: core

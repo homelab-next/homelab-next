@@ -75,8 +75,8 @@ log are unchanged) until the ADR is accepted and the two are folded together. Th
 `tests/schemas/test_module_swap.py` drives the swap above (the `samples` object store) through
 these rules end to end: plan, re-check, migration, cutover onto `sites/full.yml`, decommission.
 
-What the draft leaves out, on purpose: the contract version a dependant requires is the slot's,
-not the provider's, so it is not re-checked; a dependant that reaches the slot only through an
+Required contract versions are re-checked and need a report: [conformance](../conformance.md).
+What the draft leaves out, on purpose: a dependant that reaches the slot only through an
 interface is not seen (as in `rules.dependants`); one record migrates in one format, so a swap of
 several slots that migrate in different formats is one record per format; a `holder: consumers`
 credential is the template of the keys the store issues, so revoking it stands for those keys;

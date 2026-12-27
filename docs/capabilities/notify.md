@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.notify`](../../conformance/suites/notify.py) (9 checks: 9 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/notify.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `notify`: a `homelabnext.notify.Sender` plus a way to see what arrived.
@@ -38,15 +46,20 @@ Subject attributes:
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
 
+| Operation | Since | Until |
+|---|---|---|
+| `NotifyTarget.received` | 1.0 |  |
+| `Sender.send` | 1.0 |  |
+
 ### `NotifyTarget` (Protocol)
 
 Defined in [`conformance.protocols.notify`](../../conformance/protocols/notify.py).
 
 Attributes the subject must expose:
 
-| Attribute | Type | Default | Notes |
-|---|---|---|---|
-| `sender` | `Sender` | required |  |
+| Attribute | Type | Since | Until | Notes |
+|---|---|---|---|---|
+| `sender` | `Sender` | 1.0 |  |  |
 
 #### `NotifyTarget.received`
 
@@ -107,17 +120,17 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `first-report-delivers-once` | MUST | a new problem reaches the far side exactly once |  |
-| `same-state-sends-once` | MUST | the same (key, state) reported again sends nothing |  |
-| `state-change-sends-again` | MUST | a different problem state is a new page |  |
-| `recovery-sent-once` | MUST | returning to ok sends one recovery, then silence |  |
-| `ok-without-problem-is-silent` | MUST | reporting ok for a healthy key sends nothing |  |
-| `unregistered-problem-refused` | MUST | a problem with no recovery pair is refused unsent |  |
-| `message-fidelity` | MUST | title, body and level arrive unchanged (unicode, newlines) |  |
-| `keys-are-independent` | MUST | two keys page independently |  |
-| `failed-send-raises-and-is-retried` | MUST | SendError propagates and the next report retries | `fault-injection` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `first-report-delivers-once` | MUST | 1.0 |  | a new problem reaches the far side exactly once |  |
+| `same-state-sends-once` | MUST | 1.0 |  | the same (key, state) reported again sends nothing |  |
+| `state-change-sends-again` | MUST | 1.0 |  | a different problem state is a new page |  |
+| `recovery-sent-once` | MUST | 1.0 |  | returning to ok sends one recovery, then silence |  |
+| `ok-without-problem-is-silent` | MUST | 1.0 |  | reporting ok for a healthy key sends nothing |  |
+| `unregistered-problem-refused` | MUST | 1.0 |  | a problem with no recovery pair is refused unsent |  |
+| `message-fidelity` | MUST | 1.0 |  | title, body and level arrive unchanged (unicode, newlines) |  |
+| `keys-are-independent` | MUST | 1.0 |  | two keys page independently |  |
+| `failed-send-raises-and-is-retried` | MUST | 1.0 |  | SendError propagates and the next report retries | `fault-injection` |
 
 ### Features an adapter may declare
 

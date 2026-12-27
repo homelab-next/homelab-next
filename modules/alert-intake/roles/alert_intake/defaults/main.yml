@@ -66,6 +66,10 @@ alert_intake_canary_prefix: "det:canary"
 alert_intake_event_intake_url: ""
 alert_intake_event_intake_auth_ref: secret:alert-intake/event-intake-token
 alert_intake_event_intake_ca_ref: ""
+# Minutes (0 to 60) after the event at which it is posted once more, when the alert is still new in the case
+# store, for an agent that looked before the events behind the alert could be read. 0: no second event.
+# Give it more than the workflow rule's coalesce window (D03: 10 minutes), or the second event is folded away.
+alert_intake_event_second_look_min: 0
 
 # restore: the directory a prior export wrote (state.json)
 alert_intake_restore_source: ""

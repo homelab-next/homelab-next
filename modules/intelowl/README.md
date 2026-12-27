@@ -17,7 +17,7 @@ overlay.
 |---|---|
 | Slot | `enrichment`, provisional (no contract yet), stateful, migration format `object-tree` |
 | Adapter | `homelabnext.conform.adapters.enrichment:make` (a read-only probe: the front's liveness, an anonymous API call refused) |
-| Product | IntelOwl 6.7.0 (the application image and its web front, one release), PostgreSQL 17.10, Redis 7.2.16, all pinned by tag and digest |
+| Product | IntelOwl 6.7.0 (the application image and its web front, one release), PostgreSQL 17.10, Redis 7.2.17, all pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 6144 MB, 30 GB |
 | Role | `intelowl` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | `cap:secrets` (the credentials, read by name at deploy time) |

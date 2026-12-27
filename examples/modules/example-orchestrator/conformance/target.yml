@@ -3,4 +3,5 @@
 name: example-orchestrator
 capabilities:
   orchestration:
+    versions: ["1.0"]
     adapter: hnx_modules.example_orchestrator.orchestration:make

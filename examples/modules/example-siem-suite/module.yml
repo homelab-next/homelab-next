@@ -65,10 +65,12 @@ provides:
       formats:
         - {format: sigma, version: '2.0'}
       adapter: hnx_modules.example_siem_suite.detections:make_engine
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
       migration: {formats: [sigma], export: role:example_siem_suite, import: role:example_siem_suite}
     notify:
       adapter: hnx_modules.example_siem_suite.notify:make_sender
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
 contributes:
   roles:

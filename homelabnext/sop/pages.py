@@ -33,7 +33,7 @@ from typing import Any
 
 import yaml
 
-from homelabnext.conform.registry import CAPABILITIES
+from homelabnext.capability_names import CAPABILITIES, EXTENDED
 from homelabnext.registry.model import Registry, Service
 
 GEN_RE = re.compile(
@@ -82,7 +82,7 @@ def _link(name: str) -> str:
 
 
 def _contract(capability: str) -> str:
-    if capability in CAPABILITIES:
+    if capability in (*CAPABILITIES, *EXTENDED):
         c = slug(capability)
         return (
             f"[{c} capability reference](../capabilities/{c}.md)"

@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.fast_classifier`](../../conformance/suites/fast_classifier.py) (11 checks: 7 MUST, 4 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/fast-classifier.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `fast-classifier`: a small, quick text classifier behind a role alias.
@@ -30,6 +38,10 @@ same answer for the same input.  The decision cascade escalates on low confidenc
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `Classifier.classify` | 1.0 |  |
 
 ### `Classifier` (Protocol)
 
@@ -80,19 +92,19 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `label-from-offered-set` | MUST | the answer is always one of the labels the caller offered |  |
-| `confidence-in-unit-interval` | MUST | confidence is a number in [0, 1] |  |
-| `deterministic` | MUST | the same input gives the same answer |  |
-| `obvious-cases-are-right` | MUST | unmistakable positive and negative texts get the right label |  |
-| `single-label-returns-it` | MUST | with one label offered, that label is the answer |  |
-| `no-labels-rejected` | MUST | an empty label list is an error, not a guess |  |
-| `empty-text-handled` | MUST | empty text still yields an offered label |  |
-| `label-order-does-not-matter` | SHOULD | offering the labels in another order does not change the answer |  |
-| `duplicate-labels-tolerated` | SHOULD | a repeated label in the offer is harmless |  |
-| `long-input-handled` | SHOULD | a 50 kB input does not crash the classifier |  |
-| `confidence-tracks-decisiveness` | SHOULD | an obvious text is at least as confident as a vacuous one |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `label-from-offered-set` | MUST | 1.0 |  | the answer is always one of the labels the caller offered |  |
+| `confidence-in-unit-interval` | MUST | 1.0 |  | confidence is a number in [0, 1] |  |
+| `deterministic` | MUST | 1.0 |  | the same input gives the same answer |  |
+| `obvious-cases-are-right` | MUST | 1.0 |  | unmistakable positive and negative texts get the right label |  |
+| `single-label-returns-it` | MUST | 1.0 |  | with one label offered, that label is the answer |  |
+| `no-labels-rejected` | MUST | 1.0 |  | an empty label list is an error, not a guess |  |
+| `empty-text-handled` | MUST | 1.0 |  | empty text still yields an offered label |  |
+| `label-order-does-not-matter` | SHOULD | 1.0 |  | offering the labels in another order does not change the answer |  |
+| `duplicate-labels-tolerated` | SHOULD | 1.0 |  | a repeated label in the offer is harmless |  |
+| `long-input-handled` | SHOULD | 1.0 |  | a 50 kB input does not crash the classifier |  |
+| `confidence-tracks-decisiveness` | SHOULD | 1.0 |  | an obvious text is at least as confident as a vacuous one |  |
 
 ### Features an adapter may declare
 

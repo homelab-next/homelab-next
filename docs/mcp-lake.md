@@ -123,7 +123,7 @@ The network form writes one line to stderr (the journal) for every tool call, be
 listener's own request line. It is one JSON object with fixed keys:
 
 ```json
-{"event":"lake_tool_call","caller":"example-hunter-user","tool":"query","outcome":"lake_error","reason":"COLUMN_NOT_FOUND","ms":412,"rows":null}
+{"event":"lake_tool_call","caller":"example-hunter-user","tool":"query","outcome":"lake_error","reason":"COLUMN_NOT_FOUND","ms":412,"rows":null,"wait_ms":0}
 ```
 
 | Key | Value |
@@ -132,8 +132,9 @@ listener's own request line. It is one JSON object with fixed keys:
 | `tool` | `list_tables`, `describe_table`, `query` or `explain`; `null` for a tool that does not exist |
 | `outcome` | `ok`, `refused` (the server's own checks said no), `lake_error` (the lake did not answer the read) or `failed` (an unexpected exception) |
 | `reason` | `null` for `ok`, else one of the words below |
-| `ms` | how long the caller waited, the wait for its turn included |
+| `ms` | how long the caller waited, `wait_ms` included |
 | `rows` | rows returned, for a `query` that is `ok`; else `null` |
+| `wait_ms` | how long the call waited for its place among the `concurrent_reads` that run at once |
 
 * `refused`: `arguments` (not this tool's arguments), `unknown_tool`, `empty`, `too_long`,
   `bad_text` (a NUL character, or text that cannot be encoded), `unterminated`, `multiple_statements`, `not_select`, `write_word`,

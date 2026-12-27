@@ -212,7 +212,7 @@ first start, one way). Three upstream changes since 0.9 matter here:
   permissions-check API no longer accepts the `update_storage_credential` action (use
   `update_storage`).
 
-The metrics service is Prometheus 3 (`prom/prometheus:v3.15.1`, the busybox image, so its
+The metrics service is Prometheus 3 (`prom/prometheus:v3.17.0`, the busybox image, so its
 `wget` healthcheck stands). Its 2-hour retention is `storage.tsdb.retention.time` in
 `config/prometheus/prometheus.yml`, since the `--storage.tsdb.retention.time` flag is deprecated.
 The status hub's `poll-prometheus` collector reads 3.x's `/api/v1/query` and `/api/v1/alerts`

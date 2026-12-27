@@ -42,6 +42,7 @@ provides:
   slots:
     agent-runtime:
       adapter: hnx_modules.agent_runtime_hermes.agent_runtime:make
+      contract_versions: ["1.0"]
       conformance: {target: conformance/target.yml}
 contributes:
   roles:

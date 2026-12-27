@@ -67,6 +67,7 @@ class Binding:
     config: Mapping[str, Any] = field(default_factory=dict)
     features: tuple[str, ...] = ()
     waive: Mapping[str, str] = field(default_factory=dict)
+    versions: tuple[str, ...] = ()  # the contract versions the binding claims
 
 
 @dataclass(frozen=True)
@@ -120,7 +121,19 @@ def binding_from_mapping(capability: str, m: Mapping[str, Any]) -> Binding:
     waive = {} if waive is None else waive
     if not isinstance(waive, Mapping):
         raise ConformError(f"{capability}: 'waive' must map check id to reason")
-    return Binding(capability, None, adapter, dict(cfg), tuple(str(f) for f in feats), dict(waive))
+    claims = m.get("versions")
+    claims = [] if claims is None else claims
+    if not isinstance(claims, list | tuple) or not all(isinstance(v, str) for v in claims):
+        raise ConformError(f"{capability}: 'versions' must be a list of strings like '1.0'")
+    return Binding(
+        capability,
+        None,
+        adapter,
+        dict(cfg),
+        tuple(str(f) for f in feats),
+        dict(waive),
+        tuple(claims),
+    )
 
 
 def _read(path: Path) -> Mapping[str, Any]:

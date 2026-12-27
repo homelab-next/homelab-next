@@ -154,6 +154,9 @@ not_in_runner:
   allowlist-ratchet: >-
     it holds the repository's own suppression lists to their reviewed counts (a review of this
     tree, not a property of a running fleet); make gates and CI run it on every change
+  contract-check: >-
+    it holds the repository's own suites to their locks (a review of this tree and its base commit,
+    not a property of a running fleet); make gates and CI run it on every change
 
 # scheduled execs that are not scripts of this repository (product binaries); none yet
 external_exec: {}

@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.cases`](../../conformance/suites/cases.py) (12 checks: 12 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/cases.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `cases`: alerts become cases; every disposition has a reason.
@@ -39,6 +47,17 @@ through composition.
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `CaseStore.create_alert` | 1.0 |  |
+| `CaseStore.get_alert` | 1.0 |  |
+| `CaseStore.list_alerts` | 1.0 |  |
+| `CaseStore.promote` | 1.0 |  |
+| `CaseStore.dismiss` | 1.0 |  |
+| `CaseStore.get_case` | 1.0 |  |
+| `CaseStore.add_note` | 1.0 |  |
+| `CaseStore.set_status` | 1.0 |  |
 
 ### `CaseStore` (Protocol)
 
@@ -217,20 +236,20 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `severity-validated` | MUST | an unknown severity is refused |  |
-| `dedup-key-collapses-open-alerts` | MUST | same dedup_key while 'new' bumps count, not a new alert |  |
-| `promote-creates-linked-case` | MUST | promotion creates an open case and links both ways |  |
-| `promote-is-idempotent` | MUST | promoting twice returns the same case |  |
-| `dismiss-requires-reason` | MUST | dismissing without a reason is refused and changes nothing |  |
-| `dismissed-cannot-be-promoted` | MUST | a dismissed alert stays dismissed |  |
-| `notes-append-in-order` | MUST | notes are kept oldest first and never rewritten |  |
-| `illegal-transitions-rejected` | MUST | the status machine is open -> in_progress -> closed -> open |  |
-| `close-requires-resolution` | MUST | closing needs a non-empty resolution |  |
-| `closed-case-rejects-notes-until-reopened` | MUST | no notes on a closed case; reopening allows them |  |
-| `unknown-ids-raise-not-found` | MUST | missing alerts and cases raise NotFound |  |
-| `list-filters-by-status` | MUST | list_alerts(status) returns only that status |  |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `severity-validated` | MUST | 1.0 |  | an unknown severity is refused |  |
+| `dedup-key-collapses-open-alerts` | MUST | 1.0 |  | same dedup_key while 'new' bumps count, not a new alert |  |
+| `promote-creates-linked-case` | MUST | 1.0 |  | promotion creates an open case and links both ways |  |
+| `promote-is-idempotent` | MUST | 1.0 |  | promoting twice returns the same case |  |
+| `dismiss-requires-reason` | MUST | 1.0 |  | dismissing without a reason is refused and changes nothing |  |
+| `dismissed-cannot-be-promoted` | MUST | 1.0 |  | a dismissed alert stays dismissed |  |
+| `notes-append-in-order` | MUST | 1.0 |  | notes are kept oldest first and never rewritten |  |
+| `illegal-transitions-rejected` | MUST | 1.0 |  | the status machine is open -> in_progress -> closed -> open |  |
+| `close-requires-resolution` | MUST | 1.0 |  | closing needs a non-empty resolution |  |
+| `closed-case-rejects-notes-until-reopened` | MUST | 1.0 |  | no notes on a closed case; reopening allows them |  |
+| `unknown-ids-raise-not-found` | MUST | 1.0 |  | missing alerts and cases raise NotFound |  |
+| `list-filters-by-status` | MUST | 1.0 |  | list_alerts(status) returns only that status |  |
 
 ### Features an adapter may declare
 

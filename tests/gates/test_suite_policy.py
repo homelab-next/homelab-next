@@ -706,10 +706,12 @@ def test_the_budgets_absorb_runner_noise_and_still_catch_a_runaway_suite():
         # tests/conform_sweeps and tests/conform 2026-12-20: the first 48-shard run, #1112 run 50696729836,
         # summed 505.0 s and 310.8 s, every test green, i.e. 288.6 s and 177.6 s;
         # tests/conform 2026-12-22: #1232's hosted run summed 444.9 s, i.e. 254.2 s;
-        # roles, modules, conform_sweeps, mcp 2026-12-22: run 51008685156 summed 32610, 1679, 607 and 262 s)
-        "tests/roles": 18634.3, "tests/modules": 959.2, "tests/conform_sweeps": 347.0,
+        # roles, conform_sweeps, mcp 2026-12-22: run 51008685156 summed 32610, 607 and 262 s;
+        # tests/modules and tools/tests 2026-12-26: runs 52021867441 and 52021198225 summed 4750.1 s and
+        # 1070.6 s, every test green, i.e. 2714.3 s and 611.8 s)
+        "tests/roles": 18634.3, "tests/modules": 2714.3, "tests/conform_sweeps": 347.0,
         "tests/conform": 254.2, "tests/graph": 138.7, "tests/schemas": 108.3, "tests/agent": 60.8,
-        "tools/tests": 301.9, "tests/mcp": 149.9, "tests/gates": 66.9, "tests/compute": 62.6,
+        "tools/tests": 611.8, "tests/mcp": 149.9, "tests/gates": 66.9, "tests/compute": 62.6,
     }  # fmt: skip
     # the merge holds these unscaled (load_shared_limits), so the figure is over the measured seconds themselves
     assert sp.parse_budgets(ini["suite_shared_budgets"])["tests/browser"] >= 26.6 * 1.4

@@ -244,7 +244,7 @@ The own gateway (ADR-0038 decision 6) writes one usage record per admission deci
 and `model` checks, and serves them over `GET /v1/usage?start=<unix>&end=<unix>&tag=<tag>` to the
 telemetry reader's key (the rendered `gateway.json`'s `telemetry_reader`; default
 `secret:llm-gateway/key-telemetry-reader`). The gateway also lets its admin key
-read the route, but the adapter refuses the master key by the variable it is delivered in, so the
+read the route, but the adapter refuses the admin key (also under its old name, `master-key`) by the variable it is delivered in, so the
 hub never holds a key that can call every model. Callers tag a request with one `X-HNX-Tag` header
 field (the turn record's `gateway_tag` pattern).
 

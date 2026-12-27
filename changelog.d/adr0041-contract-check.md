@@ -1,0 +1,4 @@
+---
+group: Added
+---
+ADR-0041 step 3, second half: `tools/contract_check.py` (in `make gates`, so in `make precheck`, and against the base in CI) refuses a suite whose contract surface or code differs from its lock entry in `conformance/versions/`, a lock entry or patch record edited since the base, and a `Suite.version` that is not the lock's newest. A suite's `Suite.check` takes `retroactive="<reason>"`, and the patch record stores that check so a later patch cannot weaken it; suites whose runs load schemas declare them in `SCHEMAS`. The digest now stops at the `homelabnext` modules a suite's files import directly (ADR-0041 decision 2, amended), and fourteen suites whose digest differs from the frozen one got their next patch record. A conformance check is now "never removed within a major" (`docs/interfaces.md` section 6). The import closures of the privileged slots' suites are listed in CODEOWNERS.

@@ -18,6 +18,7 @@
 name: iceberg-rest
 capabilities:
   lake-catalog:
+    versions: ["1.0"]
     adapter: homelabnext.conform.adapters.lake:make_lake
     config:
       domain: example.internal

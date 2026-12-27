@@ -5,9 +5,11 @@
 name: example
 capabilities:
   object-store:
+    versions: ["1.0"]
     adapter: conformance.fakes.object_store:FakeObjectStore    # stands in for a real adapter
     features: [metadata]
   secrets:
+    versions: ["1.0"]
     adapter: conformance.fakes.secret_store:FakeSecretStore
     features: [clock-control]
     waive: {}                     # SHOULD checks only: {check-id: "reason"}

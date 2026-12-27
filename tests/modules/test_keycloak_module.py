@@ -23,10 +23,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conformance.suites import idp as idp_suite
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.conform.adapters.keycloak import KeycloakError
-from homelabnext.conform.core import run_checks
+from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
@@ -243,7 +242,7 @@ def _env(monkeypatch, kc: StandIn, password: str = ADMIN[1]) -> None:
 def test_the_idp_suite_passes_through_the_target_against_the_stand_in(tmp_path, monkeypatch):
     with StandIn(tmp_path, ADMIN) as kc:
         _env(monkeypatch, kc)
-        results = run_checks(idp_suite.SUITE, _target_factory())
+        results = claimed_checks(MODULE / "conformance" / "target.yml", "idp", _target_factory())
         left = sorted(kc.realms)
     assert sorted((r.check, r.status) for r in results if r.status != "pass") == []
     # every scratch realm was deleted when its target closed; nothing else was ever created

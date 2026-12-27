@@ -527,7 +527,7 @@ change until its ADR is accepted):
 | `codemode/token` | 1.0 | `schemas/codemode/token.schema.json` | draft |
 | `conform/capabilities` | 1.0 | `schemas/conform/capabilities.schema.json` | stable |
 | `conform/contract_versions` | 1.0 | `schemas/conform/contract_versions.schema.json` | draft |
-| `conform/target` | 1.0 | `schemas/conform/target.schema.json` | stable |
+| `conform/target` | 1.1 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.3 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
@@ -654,8 +654,21 @@ change until its ADR is accepted):
   is not checked against the earlier major.
 - Python API: a name listed in section 2.1 follows SemVer once `1.0` ships; before that, a change
   to a listed signature needs a note in `CHANGELOG.md` under "Changed".
-- Capability contracts: a conformance check is never removed; it may be added. A new check ships
-  with a fake update in the same change.
+- Capability contracts (ADR-0041): each suite has a `MAJOR.MINOR.PATCH` version, frozen with its
+  surface and the digest of its code in `conformance/versions/<capability>.json`. The code is the
+  suite, its protocol, helpers and fakes, and the `homelabnext` modules those import directly; a
+  change deeper in the library is not seen by the digest, and the mutants are what catch it. A
+  library helper behind a re-export (`FakeLake`, `FakeSender`, `Notifier`, `runtime_labels`) is
+  outside it too. A conformance check is never removed within a major; it may be added, in a new
+  minor. A new check ships with a fake update in the same change. `tools/contract_check.py`
+  (`make gates`) refuses a change the version and lock do not say: raise `Suite.version`, then run
+  `hnx conform versions freeze <capability>`. A security fix may be `retroactive="<reason>"`, which
+  binds every version of its major and is from then on frozen like any other check; it must be
+  listed under Security in the changelog.
+- Operator review tier for contracts (ADR-0041 decision 9): a change to `conformance/versions/`,
+  a retroactive check, or anything in the import closure of the suites of the privileged slots
+  (`secrets`, `idp`, `edge`, `broker`, `broker-tokens`, `orchestration`, `orchestration-features`,
+  `records`). `.github/CODEOWNERS` lists those paths, and a test holds the list to the closures.
 - ADRs are append-only. A reversal is a new ADR that supersedes the old one.
 
 ## 7. Extending this page

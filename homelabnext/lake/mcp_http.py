@@ -19,8 +19,14 @@ on one path with a JSON body of at most 64 KiB, a request that carries ``Origin`
 refused, no batch, no session. The answer bounds are the settings' (``max_rows`` and the engine
 client's byte and time limits). The listener has no login of its own: who may connect is the host
 firewall's to say (the module opens the port to the declared clients only), exactly as for the
-other network servers. Reads are serialised (one at a time) so the one engine client is never
-shared between threads. Rows are data, not instructions.
+other network servers.
+
+Up to ``concurrent_reads`` tool calls (default 4) run at once, each on an engine client of its own
+from a :class:`ReaderPool`, so a client is never shared between threads and a slow statement does
+not hold up everyone else. One caller (the OS user with ``callers``, else the client's address)
+runs at most one less than that, when there is more than one place. A call with no place waits.
+The row, byte and time limits are each call's own, so the server as a whole may ask the engine for,
+and hold in memory, that many times as much at once. Rows are data, not instructions.
 """
 
 from __future__ import annotations
@@ -28,7 +34,9 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -39,7 +47,7 @@ from . import calllog
 from .errors import LakeError
 from .mcp_tools import INSTRUCTIONS, SERVER_NAME, TOOLS, Allow, LakeReader, Settings
 
-__all__ = ["HTTP_TOOLS", "handle_message", "make_server", "serve"]
+__all__ = ["HTTP_TOOLS", "ReaderPool", "handle_message", "make_server", "serve"]
 
 #: the tools as an MCP client lists them: the stdio server's descriptions, with the argument
 #: schemas (a tool call may carry no other argument; none picks the account, endpoint or catalog)
@@ -126,29 +134,66 @@ def _run(reader: LakeReader, name: str, args: Mapping[str, Any], allow: Allow | 
         raise ToolError(f"the read failed: {type(exc).__name__}") from None
 
 
+class ReaderPool:
+    """The readers that tool calls borrow, one call each: as many reads at once as readers. With
+    more than one, a caller never holds them all. There is no queue order among waiting calls."""
+
+    def __init__(self, readers: Sequence[LakeReader], clock: Callable[[], float] = time.monotonic):
+        if not readers:
+            raise ValueError("a reader pool needs at least one reader")
+        self._free = list(readers)
+        self._per_caller = max(1, len(self._free) - 1)
+        self._running: Counter[str | None] = Counter()
+        self._changed = threading.Condition()
+        self._clock = clock
+
+    @contextmanager
+    def borrow(self, key: str | None) -> Iterator[tuple[LakeReader, int]]:
+        """A reader for one call of the caller ``key``, and the milliseconds it waited for it;
+        given back however the call ends."""
+        asked = self._clock()
+        with self._changed:
+            self._changed.wait_for(
+                lambda: bool(self._free) and self._running[key] < self._per_caller
+            )
+            reader = self._free.pop()
+            self._running[key] += 1
+        try:
+            yield reader, int((self._clock() - asked) * 1000)
+        finally:
+            with self._changed:
+                self._free.append(reader)
+                self._running[key] -= 1
+                if not self._running[key]:
+                    del self._running[key]  # callers come and go
+                self._changed.notify_all()  # the first one woken may be at its own limit
+
+
 def handle_message(
-    reader: LakeReader,
+    readers: LakeReader | ReaderPool,
     msg: Any,
-    lock: threading.Lock | None = None,
     allow: Allow | None = None,
     caller: str | None = None,
     clock: Callable[[], float] = time.monotonic,
+    peer: str | None = None,
 ) -> Any:
     """One JSON-RPC message: the response object, or None for a notification. A tool call writes
-    one line to the log (:mod:`.calllog`; ``caller``: the OS user it was tied to)."""
-    gate = lock or threading.Lock()
+    one line to the log (:mod:`.calllog`; ``caller``: the OS user it was tied to). Without one,
+    ``peer`` (the client's address, never logged) is whose places the call counts against."""
+    pool = readers if isinstance(readers, ReaderPool) else ReaderPool([readers])
     began = clock()
     ran = False
+    waited = 0
 
     def log(tool: str | None, outcome: str, reason: str | None, rows: int | None = None) -> None:
         ms = int((clock() - began) * 1000)
-        calllog.emit(caller, tool, outcome, reason, ms, rows)
+        calllog.emit(caller, tool, outcome, reason, ms, rows, waited)
 
     def call(name: str, args: dict[str, Any]) -> Any:
-        nonlocal ran
+        nonlocal ran, waited
         ran = True
         try:
-            with gate:
+            with pool.borrow(caller if caller is not None else peer) as (reader, waited):
                 result = _run(reader, name, args, allow)
         except ToolError as exc:
             log(name, *calllog.classify(exc.__context__ or exc))
@@ -170,17 +215,20 @@ def handle_message(
 
 def make_server(
     settings: Settings,
-    reader: LakeReader,
+    readers: LakeReader | Sequence[LakeReader] | ReaderPool,
     lookup: Callable[[Sequence[Any], Sequence[Any]], int | None] = peer_uid,
     user_of: Callable[[int], str | None] = user_name,
 ) -> ThreadingHTTPServer:
-    """The listener (not started). ``listen_port`` 0 in a test picks a free port. With
+    """The listener (not started). ``readers``: one per read that may run at once, each with its
+    own engine client. ``listen_port`` 0 in a test picks a free port. With
     ``callers`` in the settings each request is tied to the OS user that owns its socket
     (``lookup`` and ``user_of`` are seams for a test): a user that is not listed gets a bare 403,
     and a listed one reads only its own tables."""
     if settings.listen_host is None or settings.listen_port is None:
         raise ValueError("listen_host and listen_port are required for the network form")
-    lock = threading.Lock()
+    if isinstance(readers, LakeReader):
+        readers = [readers]
+    pool = readers if isinstance(readers, ReaderPool) else ReaderPool(readers)
     if settings.callers is not None:
         allowed = {c.user: c.allow for c in settings.callers}
 
@@ -194,7 +242,7 @@ def make_server(
             settings.listen_port,
             settings.path,
             settings.timeout_s,
-            lambda msg, who: handle_message(reader, msg, lock, who[1], who[0]),
+            lambda msg, who: handle_message(pool, msg, who[1], who[0]),
             name="hnx-lake-mcp",
             resolve=authorize,
         )
@@ -203,14 +251,15 @@ def make_server(
         settings.listen_port,
         settings.path,
         settings.timeout_s,
-        lambda msg: handle_message(reader, msg, lock),
+        lambda msg, peer: handle_message(pool, msg, peer=peer),
         name="hnx-lake-mcp",
+        resolve=lambda handler: handler.client_address[0],  # refuses nobody
     )
 
 
-def serve(settings: Settings, reader: LakeReader) -> None:
+def serve(settings: Settings, readers: Sequence[LakeReader]) -> None:
     """Serve until interrupted."""
-    server = make_server(settings, reader)
+    server = make_server(settings, readers)
     print(
         f"hnx lake mcp: serving {settings.path} on {settings.listen_host}:{settings.listen_port}",
         file=sys.stderr,

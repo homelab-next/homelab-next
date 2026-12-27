@@ -18,6 +18,14 @@ generated_by: hnx docs capabilities generate
 - Conformance suite: [`conformance.suites.events`](../../conformance/suites/events.py) (17 checks: 16 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
+## Contract versions
+
+From the lock, `conformance/versions/events.json`.
+
+| Version | Status | Deprecated in | Retroactive checks |
+|---|---|---|---|
+| 1.0 | live |  |  |
+
 ## What it does
 
 Contract for `events`: a durable pub/sub bus with at-least-once delivery and a DLQ.
@@ -49,6 +57,13 @@ Contract for `events`: a durable pub/sub bus with at-least-once delivery and a D
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
+
+| Operation | Since | Until |
+|---|---|---|
+| `EventBus.publish` | 1.0 |  |
+| `EventBus.consumer` | 1.0 |  |
+| `Consumer.fetch` | 1.0 |  |
+| `Consumer.dead_letters` | 1.0 |  |
 
 ### `EventBus` (Protocol)
 
@@ -164,25 +179,25 @@ None: no module of this contract, its suite or its fake loads a schema from `sch
 
 What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD failure is reported and fails only with `--strict` (or may be waived with a reason in the target file).
 
-| Check | Level | Asserts | Requires |
-|---|---|---|---|
-| `delivers-in-publish-order` | MUST | one consumer sees messages in the order published |  |
-| `fetch-never-blocks-when-empty` | MUST | fetch on an empty consumer returns nothing |  |
-| `ack-settles-once` | MUST | an acknowledged message is not delivered again |  |
-| `nack-redelivers-with-attempt-count` | MUST | a nacked message returns with attempt + 1 |  |
-| `dlq-after-max-deliver` | MUST | after max_deliver failed attempts the message is dead-lettered |  |
-| `term-dead-letters-immediately` | MUST | term sends the message to the DLQ without retries |  |
-| `dead-letters-survive-reopen` | MUST | a dead-lettered message is still in the consumer's dead letters after it is reopened |  |
-| `unsettled-deliveries-count-toward-max-deliver` | MUST | a delivery never settled (the consumer crashed on it) counts as an attempt: after max_deliver of them the message is dead-lettered |  |
-| `publish-dedups-on-msg-id` | MUST | a repeated msg_id is published once |  |
-| `durables-are-independent` | MUST | two consumers each receive every message, even one the other has already acked |  |
-| `only-matching-subjects-delivered` | MUST | a consumer sees its subject and nothing else |  |
-| `unsettled-redelivered-on-reopen` | MUST | a message fetched but never settled is delivered again after the consumer restarts |  |
-| `durable-resumes-after-reopen` | MUST | a reopened durable consumer continues after its last ack, including messages sent meanwhile |  |
-| `settle-twice-is-noop` | MUST | only the first ack/nack/term of a delivery counts |  |
-| `stale-delivery-settles-nothing` | MUST | no ack, nack or term of an earlier delivery, or of one handed out before a reopen, settles the live one or revives a settled message |  |
-| `new-consumer-starts-at-creation` | MUST | a new durable consumer sees what is published after it was created, not the history |  |
-| `star-wildcard-matches-one-token` | SHOULD | '*' matches exactly one token | `wildcards` |
+| Check | Level | Since | Until | Asserts | Requires |
+|---|---|---|---|---|---|
+| `delivers-in-publish-order` | MUST | 1.0 |  | one consumer sees messages in the order published |  |
+| `fetch-never-blocks-when-empty` | MUST | 1.0 |  | fetch on an empty consumer returns nothing |  |
+| `ack-settles-once` | MUST | 1.0 |  | an acknowledged message is not delivered again |  |
+| `nack-redelivers-with-attempt-count` | MUST | 1.0 |  | a nacked message returns with attempt + 1 |  |
+| `dlq-after-max-deliver` | MUST | 1.0 |  | after max_deliver failed attempts the message is dead-lettered |  |
+| `term-dead-letters-immediately` | MUST | 1.0 |  | term sends the message to the DLQ without retries |  |
+| `dead-letters-survive-reopen` | MUST | 1.0 |  | a dead-lettered message is still in the consumer's dead letters after it is reopened |  |
+| `unsettled-deliveries-count-toward-max-deliver` | MUST | 1.0 |  | a delivery never settled (the consumer crashed on it) counts as an attempt: after max_deliver of them the message is dead-lettered |  |
+| `publish-dedups-on-msg-id` | MUST | 1.0 |  | a repeated msg_id is published once |  |
+| `durables-are-independent` | MUST | 1.0 |  | two consumers each receive every message, even one the other has already acked |  |
+| `only-matching-subjects-delivered` | MUST | 1.0 |  | a consumer sees its subject and nothing else |  |
+| `unsettled-redelivered-on-reopen` | MUST | 1.0 |  | a message fetched but never settled is delivered again after the consumer restarts |  |
+| `durable-resumes-after-reopen` | MUST | 1.0 |  | a reopened durable consumer continues after its last ack, including messages sent meanwhile |  |
+| `settle-twice-is-noop` | MUST | 1.0 |  | only the first ack/nack/term of a delivery counts |  |
+| `stale-delivery-settles-nothing` | MUST | 1.0 |  | no ack, nack or term of an earlier delivery, or of one handed out before a reopen, settles the live one or revives a settled message |  |
+| `new-consumer-starts-at-creation` | MUST | 1.0 |  | a new durable consumer sees what is published after it was created, not the history |  |
+| `star-wildcard-matches-one-token` | SHOULD | 1.0 |  | '*' matches exactly one token | `wildcards` |
 
 ### Features an adapter may declare
 

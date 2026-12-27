@@ -173,6 +173,7 @@ gates:
 	$(PY) tools/table_name_lint.py .
 	$(PY) tools/prompt_egress_vectors.py --check
 	$(PY) tools/allowlist_ratchet.py .
+	$(PY) tools/contract_check.py $(if $(BASE),--base $(BASE))
 	$(PY) $(ROLE_LINT) $(ROLES)
 	$(PY) $(ROLE_LINT) --playbook $(PLAYBOOKS) --inventory ansible/inventory/example/hosts.yml
 	$(PY) -m homelabnext.cli custom check
@@ -268,7 +269,7 @@ models-check:
 	$(PY) -m homelabnext.cli models serving check $(SERVING)/serving.yml $(SERVING)
 	$(PY) -m homelabnext.cli gen gateway render $(SERVING)/gateway.yml $(SERVING)/gateway --check
 
-# the LLM gateway config (LiteLLM) is generated from the role table and the agent
+# the LLM gateway config is generated from the role table and the agent
 # profiles: no drift, and no local-only or agent role can reach a cloud model (docs/llm-gateway.md)
 GATEWAY_SPEC := compose/lab-in-a-box/config/llm-gateway/gateway.yml
 # the conformance gateway spec (ADR-0038 decision 7): rendered only with the test-only option
@@ -536,6 +537,7 @@ conform:
 # the frozen ones of tools/experimental.yml) lacks a passing test
 conform-check:
 	$(PY) tools/conform_coverage.py
+	$(PY) -m homelabnext.cli conform matrix run --job precheck
 
 spdx:
 	$(PY) tools/check_spdx.py

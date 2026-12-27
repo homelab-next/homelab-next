@@ -197,8 +197,13 @@ plan = plan_promote(doc, "idp", "sso-next", "2026-11-08", rollback_days=14, old_
 print(plan.diff())  # every field that changes, with the window and its end
 text = promote_text(yaml_text, plan)  # touches only the changed fields
 assert promote_text(text, plan.inverse()) == yaml_text  # the rollback, byte for byte
-site, text = apply_switch(site, swap, mods, yaml_text, plan)  # write both in one commit
+reports = [json.loads(Path("report.json").read_text())]  # the incoming provider's
+site, text = apply_switch(site, swap, mods, yaml_text, plan, reports=reports)  # one commit
 ```
+
+`reports` are the JSON files that `hnx conform report --target TARGET --out report.json` writes
+for the incoming provider's conformance target; a switch is refused where a dependant requires a
+version of a moving slot that none of them proves.
 
 - The `eval` row becomes the primary (its `standing` is removed). The incumbent primary becomes
   `retiring`, or `legacy` with `old_lab=True` (an old-lab product this repository does not

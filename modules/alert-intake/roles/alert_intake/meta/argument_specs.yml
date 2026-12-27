@@ -144,6 +144,10 @@ argument_specs:
         type: str
         description: 'secret: reference of the CA certificate for the https events intake; empty: the system roots.'
         default: ''
+      alert_intake_event_second_look_min:
+        type: int
+        description: 'Minutes (0 to 60) after the alert event at which it is posted once more, under an id of its own, when the alert is still new in the case store; 0: no second event. More than the workflow rule''s coalesce window, or it is folded away. Used only with the events URL set.'
+        default: 0
       alert_intake_restore_source:
         type: str
         description: The directory a prior export wrote (state.json); the restore hook REPLACES the live state with it.

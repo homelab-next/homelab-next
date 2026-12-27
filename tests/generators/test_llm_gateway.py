@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """LLM gateway config generator: render, the locality rule, the audit of rendered files, the CLI
-drift check, LiteLLM key provisioning (against a stdlib fake; no network) and the
-product-neutral config of ADR-0038 (``gateway/gateway.json``: shape, refusals, audit)."""
+drift check and the config of ADR-0038 (``gateway/gateway.json``: shape, refusals, audit)."""
 
 from __future__ import annotations
 
@@ -11,10 +10,7 @@ import hashlib
 import json
 import re
 import shutil
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
@@ -28,9 +24,6 @@ LAB = ROOT / "compose" / "lab-in-a-box" / "config" / "llm-gateway"
 LAB_SPEC = LAB / "gateway.yml"
 LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow test servers bind loopback only
 
-#: the proxy config file and the per-deployment parameter key it renders
-PROXY_CONFIG = "litellm/config.yaml"
-DEPLOY_PARAMS = "litellm_params"
 
 ROLES = {
     "version": 1,
@@ -58,7 +51,7 @@ ROLES = {
 def spec_doc(**over):
     doc = {
         "roles": "roles.json",
-        "master_key": "secret:llm-gateway/master-key",
+        "admin_key": "secret:llm-gateway/admin-key",
         "database_url": "secret:llm-gateway/database-url",
         "backends": {
             "svc:infer-a": {"locality": "local", "port": 8000},
@@ -101,27 +94,31 @@ def make_spec(tmp_path, roles=None, **over):
 
 def test_render_the_gateway_from_one_spec(tmp_path):
     files = gw.render_file(make_spec(tmp_path))
-    assert sorted(files) == [  # LiteLLM, and the neutral config of ADR-0038 beside it
-        "gateway/.hnx-generated",
-        "gateway/gateway.json",
-        "litellm/config.yaml",
-        "litellm/keys.json",
-    ]
-    lt = yaml.safe_load(files[PROXY_CONFIG])
-    names = {d["model_name"]: d[DEPLOY_PARAMS] for d in lt["model_list"]}
-    assert sorted(names) == ["agent-local", "cloud-reasoner", "small-local"]  # role = alias
-    assert names["agent-local"]["model"] == "openai/example-27b"
-    want = "http://infer-a.svc.example.internal:8000/v1"  # no-raw-endpoint: allow rendered alias
-    assert names["agent-local"]["api_base"] == want
-    assert names["cloud-reasoner"]["model"] == "anthropic/example-cloud-1"
-    assert names["small-local"]["rpm"] == 2  # 120 per hour, as a per-minute share rounded down
-    assert lt["router_settings"]["fallbacks"] == [{"agent-local": ["small-local"]}]
-    assert lt["router_settings"]["enable_pre_call_checks"] is True
-    assert lt["general_settings"]["database_url"].startswith("os.environ/HNX_SECRET_")
-    keys = {k["key_alias"]: k for k in json.loads(files["litellm/keys.json"])["keys"]}
-    assert keys["local-agent"]["models"] == ["agent-local", "small-local"]
-    assert keys["cloud-tool"]["rpm_limit"] == 10
+    assert sorted(files) == ["gateway/.hnx-generated", "gateway/gateway.json"]
+    doc = json.loads(files[gw.NEUTRAL])
+    assert sorted(doc["roles"]) == ["agent-local", "cloud-reasoner", "small-local"]
+    (cloud,) = doc["roles"]["cloud-reasoner"]["deployments"]
+    assert (cloud["protocol"], cloud["model"]) == ("anthropic", "example-cloud-1")
+    keys = {k["alias"]: k for k in doc["keys"]}
+    assert keys["local-agent"]["roles"] == ["agent-local", "small-local"]
     assert keys["local-agent"]["key_env"] == "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT"
+
+
+def test_database_url_is_optional_and_not_used(tmp_path):
+    """A site's spec from before the field was dropped renders the same bytes as one without."""
+    with_it = gw.render_file(make_spec(tmp_path))
+    doc = spec_doc()
+    del doc["database_url"]
+    path = tmp_path / "gateway.yml"
+    path.write_text(yaml.safe_dump(doc))
+    assert gw.render_file(path) == with_it
+    shared = make_spec(tmp_path, database_url=doc["admin_key"])
+    assert gw.render_file(shared) == with_it
+
+
+def test_the_provision_command_is_gone(capsys):
+    assert hnx(["gen", "gateway", "provision", "keys.json"]) == 2
+    assert "invalid choice: 'provision'" in capsys.readouterr().err
 
 
 def test_render_is_deterministic(tmp_path):
@@ -197,18 +194,19 @@ def test_a_non_agent_cloud_role_may_fall_back_to_local(tmp_path):
     roles = copy.deepcopy(ROLES)
     roles["roles"]["cloud-reasoner"]["fallback"] = "mdl:small-local"
     files = gw.render_file(make_spec(tmp_path, roles))  # cloud-tool is no agent: allowed
-    lt = yaml.safe_load(files["litellm/config.yaml"])
-    assert {"cloud-reasoner": ["small-local"]} in lt["router_settings"]["fallbacks"]
+    roles = json.loads(files[gw.NEUTRAL])["roles"]
+    assert roles["cloud-reasoner"]["fallbacks"] == ["small-local"]
 
 
 @pytest.mark.parametrize(
     "over, words",
     [
-        ({"master_key": "sk-fake-literal-master-key"}, "master_key: must be a secret:"),
+        ({"admin_key": "sk-fake-literal-admin-key"}, "admin_key: must be a secret:"),
         ({"backends": {"svc:infer-a": {"locality": "local", "port": 8000}}}, "backends does not"),
         ({"local_only": ["not-a-role"]}, "is not an mdl: role id"),
         ({"surprise": 1}, "unknown key 'surprise'"),
         ({"database_url": "secret:db\nx"}, "control characters"),
+        ({"database_url": "postgresql://u:example@db/x"}, "database_url: must be a secret:"),
     ],
 )
 def test_spec_errors_are_reported(tmp_path, over, words):
@@ -235,9 +233,9 @@ def test_a_local_host_under_the_service_domain_is_accepted(tmp_path):
     files = gw.render_file(
         make_spec(tmp_path, backends=spec_doc()["backends"] | {"svc:infer-a": host})
     )
-    lt = yaml.safe_load(files["litellm/config.yaml"])
-    bases = {d["litellm_params"].get("api_base") for d in lt["model_list"]}
-    assert "http://gpu-box.svc.example.internal:8000/v1" in bases  # no-raw-endpoint: allow alias
+    roles = json.loads(files[gw.NEUTRAL])["roles"]
+    bases = {d["base_url"] for r in roles.values() for d in r["deployments"]}
+    assert {"http://gpu-box.svc.example.internal:8000"} <= bases  # no-raw-endpoint: allow alias
 
 
 def registry_with(tmp_path, zone_name):
@@ -263,7 +261,7 @@ def test_a_registry_service_in_a_cloud_zone_is_not_local(tmp_path):
         gw.render_file(make_spec(tmp_path, roles, registry=reg, backends=backends))
     reg = registry_with(tmp_path, "compute")
     files = gw.render_file(make_spec(tmp_path, roles, registry=reg, backends=backends))
-    assert "inference.svc.example.internal" in files["litellm/config.yaml"]
+    assert "inference.svc.example.internal" in files[gw.NEUTRAL]
 
 
 def test_a_primary_alias_host_meets_the_registry_s_locality_check(tmp_path):
@@ -448,7 +446,7 @@ def test_a_self_declared_host_at_a_capability_s_primary_alias_is_accepted(tmp_pa
     roles = copy.deepcopy(ROLES)
     roles["roles"]["agent-local"]["bindings"][0]["backend"] = "svc:llm-main"
     files = gw.render_file(make_spec(tmp_path, roles, registry=reg, backends=backends))
-    assert host in files[PROXY_CONFIG]
+    assert host in files[gw.NEUTRAL]
 
 
 def test_a_spec_domain_that_differs_from_the_registry_is_refused(tmp_path):
@@ -462,17 +460,17 @@ def test_audit_refuses_a_self_declared_local_backend():
     spec, files = lab_files()
     bad = dataclasses.replace(spec.backends["inference-small"], host="api.example.com", port=443)
     spec.backends["inference-small"] = bad
-    doc = yaml.safe_load(files["litellm/config.yaml"])
-    for d in doc["model_list"]:
-        if d["model_name"] == "fast-classifier":
-            url = "https://api.example.com:443/v1"  # no-raw-endpoint: allow a cloud host in a test
-            d["litellm_params"]["api_base"] = url
-    files["litellm/config.yaml"] = yaml.safe_dump(doc)
+    doc = json.loads(files[gw.NEUTRAL])
+    for d in doc["roles"]["fast-classifier"]["deployments"]:
+        d["base_url"] = (
+            "https://api.example.com:443"  # no-raw-endpoint: allow a cloud host in a test
+        )
+    files[gw.NEUTRAL] = json.dumps(doc)
     problems = "\n".join(gw.audit(files, spec))
     assert "backend svc:inference-small is declared local but api.example.com" in problems
     assert (
-        "fast-classifier (profile:reader is data_tier local-only) has a cloud deployment"
-        in problems
+        "local-only/agent role fast-classifier (profile:reader is data_tier local-only) has a "
+        "cloud deployment" in problems
     )
 
 
@@ -486,7 +484,7 @@ def test_a_spec_with_a_bifrost_block_is_refused(tmp_path):
 
 
 def test_two_cloud_backends_of_one_provider_render_as_two_deployments(tmp_path):
-    # refused only while a second gateway kept one provider per name; the proxy keeps each apart
+    # refused only while a second gateway kept one provider per name; each is kept apart
     roles = copy.deepcopy(ROLES)
     roles["roles"]["second-cloud"] = {
         "tier": "large",
@@ -500,11 +498,11 @@ def test_two_cloud_backends_of_one_provider_render_as_two_deployments(tmp_path):
         }
     }
     files = gw.render_file(make_spec(tmp_path, roles, backends=backends))
-    lt = yaml.safe_load(files[PROXY_CONFIG])
-    by_role = {d["model_name"]: d[DEPLOY_PARAMS] for d in lt["model_list"]}
-    assert by_role["second-cloud"]["model"] == "anthropic/example-cloud-2"
-    assert by_role["cloud-reasoner"]["model"] == "anthropic/example-cloud-1"
-    assert by_role["second-cloud"]["api_key"] != by_role["cloud-reasoner"]["api_key"]
+    rendered = json.loads(files[gw.NEUTRAL])["roles"]
+    (second,) = rendered["second-cloud"]["deployments"]
+    (first,) = rendered["cloud-reasoner"]["deployments"]
+    assert (second["model"], first["model"]) == ("example-cloud-2", "example-cloud-1")
+    assert second["api_key_env"] != first["api_key_env"]
 
 
 def test_a_role_bound_twice_on_one_backend_renders_both_bindings(tmp_path):
@@ -513,11 +511,9 @@ def test_a_role_bound_twice_on_one_backend_renders_both_bindings(tmp_path):
         {"backend": "svc:infer-b", "model_id": "small-model-alt"}
     )
     files = gw.render_file(make_spec(tmp_path, roles))
-    lt = yaml.safe_load(files[PROXY_CONFIG])
-    models = [
-        d[DEPLOY_PARAMS]["model"] for d in lt["model_list"] if d["model_name"] == "small-local"
-    ]
-    assert len(models) == 2 and models[1] == "openai/small-model-alt"
+    deployments = json.loads(files[gw.NEUTRAL])["roles"]["small-local"]["deployments"]
+    first = ROLES["roles"]["small-local"]["bindings"][0]["model_id"]
+    assert [d["model"] for d in deployments] == [first, "small-model-alt"]
 
 
 # --- binding priority: failover by position, or balanced by equal priority ----------------------
@@ -535,31 +531,6 @@ def _three_backends(prios):
     ]
     roles["roles"]["small-local"].pop("limits")
     return roles
-
-
-def _orders(tmp_path, roles):
-    lt = yaml.safe_load(gw.render_file(make_spec(tmp_path, roles))[PROXY_CONFIG])
-    return [d[DEPLOY_PARAMS]["order"] for d in lt["model_list"] if d["model_name"] == "small-local"]
-
-
-def test_bindings_without_priority_keep_their_position_as_order(tmp_path):
-    assert _orders(tmp_path, _three_backends([None, None, None])) == [1, 2, 3]
-    (tmp_path / "z").mkdir()
-    assert _orders(tmp_path / "z", _three_backends([0, 0, 0])) == [1, 2, 3]
-
-
-def test_equal_priority_renders_equal_order_and_a_lower_tier_stays_first(tmp_path):
-    assert _orders(tmp_path, _three_backends([1, 1, 1])) == [1, 1, 1]
-    (tmp_path / "b").mkdir()
-    assert _orders(tmp_path / "b", _three_backends([2, 1, 1])) == [1, 1, 2]
-
-
-def test_a_balanced_group_still_splits_the_limits_one_nth_each(tmp_path):
-    roles = _three_backends([1, 1, 1])
-    roles["roles"]["small-local"]["limits"] = {"window_s": 60, "max_requests": 30}
-    lt = yaml.safe_load(gw.render_file(make_spec(tmp_path, roles))[PROXY_CONFIG])
-    rpms = [d[DEPLOY_PARAMS]["rpm"] for d in lt["model_list"] if d["model_name"] == "small-local"]
-    assert rpms == [10, 10, 10]
 
 
 def test_the_neutral_config_carries_priority_only_for_a_role_that_sets_it(tmp_path):
@@ -715,18 +686,13 @@ def with_extra_key(ref):
             "key local-agent and key batch use the same secret secret:llm-gateway/key-local-agent",
         ),
         (
-            {"keys": with_extra_key("secret:llm-gateway/master-key")},
-            "key batch and master_key use the same secret",
-        ),
-        (
-            {"keys": with_extra_key("secret:llm-gateway/database_url")},
-            "are all delivered in HNX_SECRET_LLM_GATEWAY_DATABASE_URL",
+            {"keys": with_extra_key("secret:llm-gateway/admin-key")},
+            "key batch and admin_key use the same secret",
         ),
         (
             {"keys": with_extra_key("secret:llm-gateway/anthropic-api-key")},
             "the upstream key of backend svc:cloud",
         ),
-        ({"database_url": "secret:llm-gateway/master-key"}, "master_key and database_url use"),
     ],
 )
 def test_a_secret_serves_exactly_one_credential(tmp_path, over, words):
@@ -750,7 +716,7 @@ def test_an_agent_profile_key_may_not_be_reused_by_a_spec_key():
         gw.spec_from_dict(doc, base=LAB_SPEC.parent)
 
 
-# --- limits are enforced as declared or tighter, never looser -----------------------------------
+# --- limits are rendered as declared; a zero or missing count never means unlimited ------------
 
 
 def with_limits(limits):
@@ -763,9 +729,6 @@ def with_limits(limits):
     "limits, words",
     [
         ({"window_s": 3600, "max_requests": 0}, "0 would read as unlimited"),
-        ({"window_s": 3600, "max_requests": 1}, "cannot be a per-minute limit"),  # was 1 rpm
-        ({"window_s": 10, "max_requests": 5}, "cannot be a per-minute limit"),  # was 30 rpm
-        ({"window_s": 90, "max_requests": 3}, "cannot be a per-minute limit"),
         ({"window_s": 60, "max_requests": "3"}, "must be a whole number"),
         ({"window_s": 60, "max_requests": 2.5}, "must be a whole number"),
         ({"window_s": 60, "max_tokens": True}, "must be a whole number"),
@@ -773,60 +736,26 @@ def with_limits(limits):
         ({"window_s": 60}, "limits needs max_requests, max_tokens or max_cost"),
     ],
 )
-def test_a_key_limit_that_would_render_looser_is_refused(tmp_path, limits, words):
+def test_a_key_limit_that_cannot_be_enforced_is_refused(tmp_path, limits, words):
     with pytest.raises(gw.GatewaySpecError, match=words):
         gw.render_file(make_spec(tmp_path, keys=with_limits(limits)))
 
 
-def test_a_role_limit_that_would_render_looser_is_refused(tmp_path):
+def test_a_role_limit_of_zero_is_refused(tmp_path):
     roles = copy.deepcopy(ROLES)
-    roles["roles"]["small-local"]["limits"] = {"window_s": 3600, "max_requests": 1}
-    with pytest.raises(gw.GatewaySpecError, match=r"mdl:small-local: limits\.max_requests 1 per"):
-        gw.render_file(make_spec(tmp_path, roles))
-
-
-def _two_binding_roles(limits):
-    roles = copy.deepcopy(ROLES)
-    roles["roles"]["small-local"]["bindings"].append(
-        dict(roles["roles"]["small-local"]["bindings"][0], backend="svc:infer-a")
-    )
-    roles["roles"]["small-local"]["limits"] = limits
-    return roles
-
-
-def test_a_role_limit_is_split_over_its_proxy_deployments(tmp_path):
-    """The proxy limits each deployment and moves an over-limit request to the next one, so the
-    role's declared figure is shared out: the sum over its deployments is never above it."""
-    limits = {"window_s": 60, "max_requests": 7, "max_tokens": 1001, "max_cost": 3.0}
-    files = gw.render_file(make_spec(tmp_path, _two_binding_roles(limits)))
-    lt = yaml.safe_load(files[PROXY_CONFIG])
-    deps = [d[DEPLOY_PARAMS] for d in lt["model_list"] if d["model_name"] == "small-local"]
-    assert len(deps) == 2
-    assert sum(d["rpm"] for d in deps) <= 7 and [d["rpm"] for d in deps] == [3, 3]
-    assert sum(d["tpm"] for d in deps) <= 1001
-    assert sum(d["max_budget"] for d in deps) <= 3.0
-
-
-def test_a_role_limit_too_small_to_split_over_its_bindings_is_refused(tmp_path):
-    roles = _two_binding_roles({"window_s": 60, "max_requests": 1})
+    roles["roles"]["small-local"]["limits"] = {"window_s": 3600, "max_requests": 0}
     with pytest.raises(
-        gw.GatewaySpecError, match=r"mdl:small-local: limits\.max_requests 1 per 60s is 1 a minute"
+        gw.GatewaySpecError, match="small-local/limits/max_requests: fails minimum 1"
     ):
         gw.render_file(make_spec(tmp_path, roles))
 
 
-def test_a_whole_minute_window_renders_its_exact_or_tighter_share(tmp_path):
-    files = gw.render_file(
-        make_spec(tmp_path, keys=with_limits({"window_s": 600, "max_requests": 25}))
-    )
-    keys = {k["key_alias"]: k for k in json.loads(files["litellm/keys.json"])["keys"]}
-    assert keys["cloud-tool"]["rpm_limit"] == 2  # 25 per 10 min: 2 a minute, never 3
-
-
-def test_duration_refuses_a_fraction_of_a_second():
-    assert gw._duration(90) == "90s"
-    with pytest.raises(gw.GatewaySpecError):
-        gw._duration(0.5)
+@pytest.mark.parametrize("window, count", [(3600, 1), (10, 5), (90, 3)])
+def test_a_limit_keeps_its_own_window(tmp_path, window, count):
+    limits = {"window_s": window, "max_requests": count}
+    doc = json.loads(gw.render_file(make_spec(tmp_path, keys=with_limits(limits)))[gw.NEUTRAL])
+    keys = {k["alias"]: k for k in doc["keys"]}
+    assert keys["cloud-tool"]["limits"] == limits | {"max_tokens": None}
 
 
 # --- audit of rendered files (what --check runs on disk) -----------------------------------------
@@ -842,55 +771,18 @@ def test_audit_passes_the_rendered_lab_config():
     assert gw.audit(files, spec) == []
 
 
-@pytest.mark.static
-def test_audit_catches_a_hand_added_cloud_fallback_in_litellm():
-    spec, files = lab_files()
-    doc = yaml.safe_load(files["litellm/config.yaml"])
-    doc["model_list"].append(
-        {"model_name": "cloud-x", "litellm_params": {"model": "anthropic/example-cloud-1"}}
-    )
-    doc["router_settings"]["fallbacks"] = [{"fast-classifier": ["cloud-x"]}]
-    files["litellm/config.yaml"] = yaml.safe_dump(doc)
-    problems = gw.audit(files, spec)
-    assert problems[0] == (
-        "litellm/config.yaml: fallbacks: fast-classifier "
-        "(profile:reader is data_tier local-only) falls back to non-local cloud-x"
-    )
-    # the keys that call fast-classifier now reach cloud-x through the fallback (ADR-0033)
-    assert problems[1:] and all(
-        "reaches cloud-x, which has a cloud deployment at TLP ceiling clear" in p
-        for p in problems[1:]
-    ), problems
-
-
-@pytest.mark.static
-def test_audit_catches_a_cloud_deployment_and_a_default_fallback_in_litellm():
-    spec, files = lab_files()
-    doc = yaml.safe_load(files[PROXY_CONFIG])
-    fast = next(m for m in doc["model_list"] if m["model_name"] == "fast-classifier")
-    fast[DEPLOY_PARAMS]["api_base"] = "https://api.example.com/v1"
-    doc["router_settings"]["default_fallbacks"] = ["elsewhere"]
-    files[PROXY_CONFIG] = yaml.safe_dump(doc)
-    problems = "\n".join(gw.audit(files, spec))
-    assert (
-        "fast-classifier (profile:reader is data_tier local-only) has a cloud deployment"
-        in problems
-    )
-    assert "default_fallbacks names non-local elsewhere" in problems
-
-
 def test_check_fails_on_a_tampered_output_dir_and_on_drift(tmp_path, capsys):
     out = tmp_path / "out"
     shutil.copytree(LAB, out)
     assert hnx(["gen", "gateway", "render", str(LAB_SPEC), str(out), "--check"]) == 0
-    cfg = out / "litellm" / "config.yaml"
-    doc = yaml.safe_load(cfg.read_text())
-    doc["router_settings"]["context_window_fallbacks"] = [{"fast-classifier": ["x"]}]
-    cfg.write_text(yaml.safe_dump(doc))
+    cfg = out / gw.NEUTRAL
+    doc = json.loads(cfg.read_text())
+    doc["roles"]["fast-classifier"]["fallbacks"] = ["x"]
+    cfg.write_text(json.dumps(doc))
     assert hnx(["gen", "gateway", "render", str(LAB_SPEC), str(out), "--check"]) == 1
     err = capsys.readouterr().err
-    assert "differs: litellm/config.yaml" in err
-    assert "context_window_fallbacks: fast-classifier" in err
+    assert f"differs: {gw.NEUTRAL}" in err
+    assert "role fast-classifier falls back to x, which is not a role here" in err
 
 
 def test_render_writes_and_is_idempotent(tmp_path, capsys):
@@ -898,260 +790,100 @@ def test_render_writes_and_is_idempotent(tmp_path, capsys):
     out = tmp_path / "out"
     assert hnx(["gen", "gateway", "render", str(spec), str(out)]) == 0
     assert hnx(["gen", "gateway", "render", str(spec), str(out)]) == 0
-    assert "wrote 0, unchanged 4" in capsys.readouterr().out
+    assert "wrote 0, unchanged 2" in capsys.readouterr().out
 
 
 def test_bad_spec_exits_1(tmp_path, capsys):
-    spec = make_spec(tmp_path, master_key="literal")
+    spec = make_spec(tmp_path, admin_key="literal")
     assert hnx(["gen", "gateway", "render", str(spec), str(tmp_path / "o")]) == 1
     assert "must be a secret" in capsys.readouterr().err
 
 
-# --- provisioning LiteLLM keys (a stdlib fake of LiteLLM's key API) -----------------------------
+# --- the old admin key name is refused (ADR-0045 decision 5) -----------------------------------
 
 
-def sha(value):
-    return hashlib.sha256(value.encode()).hexdigest()
+def old_spec(tmp_path, keep_new=False, **over):
+    doc = spec_doc(**over)
+    if not keep_new:
+        del doc["admin_key"]
+    make_spec(tmp_path).write_text(yaml.safe_dump(doc))
+    return tmp_path / "gateway.yml"
 
 
-class FakeKeyAPI:
-    """LiteLLM's key store as it behaves: keys are kept by token (sha256 of an sk- value), aliases
-    are unique, ``/key/update``'s ``key`` names the key to change (a value or its token), a
-    deleted key stops authenticating, and ``/key/list`` pages (``page``, ``size``,
-    ``total_pages``) and returns full objects, ``metadata`` included, on ``return_full_object``."""
-
-    def __init__(self):
-        self.keys: dict[str, dict] = {}  # token -> stored body (without the value)
-        self.users: dict[str, dict] = {}  # user_id -> stored body
-        self.calls: list[tuple[str, str]] = []
-        api = self
-
-        def token(k):
-            return sha(k) if k.startswith("sk-") else k
-
-        class H(BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def reply(self, status, out):
-                data = json.dumps(out).encode()
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def do_GET(self):
-                url = urlsplit(self.path)
-                api.calls.append((url.path, self.headers.get("Authorization", "")))
-                q = parse_qs(url.query)
-                if url.path == "/user/info":
-                    uid = q.get("user_id", [""])[0]
-                    if uid not in api.users:
-                        return self.reply(404, {"detail": f"User {uid} not found"})
-                    return self.reply(200, {"user_id": uid, "user_info": api.users[uid]})
-                alias = q.get("key_alias", [None])[0]
-                full = q.get("return_full_object", ["false"])[0] == "true"
-                page, size = int(q.get("page", ["1"])[0]), int(q.get("size", ["10"])[0])
-                rows = [
-                    {"token": t, "key_alias": b["key_alias"]}
-                    | ({"metadata": b.get("metadata") or {}} if full else {})
-                    for t, b in api.keys.items()
-                    if alias is None or b["key_alias"] == alias
-                ]
-                pages = max(1, -(-len(rows) // size))
-                shown = rows[(page - 1) * size : page * size]
-                self.reply(
-                    200,
-                    {
-                        "keys": shown,
-                        "total_count": len(rows),
-                        "current_page": page,
-                        "total_pages": pages,
-                    },
-                )
-
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                api.calls.append((self.path, self.headers.get("Authorization", "")))
-                if self.path == "/key/generate":
-                    t = token(body["key"])
-                    if t in api.keys or any(
-                        b["key_alias"] == body["key_alias"] for b in api.keys.values()
-                    ):
-                        return self.reply(400, {"error": {"message": "Key already exists"}})
-                    api.keys[t] = {k: v for k, v in body.items() if k != "key"}
-                    return self.reply(200, {"key": "sk-...", "key_alias": body["key_alias"]})
-                if self.path == "/key/update":
-                    t = token(body["key"])
-                    if t not in api.keys:
-                        return self.reply(404, {"error": {"message": "Key not found"}})
-                    api.keys[t] |= {k: v for k, v in body.items() if k != "key"}
-                    return self.reply(200, {"key_alias": api.keys[t]["key_alias"]})
-                if self.path == "/user/new":
-                    if body["user_id"] in api.users:
-                        return self.reply(400, {"error": {"message": "user exists"}})
-                    api.users[body["user_id"]] = dict(body)
-                    return self.reply(200, {"user_id": body["user_id"]})
-                if self.path == "/user/update":
-                    if body["user_id"] not in api.users:
-                        return self.reply(404, {"error": {"message": "user not found"}})
-                    api.users[body["user_id"]] |= body
-                    return self.reply(200, {"user_id": body["user_id"]})
-                if self.path == "/key/delete":
-                    gone = [token(k) for k in body["keys"] if api.keys.pop(token(k), None)]
-                    return self.reply(200, {"deleted_keys": gone})
-                self.reply(404, {"error": {"message": "no route"}})
-
-        self.httpd = ThreadingHTTPServer((LOOPBACK, 0), H)
-        self.url = f"http://{LOOPBACK}:{self.httpd.server_address[1]}"
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-
-    def valid(self, value):
-        return sha(value) in self.keys
+def problems_of(path) -> list[str]:
+    with pytest.raises(gw.GatewaySpecError) as exc:
+        gw.render_file(path)
+    return exc.value.problems
 
 
-def lab_keys():
-    doc = json.loads((LAB / "litellm" / "keys.json").read_text())
-    return doc, {k["key_env"]: f"sk-fake-{k['key_alias']}" for k in doc["keys"]}
+@pytest.mark.parametrize("namespace", ["llm-gateway", "gateway"])
+def test_master_key_is_refused_with_both_steps_in_order(tmp_path, namespace):
+    (why,) = problems_of(old_spec(tmp_path, master_key=f"secret:{namespace}/master-key"))
+    new = f"secret:{namespace}/admin-key"
+    assert why.index("first seed") < why.index(f"then write admin_key: {new}")
+    assert "broad and fresh" in why and "keeps running" in why
 
 
-def test_provision_creates_then_updates_keys_from_the_environment():
-    api = FakeKeyAPI()
-    try:
-        doc, env = lab_keys()
-        lines = gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env)
-        assert len(lines) == 3 and all(": created (" in ln for ln in lines)
-        lines = gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env)  # idempotent
-        assert all(": updated (" in ln for ln in lines)
-        assert [p for p, _ in api.calls].count("/key/update") == 3
-        assert {a for _, a in api.calls} == {"Bearer sk-fake-master"}
-        assert api.keys[sha("sk-fake-conformance-throttle")]["rpm_limit"] == 3
-        assert "key_env" not in api.keys[sha("sk-fake-agent-reader")]
-        assert len(api.keys) == 3
-    finally:
-        api.httpd.shutdown()
+@pytest.mark.parametrize("namespace", ["llm-gateway", "gateway"])
+def test_master_key_already_naming_the_new_name_is_not_told_to_seed_it_again(tmp_path, namespace):
+    old = "secret:" + f"{namespace}/admin-key"
+    (why,) = problems_of(old_spec(tmp_path, master_key=old))
+    assert "holds the old value under this name" in why and "delete the stored value" in why
+    assert why.index("first seed") < why.index(f"then write admin_key: {old}-2")
 
 
-def test_provision_rotates_a_changed_key_and_the_old_value_stops_working():
-    api = FakeKeyAPI()
-    try:
-        doc, env = lab_keys()
-        gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env)
-        reader_env = next(k["key_env"] for k in doc["keys"] if k["key_alias"] == "agent-reader")
-        old, new = env[reader_env], "sk-fake-agent-reader-rotated"
-        lines = gw.provision_litellm(
-            doc, api.url, "sk-fake-master", environ=env | {reader_env: new}
-        )
-        assert "key agent-reader: rotated (fast-classifier)" in lines
-        assert api.valid(new) and not api.valid(old)
-        stored = api.keys[sha(new)]
-        assert stored["key_alias"] == "agent-reader" and stored["models"] == ["fast-classifier"]
-        assert len(api.keys) == 3  # nothing left behind under the alias
-    finally:
-        api.httpd.shutdown()
+@pytest.mark.parametrize("value", [None, 5, [], "sk-fake-literal-old-admin", "secret:X/Y"])
+@pytest.mark.parametrize("keep_new", [False, True])
+def test_master_key_is_refused_whatever_it_holds(tmp_path, value, keep_new):
+    (why,) = problems_of(old_spec(tmp_path, keep_new=keep_new, master_key=value))
+    assert why.startswith("master_key is now admin_key")
+    assert "admin_key: secret:llm-gateway/admin-key" in why
+    assert "sk-fake" not in why
 
 
-def test_provision_refuses_a_missing_key_and_plaintext_off_loopback():
-    doc = {"keys": [{"key_alias": "a", "key_env": "HNX_SECRET_A", "models": ["m"]}]}
-    with pytest.raises(gw.GatewaySpecError, match="HNX_SECRET_A is not set"):
-        gw.provision_litellm(doc, f"http://{LOOPBACK}:9", "m", environ={})
-    url = "http://gateway.example.internal:4000"  # no-raw-endpoint: allow refused, never called
-    with pytest.raises(ValueError, match="plaintext"):
-        gw.provision_litellm(doc, url, "m", environ={})
+@pytest.mark.parametrize("key", ["MASTER_KEY", "Master_Key", "master-key", "Admin_Key"])
+def test_another_spelling_of_the_field_is_an_unknown_key(tmp_path, key):
+    over = {key: "secret:llm-gateway/admin-key"}
+    assert f"unknown key {key!r}" in problems_of(make_spec(tmp_path, **over))
 
 
-def test_provision_deletes_the_keys_of_profiles_removed_from_the_spec(monkeypatch):
-    """A profile dropped from the spec loses its key: every key tagged with this gateway's name
-    that the file no longer declares is deleted (over every /key/list page); a key nobody tagged
-    is left alone and listed."""
-    monkeypatch.setattr(gw, "_PAGE", 1)  # one key a page: the prune must follow total_pages
-    api = FakeKeyAPI()
-    try:
-        doc, env = lab_keys()
-        assert doc["managed_by"] == "lab-in-a-box"
-        assert all(k["metadata"][gw.MANAGED] == "lab-in-a-box" for k in doc["keys"])
-        gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env)
-        api.keys[sha("sk-fake-by-hand")] = {"key_alias": "by-hand", "metadata": {}}
-        reader_env = next(k["key_env"] for k in doc["keys"] if k["key_alias"] == "agent-reader")
-        fewer = doc | {"keys": [k for k in doc["keys"] if k["key_alias"] != "agent-reader"]}
-        kept = gw.provision_litellm(fewer, api.url, "sk-fake-master", environ=env, prune=False)
-        assert api.valid(env[reader_env]) and not any("deleted" in ln for ln in kept)
-        dry = gw.provision_litellm(fewer, api.url, "sk-fake-master", environ=env, dry_run=True)
-        assert "key agent-reader: would be deleted (no longer declared by lab-in-a-box)" in dry
-        assert api.valid(env[reader_env]), "a dry run deleted a key"
-        assert not [c for c, _ in api.calls[-6:] if c != "/key/list"], "a dry run wrote"
-        seen = []
-        lines = gw.provision_litellm(
-            fewer, api.url, "sk-fake-master", environ=env, emit=seen.append
-        )
-        assert seen == lines
-        assert "key agent-reader: deleted (no longer declared by lab-in-a-box)" in lines
-        assert any("untagged key(s)" in ln and "by-hand" in ln for ln in lines)
-        assert not api.valid(env[reader_env]), "a removed profile's key still works"
-        assert api.valid("sk-fake-by-hand"), "an untagged key was deleted"
-        assert len(api.keys) == 3
-        again = gw.provision_litellm(fewer, api.url, "sk-fake-master", environ=env)
-        assert not any(": deleted" in ln for ln in again)  # idempotent
-    finally:
-        api.httpd.shutdown()
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "secret:llm-gateway/master-key",
+        "secret:gateway/master-key",
+        "secret:lab/inference/master-key",
+        "secret:master-key",
+        "secret:gateway/master_key",
+        "secret:gateway/master.key",
+        "secret:llm-gateway-master-key",
+        "secret:" + "gateway/master-key/",
+    ],
+)
+def test_the_old_name_is_refused_as_the_value_of_admin_key(tmp_path, ref):
+    (why,) = problems_of(make_spec(tmp_path, admin_key=ref))
+    assert why.startswith(f"admin_key: {ref} is the old admin key's name")
+    assert why.index("first seed") < why.index("then write admin_key: ")
 
 
-@pytest.mark.static
-def test_one_gateway_never_prunes_another_gateways_keys_and_an_empty_file_prunes_nothing():
-    """Two gateway specs on one proxy: each prunes only keys tagged with its own name.  A keys
-    file that declares nothing, or has no managed_by, deletes nothing; one that does not parse is
-    refused."""
-    api = FakeKeyAPI()
-    try:
-        lab, lab_env = lab_keys()
-        ex = json.loads((ROOT / "examples/model-serving/gateway/litellm/keys.json").read_text())
-        ex_env = {k["key_env"]: f"sk-fake-ex-{k['key_alias']}" for k in ex["keys"]}
-        gw.provision_litellm(lab, api.url, "sk-m", environ=lab_env)
-        lines = gw.provision_litellm(ex, api.url, "sk-m", environ=ex_env)
-        assert not any("deleted" in ln for ln in lines), lines
-        assert all(api.valid(lab_env[k["key_env"]]) for k in lab["keys"])
-        empty = gw.provision_litellm(lab | {"keys": []}, api.url, "sk-m", environ={})
-        assert any("prune refused" in ln for ln in empty)
-        unnamed = {"keys": lab["keys"][:1]}
-        assert any(
-            "prune skipped" in ln
-            for ln in gw.provision_litellm(unnamed, api.url, "sk-m", environ=lab_env)
-        )
-        assert len(api.keys) == 4  # nothing of either gateway was deleted
-        for bad in ({"keys": "x"}, [], {"nokeys": 1}, {"keys": [{"key_env": "E"}]}):
-            with pytest.raises(gw.GatewaySpecError, match="not an object with a list of keys"):
-                gw.provision_litellm(bad, api.url, "sk-m", environ={})
-    finally:
-        api.httpd.shutdown()
-
-
-def test_check_fails_a_key_without_the_managed_tag_or_with_a_duplicate_alias(tmp_path, capsys):
-    out = tmp_path / "out"
-    shutil.copytree(LAB, out)
-    keys = out / "litellm" / "keys.json"
-    on_disk = json.loads(keys.read_text())
-    for k in on_disk["keys"]:
-        k["metadata"].pop(gw.MANAGED)
-    keys.write_text(json.dumps(on_disk, indent=2) + "\n")
-    assert hnx(["gen", "gateway", "render", str(LAB_SPEC), str(out), "--check"]) == 1
-    assert "keys.json: key agent-reader is not tagged metadata.hnx-managed='lab-in-a-box'" in (
-        capsys.readouterr().err
-    )
-    doc, _ = lab_keys()
-    assert gw._audit_keys(json.dumps(doc), "lab-in-a-box") == []
-    untagged = json.loads(json.dumps(doc))
-    del untagged["keys"][0]["metadata"][gw.MANAGED]
-    (p,) = gw._audit_keys(json.dumps(untagged), "lab-in-a-box")
-    assert "not tagged metadata.hnx-managed" in p
-    other = json.loads(json.dumps(doc))
-    other["keys"][0]["metadata"][gw.MANAGED] = True
-    assert len(gw._audit_keys(json.dumps(other), "lab-in-a-box")) == 1
-    twice = doc | {"keys": [doc["keys"][0], doc["keys"][0]]}
-    assert gw._audit_keys(json.dumps(twice), "lab-in-a-box") == [
-        f"key {doc['keys'][0]['key_alias']} is declared twice"
+@pytest.mark.parametrize(
+    "value", [None, 5, "secret:" + "LLM-GATEWAY/MASTER-KEY", "SECRET:" + "a/b"]
+)
+def test_an_admin_key_that_is_no_reference_is_refused(tmp_path, value):
+    assert problems_of(make_spec(tmp_path, admin_key=value)) == [
+        "admin_key: must be a secret:<name> reference, never a literal value"
     ]
-    assert gw._audit_keys(json.dumps(doc), "elsewhere")[0].startswith("managed_by is")
-    assert gw._audit_keys("[]") == ["not a JSON object with a keys list"]
+
+
+def test_a_refused_spec_writes_nothing(tmp_path, capsys):
+    out = tmp_path / "o"
+    spec = old_spec(tmp_path, master_key="secret:llm-gateway/master-key")
+    assert hnx(["gen", "gateway", "render", str(spec), str(out)]) == 1
+    assert "first seed" in capsys.readouterr().err
+    assert not out.exists()
+
+
+# --- the gateway's name --------------------------------------------------------------------------
 
 
 def test_a_spec_name_must_be_a_slug(tmp_path):
@@ -1166,63 +898,6 @@ def test_a_spec_name_must_be_a_slug(tmp_path):
 ORCH = ROOT / "examples" / "llm-orchestrator-gateway"
 
 
-def reader_keys():
-    _, keys_json = gw.render_litellm(gw.load_spec(ORCH / "gateway.yml"))
-    return json.loads(keys_json)
-
-
-def test_the_reader_is_a_view_only_user_with_one_spend_log_key():
-    spec = gw.load_spec(ORCH / "gateway.yml")
-    doc = reader_keys()
-    assert doc["users"] == [
-        {
-            "user_id": "hnx-telemetry-reader-llm-orchestrator-example",
-            "user_role": "proxy_admin_viewer",
-            "models": ["no-default-models"],
-        }
-    ]
-    (key,) = [k for k in doc["keys"] if k["key_alias"] == "telemetry-reader"]
-    assert key["key_env"] == "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
-    assert key["allowed_routes"] == ["/spend/logs/v2"] and key["models"] == ["no-default-models"]
-    assert key["user_id"] == doc["users"][0]["user_id"]
-    assert key["metadata"][gw.MANAGED] == "llm-orchestrator-example"  # pruned like any key
-    assert gw._audit_keys(json.dumps(doc), spec.name) == []
-    # every other key stays a plain model key
-    assert all("allowed_routes" not in k for k in doc["keys"] if k is not key)
-
-
-@pytest.mark.parametrize(
-    ("edit", "words"),
-    [
-        (
-            lambda d: d["keys"][-1].update(allowed_routes=["/spend/logs/v2", "/key/generate"]),
-            "only the",
-        ),
-        (lambda d: d["keys"][-1].update(models=[]), "only the telemetry reader"),
-        (lambda d: d["keys"][0].update(allowed_routes=["/spend/logs/v2"]), "only the"),
-        (lambda d: d["users"][0].update(user_role="proxy_admin"), "users: each user"),
-        (lambda d: d["users"][0].update(models=[]), "users: each user"),
-        (lambda d: d["users"].append({"user_id": "x", "user_role": "proxy_admin_viewer"}), "users"),
-        (lambda d: d["keys"][-1].update(user_id="someone-else"), "a user of users"),
-        (lambda d: d["keys"][-1].pop("user_id"), "a user of users"),
-        (lambda d: d["keys"][-1].update(key_type="llm_api"), "key_type widens"),
-        (lambda d: d["keys"][-1].update(team_id="t"), "team_id widens"),
-        (lambda d: d["keys"][-1].update(rpm_limit=1), "only the telemetry reader"),
-        (lambda d: d["keys"][0].update(key_type="management"), "key_type widens"),
-        (lambda d: d["keys"][0].update(permissions={"get_spend_routes": True}), "permissions"),
-        (lambda d: d["keys"][0].update(models=["all-proxy-models"]), "names every model"),
-        (lambda d: d["keys"][0].update(key_alias="telemetry-reader"), "only the telemetry"),
-        (lambda d: d.update(users={}), "users: each user"),
-    ],
-)
-def test_the_audit_refuses_a_reader_that_could_do_more(edit, words):
-    doc = reader_keys()
-    assert doc["keys"][-1]["key_alias"] == "telemetry-reader"
-    edit(doc)
-    problems = gw._audit_keys(json.dumps(doc), "llm-orchestrator-example")
-    assert any(words in p for p in problems), problems
-
-
 @pytest.mark.parametrize(
     ("block", "words"),
     [
@@ -1230,7 +905,7 @@ def test_the_audit_refuses_a_reader_that_could_do_more(edit, words):
         ({"key": "secret:llm-gateway/key-telemetry-reader", "x": 1}, "telemetry_reader takes key"),
         ("secret:llm-gateway/key-telemetry-reader", "telemetry_reader takes key"),
         ({"key": "secret:llm-gateway/key-home-vllm-a"}, "use the same secret"),
-        ({"key": "secret:llm-gateway/master-key"}, "use the same secret"),
+        ({"key": "secret:llm-gateway/admin-key"}, "use the same secret"),
     ],
 )
 def test_a_bad_reader_block_is_a_spec_error(tmp_path, block, words):
@@ -1255,65 +930,8 @@ def test_a_key_named_like_the_reader_is_refused(tmp_path):
     assert any("is the telemetry reader's" in p for p in exc.value.problems)
 
 
-def test_provision_creates_the_reader_user_without_a_spare_key_then_updates_it():
-    api = FakeKeyAPI()
-    try:
-        doc = reader_keys()
-        env = {k["key_env"]: f"sk-fake-{k['key_alias']}" for k in doc["keys"]}
-        uid = doc["users"][0]["user_id"]
-        dry = gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env, dry_run=True)
-        assert f"user {uid}: would be created (proxy_admin_viewer)" in dry
-        assert not api.users and not api.keys, "a dry run wrote"
-        lines = gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env)
-        assert lines[0] == f"user {uid}: created (proxy_admin_viewer)"  # before its key
-        assert api.users[uid] == {
-            "user_id": uid,
-            "user_role": "proxy_admin_viewer",
-            "models": ["no-default-models"],
-            "auto_create_key": False,  # /user/new would otherwise mint an undeclared key
-        }
-        assert "key telemetry-reader: created (routes /spend/logs/v2)" in lines
-        stored = api.keys[sha("sk-fake-telemetry-reader")]
-        assert stored["allowed_routes"] == ["/spend/logs/v2"] and stored["user_id"] == uid
-        api.users[uid]["user_role"] = "proxy_admin"  # widened by hand: provisioning puts it back
-        again = gw.provision_litellm(doc, api.url, "sk-fake-master", environ=env)
-        assert f"user {uid}: updated (proxy_admin_viewer)" in again
-        assert api.users[uid]["user_role"] == "proxy_admin_viewer"
-        # the reader dropped from the spec: its key is pruned like any other
-        fewer = doc | {"users": [], "keys": [k for k in doc["keys"] if "user_id" not in k]}
-        gone = gw.provision_litellm(fewer, api.url, "sk-fake-master", environ=env)
-        assert any("key telemetry-reader: deleted" in ln for ln in gone)
-        assert not api.valid("sk-fake-telemetry-reader")
-    finally:
-        api.httpd.shutdown()
-
-
-@pytest.mark.parametrize(
-    "doc",
-    [
-        {"users": [{"user_role": "proxy_admin_viewer"}], "keys": []},
-        {"users": [{"user_id": "u", "user_role": "proxy_admin", "models": []}], "keys": []},
-        {"keys": [{"key_alias": "a", "key_env": "X", "models": ["m"], "key_type": "management"}]},
-    ],
-)
-def test_provision_refuses_a_keys_file_that_grants_more_before_any_request(doc):
-    """A hand-edited or stale keys file never reaches the proxy: an admin user, a user of
-    another shape or a widened key is refused before the first request (port 9 is never
-    called)."""
-    with pytest.raises(gw.GatewaySpecError, match="grants more than a gateway spec declares"):
-        gw.provision_litellm(doc, f"http://{LOOPBACK}:9", "m", environ={"X": "sk-x"})
-
-
 # --- TLP ceilings (ADR-0033 decisions 10, 11, 12) -------------------------------------------------
 TERMS = {"retention": "none", "training": "none", "ref": "the provider's terms, 2026-09"}
-#: the rendered keys file and proxy config (named by the files the generator writes)
-_RENDERED = sorted(gw.render(gw.load_spec(LAB_SPEC)))
-KEYS = next(f for f in _RENDERED if f.endswith("/keys.json"))
-CONFIG = next(f for f in _RENDERED if f.endswith("/config.yaml"))
-
-
-def _params(deployment: dict) -> dict:
-    return next(v for k, v in deployment.items() if k.endswith("_params"))
 
 
 def test_every_key_carries_its_sending_tlp_ceiling(tmp_path):
@@ -1328,9 +946,9 @@ def test_every_key_carries_its_sending_tlp_ceiling(tmp_path):
         # the table marks its cloud binding leaves_lab: clear, as admit() reads it too
         "cloud-reasoner": gw.tlp.Label.CLEAR,
     }
-    keys = {k["key_alias"]: k for k in json.loads(gw.render(spec)[KEYS])["keys"]}
-    assert keys["local-agent"]["metadata"]["tlp_ceiling"] == "red"
-    assert keys["cloud-tool"]["metadata"]["tlp_ceiling"] == "clear"
+    keys = {k["alias"]: k for k in json.loads(gw.render(spec)[gw.NEUTRAL])["keys"]}
+    assert keys["local-agent"]["tlp_ceiling"] == "red"
+    assert keys["cloud-tool"]["tlp_ceiling"] == "clear"
 
 
 def _roles_with(**cloud):
@@ -1452,71 +1070,6 @@ def test_a_profiles_tlp_ceiling_is_its_keys(tmp_path):
         gw.load_spec(make_spec(tmp_path, profiles=["profile.*.json"]))
 
 
-@pytest.mark.parametrize(
-    "edit", [lambda m: m.pop("tlp_ceiling"), lambda m: m.update(tlp_ceiling="x")]
-)
-def test_audit_reads_a_missing_or_edited_key_ceiling_as_red(tmp_path, edit):
-    spec = gw.load_spec(make_spec(tmp_path))
-    files = dict(gw.render(spec))
-    assert gw.audit(files, spec) == []
-    doc = json.loads(files[KEYS])
-    (cloud,) = [k for k in doc["keys"] if k["key_alias"] == "cloud-tool"]
-    edit(cloud["metadata"])
-    files[KEYS] = json.dumps(doc)
-    assert gw.audit(files, spec) == [
-        f"{KEYS}: key cloud-tool (metadata.tlp_ceiling read as red) reaches "
-        "cloud-reasoner, which has a cloud deployment at TLP ceiling clear"
-    ]
-
-
-def test_audit_holds_a_hand_scoped_key_to_the_cloud_ceiling(tmp_path):
-    """A local-only key edited to list a cloud model is caught by the ceiling, read from the
-    rendered config (the spec reads the role as cloud) and from a role the spec reads as local."""
-    spec = gw.load_spec(make_spec(tmp_path))
-    files = dict(gw.render(spec))
-    doc = json.loads(files[KEYS])
-    (local,) = [k for k in doc["keys"] if k["key_alias"] == "local-agent"]
-    local["models"].append("cloud-reasoner")
-    files[KEYS] = json.dumps(doc)
-    cfg = yaml.safe_load(files[CONFIG])
-    for d in cfg["model_list"]:
-        if d["model_name"] == "small-local":
-            _params(d)["api_base"] = "https://api.example.com/v1"
-    files[CONFIG] = yaml.safe_dump(cfg)
-    problems = [p for p in gw.audit(files, spec) if "TLP ceiling" in p]
-    assert problems == [
-        f"{KEYS}: key local-agent (metadata.tlp_ceiling read as red) reaches "
-        "small-local, which has a cloud deployment at TLP ceiling clear",
-        f"{KEYS}: key local-agent (metadata.tlp_ceiling read as red) reaches "
-        "cloud-reasoner, which has a cloud deployment at TLP ceiling clear",
-    ]
-
-
-@pytest.mark.parametrize("route", ["fallback", "default", "alias"])
-def test_audit_follows_fallbacks_and_aliases_to_a_cloud_model(tmp_path, route):
-    """A red key that reaches a cloud model only through a fallback, a default fallback or an
-    alias is refused like one that lists it."""
-    spec = gw.load_spec(make_spec(tmp_path))
-    files = dict(gw.render(spec))
-    if route == "alias":
-        doc = json.loads(files[KEYS])
-        (local,) = [k for k in doc["keys"] if k["key_alias"] == "local-agent"]
-        local["aliases"] = {"x": "cloud-reasoner"}
-        files[KEYS] = json.dumps(doc)
-    else:
-        cfg = yaml.safe_load(files[CONFIG])
-        if route == "fallback":
-            cfg["router_settings"]["fallbacks"].append({"small-local": ["cloud-reasoner"]})
-        else:
-            cfg["router_settings"]["default_fallbacks"] = ["cloud-reasoner"]
-        files[CONFIG] = yaml.safe_dump(cfg)
-    problems = [p for p in gw.audit(files, spec) if "TLP ceiling" in p]
-    assert problems == [
-        f"{KEYS}: key local-agent (metadata.tlp_ceiling read as red) reaches "
-        "cloud-reasoner, which has a cloud deployment at TLP ceiling clear"
-    ]
-
-
 # --- the product-neutral gateway config (ADR-0038 decision 1) -----------------------------------
 NEUTRAL = gw.NEUTRAL
 MARKER = gw.NEUTRAL_MARKER
@@ -1552,7 +1105,7 @@ def test_the_rendered_config_has_the_contracts_shape(tmp_path):
     assert list(SCHEMA.iter_errors(doc)) == []
     assert set(doc) == {"version", "name", "admin_key_env", "roles", "keys", "telemetry_reader"}
     assert doc["version"] == "1.0" and doc["name"] == ""
-    assert doc["admin_key_env"] == "HNX_SECRET_LLM_GATEWAY_MASTER_KEY"
+    assert doc["admin_key_env"] == "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY"
     assert doc["telemetry_reader"] == {"key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"}
     roles = doc["roles"]
     assert (
@@ -1578,7 +1131,7 @@ def test_the_rendered_config_has_the_contracts_shape(tmp_path):
             "cost_per_1k_tokens": None,
         }
     )
-    # a role's limit is whole (one budget, its own window), not LiteLLM's per-minute share
+    # a role's limit is whole: one budget, in its own window
     assert roles["small-local"]["limits"] == {
         "window_s": 3600,
         "max_requests": 120,
@@ -1617,18 +1170,6 @@ def test_the_rendered_config_has_the_contracts_shape(tmp_path):
     assert keys["cloud-tool"]["limits"] == {"window_s": 60, "max_requests": 10, "max_tokens": None}
 
 
-def test_the_neutral_config_agrees_with_the_proxy_files(tmp_path):
-    """Fallbacks are LiteLLM's ``router_settings.fallbacks`` and key roles its ``models``."""
-    files = gw.render(rich(tmp_path))
-    doc = json.loads(files[NEUTRAL])
-    lt = yaml.safe_load(files[PROXY_CONFIG])
-    falls = {k: v for e in lt["router_settings"]["fallbacks"] for k, v in e.items()}
-    assert {r: v["fallbacks"] for r, v in doc["roles"].items() if v["fallbacks"]} == falls
-    models = {k["key_alias"]: k["models"] for k in json.loads(files[KEYS])["keys"]}
-    models.pop(gw.READER_ALIAS)
-    assert {k["alias"]: k["roles"] for k in doc["keys"]} == models
-
-
 def test_an_openai_cloud_backend_uses_the_openai_api(tmp_path):
     backends = {
         "svc:infer-a": {"locality": "local", "port": 8000},
@@ -1656,11 +1197,7 @@ def test_every_committed_rendered_config_is_schema_valid_and_marked():
 def _refused(tmp_path, roles=None, **over):
     spec = rich(tmp_path, roles=roles, **over)
     with pytest.raises(gw.GatewaySpecError) as exc:
-        gw.render_neutral(spec)
-    files = gw.render(spec)  # LiteLLM is still rendered, and says why the neutral file is not
-    assert sorted(files) == sorted([PROXY_CONFIG, KEYS])
-    notes = [ln for ln in files[PROXY_CONFIG].splitlines() if NEUTRAL in ln]
-    assert notes and all(ln.startswith(f"# note: {NEUTRAL} is not rendered: ") for ln in notes)
+        gw.render(spec)
     return exc.value.problems
 
 
@@ -1686,22 +1223,6 @@ def test_max_cost_without_a_token_price_is_refused(tmp_path):
     del roles["roles"]["cloud-reasoner"]["limits"]["cost_per_1k_tokens"]
     (p,) = _refused(tmp_path, roles=roles)
     assert p.startswith("mdl:cloud-reasoner: limits.max_cost without limits.cost_per_1k_tokens")
-
-
-def test_a_config_the_spec_stops_expressing_is_pruned_and_reported_stale(tmp_path, capsys):
-    path = make_spec(tmp_path, roles=RICH_ROLES)
-    out = tmp_path / "out"
-    assert hnx(["gen", "gateway", "render", str(path), str(out)]) == 0
-    assert (out / NEUTRAL).is_file()
-    roles = copy.deepcopy(RICH_ROLES)
-    del roles["roles"]["cloud-reasoner"]["limits"]["cost_per_1k_tokens"]
-    (tmp_path / "roles.json").write_text(json.dumps(roles))
-    assert hnx(["gen", "gateway", "render", str(path), str(out), "--check"]) == 1
-    assert f"stale: {NEUTRAL} (no longer rendered)" in capsys.readouterr().err
-    assert hnx(["gen", "gateway", "render", str(path), str(out)]) == 0
-    assert not (out / NEUTRAL).exists() and not (out / MARKER).exists()
-    assert f"{NEUTRAL} not rendered: mdl:cloud-reasoner" in capsys.readouterr().err
-    assert hnx(["gen", "gateway", "render", str(path), str(out), "--check"]) == 0
 
 
 # --- the audit of a hand-edited file -------------------------------------------------------------
@@ -1850,7 +1371,7 @@ def _extra_role(d):
         (_swap_key_envs, 'key cloud-tool: key_env must be "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL"'),
         (
             lambda d: d.update(admin_key_env="HNX_SECRET_OTHER_MASTER"),
-            'admin_key_env must be "HNX_SECRET_LLM_GATEWAY_MASTER_KEY", the spec\'s',
+            'admin_key_env must be "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY", the spec\'s',
         ),
         (
             lambda d: d.update(telemetry_reader={"key_env": "HNX_SECRET_OTHER_READER"}),
@@ -1949,21 +1470,18 @@ def test_counts_are_json_integers(tmp_path):
     assert doc["keys"][0]["limits"] == {"window_s": 60, "max_requests": 10, "max_tokens": 6000}
 
 
-def test_a_gateway_json_without_its_marker_is_still_pruned(tmp_path, capsys):
-    """The reviewer's reproduction: render, lose the marker, make the spec non-expressible."""
+def test_a_spec_that_stops_being_expressible_writes_nothing(tmp_path, capsys):
     path = make_spec(tmp_path, roles=RICH_ROLES)
     out = tmp_path / "out"
     assert hnx(["gen", "gateway", "render", str(path), str(out)]) == 0
-    (out / MARKER).unlink()
+    before = (out / NEUTRAL).read_text()
     roles = copy.deepcopy(RICH_ROLES)
     del roles["roles"]["cloud-reasoner"]["limits"]["cost_per_1k_tokens"]
     (tmp_path / "roles.json").write_text(json.dumps(roles))
-    capsys.readouterr()
-    assert hnx(["gen", "gateway", "render", str(path), str(out), "--check"]) == 1
-    assert f"stale: {NEUTRAL} (no longer rendered)" in capsys.readouterr().err
-    assert hnx(["gen", "gateway", "render", str(path), str(out)]) == 0
-    assert not (out / NEUTRAL).exists()
-    assert hnx(["gen", "gateway", "render", str(path), str(out), "--check"]) == 0
+    for extra in ([], ["--check"]):
+        assert hnx(["gen", "gateway", "render", str(path), str(out), *extra]) == 1
+        assert "cannot express this spec" in capsys.readouterr().err
+    assert (out / NEUTRAL).read_text() == before
 
 
 def test_the_audit_refuses_a_marker_whose_digest_no_longer_matches(tmp_path):
@@ -2238,19 +1756,11 @@ def _with_decider():
     return roles
 
 
-def test_a_decision_role_renders_in_the_neutral_config_and_not_in_the_proxy_files(tmp_path):
-    spec = rich(tmp_path, roles=_with_decider())
-    doc = neutral(spec)
+def test_a_decision_role_renders_in_the_neutral_config(tmp_path):
+    doc = neutral(rich(tmp_path, roles=_with_decider()))
     assert list(SCHEMA.iter_errors(doc)) == []
     assert doc["roles"]["decider"]["kind"] == "decision"
     assert doc["roles"]["decider"]["deployments"][0]["protocol"] == "openai"
-    files = gw.render(spec)
-    lt = yaml.safe_load(files[PROXY_CONFIG])
-    assert "decider" not in {m["model_name"] for m in lt["model_list"]}
-    assert (
-        "mdl:decider: a decision role is served by the lab's own gateway only"
-        in files[PROXY_CONFIG]
-    )
 
 
 def test_a_decision_role_on_anthropic_is_refused(tmp_path):
@@ -2265,35 +1775,3 @@ def test_a_decision_role_cannot_fall_back_to_a_chat_role(tmp_path):
     roles["roles"]["decider"]["fallback"] = "mdl:small-local"
     with pytest.raises(Exception, match="a fallback must be of its role's kind"):
         rich(tmp_path, roles=roles)
-
-
-def test_a_key_that_reaches_only_decision_roles_gets_the_no_model_guard(tmp_path):
-    """An empty models list reads as ALL models in the proxy: a decision-only key must not render one."""
-    keys = [
-        *spec_doc()["keys"],
-        {
-            "name": "judge",
-            "key": "secret:llm-gateway/key-judge",
-            "roles": ["mdl:decider"],
-            "data_tier": "local-only",
-        },
-    ]
-    files = gw.render(rich(tmp_path, roles=_with_decider(), keys=keys))
-    rendered = {k["key_alias"]: k for k in json.loads(files[KEYS])["keys"]}
-    assert rendered["judge"]["models"] == [gw.NO_MODELS]
-    assert rendered["local-agent"]["models"] != [gw.NO_MODELS]
-
-
-def test_no_rendered_key_ever_has_an_empty_models_list(tmp_path):
-    keys = [
-        *spec_doc()["keys"],
-        {
-            "name": "judge",
-            "key": "secret:llm-gateway/key-judge",
-            "roles": ["mdl:decider"],
-            "data_tier": "local-only",
-        },
-    ]
-    for spec in (rich(tmp_path, roles=_with_decider(), keys=keys), gw.load_spec(LAB_SPEC)):
-        for k in json.loads(gw.render(spec)[KEYS])["keys"]:
-            assert k["models"], f"key {k['key_alias']} renders an empty models list"
