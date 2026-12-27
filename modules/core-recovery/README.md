@@ -12,7 +12,8 @@ decision 4). A core module: every site has it. It adds no guest or service.
 | `core-recovery/dumps-current` (half of X-02) | each `recovery` entry has a dump by its method, younger than its `rpo` |
 | `core-recovery/engines-supported` | no pinned data engine is past its end of support, and every date was looked up |
 
-All run daily. Exit 100 (could not measure) when a check cannot judge; that is never a pass.
+All run daily: a drill runs at most daily and its limit is counted in days, so an hourly run only
+repeats an answer. Exit 100 (could not measure) when a check cannot judge; that is never a pass.
 
 ## On the backup host
 
@@ -27,10 +28,27 @@ core_recovery_required_guests: [app-01]   # the ids in drills.json that must hav
 core_recovery_manifests_dir: ""           # optional: export manifests, to judge dumps too
 ```
 
-It runs as `hnx-core-recovery`, reads the copy of `drills.json` that systemd hands it for the run
-(`LoadCredential`; no secret) and changes nothing but its results, `core-recovery.daily.json` in the criteria runner's results directory
-(`/var/lib/hnx-criteria/results`), where the hub's reader takes it. The role installs no reader and
-pages nothing (the drill pages on its own changes). `tasks_from: remove` takes it away.
+It is the unit `hnx-recovery-checks` and runs as the account of that name. It reads the copy of
+`drills.json` that systemd hands it for the run (`LoadCredential`; no secret) and changes nothing but
+its results: `recovery-checks.daily.json` in the criteria runner's results directory
+(`/var/lib/hnx-criteria/results`). For the hub, list `recovery-checks` in the results pull's
+`bundle.modules` and add a `poll-file` source (mapping `invariants-results`) for
+`invariants/recovery-checks.daily.json`; without the source nothing reads it. The role installs no
+reader and pages nothing (the drill pages on its own changes).
+
+`tasks_from: remove` takes it away, and does nothing where the role's unit is not there: after an
+install that stopped half way, finish the install first, then remove.
+
+A site that also runs the [criteria runner](../../docs/status.md) leaves what this role runs out of
+the assembled register, or those criteria also run there, without the records:
+
+```sh
+hnx invariants assemble --modules-dir modules --module core-recovery --out assembled.yml \
+  --without core-recovery/restores-proven --without core-recovery/recovery-targets-met \
+  --without core-recovery/exports-exercised --without core-recovery/dumps-current
+```
+
+`engines-supported` stays with the runner. The two share no unit, account or results file.
 
 Dumps are judged only with `core_recovery_manifests_dir`. Nothing brings the manifests there: the
 site does, readable by the unit's account, one folder per registry host where two hosts run one

@@ -10,7 +10,7 @@ core_recovery_required_guests: []
 core_recovery_records_file: /var/lib/homelabnext/restore-drill/drills.json
 # export manifests the site places on this host, readable by the unit's account; empty: dumps are not judged
 core_recovery_manifests_dir: ""
-core_recovery_user: hnx-core-recovery
+core_recovery_user: hnx-recovery-checks
 core_recovery_owner: root
 core_recovery_owner_group: root
 core_recovery_config_dir: /etc/hnx-modules/core-recovery

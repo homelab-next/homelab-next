@@ -19,7 +19,7 @@
 #     - timer:compose_app/export-watch-load
 #     - timer:compose_app/export-watch-report
 #     - timer:context/reindex
-#     - timer:core_recovery/core-recovery
+#     - timer:core_recovery/recovery-checks
 #     - timer:daily_brief/daily-brief-run
 #     - timer:drift_check/hnx-drift-check
 #     - timer:garage/hnx-garage-scrub-metrics

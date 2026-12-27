@@ -6,7 +6,7 @@ Description=Recovery criteria: restores proven, targets met, exports exercised (
 [Service]
 Type=oneshot
 User={{ core_recovery_user }}
-ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ core_recovery_last_run_dir }} --group {{ core_recovery_last_run_group }} --job timer:core_recovery/core-recovery --unit %n --calendar "{{ core_recovery_cadence }}" --delay 300
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ core_recovery_last_run_dir }} --group {{ core_recovery_last_run_group }} --job timer:core_recovery/recovery-checks --unit %n --calendar "{{ core_recovery_cadence }}" --delay 300
 # systemd hands the unit a read-only copy of the drill records for this run: no secret, no command with
 # privilege, no change to the drill's file. No records file: the line below stands in for it, and the checks
 # could not measure.
@@ -21,7 +21,7 @@ ExecStart=/opt/hnx/bin/hnx invariants run {{ core_recovery_register }} --root {{
 
 # 1 is "ran, a criterion is red"; 100 (could not measure) fails the unit
 SuccessExitStatus=1
-ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ core_recovery_last_run_dir }} --group {{ core_recovery_last_run_group }} --job timer:core_recovery/core-recovery --unit %n --calendar "{{ core_recovery_cadence }}" --delay 300
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ core_recovery_last_run_dir }} --group {{ core_recovery_last_run_group }} --job timer:core_recovery/recovery-checks --unit %n --calendar "{{ core_recovery_cadence }}" --delay 300
 TimeoutStartSec=900
 UMask=0027
 NoNewPrivileges=yes

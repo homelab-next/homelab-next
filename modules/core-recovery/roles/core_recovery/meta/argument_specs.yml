@@ -31,7 +31,7 @@ argument_specs:
       core_recovery_user:
         type: str
         description: "The unit's own account."
-        default: hnx-core-recovery
+        default: hnx-recovery-checks
       core_recovery_owner:
         type: str
         description: "Owner of the installed files."
@@ -77,8 +77,36 @@ argument_specs:
         description: "The shared last-run writer."
         default: /usr/local/libexec/homelabnext/hnx-last-run
   remove:
-    short_description: "Take away what main installed, and nothing else."
-    options: *all
+    short_description: Take away what main installed, and nothing else; needs no install input.
+    options:
+      core_recovery_user:
+        type: str
+        description: The unit's own account.
+        default: hnx-recovery-checks
+      core_recovery_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+      core_recovery_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      core_recovery_config_dir:
+        type: path
+        description: Where the registry and the guest list are written.
+        default: /etc/hnx-modules/core-recovery
+      core_recovery_root_dir:
+        type: path
+        description: Where the checks and criteria are installed.
+        default: /usr/local/share/homelabnext/core-recovery
+      core_recovery_data_dir:
+        type: path
+        description: The criteria runner's data directory (results/ beneath it).
+        default: /var/lib/hnx-criteria
+      core_recovery_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
   health:
     short_description: "The timer is active."
     options: *all

@@ -1,38 +1,64 @@
 # SPDX-License-Identifier: Apache-2.0
-# Takes away what main installed, and nothing else: the results group and directories, the last-run
-# writer and an account this role did not make are shared or someone else's and stay.
-- name: Validate the inputs
-  ansible.builtin.include_tasks: validate.yml
+# Takes away what main installed, and nothing else. Without this role's own unit (its marker line) nothing
+# is deleted: the site files and results may be somebody else's. The results group and directories, the
+# last-run writer and an account this role did not make are shared and stay. It needs none of the install's
+# inputs: only the names and paths it uses are checked.
+- name: Validate what remove uses
+  ansible.builtin.assert:
+    that:
+      - core_recovery_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and core_recovery_user != 'root'
+      - >-
+        [core_recovery_unit_dir, core_recovery_config_dir, core_recovery_root_dir, core_recovery_data_dir, core_recovery_last_run_dir]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+    fail_msg: "core_recovery: remove needs a plain account name that is not root and absolute paths of at least two components"
 
-- name: Look for the timer
+- name: Look for this role's unit
   ansible.builtin.stat:
-    path: "{{ core_recovery_unit_dir }}/{{ core_recovery_timer }}"
-  register: core_recovery_timer_file
+    path: "{{ core_recovery_unit_dir }}/{{ core_recovery_unit }}"
+  register: core_recovery_unit_file
 
-- name: Stop and disable the timer
-  ansible.builtin.command:
-    argv: ["{{ core_recovery_systemctl_cli }}", disable, --now, "{{ core_recovery_timer }}"]
-  when: core_recovery_timer_file.stat.exists
-  changed_when: true
+- name: Read it
+  ansible.builtin.slurp:
+    src: "{{ core_recovery_unit_dir }}/{{ core_recovery_unit }}"
+  register: core_recovery_unit_text
+  when: core_recovery_unit_file.stat.exists
 
-- name: Remove the units, the checks, the site's two files and the results
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - "{{ core_recovery_unit_dir }}/{{ core_recovery_timer }}"
-    - "{{ core_recovery_unit_dir }}/{{ core_recovery_unit }}"
-    - "{{ core_recovery_root_dir }}"
-    - "{{ core_recovery_registry_file }}"
-    - "{{ core_recovery_guests_file }}"
-    - "{{ core_recovery_results_file }}"
+- name: Remove what was installed
+  when:
+    - core_recovery_unit_file.stat.exists
+    - "'# Managed by homelabnext (role core_recovery)' in core_recovery_unit_text.content | b64decode"
+  block:
+    - name: Look for the timer
+      ansible.builtin.stat:
+        path: "{{ core_recovery_unit_dir }}/{{ core_recovery_timer }}"
+      register: core_recovery_timer_file
 
-- name: Reload systemd (units removed)
-  ansible.builtin.command:
-    argv: ["{{ core_recovery_systemctl_cli }}", daemon-reload]
-  when: core_recovery_timer_file.stat.exists
-  changed_when: true
+    - name: Stop and disable the timer
+      ansible.builtin.command:
+        argv: ["{{ core_recovery_systemctl_cli }}", disable, --now, "{{ core_recovery_timer }}"]
+      when: core_recovery_timer_file.stat.exists
+      changed_when: true
 
+    # the unit goes last: a remove that stopped half way runs again
+    - name: Remove the checks, the site's two files, the results, the last-run record and the units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ core_recovery_root_dir }}"
+        - "{{ core_recovery_registry_file }}"
+        - "{{ core_recovery_guests_file }}"
+        - "{{ core_recovery_results_file }}"
+        - "{{ core_recovery_last_run_record }}"
+        - "{{ core_recovery_unit_dir }}/{{ core_recovery_timer }}"
+        - "{{ core_recovery_unit_dir }}/{{ core_recovery_unit }}"
+
+    - name: Reload systemd (units removed)
+      ansible.builtin.command:
+        argv: ["{{ core_recovery_systemctl_cli }}", daemon-reload]
+      changed_when: true
+
+# its own marker (the account's comment) says whether this role made it
 - name: Look for the unit's account
   ansible.builtin.command:
     argv: [getent, passwd, "{{ core_recovery_user }}"]

@@ -123,9 +123,14 @@ def load_module_criteria(modules_dir: pathlib.Path, module: str) -> list[dict]:
     return out
 
 
-def assemble(by_module: dict[str, list[dict]]) -> dict[str, Any]:
-    """The assembled register: every module's criteria in one document, sorted by id."""
+def assemble(by_module: dict[str, list[dict]], without: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The assembled register: every module's criteria in one document, sorted by id, less the
+    ids in ``without`` (criteria something else runs); an id no module has is refused."""
     crit = [dict(c) for cs in by_module.values() for c in cs]
+    unknown = sorted(set(without) - {c.get("id") for c in crit})
+    if unknown:
+        raise CadenceError(f"no such criterion to leave out: {', '.join(unknown)}")
+    crit = [c for c in crit if c.get("id") not in without]
     ids = [c.get("id") for c in crit]
     dup = sorted({i for i in ids if ids.count(i) > 1})
     if dup:

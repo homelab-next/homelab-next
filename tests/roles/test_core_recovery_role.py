@@ -21,6 +21,7 @@ import yaml
 from rolerun import fake, first_run, last_run_vars, run_role
 
 from homelabnext.generators.fleet_units import HARDENING
+from homelabnext.invariants.modules import CadenceError, assemble, load_module_criteria, units
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "modules" / "core-recovery"
@@ -98,7 +99,7 @@ def test_off_unless_the_site_sets_it(tmp_path):
 def test_a_second_run_changes_nothing(first):
     r, tmp = first
     assert r.returncode == 0, r.stdout + r.stderr
-    assert (tmp / "units" / "hnx-core-recovery.timer").read_text().count("OnCalendar=") == 1
+    assert (tmp / "units" / "hnx-recovery-checks.timer").read_text().count("OnCalendar=") == 1
     again = run_role(tmp, ROLE, "main", first.setup["v"])
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
     health = run_role(tmp, ROLE, "health", first.setup["v"])
@@ -115,28 +116,99 @@ def test_remove_takes_away_only_what_main_installed(first):
         tmp / "data" / "results" / "other.hourly.json",
         tmp / "etc" / "their.yml",
         tmp / "units" / "hnx-restore-drill.timer",
+        tmp / "units" / "hnx-inv-core-recovery-daily.service",
+        tmp / "data" / "results" / "core-recovery.daily.json",
+        tmp / "last-run" / "timer%3Acriteria%2Finv-core-recovery-daily.json",
     ]
     for path in theirs:
         path.write_text("{}")
-    (tmp / "data" / "results" / "core-recovery.daily.json").write_text("{}")
+    record = tmp / "last-run" / "timer%3Acore_recovery%2Frecovery-checks.json"
+    record.write_text("{}")
+    (tmp / "data" / "results" / "recovery-checks.daily.json").write_text("{}")
+    # none of the install's inputs: remove uses names and paths only
+    install_only = ("logical_id", "schedule_enabled", "registry_src", "required_guests",
+                    "records_file", "results_group", "owner", "owner_group")  # fmt: skip
+    v = {k: x for k, x in v.items() if k.removeprefix(P) not in install_only}
     r = run_role(tmp, ROLE, "remove", v)
     assert r.returncode == 0, r.stdout + r.stderr
     assert all(p.read_text() == "{}" for p in theirs)
-    assert sorted(p.name for p in (tmp / "units").iterdir()) == ["hnx-restore-drill.timer"]
+    assert not record.exists()
+    assert sorted(p.name for p in (tmp / "units").iterdir()) == [
+        "hnx-inv-core-recovery-daily.service",
+        "hnx-restore-drill.timer",
+    ]
     assert not (tmp / "root").exists()
     assert sorted(p.name for p in (tmp / "etc").iterdir()) == ["their.yml"]
-    assert [p.name for p in (tmp / "data" / "results").iterdir()] == ["other.hourly.json"]
+    assert sorted(p.name for p in (tmp / "data" / "results").iterdir()) == [
+        "core-recovery.daily.json",
+        "other.hourly.json",
+    ]
     assert pwd.getpwnam(USER)  # the account was there before the role
     # whatever systemd was asked, it was about this role's own timer
     for line in (tmp / "calls.log").read_text().splitlines():
-        assert line == "daemon-reload" or line.endswith(" hnx-core-recovery.timer"), line
+        assert line == "daemon-reload" or line.endswith(" hnx-recovery-checks.timer"), line
     again = run_role(tmp, ROLE, "remove", v)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
 
 
+@pytest.mark.parametrize("unit", [None, "# somebody else's unit\n"])
+def test_remove_on_a_host_without_the_role_deletes_nothing(tmp_path, unit):
+    v = _vars(tmp_path)
+    for path in ("etc/services.yml", "etc/required-guests.txt", "data/results/recovery-checks.daily.json",
+                 "root/kept", "last-run/timer%3Acore_recovery%2Frecovery-checks.json"):  # fmt: skip
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("theirs")
+    if unit:
+        (tmp_path / "units" / "hnx-recovery-checks.service").write_text(unit)
+    before = _tree(tmp_path)
+    r = run_role(tmp_path, ROLE, "remove", v)
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout + r.stderr
+    assert _tree(tmp_path) == before
+
+
+def test_a_host_without_the_account_passes_the_real_modules_argument_check(tmp_path):
+    name = "hnx-test-absent"
+    with pytest.raises(KeyError):
+        pwd.getpwnam(name)
+    r = run_role(tmp_path, ROLE, "main", {**_vars(tmp_path), P + "user": name}, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "The unit's own account" in r.stdout
+
+
+@pytest.mark.parametrize("left_out", [True, False])
+def test_the_criteria_runners_names_are_not_the_roles(left_out):
+    criteria = load_module_criteria(ROOT / "modules", "core-recovery")
+    ran = [c["id"] for c in criteria if c["id"] != "core-recovery/engines-supported"]
+    register = assemble({"core-recovery": criteria}, tuple(ran) if left_out else ())
+    by_role, skipped = units(
+        register["criteria"], register="/r.yml", state_dir="/s", results_dir="/res",
+        last_run_dir="/l", last_run_group="root", no_notify={"core-recovery"},
+        default_runs_on="checks",
+    )  # fmt: skip
+    (entry,) = by_role["checks"]
+    assert not skipped
+    described = entry["description"]
+    assert ("restores-proven" in described) is not left_out and "engines-supported" in described
+    ours = yaml.safe_load((ROLE_DIR / "vars" / "main.yml").read_text())
+    theirs_units = {f"hnx-{entry['name']}.{kind}" for kind in ("service", "timer")}
+    assert theirs_units.isdisjoint({ours[P + "unit"], ours[P + "timer"]})
+    theirs_file = Path(shlex.split(entry["exec"].split("--out ")[1])[0]).name
+    assert theirs_file == "core-recovery.daily.json"
+    assert ours[P + "results_file"].rsplit("/", 1)[1] == "recovery-checks.daily.json"
+    mine = yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text())
+    assert entry["user"] != mine[P + "user"]
+    assert entry["last_run"]["job"] != "timer:core_recovery/recovery-checks"
+
+
+def test_leaving_out_a_criterion_no_module_has_is_refused():
+    criteria = load_module_criteria(ROOT / "modules", "core-recovery")
+    with pytest.raises(CadenceError, match="restores-provn"):
+        assemble({"core-recovery": criteria}, ("core-recovery/restores-provn",))
+
+
 def _unit(tmp: Path) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for line in (tmp / "units" / "hnx-core-recovery.service").read_text().splitlines():
+    for line in (tmp / "units" / "hnx-recovery-checks.service").read_text().splitlines():
         if "=" in line and not line.startswith("#"):
             key, _, value = line.partition("=")
             out.setdefault(key, []).append(value)
@@ -178,7 +250,7 @@ def _run_unit(tmp: Path) -> tuple[int, dict]:
     done = subprocess.run(
         [hnx, *argv[1:]], env=env, cwd=tmp / "bin", capture_output=True, text=True
     )
-    out = tmp / "data" / "results" / "core-recovery.daily.json"
+    out = tmp / "data" / "results" / "recovery-checks.daily.json"
     assert out.exists(), done.stdout + done.stderr
     return done.returncode, json.loads(out.read_text())
 
@@ -255,7 +327,7 @@ def test_with_manifests_the_unit_judges_the_dumps_too(tmp_path):
 
 @pytest.mark.static
 def test_the_unit_is_hardened_and_can_change_only_its_results():
-    text = (ROLE_DIR / "templates" / "core-recovery.service.j2").read_text()
+    text = (ROLE_DIR / "templates" / "recovery-checks.service.j2").read_text()
     lines = text.splitlines()
     for directive, value in HARDENING:
         assert f"{directive}={value}" in lines, directive

@@ -23,7 +23,6 @@
     name: "{{ core_recovery_user }}"
     comment: "{{ core_recovery_marker }}"
     system: true
-    user_group: true
     shell: /usr/sbin/nologin
     home: /nonexistent
     create_home: false
@@ -104,8 +103,8 @@
 
 - name: Write the service and timer units
   ansible.builtin.template:
-    src: "core-recovery.{{ item }}.j2"
-    dest: "{{ core_recovery_unit_dir }}/hnx-core-recovery.{{ item }}"
+    src: "recovery-checks.{{ item }}.j2"
+    dest: "{{ core_recovery_unit_dir }}/hnx-recovery-checks.{{ item }}"
     owner: "{{ core_recovery_owner }}"
     group: "{{ core_recovery_owner_group }}"
     mode: "0644"
