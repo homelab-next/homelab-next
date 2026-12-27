@@ -598,9 +598,34 @@ def test_the_job_unit_gets_the_list_directory_and_nothing_more_when_pages_are_on
     assert added == ["ReadWritePaths=/var/lib/hnx-modules/cti-research/pages/real/in"]
 
 
+def _fake_systemctl(tmp_path: Path, answer: str = "") -> tuple[str, Path]:
+    """A systemctl that writes down how it was called and prints ``answer``."""
+    cli, log = tmp_path / "systemctl", tmp_path / "systemctl.log"
+    (tmp_path / "answer").write_text(answer)
+    cli.write_text(f'#!/bin/sh\necho "$*" >> {log}\ncat {tmp_path}/answer\n')
+    cli.chmod(0o755)
+    log.touch()
+    return str(cli), log
+
+
+def _play(tmp_path: Path, tasks: list, *args: str, **given) -> subprocess.CompletedProcess:
+    play = [{"hosts": "localhost", "gather_facts": False, "vars": {
+        **DEFAULTS, **VARS, "cti_research_logical_id": "cti-research", **given,
+    }, "tasks": tasks}]  # fmt: skip
+    (tmp_path / "play.yml").write_text(_dump(play))
+    return subprocess.run(
+        [str(Path(sys.executable).with_name("ansible-playbook")), "-i", "localhost,", "-c", "local",
+         *args, str(tmp_path / "play.yml")],
+        capture_output=True, text=True, env={**os.environ, "ANSIBLE_LOCALHOST_WARNING": "False",
+                                             "ANSIBLE_LOCAL_TEMP": str(tmp_path / "ansible")},
+    )  # fmt: skip
+
+
+@pytest.mark.requires_tool("ansible-playbook")
 @pytest.mark.parametrize("enabled", [True, False])
 def test_the_pages_tasks_install_the_units_or_remove_them(tmp_path, enabled):
     units, bin_dir = tmp_path / "units", tmp_path / "libexec"
+    systemctl, log = _fake_systemctl(tmp_path)
     units.mkdir()
     bin_dir.mkdir()
     if not enabled:
@@ -616,17 +641,9 @@ def test_the_pages_tasks_install_the_units_or_remove_them(tmp_path, enabled):
                     src = task[module]["src"]
                     folder = "files" if module.endswith("copy") else "templates"
                     task[module]["src"] = f"{ROLE}/{folder}/{src}"
-    play = [{"hosts": "localhost", "gather_facts": False, "vars": {
-        **DEFAULTS, **VARS, "cti_research_logical_id": "cti-research",
-        "cti_research_unit_dir": str(units), "cti_research_bin_dir": str(bin_dir),
-        "cti_research_systemctl_cli": "true", "cti_research_pages_enabled": enabled,
-    }, "tasks": tasks}]  # fmt: skip
-    (tmp_path / "play.yml").write_text(_dump(play))
-    r = subprocess.run(
-        [str(Path(sys.executable).with_name("ansible-playbook")), "-i", "localhost,", "-c", "local",
-         str(tmp_path / "play.yml")],
-        capture_output=True, text=True, env={**os.environ, "ANSIBLE_LOCALHOST_WARNING": "False",
-                                             "ANSIBLE_LOCAL_TEMP": str(tmp_path / "ansible")},
+    r = _play(
+        tmp_path, tasks, cti_research_unit_dir=str(units), cti_research_bin_dir=str(bin_dir),
+        cti_research_systemctl_cli=systemctl, cti_research_pages_enabled=enabled,
     )  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
     expected = {
@@ -640,3 +657,57 @@ def test_the_pages_tasks_install_the_units_or_remove_them(tmp_path, enabled):
     }
     assert {p.name for p in units.iterdir()} == (expected if enabled else set())
     assert (bin_dir / "hnx-cti-research-pages").exists() is enabled
+    started = {x.split()[-1] for x in log.read_text().splitlines() if x.startswith("enable --now ")}
+    assert started == ({x for x in expected if x.endswith(".path")} if enabled else set())
+
+
+def _health_of_the_units(tmp_path: Path, *states: str) -> tuple[subprocess.CompletedProcess, str]:
+    block = ld.load_yaml(ROLE / "tasks" / "health.yml")[0]["block"]
+    names = ("Ask for the state of the page reader's", "They wait for work, and none of")
+    tasks = [t for t in block if t["name"].startswith(names)]
+    assert len(tasks) == 2
+    systemctl, log = _fake_systemctl(tmp_path, "\n".join(f"ActiveState={s}\n" for s in states))
+    r = _play(
+        tmp_path, tasks, cti_research_systemctl_cli=systemctl, cti_research_pages_enabled=True
+    )
+    return r, log.read_text()
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_health_hook_asks_for_every_unit_of_the_sentence_match(tmp_path):
+    r, asked = _health_of_the_units(
+        tmp_path, "active", "inactive", "active", "active", "activating", "inactive"
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    lanes = [f"hnx-cti-research-match-{x}" for x in ("real", "shadow")]
+    assert sorted(asked.split()[2:]) == sorted(
+        f"{unit}.{kind}"
+        for unit in ("hnx-cti-research-pages", *lanes)
+        for kind in ("path", "service")
+    )
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "states",
+    [
+        ("active", "inactive", "inactive", "active", "inactive", "inactive"),  # one does not wait
+        ("active", "failed", "active", "active", "inactive", "inactive"),  # one failed
+    ],
+)
+def test_the_health_hook_sees_a_unit_that_does_not_wait_or_failed(tmp_path, states):
+    r, _ = _health_of_the_units(tmp_path, *states)
+    assert r.returncode != 0 and "the sentence match does not run" in r.stdout, r.stdout[-3000:]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize("dry", [True, False])
+def test_only_a_dry_run_passes_without_the_readers_slice(tmp_path, dry):
+    block = ld.load_yaml(ROLE / "tasks" / "readiness.yml")
+    tasks = [t for b in block for t in b.get("block", [b]) if "slice" in _dump([t])]
+    assert len(tasks) == 2
+    r = _play(
+        tmp_path, tasks, *(["--check"] if dry else []), cti_research_unit_dir=str(tmp_path),
+        cti_research_pages_enabled=True, hnx_module_slice="hnx-cti_research-worker.slice",
+    )  # fmt: skip
+    assert (r.returncode == 0) is dry, r.stdout[-3000:]

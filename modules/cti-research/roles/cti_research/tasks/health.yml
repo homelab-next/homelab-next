@@ -33,18 +33,17 @@
         argv: >-
           {{ [cti_research_systemctl_cli, 'show', '--property=Id,ActiveState,Result']
              + ['hnx-' ~ cti_research_logical_id ~ '-pages.path', 'hnx-' ~ cti_research_logical_id ~ '-pages.service']
-             + (cti_research_lanes | map('regex_replace', '^(.*)$', 'hnx-' ~ cti_research_logical_id ~ '-match-\\1.path') | list)
-             + (cti_research_lanes | map('regex_replace', '^(.*)$', 'hnx-' ~ cti_research_logical_id ~ '-match-\\1.service') | list) }}
+             + (cti_research_lanes | map('regex_replace', '^', 'hnx-' ~ cti_research_logical_id ~ '-match-') | map('regex_replace', '$', '.path') | list)
+             + (cti_research_lanes | map('regex_replace', '^', 'hnx-' ~ cti_research_logical_id ~ '-match-') | map('regex_replace', '$', '.service') | list) }}
       register: cti_research_match_units
       changed_when: false
       when: cti_research_pages_enabled | bool and cti_research_reload_systemd | bool
+    # the services are oneshot: they are activating or inactive, so `active` counts the path units alone
     - name: They wait for work, and none of their last runs failed or was killed
       ansible.builtin.assert:
         that:
-          - cti_research_match_units.stdout is not search('ActiveState=failed')
-          - >-
-            cti_research_match_units.stdout.split('\n\n') | select('search', 'Id=\S+[.]path\\b')
-            | select('search', 'ActiveState=active') | list | length == cti_research_lanes | length + 1
+          - "'ActiveState=failed' not in cti_research_match_units.stdout_lines"
+          - cti_research_match_units.stdout_lines | select('equalto', 'ActiveState=active') | list | length == cti_research_lanes | length + 1
         fail_msg: "cti-research: the sentence match does not run: {{ cti_research_match_units.stdout_lines | join(' ') }}"
       when: cti_research_match_units is not skipped and not ansible_check_mode
     - name: Judge each placed lane's jobs (the last run's record, its status and its age)
