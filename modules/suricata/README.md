@@ -38,7 +38,7 @@ measure) when a file cannot be read or too little is written yet: never a pass.
 
 | Criterion | Red when | Settings (default) |
 |---|---|---|
-| `suricata/capture-running`, every 15 minutes | no stats record for N minutes, or records and not one packet counted in N minutes | `suricata_criteria_stopped_minutes` (30) |
+| `suricata/capture-running`, every 15 minutes | no stats record for N minutes, records and not one packet counted in N minutes, or the engine still writes the rotated file | `suricata_criteria_stopped_minutes` (30) |
 | `suricata/capture-drops`, hourly | kernel drops over the window above the share | `suricata_criteria_drop_minutes` (60), `suricata_max_drop_ratio` (0.05), `suricata_criteria_min_packets` (1000) |
 | `suricata/rules-current`, daily | no ruleset, or older than the bound | `suricata_rules_max_age_hours` (72); not judged while `suricata_rules_update` is false |
 | `suricata/rules-loaded`, hourly | the engine loaded no rule, or failed to load more than the bound | `suricata_criteria_max_rules_failed` (0) |
@@ -46,7 +46,15 @@ measure) when a file cannot be read or too little is written yet: never a pass.
 A quiet night is not a stopped capture: the heartbeat is written whether or not packets arrive, and a mirrored home
 network still carries ARP, DNS and time sync. Any packet in the window passes.
 
-Not covered: one dead interface of several (the engine's counters are summed), a `reload-rules` that failed (the
+Cost: a run reads the eve log from its end back over its window (the rule-load run only to the last record). On a
+busy sensor writing about 270 MB an hour that is some 135 MB every 15 minutes for the capture and 270 MB an hour
+for the drops. One run reads at most 4 GB and then says it could not measure, unless what it read is already red.
+The check's account reads the eve log and the rules because the engine leaves them `0644` in a `0755` folder, by the
+umask it inherits; a stricter one makes the criteria say they could not measure.
+
+A last record stamped more than five minutes ahead of the clock (it was set back) is not judged.
+
+Not covered: a mirror that still shows only a few switch frames, one dead interface of several (the engine's counters are summed), a `reload-rules` that failed (the
 engine keeps its rules; the rule timer's last-run record says it), and whether the logs reach the pipeline.
 
 The role creates the account `hnx-suricata` and writes `/etc/hnx-modules/suricata/criteria.json`. The site adds the

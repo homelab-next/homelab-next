@@ -23,13 +23,13 @@
     # the logs name every client's DNS queries, URLs and TLS names: owner (and the root-run SIEM
     # agent) and the criteria's account only, not every local account. setgid: what a capture writes
     # takes the group, so the criteria can read the heartbeat
-    - {path: "{{ zeek_log_root }}", mode: "2750", group: "{{ zeek_criteria_user }}"}
+    - {path: "{{ zeek_log_root }}", mode: "2750", group: "{{ omit if zeek_criteria_group_to_come | bool else zeek_criteria_user }}"}
 
 - name: Create one log directory per capture
   ansible.builtin.file:
     path: "{{ zeek_log_root }}/{{ item.slug }}"
     state: directory
-    group: "{{ zeek_criteria_user }}"
+    group: "{{ omit if zeek_criteria_group_to_come | bool else zeek_criteria_user }}"
     mode: "2750"
   loop: "{{ zeek_capture_interfaces }}"
   loop_control: {label: "{{ item.slug }}"}
@@ -46,7 +46,7 @@
 - name: The criteria's account reads them
   ansible.builtin.file:
     path: "{{ item }}"
-    group: "{{ zeek_criteria_user }}"
+    group: "{{ omit if zeek_criteria_group_to_come | bool else zeek_criteria_user }}"
   loop: "{{ zeek_old_heartbeats.files | default([]) | map(attribute='path') | list }}"
 
 - name: Render the build context

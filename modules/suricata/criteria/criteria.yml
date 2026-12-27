@@ -6,14 +6,19 @@ criteria:
   - id: suricata/capture-running
     cadence: "*-*-* *:0/15:00 UTC"
     runs_on: sensor
-    statement: The sensor counted packets in the last stopped_minutes (30) and wrote its stats heartbeat.
+    statement: >-
+      The sensor counted packets in the last stopped_minutes (30) and wrote its stats heartbeat to the live log.
+      It does not see one dead interface of several (the counters are summed), or a mirror that still shows only a
+      few switch frames.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run suricata/suricata-criteria --criterion capture
     expected: exit 0
     positive_control: {fixture: modules/suricata/fixtures/stopped-capture}
     remediation: >-
       Look from the wire inwards: the switch mirror or tunnel, the capture NIC's counter, then the service and its
-      log. A heartbeat that still counts nothing is a blind sensor that looks healthy.
+      log. A heartbeat that still counts nothing is a blind sensor that looks healthy. A green one is not proof of
+      every interface or of the whole mirror: compare each NIC's counter with the traffic you expect. If the engine
+      still writes the rotated file, restart it or run suricatasc -c reopen-log-files.
   - id: suricata/capture-drops
     cadence: "*-*-* *:20:00 UTC"
     runs_on: sensor

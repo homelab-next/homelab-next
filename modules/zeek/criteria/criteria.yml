@@ -6,14 +6,17 @@ criteria:
   - id: zeek/capture-running
     cadence: "*-*-* *:0/15:00 UTC"
     runs_on: sensor
-    statement: Every capture counted packets in the last stopped_minutes (30) and wrote its heartbeat.
+    statement: >-
+      Every capture counted packets in the last stopped_minutes (30) and wrote its heartbeat, and none has been
+      restarting that long without one. It does not see a mirror that still shows only a few switch frames.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run zeek/zeek-criteria --criterion capture
     expected: exit 0
     positive_control: {fixture: modules/zeek/fixtures/stopped-capture}
     remediation: >-
       The evidence names the capture. Look from the wire inwards: the switch mirror or tunnel, the capture NIC's
-      counter, then the unit hnx-zeek-<slug> and its journal.
+      counter, then the unit hnx-zeek-<slug> and its journal. A green one is not proof of the whole mirror: compare
+      the NIC's counter with the traffic you expect.
   - id: zeek/capture-drops
     cadence: "*-*-* *:20:00 UTC"
     runs_on: sensor

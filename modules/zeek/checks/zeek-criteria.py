@@ -30,21 +30,27 @@ import json
 import sys
 from pathlib import Path
 
-from homelabnext.invariants.capture_check import (
-    COULD_NOT_MEASURE,
-    Unmeasured,
-    arguments,
-    settings,
-)
+try:
+    from homelabnext.invariants.capture_check import (
+        AHEAD,
+        COULD_NOT_MEASURE,
+        Unmeasured,
+        arguments,
+        not_ahead,
+        settings,
+    )
+except ImportError as exc:  # an older hnx on the host: exit 1 would read as a red sensor
+    print(f"zeek-criteria: could not measure: {exc}", file=sys.stderr)
+    sys.exit(100)
 
 CONFIG = "/etc/hnx-modules/zeek/criteria.json"
 
 
-def heartbeats(directory: Path) -> list[tuple[float, int, int]]:
-    """``(time, processed, dropped)`` oldest first, from the rotated log and the live one."""
+def heartbeats(directory: Path, now: float) -> list[tuple[float, int, int]]:
+    """``(time, processed, dropped)`` in the order written, from the rotated log and the live one."""
     out = []
     for path in (directory / "stats.log.1", directory / "stats.log"):
-        if path.name != "stats.log" and not path.exists():
+        if not path.exists():
             continue
         with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
@@ -56,21 +62,45 @@ def heartbeats(directory: Path) -> list[tuple[float, int, int]]:
                     out.append((float(ts), int(row["pkts_proc"]), int(row.get("pkts_dropped", 0))))
                 except (ValueError, KeyError, TypeError):
                     continue  # a line still being written, or the hole a truncation left
-    return sorted(out)
+    if out:
+        not_ahead(out[-1][0], now, "the last heartbeat")
+    return [row for row in out if row[0] <= now + AHEAD]
+
+
+def restarting_since(directory: Path, now: float, window: float) -> float | None:
+    """The first of the unbroken run of starts that reaches to now, from the unit's ``starts`` file:
+    starts less than half the window apart.  A monitor that keeps restarting empties its log each time."""
+    path = directory / "starts"
+    if not path.exists():
+        return None
+    first, last = None, now
+    for line in reversed(path.read_text(encoding="utf-8").split()):
+        at = float(line)
+        if at > now + AHEAD:
+            continue
+        if last - at >= window / 2:
+            break
+        first = last = at
+    return first
 
 
 def capture(cfg: dict, directory: Path, now: float) -> tuple[int, str]:
     minutes = cfg["stopped_minutes"]
     window = minutes * 60
-    rows = heartbeats(directory)
+    rows = heartbeats(directory, now)
+    packets = sum(p + d for at, p, d in rows if at >= now - window)
+    if not packets:
+        first = restarting_since(directory, now, window)
+        if first is not None and now - first >= window:
+            return 1, f"restarting for {(now - first) / 60:.0f} minutes and not one packet counted"
     if not rows:
-        if now - (directory / "stats.log").stat().st_mtime > window:
+        live = directory / "stats.log"
+        if live.exists() and now - live.stat().st_mtime > window:
             return 1, f"nothing was written for over {minutes} minutes"
         raise Unmeasured("no heartbeat yet")
     age = now - rows[-1][0]
     if age > window:
         return 1, f"the last heartbeat is {age / 60:.0f} minutes old: the monitor stopped writing"
-    packets = sum(p + d for at, p, d in rows if at >= now - window)
     if packets:
         return 0, f"{packets} packet(s) counted in the last {minutes} minutes"
     if rows[0][0] >= now - window and rows[-1][0] - rows[0][0] < window * 0.9:
@@ -81,7 +111,7 @@ def capture(cfg: dict, directory: Path, now: float) -> tuple[int, str]:
 def drops(cfg: dict, directory: Path, now: float) -> tuple[int, str]:
     minutes = cfg["drop_minutes"]
     window = minutes * 60
-    rows = heartbeats(directory)
+    rows = heartbeats(directory, now)
     if not rows or now - rows[-1][0] > cfg["stopped_minutes"] * 60:
         raise Unmeasured("no recent heartbeat (see zeek/capture-running)")
     if rows[0][0] >= now - window and rows[-1][0] - rows[0][0] < window / 2:

@@ -26,11 +26,14 @@ is written yet: never a pass. One red capture makes the criterion red.
 
 | Criterion | Red when | Settings (default) |
 |---|---|---|
-| `zeek/capture-running`, every 15 minutes | no heartbeat for N minutes, or heartbeats and not one packet counted in N minutes | `zeek_criteria_stopped_minutes` (30) |
+| `zeek/capture-running`, every 15 minutes | no heartbeat for N minutes, heartbeats and not one packet counted in N minutes, or restarting that long without one | `zeek_criteria_stopped_minutes` (30) |
 | `zeek/capture-drops`, hourly | drops over the window above the share | `zeek_criteria_drop_minutes` (60), `zeek_max_drop_ratio` (0.05), `zeek_criteria_min_packets` (1000) |
 
 A quiet night is not a stopped capture: the heartbeat is written whether or not packets arrive, and a mirrored home
-network still carries ARP, DNS and time sync. Not covered: whether the logs reach the pipeline, and the fingerprint
+network still carries ARP, DNS and time sync. Each start appends a line to the capture's `starts` file (the unit), which is how a restart loop is seen. A last
+heartbeat stamped more than five minutes ahead of the clock is not judged.
+
+Not covered: a mirror that still shows only a few switch frames, whether the logs reach the pipeline, and the fingerprint
 scripts.
 
 The role creates the account `hnx-zeek` and writes `/etc/hnx-modules/zeek/criteria.json`. The log directories take

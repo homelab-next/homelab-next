@@ -9,6 +9,8 @@ Requires=docker.service
 [Service]
 Restart=always
 RestartSec=10
+# one line a start (the newest 500), for the criteria: a monitor that keeps restarting empties its log each time
+ExecStartPre=-/bin/sh -c 'cd {{ zeek_log_root }}/{{ item.slug }} && { tail -n 499 starts 2>/dev/null; date +%%s; } > starts.new && mv -f starts.new starts'
 ExecStartPre=-{{ zeek_docker_cli }} rm -f hnx-zeek-{{ item.slug }}
 # host network (a capture needs the real interface), only the two capabilities capture needs, a
 # read-only root filesystem, and the log directory as the only writable path. -C: mirrored traffic

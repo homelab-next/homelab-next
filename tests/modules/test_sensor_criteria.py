@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -296,3 +297,123 @@ def test_the_settings_the_role_writes_are_the_ones_the_check_reads(module, tmp_p
         args = ["--criterion", criterion, "--config", str(tmp_path / "cfg" / "criteria.json")]
         now = beat.stat().st_mtime if criterion == "rules-age" else NOW
         assert check.main([*args, "--now", str(now)]) == 0, criterion
+
+
+FUTURE = range(-60, -181, -30)  # records stamped one to three hours ahead: the clock was set back
+
+
+@pytest.mark.parametrize("criterion", ["capture", "drops", "rules-load"])
+def test_a_last_record_ahead_of_the_clock_cannot_be_measured(tmp_path, criterion, capsys):
+    lines = [_record(m, 9000 - m, uptime=100_000 - m) for m in FUTURE]
+    assert _ids(tmp_path, criterion, lines) == 100
+    said = capsys.readouterr().err
+    assert "2026-01-01 03:00:00 UTC" in said and "2026-01-01 00:00:00 UTC" in said
+    # a little ahead is the usual drift
+    assert _ids(tmp_path, criterion, [_record(m, 5000 - m * 10) for m in (10, 5, -4)]) != 100 or (
+        criterion == "drops"
+    )
+
+
+def test_records_from_before_the_clock_was_set_back_do_not_count(tmp_path):
+    lines = [_record(-60, 100), _record(-55, 900, uptime=100_100)]
+    lines += [_record(m, 900, uptime=100_200 - m) for m in (29, 20, 10, 0)]
+    assert _ids(tmp_path, "capture", lines) == 1
+
+
+def test_a_ruleset_stamped_ahead_of_the_clock_cannot_be_measured(tmp_path):
+    assert _ids(tmp_path, "rules-age", [], rules_mtime=NOW + 3600) == 100
+
+
+def test_a_monitor_heartbeat_ahead_of_the_clock_cannot_be_measured(tmp_path, capsys):
+    rows = [(m, 500, 0) for m in FUTURE]
+    assert _mon(tmp_path, "capture", {"a": rows}) == 100
+    assert "ahead of the clock" in capsys.readouterr().out
+    assert _mon(tmp_path, "drops", {"a": rows}) == 100
+    assert _mon(tmp_path, "capture", {"a": [(-60, 500, 0), (40, 0, 0), (20, 0, 0), (0, 0, 0)]}) == 1
+
+
+def _capped(tmp_path, monkeypatch, criterion, lines):
+    """With a read cap of two and a half records: the window is not reached."""
+    monkeypatch.setattr(IDS, "READ_CAP", len(lines[-1]) * 5 // 2)
+    return _ids(tmp_path, criterion, lines)
+
+
+def test_a_used_up_read_cap_is_not_a_pass_and_names_the_size(tmp_path, monkeypatch, capsys):
+    quiet = [_record(m, (70 - m) * 3000) for m in AGES]
+    assert _capped(tmp_path, monkeypatch, "drops", quiet) == 100
+    assert "GB of the eve log" in capsys.readouterr().err
+    assert _capped(tmp_path, monkeypatch, "capture", [_record(m, 500) for m in AGES]) == 100
+
+
+def test_no_packet_in_most_of_a_window_cut_by_the_cap_is_not_a_stopped_capture(
+    tmp_path, monkeypatch
+):
+    lines = [_record(m, 500) for m in range(40, -1, -1)]
+    monkeypatch.setattr(IDS, "READ_CAP", sum(len(line) + 1 for line in lines[-29:]) + 1)
+    assert _ids(tmp_path, "capture", lines) == 100  # 28 of the 30 minutes were read
+
+
+def test_what_was_read_still_proves_a_red_or_a_counted_packet(tmp_path, monkeypatch):
+    dropping = [_record(m, (70 - m) * 3000, (70 - m) * 300) for m in AGES]
+    assert _capped(tmp_path, monkeypatch, "drops", dropping) == 1
+    assert _capped(tmp_path, monkeypatch, "capture", [_record(m, 500 - m) for m in AGES]) == 0
+    old = [_record(m, 500 - m) for m in range(90, 39, -5)]
+    assert _capped(tmp_path, monkeypatch, "capture", old) == 1
+    # the rule load needs the last record only, which any cap holds
+    assert _capped(tmp_path, monkeypatch, "rules-load", [_record(m, 1) for m in AGES]) == 0
+
+
+@pytest.mark.parametrize(("behind", "code"), [(1800, 1), (30, 0)])
+def test_an_engine_that_still_writes_the_rotated_file(tmp_path, behind, code, capsys):
+    (tmp_path / "eve.json").write_text("")
+    made = (tmp_path / "eve.json").stat().st_mtime - behind
+    os.utime(tmp_path / "eve.json", (made, made))
+    (tmp_path / "eve.json.1").write_text("".join(_record(m, 900 - m) + "\n" for m in AGES))
+    cfg = {**SETTINGS, "eve": str(tmp_path / "eve.json"), "rules": "x"}
+    (tmp_path / "criteria.json").write_text(json.dumps(cfg))
+    args = ["--criterion", "capture", "--config", str(tmp_path / "criteria.json")]
+    assert IDS.main([*args, "--now", str(NOW)]) == code
+    assert ("still writes the rotated file" in capsys.readouterr().out) is bool(code)
+
+
+def _starts(tmp_path, minutes_ago):
+    (tmp_path / "a").mkdir(exist_ok=True)
+    (tmp_path / "a" / "starts").write_text("".join(f"{int(NOW - m * 60)}\n" for m in minutes_ago))
+
+
+def test_a_monitor_restarting_for_stopped_minutes_fails(tmp_path, capsys):
+    _starts(tmp_path, range(40, 0, -2))
+    for rows in (None, [(1, 0, 0)]):  # no log at all, or the little one short life wrote
+        assert _mon(tmp_path, "capture", {"a": rows}) == 1
+        assert "restarting for 40 minutes" in capsys.readouterr().out
+    # packets counted by the life that is running are a capture that sees
+    assert _mon(tmp_path, "capture", {"a": [(1, 50, 0), (0, 50, 0)]}) == 0
+
+
+@pytest.mark.parametrize(
+    "starts",
+    [
+        range(20, 0, -2),  # restarting, not yet for stopped_minutes
+        (600, 1),  # one start long ago and one just now
+        range(100, 39, -2),  # it stopped restarting
+    ],
+)
+def test_starts_that_are_not_a_long_restart_loop(tmp_path, starts):
+    _starts(tmp_path, starts)
+    assert _mon(tmp_path, "capture", {"a": None}) == 100
+
+
+@pytest.mark.parametrize("module", [sensor, monitor], ids=["ids", "monitor"])
+def test_an_older_installed_package_cannot_measure_and_is_not_red(module, tmp_path):
+    for part in ("homelabnext", "homelabnext/invariants"):
+        (tmp_path / part).mkdir()
+        (tmp_path / part / "__init__.py").write_text("")
+    script = module.MODULE / "checks" / f"{module.MID}-criteria.py"
+    r = subprocess.run(
+        [sys.executable, str(script), "--criterion", "capture"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+    )
+    assert r.returncode == 100, r.stderr
+    assert "could not measure" in r.stderr

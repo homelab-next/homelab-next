@@ -12,6 +12,7 @@ import grp
 import ipaddress
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -390,3 +391,13 @@ def test_health_judges_the_age_of_the_ruleset(tmp_path, age_hours, healthy):
     extra = sv(tmp_path, rules_update=True)
     r = run_role(tmp_path, ROLE, "health", extra, env=setup_fakes(tmp_path))
     assert (r.returncode == 0) is healthy, r.stdout + r.stderr
+
+
+def test_check_mode_goes_through_on_an_install_without_the_criteria(tmp_path):
+    prepare(tmp_path)
+    first = run_role(tmp_path, ROLE, "main", sv(tmp_path), env=setup_fakes(tmp_path))
+    assert first.returncode == 0, first.stdout + first.stderr
+    wanted = sv(tmp_path, criteria_manage_account=True, criteria_user="hnx-no-such-group")
+    shutil.rmtree(wanted[P + "criteria_config_dir"])
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path), check=True)
+    assert r.returncode == 0, r.stdout + r.stderr

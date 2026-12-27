@@ -365,6 +365,9 @@ allow:
 
 # moved: a reviewed split whose new path may carry the counts its source had at the base commit
 moved:
+  - from: ansible/roles/suricata_enroll/meta/argument_specs.yml
+    to: ansible/ansible.cfg
+    reason: "the central sensor role moved into its provider module; the roles path of this repository's own plays names that folder"
   - {from: tests/conform/test_conform_litellm_turn_source.py, to: tests/conform/test_conform_turn_records.py, reason: "the tests of the turn-records checks and of the name rule are not about the spend-log adapter and outlive it, with the model identifiers they list"}
   - {from: conformance/fixtures/litellm_spend_logs_v2.json, to: tests/orchestration/orch_helpers.py, reason: "the orchestration tests' calls of the example jobs, the same model names, now written where the tests build them"}
   - from: tests/workflows/test_workflows_st2.py

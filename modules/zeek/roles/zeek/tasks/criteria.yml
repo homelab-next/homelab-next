@@ -5,7 +5,13 @@
   ansible.builtin.group:
     name: "{{ zeek_criteria_user }}"
     system: true
+  register: zeek_criteria_group
   when: zeek_criteria_manage_account | bool
+
+# --check on a host that does not have the group yet: the group above was only reported, so nothing can be given it
+- name: Whether the group is only going to be made, so no directory can be given it yet
+  ansible.builtin.set_fact:
+    zeek_criteria_group_to_come: "{{ ansible_check_mode and zeek_criteria_group is changed }}"
 
 - name: The criteria's account
   ansible.builtin.user:

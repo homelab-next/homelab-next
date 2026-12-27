@@ -11,6 +11,8 @@ from __future__ import annotations
 import grp
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -434,3 +436,32 @@ def test_nothing_is_retired_before_the_module_owns_the_captures():
     siem = yaml.safe_load((ROLE_DIR / "tasks" / "siem.yml").read_text())
     drop = next(t for t in siem if t.get("name", "").startswith("Remove the predecessor"))
     assert f"{P}service_manage" in str(drop["when"])
+
+
+def test_check_mode_goes_through_on_an_install_without_the_criteria_group(tmp_path):
+    """An installed 0.1.0 has the logs and not the group: --check only reports what would be made."""
+    prepare(tmp_path)
+    first = run_role(tmp_path, ROLE, "main", sv(tmp_path), env=setup_fakes(tmp_path))
+    assert first.returncode == 0, first.stdout + first.stderr
+    (tmp_path / "logs" / CAPTURES[0]["slug"] / "stats.log").write_text("{}\n")
+    wanted = sv(tmp_path, criteria_manage_account=True, criteria_user="hnx-no-such-group")
+    shutil.rmtree(wanted[P + "criteria_config_dir"])  # nor the settings folder
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path), check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_every_start_of_a_capture_is_kept_for_the_criteria_and_the_file_stays_bounded(tmp_path):
+    """The unit's own line, as the shell gets it from systemd."""
+    r = run_role(tmp_path, ROLE, "main", case(tmp_path)["extra_vars"], env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    slug = CAPTURES[0]["slug"]
+    unit = (tmp_path / "units" / f"hnx-{MID}-{slug}.service").read_text()
+    (line,) = [x for x in unit.splitlines() if "starts" in x and x.startswith("ExecStartPre")]
+    shell = line.split("/bin/sh -c '", 1)[1].rstrip("'").replace("%%", "%")
+    starts = tmp_path / "logs" / slug / "starts"
+    for _ in range(2):
+        subprocess.run(["/bin/sh", "-c", shell], check=True)
+    assert len(starts.read_text().split()) == 2
+    starts.write_text("1\n" * 600)
+    subprocess.run(["/bin/sh", "-c", shell], check=True)
+    assert len(starts.read_text().split()) == 500
