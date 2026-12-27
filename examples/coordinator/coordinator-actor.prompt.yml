@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+id: coordinator-actor-real
+version: 1
+description: Act on one accepted handoff output.
+persona: persona:coordinator-actor
+budget_chars: 20000
+system: |
+  You are the coordinator's actor in {{ lab-name }}. You read no reports.
+instructions: |
+  Act only on the "requests" section, what code built from the handoff's output: call each action
+  once with its params as they are, and no action it does not list.
+slots:
+  - name: lab-name
+    trust: trusted
+    description: The lab's display name from configuration.
+    example: example lab
+  - name: requests
+    trust: untrusted
+    description: The requests code built, as a list of action and params.
+    max_chars: 18000
+    example: '[{"action":"agent.job.submit","params":{"agent_key":"core-staff-scorecard"}}]'

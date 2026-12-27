@@ -1,0 +1,77 @@
+{
+  "handoff": "coordinator-dispatch",
+  "reader": "profile:coordinator",
+  "actor": "profile:coordinator-actor",
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["ledger_keys", "report_digests"],
+    "properties": {
+      "dispatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agent_key"],
+        "properties": {
+          "agent_key": {"enum": ["core-staff-scorecard", "external-collector-analyst"]}
+        }
+      },
+      "patterns": {
+        "type": "array",
+        "maxItems": 5,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ledger_keys"],
+          "properties": {
+            "kind": {
+              "enum": ["repeated-failure", "repeated-timeout", "repeated-cancel", "repeated-reopen"]
+            },
+            "ledger_keys": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^(warm|exc)-[a-z0-9-]{1,59}$"
+              }
+            }
+          }
+        }
+      },
+      "ledger_keys": {
+        "type": "array",
+        "maxItems": 10,
+        "items": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(task|run|runx|warm|exc|rollup)-[a-z0-9-]{1,57}$"
+        }
+      },
+      "report_digests": {
+        "type": "array",
+        "maxItems": 10,
+        "items": {"type": "string", "maxLength": 71, "pattern": "^sha256:[0-9a-f]{64}$"}
+      }
+    }
+  },
+  "actions": [
+    {
+      "action": "agent.job.submit",
+      "params": {
+        "agent_key": "$output.dispatch.agent_key",
+        "idempotency_key": "$request_id",
+        "priority": 50,
+        "task_description": "Run your standing task. The coordinator asked for this run."
+      }
+    },
+    {
+      "action": "proposal.file",
+      "params": {"note": "$built.note", "body": "$built.body", "slug": "$built.slug"}
+    },
+    {
+      "action": "finding.write",
+      "params": {"name": "$built.name", "content": "$built.content"}
+    }
+  ]
+}

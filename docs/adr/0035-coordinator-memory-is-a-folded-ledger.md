@@ -1,8 +1,8 @@
 ---
 summary: The coordinator keeps a bounded ledger of fleet work, folded by code from outputs; a reader keeps it, an actor acts on its handoff; no memory in model state.
-summary_of: outline:sha256:68449b79c059ae8f
+summary_of: outline:sha256:399e56620253b8d0
 build: partly
-build_done: 2
+build_done: 6
 build_total: 8
 ---
 # ADR-0035: The coordinator remembers the fleet as a ledger folded from outputs
@@ -347,7 +347,8 @@ The same objection applies here, more strongly.
     action the coordinator needs is a reviewed handoff change. A poisoned report can still choose
     among the actions and values the schema allows (decision 1, amended). Each warm entry is a
     live key, so the warm cap counts against the scope's record cap (decision 8, amended).
-  - **Obliges us to maintain, none of it built yet:** the two specs with `reads_untrusted`
+  - **Obliges us to maintain (the profiles, the handoff, its tests, the membership check and the
+    `request_id` are built, see "Status of the build"):** the two specs with `reads_untrusted`
     declared; the handoff and its output schema; a test that the reader holds no
     `reader_forbidden` class and that `declaration_problems` is empty for the handoff; the warm,
     cold, reopen, overflow and nomination rules of decision 8 (amended), with tests that the
@@ -359,10 +360,10 @@ The same objection applies here, more strongly.
     a well-formed but absent key is refused; and a deterministic `request_id`, with a test that a
     handoff replayed after a crash files nothing new.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
-Nothing calls the libraries: there is no coordinator profile, no timer and no new right. The fold
-may be called once a profile sets the scope's limits; what it takes past a cursor is now kept.
+Nothing runs the coordinator: two example profiles and their tests (`examples/coordinator`), no
+timer and no new right.
 
 | Step | State |
 |---|---|
@@ -370,13 +371,41 @@ may be called once a profile sets the scope's limits; what it takes past a curso
 | 2 A draft schema for a ledger value | Built (`schemas/agent/ledger_value`, draft; `homelabnext/agent/ledger_values.py`). The fold writes only values that pass it, and names a stored one that does not |
 | 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Built in part (`homelabnext/agent/ledger_tiers.py`): the caps are arguments of the fold with defaults, not profile fields; nothing reads `coordinator-notes`, the caller passes the nominated keys; no source says that an item is linked to an incident or an approval, so no class follows from it |
 | 4 The pack renderer (decisions 6 and 7) | Built (`homelabnext/agent/ledger_pack.py`). Its share is an argument, not yet a field of the context manifest |
-| 5 The reader and actor profiles and their handoff (decision 1) | Not built |
-| 6 Patterns and lesson proposals (decision 9) | Not built |
-| 7 The `coordinator-notes` scope and the refusal of decision 10 | Not built beyond what `platform_scopes` already refuses |
-| 8 The journal note (decision 11) | Not built |
+| 5 The reader and actor profiles and their handoff (decision 1) | Built as example profiles (`examples/coordinator`): `accept` refuses an actor that could read or is granted more than the handoff's actions, a free-text output field and a cited key or digest the pack did not render, and hands the actor only the fields an action uses. `requests_of` gives a replayed report the same requests, and the controller takes one job for their `idempotency_key`. Nothing files them. Open: the broker front gives its own request ids, so the broker holds two records for a replay until it takes a derived id; and nothing holds a model session of the actor to the request code builds (below). Not live: no shipped broker manifest grants the actor |
+| 6 Patterns and lesson proposals (decision 9) | Built as library code and in the example handoff (`homelabnext/agent/coordinator_notes.py`): `render` shows a due pattern, `accept` refuses one the pack did not show, and `requests_of` gives a `proposal.file` request for each one the reader names. Nothing files them. Open: no shipped broker manifest has `proposal.file` or grants it to the actor; the example broker's lane takes the request |
+| 7 The `coordinator-notes` scope and the refusal of decision 10 | Built: the reader example holds the scope, and `MemoryStore` refuses a report that names `fleet-ledger` whatever the profile lists. The store and not the policy: a ceiling policy says nothing about memory scopes, a spec can leave `platform_scopes` out, and the store is the one path a report's update takes |
+| 8 The journal note (decision 11) | Built as library code and in the example handoff: `requests_of` gives one `finding.write` request for every accepted report, also one that asks for nothing. Nothing files it. Open: no shipped broker manifest has `finding.write` or grants it to the actor; the example broker's `findings` lane takes the request |
 
 Where the build differs from the text above:
 
+- The handoff's dispatch (`agent.job.submit`) has a fixed task text: the item is not passed to the
+  job.
+- A pattern is one kind (`repeated-failure`, `repeated-timeout`, `repeated-cancel`,
+  `repeated-reopen`) of one profile among the `warm-` keys of class `keep` and the `exc-` keys, 3 or
+  more by default. Exceptions already counted into a rollup are not seen, nothing is marked
+  `overdue`, and an exception key holds no reopen count.
+- A pattern is due only in the cycle whose new entries reach the threshold, told from the entries'
+  own times and the last cycle's time, so nothing is stored for it. So a due pattern the reader does
+  not name, or one past the five a cycle shows, is not shown again. A poisoned report can use that
+  to leave a proposal out. A reopen that takes a pattern under the threshold lets it become due
+  again. A same-day repeat of the same keys is also refused by the records inbox.
+- The proposal and the note name ledger keys. A key is the source's id, not the reader's words, but
+  a run id can spell words.
+- The note names the requests asked for, under this code's ids: it is built before any is filed.
+- The library files nothing: a request is filed by the broker's front, which gives it its own id.
+  So "the actor files nothing for a `request_id` the broker has" does not hold yet: a replay is two
+  broker records and one job. It needs a broker change.
+- Decision 1 binds the actor's params by code (`build_request`). The actor example is a profile with
+  a model role and the broker front, and nothing compares what such a session sends with what code
+  builds: it could send other params of a granted action, another task text among them. It reads no
+  report, so no report's words can be in them.
+- Two cycles can render the same ledger text, so the pack's `ledger` block also holds the cycle's
+  time. A report names its pack's hash, so equal answers of two cycles give two ids, and a replay,
+  which uses the stored pack, gives the same one.
+- No source fills a value's last report yet (step 1), so a report digest the reader cites is in
+  practice that of a report rendered as an input item of its pack.
+- The pack's ledger list holds the keys with a line of their own: a `count` entry and a rollup are
+  shown as counts and cannot be cited.
 - An exception key's value holds `profile` and `tlp` beside the four fields of decision 8: folding
   it into "its profile's rollup" needs the profile.
 - A run id longer than 55 characters is keyed by its digest, so that `warm-run-<id>` fits a memory

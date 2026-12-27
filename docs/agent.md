@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:7680d754fa1fe1b1
+summary_of: outline:sha256:fa5d4bbb9310aad0
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -718,8 +718,8 @@ report cannot reach a platform scope, so it cannot cause compaction or erase his
 
 
 **The fleet ledger** ([ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md), partly
-built). Three libraries, no model call in any. **Nothing calls them:** no profile, timer or right
-comes with them.
+built). Three libraries, no model call in any. **Nothing runs them:** there is no timer and no
+right. Two example profiles use them in tests ([the split](#the-coordinators-reader-and-actor)).
 
 - **Fold.** `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events
   into one batch of `fleet-ledger` updates: fixed fields only, no free text of a source. `apply`
@@ -752,6 +752,57 @@ comes with them.
 
 A profile that writes the ledger needs `keep_last` for `cursor-*` and `rollup-*` in the
 `fleet-ledger` scope.
+
+#### The coordinator's reader and actor
+
+`examples/coordinator` holds two profiles and one handoff (ADR-0035 decision 1). The **reader**
+(`profile:coordinator`, `reads_untrusted: true`) holds `fleet-ledger` and `coordinator-notes`, sees
+the ledger, opens reports and holds no acting grant. The **actor** (`profile:coordinator-actor`,
+`reads_untrusted: false`) acts through the broker and reads nothing. The handoff treats it as the
+coordinator's when the reader holds `fleet-ledger` or its pack has a `ledger` block, whatever the
+profile's name:
+
+- `accept(..., broker_manifest=)` needs the broker manifest and refuses every problem
+  `declaration_problems` finds: the actor holds no memory scope, no include rule, no capability but
+  `cap:broker`, no MCP server but `hnx-broker` and no broker grant beyond the handoff's actions; the
+  manifest grants the reader nothing; every field of `output_schema` is constrained. (A context
+  manifest's `source: input` sections are refused to any actor already.)
+- Every string of the output that begins like a ledger key or a report digest must be one the
+  reader's pack of that cycle rendered, or the whole output is refused. So a key that was evicted,
+  or cut from the pack for size, cannot be cited. The pack holds the list as identifiers:
+  `assemble_pack(..., ledger=render(...))`, for a profile that holds the scope, fills the
+  `fleet-ledger` section and records what was left in it, with the cycle's time. A report digest may
+  also be that of an input item: a section cut short keeps its items, a dropped one does not.
+- The `Accepted` output holds only the fields an action's params name. The cited keys and digests
+  stay in the report, for the record: a key can spell words (a run id may be a sentence).
+- `requests_of(accepted)` builds the request of each action whose fields are present, under an id
+  made from the report's digest and the action name (and the pattern, for a proposal). A param may be
+  `$request_id`, that same id: `agent.job.submit` takes it as its `idempotency_key`, so a handoff
+  run again after a crash is one job. Nothing is filed here: that is the broker front's work.
+
+**Lesson proposals** (decision 9). A pattern is one kind of kept exception of one profile, 3 or more
+(`render(..., pattern_threshold=)`). `render` shows it as a `pattern` line in the cycle whose new
+entries reach that number since `since`, so the next cycle does not show it again and nothing is
+stored for it (a clock that went back, or a rollup, can make it due a second time). The reader names
+it by kind and keys (`patterns` in its output); `accept` refuses one the pack did not show. Code
+writes the `proposal.file` note and body from the pattern, the cited digests and the report's
+digest. A person decides it in the records inbox. A due pattern the reader passes over is not shown
+again, so the journal note names it as not proposed (past 20 that did not fit the pack it only
+counts them).
+
+**The journal note** (decision 11). Every accepted report gives one `finding.write` request, also
+one that asks for nothing: a Markdown note with a `summary:` line, the ledger keys acted on, every
+pattern that was due and whether it was proposed, the requests asked for and the report's digest. A
+param that code writes is `$built.<name>` in the handoff.
+
+Open: a broker manifest must hold `agent.job.submit`, `proposal.file` and `finding.write` and grant
+them to the actor (no shipped one does; `examples/broker` has the two lanes). The broker's
+front gives a request its own id, so it holds two records for a replay. A model session of the actor
+profile writes its own call: code does not yet hold it to what `requests_of` builds.
+
+**The notes** (decision 10). The reader writes `coordinator-notes` through its report's
+`memory_updates`. `MemoryStore` refuses a report that names `fleet-ledger`, even for a profile that
+does not list it in `platform_scopes`.
 
 **Sources and labels** ([ADR-0037](adr/0037-agent-memory-is-sourced-historied-and-retractable.md),
 PR 2, decisions 7 to 10). Provenance comes from what the platform knows the model was shown,

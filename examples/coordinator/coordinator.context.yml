@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# The reader's context manifest. The reports are other profiles' text; the ledger section is
+# filled by assemble_pack(ledger=) from homelabnext.agent.ledger_pack.render.
+id: coordinator-pack
+persona: persona:coordinator
+profiles: ["profile:coordinator"]
+skills: []
+tools: []
+pregates: []
+memory_scopes: [coordinator-notes, fleet-ledger]
+budget_chars: 24000
+sections:
+  - name: charter
+    tier: stable
+    source: static
+    required: true
+    max_chars: 2000
+    text: >-
+      You read the fleet ledger and the other profiles' reports. You act on nothing. Your report's
+      output says what you want done; cite only keys and report digests that this pack shows.
+  - name: fleet-ledger
+    tier: volatile
+    source: input
+    required: true
+    max_chars: 9000
+  - name: reports
+    tier: volatile
+    source: input
+    required: false
+    max_chars: 12000

@@ -213,6 +213,7 @@ from .deny import RESERVED_PREFIX, DenySet, deny_set, mem_ref, parse_mem_ref
 from .digest import digest_of
 from .errors import AgentError
 from .pack import (
+    LEDGER_SCOPE,
     MAX_RENDERED,
     knowledge_names,
     memory_refs,
@@ -972,6 +973,12 @@ def _identity(profile: VerifiedProfile) -> tuple[str, frozenset[str]]:
     require_verified(profile, "agent memory")
     scopes = profile.get("memory_scopes") or []
     return profile["id"], frozenset(scopes)
+
+
+def _no_report_writes(profile: VerifiedProfile) -> frozenset[str]:
+    """The scopes a report may not write: the profile's platform scopes, and the fleet ledger
+    whatever the profile says (ADR-0035 decision 10)."""
+    return _platform_scopes(profile) | {LEDGER_SCOPE}
 
 
 def _platform_scopes(profile: VerifiedProfile) -> frozenset[str]:
@@ -2156,7 +2163,7 @@ class MemoryStore:
             f"memory_updates/{n}: scope {u['scope']!r} is a platform scope; only an unchecked "
             "platform write writes it"
             for n, u in enumerate(updates)
-            if u["scope"] in platform
+            if u["scope"] in _no_report_writes(profile)
         ]
         if reserved:
             raise MemoryUpdateError(reserved)
@@ -2235,7 +2242,7 @@ class MemoryStore:
             )
         if report["status"] == "deferred" and report["memory_updates"]:
             raise MemoryUpdateError(["a deferred report did no work and may not update memory"])
-        platform = _platform_scopes(profile)
+        platform = _no_report_writes(profile)
         reserved = [
             f"memory_updates/{n}: scope {u['scope']!r} is a platform scope; only the platform "
             "writes it"

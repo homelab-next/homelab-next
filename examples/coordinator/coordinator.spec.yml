@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# The coordinator's reader (ADR-0035 decision 1): it holds the fleet ledger and opens other
+# profiles' reports, so it reads untrusted content and holds no acting grant.
+id: profile:coordinator
+persona: persona:coordinator
+model_role: mdl:main-reasoner
+capabilities: [cap:context]
+tier: read
+data_tier: local-only
+tlp_ceiling: red
+reads_untrusted: true
+memory_scopes: [coordinator-notes, fleet-ledger]
+platform_scopes: [fleet-ledger]
+memory_limits:
+  keep_last: {fleet-ledger: {"cursor-*": 2, "rollup-*": 2}}
+budgets: {max_input_tokens: 32000, max_output_tokens: 2000, max_runtime_s: 600, max_tool_calls: 10}
