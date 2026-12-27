@@ -102,20 +102,13 @@ engines:
     source: https://endoflife.date/postgresql
     looked_up: "2026-12-27"
   - product: prometheus
-    line: "3.15"
-    images: [docker.io/prom/prometheus]
-    end_of_support: "2026-11-06"
-    source: https://endoflife.date/prometheus
-    looked_up: "2026-12-27"
-    rolling: true
-    note: 3.13 is the long-term line, to 2027-07-31.
-  - product: prometheus
     line: "3.17"
     images: [docker.io/prom/prometheus]
     end_of_support: "2027-01-22"
     source: https://endoflife.date/prometheus
     looked_up: "2026-12-27"
     rolling: true
+    note: 3.13 is the long-term line, to 2027-07-31.
   - product: rabbitmq
     line: "3.12"
     images: [docker.io/library/rabbitmq]
