@@ -733,8 +733,9 @@ NOTES: dict[str, str] = {
         "app image"
     ),
     "role:dfir_iris/dfir_iris_broker_image": (
-        "an image (modules/dfir-iris): the tag and its digest together, within the pinned major "
-        "version (the worker's queue holds nothing that must survive)"
+        "an image (modules/dfir-iris): the tag and its digest together, within the pinned minor line "
+        "(the role steps 3.12 to 3.13; 4.x needs a product release that supports it: README, "
+        '"Upgrading the broker")'
     ),
     "role:wazuh/wazuh_manager_image": (
         "an image (modules/wazuh): bump the tag and its digest together, with the indexer and the "
@@ -768,7 +769,9 @@ NOTES: dict[str, str] = {
         "change is a dump and a restore)"
     ),
     "role:stackstorm/stackstorm_rabbitmq_image": (
-        "an image (modules/stackstorm): the tag and its digest together, within the minor line"
+        "an image (modules/stackstorm): the tag and its digest together, within the minor line "
+        "(the role steps 3.12 to 3.13; 4.x needs a product release that supports it: README, "
+        '"Upgrading the broker")'
     ),
     "role:stackstorm/stackstorm_redis_image": (
         "an image (modules/stackstorm): the tag and its digest together, within the minor line"

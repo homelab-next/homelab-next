@@ -13,6 +13,11 @@
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
+# before anything is staged: a run that stops here has not moved the pack's release
+- name: Get a running broker ready for a new image or hostname
+  ansible.builtin.include_tasks: rabbitmq_step.yml
+  when: stackstorm_start | bool and not ansible_check_mode and stackstorm_compose_before.stat.exists
+
 - name: Provision the interpreter the pack's runtime needs
   ansible.builtin.include_tasks: python.yml
   when: stackstorm_start | bool

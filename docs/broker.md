@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:265c0b99507d4774
+summary_of: outline:sha256:9885850e60831be8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -816,8 +816,8 @@ cover what retention keeps.
 ### The test actions
 
 A gate that is switched on is not yet a gate that is in the way. Three actions exist only to prove
-it. They are for an automatic response that asks for all three every 15 minutes, through the same
-login and the same socket as every other response:
+it. The pack `gate-canary` (`workflows/packs/gate-canary.yml`, [G01](stackstorm.md)) asks for all
+three every 15 minutes, through the same login and the same socket as every other automatic response:
 
 | Action | What the gate must say | Answer in `enforce` | In `shadow` |
 |---|---|---|---|
@@ -827,8 +827,8 @@ login and the same socket as every other response:
 
 Each writes the time into a file of its own in the lane `gate-canary`, over the last one: three
 files of at most 64 bytes, however long it goes on. The manifest itself lets all three run, so a
-refusal can only come from the gate. They are asked for with `call`, which never files a request:
-nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
+refusal can only come from the gate. The pack's steps say `on_hold: drop`, so a held one is given up
+and never filed: nobody is paged. Each has its own hourly count (4 of the default 6), so they use up no other
 action's.
 
 One exception: a risk line changed to a score of the notify band sends that band's ordinary notice
@@ -836,7 +836,8 @@ once the gate enforces. *wired* is NO then as well.
 
 A site needs the lane, the three actions with these risk lines and the grant to
 `profile:workflow-agents` in its manifest (copy them from `workflows/broker.manifest.json`), and
-`gate.canary-never` in its policy's `hard_deny`.
+`gate.canary-never` in its policy's `hard_deny`. It binds the pack like any scheduled one. While that
+rule is in shadow it asks the broker nothing, so *wired* stays NO until the rule is live.
 
 `gate status` reads the answers back **from the broker's own audit trail**, never from the asker:
 
@@ -865,6 +866,13 @@ a setting says. The command exits 0 whatever it finds; `--check wired` or `--che
 makes it exit 1 when that one is not yes. `hnx broker gate metrics` prints the same as
 `hnx_broker_gate_*` gauges for the host exporter's textfile collector, from the last day of the
 trail; `--out FILE` writes them into a file that already exists.
+
+On a host the role `broker` deploys, `broker_gate_metrics_dir` (off by default) installs a timer that
+does this every five minutes, two minutes after the rounds begin. It runs as the broker's user, the
+only one who may read the trail, and sees nothing else of the broker's. The metrics module's
+`prometheus_alert_broker_gate` turns the gauges into alerts in two steps, `wired` and `enforcing`
+([its README](../modules/prometheus/README.md#the-brokers-risk-gate)), so that neither the time
+before the test actions run nor the time in shadow stands red.
 
 The trail does grow: a round leaves 6 records in `shadow` and 4 in `enforce`, 576 or 384 a day,
 kept as long as every other record (`retention.audit_days`).
@@ -937,6 +945,7 @@ The workflow decision table, `workflows/broker.manifest.json`:
 | `notify.post` | write | 1 | 0 | 0 | 1 | 2 | `auto` | `auto` | `auto` | a message to the operator: exempt class `notify`, so paging keeps working |
 | `dns.block-domains` | execute | 1 | 3 | 2 | 1 | 7 | `needs_approval` | `needs_approval` | `needs_approval` | the resolver serves the fleet |
 | `host.isolate` | privileged | 1 | 1 | 2 | 1 | 5 | `auto_notify` | `needs_approval` | `needs_approval` | never automatic: the override and the `privileged` floor |
+| `container.restart` | execute | 1 | 0 | 1 | 0 | 2 | `auto` | `needs_approval` | `needs_approval` | one container starts again and nothing else is touched; not `relaxable`, so `requires_approval` holds it |
 | `checks.run` | read | 0 | 0 | 2 | 0 | 2 | `auto` | `auto` | `auto` | the worst of its checks: a firewall file or a client table is read; nothing changes |
 | `checks.probe` | read | 1 | 1 | 0 | 0 | 2 | `auto` | `auto` | `needs_approval` | `port-probe` sends one connection attempt or ping from a guest; held while the emergency switch is on |
 | `gate.canary-run` | write | 0 | 0 | 0 | 0 | 0 | `auto` | `auto` | `auto` | a [test action](#the-test-actions): writes one small file |
@@ -1063,6 +1072,153 @@ workflows/handlers` to regenerate the handler documents and their digest; list t
 runner in the site's allowlist. The handler passes a script only the environment variables the
 allowlist's `env_pass` names for it, and a secret reaches the handler only when its document declares it. The change
 touches `workflows/broker.manifest.json` and the scores, so the operator merges it.
+
+### Opening a case from a metrics alert (`case.open`)
+
+A security alert reaches the case store through the SIEM's alert webhook. An alert of the **metrics
+service** does not: it rings a phone and is gone when it stops. `case.open` adds one alert to the
+case store for it (`workflows/handlers/case-open.sh`, code in `homelabnext/case_open.py`; the pack is
+`alert-case`, [stackstorm](stackstorm.md)). It closes it again when the alert has stopped firing, is of a
+kind the site has listed, and nobody has touched it (pack `alert-case-follow-up`).
+
+A request holds the alert's reference and its severity, nothing else. An event can be forged, so
+the handler **asks the metrics service itself** and writes only what that says:
+
+| Answer | When |
+|---|---|
+| `opened` | the alert fires at that severity and no open alert was made for it before; `id` is the new one |
+| `already-open` | one is open (New, Assigned, In progress or Pending in the case store), or a person put it into a case and something that fired then still fires; nothing is written |
+| `waiting` | the site has set a wait; the request is written down and the follow-up opens it if it still fires then |
+| `refused`, `not-firing` | the metrics service does not fire an alert of that name and instance |
+| `refused`, `severity-mismatch` | it fires, at another severity |
+
+All of them are exit 0 with a document. A metrics service or case store that does not answer is exit 1.
+An alert a person escalated or merged into a case counts as open for the same firing only, because
+the account cannot read cases: a firing that began after the alert was made is a new one. One a
+person closed is over: asked again, the handler opens a new one. The reference is the alert's name
+and instance, so while one is open, a second failing unit or container on the same instance is
+answered `already-open` and not written down. Two requests in the same second can leave two alerts
+(the store has no lock for it); the pack's rule coalesces.
+
+**The list.** An alert that no longer fires is not always a fault that is over. A rule that looks at a time
+window (`increase(...[2h])`, `max_over_time(...[1d])`) goes quiet by the clock while the disk is as broken
+as before. The handler cannot tell the two apart, so the site names in `self_ending` the alerts whose
+silence does mean "over": their rule looks at the present only (`up == 0`). Only an alert on the list can
+wait, and only an alert on the list is ever closed by the follow-up. Every other one is opened at once and
+stays for a person. The list is empty unless the site fills it.
+
+**The follow-up.** `{"follow_up": true}` is the other form, for a schedule. It closes an alert when all
+of this holds, and leaves it open at every doubt:
+
+- its name is on the list;
+- the handler's own account made it, for the handler's own customer, and its status is still New;
+- the product's history of the alert names no other account, its owner is nobody or that account, and it
+  has no comment, no note and no case. So one that a person or another program has touched stays theirs;
+- its alert neither fires nor is about to, and has not fired for 15 minutes;
+- the metrics service can say so: it has run for 15 minutes, it still evaluates that rule, and what the
+  alert is about has answered it (`up`) all that time. An alert also stops when its machine dies: that one
+  stays open, and so does one that names no instance;
+- nothing that reads that machine failed in that time (`hw_collector_up` of the role `hardware_metrics`, the
+  node exporter's `systemd` collector): a reader that fails takes its measurements along, and the alerts on
+  them stop although nothing is mended. A reader that said something within the last day and says nothing now
+  counts as failed, since its own word stands in the same file as its measurements.
+
+The note is `stopped firing at TIME, after N minutes`, counted from the start in the title. It says what the
+metrics service saw, not that the fault was mended: a container that was removed stops its alert as well. An
+alert that fires again before it is closed stays the same one. The answer is `followed-up` with the ids it
+closed and opened, and how many stay open (`left`). An alert the case store refuses to change does not stop
+the others; the run then ends with exit 1.
+
+A pack that opens alerts is not to run live without the one that follows them up, and a rule must not
+coalesce the requests for one alert for more than 15 minutes: the alert can be closed after that, and a
+new firing needs a new request.
+
+**The wait.** If many alerts of the list stop again soon, set `wait_minutes`: a request for one of them is
+then answered `waiting`, and the first follow-up after the wait opens it if the alert still fires. The
+answer of a follow-up names those that stopped during their wait (`passed`) and those it gave up after a day
+in which the alert neither fired nor could be called over (`expired`). To see beforehand what a list and a
+wait would do, count from the metrics service's own history:
+
+```
+python -m homelabnext.case_open count --metrics-url http://metrics.example.test --self-ending TargetDown,ProbeDown --minutes 15 --days 7
+```
+
+or, where the settings are, `count --settings /etc/hnx-case-open/settings.yml`. `fired` is one per name and
+instance and firing, `short` of them fired for less than the wait; `on_the_list` and `on_the_list_short` are
+the same two for the list. `opened` is the most a person would find in the case store, `closed_again` how many
+of those the follow-up closes at most, `left_for_a_person` the ones that are not on the list. The real numbers
+can be lower: a muted alert is counted although a mute sends no request, and one of the list that stops after
+its wait but before the next follow-up is counted although nobody opens it.
+
+The title is the alert's name, instance, start and the labels `host`, `service`, `name`, `unit`,
+`container` and `mountpoint`, each only when it is a plain word. No summary, no description: whoever
+writes a metric chooses that text.
+
+**What the site adds.** One file, `/etc/hnx-case-open/settings.yml`, readable by the handler's user:
+
+```yaml
+metrics_url: http://metrics.example.test
+cases_url: https://cases.example.test           # https only: a key is never sent in clear
+cases_ca_file: /etc/hnx-case-open/ca.pem        # only for a private CA
+customer_id: 2                                  # the case store's customer the alerts belong to
+self_ending: [TargetDown]                       # optional: the alerts whose silence means "over"; none when absent
+wait_minutes: 0                                 # optional: open one of these only if it still fires after so long
+```
+
+With a wait the handler's user needs one directory it can write, `/var/lib/hnx-case-open`
+(`read_write_paths` of its unit). The site also adds one secret, `CASES_KEY`, the key of **an
+account of its own** in the case store. DFIR-IRIS has no right "add only". The handler needs
+`alerts_read` (to see whether one is open) and `alerts_write`, and the second one also lets a holder
+edit, merge and escalate alerts. So give the account those two permissions, no other, and **one
+customer of its own**: the product then shows it and lets it change that customer's alerts only,
+never a security alert. The product's own call for giving an account a customer also gives it full
+access to that customer's cases; set that row's access level to 1 ("deny all") afterwards, since the
+handler never opens a case.
+
+The packs `new-critical-alert` and `phishing-report` call `case.open` with a title of their own for a
+SIEM event. This handler refuses such params; a site that binds those two supplies its own.
+
+### Restarting a container (`container.restart`)
+
+One container on one guest, and only where the guest agrees. The request names a `guest`, a
+`container` and, as its target, the service the container belongs to (`svc:NAME`, required: a
+policy's `target_floors` count on it). The broker's side (`workflows/handlers/container-restart.sh`)
+decides nothing. It looks the guest's address up in a file and sends three words over one SSH
+connection: `restart CONTAINER SERVICE`.
+
+**The guest decides.** The key opens one program there (a forced command, `restrict`, `from=` the
+broker), under an account of its own (`hnx-restart`) that holds no shell and is not in the Docker
+group. That program is the site's. What it must do:
+
+- take the two names only from a list that root alone can change, and refuse a service that is not the
+  one the list gives the container;
+- restart only a running container whose own health check says `unhealthy`; one that is healthy is
+  `not-needed`, one a person stopped is `refused`;
+- refuse the same container a second time within an hour;
+- wait a bounded time (under four minutes: the handler document allows 300 s) and say what health it saw;
+- answer one JSON line with `status` (`restarted`, `not-needed` or `refused`) and exit 0 for all three.
+
+The broker's audit record holds that the handler ran and its exit code, not the answer. Let the guest's
+program write what it decided to the guest's own journal as well.
+
+It restarts the **container**, never its systemd unit. A unit that starts a compose project acts on
+every container of the project, and a unit that runs compose in the foreground with
+`--abort-on-container-exit` stops the whole project when one container stops: a container of such a
+project does not belong on a list, nor does one whose network another container shares.
+
+**What the site adds** on the broker's host, all root's, readable by the handler's user:
+
+| File in `/etc/hnx-container-restart/` | Holds |
+|---|---|
+| `guests` | one line per guest: `NAME ADDRESS` |
+| `known_hosts` | the guests' host keys; an unknown or changed one ends the request |
+| `key` | the private half of the one key |
+
+The action has `requires_approval: true` and is not `relaxable`: a person says yes to each run, also when
+the risk gate enforces, although its score is only 2. Letting it run without that yes takes a change of its
+own that adds `relaxable: true` here and in the site's manifest. Exit 1 means nothing is known (the
+connection broke, say): look at the container before asking again. The pack
+`unhealthy-container-restart` is a reference: it names an invented guest, and a site writes its own.
 
 ## Running the service
 
@@ -1338,7 +1494,7 @@ a handler that acts.
 |---|---|
 | `hnx_runtime` | homelab-next itself: a wheel pinned by sha256 and every dependency by the hashes of the same commit's `constraints/ci.txt` (`pip --require-hashes --only-binary=:all:`), one virtualenv per release under `/opt/hnx/releases/`, switched to (`/opt/hnx/current`, `/opt/hnx/bin/hnx`) only after it installed and passed `pip check`. After the switch every system service with a process still running a replaced release is restarted (`hnx_runtime_restart_stale`, on; `hnx_runtime_restart_exclude` names units to leave): a oneshot in the middle of a run is left to finish and a process outside a system service (a login session) is reported, never signalled; `--check` only reports. A release a live process still runs from is never pruned. `health` fails while a service runs a replaced release, and the `runtime_release` collector of `hardware_metrics` exports it (alert `RuntimeServiceOnReplacedRelease`) |
 | `events_bus` | the events bus ([events](events.md)): the pinned NATS server release (sha256), the streams and the operator's user in the bus account and every client in an account of its own that imports only its own calls (a reply subject is not permission-checked: [The bus ACL](#publishing-events-the-outbox-relay)), each user an allow-list and nothing else (the lab's grants), bcrypt-hashed passwords, loopback only until a TLS listener exists, the standing stream and its DLQ provisioned with limits by the operator's user |
-| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files |
+| `broker` | the unit above and the relay's, the users and groups, the directories with the modes [State](#state) names, the operator's manifest and handlers (checked by `hnx broker validate` on the host), each exec handler's user and units ([Handlers and their users](#handlers-and-their-users)), the handler secrets and the relay's bus password resolved from their references into 0640 environment files; with `broker_gate_metrics_dir`, the timer that writes the [risk gate's verdicts](#the-test-actions) for the host exporter |
 | `status_hub` | `hnx status serve` under `hnx-hub` over the lab's registry, the private tier and the [Approvals page](#front-door-approvals), bound to one address (the edge reaches it, [status hub](status.md#the-private-tier-caddy--auth-proxy--idp-setup)) |
 
 Every secret is a `secret:<name>` reference resolved on the controller by the `hnx_secret` lookup

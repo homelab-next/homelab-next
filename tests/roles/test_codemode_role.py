@@ -11,6 +11,7 @@ import pwd
 from pathlib import Path
 
 import pytest
+import yaml
 from rolerun import fake, run_role
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -207,3 +208,21 @@ def test_the_table_is_loaded_every_time_and_reported_only_when_it_differs(tmp_pa
 def test_remove_takes_the_sites_instance_id():
     text = (ROOT / "modules" / "codemode" / "playbooks" / "remove.yml").read_text()
     assert "codemode_logical_id: codemode" not in text and "codemode_logical_id |" in text
+
+
+@pytest.mark.parametrize("account, there", [(USER, True), ("no-such-account", False)])
+def test_remove_asks_for_the_runners_account_with_a_yes_or_a_no(tmp_path, account, there):
+    """The block's own condition on a real getent answer: a list for an account, null without one.
+    A bare value as a condition is refused by ansible-core, and the module could not be removed."""
+    text = (ROOT / "modules" / "codemode" / "playbooks" / "remove.yml").read_text()
+    tasks = yaml.safe_load(
+        text.replace("hnx-codemode'", f"{account}'").replace("key: hnx-codemode", f"key: {account}")
+    )[0]["tasks"]
+    i = next(n for n, t in enumerate(tasks) if "ansible.builtin.getent" in t)
+    ask = {"ansible.builtin.copy": {"content": "", "dest": str(tmp_path / "ran"), "mode": "0600"}}
+    role = tmp_path / "ask" / "tasks"
+    role.mkdir(parents=True)
+    (role / "main.yml").write_text(yaml.safe_dump([tasks[i], ask | {"when": tasks[i + 1]["when"]}]))
+    r = run_role(tmp_path, str(role.parent), "main", {})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "ran").exists() == there

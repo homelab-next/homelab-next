@@ -50,6 +50,47 @@ def test_a_dedup_key_is_matched_exactly_though_the_tag_filter_is_a_substring_mat
     assert a.id != b.id and store.create_alert("s", "again", "low", dedup_key="k").id == a.id
 
 
+def test_find_alerts_gives_every_alert_of_exactly_that_key_newest_first_closed_ones_too(store):
+    first = store.create_alert("s", "one", "low", dedup_key="k")
+    store.create_alert("s", "other", "low", dedup_key="k2")
+    store.dismiss(first.id, "benign")
+    second = store.create_alert("s", "two", "low", dedup_key="k")
+    found = store.find_alerts("k")
+    assert [(a.id, a.status) for a, _ in found] == [(second.id, "new"), (first.id, "dismissed")]
+    assert all(made.startswith("20") and "T" in made for _, made in found)
+    assert store.find_alerts("absent") == []
+
+
+def test_find_alerts_leaves_out_an_alert_that_only_carries_the_tag():
+    """The product's tag filter is a substring match and a person can copy a tag."""
+    with fake_api.FakeIris() as fake:
+        store = cases.IrisCases(fake.url, token=lambda: fake_api.TOKEN)
+        mine = store.create_alert("s", "mine", "low", dedup_key="k")
+        other = store.create_alert("s", "other", "low", dedup_key="k2")
+        rows = {str(row["alert_id"]): row for row in fake._alerts.values()}
+        rows[other.id]["alert_tags"] = rows[mine.id]["alert_tags"]
+        assert [a.id for a, _ in store.find_alerts("k")] == [mine.id]
+
+
+def test_an_alert_is_untouched_until_another_account_writes_and_only_then_closed():
+    with fake_api.FakeIris() as fake:
+        store = cases.IrisCases(fake.url, token=lambda: fake_api.TOKEN)
+        mine = store.create_alert("s", "mine", "low", dedup_key="k")
+        store.create_alert("s", "mine", "low", dedup_key="k")  # its own count is no touch
+        theirs = store.create_alert("s", "theirs", "low", dedup_key="k2")
+        fake._noted(fake._alerts[int(theirs.id)], "updated alert", user=3)
+        assert [(a.id, key) for a, key, _ in store.untouched_alerts("s")] == [(mine.id, "k")]
+        for n in range(100):  # more than one page of the product's list
+            store.create_alert("s", "mine", "low", dedup_key=f"p{n}")
+        assert len(store.untouched_alerts("s")) == 101
+        assert store.close_untouched(theirs.id, "s", "over") is False
+        assert store.close_untouched(mine.id, "other", "over") is False
+        assert store.close_untouched(mine.id, "s", "over") is True
+        assert (
+            store.get_alert(mine.id).reason == "over" and store.get_alert(theirs.id).status == "new"
+        )
+
+
 def test_the_resolution_is_kept_and_is_not_a_note(store):
     case = store.promote(store.create_alert("s", "t", "low").id)
     store.add_note(case.id, "analyst", "looked")

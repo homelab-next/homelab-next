@@ -47,6 +47,8 @@ EXPECTED = {
         "agent.job.submit": (2, "auto", "auto", HOLD),
         "case.open": (2, "auto", "auto", "auto"),
         "container.triage": (1, "auto", "auto", "auto"),
+        # a low score and still a person's yes for each run: it is not relaxable
+        "container.restart": (2, "auto", HOLD, HOLD),
         "checks.run": (2, "auto", "auto", "auto"),
         "checks.probe": (2, "auto", "auto", HOLD),  # the one check that sends traffic
         "notify.page": (3, "auto_notify", "auto", "auto"),

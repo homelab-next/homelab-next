@@ -304,3 +304,11 @@
     path: "{{ broker_socket }}"
     timeout: 30
   when: broker_start | bool
+
+- name: Write the gate's verdicts for the host exporter
+  ansible.builtin.include_tasks: gate_metrics.yml
+  when: broker_gate_metrics_dir | length > 0
+
+- name: Remove the gate's metrics when they are off
+  ansible.builtin.include_tasks: gate_metrics_remove.yml
+  when: broker_gate_metrics_dir | length == 0

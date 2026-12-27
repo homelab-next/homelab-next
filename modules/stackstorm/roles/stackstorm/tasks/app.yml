@@ -127,6 +127,8 @@
               start_period: 40s
           rabbitmq:
             image: "{{ stackstorm_rabbitmq_image.split('@')[0].rsplit(':', 1)[0] }}"
+            # fixed: the node and its data folder are named after it; by default it is the container id, new each time
+            hostname: "{{ stackstorm_rabbitmq_hostname }}"
             # 10 s can kill the broker while it still writes its queues and indexes out: a long recovery, or lost
             # messages, at the next start
             stop_grace_period: 120s

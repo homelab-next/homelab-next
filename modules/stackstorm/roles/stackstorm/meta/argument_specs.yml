@@ -64,7 +64,7 @@ argument_specs:
       stackstorm_rabbitmq_image: &id011
         type: str
         description: repository:tag@sha256:<digest> of the RabbitMQ image.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       stackstorm_redis_image: &id012
         type: str
         description: repository:tag@sha256:<digest> of the Redis image (coordination locks only).

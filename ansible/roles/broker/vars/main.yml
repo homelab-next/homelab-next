@@ -13,5 +13,8 @@ broker_notify_url: "{{ broker_notify_endpoint or lookup('hnx_registry', broker_n
 broker_notify_label: "{{ broker_notify_ceiling or broker_notify_row.tlp_ceiling | default('', true) }}"
 broker_notify_value: >-
   {{ lookup('hnx_secret', broker_notify_topic) if broker_notify_topic is match('^secret:') else broker_notify_topic }}
+broker_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# The page an installed hnx-broker-gate-metrics.service writes (templates/), so that it can be removed.
+broker_gate_metrics_page_line: '^ReadWritePaths=(/.+/hnx_broker_gate\.prom)$'
 # The remote peers' user names (the generic peer task skips them: remote_peers.yml makes them).
 broker_remote_users: "{{ broker_remote_peers | map(attribute='user', default='') | list }}"

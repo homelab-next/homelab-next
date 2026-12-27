@@ -38,6 +38,13 @@ The policy is checked with the manifest (`hnx broker validate --risk-policy`) an
 root-owned; the broker re-reads it, and looks for the emergency file, on every request. What each
 mode does: [Risk gate](../../../docs/broker.md#risk-gate).
 
+**Is it in the way?** `broker_gate_metrics_dir: /var/lib/homelabnext-textfile` adds a timer that
+writes the two verdicts on the [test actions](../../../docs/broker.md#the-test-actions) for the host
+exporter, every 5 minutes. It runs as the broker's user, sees the audit trail and nothing else of the
+broker, has no network, and may write that one file (hiding the broker's own process from it needs
+systemd 257). Empty (the default) removes the timer, its page and its run record again. The
+alerts on it are the metrics service's (`modules/prometheus`, "The broker's risk gate").
+
 ## Notices and approval pages (ntfy)
 
 Off unless `broker_notify_topic` is set; unset, the unit and its environment files are as before.

@@ -144,6 +144,22 @@ argument_specs:
         type: str
         description: "The fleet stop's directory (ADR-0047 decision 11), root-owned 0755 under /etc or /var/lib and outside the broker's own directories: while anything is at <dir>/stop, or the directory is missing, the broker refuses every agent request. Never emptied or removed by the role. Empty: no stop file."
         default: ""
+      broker_gate_metrics_dir: &gatemetrics
+        type: str
+        description: "The host exporter's textfile directory: a timer writes whether the risk gate is wired and enforcing (hnx broker gate metrics) into hnx_broker_gate.prom there, as the broker's user, which sees the audit trail alone and may write that one file. Created when missing, never re-owned. Empty (default): no timer, and one set up earlier is removed with its page."
+        default: ""
+      broker_gate_metrics_oncalendar:
+        type: str
+        description: "When the gate's verdicts are measured (a systemd calendar, UTC). The metrics service calls a page older than 20 minutes missing."
+        default: "*-*-* *:2/5:00 UTC"
+      broker_last_run_dir:
+        type: path
+        description: "The shared last-run record directory (role last_run)."
+        default: /var/lib/homelabnext/last-run
+      broker_last_run_group:
+        type: str
+        description: "The group that may read the last-run records (role last_run)."
+        default: root
       broker_notify_topic: &ntopic
         type: str
         description: "The ntfy topic serve pages (or secret:<name> of it), written to <config_dir>/notify-topic for the broker alone. Empty: no notifier. WARNING: With a notifier, auto_notify actions RUN in enforce and a notice follows; without one they are held. So this setting changes what happens, not only who is told, and approval pages start to go out too (to broker_approvals_url when set). Needs broker_network: true."
@@ -263,6 +279,7 @@ argument_specs:
       broker_group: *group
       broker_handler_units: *hunits
       broker_handler_socket_dir: *hsockdir
+      broker_gate_metrics_dir: *gatemetrics
   readiness:
     short_description: Fail unless every peer user exists and, with the relay, the bus accepts connections.
     options:
