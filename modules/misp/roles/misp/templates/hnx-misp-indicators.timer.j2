@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module misp).
+[Unit]
+Description=Timer of the indicator job
+
+[Timer]
+OnCalendar={{ misp_indicators_oncalendar }}
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

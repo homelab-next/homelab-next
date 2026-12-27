@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/lake/threat_intel/indicators/1.0",
+  "title": "threat_intel.indicators",
+  "description": "One version of one typed indicator, as the threat-intel platform gave it. Appended, never updated: the newest changed_at (then time) of an indicator_id is its present state.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "uid": {"type": "string"},
+    "time": {"type": "string", "format": "date-time"},
+    "indicator_id": {"type": "string"},
+    "type": {"type": "string"},
+    "value": {"type": "string"},
+    "changed_at": {"type": "string", "format": "date-time"},
+    "deleted": {"type": "boolean"},
+    "actionable": {"type": "boolean"},
+    "tlp": {"type": "string"},
+    "source": {"type": "string"}
+  },
+  "required": ["uid", "time", "indicator_id", "type", "value", "changed_at", "deleted", "actionable", "tlp", "source"],
+  "x-lake": {
+    "table": "indicators",
+    "key": ["uid"],
+    "time_column": "time",
+    "partition": "day(time)",
+    "ocsf_class_uid": 0,
+    "ocsf_version": "0"
+  }
+}

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# The indicator job: a user, the script and the table's schema, the settings, the credentials and a
+# timer. Off unless misp_indicators_enabled; turned off again, the timer is disabled and the mark kept.
+- name: Find out whether the timer is installed
+  ansible.builtin.stat:
+    path: "{{ misp_indicators_unit_dir }}/hnx-misp-indicators.timer"
+  register: misp_indicators_timer_file
+  when: not (misp_indicators_enabled | bool)
+
+- name: Disable the timer of a job that was turned off
+  ansible.builtin.command:
+    argv: [systemctl, disable, --now, hnx-misp-indicators.timer]
+  when: >-
+    not (misp_indicators_enabled | bool) and misp_indicators_timer_file.stat.exists | default(false)
+    and not ansible_check_mode
+  changed_when: true
+
+- name: Install the indicator job
+  ansible.builtin.include_tasks: indicators_install.yml
+  when: misp_indicators_enabled | bool

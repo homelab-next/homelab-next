@@ -47,6 +47,7 @@ Suites that ship with the harness beside the core capabilities. A page that exte
 | [migration](migration.md) ([[capabilities/migration\|migration]]) | a stateful slot's export is verifiable and its import refuses unsafe trees, atomically | 2 | 13 | 0 | none yet | none |
 | [log-pipeline](log-pipeline.md) ([[capabilities/log-pipeline\|log-pipeline]]) | labels.hnx_runtime from the guest model, joined on the observed address only, and labels.hnx_tlp from the route's declaration | 3 | 25 | 0 | none yet | none |
 | [agent-runner](agent-runner.md) ([[capabilities/agent-runner\|agent-runner]]) | the agent-runner contract: a session spec in, a usage stream and an answer out, classes from typed signals, the run's key and trace on every call, servers from the grants file | 7 | 24 | 0 | none yet | none |
+| [threat-intel](threat-intel.md) ([[capabilities/threat-intel\|threat-intel]]) | looking up indicators, listing what changed since a mark and exporting STIX, read-only | 3 | 10 | 0 | none yet | none |
 
 ## Registry services and their capability
 

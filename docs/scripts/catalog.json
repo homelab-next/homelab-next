@@ -2546,6 +2546,7 @@
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
         "timer:misp/hnx-misp-audit-export",
+        "timer:misp/hnx-misp-indicators",
         "timer:needrestart/check",
         "timer:needrestart/reboot",
         "timer:ntfy/deadman",
@@ -2966,6 +2967,27 @@
       "status": "active",
       "trigger": [
         "timer:misp/hnx-misp-audit-export",
+        "role:misp"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the pages of this run are committed",
+        "1": "the platform or the lake failed, or the saved mark was refused (run with --from-start)",
+        "2": "refused before anything was read (a missing or malformed setting)"
+      },
+      "id": "misp-indicators",
+      "inputs": "run [--from-start]; environment HNX_MI_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_THREAT_INTEL, HNX_ENDPOINT_LAKE_QUERY and HNX_ENDPOINT_LAKE_CATALOG; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-misp-indicators",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rows written through LakeClient.write_batch; the mark in the state directory; one JSON line of counts on stdout, never a value, a key or a reply's text",
+      "owner": "platform",
+      "path": "modules/misp/roles/misp/files/hnx_misp_indicators.py",
+      "purpose": "Append the threat-intel platform's indicators changed since the saved mark to threat_intel.indicators, through the threat-intel adapter and the lake library, commit then checkpoint.",
+      "status": "active",
+      "trigger": [
+        "timer:misp/hnx-misp-indicators",
         "role:misp"
       ]
     },
