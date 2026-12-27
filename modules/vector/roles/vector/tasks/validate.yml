@@ -71,3 +71,12 @@
       (<module>/<dataset>), a bucket and a prefix ending in /, four distinct secret: references,
       detection ids of the form det:<slug>, endpoint names that map an address to a host name, and a batch size, age, buffer and memory limits in range
   tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: Every raw-only source is one IP address
+  ansible.builtin.assert:
+    that:
+      - vector_raw_only_sources is sequence and vector_raw_only_sources is not string and vector_raw_only_sources is not mapping
+      - vector_raw_only_sources | reject('string') | list | length == 0
+      - vector_raw_only_sources | reject('match', vector_ip_pattern) | list | length == 0
+    fail_msg: "vector: vector_raw_only_sources is a list of IP addresses (no host names, no prefix lengths)"
+  tags: [readiness, health, backup, restore, export, upgrade]

@@ -40,7 +40,9 @@ environment out of every string of it (counted under ``hidden``); an event it fa
 from (counted under ``hide_failed``).
 
 A line that does not parse is archived whole (decoder ``unparsed``), never dropped; an event the
-OCSF remap cannot map keeps its raw row and is counted.  The sidecar counts, per route, the
+OCSF remap cannot map keeps its raw row and is counted.  A network monitor record opened by one of
+``raw_only_sources`` gets its raw row only; the rows left out so are counted under ``raw_only``.
+The sidecar also counts, per route, the
 events it left without a runtime label: an unknown address and ``none`` read the same to the
 detections, so that count is the only sign of a model runtime seen from an unlisted address.
 """
@@ -122,7 +124,15 @@ def load_config(doc: Any) -> dict[str, Any]:
         not isinstance(k, str) or not isinstance(v, str) for k, v in ids.items()
     ):
         raise ConfigError("detection_ids maps rule ids to det: ids")
-    return {"routes": {r: dict(p) for r, p in routes.items()}, "detection_ids": dict(ids)}
+    try:
+        raw_only = ocsf.raw_only_sources(doc.get("raw_only_sources", []))
+    except ValueError as exc:
+        raise ConfigError(f"raw_only_sources: {exc}") from None
+    return {
+        "routes": {r: dict(p) for r, p in routes.items()},
+        "detection_ids": dict(ids),
+        "raw_only_sources": raw_only,
+    }
 
 
 # --------------------------------------------------------------------------- the rule
@@ -285,6 +295,11 @@ def process_envelope(
     labelled = label_event(event, observed, route, runtimes, sources)
     if not (labelled.get("labels") or {}).get("hnx_runtime"):
         counters.bump(route, "unlabelled")
+
+    def left_out(table: str) -> None:
+        if keep_table(policy, table):  # a route that would not have written it left nothing out
+            counters.bump(route, "raw_only")
+
     try:
         rows = ocsf.map_event(
             labelled,
@@ -294,6 +309,8 @@ def process_envelope(
             cfg["detection_ids"],
             cfg.get("endpoint_names"),
             on_mask_error=lambda: counters.bump(route, "mask_failed"),
+            raw_only=cfg.get("raw_only_sources", frozenset()),
+            on_raw_only=left_out,
         )
         if (
             parsed
