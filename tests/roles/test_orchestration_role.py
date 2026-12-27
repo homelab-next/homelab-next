@@ -289,6 +289,17 @@ def test_only_an_install_makes_the_stop_directory():
     assert named == ["fleet_stop_dir.yml"]
 
 
+def test_the_role_takes_its_own_default_stop_directory(tmp_path, binary):
+    v = vars_for(tmp_path, binary)
+    del v["orchestration_fleet_stop_dir"]
+    r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(
+        tmp_path, ROLE, "validate", {**v, "orchestration_fleet_stop_dir": "/etc"}, env=SECRETS
+    )
+    assert r.returncode != 0, r.stdout
+
+
 @pytest.mark.parametrize("inside", ["config_dir", "data_root", "install_dir"])
 def test_a_stop_directory_a_deploy_rewrites_is_refused(tmp_path, binary, inside):
     v = vars_for(tmp_path, binary)
