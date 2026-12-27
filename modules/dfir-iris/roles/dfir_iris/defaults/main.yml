@@ -10,7 +10,7 @@
 dfir_iris_app_image: "ghcr.io/dfir-iris/iriswebapp_app:v2.4.29@sha256:d7d23026bdde593278075821d3abc8649fe28d618d5784cc9875bd7a3d05699b"
 dfir_iris_db_image: "ghcr.io/dfir-iris/iriswebapp_db:v2.4.29@sha256:081ad194332887ca584a9240e8e9dea94129a235e8b38ff42c1938358be432f5"
 dfir_iris_nginx_image: "ghcr.io/dfir-iris/iriswebapp_nginx:v2.4.29@sha256:887b1eb8ceae5b1e1483a4a7601d79a6b070e314db5772a617e0a9190c556644"
-dfir_iris_broker_image: "docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2"
+dfir_iris_broker_image: "docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # hypervisor's per-VM firewall admits the named consumers alone on this port
 dfir_iris_bind: "{{ ansible_host }}"
