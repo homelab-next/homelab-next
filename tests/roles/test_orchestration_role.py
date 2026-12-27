@@ -254,6 +254,11 @@ def test_a_missing_stop_directory_is_not_made_again(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     stops = tmp_path / "etc" / "fleet-stop"
     stops.rmdir()
+    (tmp_path / "real").mkdir()
+    stops.symlink_to(tmp_path / "real")  # a link to a directory is there
+    linked = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert linked.returncode == 0, linked.stdout + linked.stderr
+    stops.unlink()
     for changed in (v, {**v, "orchestration_fleet_stop_dir": ""}):
         again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
         assert again.returncode != 0 and "holds the fleet stopped" in " ".join(again.stdout.split())

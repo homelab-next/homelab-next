@@ -70,11 +70,15 @@ def test_the_role_refuses_a_directory_the_broker_could_write_or_that_is_lost(tmp
         ("same", None, True),
         ("", None, True),
         ("other", None, True),
+        ("same", "linked", False),  # a link to a directory is one
     ],
 )
 def test_a_set_stop_file_is_never_left_behind(tmp_path, set_to, file_there, refused):
     stops, units = tmp_path / "stops", tmp_path / "units"
-    if file_there is not None:  # None: the directory itself is gone
+    if file_there == "linked":
+        (tmp_path / "real").mkdir()
+        stops.symlink_to(tmp_path / "real")
+    elif file_there is not None:  # None: the directory itself is gone
         stops.mkdir()
     units.mkdir()
     if file_there:
