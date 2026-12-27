@@ -83,6 +83,7 @@ type tokenUsage struct {
 	input, output *int
 	cacheRead     *int // nil: the upstream reported no cache figure (ADR-0038 d6)
 	estimated     bool
+	partial       bool // not the reply's last count: a run is charged what it reserved, or more
 }
 
 func (u tokenUsage) total() int {
@@ -263,7 +264,11 @@ func (s *Server) admit(cl *call) *apiError {
 	est := in + out
 	if cl.runs != nil {
 		per := s.price(cl.alias)
-		hold, remaining, refusal := cl.runs.admit(cl.run, spendOf(in, out, per), per, offersTools(cl.body))
+		var choices int64 // of a chat call that names no output limit
+		if asked, n := askedOutput(cl.body); asked <= 0 && cl.kind == "chat" {
+			choices = n
+		}
+		hold, remaining, refusal := cl.runs.admit(cl.run, in, out, choices, per, offersTools(cl.body))
 		cl.remaining = remaining
 		if refusal != nil {
 			if refusal == errRunBudgetsFull {
@@ -306,6 +311,9 @@ func (s *Server) admit(cl *call) *apiError {
 	admitted = true
 	if cl.hold != nil && cl.kind == "chat" { // only a chat request offers tools
 		shapeTools(cl.body, cl.hold)
+		if n := cl.hold.maxTokens; n > 0 && !cl.windowEndsBefore(role, n) {
+			setMaxTokens(cl.body, n)
+		}
 	}
 	return nil
 }
@@ -323,19 +331,13 @@ func (cl *call) wrapping() bool { return cl.hold != nil && cl.hold.wrap }
 
 // replying settles the call's run budget on the reply u, whose tool calls are cl.emitted: each
 // relay calls it before it sends the last of the reply, so that the run's next call is judged on
-// what this one spent. A count the reply does not report is charged as reserved.
+// what this one spent (runHold.charged).
 func (cl *call) replying(u tokenUsage) {
 	h := cl.hold
 	if h == nil {
 		return
 	}
-	in, out := int(h.asked.in), int(h.asked.out)
-	if u.input != nil {
-		in = *u.input
-	}
-	if u.output != nil {
-		out = *u.output
-	}
+	in, out := h.charge(u)
 	if cl.runs.settle(h, spendOf(in, out, cl.price), cl.emitted, cl.names) {
 		cl.violation = true
 	}
@@ -385,24 +387,12 @@ func (s *Server) estimateParts(cl *call, role *Role) (int, int) {
 		// a decision answers with probabilities, not text: like an embedding, its estimate is its input
 		return int(min(in, maxEstimate)), 0
 	}
-	var out int64
-	for _, f := range []string{"max_completion_tokens", "max_tokens"} {
-		var v int64
-		if raw, ok := cl.body[f]; ok && json.Unmarshal(raw, &v) == nil && v > out {
-			out = v
-		}
-	}
+	out, n := askedOutput(cl.body)
 	if out <= 0 {
 		out = int64(s.reserveTokens)
 		if role.MaxContextTokens != nil {
 			out = int64(*role.MaxContextTokens)
 		}
-	}
-	var n int64 = 1
-	if raw, ok := cl.body["n"]; ok && json.Unmarshal(raw, &n) == nil && n > 1 {
-		n = min(n, maxEstimate)
-	} else {
-		n = 1
 	}
 	out = min(out, maxEstimate)
 	in = min(in, maxEstimate)
@@ -410,6 +400,42 @@ func (s *Server) estimateParts(cl *call, role *Role) (int, int) {
 		return int(in), int(maxEstimate - in)
 	}
 	return int(in), int(out * n)
+}
+
+// attemptParts is what an attempt on role is estimated to use: estimateParts, and for a call whose
+// output the run's budget clamped no more output than was reserved, whether the limit was sent or
+// not (windowEndsBefore).
+func (s *Server) attemptParts(cl *call, role *Role) (int, int) {
+	in, out := s.estimateParts(cl, role)
+	if cl.hold != nil && cl.hold.maxTokens > 0 {
+		out = min(out, int(cl.hold.asked.out))
+	}
+	return in, out
+}
+
+// askedOutput is the output limit the request names, 0 when it names none, and its choices.
+func askedOutput(body map[string]json.RawMessage) (out, n int64) {
+	for _, f := range []string{"max_completion_tokens", "max_tokens"} {
+		var v int64
+		if raw, ok := body[f]; ok && json.Unmarshal(raw, &v) == nil && v > out {
+			out = v
+		}
+	}
+	n = 1
+	if raw, ok := body["n"]; ok && json.Unmarshal(raw, &n) == nil && n > 1 {
+		return out, min(n, maxEstimate)
+	}
+	return out, 1
+}
+
+// setMaxTokens sends n as the request's one output limit, in whatever case it was not given.
+func setMaxTokens(body map[string]json.RawMessage, n int64) {
+	for k := range body {
+		if strings.EqualFold(k, "max_tokens") || strings.EqualFold(k, "max_completion_tokens") {
+			delete(body, k)
+		}
+	}
+	body["max_tokens"] = mustJSON(n)
 }
 
 // urlPartTypes are content part types that name something a backend fetches.

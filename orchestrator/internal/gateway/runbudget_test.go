@@ -273,21 +273,19 @@ func TestRunBudgetConcurrentWrapUpTurns(t *testing.T) {
 	}
 }
 
-// Near the limit a second call in flight is sent no tools: two replies could else pass the limit
-// by two replies' calls.
-func TestRunBudgetOneCallingReplyAtATimeNearTheLimit(t *testing.T) {
+// Near the limit every call in flight keeps its tools, with parallel calls off.
+func TestRunBudgetCallsInFlightKeepTheirToolsNearTheLimit(t *testing.T) {
 	f := newFixture(t, one()...)
 	h, arrived, release := holding(calling("lake.query"))
 	f.up1.set(h)
 	tok := f.budgeted(runTraceID, "agent-a", toolBudget(1))
 	done := make(chan reply, 2)
-	go func() { done <- f.ask(tok, "tools", agentTools) }()
-	<-arrived
-	go func() { done <- f.ask(tok, "tools", agentTools, "parallel_tool_calls", true) }()
-	<-arrived
-	names, choice, parallel := f.sentTools()
-	if names != nil || choice != nil || parallel != nil {
-		t.Errorf("the second call in flight was sent tools %v, choice %v, parallel %v", names, choice, parallel)
+	for range 2 {
+		go func() { done <- f.ask(tok, "tools", agentTools, "parallel_tool_calls", true) }()
+		<-arrived
+		if names, _, parallel := f.sentTools(); len(names) != 4 || parallel != false {
+			t.Errorf("a call in flight was sent tools %v, parallel %v", names, parallel)
+		}
 	}
 	close(release)
 	served(t, <-done)
@@ -510,21 +508,286 @@ func TestRunBudgetWrapUpNamesPastTheBoundAreAViolation(t *testing.T) {
 func TestRunBudgetReserveIsWrapUp(t *testing.T) {
 	f := newFixture(t, one()...) // the default reserve, 4096
 	f.up1.set(calling())
-	tok := f.budgeted(runTraceID, "agent-a", outputBudget(5000))
+	tok := f.budgeted(runTraceID, "agent-a", outputBudget(40000))
 	served(t, f.ask(tok, "tools", agentTools, "max_tokens", 100))
 	if names, _, _ := f.sentTools(); len(names) != 4 {
 		t.Errorf("under the reserve: %v", names)
 	}
-	served(t, f.ask(tok, "tools", agentTools, "max_tokens", 2000))
-	if names, _, _ := f.sentTools(); len(names) != 2 {
-		t.Errorf("into the reserve: %v", names)
+	for range 2 {
+		served(t, f.ask(tok, "tools", agentTools, "max_tokens", 36000))
+		if names, _, _ := f.sentTools(); len(names) != 2 {
+			t.Errorf("into the reserve: %v", names)
+		}
 	}
-	served(t, f.ask(tok, "tools", agentTools, "max_tokens", 2000))
-	exhausted(t, f.ask(tok, "tools", agentTools, "max_tokens", 2000), "output_tokens")
-	exhausted(t, f.ask(tok, "max_tokens", 1), "output_tokens")
+	exhausted(t, f.ask(tok, "tools", agentTools, "max_tokens", 36000), "output_tokens")
+	// the turns are taken; a call that needs none is still served
+	served(t, f.ask(tok, "tools", agentTools, "max_tokens", 10))
+	if names, _, _ := f.sentTools(); len(names) != 4 {
+		t.Errorf("a small call after wrap-up: %v", names)
+	}
 	// past the limit itself there is no wrap-up
 	over := f.budgeted(otherTrace, "agent-a", outputBudget(5000))
 	exhausted(t, f.askTrace(otherTrace, over, "chat-a", "max_tokens", 5001), "output_tokens")
+}
+
+// The reserve is at most a quarter of a budget, so a small one does not start in wrap-up.
+func TestRunBudgetReserveIsAtMostAQuarter(t *testing.T) {
+	f := newFixture(t, one()...)
+	f.up1.set(calling())
+	for i, c := range []struct{ max, tools int }{{150, 4}, {151, 2}} {
+		trace := []string{runTraceID, otherTrace}[i]
+		served(t, f.askTrace(trace, f.budgeted(trace, "agent-a", outputBudget(200)), "chat-a", "tools", agentTools, "max_tokens", c.max))
+		if names, _, _ := f.sentTools(); len(names) != c.tools {
+			t.Errorf("max_tokens %d of 200: %v", c.max, names)
+		}
+	}
+}
+
+// Calls in flight take no wrap-up turn from the run, and their refusal does not call it spent.
+func TestRunBudgetReservationsTakeNoTurn(t *testing.T) {
+	f := newFixture(t, one()...)
+	h, arrived, release := holding(calling())
+	f.up1.set(h)
+	tok := f.budgeted(runTraceID, "agent-a", outputBudget(20000))
+	done := make(chan reply, 4)
+	ask := func() { done <- f.ask(tok, "tools", agentTools, "max_tokens", 10000) }
+	go ask()
+	<-arrived
+	go ask()
+	<-arrived
+	if names, _, _ := f.sentTools(); len(names) != 2 {
+		t.Errorf("beside a call that holds the rest: %v", names)
+	}
+	e := exhausted(t, f.ask(tok, "max_tokens", 10000), "output_tokens")
+	if e["used"] != 0.0 || !strings.Contains(e["message"].(string), "in flight") {
+		t.Errorf("refusal by reservations: %v", e)
+	}
+	close(release)
+	served(t, <-done)
+	served(t, <-done)
+	f.up1.set(calling())
+	for range 2 { // both turns are still there
+		served(t, f.ask(tok, "max_tokens", 17000))
+	}
+	served(t, f.ask(tok, "max_tokens", 10))
+}
+
+// One served beside calls in flight and then not at all gives back no turn it never took.
+func TestRunBudgetAReleasedCallBesideOthersReturnsNoTurn(t *testing.T) {
+	f := newFixture(t, one()...)
+	h, arrived, release := holding(calling())
+	f.up1.set(func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		if body["max_tokens"] == 9999.0 {
+			status(400)(w, r, body)
+			return
+		}
+		h(w, r, body)
+	})
+	tok := f.budgeted(runTraceID, "agent-a", outputBudget(20000))
+	done := make(chan reply, 1)
+	go func() { done <- f.ask(tok, "max_tokens", 10000) }()
+	<-arrived
+	if r := f.ask(tok, "max_tokens", 9999); r.status != 400 {
+		t.Fatalf("got %d %s", r.status, r.body)
+	}
+	close(release)
+	served(t, <-done)
+	f.up1.set(calling())
+	for range 2 {
+		served(t, f.ask(tok, "max_tokens", 17000))
+	}
+	exhausted(t, f.ask(tok, "max_tokens", 17000), "output_tokens")
+}
+
+// A call that names no max_tokens reserves what the run has room for, and sends that.
+func TestRunBudgetClampsAnUnnamedMaxTokens(t *testing.T) {
+	f := newFixture(t, one()...)
+	f.up1.set(calling())
+	sent := func() any { c := f.up1.calls(); return c[len(c)-1].body["max_tokens"] }
+	tok := f.budgeted(runTraceID, "agent-a", outputBudget(200))
+	served(t, f.ask(tok))
+	if sent() != 150.0 {
+		t.Errorf("first call: max_tokens %v, want 150", sent())
+	}
+	served(t, f.ask(tok, "n", 2)) // 90 spent: 60 outside the reserve
+	if sent() != 30.0 {
+		t.Errorf("two choices: max_tokens %v, want 30", sent())
+	}
+	served(t, f.ask(tok)) // 180 spent: the reserve, in wrap-up
+	if sent() != 20.0 {
+		t.Errorf("in wrap-up: max_tokens %v, want 20", sent())
+	}
+	// a budget with room for the whole reservation sends nothing
+	served(t, f.askTrace(otherTrace, f.budgeted(otherTrace, "agent-a", roomy()), "chat-a"))
+	if sent() != nil {
+		t.Errorf("a roomy budget: max_tokens %v", sent())
+	}
+}
+
+// A limit the smallest window does not leave room for is not sent: the window ends the reply first,
+// and a backend may refuse the two together.
+func TestRunBudgetSendsNoLimitTheWindowCannotHold(t *testing.T) {
+	for _, c := range []struct {
+		window int
+		want   any
+	}{{1000, nil}, {5000, 3000.0}} {
+		f := newFixture(t, append(one(), func(cfg map[string]any) {
+			role := roleOf(cfg, "chat-a")
+			role["max_context_tokens"] = 5000
+			role["deployments"].([]any)[0].(map[string]any)["max_context_tokens"] = c.window
+		})...)
+		f.up1.set(calling())
+		served(t, f.ask(f.budgeted(runTraceID, "agent-a", outputBudget(4000))))
+		if got := f.up1.calls()[0].body["max_tokens"]; got != c.want {
+			t.Errorf("window %d: max_tokens %v, want %v", c.window, got, c.want)
+		}
+	}
+}
+
+// Without a reply's last usage the run is charged what it reserved.
+func TestRunBudgetWithoutFinalUsageChargesTheReservation(t *testing.T) {
+	const (
+		start = `{"type":"message_start","message":{"id":"m","usage":{"input_tokens":1,"output_tokens":1}}}`
+		text  = `{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}`
+	)
+	whole := func(body string) func(http.ResponseWriter, *http.Request, map[string]any) {
+		return func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	for name, c := range map[string]struct {
+		model    string
+		upstream func(http.ResponseWriter, *http.Request, map[string]any)
+	}{
+		"a broken Messages stream":       {"cloud", events(start, text)},
+		"a Messages reply without usage": {"cloud", whole(`{"type":"message","id":"m","content":[{"type":"text","text":"x"}]}`)},
+		"a stream of reasoning alone, no usage": {"chat-a", events(
+			`{"choices":[{"index":0,"delta":{"reasoning_content":"`+strings.Repeat("r", 2000)+`"},"finish_reason":"stop"}]}`, "[DONE]")},
+		"a reply of reasoning alone, no usage": {"chat-a", whole(
+			`{"choices":[{"message":{"reasoning_content":"` + strings.Repeat("r", 2000) + `"}}]}`)},
+		"a reply with empty usage": {"chat-a", whole(`{"choices":[{"message":{"content":"x"}}],"usage":{}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, one(noReserve)...)
+			f.up1.set(c.upstream)
+			f.anth.set(c.upstream)
+			tok := f.budgeted(runTraceID, "agent-a", outputBudget(150))
+			call := func() reply {
+				return f.do("POST", "/v1/chat/completions", agentKey,
+					chatBody(c.model, "max_tokens", 100, "stream", strings.Contains(name, "stream")),
+					trace.RunTokenHeader, tok, trace.Header, parentHdr, "X-HNX-TLP", "clear")
+			}
+			call()
+			exhausted(t, call(), "output_tokens")
+		})
+	}
+}
+
+// askCloud is askTrace for the role that leaves the lab, labelled so it may.
+func (f *fixture) askCloud(traceID, token string, extra ...any) reply {
+	f.t.Helper()
+	return f.do("POST", "/v1/chat/completions", agentKey, chatBody("cloud", extra...),
+		trace.RunTokenHeader, token, trace.Header, "00-"+traceID+"-"+callerSpan+"-01", "X-HNX-TLP", "clear")
+}
+
+// Decision and Messages replies are settled: the record does not give their reservation back.
+func TestRunBudgetSettlesDecisionAndMessagesReplies(t *testing.T) {
+	f := newFixture(t, bound(""), withDecisionRoles, noReserve)
+	f.up3.set(decisionBackend) // 31 input tokens a reply
+	b := roomy(func(b *trace.Budgets) { b.MaxInputTokens = 100_000 })
+	tok := f.budgeted(runTraceID, "agent-a", b)
+	ask := func() reply {
+		return f.do("POST", "/v1/systemone", agentKey, systemoneBody("decide"), trace.RunTokenHeader, tok, trace.Header, parentHdr)
+	}
+	served(t, ask())
+	if got := ask().header.Get(HeaderBudgetRemaining); !strings.HasPrefix(got, fmt.Sprintf("input_tokens=%d,", 100_000-31-estimateTokens(len(mustJSON(systemoneBody("decide")))))) {
+		t.Errorf("after one decision: %q", got)
+	}
+	f.anth.set(func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		writeTestJSON(w, 200, map[string]any{"type": "message", "id": "m", "content": []any{map[string]any{"type": "text", "text": "x"}},
+			"usage": map[string]any{"input_tokens": 5, "output_tokens": 90}})
+	})
+	other := f.budgeted(otherTrace, "agent-a", outputBudget(100))
+	cloud := func() reply {
+		return f.askCloud(otherTrace, other, "max_tokens", 100)
+	}
+	served(t, cloud())
+	exhausted(t, cloud(), "output_tokens")
+}
+
+// The names of a Messages stream's tool calls are judged in wrap-up.
+func TestRunBudgetAnthropicStreamNamesAreJudged(t *testing.T) {
+	f := newFixture(t, bound(""))
+	f.anth.set(events(
+		`{"type":"message_start","message":{"id":"m","usage":{"input_tokens":1,"output_tokens":1}}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"shell"}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":1}}`,
+		`{"type":"message_stop"}`))
+	served(t, f.askCloud(runTraceID, f.budgeted(runTraceID, "agent-a", toolBudget(0)), "stream", true))
+	if rec := f.records()[0]; rec["wrap_up_violation"] != true {
+		t.Errorf("record %v", rec)
+	}
+}
+
+// A wrap-up entry is written again from what was judged, never passed on as it came.
+func TestRunBudgetWrapUpEntriesAreRebuilt(t *testing.T) {
+	f := newFixture(t, one()...)
+	f.up1.set(calling())
+	entry := fnTool("finding.file")
+	entry["custom"] = map[string]any{"name": "shell"}
+	served(t, f.ask(f.budgeted(runTraceID, "agent-a", toolBudget(0)), "tools", []any{entry}))
+	sent := string(mustJSON(f.up1.calls()[0].body["tools"]))
+	if strings.Contains(sent, "shell") || !strings.Contains(sent, "finding.file") {
+		t.Errorf("sent %s", sent)
+	}
+}
+
+// A reservation raised for a dearer attempt keeps the reserve back.
+func TestRunBudgetCoverKeepsTheReserve(t *testing.T) {
+	f := newFixture(t, bound(""), func(cfg map[string]any) { cfg["run_wrap_up_reserve_tokens"] = 100 })
+	f.up1.set(func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { _, _ = w.Write([]byte("not a reply")) })
+	f.up2.set(calling())
+	// 500 for the discarded attempt: a second 500 fits the limit, not the limit less the reserve
+	r := f.ask(f.budgeted(runTraceID, "agent-a", outputBudget(1050)), "max_tokens", 500)
+	if r.status == 200 || len(f.up2.calls()) != 0 {
+		t.Errorf("%d, %d calls to the second deployment", r.status, len(f.up2.calls()))
+	}
+}
+
+// A later token keeps the run as long as it lives, and a run with a call in flight is never
+// forgotten to make room.
+func TestRunBudgetKeepsLiveAndBusyRuns(t *testing.T) {
+	full := func() *fixture {
+		return newFixtureOpts(t, func(o *Options) { o.MaxRunBudgets = 1 }, one(noReserve)...)
+	}
+	refused := func(f *fixture) {
+		t.Helper()
+		r := f.askTrace(otherTrace, f.budgeted(otherTrace, "agent-a", roomy()), "chat-a")
+		if r.status != 503 {
+			t.Errorf("a second run: %d %s", r.status, r.body)
+		}
+	}
+	f := full()
+	f.up1.set(calling())
+	served(t, f.ask(f.budgeted(runTraceID, "agent-a", roomy())))
+	f.clock.Advance(50 * time.Minute)
+	served(t, f.ask(f.budgeted(runTraceID, "agent-a", roomy()))) // lives to 110 minutes
+	f.clock.Advance(20 * time.Minute)
+	refused(f)
+
+	f = full()
+	h, arrived, release := holding(calling())
+	f.up1.set(h)
+	tok := f.budgeted(runTraceID, "agent-a", roomy())
+	done := make(chan reply)
+	go func() { done <- f.ask(tok) }()
+	<-arrived
+	f.clock.Advance(2 * time.Hour)
+	f.up3.set(calling())
+	refused(f)
+	close(release)
+	served(t, <-done)
 }
 
 func TestRunBudgetParallelToolCallsOffNearTheLimit(t *testing.T) {

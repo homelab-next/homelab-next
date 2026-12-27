@@ -205,6 +205,14 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 		}
 	}
 	u := m.Usage.tokens()
+	var given struct {
+		Usage struct {
+			In  *int `json:"input_tokens"`
+			Out *int `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(data, &given)
+	u.partial = given.Usage.In == nil || given.Usage.Out == nil
 	cl.markServed(w)
 	cl.emitted, cl.names = toolUses, toolNames.taken()
 	cl.replying(u)

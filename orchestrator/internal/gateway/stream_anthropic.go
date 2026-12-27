@@ -42,6 +42,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 		created          int64
 		usage            anthropicUsage
 		haveUsage        bool
+		lastUsage        bool // message_delta gave the output count
 		contentBytes     int
 		started, stopped bool // message_start and a stop_reason were read
 		why              string
@@ -102,7 +103,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 			gone = !r.send(chunk(map[string]any{"content": ev.Delta.Text}, nil))
 		case "message_delta":
 			if ev.Usage != nil {
-				usage.OutputTokens = ev.Usage.OutputTokens
+				usage.OutputTokens, lastUsage = ev.Usage.OutputTokens, true
 			}
 			if ev.Delta.StopReason == "" {
 				continue
@@ -125,6 +126,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 	if !haveUsage {
 		u = estimateUsage(cl, contentBytes)
 	}
+	u.partial = !lastUsage || usage.InputTokens <= 0
 	cl.emitted, cl.names = toolUses, toolNames.taken()
 	res := r.end(why, gone || at.callerGone(), u)
 	res.lengthStop = lengthStop(finishReason(stopReason), answered)

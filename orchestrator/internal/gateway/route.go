@@ -146,7 +146,7 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if cl.hold != nil {
 		cl.price = s.price(role.alias)
-		in, out := s.estimateParts(cl, role)
+		in, out := s.attemptParts(cl, role)
 		if !cl.runs.cover(cl.hold, spendOf(in, out, cl.price), cl.price) {
 			s.log.Info("deployment skipped: run budget", "request_id", cl.id, "deployment", d.ID)
 			return false
@@ -163,15 +163,12 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if res.upstreamOK && (!res.answered || res.code == errOverloaded.code) {
 		// the reply was discarded: charge the attempt what it reserved (settled in record)
-		in, out := s.estimateParts(cl, role)
+		in, out := s.attemptParts(cl, role)
 		tokens := in + out
 		if res.hungUp {
-			tokens, in, out = res.usage.total(), 0, 0
-			if res.usage.input != nil {
-				in = *res.usage.input
-			}
-			if res.usage.output != nil {
-				out = *res.usage.output
+			tokens = res.usage.total()
+			if cl.hold != nil {
+				in, out = cl.hold.charge(res.usage)
 			}
 		}
 		if cl.hold != nil {

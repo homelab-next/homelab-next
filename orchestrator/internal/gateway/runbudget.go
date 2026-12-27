@@ -97,7 +97,6 @@ type runState struct {
 	wrapCalls   int64  // tool calls emitted by wrap-up replies
 	reason      string // the budget the last wrap-up call was for
 	closed      bool   // a wrap-up reply broke its bounds: every further call is refused
-	openTools   int    // calls in flight whose reply may emit tool calls
 	open        int
 	expires     time.Time // the latest exp of a token seen for the trace
 }
@@ -112,11 +111,14 @@ type runHold struct {
 	done    bool
 
 	wrap bool // this call is served in wrap-up
+	turn bool // and takes one of the run's wrap-up turns
+	// maxTokens is the max_tokens to send for a call that named none and whose budget has less
+	// room than it would else reserve; 0 to send nothing
+	maxTokens int64
 	// strip: the request is sent without tools; narrow: only those of allowed stay
 	strip, narrow bool
 	allowed       []string // the tools a wrap-up reply may call
 	serialOnly    bool     // parallel_tool_calls: false
-	offers        bool     // counted in openTools
 }
 
 // runBudgets holds every run's counters.
@@ -172,17 +174,40 @@ func (r *runBudgets) state(traceID string, expires time.Time) *runState {
 	return st
 }
 
-// margin is what token and cost budgets keep back for wrap-up: the reserve of input tokens, of
-// output tokens, and the cost of that many.
-func (r *runBudgets) margin(per float64) spend {
+// margin is what b's token and cost budgets keep back for wrap-up: the reserve of input tokens,
+// of output tokens, and the cost of that many, each at most a quarter of its budget.
+func (r *runBudgets) margin(b *trace.Budgets, per float64) spend {
 	m := spendOf(int(min(r.reserve, maxEstimate)), 0, per)
-	m.out = m.in
+	m.out = min(m.in, max(b.MaxOutputTokens/4, 0))
+	m.in = min(m.in, max(b.MaxInputTokens/4, 0))
+	if b.MaxCost != nil {
+		m.cost = min(m.cost, max(int64(*b.MaxCost)/4, 0))
+	}
 	return m
 }
 
-// admit reserves res for one call of the run, or refuses it. per is the requested role's cost,
-// offers whether the request carries tools. remaining is HeaderBudgetRemaining's value.
-func (r *runBudgets) admit(t *runTrace, res spend, per float64, offers bool) (h *runHold, remaining string, refusal *apiError) {
+// room is how many output tokens a call of in input tokens still has beside used, keeping back
+// margin.
+func room(b *trace.Budgets, used, margin spend, in int, per float64) int64 {
+	n := min(b.MaxOutputTokens-margin.out-used.out, maxEstimate)
+	if b.MaxCost != nil && per > 0 {
+		left := float64(int64(*b.MaxCost) - margin.cost - used.cost)
+		n = min(n, int64(max(min(left/(per*1000), maxEstimate), 0))-int64(in))
+	}
+	for n > 0 && over(b, used, spendOf(in, int(n), per), margin) != "" {
+		n-- // the cost of a reservation is rounded up
+	}
+	return max(n, 0)
+}
+
+// admit reserves in and out tokens for one call of the run, or refuses it. choices is 0 for a
+// call that names its output limit; else out is what would be reserved for that many choices,
+// and is clamped to what the run has room for. per is the requested role's cost, offers whether
+// the request carries tools. remaining is HeaderBudgetRemaining's value.
+//
+// A call needs wrap-up when what the run has really spent leaves no room for it; one that only
+// the reservations of calls in flight leave no room for is served in wrap-up and takes no turn.
+func (r *runBudgets) admit(t *runTrace, in, out int, choices int64, per float64, offers bool) (h *runHold, remaining string, refusal *apiError) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	st := r.state(t.TraceID, t.Expires)
@@ -191,31 +216,47 @@ func (r *runBudgets) admit(t *runTrace, res spend, per float64, offers bool) (h 
 	}
 	b := t.Budgets
 	used := st.spent.add(st.held)
-	toolsSpent := st.toolCalls >= b.MaxToolCalls
-	dim := ""
-	if toolsSpent {
-		dim = budgetToolCalls
-	} else {
-		dim = over(&b, used, res, r.margin(per))
+	res := spendOf(in, out, per)
+	least := res // what must fit at all
+	if choices > 0 {
+		least = spendOf(in, int(min(int64(out), choices)), per)
 	}
-	wrap := dim != ""
-	refuse := func(dim string) (*runHold, string, *apiError) {
-		return nil, remainingOf(&b, st), runBudgetRefusal(&b, st, dim)
+	margin := r.margin(&b, per)
+	dim, needs := budgetToolCalls, st.toolCalls >= b.MaxToolCalls
+	if !needs {
+		dim = over(&b, st.spent, least, margin)
+		needs = dim != ""
 	}
-	// after wrap-up: every turn taken, or a reply that broke its bounds
-	if st.closed || st.wrapTurns >= r.turns && (st.wrapTurns > 0 || wrap) {
-		if st.reason != "" {
-			dim = st.reason
-		}
-		return refuse(dim)
+	wrap := needs
+	if !wrap {
+		dim = over(&b, used, least, margin)
+		wrap = dim != ""
 	}
-	if hard := over(&b, used, res, spend{}); hard != "" {
-		return refuse(hard)
+	refuse := func(dim string, held bool) (*runHold, string, *apiError) {
+		return nil, remainingOf(&b, st), runBudgetRefusal(&b, st, dim, held)
 	}
-	h = &runHold{st: st, budgets: b, asked: res, held: res, wrap: wrap}
+	// after wrap-up: a reply that broke its bounds, or every turn taken by a call that needs one
 	switch {
-	case wrap:
-		st.wrapTurns++
+	case st.closed:
+		return refuse(st.reason, false)
+	case needs && st.wrapTurns >= r.turns:
+		return refuse(dim, false)
+	}
+	if hard := over(&b, used, least, spend{}); hard != "" {
+		return refuse(hard, over(&b, st.spent, least, spend{}) == "")
+	}
+	h = &runHold{st: st, budgets: b, wrap: wrap, turn: needs}
+	if wrap {
+		margin = spend{}
+	}
+	if choices > 0 {
+		if left := room(&b, used, margin, in, per); left < int64(out) {
+			h.maxTokens = max(left/choices, 1)
+			res = spendOf(in, int(h.maxTokens*choices), per)
+		}
+	}
+	h.asked, h.held = res, res
+	if wrap {
 		st.reason = dim
 		h.allowed = b.WrapUpTools
 		if h.allowed == nil {
@@ -225,19 +266,31 @@ func (r *runBudgets) admit(t *runTrace, res spend, per float64, offers bool) (h 
 			h.allowed = nil
 		}
 		h.narrow, h.strip = true, len(h.allowed) == 0
-	case offers && b.MaxToolCalls-st.toolCalls < parallelOffBelow && st.openTools > 0:
-		// near the limit one reply at a time may call tools: two in flight would pass it by two
-		// replies' calls, not one
-		h.strip = true
 	}
+	if needs {
+		st.wrapTurns++
+	}
+	// near the limit each reply may hold one call: the run passes it by at most one reply a
+	// call in flight
 	h.serialOnly = offers && b.MaxToolCalls-st.toolCalls < parallelOffBelow
-	h.offers = offers && !h.strip
 	st.held = st.held.add(res)
 	st.open++
-	if h.offers {
-		st.openTools++
-	}
 	return h, remainingOf(&b, st), nil
+}
+
+// charge is what a reply that reported u is charged on the run: what it reserved where u reports
+// no count, and no less than that where the count is the gateway's estimate or not the last one.
+func (h *runHold) charge(u tokenUsage) (in, out int) {
+	of := func(v *int, asked int64) int {
+		switch {
+		case v == nil:
+			return int(asked)
+		case u.estimated || u.partial:
+			return max(*v, int(asked))
+		}
+		return *v
+	}
+	return of(u.input, h.asked.in), of(u.output, h.asked.out)
 }
 
 func wrapUpCalls(b *trace.Budgets) int64 {
@@ -258,7 +311,7 @@ func (r *runBudgets) cover(h *runHold, res spend, per float64) bool {
 	}
 	margin := spend{}
 	if !h.wrap {
-		margin = r.margin(per)
+		margin = r.margin(&h.budgets, per)
 	}
 	if over(&h.budgets, h.st.spent.add(h.st.held).sub(h.held), want, margin) != "" {
 		return false
@@ -278,7 +331,11 @@ func (r *runBudgets) refusalAfter(h *runHold) *apiError {
 		used = used.sub(h.held)
 	}
 	if dim := over(&h.budgets, used, h.asked, spend{}); dim != "" {
-		return runBudgetRefusal(&h.budgets, h.st, dim)
+		others := h.st.held
+		if !h.done {
+			others = others.sub(h.held)
+		}
+		return runBudgetRefusal(&h.budgets, h.st, dim, others != spend{} && over(&h.budgets, h.st.spent, h.asked, spend{}) == "")
 	}
 	return nil
 }
@@ -295,9 +352,6 @@ func (r *runBudgets) drop(h *runHold) {
 	h.done = true
 	h.st.held = h.st.held.sub(h.held)
 	h.st.open--
-	if h.offers {
-		h.st.openTools--
-	}
 }
 
 // release takes back the reservation of a call that no deployment served: it spends nothing,
@@ -309,7 +363,7 @@ func (r *runBudgets) release(h *runHold) {
 		return
 	}
 	r.drop(h)
-	if h.wrap {
+	if h.turn {
 		h.st.wrapTurns--
 	}
 }
@@ -365,29 +419,32 @@ func usd(micro int64) string {
 }
 
 // runBudgetRefusal is the 403 of decision 7: it names the budget, its limit and what is used.
-// The message repeats them, which is all a Messages SDK may keep.
-func runBudgetRefusal(b *trace.Budgets, st *runState, dim string) *apiError {
-	used := st.spent.add(st.held)
+// The message repeats them, which is all a Messages SDK may keep. held: only the reservations of
+// calls in flight leave no room, and the message says so.
+func runBudgetRefusal(b *trace.Budgets, st *runState, dim string, held bool) *apiError {
 	var limit, have string
 	switch dim {
 	case budgetInputTokens:
-		limit, have = fmt.Sprint(b.MaxInputTokens), fmt.Sprint(used.in)
+		limit, have = fmt.Sprint(b.MaxInputTokens), fmt.Sprint(st.spent.in)
 	case budgetOutputTokens:
-		limit, have = fmt.Sprint(b.MaxOutputTokens), fmt.Sprint(used.out)
+		limit, have = fmt.Sprint(b.MaxOutputTokens), fmt.Sprint(st.spent.out)
 	case budgetCostUSD:
 		var m int64
 		if b.MaxCost != nil {
 			m = int64(*b.MaxCost)
 		}
-		limit, have = usd(m), usd(used.cost)
+		limit, have = usd(m), usd(st.spent.cost)
 	default:
 		dim = budgetToolCalls
 		limit, have = fmt.Sprint(b.MaxToolCalls), fmt.Sprint(st.toolCalls)
 	}
+	why := "the run's budget is spent, and waiting does not help"
+	if held {
+		why = "calls of the run in flight hold the rest of the budget"
+	}
 	return &apiError{status: http.StatusForbidden, typ: "permission_error", code: codeRunBudgetExhausted,
-		message: fmt.Sprintf("%s: budget %s, limit %s, used %s: the run's budget is spent, and waiting does not help",
-			codeRunBudgetExhausted, dim, limit, have),
-		extra: map[string]any{"budget": dim, "limit": json.Number(limit), "used": json.Number(have)}}
+		message: fmt.Sprintf("%s: budget %s, limit %s, used %s: %s", codeRunBudgetExhausted, dim, limit, have, why),
+		extra:   map[string]any{"budget": dim, "limit": json.Number(limit), "used": json.Number(have)}}
 }
 
 // ---- the request body ----

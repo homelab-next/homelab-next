@@ -205,18 +205,25 @@ has no budget and is served as before.
   `cost_usd` or `tool_calls`), `limit` and `used`. Never 429: waiting does not help. Every model
   call of a run carries `X-HNX-Budget-Remaining`, for example
   `input_tokens=900, output_tokens=64, tool_calls=3, cost_usd=1.25` (cost only with a cost budget).
-- **Overshoot.** A run passes its tool budget by at most the calls of one reply, once fewer than 4
-  calls are left: then `parallel_tool_calls: false` is sent, and a second call in flight is sent
-  no tools. Further from the limit, concurrent replies of one run can each add their calls. Token
-  counts can pass a limit by what one reply used beyond its reservation, so send `max_tokens`:
-  without it the role's whole context is reserved.
+- **Overshoot.** With fewer than 4 tool calls left, `parallel_tool_calls: false` is sent, so a run
+  passes its tool budget by at most one reply for each call in flight. Further from the limit a
+  reply may hold several calls. Token counts can pass a limit by what one reply used beyond its
+  reservation.
+- **Output limit.** A call without `max_tokens` reserves the role's whole context. A verified run
+  with less room than that reserves what it has, outside the wrap-up reserve (inside it in
+  wrap-up), and sends it upstream as `max_tokens`, unless the smallest context window declared for
+  the role ends the reply before that.
+- **Unknown usage.** A reply without its final usage (a broken or abandoned stream, no `usage`)
+  is charged at least what it reserved.
+- **Calls in flight.** A call that only their reservations leave no room for is served in
+  wrap-up and takes no turn, or is refused with a message that says so.
 - **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
   `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
   (`finding.file`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
   all. Their records say `budget_phase: wrap-up`. A call of another tool, or one too many, ends it
-  and is recorded `wrap_up_violation`. Then the run is refused.
-- **The reserve** is `run_wrap_up_reserve_tokens` (4096): a token budget smaller than that puts
-  every call in wrap-up. A role without `cost_per_1k_tokens` costs nothing.
+  and is recorded `wrap_up_violation`, and the run is refused. Once the turns are taken, a call that
+  needs wrap-up is refused; a smaller one that fits outside the reserve is still served.
+- **The reserve** is `run_wrap_up_reserve_tokens` (4096), at most a quarter of each budget. A role without `cost_per_1k_tokens` costs nothing.
 - **The spec** may set `wrap_up_turns` (0 to 16) and `wrap_up_reserve_tokens` in `run_tokens`.
 - **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what
   holds then. At most 65536 runs are held. When full, only runs whose token has expired are

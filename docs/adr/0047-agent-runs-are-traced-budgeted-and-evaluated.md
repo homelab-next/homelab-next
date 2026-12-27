@@ -251,12 +251,16 @@ Context).
      count of broker requests are independent, and each is held to `max_tool_calls`; neither sums
      the other. A Code Mode call is one emission at the gateway and many requests at the broker,
      and each enforcer holds its own count to the limit.
-   - **Overshoot is bounded by one reply.** The gateway counts a reply's tool calls only once the
-     reply is in, and the runtime executes them, so a run can pass `max_tool_calls` by at most the
-     tool calls of its last reply. Calls to non-broker MCP servers (the motivating lake queries)
-     have no second enforcer, so that bound is the bound. Once fewer than 4 tool calls remain, the
-     gateway sets `parallel_tool_calls: false` upstream where the protocol has it, which narrows the
-     bound to one call on engines that honour it.
+   - **Overshoot is bounded by one reply for each call in flight.** The gateway counts a reply's
+     tool calls only once the reply is in, and the runtime executes them, so a run can pass
+     `max_tool_calls` by at most the tool calls of the replies of its calls in flight. Calls to
+     non-broker MCP servers (the motivating lake queries) have no second enforcer, so that bound is
+     the bound. Once fewer than 4 tool calls remain, the gateway sets `parallel_tool_calls: false`
+     upstream where the protocol has it, which narrows each of those replies to one call on engines
+     that honour it. No call in flight loses its tools for this.
+   - **A call that names no output limit.** For a verified run whose budget has less room than
+     admission would reserve, the reservation is clamped to what the budget still has outside the
+     wrap-up reserve (inside it in wrap-up), and that number is sent upstream as `max_tokens`.
    - **One budget for the run.** A run's budget covers all of its attempts and any cloud re-run
      (decision 1), so a fallback never starts with a fresh budget. The counters live in gateway
      memory and are lost on a gateway restart. Decision 8 is the backstop.
@@ -273,7 +277,8 @@ Context).
      `wrap_up_calls` allowance (default 2), never against `max_tool_calls`, so a run past its tool
      budget can still file its finding and a recalled agent can still ack. Token and cost budgets
      reserve `wrap_up_reserve_tokens` (default 4,096) off their limit for the same purpose: a call
-     that would eat into the reserve is served in wrap-up.
+     that would eat into the reserve is served in wrap-up. What is kept back is at most a quarter
+     of each budget, so a small budget does not start in wrap-up.
    - **A wrap-up violation ends wrap-up.** A wrap-up reply that carries a tool call outside
      `wrap_up_tools` (an engine that ignores the narrowed list) ends wrap-up at once: the next call
      is refused, and the usage record is marked `wrap_up_violation`.
@@ -499,7 +504,9 @@ Context).
 13. **ADR-0038, ADR-0025 and ADR-0042 are amended.**
     - **ADR-0038, decision 3.** The gateway replaces only `model` in a request, except in wrap-up
       (decision 7), where it narrows `tools` to `wrap_up_tools` and sets `tool_choice` to `auto`,
-      and when few tool calls remain (decision 6), where it sets `parallel_tool_calls: false`. It
+      when few tool calls remain (decision 6), where it sets `parallel_tool_calls: false`, and for a
+      verified run's call that names no output limit and has less room than it would reserve
+      (decision 6), where it sets `max_tokens`. It
       forwards no caller header, and sends its own `traceparent` to local deployments only
       (decision 2).
     - **ADR-0038, decision 4.** The refusal order gains these steps:
@@ -638,7 +645,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
      auto`, and the call after wrap-up is refused;
    - a run past its tool budget files its finding in wrap-up;
    - a wrap-up reply carrying another tool call ends wrap-up and is recorded `wrap_up_violation`;
-   - overshoot never exceeds one reply's tool calls;
+   - overshoot never exceeds one reply's tool calls for each call in flight;
    - a fallback spends the same budget.
 5. **Broker.** The broker accepts `trace` and the run token, audits `trace_id` and
    `trace_verified`, counts broker requests per trace, and caps a Code Mode token's `max_calls` at

@@ -134,6 +134,7 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 	if !st.haveUsage {
 		u = estimateUsage(cl, st.contentBytes)
 	}
+	u.partial = !st.haveUsage || !st.whole()
 	cl.emitted, cl.names = st.tools.n, st.names.taken()
 	res := r.end(why, gone || at.callerGone(), u)
 	res.toolCalls = st.tools.n
