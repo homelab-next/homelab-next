@@ -32,6 +32,8 @@ from typing import Any, NamedTuple
 from .. import _wrap_up
 
 __all__ = [
+    "AUDIENCE_BROKER",
+    "AUDIENCE_GATEWAY",
     "DEADLINE_GRACE_S",
     "MAX_SKEW_S",
     "MAX_TOKEN_CHARS",
@@ -56,6 +58,9 @@ __all__ = [
 RUN_TOKEN_HEADER = "X-HNX-Run-Token"
 #: the W3C Trace Context header (ADR-0047 decision 1)
 TRACE_HEADER = "traceparent"
+#: the two verifiers' service ids: the gateway's token names a key alias, the broker's none
+AUDIENCE_GATEWAY = "svc:llm-gateway"
+AUDIENCE_BROKER = "svc:broker"
 
 RUN_FORMAT = "hnxrun1"
 #: ``exp`` is the run's deadline plus this (decision 5)
@@ -136,7 +141,7 @@ def _hex_id(value: Any, length: int) -> bool:
 
 def parse_traceparent(value: Any) -> Traceparent:
     """``00-<trace-id>-<span-id>-<flags>`` exactly; anything else is refused, never repaired."""
-    if not isinstance(value, str) or len(value) != 55:
+    if not isinstance(value, str) or not value.isascii() or len(value) != 55:
         raise TraceError("malformed")
     parts = value.split("-")
     if [len(p) for p in parts] != [2, 32, 16, 2]:
@@ -266,8 +271,12 @@ def mint_run_token(
     now: float,
     key_alias: str | None = None,
 ) -> str:
-    """The token of one run for one verifier. ``key_alias`` is set for the gateway audience only;
-    ``exp`` is ``deadline`` plus :data:`DEADLINE_GRACE_S`."""
+    """The token of one run for one verifier. ``key_alias`` is required for the gateway's audience
+    and refused for the broker's; ``exp`` is ``deadline`` plus :data:`DEADLINE_GRACE_S`."""
+    if (aud == AUDIENCE_GATEWAY and key_alias is None) or (
+        aud == AUDIENCE_BROKER and key_alias is not None
+    ):
+        raise TraceError("bad-claims")
     claims: dict[str, Any] = {
         "aud": aud,
         "kid": kid,
@@ -287,6 +296,10 @@ def mint_run_token(
     return token
 
 
+def _no_constant(_: str) -> None:
+    raise ValueError("NaN and Infinity are not JSON")
+
+
 def _decode(token: Any) -> tuple[str, str, bytes, dict[str, Any]] | None:
     """``(signed, mac, payload, claims)`` of a token of the right shape, not yet verified."""
     if not isinstance(token, str) or len(token) > MAX_TOKEN_CHARS:
@@ -299,7 +312,7 @@ def _decode(token: Any) -> tuple[str, str, bytes, dict[str, Any]] | None:
         return None
     try:
         payload = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
-        claims = json.loads(payload.decode("ascii"))
+        claims = json.loads(payload.decode("ascii"), parse_constant=_no_constant)
     except (binascii.Error, ValueError, RecursionError):
         return None  # the decoder's error holds the input: it is dropped here
     if _b64(payload) != body or not isinstance(claims, dict):

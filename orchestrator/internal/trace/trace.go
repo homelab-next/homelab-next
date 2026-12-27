@@ -78,7 +78,7 @@ type Traceparent struct {
 // shape with another version is unknown-version, whatever its fields hold.
 func ParseTraceparent(value string) (Traceparent, error) {
 	const spanAt, flagsAt = 3 + traceIDChars + 1, 3 + traceIDChars + 1 + spanIDChars + 1
-	if len(value) != traceparentChars || strings.Count(value, "-") != 3 ||
+	if len(value) != traceparentChars || !ascii([]byte(value)) || strings.Count(value, "-") != 3 ||
 		value[2] != '-' || value[spanAt-1] != '-' || value[flagsAt-1] != '-' {
 		return Traceparent{}, refuse(CodeMalformed)
 	}
