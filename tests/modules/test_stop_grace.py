@@ -32,7 +32,7 @@ APPLICATION_IMAGES = frozenset(
     {("caddy", "caddy"), ("caddy", "auth-proxy"), ("context", "context"), ("gateway", "gateway")}
     | {("stackstorm", f"st2{n}") for n in (
         "api", "auth", "stream", "scheduler", "workflowengine", "actionrunner", "rulesengine", "timersengine",
-        "garbagecollector", "web")}
+        "garbagecollector", "notifier", "web")}
 )  # fmt: skip
 # every service the rule finds today: a change that hides one from the test fails here
 EXPECTED = frozenset(
