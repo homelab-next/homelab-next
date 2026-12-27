@@ -60,7 +60,7 @@ def test_the_three_criteria_have_a_cadence_and_a_control_and_are_well_formed():
     for c in CRITERIA:
         assert not criterion_problems(c, "core-recovery", set())
         assert c["positive_control"]["fixture"]
-    assert len(schedule(CRITERIA)) == 1  # one unit, hourly
+    assert len(schedule(CRITERIA)) == 1  # one unit, daily
 
 
 @pytest.mark.parametrize("criterion", ["restores", "targets", "exports"])
@@ -166,3 +166,69 @@ def test_a_time_written_with_an_offset_of_zero_reads_and_a_little_skew_is_allowe
     assert (
         drills.judge(row, now, datetime.timedelta(days=30), datetime.timedelta(days=90))[0] == "ok"
     )
+
+
+DUMPS = MODULE / "checks" / "recovery-dumps.py"
+STALE_DUMP = ROOT / "tests" / "recovery" / "fixtures" / "stale-dump"
+
+
+def dumps_check(folder) -> tuple[int, str]:
+    done = subprocess.run(
+        [sys.executable, str(DUMPS), "--fixture", str(folder)],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+@pytest.fixture
+def dumped(tmp_path):
+    """The stale-dump fixture with a young dump: the criterion passes."""
+    shutil.copytree(STALE_DUMP, tmp_path / "dumped")
+    (tmp_path / "dumped" / "now").write_text("2026-11-20T13:00:00Z\n")
+    return tmp_path / "dumped"
+
+
+def test_the_dumps_criterion_is_well_formed_and_its_control_is_caught():
+    (c,) = [c for c in ALL if c["id"] == "core-recovery/dumps-current"]
+    assert not criterion_problems(c, "core-recovery", set())
+    report = run_controls([c], build(ROOT), ROOT)
+    assert report.exit_code == 0 and report.caught == [c["id"]], report.lines()
+    rc, out = dumps_check(STALE_DUMP)
+    assert rc == 1 and "TOO-OLD" in out, out
+
+
+def test_a_young_dump_passes(dumped):
+    rc, out = dumps_check(dumped)
+    assert rc == 0, out
+
+
+@pytest.mark.parametrize(
+    "break_it",
+    ["no-folder", "empty-folder", "not-json", "no-registry", "no-entry", "two-manifests"],
+)
+def test_what_the_dumps_check_cannot_judge_is_never_a_pass(dumped, break_it):
+    folder, registry = dumped / "manifests", dumped / "services.yml"
+    if break_it in ("no-folder", "empty-folder"):
+        shutil.rmtree(folder)
+        if break_it == "empty-folder":
+            folder.mkdir()
+    elif break_it == "not-json":
+        (folder / "other.json").write_text("{")
+    elif break_it == "no-registry":
+        registry.unlink()
+    elif break_it == "no-entry":
+        doc = yaml.safe_load(registry.read_text())
+        del doc["services"]["tracker"]["recovery"]
+        registry.write_text(yaml.safe_dump(doc))
+    else:
+        shutil.copy(folder / "tracker.json", folder / "again.json")
+    rc, out = dumps_check(dumped)
+    assert rc == 100, out
+
+
+def test_a_bad_dump_fails_even_beside_an_unreadable_file(dumped):
+    (dumped / "now").write_text("2026-11-22T12:00:00Z\n")
+    (dumped / "manifests" / "other.json").write_text("{")
+    assert dumps_check(dumped)[0] == 1

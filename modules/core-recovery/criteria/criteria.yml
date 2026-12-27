@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Criteria of the core-recovery module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0042
 # decision 4: F-10, F-14 and X-07 of the checklist; decision 10: end of life). Exit 0 is a pass, 1 a
-# fail, 100 could not measure. They run from a homelabnext checkout; the first three read the backup
-# host's drill records, so they run on that host. Anywhere else is "could not measure", never a pass.
+# fail, 100 could not measure. They run from a homelabnext checkout; the role core_recovery installs
+# all but the last on the backup host, where the drill records are. Anywhere else is "could not measure", never a pass.
 criteria:
   - id: core-recovery/restores-proven
-    cadence: "*-*-* *:23:00 UTC"
+    cadence: "*-*-* 14:23:00 UTC"
     statement: Every guest that must be drilled was verified in a restore drill within 90 days, and none failed since.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run core-recovery/recovery-drills --criterion restores
@@ -15,7 +15,7 @@ criteria:
       Run the restore drill for the named guest and fix what it reports. A backup that was never
       restored is not a proven backup.
   - id: core-recovery/recovery-targets-met
-    cadence: "*-*-* *:23:00 UTC"
+    cadence: "*-*-* 14:23:00 UTC"
     statement: Every recovery entry names its export job, and the drill that restored it took no longer than its rto.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run core-recovery/recovery-drills --criterion targets
@@ -25,7 +25,7 @@ criteria:
       Make the restore faster (a smaller guest, a faster store) or record the longer rto the lab
       accepts on the entry, then drill again.
   - id: core-recovery/exports-exercised
-    cadence: "*-*-* *:23:00 UTC"
+    cadence: "*-*-* 14:23:00 UTC"
     statement: A restore drill within 90 days found and verified the application export of every recovery entry.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run core-recovery/recovery-drills --criterion exports
@@ -34,6 +34,17 @@ criteria:
     remediation: >-
       Check the export timer on the guest, then run a restore drill. An export hook that was never
       exercised cannot be relied on to leave the product.
+  - id: core-recovery/dumps-current
+    cadence: "*-*-* 14:23:00 UTC"
+    statement: Every recovery entry of the registry has a dump by its method, younger than its rpo.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run core-recovery/recovery-dumps
+    expected: >-
+      exit 0; the recovery half of X-02 only. That every stateful row has an entry, and that the
+      registry's rows match the live listeners, are not judged
+    positive_control: {fixture: tests/recovery/fixtures/stale-dump}
+    remediation: >-
+      Run the export job on the guest and fix what it reports, then hand its manifest to the check.
   - id: core-recovery/engines-supported
     cadence: "*-*-* 06:23:00 UTC"
     statement: No pinned data engine is past its end of support unaccepted, and each was looked up.

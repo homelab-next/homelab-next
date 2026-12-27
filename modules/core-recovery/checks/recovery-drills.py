@@ -25,6 +25,7 @@ check, so it is 100 here.  ``--fixture DIR`` reads ``drills.json``, ``services.y
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -44,9 +45,12 @@ def guests(path: Path) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="recovery-drills", description=__doc__.split("\n")[0])
     ap.add_argument("--criterion", required=True, choices=["restores", "targets", "exports"])
-    ap.add_argument("--records", default=RECORDS, type=Path)
-    ap.add_argument("--registry", default=f"{CONFIG}/services.yml", type=Path)
-    ap.add_argument("--guests", default=f"{CONFIG}/required-guests.txt", type=Path)
+    # the installed unit names its own copy of the records and the role's folder of site files
+    records = os.environ.get("HNX_DRILL_RECORDS") or RECORDS
+    config = os.environ.get("HNX_RECOVERY_CONFIG") or CONFIG
+    ap.add_argument("--records", default=records, type=Path)
+    ap.add_argument("--registry", default=f"{config}/services.yml", type=Path)
+    ap.add_argument("--guests", default=f"{config}/required-guests.txt", type=Path)
     ap.add_argument("--fixture", type=Path, help="a directory to judge instead of the lab's files")
     args = ap.parse_args(argv)
     now: list[str] = []
@@ -56,6 +60,11 @@ def main(argv: list[str] | None = None) -> int:
             args.registry = args.fixture / "services.yml"
             args.guests = args.fixture / "required-guests.txt"
             now = ["--now", (args.fixture / "now").read_text(encoding="utf-8").strip()]
+        # what the installed unit hands over in place of a records file that is not there
+        with args.records.open("rb") as fh:
+            head = fh.read(200).decode(errors="replace")
+        if head.startswith("not read: "):
+            raise ValueError(head)
         command = ["check", "--records", str(args.records), "--max-age", "90d", *now]
         if args.criterion == "restores":
             # without the list, a guest that was never drilled is simply absent and would pass

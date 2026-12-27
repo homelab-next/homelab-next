@@ -2443,6 +2443,7 @@
         "timer:compose_app/export-watch-load",
         "timer:compose_app/export-watch-report",
         "timer:context/reindex",
+        "timer:core_recovery/core-recovery",
         "timer:daily_brief/daily-brief-run",
         "timer:drift_check/hnx-drift-check",
         "timer:garage/hnx-garage-scrub-metrics",
@@ -3514,6 +3515,33 @@
       "owner": "platform",
       "path": "modules/core-recovery/checks/recovery-drills.py",
       "purpose": "Judge the restore drill records for one of F-10, F-14 or X-07, from the lab's records or a fixture.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every entry has a dump by its method, younger than its rpo",
+        "1": "a dump is missing, too old or written by another method",
+        "100": "could not measure (a file is missing or cannot be read, no entry, or an entry nothing can judge)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "recovery-dumps",
+      "input_args": [
+        "--registry",
+        "--manifests"
+      ],
+      "inputs": "the service registry and the export manifests",
+      "invariant": [
+        "core-recovery/dumps-current"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per recovery entry",
+      "owner": "platform",
+      "path": "modules/core-recovery/checks/recovery-dumps.py",
+      "purpose": "Fail when a recovery entry of the registry has no current dump by its method (the recovery half of X-02).",
       "status": "active",
       "trigger": [
         "manual"

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Takes away what main installed, and nothing else: the results group and directories, the last-run
+# writer and an account this role did not make are shared or someone else's and stay.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Look for the timer
+  ansible.builtin.stat:
+    path: "{{ core_recovery_unit_dir }}/{{ core_recovery_timer }}"
+  register: core_recovery_timer_file
+
+- name: Stop and disable the timer
+  ansible.builtin.command:
+    argv: ["{{ core_recovery_systemctl_cli }}", disable, --now, "{{ core_recovery_timer }}"]
+  when: core_recovery_timer_file.stat.exists
+  changed_when: true
+
+- name: Remove the units, the checks, the site's two files and the results
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ core_recovery_unit_dir }}/{{ core_recovery_timer }}"
+    - "{{ core_recovery_unit_dir }}/{{ core_recovery_unit }}"
+    - "{{ core_recovery_root_dir }}"
+    - "{{ core_recovery_registry_file }}"
+    - "{{ core_recovery_guests_file }}"
+    - "{{ core_recovery_results_file }}"
+
+- name: Reload systemd (units removed)
+  ansible.builtin.command:
+    argv: ["{{ core_recovery_systemctl_cli }}", daemon-reload]
+  when: core_recovery_timer_file.stat.exists
+  changed_when: true
+
+- name: Look for the unit's account
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ core_recovery_user }}"]
+  register: core_recovery_account
+  changed_when: false
+  failed_when: core_recovery_account.rc not in [0, 2]
+  check_mode: false
+
+- name: Remove the account this role made
+  ansible.builtin.user:
+    name: "{{ core_recovery_user }}"
+    state: absent
+  when: core_recovery_account.rc == 0 and core_recovery_account.stdout.split(':')[4] == core_recovery_marker

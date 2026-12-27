@@ -2,27 +2,44 @@
 # core-recovery
 
 The recovery criteria of the core ([ADR-0042](../../docs/adr/0042-restores-are-tested-and-the-lab-can-cold-start.md)
-decision 4). A core module: every site has it. It adds no guest, service or role.
+decision 4). A core module: every site has it. It adds no guest or service.
 
 | Criterion | Passes when |
 |---|---|
 | `core-recovery/restores-proven` (F-10) | every listed guest was verified in a drill within 90 days |
 | `core-recovery/recovery-targets-met` (F-14) | each `recovery` entry's export was restored and the drill's time is within its `rto` |
 | `core-recovery/exports-exercised` (X-07) | each `recovery` entry's export was verified in a drill within 90 days |
+| `core-recovery/dumps-current` (half of X-02) | each `recovery` entry has a dump by its method, younger than its `rpo` |
 | `core-recovery/engines-supported` | no pinned data engine is past its end of support, and every date was looked up |
 
-The first three run hourly, the last daily. Exit 100 (could not measure) when a file it needs is missing; that is never a pass.
+All run daily. Exit 100 (could not measure) when a check cannot judge; that is never a pass.
 
-## What the site provides
+## On the backup host
 
-On the host that runs them, which must have a homelabnext checkout as the runner's root:
+The role `core_recovery` runs all but the last as a daily timer (14:23 UTC). Off by default. Set on
+the backup host, which must carry hnx (`/opt/hnx`):
 
-- `/var/lib/homelabnext/restore-drill/drills.json`: written by the `restore_drill` role.
-- `/etc/hnx-modules/core-recovery/services.yml`: the site's service registry.
-- `/etc/hnx-modules/core-recovery/required-guests.txt`: one guest id per line, the ids that must be drilled.
+```yaml
+core_recovery_logical_id: core-recovery
+core_recovery_schedule_enabled: true
+core_recovery_registry_src: /path/on/the/controller/services.yml
+core_recovery_required_guests: [app-01]   # the ids in drills.json that must have a drill
+core_recovery_manifests_dir: ""           # optional: export manifests, to judge dumps too
+```
 
-No role installs these two files or the schedule. The time judged by F-14 is the guest restore and
-its checks: no drill starts a service yet.
+It runs as `hnx-core-recovery`, reads the copy of `drills.json` that systemd hands it for the run
+(`LoadCredential`; no secret) and changes nothing but its results, `core-recovery.daily.json` in the criteria runner's results directory
+(`/var/lib/hnx-criteria/results`), where the hub's reader takes it. The role installs no reader and
+pages nothing (the drill pages on its own changes). `tasks_from: remove` takes it away.
+
+Dumps are judged only with `core_recovery_manifests_dir`. Nothing brings the manifests there: the
+site does, readable by the unit's account, one folder per registry host where two hosts run one
+application. Not judged by any of this: that every stateful row has a `recovery` entry, and that
+registry rows match live listeners.
+
+The time judged by F-14 is the guest restore and its checks: no drill starts a service yet.
+The end-of-life check is not run here: it reads the pins of a source tree, which a backup host
+does not hold.
 
 ## End of life
 
@@ -47,8 +64,8 @@ The shipped criterion names no selection.
 | `none-published` | ok for 180 days after `looked_up`, then "look again" (exit 100) |
 | nobody looked | "not looked up" (exit 100) |
 
-**No schedule is installed, so nothing here turns red on a site by itself.** Run the check, or
-schedule the register.
+**No role schedules this one, so it does not turn red on a site by itself.** Run the check, or
+schedule the register from a checkout.
 
 Read 2026-12-27, the check fails on two rows: **Elasticsearch 8.10** and **RabbitMQ 3.12**, neither
 accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12, Prometheus 3.15 and Prometheus 3.17.

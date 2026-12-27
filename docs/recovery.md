@@ -253,11 +253,11 @@ The drill records are kept by application name. Where rows on different hosts na
 `app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
 that green except giving each its own application name.
 
-**Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs the drill
-command hourly as three criteria: restores proven (F-10), recovery targets met (F-14) and export
-hooks exercised (X-07). They read the backup host's records, so they run there from a homelabnext
-checkout; its README lists the two files the site provides. A missing file is exit 100 (could not
-measure), never a pass. No role installs the schedule yet.
+**Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs these
+daily as criteria: restores proven (F-10), recovery targets met (F-14), export hooks exercised
+(X-07) and dumps current (the recovery half of X-02). Its role `core_recovery` installs them on the
+backup host, opt-in. A file that is missing or cannot be read is exit 100 (could not measure), never
+a pass.
 
 ## What this page does not say
 
