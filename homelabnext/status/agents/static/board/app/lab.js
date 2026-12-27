@@ -92,7 +92,10 @@
   const titled = (role, lens) => WV.t('role.' + role) + (lens ? ' ' + WV.word('lens', lens) : '');
   WV.slotTitle = (p) => (p.role ? titled(p.role, p.lens) : p.name);
   WV.agentName = (a) => (a.role ? titled(a.role, a.lens) : a.label);
-  WV.shortWho = (board, who) => (board.agents.has(who) ? WV.agentName(board.agents.get(who)) : who);
+  WV.shortWho = (board, who) => (board.agents.has(who) ? WV.agentName(board.agents.get(who)) : WV.hubId(who));
+  // A line about somebody who is no longer on the board names them without adapter.js's prefix.
+  const note = WV.Board.prototype.note;
+  WV.Board.prototype.note = function (e, ag) { note.call(this, e, ag || { role: '', label: WV.hubId(e.who) }); };
   WV.rackName = (rack) => rack.lane;
 
   // ---- engine and model: what was reported, or that nothing was ----

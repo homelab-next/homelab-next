@@ -163,8 +163,9 @@ def lab(store) -> None:
                 host="devbox",
                 engine="claude",
                 agent="zzagent",
-                kind="tool_end",
+                kind="tool_start",
                 tool="zztool",
+                outcome=None,
             )
         )
     events += [
@@ -185,14 +186,14 @@ def lab(store) -> None:
             engine="codex",
             tool="mcp__broker__request",
         ),
-        summary(1, session="dead-1", host="devbox", t=T0 - 3600, kind="tool_start", outcome=None),
+        summary(1, session="dead-1", host="zzhost", t=T0 - 3600, kind="tool_start", outcome=None),
     ]
     store.add(events, via="test")
 
 
 STATE = """
 JSON.stringify({
-  agents: A.live.agents.map((a) => [a.id, a.state, a.engine]),
+  agents: A.live.agents.map((a) => [a.id.replace(/^a~/, ''), a.state, a.engine]),
   slots: [...A.board.L.parts.values()].filter((p) => p.type === 'slot').map((p) => p.id),
   head: [$('st-tokens').textContent, $('st-phase').textContent],
 })
@@ -252,7 +253,8 @@ def test_hostile_names_are_shown_as_text(served, store):
     panels, injected, ticker = said["results"]
     assert injected == [0, 0]
     seen = " ".join([*json.loads(panels), ticker, *said["drawn"]])
-    assert HOSTILE in seen
+    for name in names:
+        assert f"{name}{HOSTILE}" in seen, name
 
 
 @in_jsdom
@@ -289,11 +291,21 @@ def test_the_detail_views_say_what_is_not_here(served, store):
         assert re.search(r"not on this board|read only", text), text
 
 
-def answer(next_: str, agents: str, events: str = "", *, reset: bool = False) -> dict:
-    """One answer of events.json: ``agents`` and the events' senders are one letter each."""
-    return {
+def answer(
+    next_: str,
+    agents: str,
+    events: str = "",
+    *,
+    reset: bool = False,
+    more: bool = False,
+    change: dict | None = None,
+) -> dict:
+    """One answer of events.json: ``agents`` and the events' senders are one letter each;
+    ``change`` sets fields of agents by their letter."""
+    doc = {
         "run": {"id": "now", "wave": "now", "status": "working", "lanes": [
-            {"id": "s:x", "title": "devbox", "after": ""}], "phases": [], "tokens": None,
+            {"id": "s:x", "title": "devbox", "after": ""},
+            {"id": "s:y", "title": "buildbox", "after": ""}], "phases": [], "tokens": None,
             "start": 0, "end": 0, "live": True},
         "agents": [
             {"id": a, "label": a, "role": "", "lens": "", "lane": "s:x", "phase": "", "model": "m",
@@ -306,18 +318,29 @@ def answer(next_: str, agents: str, events: str = "", *, reset: bool = False) ->
              "size": 0, "call": "Read", "say": {"key": "act.reads_files", "args": {}}}
             for n, a in enumerate(events)
         ],
-        "from": 0, "to": 0, "next": next_, "more": False, "reset": reset, "truncated": False,
+        "from": 0, "to": 0, "next": next_, "more": more, "reset": reset, "truncated": False,
     }  # fmt: skip
+    for agent in doc["agents"]:
+        agent.update((change or {}).get(agent["id"], {}))
+    return doc
 
 
-HELD = "A.live.agents.map((a) => a.id).join('') + ':' + A.live.events.map((e) => e.who).join('')"
+def asked_after(said: dict) -> list[str]:
+    return [a["url"].partition("after=")[2] for a in said["asked"] if "events.json" in a["url"]]
+
+
+HELD = "(A.live.agents.map((a) => a.id).join('') + ':' + A.live.events.map((e) => e.who).join('')).replace(/a~/g, '')"
+
+
+#: the page's clock a minute on
+LATER = ["eval", "{ const now = Date.now; Date.now = () => now() + 61000; } 0"]
 
 
 @in_jsdom
 def test_the_cursor_is_sent_back_as_it_came_and_who_joins_is_read_from_the_start(served):
     said = run(
         served,
-        [["timers", 100], *[step for _ in range(4) for step in (["eval", HELD], ["timers", 3000])]],
+        [["timers", 100], *[s for _ in range(4) for s in (["eval", HELD], LATER, ["timers", 3000])]],
         events=[
             answer("1.aa", "ab", "ab"),
             answer("2.aa", "a", "a"),  # b left
@@ -327,6 +350,110 @@ def test_the_cursor_is_sent_back_as_it_came_and_who_joins_is_read_from_the_start
             answer("9.bb", "c"),
         ],
     )  # fmt: skip
-    asked = [a["url"].partition("after=")[2] for a in said["asked"] if "events.json" in a["url"]]
+    asked = asked_after(said)
     assert asked[:5] == ["0", "1.aa", "2.aa", "0", "4.aa"]
-    assert said["results"] == ["ab:ab", "a:aba", "ab:aabb", "c:c"]
+    assert said["results"][::2] == ["ab:ab", "a:aba", "ab:aabb", "c:c"]
+
+
+@in_jsdom
+def test_who_joins_is_read_from_the_start_at_most_once_a_minute(served):
+    said = run(
+        served,
+        [["timers", 100], ["timers", 3000], ["timers", 3000], ["eval", HELD], ["timers", 3000],
+         LATER, ["timers", 3000]],
+        events=[
+            answer("1", "a", "a"),
+            answer("2", "ab"),  # b joins: from the start
+            answer("3", "ab", "ab"),
+            answer("4", "abc", "c"),  # c joins within the minute: the delta is taken
+            answer("5", "abc"),  # still within it
+            answer("6", "abc", "abcc"),  # a minute on: from the start, for c's older events
+        ],
+    )  # fmt: skip
+    assert asked_after(said) == ["0", "1", "0", "3", "4", "5", "0"]
+    assert said["results"][0] == "abc:abc"
+
+
+@in_jsdom
+def test_a_store_where_somebody_joins_on_every_page_is_still_read(served):
+    said = run(
+        served,
+        [["timers", 100], ["eval", HELD]],
+        events=[
+            answer("1", "a", "a", more=True),
+            answer("2", "ab", more=True),  # b joins: once more from the start
+            answer("3", "abc", "a", more=True),
+            answer("4", "abcd", "b", more=True),  # and no further restart
+            answer("5", "abcde", "c"),
+        ],
+    )
+    assert asked_after(said) == ["0", "1", "0", "3", "4"]
+    assert said["results"] == ["abcde:abc"]
+
+
+@in_jsdom
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("phase", "test"),
+        ("role", "check"),
+        ("lens", "security"),
+        ("label", "other"),
+        ("engine", "codex"),
+        ("lane", "s:y"),
+        ("runtime", "codex"),
+        ("host", "buildbox"),
+    ],
+)
+def test_a_changed_agent_is_drawn_anew(served, field, value):
+    seen = f"A.board.agents.get(A.live.agents[0].id)['{field}']"
+    said = run(
+        served,
+        [["timers", 100], ["timers", 3000], ["eval", seen]],
+        events=[answer("1", "a"), answer("2", "a", change={"a": {field: value}})],
+    )
+    assert said["results"] == ["buildbox" if field == "lane" else value]
+
+
+@in_jsdom
+def test_a_page_left_open_keeps_the_newest_20000_events(served):
+    held = """
+    WV.server('/api/agent?id=' + encodeURIComponent(A.live.agents[0].id))
+      .then((r) => r.json()).then((kept) => [A.live.events.length, kept.length])
+    """
+    said = run(
+        served,
+        [["timers", 100], ["eval", held], ["timers", 3000], ["eval", held]],
+        events=[answer("1", "a", "a" * 15000), answer("2", "a", "a" * 8000)],
+    )
+    assert said["results"] == [[15000, 15000], [20000, 20000]]
+
+
+@in_jsdom
+def test_a_session_may_be_called_what_the_page_calls_its_own_parts(served, store):
+    names = ("git", "desk", "gate", "owner")
+    store.add([summary(1, session=n, host="devbox", tool="Read") for n in names], via="test")
+    said = run(
+        served,
+        [
+            ["frames", 3],
+            ["eval", "A.live.agents.map((a) => A.board.agents.get(a.id).log.length)"],
+            ["eval", f"A.live.agents.filter((a) => {json.dumps(names)}.includes(a.id)).length"],
+            ["eval", "A.board.desk.steps"],
+        ],
+    )
+    assert said["results"] == [[1, 1, 1, 1], 0, 0]
+
+
+@in_jsdom
+def test_the_line_of_an_agent_that_left_the_board_shows_its_id_without_the_prefix(served):
+    first = answer("1", "ab", "ab")
+    for event in first["events"]:
+        event["kind"] = "web"  # a read has no line of its own
+    said = run(
+        served,
+        [["timers", 100], ["timers", 3000], ["frames", 3], ["eval", "$('ticker').textContent"]],
+        events=[first, answer("2", "a")],
+    )
+    (ticker,) = said["results"]
+    assert "b" in ticker and "~" not in ticker

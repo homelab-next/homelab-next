@@ -5,6 +5,12 @@
 'use strict';
 {
   const RUNS = '/board/runs.json', EVENTS = '/board/events.json', EVERY = 3000, WAIT = 20000, MOST_PAGES = 40;
+  // What a page left open keeps of the live run, and how often somebody joining may make it read everything again.
+  const MOST_HELD = 20000, REREAD = 60000;
+  // Every id of an agent from the hub gets a prefix, so that no session is taken for one of the page's own parts
+  // (`desk`, `git`, `gate`, `owner`). lab.js takes it off where an id is shown.
+  const OWN = 'a~', own = (id) => (id ? OWN + id : id);
+  WV.hubId = (id) => (id.startsWith(OWN) ? id.slice(OWN.length) : id);
   // The hub's states as the page's own code knows them; lab.js adds the word and the colour of each.
   const STATES = { working: 'running', waiting: 'idle', done: 'done', stuck: 'stuck', errored: 'lost' };
   const INFO = { project: '', demo: false, notes: [], devices: [], programs: [], gate_b: true, release: true };
@@ -16,7 +22,8 @@
   };
 
   // A tool without a part of the board keeps its name: it is aimed at a part that does not exist, so it has no trace.
-  function event(e) {
+  function event(sent) {
+    const e = { ...sent, who: own(sent.who) };
     if (e.kind === 'other' && e.target === 'm:broker') return { ...e, kind: 'precheck' };
     if (e.kind === 'other') return { ...e, kind: 'tool', target: 'tool' };
     if (e.kind === 'msg' && e.call && !e.target) return { ...e, target: 'tool' };
@@ -35,7 +42,7 @@
     }
     return {
       run: { ...doc.run, lanes: doc.run.lanes.map((l) => ({ id: names.get(l.id), title: '', after: '' })) },
-      agents: doc.agents.map((a) => ({ ...a, lane: names.get(a.lane), state: STATES[a.state] || 'stuck' })),
+      agents: doc.agents.map((a) => ({ ...a, id: own(a.id), parent: own(a.parent), lane: names.get(a.lane), state: STATES[a.state] || 'stuck' })),
       events: doc.events.map(event),
       notes: doc.truncated ? [{ key: 'note.truncated' }] : [],
     };
@@ -52,17 +59,17 @@
   // All of one run from its start, over as many answers as it takes. `first` is an answer that already starts there.
   // `stop` ends it between two of them.
   async function whole(run, stop = () => false, first = null) {
-    let doc = first || await ask(run, '0'), events = [], before = null;
+    let doc = first || await ask(run, '0'), events = [], before = null, again = true;
     for (let page = 0; page < MOST_PAGES; page++) {
       if (doc.reset) events = [];
-      else if (before && joined(doc, before)) {
+      else if (again && before && joined(doc, before)) {
         events = [];
-        before = null;
+        again = false; // once: where somebody joins on every page there would be no end
         doc = await ask(run, '0');
         continue;
       }
       events = events.concat(doc.events);
-      if (!doc.more) return { ...shape({ ...doc, events }), events: byTime(events.map(event)), next: doc.next, from: doc.from, to: doc.to };
+      if (!doc.more) return { ...shape({ ...doc, events }), events: byTime(events.map(event)), next: doc.next, known: ids(doc), from: doc.from, to: doc.to };
       if (stop()) break;
       before = ids(doc);
       doc = await ask(run, String(doc.next));
@@ -80,6 +87,8 @@
       this.closed = this.busy = false;
       this.after = '0';
       this.known = null; // who was in the answer before
+      this.behind = false; // somebody joined whose earlier events are not here
+      this.reread = -Infinity; // when a join last made everything be read again
       this.timer = null;
       this.seen = () => this.next(0);
       document.addEventListener('visibilitychange', this.seen);
@@ -110,9 +119,10 @@
       const s = await whole('now', () => this.stopped(), first);
       if (this.closed) return;
       this.after = String(s.next);
-      this.known = new Set(s.agents.map((a) => a.id));
-      kept = s.events;
-      this.tell('snapshot', { run: s.agents.length ? s.run : null, agents: s.agents, events: s.events, locks: [], noticed: [], machine: null, skipped: 0, notes: s.notes });
+      this.known = s.known;
+      this.behind = false;
+      kept = s.events.slice(-MOST_HELD);
+      this.tell('snapshot', { run: s.agents.length ? s.run : null, agents: s.agents, events: kept, locks: [], noticed: [], machine: null, skipped: 0, notes: s.notes });
       loadRuns();
     }
 
@@ -121,11 +131,15 @@
         const doc = await ask('now', this.after);
         // The cursor was not good any more: the answer starts from the beginning and replaces what is held.
         if (doc.reset) return this.anew(doc);
-        if (joined(doc, this.known)) return this.anew();
+        if (joined(doc, this.known)) this.behind = true;
+        if (this.behind && Date.now() - this.reread >= REREAD) {
+          this.reread = Date.now();
+          return this.anew();
+        }
         const s = shape(doc);
         this.after = String(doc.next);
-        this.known = new Set(s.agents.map((a) => a.id));
-        kept = kept.concat(s.events);
+        this.known = ids(doc);
+        kept = kept.concat(s.events).slice(-MOST_HELD);
         this.tell('agents', s.agents);
         if (s.agents.length) this.tell('run', s.run);
         this.tell('events', byTime(s.events));

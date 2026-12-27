@@ -164,11 +164,17 @@ function liveEvents(events) {
     balls.forEach((b, i) => A.balls.spawn(b, (n + i) * 40));
     n += balls.length;
   }
+  // A page left open keeps the newest only.
+  if (A.live.events.length > 20000) A.live.events.splice(0, A.live.events.length - 20000);
 }
 
 function liveAgents(list) {
-  const known = new Set(A.live.agents.map((a) => a.id));
-  const same = A.board && list.length === known.size && list.every((a) => known.has(a.id));
+  // Who is there, and all that places an agent or names it: a change of any of it lays the board out anew.
+  const DRAWN = ['phase', 'role', 'lens', 'label', 'engine', 'lane', 'runtime', 'host'];
+  const same = A.board && list.length === A.board.agents.size && list.every((a) => {
+    const drawn = A.board.agents.get(a.id);
+    return !!drawn && DRAWN.every((k) => drawn[k] === a[k]);
+  });
   A.live.agents = list;
   if (!same) return buildLive();
   for (const { id, state, outcome, start, end, tools, model, context, context_at, compacted } of list) {
