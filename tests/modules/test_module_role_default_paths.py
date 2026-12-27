@@ -65,3 +65,15 @@ def test_orchestration_defaults_are_canonical_hnx_paths() -> None:
     )["argument_specs"]["main"]["options"]
     assert spec["orchestration_install_dir"]["default"] == v["orchestration_install_dir"]
     assert spec["orchestration_config_dir"]["default"] == v["orchestration_config_dir"]
+
+
+@pytest.mark.parametrize("role", ROLES, ids=lambda p: f"{p.parent.parent.name}/{p.name}")
+def test_every_check_of_a_roles_inputs_carries_the_same_tags(role: Path) -> None:
+    """A hook runs the role by a tag: a check without it is skipped there, and nothing says so."""
+    path = role / "tasks" / "validate.yml"
+    tasks = yaml.safe_load(path.read_text(encoding="utf-8")) or [] if path.is_file() else []
+    tags = {}
+    for task in tasks:
+        named = task.get("tags") or []
+        tags[frozenset([named] if isinstance(named, str) else named)] = task.get("name", "a block")
+    assert len(tags) <= 1, tags
