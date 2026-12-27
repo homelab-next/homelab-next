@@ -1058,6 +1058,21 @@
    }
   },
   {
+   "name": "kid-a-number",
+   "prefix": "hnxrun1",
+   "claims": "{\"aud\":\"svc:llm-gateway\",\"budgets\":{\"max_input_tokens\":32000,\"max_output_tokens\":2000,\"max_runtime_s\":600,\"max_tool_calls\":20},\"exp\":1767323705,\"iat\":1767323045,\"key_alias\":\"agent-example-analyst\",\"kid\":1,\"profile\":\"profile:example-analyst\",\"run_id\":\"run-0001\",\"trace_id\":\"aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb\"}",
+   "mac_sha256": "53b58196f0dd0a71efb797d0eab18d6187f8353c33008269bcbe0cd87e3a2c38",
+   "audience": "svc:llm-gateway",
+   "now": 1767323050,
+   "trace_id": "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb",
+   "key_alias": "agent-example-analyst",
+   "expect": {
+    "ok": false,
+    "code": "unknown-kid",
+    "mismatch": false
+   }
+  },
+  {
    "name": "cost-a-double-reads-as-a-tenth",
    "prefix": "hnxrun1",
    "claims": "{\"aud\":\"svc:llm-gateway\",\"budgets\":{\"max_cost_usd\":0.10000000000000000001,\"max_input_tokens\":32000,\"max_output_tokens\":2000,\"max_runtime_s\":600,\"max_tool_calls\":20},\"exp\":1767323705,\"iat\":1767323045,\"key_alias\":\"agent-example-analyst\",\"kid\":\"test-1\",\"profile\":\"profile:example-analyst\",\"run_id\":\"run-0001\",\"trace_id\":\"aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb\"}",

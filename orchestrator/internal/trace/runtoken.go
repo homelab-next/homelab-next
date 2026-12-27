@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"regexp"
 	"slices"
@@ -84,6 +85,9 @@ func (k Key) String() string { return "trace.Key(redacted)" }
 // Format writes the same text for every verb.
 func (k Key) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, k.String()) }
 
+// LogValue keeps the key out of a log/slog record.
+func (k Key) LogValue() slog.Value { return slog.StringValue(k.String()) }
+
 // MicroUSD is an amount in millionths of a dollar, so that a cost is never
 // a floating point number.
 type MicroUSD int64
@@ -114,7 +118,8 @@ type Budgets struct {
 	WrapUpTools     []string  `json:"wrap_up_tools,omitzero"`
 }
 
-// Claims is what a run token says. It does not print itself.
+// Claims is what a run token says. It does not print, log or marshal itself;
+// the package comment says where that stops.
 type Claims struct {
 	Audience string  `json:"aud"`
 	Budgets  Budgets `json:"budgets"`
@@ -132,6 +137,16 @@ func (c Claims) String() string { return "trace.Claims(redacted)" }
 
 // Format writes the same text for every verb.
 func (c Claims) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
+
+// LogValue keeps the claims out of a log/slog record.
+func (c Claims) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// MarshalJSON writes the redacted text, not the claims: a token's own
+// encoding of them is canonical's alone.
+func (c Claims) MarshalJSON() ([]byte, error) { return json.Marshal(c.String()) }
+
+// wireClaims is Claims without its methods, so that it marshals its fields.
+type wireClaims Claims
 
 // MintRunToken signs a run's claims. IssuedAt and Expires are not read from
 // claims: they are now, rounded down to a whole second, and the run's deadline
@@ -186,14 +201,19 @@ type Verification struct {
 
 // VerifyRunToken returns the claims of a token that is genuine, in time and
 // this request's. Every refusal of a token is an *Error, and no claim comes
-// with one. A Verification that names neither or both of KeyAlias and Profile
-// is the caller's mistake and is another error.
+// with one. A Verification that names neither or both of KeyAlias and Profile,
+// or holds a key under the empty kid, is the caller's mistake and is another
+// error.
 //
 // The order of the checks is fixed and is the vectors' description's: nothing
 // but what picks the key is read from a token before its MAC has matched.
 func VerifyRunToken(token string, v Verification) (Claims, error) {
 	if (v.KeyAlias == "") == (v.Profile == "") {
 		return Claims{}, errors.New("trace: a verifier sets KeyAlias or Profile, exactly one")
+	}
+	// The empty kid is what a token with none would ask for.
+	if _, held := v.Keys[""]; held {
+		return Claims{}, errors.New("trace: a key set names every key")
 	}
 	claims, err := read(token, v.Keys)
 	if err != nil {
@@ -246,9 +266,9 @@ func read(token string, keys map[string]Key) (Claims, error) {
 	if err != nil || !isObject {
 		return none, refuse(CodeMalformed)
 	}
-	kid, _ := object["kid"].(string)
+	kid, isText := object["kid"].(string)
 	key, ok := keys[kid]
-	if !ok || key.secret == nil {
+	if !isText || !ok || key.secret == nil {
 		return none, refuse(CodeUnknownKID)
 	}
 	// The MAC is compared as text, so only its one spelling matches.
@@ -436,6 +456,6 @@ func (c *Claims) valid() bool {
 func (c *Claims) canonical() []byte {
 	// Strings, integers and a MicroUSD cannot fail to marshal, and no claim
 	// that valid() passes holds a character the encoder would escape.
-	out, _ := json.Marshal(c)
+	out, _ := json.Marshal((*wireClaims)(c))
 	return out
 }

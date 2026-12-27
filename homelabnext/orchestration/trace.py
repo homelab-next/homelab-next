@@ -338,6 +338,8 @@ def verify_run_token(
     """
     if (key_alias is None) == (profile is None):
         raise ValueError("pass key_alias (gateway) or profile (broker), exactly one")
+    if "" in keys:  # the kid a token without one would be read as asking for
+        raise ValueError("a run-token key set names every key")
     decoded = _decode(token)
     if decoded is None:
         raise TraceError("malformed")
