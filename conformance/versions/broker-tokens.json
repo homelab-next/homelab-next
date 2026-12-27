@@ -450,8 +450,8 @@
           "retroactive": []
         },
         {
-          "patch": 3,
-          "suite_digest": "ddff34183b6fff87ccc72806bf65920f779fb26abac07a97c9a665021fe7f3b1",
+          "patch": 1,
+          "suite_digest": "2006ff614e1db52e8fa6a2c675e3dfabafe1981f70a26eae24d9a71e4225a8de",
           "closure": [
             "conformance.fakes.command_broker",
             "conformance.protocols",

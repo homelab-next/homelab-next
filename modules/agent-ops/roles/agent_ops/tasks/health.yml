@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Healthy: the timer is armed and the broker's user can load the settings. Reads nothing else.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Ask systemd about the timer
+      ansible.builtin.command:
+        argv: ["{{ agent_ops_systemctl_cli }}", is-active, "{{ agent_ops_unit }}.timer"]
+      changed_when: false
+    - name: The command loads the settings, as the broker's user
+      ansible.builtin.command:
+        argv: "{{ agent_ops_as_service_user + [agent_ops_hnx_bin, 'agent-ops', 'validate', '--config', agent_ops_config_file] }}"
+      changed_when: false
+  tags: [health]

@@ -43,7 +43,11 @@ def _registers(argv: list[str]) -> int:
 
 
 def _invariants(argv: list[str]) -> int:
-    from homelabnext.invariants.__main__ import main
+    try:
+        from homelabnext.invariants.__main__ import main
+    except Exception as exc:  # never 1: a unit reads that as "ran, a criterion is red"
+        print(f"hnx invariants: could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 100
 
     return main(argv)
 
@@ -351,6 +355,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "the daily brief (docs/brief.md): write (read the lake, write the day's dated document) | check (the "
         "settings) | show (one stored brief as text); plain code, no model, sends nothing",
         lambda a: importlib.import_module("homelabnext.brief.cli").main(a),
+    ),
+    "agent-ops": (
+        "agent-run spans in the lake (module agent-ops): collect (one pass) | check (the two "
+        "criteria: whole traces, budgets) | validate | ensure-tables",
+        lambda a: importlib.import_module("homelabnext.agent_ops.cli").main(a),
     ),
     "agent-watch": (
         "the broker's refused requests as findings (docs/agent-watch.md): run (judge the days not judged yet) | "

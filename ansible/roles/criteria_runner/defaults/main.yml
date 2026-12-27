@@ -16,6 +16,14 @@ criteria_runner_register_src: ""
 criteria_runner_units_src: ""
 # the accounts the units run as (the modules' own principals; their roles create them): joined to the results group
 criteria_runner_users: []
+# where the check scripts go: the root the units run from (hnx invariants units --checks-dir), root's
+criteria_runner_checks_dir: /usr/local/share/homelabnext/criteria
+# on the controller: the checks hnx invariants units wrote beside this host role's units
+criteria_runner_checks_src: "{{ criteria_runner_units_src | regex_replace('/*$', '') }}.checks"
+# the host role these units are for (the units directory's name): names its installed list of check files
+criteria_runner_host_role: "{{ criteria_runner_units_src | regex_replace('/*$', '') | basename }}"
+criteria_runner_owner: root
+criteria_runner_owner_group: root
 criteria_runner_unit_dir: /etc/systemd/system
 criteria_runner_systemctl_cli: /usr/bin/systemctl
 criteria_runner_last_run_dir: /var/lib/homelabnext/last-run

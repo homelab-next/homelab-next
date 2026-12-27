@@ -107,6 +107,9 @@ type Profile struct {
 	// Revision identifies the version of this profile a job ran against: never from YAML, a short
 	// digest of the file and every file it pulls in, so it changes exactly when the content does.
 	Revision string `yaml:"-"`
+	// FileRevision is Revision over the profile's own file alone, so that another holder of a
+	// copy of the file can tell it has the one this registry loaded.
+	FileRevision string `yaml:"-"`
 
 	findingsRoot string // the zones' findings root, for FindingsPrefix
 }
@@ -435,6 +438,7 @@ func buildRegistry(files []profileFile, opts LoadOptions) (*Registry, error) {
 			return nil, fmt.Errorf("profile file %s: %w", full, err)
 		}
 		// Files the profile pulls in are part of what it is: an edited appendix is a new revision.
+		p.FileRevision = revisionOf(data)
 		p.Revision = revisionOf(append(data, extra...))
 		p.findingsRoot = opts.Zones.FindingsRoot
 		reg.profiles[p.AgentKey] = &p

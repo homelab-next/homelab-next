@@ -62,6 +62,9 @@ type Config struct {
 	// CancelRun stops a cancelled job's live session (the scheduler's CancelRun); nil: a cancel
 	// only moves the row.
 	CancelRun func(runID string) bool
+	// LoadedRevision is the scheduler's LoadedRevision, for GET /jobs's profile_file_revision;
+	// nil: no row carries it.
+	LoadedRevision func(agentKey string) (revision, file string)
 	// ReloadProfiles reloads the profiles (POST /admin/reload-profiles); nil answers 501.
 	ReloadProfiles func() error
 	// BackendStatus runs the site's status command (GET /admin/backend-status); nil answers 501.
@@ -183,7 +186,7 @@ func newMux(cfg Config) *http.ServeMux {
 		handle("POST /admin/fleet/stop", handleFleetStop(cfg.Fleet, authOff))
 		handle("POST /admin/fleet/start", handleFleetStart(cfg.Fleet, authOff))
 	}
-	handle("GET /jobs", handleListJobs(s))
+	handle("GET /jobs", handleListJobs(s, cfg.LoadedRevision))
 	handle("GET /jobs/{id}", handleGetJob(s))
 	handle("POST /jobs/{id}/cancel", handleCancel(s, cfg.CancelRun))
 	handle("POST /admin/reload-profiles", handleReloadProfiles(cfg.ReloadProfiles))

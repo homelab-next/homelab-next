@@ -56,6 +56,11 @@ provides:
       provisional: true
       reason: graph-store has no contract yet; the obvious standard is the service answering as the active one and refusing a query that carries no session, which is what the role's health hook and a consumer's first call read
       migration: {formats: [object-tree], export: role:synapse_cortex, import: role:synapse_cortex}
+    cti-graph:  # reads the same service, under the graph-store row: the two retire together
+      adapter: homelabnext.conform.adapters.cti_graph:make
+      contract_versions: ["1.0"]
+      conformance: {target: conformance/target.yml}
+      migration: {formats: [object-tree], export: role:synapse_cortex, import: role:synapse_cortex}
 egress: none
 contributes:
   roles:
@@ -70,6 +75,7 @@ data:
   - id: graph
     kind: database
     paths: [storage]
+    tlp: red
     description: The whole service directory (every slab of the graph, its accounts and roles, its certificate) as a sealed backup made by the service's own backup machinery, beside a manifest of the node count of every form and a sha256 listing, taken without stopping the service.
     export: {formats: [object-tree], via: role:synapse_cortex}
     import: {formats: [object-tree], via: role:synapse_cortex}

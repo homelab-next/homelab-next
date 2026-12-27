@@ -250,6 +250,10 @@ func (s *Server) healthz(w http.ResponseWriter) {
 		// the watermark first: a record lost while it is read is then already counted as dropped
 		body["usage_written_through"] = s.writtenThrough().UTC().Format(time.RFC3339Nano)
 		body["usage_records_dropped"], body["usage_lines_skipped"] = s.usage.Dropped(), s.usage.Skipped()
+		// no call answered after it has lost its record, so a reader of a later window can tell
+		if at, ok := s.usage.LastDropped(); ok {
+			body["usage_last_dropped"] = at.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	if s.fleet != nil {
 		st := s.fleetState()
@@ -297,11 +301,11 @@ func (s *Server) usageRange(w http.ResponseWriter, r *http.Request, c *caller) {
 		badRequest("invalid_range", "start and end are unix seconds, start <= end").write(w)
 		return
 	}
-	records, truncated := []UsageRecord{}, false
+	records, truncated, skipped := []UsageRecord{}, false, 0
 	if s.usage != nil {
 		var err error
 		// whole seconds: end names the last second included
-		records, truncated, err = s.usage.Range(time.Unix(start, 0), time.Unix(end+1, 0), tag)
+		records, truncated, skipped, err = s.usage.Range(time.Unix(start, 0), time.Unix(end+1, 0), tag)
 		if err != nil {
 			s.log.Error("usage read failed", "err", err)
 			(&apiError{status: 500, message: "the usage log could not be read",
@@ -309,7 +313,7 @@ func (s *Server) usageRange(w http.ResponseWriter, r *http.Request, c *caller) {
 			return
 		}
 	}
-	body := map[string]any{"records": records}
+	body := map[string]any{"records": records, "lines_skipped": skipped}
 	if truncated {
 		body["truncated"] = true
 	}

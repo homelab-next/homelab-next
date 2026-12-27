@@ -23,9 +23,14 @@ the broker actions the actor may take, each with its parameters bound to literal
    anything there.  This is the same rule as the workflows validator's ``risky-params`` (a risky
    action takes no parameter from a prompt step's free text), applied to every action because
    everything an actor receives here came from a reader of untrusted content.
+   Where a request needs a text (ADR-0035 decisions 9 and 11), a param is ``$built.<name>``:
+   code writes it (:mod:`~homelabnext.agent.coordinator_notes`), only for the coordinator, whose
+   whole ``output_schema`` is constrained.
 3. **Actions pass the allowlist.**  :func:`act` refuses an action the handoff does not declare,
    and sends every declared one through :func:`homelabnext.broker.decide`, so the broker
    manifest's grants, tiers and bound approvals still apply (default deny).
+   :func:`requests_of` gives one accepted report the same requests every time, and files nothing:
+   none, one or (a proposal for each named pattern) several of each declared action.
 4. **The output keeps its label** (ADR-0033 decisions 4 and 6).  The reader's output is derived
    from everything the reader could hold, so it carries the strictest of the reader's
    :func:`~homelabnext.agent.readers.held_label` (its receive ceiling: its context may hold
@@ -56,6 +61,8 @@ from typing import Any
 from homelabnext import tlp
 from homelabnext.grants import grant_for, tier_exceeds
 
+from .coordinator import citation_problems, named_patterns, owns_ledger, split_problems
+from .coordinator_notes import BUILT, journal, lessons
 from .digest import digest_of
 from .errors import AgentError
 from .pack import pack_label
@@ -70,6 +77,10 @@ from .report import validate_report
 from .schemas import schema_errors
 
 OUTPUT_REF = "$output."
+#: the one reference that is not to the output: the request's own id, which code derives
+REQUEST_ID_REF = "$request_id"
+#: a param code writes from the accepted output, as ``coordinator_notes.BUILT`` names them
+BUILT_REF = "$built."
 _SEAL = object()  # only accept() can build an Accepted
 # formats the stock jsonschema FormatChecker always checks, with no optional package, and that
 # admit no free text ("email" only checks for an "@"; "hostname" needs an optional package)
@@ -329,6 +340,14 @@ def _refs(value: Any) -> list[str]:
     return []
 
 
+def _output_refs(value: Any) -> list[str]:
+    return [r for r in _refs(value) if r != REQUEST_ID_REF and not r.startswith(BUILT_REF)]
+
+
+def _built_refs(value: Any) -> list[str]:
+    return [r for r in _refs(value) if r.startswith(BUILT_REF)]
+
+
 def _path(ref: str) -> list[str] | None:
     if not ref.startswith(OUTPUT_REF) or len(ref) == len(OUTPUT_REF):
         return None
@@ -392,7 +411,10 @@ def _shape_problems(doc: Mapping[str, Any]) -> list[str]:
         if name in seen:
             out.append(f"action {name!r} is declared twice")
         seen.add(name)
-        for ref in _refs(act["params"]):
+        for ref in _built_refs(act["params"]):
+            if ref[len(BUILT_REF) :] not in BUILT.get(name, ()):
+                out.append(f"{name}: {ref!r} names no text that code builds for this action")
+        for ref in _output_refs(act["params"]):
             path = _path(ref)
             if path is None:
                 out.append(
@@ -424,6 +446,17 @@ def declaration_problems(
         handoff = Handoff.from_mapping(doc)
     except HandoffError as exc:
         return [str(exc)]
+    coordinator = owns_ledger(reader_profile)
+    return _join_problems(handoff, reader_profile, actor_profile, broker_manifest, coordinator)
+
+
+def _join_problems(
+    handoff: Handoff,
+    reader_profile: Mapping[str, Any],
+    actor_profile: Mapping[str, Any],
+    broker_manifest: Mapping[str, Any],
+    coordinator: bool,
+) -> list[str]:
     out: list[str] = []
     if reader_profile.get("id") != handoff.reader:
         out.append(f"reader profile is {reader_profile.get('id')!r}, not {handoff.reader!r}")
@@ -437,6 +470,11 @@ def declaration_problems(
         )
     out += tlp_ceiling_problems(actor_profile, str(actor_profile.get("id", "profile")))
     out += _ceiling_problems(handoff, reader_profile, actor_profile)
+    if coordinator:  # the coordinator's split (ADR-0035 decision 1)
+        declared = [a["action"] for a in handoff.actions]
+        out += split_problems(actor_profile, broker_manifest, handoff.reader, declared)
+        if not is_constrained(handoff.output_schema):
+            out.append(_FREE_TEXT)
     for act in handoff.actions:
         out += _grant_problems(broker_manifest, handoff.actor, act["action"])
     return out
@@ -479,6 +517,9 @@ class Accepted:
     #: the output's TLP label (see the module doc, rule 4); never below the reader's ceiling
     label: tlp.Label = tlp.Label.RED
     _seal: object = field(default=None, repr=False, compare=False)
+    #: for the coordinator, what the texts code builds are made from: the cycle's time, the
+    #: cited keys and digests and the pack's named patterns. No param binds them directly
+    cited: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self._seal is not _SEAL:
@@ -494,12 +535,19 @@ def accept(
     reader_profile: Mapping[str, Any],
     actor_profile: Mapping[str, Any],
     manifest: Mapping[str, Any] | None = None,
+    broker_manifest: Mapping[str, Any] | None = None,
 ) -> Accepted:
     """The reader's ``report_result`` as an :class:`Accepted`, or :class:`HandoffRefused`.
 
     ``reader_profile`` and ``actor_profile`` are the handoff's two profiles (their ids must be
     the handoff's): the output is labelled from the reader's and refused above the actor's
     receive ceiling (rule 4).
+
+    For the coordinator (the reader holds the fleet ledger, or ``pack`` has a ``ledger`` block),
+    ``broker_manifest`` is required and every problem of :func:`declaration_problems` refuses;
+    every ledger key and report digest in the output must be one the pack rendered
+    (:func:`~homelabnext.agent.coordinator.citation_problems`); and the :class:`Accepted` holds
+    only the output fields an action uses.  The message keeps the rest, for the record.
     """
     if isinstance(message, (str, bytes, bytearray)):
         raise HandoffRefused(
@@ -507,6 +555,7 @@ def accept(
         )
     if not isinstance(message, Mapping):
         raise HandoffRefused([f"expected a report_result object, got {type(message).__name__}"])
+    coordinator = owns_ledger(reader_profile) or "ledger" in pack
     problems = validate_report(message, pack, pack_hash, manifest)
     if problems:
         raise HandoffRefused([f"report: {p}" for p in problems])
@@ -520,6 +569,8 @@ def accept(
         problems += _output_problems(handoff.output_schema, message["output"])
         if not problems:
             problems += _control_chars(handoff, message["output"])
+        if not problems and coordinator:
+            problems += citation_problems(message["output"], pack, pack_hash, handoff.reader)
     for role, want, prof in (
         ("reader", handoff.reader, reader_profile),
         ("actor", handoff.actor, actor_profile),
@@ -529,6 +580,13 @@ def accept(
             problems.append(f"{role} profile is {got!r}, not {want!r}")
         else:  # a ceiling that is not a canonical label agreeing with its tier is refused
             problems += tlp_ceiling_problems(prof, f"{role} {want}")
+    if coordinator and not problems:
+        if broker_manifest is None:
+            problems.append("the coordinator's handoff is accepted only with the broker manifest")
+        else:
+            problems += _join_problems(
+                handoff, reader_profile, actor_profile, broker_manifest, True
+            )
     if problems:
         raise HandoffRefused(problems)
     output = copy.deepcopy(message["output"])
@@ -543,7 +601,44 @@ def accept(
                 "(ADR-0033 decision 6)"
             ]
         )
-    return Accepted(handoff, output, digest_of(message), label, _SEAL)
+    cited: dict[str, Any] = {}
+    if coordinator:  # the actor has no use for what the reader cites
+        block = pack["ledger"]
+        cited = {
+            "at": block["at"],
+            "ledger_keys": sorted(set(output.get("ledger_keys") or ())),
+            "report_digests": sorted(set(output.get("report_digests") or ())),
+            "patterns": named_patterns(output, block),
+            "due": [dict(p) for p in block["patterns"]],
+            "unshown": block["patterns_unshown"],
+        }
+        output = _used(handoff, output)
+    return Accepted(handoff, output, digest_of(message), label, _SEAL, cited)
+
+
+def _used(handoff: Handoff, output: Mapping[str, Any]) -> dict[str, Any]:
+    """``output`` cut to the fields an action's params name (an array is taken whole)."""
+    kept: dict[str, Any] = {}
+    for decl in handoff.actions:
+        for ref in _output_refs(decl["params"]):
+            path = _path(ref) or []
+            src: Any = output
+            dst = kept
+            for n, part in enumerate(path):
+                if not isinstance(src, Mapping) or part not in src:
+                    break
+                src = src[part]
+                if n == len(path) - 1 or not isinstance(src, Mapping):
+                    dst[part] = copy.deepcopy(src)
+                    break
+                dst = dst.setdefault(part, {})
+    return kept
+
+
+_FREE_TEXT = (
+    "output_schema has a free-text field: the coordinator's actor is handed constrained fields "
+    "only (ADR-0035 decision 1)"
+)
 
 
 def _output_problems(schema: Mapping[str, Any], output: Any) -> list[str]:
@@ -560,7 +655,7 @@ def _control_chars(handoff: Handoff, output: Mapping[str, Any]) -> list[str]:
     """A ``$`` anchor also matches before a final newline, so a bound string is re-checked."""
     out = []
     for act in handoff.actions:
-        for ref in _refs(act["params"]):
+        for ref in _output_refs(act["params"]):
             for text in _strings(_resolve(ref, output)):
                 if any(ord(c) < 32 or ord(c) == 127 for c in text):
                     out.append(f"output field {ref[1:]} holds a control character")
@@ -577,7 +672,16 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
-def _resolve(value: Any, output: Mapping[str, Any]) -> Any:
+def _resolve(
+    value: Any,
+    output: Mapping[str, Any],
+    request_id: str | None = None,
+    built: Mapping[str, Any] | None = None,
+) -> Any:
+    if value == REQUEST_ID_REF:
+        return request_id
+    if isinstance(value, str) and value.startswith(BUILT_REF):
+        return copy.deepcopy((built or {}).get(value[len(BUILT_REF) :]))
     if _is_ref(value):
         cur: Any = output
         for part in _path(value) or []:
@@ -591,14 +695,35 @@ def _resolve(value: Any, output: Mapping[str, Any]) -> Any:
     if isinstance(value, str) and value.startswith("$$"):
         return value[1:]
     if isinstance(value, Mapping):
-        return {k: _resolve(v, output) for k, v in value.items()}
+        return {k: _resolve(v, output, request_id, built) for k, v in value.items()}
     if isinstance(value, list):
-        return [_resolve(v, output) for v in value]
+        return [_resolve(v, output, request_id, built) for v in value]
     return value
 
 
-def build_request(accepted: Accepted, action: str, *, request_id: str) -> dict[str, Any]:
-    """The broker request for one declared ``action``; its params come only from the output,
+def _variants(accepted: Accepted, decl: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """The requests one declared action makes: ``(what tells them apart, the built texts)``."""
+    if not _built_refs(decl["params"]):
+        return [("", {})]
+    if not accepted.cited:
+        raise HandoffRefused(["code builds a text only for a handoff with the fleet ledger"])
+    if decl["action"] == "proposal.file":
+        return lessons(accepted.cited, accepted.report_digest, accepted.handoff.actor)
+    others = [
+        r
+        for other in accepted.handoff.actions
+        if other["action"] != decl["action"]
+        for r in _requests(accepted, other)
+    ]
+    return [("", journal(accepted.cited, accepted.report_digest, str(accepted.label), others))]
+
+
+def build_request(
+    accepted: Accepted, action: str, *, request_id: str, index: int = 0
+) -> dict[str, Any]:
+    """The broker request for one declared ``action``; its params come only from the output
+    (``$request_id``, the ``request_id`` passed here, and what code builds; ``index`` says which,
+    where an action makes several),
     and its ``tlp`` is the accepted output's label (the request digest binds it)."""
     if not isinstance(accepted, Accepted):
         raise HandoffRefused(["the actor acts only on an Accepted output"])
@@ -607,11 +732,14 @@ def build_request(accepted: Accepted, action: str, *, request_id: str) -> dict[s
         raise HandoffRefused(
             [f"action {action!r} is not declared by handoff {accepted.handoff.id!r}"]
         )
+    variants = _variants(accepted, decl)
+    if not 0 <= index < len(variants):
+        raise HandoffRefused([f"the accepted output asks for no such {action!r}"])
     request: dict[str, Any] = {
         "request_id": request_id,
         "action": action,
         "actor": accepted.handoff.actor,
-        "params": _resolve(decl["params"], accepted.output),
+        "params": _resolve(decl["params"], accepted.output, request_id, variants[index][1]),
         "tlp": str(accepted.label),
     }
     if "target" in decl:
@@ -638,3 +766,30 @@ def act(
 
     request = build_request(accepted, action, request_id=request_id)
     return request, broker.decide(broker_manifest, request, approval, now=now, store=store)
+
+
+def request_id_of(accepted: Accepted, action: str, of: str = "") -> str:
+    """The request id of ``action`` for this accepted report: the same report and action always
+    give the same id, never a clock or a counter (ADR-0035 decision 1)."""
+    seed = {"report": accepted.report_digest, "action": action}
+    if of:
+        seed["of"] = of
+    return "ho-" + digest_of(seed).split(":", 1)[1][:40]
+
+
+def requests_of(accepted: Accepted) -> list[dict[str, Any]]:
+    """The requests of every declared action whose output fields are present, each under
+    :func:`request_id_of`: the same accepted report gives the same requests (ADR-0035 decision
+    1), so ``$request_id`` as an idempotency key makes a replay one job.  Nothing is written:
+    filing a request is the broker front's work."""
+    return [r for decl in accepted.handoff.actions for r in _requests(accepted, decl)]
+
+
+def _requests(accepted: Accepted, decl: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if any(_resolve(r, accepted.output) is None for r in _output_refs(decl["params"])):
+        return []  # the reader asked for nothing here
+    action = decl["action"]
+    return [
+        build_request(accepted, action, request_id=request_id_of(accepted, action, of), index=index)
+        for index, (of, _) in enumerate(_variants(accepted, decl))
+    ]

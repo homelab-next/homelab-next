@@ -4,6 +4,7 @@
 # (CI's docs-tests job) instead of the test shards.  tools/tests/test_docs_lane.py finds the readers
 # from the tests' own source and fails when one is missing here: add it, sorted, one path a line.
 tests/agent/test_agent_schemas.py
+tests/agent_ops/test_agent_ops.py
 tests/broker/test_broker_relay.py
 tests/cli/test_cli.py
 tests/codemode/test_codemode_doc_counts.py
@@ -69,6 +70,7 @@ tests/registry/test_registry_bindings.py
 tests/registry/test_registry_yaml_budget.py
 tests/reviews/test_reviews.py
 tests/roles/test_context_role.py
+tests/roles/test_criteria_checks_installed.py
 tests/roles/test_inference_sensenova_role.py
 tests/roles/test_secret_store_recovery.py
 tests/roles/test_secret_store_restore.py

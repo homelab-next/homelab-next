@@ -64,8 +64,17 @@ credentials:
     identity: private-key
     holder: provider
     purpose: the server certificate's private key (PEM); read only when misp_tls_key_ref is set
+  - secret: secret:misp/indicator-key
+    identity: token
+    holder: provider
+    purpose: the API key of a read-only account of its own, used by the indicator job; read only when misp_indicators_enabled
+  - secret: secret:misp/lake-password
+    identity: password
+    holder: provider
+    purpose: the lake login the indicator job writes threat_intel.indicators with; read only when misp_indicators_enabled
 identifiers:
   - {kind: secret-name, name: misp, on_remove: keep}
+  - {kind: lake-namespace, name: threat_intel, on_remove: keep}
 requires:
   capabilities:
     - cap: cap:secrets
@@ -79,12 +88,27 @@ requires:
         baselines: [base]
       roles: [role:misp]
       purpose: runs the five containers (docker_engine applied first, compose_app renders them); the database, the attachments and the export live on this guest's disk
+prefers:
+  capabilities:
+    - cap: cap:lake-query
+      version: "1.0"
+      purpose: the indicator job (off unless misp_indicators_enabled) inserts into threat_intel.indicators through the engine
+      fallback:
+        behaviour: the indicator job stays off, or its run fails and keeps its mark; the platform itself is unchanged
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: the catalog threat_intel.indicators is created in and its batch ledger kept in
+      fallback:
+        behaviour: the indicator job stays off, or its run fails and keeps its mark; the platform itself is unchanged
 provides:
   slots:
     threat-intel:
       adapter: homelabnext.conform.adapters.threat_intel:make
-      provisional: true
-      reason: threat-intel has no contract yet; the obvious standard is the service answering its sign-in page and refusing a call that carries no valid API key, which is what the role's health hook and a consumer's first call read
+      contract_versions: ["1.0"]
+      conformance:
+        target: conformance/target.yml
+      # the slot's export is STIX, read through the adapter (export_stix); what moves the instance
+      # itself is the database dump
       migration: {formats: [object-tree], export: role:misp, import: role:misp}
 egress:
   - host: server
@@ -93,6 +117,11 @@ egress:
 contributes:
   roles:
     - file: roles/misp
+  lake_tables:
+    - file: lake/threat_intel.indicators.table.yml
+  scheduler_jobs:
+    - timer: timer:misp/hnx-misp-indicators
+      unit: hnx-misp-indicators
   services:
     - file: registry/services.yml
   preflight:
@@ -103,11 +132,13 @@ data:
   - id: database
     kind: database
     recovery: db
+    tlp: red
     description: The application database as a mysqldump (zstd) beside a manifest of row counts and its sha256; the audit log table is excluded by design (own-system telemetry). Attachments are the event directories under the data root's files directory.
     export: {formats: [object-tree], via: role:misp}
     import: {formats: [object-tree], via: role:misp}
     retention: {keep: forever}
 not_state:
+  - {id: indicator-mark, path: indicators, reason: "the indicator job's mark: losing it walks the platform again from the start, and the lake skips what it holds"}
   - {id: logs, path: logs, reason: "the application's logs"}
 lifecycle:
   install: {playbook: playbooks/install.yml}

@@ -7,10 +7,9 @@ build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
-- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 7 and 10 are in, of step 9 all but
-  the UPS plan finding the points by itself, and of step 11 the gateway's and the broker's halves.
-  Not in: step 8, the lake's part of step 11, and steps 12 and 13; "Status of the build"
-  has the detail)
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 7, 9 and 10 are in, of step 8 the
+  module without tool-call spans and trace view, and of step 11 all but the lake query. Not in: step
+  12, and of step 13 row R-11 and the acceptance; "Status of the build" has the detail)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -737,12 +736,12 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 5 Broker | Built: run token admission, the trace in `broker/request` 1.2 and `broker/audit` 1.8, per-run counts that outlive a restart, the Code Mode token clamp, the client, and the suite features `trace-context` and `run-budgets`. Off unless the manifest has `run_token_keys`; the controller mints the tokens (step 6) |
 | 6 Controller | Built: the run's trace, gateway and broker run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles, and the prompt's facts block names no budgets (decision 7) |
 | 7 Runner contract | Built: the agent-runner contract, its launchers and both runner bodies carry the trace and the run token, report each tool call and `budget_exhausted`; `trace-propagation` fails both `_meta` mutants. `tests/conform/test_run_token_end_to_end.py` runs controller, launcher, reference body and gateway together, and the broker on a Unix socket behind a stand-in for its MCP front; only the broker's own stdio servers are told where the run's broker token is. The Hermes body is not in that test, and `X-HNX-Budget-Remaining` reaches no runtime |
-| 8 The `agent-ops` module | Not built |
+| 8 The `agent-ops` module | Part: the module, the table `agent_ops.spans`, the collector (run, model-call and broker-request spans) and the two invariants, off until a site selects it. Missing: tool-call spans (no read route gives the runner's entries) and the hub's trace view. As built, the budget invariant allows what the controller's backstop allows (two of the run's largest replies, and wrap-up's), not one call's reservation: it reads usage records, which carry no reservation, and must not page on what the controller lets run |
 | 9 Fleet stop | Built: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, the gateway (stop file, stop flag, stop key, routes, role), the broker (stop file, stop flag, operator operations, `health`, the `fleet.stop` request, role), `hnx fleet` for all three with `--scope all`, the `fleet-stop` feature of `orchestration-features`, `inference` and the broker's suite, the drill (CI job `fleet-stop-drill`), and the stop files in the UPS plan, which finds all three from the registry's `fleet_stop_dir` (schema 2.22); the three roles refuse a setting that disagrees with the row |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
 | 11 Honeytokens | Part: the placement schema, `hnx honeytokens` (`new`, `digests`, `check`, `collect`, `drill`), the gateway's detector and lab-credential scan with `gateway.FuzzHoneytokenScan`, the gateway role's digest set, the event `agent.honeytoken.seen` 1.0 and the canary Sigma rules. Off unless the gateway spec has `honeytokens`. The broker's detector too: every string of a call's or submit's parameters, the trip answered `not-granted` (the broker has no TLP refusal), off unless the manifest has `honeytokens`; the collector reads its audit trail and the drill has its row. Missing: the lake query |
 | 12 The recall wake | Not built |
-| 13 Checklist and acceptance | Not built |
+| 13 Checklist and acceptance | Part: the rows G-17 to G-21 and R-10 and their criteria (G-20, G-21 and R-10 are the lab's to run: the drill, and the `agent-ops` criteria). G-17 and G-19 decide the gateway's side only. Missing: R-11 (with step 12), and acceptance, which waits for steps 8, 11 and 12 and the lab's two drills |
 
 ## Alternatives
 

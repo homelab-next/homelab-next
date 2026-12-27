@@ -41,6 +41,6 @@ earlier.
 
 They read `site.yml`, `guests/`, `services.yml`, `plan.json` (the file the runner reads) and,
 where `--stop-point` was used (it replaces what the registry places on that machine), `stop-points` (one `MACHINE=PATH` a line) in
-`/etc/hnx-modules/ups`; the role writes `plan.json`, the site places the others. Without the files they could not measure. No role schedules them:
+`/etc/hnx-modules/ups`; the role writes `plan.json`, the site places the others. Without the files they could not measure; on a criteria runner's host the account of the unit reads them (the checks are installed with the units). No role of this module schedules them:
 run them with the criteria runner or from a checkout. The second one makes the plan again
 without `--selection`; a plan made with a module selection reads as out of date there.

@@ -824,6 +824,54 @@ def splice_grants(existing: str, block: str, what: str = "profile") -> str:
     return text
 
 
+def budget_differences(controller: Any, compiled: Mapping[str, Any]) -> list[str]:
+    """The budget keys on which a controller profile's ``budgets`` differ from its compiled
+    profile's (ADR-0047 decision 6): a key only one of the two sets, or another value. A null
+    is a key not set, ``true`` is not 1, and ``wrap_up_tools`` is a set of names."""
+    if not isinstance(controller, Mapping):
+        return ["budgets"]
+
+    def norm(key: str, value: Any) -> Any:
+        if key == "wrap_up_tools" and isinstance(value, list):
+            return set(map(str, value))
+        return (isinstance(value, bool), value)
+
+    missing = None
+    return sorted(
+        str(k)
+        for k in {*controller, *compiled}
+        if norm(k, controller.get(k, missing)) != norm(k, compiled.get(k, missing))
+    )
+
+
+def check_budgets_written(text: str, prof: Mapping[str, Any], what: str) -> list[str]:
+    """The problems when the ``budgets`` of a controller profile (``text``) differ from the
+    compiled profile's. The render never writes them: the profile file is the site's. One
+    without budgets has none to differ (:func:`budget_notes`)."""
+    doc = load_strict(text, what)
+    have = doc.get("budgets") if isinstance(doc, Mapping) else None
+    if have is None or not prof.get("budgets"):
+        return []
+    keys = budget_differences(have, prof["budgets"])
+    if not keys:
+        return []
+    return [
+        f"{what}: budgets differ from {prof['id']}'s ({', '.join(map(_name, keys))}): copy them "
+        "from the compiled profile, or change the profile and compile it again"
+    ]
+
+
+def budget_notes(controller: Mapping[str, Any], prof: Mapping[str, Any], what: str) -> list[str]:
+    """What a person should know about a controller profile's budgets that is no problem."""
+    if not prof.get("budgets"):
+        return []
+    if not controller.get("budgets"):
+        return [f"{what}: no budgets, so the controller holds no run of it to {prof['id']}'s"]
+    if prof.get("budget_mode") == "warn":
+        return [f"{what}: the controller enforces budgets; {prof['id']}'s budget_mode is warn"]
+    return []
+
+
 # --------------------------------------------------------------------------------- the spec
 @dataclass
 class Output:
@@ -1111,6 +1159,7 @@ def render_spec(
     lanes = [str(x) for x in spec.get("lanes") or ["real"]]
     every: list[Instance] = []
     blocks: dict[str, tuple[Path, str]] = {}
+    budgeted: dict[str, Mapping[str, Any]] = {}  # profile id -> its compiled profile
     loaded: list[tuple[Mapping[str, Any], dict[str, Any], Path]] = []
     for entry in spec["profiles"]:
         pf = base / str(entry["file"])
@@ -1138,6 +1187,7 @@ def render_spec(
                 raise RenderError([f"{sp}: {prof['id']}: the orchestrator needs grants_file"])
             gf = _inside(out_root, entry["grants_file"], "grants_file")
             blocks[prof["id"]] = (gf, orch_grants(insts, lanes))
+            budgeted[prof["id"]] = prof
     if client == ORCHESTRATOR:
         # every profile the orchestrator loads must accept the catalog that replaces its own, not
         # only the profiles this spec renders: their grants' values for a pinned parameter join
@@ -1158,12 +1208,16 @@ def render_spec(
         for out in spec["outputs"]:
             res.outputs.append(Output(_inside(out_root, out["path"], "output"), text))
         mine: dict[str, Any] = {}
-        for path, block in blocks.values():
+        unequal: list[str] = []
+        for pid, (path, block) in blocks.items():
             o = Output(path, block, splice=True)
-            o.expected()  # the whole profile file, as the orchestrator reads it: strict YAML
+            whole = o.expected()  # strict YAML, as the orchestrator reads the whole file
+            unequal += check_budgets_written(whole, budgeted[pid], str(path))
+            res.notes += budget_notes(load_strict(whole, str(path)), budgeted[pid], str(path))
             mine[str(path)] = load_strict(block, str(path)).get("grants")
             res.outputs.append(o)
         problems = orch_render_problems(load_strict(text, "catalog"), {**mine, **others})
+        problems += unequal
         if problems:
             raise RenderError(problems)
     else:

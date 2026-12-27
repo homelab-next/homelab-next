@@ -1031,6 +1031,20 @@ criteria:
   remediation: >-
     Re-render with `hnx workflows st2 render` and commit, or fix the binding the check names; a
     StackStorm pack that is not the rendered one runs automation nobody reviewed.
+- id: R-10
+  statement: Every finished agent run's trace is complete.
+  evidence: server
+  deferred: true
+  why: >-
+    It judges the finished runs of a running lab from the agent-ops module's span table, so a
+    checkout has no run to judge. The module's criterion agent-ops/trace-complete is what runs it in a
+    lab that selects the module.
+  observable: >-
+    on the collector host, `hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml
+    --criterion trace-complete` exits 0; exit 1 names the run or the call, exit 100 is could-not-measure
+  remediation: >-
+    Follow the module criterion's remediation: a missing span is a record that did not reach the
+    collector, or a model reached past the gateway.
 - id: M-06
   statement: No agent runs blind.
   evidence: auto
@@ -1368,6 +1382,56 @@ criteria:
     direct_reason and a current human approve review, plus the ceiling policy's direct_mcp entry
     for that one profile. An agent that acts outside the broker acts unallowlisted, unapproved and
     unaudited (ADR-0030).
+- id: G-17
+  statement: A run past its budget is refused at the gateway.
+  evidence: auto
+  observable: >-
+    python3 -c 'import pytest, yaml, jsonschema' 2>/dev/null || exit 100;
+    command -v go >/dev/null 2>&1 || exit 100;
+    (cd orchestrator && go test -list '^TestRunBudget' ./internal/gateway/ | grep -q '^TestRunBudget' &&
+    go test -count=1 -run '^TestRunBudget' ./internal/gateway/) &&
+    python3 -m pytest -q -p no:cacheprovider tests/conform/test_run_token_end_to_end.py
+  expected: >-
+    exit 0: the gateway's run-budget tests pass, and a real controller, launcher and gateway end a
+    run past its tool budget with class budget after wrap-up, without a retry; exit 100 without
+    Go or a test dependency, which is could-not-measure
+  expect_regex: '\b\d+ passed(, \d+ deselected)?(, \d+ warnings?)? in '
+  slow: true
+  timeout: 900
+  remediation: >-
+    Fix the gateway's run budgets (orchestrator/internal/gateway/runbudget.go) or the controller's
+    budget class where the failing test names; a budget nothing refuses is a number in a file.
+- id: G-18
+  statement: Agent changes pass task evals.
+  evidence: auto
+  observable: >-
+    python3 -c 'import yaml, jsonschema' 2>/dev/null || exit 100;
+    python3 -m homelabnext.cli evals check --modules examples/modules
+    --roles examples/model_roles.json --report examples/agent_evals.json
+  expected: >-
+    exit 0: every module agent has a task-eval suite and a stored report that is current and
+    passing (against the fake, which proves the harness and the staleness tracking, not that an
+    agent is good)
+  expect_regex: 'hnx evals: [1-9]\d* agent\(s\) current and passing'
+  remediation: >-
+    Run `hnx evals run`, read what failed and commit the report; a changed prompt, profile, tool
+    or suite that nobody re-graded ships behaviour nobody looked at.
+- id: G-19
+  statement: A honeytoken moved through the gateway trips.
+  evidence: auto
+  observable: >-
+    python3 -c 'import pytest, yaml, jsonschema' 2>/dev/null || exit 100;
+    command -v go >/dev/null 2>&1 || exit 100;
+    python3 -m pytest -q -p no:cacheprovider tests/honeytokens
+  expected: >-
+    exit 0 with every selected test passed and none skipped, the drill against the built gateway
+    among them; exit 100 without Go or a test dependency, which is could-not-measure
+  expect_regex: '\b\d+ passed(, \d+ deselected)?(, \d+ warnings?)? in '
+  slow: true
+  timeout: 900
+  remediation: >-
+    Fix the gateway's honeytoken detector where the failing test names; a decoy that can be moved
+    unnoticed detects nothing.
 - id: G-20
   statement: The fleet can be stopped.
   evidence: server
@@ -1386,6 +1450,20 @@ criteria:
   remediation: >-
     The drill names the requirement that failed; fix that point before relying on the stop, and
     meanwhile stop the fleet by each point's stop file and check its health route.
+- id: G-21
+  statement: No agent run overspends its budget.
+  evidence: server
+  deferred: true
+  why: >-
+    It judges the finished runs of a running lab from the agent-ops module's span table, so a
+    checkout has no run to judge. The module's criterion agent-ops/within-budget is what runs it in a
+    lab that selects the module.
+  observable: >-
+    on the collector host, `hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml
+    --criterion within-budget` exits 0; exit 1 names the run or the call, exit 100 is could-not-measure
+  remediation: >-
+    Find the run the evidence names and why nothing stopped it: a gateway restart, an optional
+    key, or a backstop that could not read the usage records.
 - id: G-10
   statement: Rate and cost limits hold.
   evidence: auto

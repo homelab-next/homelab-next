@@ -1,0 +1,295 @@
+{
+  "capability": "threat-intel",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "deletions-are-returned",
+            "severity": "must",
+            "summary": "a withdrawn record is returned as deleted, and revoked",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "edits-are-returned",
+            "severity": "must",
+            "summary": "a record edited after a mark is returned again",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "equal-times-lose-nothing",
+            "severity": "must",
+            "summary": "records of one second are all returned across pages, one arriving after the walk included",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-is-marked-stix",
+            "severity": "must",
+            "summary": "the export is STIX 2.1 with a TLP marking on every indicator",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "labels-are-not-loosened",
+            "severity": "must",
+            "summary": "a record with no label or a looser one takes the declared red; a sighted one is red",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "limit-bounds-a-page",
+            "severity": "must",
+            "summary": "a page holds at most its limit; a limit outside 2.. is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "lookup-exact",
+            "severity": "must",
+            "summary": "a lookup finds its value in the type's form, and no other value",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "lookup-refuses-bad-input",
+            "severity": "must",
+            "summary": "a value that is not one of its type is a ValueError",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "pages-lose-nothing",
+            "severity": "must",
+            "summary": "a walk in small pages returns every record, and then ends",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-marks-are-refused",
+            "severity": "must",
+            "summary": "a foreign or future mark is refused, never empty",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "ThreatIntelPlatform.changed_since",
+            "kind": "method",
+            "signature": "def changed_since(mark: str | None = None, *, limit: int = 500) -> Changes",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ThreatIntelPlatform.export_stix",
+            "kind": "method",
+            "signature": "def export_stix(mark: str | None = None, *, limit: int = 500) -> StixExport",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "ThreatIntelPlatform.lookup",
+            "kind": "method",
+            "signature": "def lookup(value: str, *, type: str) -> Sequence[Indicator]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Changes",
+            "kind": "dataclass",
+            "module": "conformance.protocols.threat_intel",
+            "fields": [
+              {
+                "name": "indicators",
+                "type": "tuple[Indicator, ...]",
+                "default": "required"
+              },
+              {
+                "name": "mark",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "more",
+                "type": "bool",
+                "default": "required"
+              },
+              {
+                "name": "skipped",
+                "type": "int",
+                "default": "`0`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Indicator",
+            "kind": "dataclass",
+            "module": "conformance.protocols.threat_intel",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "type",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "value",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "changed",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "tlp",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "deleted",
+                "type": "bool",
+                "default": "`False`"
+              },
+              {
+                "name": "actionable",
+                "type": "bool",
+                "default": "`True`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "InvalidMark",
+            "kind": "exception",
+            "module": "conformance.protocols.threat_intel",
+            "base": "ThreatIntelError"
+          },
+          {
+            "name": "StixExport",
+            "kind": "dataclass",
+            "module": "conformance.protocols.threat_intel",
+            "fields": [
+              {
+                "name": "bundle",
+                "type": "dict[str, Any]",
+                "default": "required"
+              },
+              {
+                "name": "mark",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "more",
+                "type": "bool",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "ThreatIntelError",
+            "kind": "exception",
+            "module": "conformance.protocols.threat_intel",
+            "base": "Exception"
+          },
+          {
+            "name": "TooManyMatches",
+            "kind": "exception",
+            "module": "conformance.protocols.threat_intel",
+            "base": "ThreatIntelError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "INDICATOR_TYPES",
+            "value": "('domain', 'hostname', 'ip', 'url', 'email', 'md5', 'sha1', 'sha256')"
+          },
+          {
+            "name": "MAX_LIMIT",
+            "value": "1000"
+          },
+          {
+            "name": "MAX_MATCHES",
+            "value": "200"
+          },
+          {
+            "name": "MAX_VALUE",
+            "value": "2048"
+          },
+          {
+            "name": "MIN_LIMIT",
+            "value": "2"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "b299248bba62f7823edffef015d72b16fc1fa8750e71ddad8bbe93274ee4ea3e",
+          "closure": [
+            "conformance.fakes.threat_intel",
+            "conformance.protocols",
+            "conformance.protocols.threat_intel",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.threat_intel",
+            "homelabnext",
+            "homelabnext.stix",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

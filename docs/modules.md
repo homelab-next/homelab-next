@@ -222,7 +222,7 @@ on one of these pages.
 | [labelled objects](modules/census-labelled.md) | The readers of SSO clients, DNS records, firewall rules and secret names |
 | [how a swap works](modules/swap-flow.md) | How a swap works, end to end; Swap record 1.2 (draft: `platform/module_swap` 1.0) |
 | [removing a module](modules/remove.md) | `hnx modules remove`: steps, record file, approvals, when it is finished |
-| [replacing a module](modules/replace.md) | `hnx modules replace`, steps 1 to 5: record, evidence, where it stops |
+| [replacing a module](modules/replace.md) | `hnx modules replace`: record, evidence, switch, rollback, close, where it stops |
 | [the product-name lint](modules/name-lint.md) | The product-name lint (rule 1) |
 | [record changes, migration and follow-ups](modules/follow-ups.md) | Prerequisite record changes; Migration path (no code moves in this draft); Contract follow-ups (per slot); The follow-ups: each one's status; Follow-up ADRs; Open questions |
 

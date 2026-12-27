@@ -456,6 +456,7 @@ func apiConfig(s *site, st *store.Store, sch *queue.Scheduler, pool *backends.Po
 		Store: st, AgentKnown: sch.HasProfile, Auth: auth, Unauthenticated: auth == nil, Pprof: cfg.APIPprof,
 		MaxUnfinishedPerCaller: cfg.APIMaxUnfinishedPerCaller,
 		CancelRun:              sch.CancelRun,
+		LoadedRevision:         sch.LoadedRevision,
 		ReloadProfiles: func() error {
 			reg, err := profile.LoadRegistry(s.path(cfg.ProfilesDir), s.opts)
 			if err != nil {

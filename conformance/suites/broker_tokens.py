@@ -50,7 +50,7 @@ SUITE = Suite(
     "spend, expiry, resume",
     "conformance.protocols.broker:CodemodeTokens",
     tier="extended",
-    version="1.0.3",
+    version="1.0.1",
 )
 
 ARGS = {"name": ArgSpec("str"), "count": ArgSpec("int", required=False)}

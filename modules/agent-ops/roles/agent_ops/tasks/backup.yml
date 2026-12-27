@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what a backup of this role holds
+  ansible.builtin.debug:
+    msg: "agent ops: nothing to back up on the host (the table is the lake's; its rows are copies of other records)"
+  tags: [backup]

@@ -38,6 +38,7 @@ hardware that is not part of the first drop: document the interface and ship a f
 | `homelabnext/projects/ conformance/{protocols,suites}/projects.py conformance/fakes/{project_store,openproject_api}.py docs/projects.md tests/projects/ examples/projects/` | projects | `hnx projects`; ADR-0020 |
 | `homelabnext/novelty/ schemas/platform/novelty_spec.schema.json schemas/ocsf/novelty_finding.v1.json docs/novelty.md tests/novelty/ examples/novelty/` | novelty | `hnx novelty`; ADR-0036 |
 | `homelabnext/{lake/census.py,lake/cli.py,logbursts.py} modules/source-census/ tests/{lake/test_source_census*.py,logbursts/} tests/modules/test_source_census_module.py tests/roles/test_source_census_role.py` | source-census | `hnx lake`, `hnx logbursts`; ADR-0049 decisions 8 and 9 |
+| `homelabnext/agent_ops/ modules/agent-ops/ tests/agent_ops/` | agent-ops | `hnx agent-ops collect`, `check`, `validate`, `ensure-tables`; ADR-0047 step 8 |
 | `homelabnext/agent_watch/ modules/agent-watch/ docs/agent-watch.md tests/agent_watch/ tests/modules/test_agent_watch_module.py tests/roles/test_agent_watch_role.py` | agent-watch | `hnx agent-watch`; reads the broker's audit records, writes nothing of the broker's |
 | `homelabnext/risk/ modules/risk-score/ docs/risk.md tests/risk/ tests/modules/test_risk_score_module.py tests/roles/test_risk_score_role.py` | risk-score | `hnx risk`; ADR-0060 |
 | `homelabnext/retro/ tests/retro/ docs/retro.md modules/retro-hunt/ tests/modules/test_retro_hunt_module.py tests/roles/test_retro_hunt_role.py` | retro-hunt | `hnx retro sweep`, `run`, `self-test`, `check`, `status`; ADR-0063; PRJ-076 |
@@ -175,7 +176,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `golden`,
 `evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `honeytokens`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
-`ssh-ca`, `lake`, `brief`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
+`ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
 check itself could not measure.
@@ -383,7 +384,7 @@ Suite(name, summary, protocol) ; @suite.check(id, summary, *, severity="must", r
 run(capability, binding_mapping, root=None) -> list[CheckResult]           # {"fake": True} or {"adapter": "pkg.mod:factory", ...}
 run_capability(capability, target, root=None, *, only=None) -> CapabilityRun  # target: "fake" | "broken[:M]" | file | name
 build_report(root=None, target="fake", ...) -> dict                          # capabilities_without_passing_test
-CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner) ; ConformError (misconfiguration, exit 2)
+CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner, threat-intel, cti-graph, ioc-enrichment) ; ConformError (misconfiguration, exit 2)
 # agent-runner is the agent-runtime slot's contract (cap:agent-runtime 1.0); it tracks the x-draft
 # schemas/runner (ADR-0051, accepted)
 # the suites, Protocols and fakes live in conformance/ of the source tree (hnx conform --root DIR); an
@@ -587,7 +588,7 @@ change until its ADR is accepted):
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
-| `platform/script_header` | 1.2 | `schemas/platform/script_header.schema.json` | stable |
+| `platform/script_header` | 1.3 | `schemas/platform/script_header.schema.json` | stable |
 | `platform/service` | 2.22 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |

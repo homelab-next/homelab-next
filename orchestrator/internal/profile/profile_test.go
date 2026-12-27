@@ -3,6 +3,8 @@
 package profile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -130,6 +132,11 @@ func TestLoadRegistry_RevisionIsAContentHash(t *testing.T) {
 			t.Fatal(err)
 		}
 		p, _ := reg.Resolve("test-agent")
+		// a holder of a copy of the file computes FileRevision itself (homelabnext/agent_ops)
+		sum := sha256.Sum256([]byte(body))
+		if p.FileRevision != hex.EncodeToString(sum[:])[:12] || p.FileRevision != p.Revision {
+			t.Errorf("file revision %q, revision %q", p.FileRevision, p.Revision)
+		}
 		return p.Revision
 	}
 	a, b := rev(testProfileYAML), rev(testProfileYAML)

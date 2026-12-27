@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+# Agent run spans and the two invariants over them (docs/modules.md; README.md beside this file; ADR-0047 step 8). One timer
+# projects the records each hop already keeps into the lake table agent_ops.spans; two criteria turn red when a finished run's
+# trace has a gap or a run spent more than its budget. Off until a site selects it. It holds no admin key and no database
+# right. It runs on the broker's guest, as the broker's user, because only that user may read the audit records.
+manifest_version: "1.0"
+id: agent-ops
+kind: feature
+title: Agent run traces and budgets
+description: Puts each agent run's spans (the run, its model calls, its broker requests) into the lake table agent_ops.spans, names
+  and numbers only, and turns red when a finished run's trace has a gap or a run spent more than its budget; a source it cannot
+  read, or a gateway that dropped usage records, reads as could not measure.
+owner: operator
+author: agent:claude
+status: draft
+state: platform
+version: 0.1.0
+origin: {kind: in-tree}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the lake password, the gateway telemetry reader's key, the controller's read token and the bus password are read by name at deploy time
+    - cap: cap:events
+      version: "1.0"
+      purpose: the finished-run records are read from the bus through a durable consumer of the module's own
+    - cap: cap:inference
+      version: "1.0"
+      purpose: the gateway's usage log and its dropped-records count, with the telemetry reader's key
+    - cap: cap:orchestration
+      version: "1.0"
+      purpose: the finished runs and their traces are read from the job API with a token of scope read (GET only)
+    - cap: cap:lake-query
+      version: "1.0"
+      purpose: the engine the spans are inserted through and read back from
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: the catalog the agent_ops namespace's table is created in and committed through
+  hosts:
+    - role: collector
+      kind: any
+      footprint: {cpu: 0.5, memory_mb: 512, disk_gb: 2}
+      roles: [role:agent_ops]
+      purpose: the guest the broker runs on (role broker is applied first), because only the broker's own user may read its audit records; the runtime release is there with it
+egress: none
+contributes:
+  roles:
+    - file: roles/agent_ops
+  lake_tables:
+    - file: lake/spans.table.yml
+  scheduler_jobs:
+    - timer: timer:agent_ops/agent-ops
+      unit: hnx-agent-ops
+  invariants:
+    - file: criteria/criteria.yml
+  preflight:
+    - {role: role:agent_ops, hook: readiness}
+  docs:
+    - file: README.md
+config:
+  lake_password:
+    type: secret
+    description: the password of the module's lake account, which reads and inserts in agent_ops and nothing else
+    default: secret:agent-ops/lake-password
+    overlay: required
+  telemetry_key:
+    type: secret
+    description: the value of the gateway's telemetry reader key (it reads /v1/usage and calls no model), under this module's name
+    default: secret:agent-ops/telemetry-key
+    overlay: optional
+  read_token:
+    type: secret
+    description: the token of the module's own caller on the controller, of scope read
+    default: secret:agent-ops/read-token
+    overlay: required
+  events_password:
+    type: secret
+    description: the bus password of the module's consumer
+    default: secret:agent-ops/events-password
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "creates the namespace agent_ops and its table (never alters one); the bus provisioner declares the durable hnx-agent-ops first"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the collector is code in the runtime release (hnx agent-ops): the role's upgrade hook proves the installed release answers it"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the table's rows are copies of records the controller, the gateway and the broker keep; the table is left in place
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

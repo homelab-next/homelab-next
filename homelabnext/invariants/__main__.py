@@ -22,9 +22,11 @@ import os
 import pathlib
 import subprocess
 import sys
+import traceback
 
 import yaml
 
+from homelabnext import paths
 from homelabnext._yaml import safe_load as _yaml_safe_load
 
 from ..notify.ceiling import CeilingSender, ceiling_arg
@@ -35,6 +37,7 @@ from . import Context, default_registry, load_directory, load_entry_points, over
 from . import modules as modsel
 from .controls import run_controls
 from .runner import (
+    EXIT_COULD_NOT_MEASURE,
     STANDING_TITLE,
     Ring,
     metrics_text,
@@ -150,8 +153,15 @@ def _units(ns) -> int:
             _yaml_safe_load(pathlib.Path(ns.register).read_text(encoding="utf-8"))
         )
         users = dict(u.split("=", 1) for u in ns.user)
+        root = paths.checkout_root()
+        module_dirs = ns.modules_dir or ([root / "modules"] if root else [])
+        needs = {
+            c["id"]: modsel.check_files(c, module_dirs) for c in reg["criteria"] if c.get("cadence")
+        }
+        from_tree = sorted(i for i, f in needs.items() if f is None)
         by_role, skipped = modsel.units(
             reg["criteria"],
+            not_on_host=set(from_tree),
             register=ns.register_path or ns.register,
             state_dir=ns.state_dir,
             results_dir=ns.results_dir,
@@ -162,8 +172,18 @@ def _units(ns) -> int:
             no_notify=set(ns.no_notify_module),
             default_runs_on=ns.default_runs_on,
             users=users,
+            checks_dir=ns.checks_dir,
         )
         files = {role: fleet_units.render(entries) for role, entries in by_role.items()}
+        checks: dict[str, dict] = {role: {} for role in by_role}
+        for (mod, cad, role), slot in modsel.schedule(reg["criteria"]).items():
+            role = role or ns.default_runs_on
+            name = f"{modsel.UNIT_PREFIX}{mod}-{cad}"
+            if any(e["name"] == name for e in by_role.get(role, [])):
+                for cid in slot["ids"]:
+                    checks[role].update(needs[cid] or {})
+        for role, wanted in checks.items():
+            modsel.write_checks(wanted, ns.out / f"{role}.checks")
     except (OSError, ValueError, yaml.YAMLError, RegisterError, fleet_units.FleetUnitsError) as ex:
         print(f"[invariants] FATAL: {ex}", file=sys.stderr)
         return 2
@@ -171,6 +191,12 @@ def _units(ns) -> int:
         fleet_units.write(rendered, ns.out / role)
     for why in skipped:
         print(f"[invariants] not rendered: {why}", file=sys.stderr)
+    for cid in from_tree:
+        print(
+            f"[invariants] {cid}: not run on hosts (its check reads the source tree): its unit "
+            "records it as skip; run it from a checkout",
+            file=sys.stderr,
+        )
     print(
         f"rendered {sum(len(v) for v in by_role.values())} unit(s) for {len(by_role)} host role(s)"
     )
@@ -178,6 +204,17 @@ def _units(ns) -> int:
 
 
 def main(argv=None) -> int:
+    """A crash is exit 100 (could not measure), which a unit counts as failed: 1 means "ran, a
+    criterion is red", which it counts as success."""
+    try:
+        return _main(argv)
+    except Exception as ex:
+        traceback.print_exc()
+        print(f"[invariants] FATAL: could not run: {type(ex).__name__}: {ex}", file=sys.stderr)
+        return EXIT_COULD_NOT_MEASURE
+
+
+def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hnx invariants")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
@@ -194,6 +231,12 @@ def main(argv=None) -> int:
         help="with --module: the cadence name (hourly, daily, weekly, monthly, every-Nm, every-Nh) "
         "or the exact calendar expression; the default results go to "
         "<register dir>/invariants/<module>.<cadence>.json",
+    )
+    r.add_argument(
+        "--not-on-host",
+        action="append",
+        help="criteria this host cannot run: in the results as skip, by name "
+        "(hnx invariants units writes it)",
     )
     r.add_argument(
         "--skip",
@@ -268,6 +311,17 @@ def main(argv=None) -> int:
     u.add_argument(
         "--register-path", help="where the register is installed on the host (default: REGISTER)"
     )
+    u.add_argument(
+        "--modules-dir",
+        action="append",
+        type=pathlib.Path,
+        help="where the modules' check scripts are (repeatable; default: the checkout's modules/)",
+    )
+    u.add_argument(
+        "--checks-dir",
+        default=modsel.CHECKS_DIR,
+        help="where the role installs the checks on the host; the units run from it",
+    )
     u.add_argument("--state-dir", default="/var/lib/hnx-criteria/state")
     u.add_argument("--results-dir", default="/var/lib/hnx-criteria/results")
     u.add_argument("--last-run-dir", default="/var/lib/homelabnext/last-run")
@@ -314,6 +368,9 @@ def main(argv=None) -> int:
             "--notify-cmd (and --ring-cmd) needs a declared TLP ceiling: --notify-ceiling LABEL "
             "(red only for a channel only the operators read)"
         )
+    if not pathlib.Path(ns.root).is_dir():
+        print(f"[invariants] FATAL: --root {ns.root} is not a directory", file=sys.stderr)
+        return 2
     reg_path = pathlib.Path(ns.register)
     # a register that is missing or does not parse is bad input (2), never a failed fleet (1)
     try:
@@ -374,6 +431,7 @@ def main(argv=None) -> int:
         fast=ns.fast,
         previous=previous,
         skip=skip,
+        not_on_host={i for arg in ns.not_on_host or () for i in arg.split(",") if i},
     )
     if ns.module:
         # a scheduled per-module document says when it ran and until when it counts, so a reader
