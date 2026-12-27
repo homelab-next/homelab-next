@@ -45,6 +45,9 @@
         "calls": 2
       }
     ],
+    "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "parent_trace_id": null,
+    "budget": null,
     "gateway_tag": "run-0001"
   }
 }

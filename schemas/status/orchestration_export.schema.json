@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/status/orchestration_export/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/status/orchestration_export/1.3",
   "title": "Orchestration telemetry export line",
-  "description": "One line of `hnx orchestration export` (homelabnext.orchestration.export/1, JSON lines; docs/orchestration-telemetry.md): the header first (the exporting store's job sources, retention and export time), then one line per job (its agent.job.finished envelope as consumed, or null for a job a store before exports kept without it, and when its turns settled) and one per turn (the neutral turn record, conformance/protocols/inference.py TURN_FIELDS; its patterns are the record's own, a test keeps them equal). Every object is closed. An import judges a job by the consumer, not by this schema. Evolve additively; an incompatible change is export/2.",
+  "description": "One line of `hnx orchestration export` (homelabnext.orchestration.export/1, JSON lines; docs/orchestration-telemetry.md): the header first (the exporting store's job sources, retention and export time), then one line per job (its agent.job.finished envelope as consumed, or null for a job a store before exports kept without it, and when its turns settled) and one per turn (the neutral turn record, conformance/protocols/inference.py TURN_FIELDS; its patterns are the record's own, a test keeps them equal). Every object is closed. An import judges a job by the consumer, not by this schema. 1.3: job events are agent.job.finished 1.3, and a turn may carry the five trace fields, all or none. Evolve additively; an incompatible change is export/2.",
   "oneOf": [
     {
       "$ref": "#/$defs/header"
@@ -74,7 +74,7 @@
         "event": {
           "anyOf": [
             {
-              "$ref": "https://schemas.example.internal/homelabnext/events/agent.job.finished/1.2"
+              "$ref": "https://schemas.example.internal/homelabnext/events/agent.job.finished/1.3"
             },
             {
               "type": "null"
@@ -133,7 +133,13 @@
         "cache_hit",
         "cost_usd"
       ],
+      "dependentRequired": {"trace_id": ["span_id", "parent_span_id", "trace_verified", "tool_calls"], "span_id": ["trace_id", "parent_span_id", "trace_verified", "tool_calls"], "parent_span_id": ["trace_id", "span_id", "trace_verified", "tool_calls"], "trace_verified": ["trace_id", "span_id", "parent_span_id", "tool_calls"], "tool_calls": ["trace_id", "span_id", "parent_span_id", "trace_verified"]},
       "properties": {
+        "trace_id": {"type": ["string", "null"], "pattern": "^(?!0{32})[0-9a-f]{32}$(?!\\n)"},
+        "span_id": {"type": ["string", "null"], "pattern": "^(?!0{16})[0-9a-f]{16}$(?!\\n)"},
+        "parent_span_id": {"type": ["string", "null"], "pattern": "^(?!0{16})[0-9a-f]{16}$(?!\\n)"},
+        "trace_verified": {"type": ["boolean", "null"]},
+        "tool_calls": {"type": ["integer", "null"], "minimum": 0},
         "turn_id": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$(?!\\n)"

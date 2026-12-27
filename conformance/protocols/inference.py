@@ -213,6 +213,16 @@ TURN_FIELDS = (
     "call_type", "status", "error_code", "input_tokens", "output_tokens", "cache_read_tokens",
     "cache_hit", "cost_usd",
 )  # fmt: skip
+#: the turn record's trace fields (ADR-0047 decision 3): a record holds all five or none, so a
+#: source that predates them stays valid; no gateway reports them yet (ADR-0047 step 3).
+#: ``trace_id`` 32 and ``span_id``, ``parent_span_id`` 16 lower-case hex digits, never all zero;
+#: ``trace_verified`` a boolean; ``tool_calls`` how many tool calls the reply emitted
+_TRACE_FIELDS = ("trace_id", "span_id", "parent_span_id", "trace_verified", "tool_calls")
+_TRACE_IDS = {
+    "trace_id": re.compile(r"(?!0{32})[0-9a-f]{32}"),
+    "span_id": re.compile(r"(?!0{16})[0-9a-f]{16}"),
+    "parent_span_id": re.compile(r"(?!0{16})[0-9a-f]{16}"),
+}
 #: used with ``fullmatch`` only (a ``$`` would let a trailing newline through)
 TURN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 #: what no name holds although its characters allow it, as lookaheads (used in both patterns
@@ -301,12 +311,13 @@ def _count(v: Any) -> bool:
 
 def turn_problems(turn: Any) -> list[str]:
     """Why ``turn`` is not a neutral turn record (empty when it is): exactly :data:`TURN_FIELDS`,
-    each value of its kind.  A consumer refuses a record with problems, so no source can widen
+    or those and the five trace fields, each value of its kind.  A consumer refuses a record with problems, so no source can widen
     what is stored."""
     if not isinstance(turn, Mapping):
         return [f"a turn is an object, not {type(turn).__name__}"]
     probs = []
-    extra, missing = sorted(set(turn) - set(TURN_FIELDS)), sorted(set(TURN_FIELDS) - set(turn))
+    fields = TURN_FIELDS + (_TRACE_FIELDS if set(turn) & set(_TRACE_FIELDS) else ())
+    extra, missing = sorted(set(turn) - set(fields)), sorted(set(fields) - set(turn))
     if extra:
         probs.append(f"fields outside the turn record: {', '.join(map(str, extra))[:200]}")
     if missing:
@@ -326,6 +337,14 @@ def turn_problems(turn: Any) -> list[str]:
     probs += [
         f"{k} is not a name" for k in _NAMES if turn.get(k) is not None and not is_name(k, turn[k])
     ]
+    for k, rule in _TRACE_IDS.items():
+        v = turn.get(k)
+        if v is not None and not (isinstance(v, str) and rule.fullmatch(v)):
+            probs.append(f"{k} is not a trace or span id")
+    if turn.get("trace_verified") not in (None, True, False):
+        probs.append("trace_verified is not a boolean or null")
+    if not _count(turn.get("tool_calls")):
+        probs.append("tool_calls is not a count")
     if turn.get("status") not in (None, "success", "failure"):
         probs.append("status is not success, failure or null")
     code = turn.get("error_code")
