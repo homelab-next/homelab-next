@@ -652,9 +652,6 @@ allow:
   - module: misp
     mount: "/var/lib/hnx-modules/misp/mysql"
     reason: no dataset declares it and no not_state entry classifies it yet
-  - module: misp
-    mount: "/var/lib/hnx-modules/misp/ssl"
-    reason: no dataset declares it and no not_state entry classifies it yet
   - module: nifi
     mount: "/opt/compose/nifi/tls"
     reason: no dataset declares it and no not_state entry classifies it yet

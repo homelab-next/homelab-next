@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# The web server that goes with an own image of the application (docker-bake.hcl): the static files are
+# the application's, so the two have one version. Its start scripts and configuration templates are
+# those of upstream's web server image that the role's default pins; the server is a newer release of
+# the same base image, with the fixes of nginx 1.31.11. It has no health check of its own: the role's
+# compose file sets one that goes through to the application.
+FROM ghcr.io/misp/misp-docker/misp-nginx:v2.5.54@sha256:95e53eafffc7ad4c87fc386413354fc57b32bf2382b86048fb302aef6f895588 AS upstream
+
+FROM ghcr.io/nginx/nginx-unprivileged:1.31.11-trixie@sha256:5eaa31d10e7c17074c2d5ab0fe71e7a232682ed896e5f909905343b9a3a1ea64
+ENV NGINX_INTERNAL_HTTP_PORT=8080 \
+    NGINX_INTERNAL_HTTPS_PORT=8443 \
+    NGINX_INTERNAL_STATUS_PORT=8081 \
+    NGINX_INCLUDE_DIR=/etc/nginx/conf.d/include
+RUN rm -rf /etc/nginx/conf.d/*
+COPY --from=upstream /docker-entrypoint.d/0*-* /docker-entrypoint.d/
+COPY --from=upstream --chown=101:101 /etc/nginx/templates/ /etc/nginx/templates/
+COPY --from=core --chown=101:101 /var/www/MISP/app/webroot /var/www/MISP/app/webroot
+EXPOSE 8080 8443

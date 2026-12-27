@@ -104,9 +104,16 @@ def load(cfg: dict) -> dict:
     st = os.lstat(dump_path)
     if not stat.S_ISREG(st.st_mode):
         raise Refusal("the dump is not a regular file")
-    second = ["docker", "compose", "-f", compose, "exec", "-T", "-e", "MYSQL_PWD", "db",
-              "mariadb", "--user=root", "misp"]  # fmt: skip
-    _pipe(["zstd", "-dc", "--", dump_path], second)
+    client = ["docker", "compose", "-f", compose, "exec", "-T", "-e", "MYSQL_PWD", "db",
+              "mariadb", "--user=root"]  # fmt: skip
+    # The application's record of the migrations its database has had. A fresh database says "all of
+    # them", and a dump of a version from before that record leaves it there: the old tables would
+    # never be migrated. Without it they all run on the next start; a newer dump brings its own.
+    forget = [*client, "-e", "DROP TABLE IF EXISTS schema_migrations", "misp"]
+    done = subprocess.run(forget, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=False)
+    if done.returncode != 0:
+        raise Refusal(f"the fresh record of migrations was not removed ({done.returncode})")
+    _pipe(["zstd", "-dc", "--", dump_path], [*client, "misp"])
     return {"ok": True}
 
 
@@ -152,8 +159,8 @@ def files(cfg: dict) -> dict:
                 continue
             parent_fd = _walk_dirs(dest_fd, parts[:-1])
             # a file already there is never replaced and a link is never followed; the modes are
-            # the owner's alone (the application's entrypoint takes the directory over at its next
-            # start and gives it the web server's user and its own modes)
+            # the owner's alone (the role's own.yml gives the files to the application's user
+            # before the application starts)
             try:
                 fd = os.open(
                     parts[-1],
