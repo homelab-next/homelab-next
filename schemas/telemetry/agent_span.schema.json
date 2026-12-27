@@ -120,7 +120,11 @@
       "description": "the component bound the trace to the run by its token; false is asserted only"
     },
     "tlp": {
+      "not": {
+        "const": "clear"
+      },
       "enum": [
+        "clear",
         "green",
         "amber",
         "amber+strict",
