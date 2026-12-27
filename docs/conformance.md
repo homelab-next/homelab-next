@@ -114,7 +114,7 @@ def _(store):  # the subject: any implementation of the Protocol
 
 ## Contract versions
 
-Every suite has a `version` (`MAJOR.MINOR.PATCH`, `1.0.0` for all of them today); its first two
+Every suite has a `version` (`MAJOR.MINOR.PATCH`, `1.0.0` for most of them); its first two
 parts are the **contract version** ([ADR-0041](adr/0041-capability-contracts-are-versioned.md)).  A check
 says where it sits in that history, and a protocol module does the same for its members:
 
@@ -135,7 +135,7 @@ contract version.  A version above `Suite.version`, not `MAJOR.MINOR`, or that n
 (`versions.minors`), that the lock lacks or marks `removed`, is misconfiguration, exit `2`.
 Each run in the JSON result and each capability in the report carries `contract_version`,
 `suite_version` and `suite_digest` (the suite's import closure; `suite_sha256` stays the file's hash), all optional
-fields of `homelabnext.conform.report/1`, so an older report still reads.  The `inference` suite's `trace-context` checks are `1.1`; every other check is `1.0`.
+fields of `homelabnext.conform.report/1`, so an older report still reads.  The first tags are `1.1`: the `trace-context` checks of `inference`, and the fleet stop of `orchestration` (`FleetStop` and four `orchestration-features` checks); every other check is `1.0`.
 
 ### The CI matrix
 

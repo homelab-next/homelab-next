@@ -8,7 +8,7 @@ hold is tied to its worker: cancel, kill, deadline expiry and restart end the ru
 the slot at once, without waiting for the job body, and a result the stopped worker produces
 later is discarded (``conformance/protocols/orchestration.py``, clauses a-e).
 
-It also offers every optional feature (clauses f-j).  A free slot goes to the waited-on queued run
+It also offers every optional feature (clauses f-k).  A free slot goes to the waited-on queued run
 with the lowest ``priority`` (then the earliest), and a slot freed by a finished run is handed on
 at once.  Each run is placed on one of :data:`BACKENDS` that satisfies its job's constraints and
 exclusivity; a retry of a job that is not local-only escalates to a cloud backend that satisfies
@@ -30,6 +30,7 @@ from conformance.protocols.orchestration import (
     Backend,
     Capacity,
     ConstraintsUnsatisfiable,
+    OrchestrationError,
     Placement,
     RunStatus,
     ShadowRunPending,
@@ -57,6 +58,7 @@ class FakeOrchestrator:
             "constraints",
             "local-only",
             "list-runs",
+            "fleet-stop",
         }
     )
     cancel_grace_s = 0.01  # every release is synchronous here; this only bounds a leak's wait
@@ -74,6 +76,7 @@ class FakeOrchestrator:
         self._holds: dict[str, int] = {}  # run id -> the worker token holding its slot
         self._tokens = itertools.count(1)
         self._timers: list[threading.Timer] = []
+        self._stopped = False  # kept through a restart
 
     # ---------------------------------------------------------------- contract
     def define(self, name, handler, *, retries=0, constraints=None, local_only=False):
@@ -106,6 +109,8 @@ class FakeOrchestrator:
             key = (name, idempotency_key)
             if key in self._keys and self._dedupe():
                 return self._keys[key]
+            if self._refuses_submits():
+                raise OrchestrationError("the fleet is stopped")
             if shadow and self._unfinished_shadow(name):
                 raise ShadowRunPending(f"{name} already has an unfinished shadow run")
             self._n += 1
@@ -179,6 +184,27 @@ class FakeOrchestrator:
                 if state is None or r["state"] == state
             ]
 
+    # ---------------------------------------------------------------- fleet stop
+    def stop(self) -> None:
+        with self._cv:
+            self._stopped = True
+            self._stop_runs()
+
+    def start(self) -> None:
+        with self._cv:
+            self._stopped = False
+            self._admit()
+            self._cv.notify_all()
+
+    def _refuses_submits(self) -> bool:
+        return self._stopped
+
+    def _stop_runs(self) -> None:
+        """Cancel every running run; queued ones stay."""
+        for run_id, r in list(self._runs.items()):
+            if r["state"] == "running":
+                self._stop(run_id, "cancelled", None, why="cancel")
+
     # ---------------------------------------------------------------- fault injection
     def kill(self, run_id: str) -> None:
         """The worker of ``run_id`` dies: the run fails and its slot is released."""
@@ -211,7 +237,7 @@ class FakeOrchestrator:
     def _admit(self) -> None:
         """Start waited-on queued runs, best first, while a slot is free and a backend takes
         them."""
-        while len(self._holds) < self.slots:
+        while not self._stopped and len(self._holds) < self.slots:
             ready = [
                 rid
                 for rid, r in self._runs.items()
@@ -597,3 +623,35 @@ class RowPerAttemptOrchestrator(FakeOrchestrator):
                 if state is None or r["state"] == state
                 for _ in range(max(1, r["attempts"]))
             ]
+
+
+class StopAcceptsSubmitsOrchestrator(FakeOrchestrator):
+    """Defect: a stopped fleet still accepts submits (they wait in the queue)."""
+
+    def _refuses_submits(self) -> bool:
+        return False
+
+
+class StopLeavesRunningOrchestrator(FakeOrchestrator):
+    """Defect: a stop refuses new work and leaves the running runs running."""
+
+    def _stop_runs(self) -> None:
+        pass
+
+
+class StopCancelsQueuedOrchestrator(FakeOrchestrator):
+    """Defect: a stop throws the queue away with the running runs."""
+
+    def _stop_runs(self) -> None:
+        for r in self._runs.values():
+            if r["state"] == "queued":
+                r["state"] = "cancelled"
+        super()._stop_runs()
+
+
+class RestartForgetsStopOrchestrator(FakeOrchestrator):
+    """Defect: the stop is kept in memory, so a restart starts the fleet again."""
+
+    def _reconcile(self) -> None:
+        self._stopped = False
+        super()._reconcile()

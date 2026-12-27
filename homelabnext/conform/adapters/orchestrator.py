@@ -41,11 +41,14 @@ mapping (docs/orchestration-controller.md has the whole table):
 * ``submit(..., priority=p)`` (feature ``priority``) -> the job's ``priority`` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with ``ValueError``
   before it is sent, and without one the adapter's own ``priority`` (default 50) is sent.
-  ``priority`` is the only optional feature (``orchestration-features``) declared: the job API
-  reports neither the backend nor the lane an attempt ran on (``shadow``, ``constraints``,
+  ``priority`` and ``fleet-stop`` are the only optional features (``orchestration-features``)
+  declared: the job API reports neither the backend nor the lane an attempt ran on (``shadow``, ``constraints``,
   ``local-only``) and has no list route (``list-runs``).  Its check needs a reported limit, which
   ``capacity()`` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* ``stop`` / ``start`` (feature ``fleet-stop``) -> ``POST /admin/fleet/stop`` and ``start``,
+  declared when ``GET /admin/fleet`` answers; a submit's ``503 fleet_stopped`` is
+  :class:`OrchestrationError`.  The token needs the ``admin`` scope.
 * ``deadline`` is not declared, so ``deadline-expiry-frees-capacity`` skips: the job API takes no
   per-run deadline.  The controller does end a job at its deadline (``failed``, failure class
   ``deadline``), but that deadline is the pool's ``runner.job_timeout_seconds`` from the
@@ -422,6 +425,11 @@ class Controller:
                 feats.add("admission")
             elif status != 404:
                 raise self._fail("backend in-flight (feature probe)", status, raw)
+            status, raw = self._request("GET", "/admin/fleet")
+            if status == 200:
+                feats.add("fleet-stop")
+            elif status != 404:
+                raise self._fail("fleet state (feature probe)", status, raw)
             self._features = frozenset(feats)
         return self._features
 
@@ -491,6 +499,8 @@ class Controller:
         status, raw = self._request("POST", "/jobs", body)
         if status == 404:
             raise unknown_job(name)
+        if status == 503 and b'"fleet_stopped"' in raw:
+            raise _protocol()[0]("the fleet is stopped")
         if status not in (200, 201):
             raise self._fail("submit", status, raw)
         run_id = json.loads(raw).get("run_id")
@@ -548,6 +558,17 @@ class Controller:
                 in_flight += int(entry.get("in_flight") or 0)
                 holders.update(str(r) for r in entry.get("reserved_runs") or ())
         return Capacity(None, in_flight, frozenset(holders))
+
+    def stop(self) -> None:
+        status, raw = self._request("POST", "/admin/fleet/stop")
+        if status != 200:
+            raise self._fail("fleet stop", status, raw)
+
+    def start(self) -> None:
+        """A stop file on the controller's host keeps it stopped: that is an error here."""
+        status, raw = self._request("POST", "/admin/fleet/start")
+        if status != 200 or json.loads(raw).get("fleet_stopped") is not False:
+            raise self._fail("fleet start", status, raw)
 
     def kill(self, run_id: str) -> None:
         if self._faults is None:

@@ -42,6 +42,11 @@ RuntimeDirectory=hnx-{{ orchestration_logical_id }}
 RuntimeDirectoryMode=0700
 UMask=0077
 ReadWritePaths={{ orchestration_data_root }}
+{% if orchestration_fleet_stop_dir != '' %}
+# the fleet stop's switch: root's to set and clear, only read here ("-": a missing directory reads
+# as stopped, it does not fail the start)
+ReadOnlyPaths=-{{ orchestration_fleet_stop_dir }}
+{% endif %}
 {% if orchestration_job_units | length > 0 %}
 # the module job units' run files (README "The run file"): the controller writes them, each job reads its own
 ReadWritePaths={{ orchestration_dispatch_service_run_dir }}

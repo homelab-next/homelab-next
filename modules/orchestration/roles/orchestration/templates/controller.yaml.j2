@@ -30,6 +30,9 @@ needs_interlock: {{ (b.needs_interlock | default(false)) | bool | to_json }}
 # this file's directory; every path below is absolute.
 db_path: {{ orchestration_db_path | to_json }}
 http_addr: {{ (orchestration_bind ~ ':' ~ (orchestration_port | int)) | to_json }}
+{% if orchestration_fleet_stop_dir != '' %}
+fleet_stop_file: {{ (orchestration_fleet_stop_dir ~ '/stop') | to_json }}
+{% endif %}
 concurrency: {{ orchestration_concurrency | int }}
 {% if orchestration_backends | selectattr('needs_interlock', 'defined') | selectattr('needs_interlock') | list | length > 0 %}
 lock_path: {{ (orchestration_runtime_dir ~ '/interlock.lock') | to_json }}

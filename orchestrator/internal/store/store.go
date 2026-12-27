@@ -1353,3 +1353,37 @@ func (s *Store) LoadDrains() (map[string]time.Time, error) {
 	}
 	return out, rows.Err()
 }
+
+// FleetFlag is the controller's own stop flag (ADR-0047 decision 11), kept in the database, so a
+// restart while stopped stays stopped.
+func (s *Store) FleetFlag() FleetFlag { return FleetFlag{s} }
+
+// FleetFlag satisfies fleetstop.Flag.
+type FleetFlag struct{ s *Store }
+
+// IsSet reports whether the flag is set.
+func (f FleetFlag) IsSet() (bool, error) {
+	var n int
+	if err := f.s.db.QueryRow(`SELECT COUNT(*) FROM fleet_stop`).Scan(&n); err != nil {
+		return false, fmt.Errorf("read the stop flag: %w", err)
+	}
+	return n > 0, nil
+}
+
+// Set sets the flag; a second Set keeps the first one's time.
+func (f FleetFlag) Set() error {
+	_, err := f.s.db.Exec(`INSERT INTO fleet_stop (id, since) VALUES (1, ?) ON CONFLICT(id) DO NOTHING`,
+		time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("set the stop flag: %w", err)
+	}
+	return nil
+}
+
+// Clear clears the flag.
+func (f FleetFlag) Clear() error {
+	if _, err := f.s.db.Exec(`DELETE FROM fleet_stop`); err != nil {
+		return fmt.Errorf("clear the stop flag: %w", err)
+	}
+	return nil
+}

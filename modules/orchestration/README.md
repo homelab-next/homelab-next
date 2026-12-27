@@ -74,6 +74,7 @@ control host). Everything else has a default; the ones that size the service:
 | Setting | Meaning |
 |---|---|
 | `orchestration_acceptance_dir` | a directory already on the host of acceptance contracts, `<agent_key>.yml` each ([the schema](../../docs/orchestration-controller.md)); empty: no run is verified. `controller check` refuses an invalid one before `controller.yaml` is written. Contracts are read at start, and a changed contract alone restarts nothing: restart the unit. Checks that read findings need `orchestration_tree_root` |
+| `orchestration_fleet_stop_dir` | the fleet stop's directory (default `/etc/hnx/fleet-stop`, root's, 0755): while `<dir>/stop` exists, or the directory is missing, no agent run starts ([Fleet stop](../../docs/orchestration-controller.md)). The role creates it and never touches what is in it. `""`: no stop file, only for a rollback to a release that does not know the key |
 | `orchestration_tree_root` | the shared tree's root on the host (the findings directories lie under it: `orchestration_scope.findings_root` plus each profile's path scope). The role grants no access: the site gives the service user read access. Empty: no findings check, finding checks unchecked |
 | `orchestration_findings_check` | with a tree root: `record` (default) logs a job that wrote no finding and changes nothing; `enforce` fails it. A contract whose finding check allows none (`min: 0`) exempts its profile |
 | `orchestration_concurrency` | jobs running at once over every backend (the admission pass is once a second) |
@@ -375,6 +376,9 @@ store it in OpenBao at `secret/orchestration/<name>` (field `value`):
 
 A missing or malformed one fails `readiness` (and `main`) naming the form, before any file is
 written. The API is bearer-authenticated; there is no unauthenticated mode here.
+
+A caller that only needs to stop the fleet gets `scopes: [stop]` in `orchestration_extra_callers`;
+starting it again takes `admin`.
 
 ## Model calls: the gateway only
 

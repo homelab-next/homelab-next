@@ -325,6 +325,30 @@ rows:
     adr:
       - '0047'
     revisit: '2027-12-20'
+  - id: fleet-stop
+    paths:
+      - orchestrator/internal/fleetstop
+      - homelabnext/fleet_stop.py
+    does: Reads the two switches that stop the agents, a file on the host and a flag, and says which one holds.
+    owner: '@PeteSampras'
+    why: A switch that cannot be read has to read as stopped, in every service in the same way.
+    alternative:
+      name: A kill switch by revoking keys
+      lacks: it is a config change and a restart, it leaves the controller admitting work, and a redeploy from the
+        same config undoes it (ADR-0047's alternatives)
+    entrypoints:
+      - orchestrator/internal/fleetstop/fleetstop.go:New
+      - homelabnext/fleet_stop.py:main
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/fleetstop/fleetstop.go:New
+        reason: reads no input, only whether a file and a flag are there; its cases are listed in orchestrator/internal/fleetstop/fleetstop_test.go
+      - entrypoint: homelabnext/fleet_stop.py:main
+        reason: a person runs it; answers it does not understand are cases of tests/test_fleet_stop_cli.py
+    vectors: []
+    adr:
+      - '0047'
+    revisit: '2027-12-20'
   - id: event-ids
     paths:
       - orchestrator/internal/events

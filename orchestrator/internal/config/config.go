@@ -341,11 +341,14 @@ var scopeKeys = []string{"denied_roots", "findings_root", "shared_write", "reser
 
 // Config is the controller's configuration.
 type Config struct {
-	DBPath   string   `yaml:"db_path"`
-	HTTPAddr string   `yaml:"http_addr"`
-	LockPath string   `yaml:"lock_path"`
-	Backends Backends `yaml:"backends"`
-	Runner   Runner   `yaml:"runner"`
+	DBPath   string `yaml:"db_path"`
+	HTTPAddr string `yaml:"http_addr"`
+	LockPath string `yaml:"lock_path"`
+	// FleetStopFile is the fleet stop's local switch (ADR-0047 decision 11): while anything is at
+	// this path, or its directory is missing, the fleet is stopped. Empty: the stop flag only.
+	FleetStopFile string   `yaml:"fleet_stop_file"`
+	Backends      Backends `yaml:"backends"`
+	Runner        Runner   `yaml:"runner"`
 	// InterlockWaitTimeoutSeconds bounds how long a NeedsInterlock call waits for the lock before
 	// it falls over to the next backend; 0 waits without bound.
 	InterlockWaitTimeoutSeconds int `yaml:"interlock_wait_timeout_seconds"`
@@ -752,6 +755,9 @@ func (c Config) check() error {
 	}
 	if c.KVBudgetFraction < 0 || c.KVBudgetFraction > 1 {
 		return fmt.Errorf("kv_budget_fraction %v: want 0 (the default) to 1", c.KVBudgetFraction)
+	}
+	if c.FleetStopFile != "" && (!filepath.IsAbs(c.FleetStopFile) || filepath.Clean(c.FleetStopFile) != c.FleetStopFile) {
+		return fmt.Errorf("fleet_stop_file %q: want a clean absolute path", c.FleetStopFile)
 	}
 	if c.LockPath != "" && (!filepath.IsAbs(c.LockPath) || filepath.Clean(c.LockPath) != c.LockPath) {
 		return fmt.Errorf("lock_path %q: want a clean absolute path (every caller of the backend must name the same file)", c.LockPath)

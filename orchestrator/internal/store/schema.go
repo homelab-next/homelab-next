@@ -100,6 +100,12 @@ const (
 	backend TEXT PRIMARY KEY,
 	since TEXT NOT NULL
 )`
+	// fleetStopTableDDL is the controller's stop flag (ADR-0047 decision 11): its one row is the
+	// flag set.
+	fleetStopTableDDL = `CREATE TABLE IF NOT EXISTS fleet_stop (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	since TEXT NOT NULL
+)`
 	retryOfIndex            = "idx_jobs_retry_of"
 	retryOfFallbackIndex    = "idx_jobs_retry_of_nonunique"
 	retryOfIndexDDL         = `CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_retry_of ON jobs(retry_of_run_id) WHERE retry_of_run_id IS NOT NULL AND retry_of_run_id != ''`
@@ -260,6 +266,9 @@ func planMigration(st schemaState) ([]migrationStep, error) {
 	if !st.tables["backend_drains"] {
 		steps = append(steps, migrationStep{describe: "create table backend_drains", stmt: drainsTableDDL})
 	}
+	if !st.tables["fleet_stop"] {
+		steps = append(steps, migrationStep{describe: "create table fleet_stop", stmt: fleetStopTableDDL})
+	}
 	if st.indexes[globalIdempotencyIndex] {
 		steps = append(steps, migrationStep{describe: "drop index " + globalIdempotencyIndex, stmt: `DROP INDEX ` + globalIdempotencyIndex})
 	}
@@ -284,7 +293,7 @@ type execer interface {
 
 // createSchema creates every table and index of a new database.
 func createSchema(tx execer) error {
-	stmts := []string{jobsTableDDL(), outboxTableDDL, drainsTableDDL}
+	stmts := []string{jobsTableDDL(), outboxTableDDL, drainsTableDDL, fleetStopTableDDL}
 	for _, ix := range plainIndexes {
 		stmts = append(stmts, ix.ddl)
 	}

@@ -132,7 +132,7 @@ func TestMigrate_FromTheFirstSchema(t *testing.T) {
 }
 
 // The last schema before the rename (every column added, the passthrough's request_body among
-// them) migrates by the rename, the idempotency index's replacement and the submitter bounds'
+// them) migrates by the rename, the added columns, the stop flag's table, the idempotency index's replacement
 // indexes alone; request_body stays, with its values, and is never read.
 func TestMigrate_FromTheLastSchemaBeforeTheRename(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "orch.db")
@@ -142,8 +142,8 @@ func TestMigrate_FromTheLastSchemaBeforeTheRename(t *testing.T) {
 		`INSERT INTO event_outbox (event_id, body, created_at) VALUES ('evt-1', '{}', '2026-10-01T00:00:00Z')`,
 	)
 	steps, err := PendingMigrations(path)
-	if want := "[rename column jobs.hermes_session_id to session_id add column jobs.task_sha256 add column jobs.acceptance add column jobs.injected_facts add column jobs.facts_notice drop index idx_jobs_idempotency create index idx_jobs_idempotency_owner create index idx_jobs_submitter_created_jd create index idx_jobs_submitter_state]"; err != nil || fmt.Sprint(steps) != want {
-		t.Fatalf("pending = %v, %v; want the rename, the task digest, the acceptance record, the reference facts, the key index's replacement and the submitter indexes alone", steps, err)
+	if want := "[rename column jobs.hermes_session_id to session_id add column jobs.task_sha256 add column jobs.acceptance add column jobs.injected_facts add column jobs.facts_notice create table fleet_stop drop index idx_jobs_idempotency create index idx_jobs_idempotency_owner create index idx_jobs_submitter_created_jd create index idx_jobs_submitter_state]"; err != nil || fmt.Sprint(steps) != want {
+		t.Fatalf("pending = %v, %v; want the rename, the task digest, the acceptance record, the reference facts, the stop flag, the key index's replacement and the submitter indexes alone", steps, err)
 	}
 	s, _ := migrateWithBackup(t, path)
 	j, err := s.GetJob("r1")

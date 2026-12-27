@@ -231,6 +231,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "capability conformance suites: list|run|mutants|report|matrix (provider by contract version)|versions (the lock of each suite's contract versions, who still asks for one, ADR-0041)",
         lambda a: importlib.import_module("homelabnext.conform.cli").main(a),
     ),
+    "fleet": (
+        "stop every agent run at once, start again, status (ADR-0047 decision 11; the controller only so far)",
+        lambda a: importlib.import_module("homelabnext.fleet_stop").main(a),
+    ),
     "decommission": (
         "per-guest teardown audit: check|plan NAME, snapshot (live state export) (read-only, all planes)",
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),

@@ -26,6 +26,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/events"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/queue"
@@ -237,8 +238,16 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	if cfg.OrphanGraceSeconds < 0 {
 		orphanGrace = -1
 	}
+	fleet := fleetstop.New(cfg.FleetStopFile, st.FleetFlag())
+	if cfg.FleetStopFile == "" {
+		lg.Printf("controller: note: no fleet_stop_file: the fleet stop has its stop flag only, no switch on this host")
+	}
+	for _, h := range fleet.State().HeldBy {
+		lg.Printf("controller: the fleet is stopped: %s (%s)", h.Switch, h.Reason)
+	}
 	maxFacts, maxFactChars := cfg.ReferenceFactsLimits()
 	sch, err := queue.New(queue.Config{
+		Fleet: fleet,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
 		ReferenceFactsFile: s.path(cfg.ReferenceFactsFile), ReferenceFactsAgents: cfg.ReferenceFactsAgents, MaxFacts: maxFacts, MaxFactChars: maxFactChars,
@@ -474,6 +483,10 @@ func apiConfig(s *site, st *store.Store, sch *queue.Scheduler, pool *backends.Po
 		},
 		BackendInFlight: func() any { return pool.InFlightSnapshot() },
 		Metrics:         func(w io.Writer) error { return writeMetrics(w, sch, pool, st, sender) },
+	}
+	// a nil *queue.Fleet must not become a non-nil api.Fleet
+	if f := sch.Fleet(); f != nil {
+		c.Fleet = f
 	}
 	if cmd := cfg.BackendStatusCommand; len(cmd) > 0 {
 		c.BackendStatus = func(ctx context.Context) ([]byte, error) { return runStatusCommand(ctx, cmd) }

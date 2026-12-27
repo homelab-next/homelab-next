@@ -11,8 +11,9 @@ build_total: 13
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
   profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; and step 10. Not in: the broker's `request` and
-  `audit` minors, steps 4 to 9 and 11 to 13)
+  token admission, trace fields and `traceparent`; of step 9 the controller's part of the fleet
+  stop; and step 10. Not in: the broker's `request` and `audit` minors, steps 4 to 8, the gateway's
+  and the broker's part of step 9, and steps 11 to 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -675,6 +676,10 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
    and broker, the gateway's stop key, `hnx fleet stop|start|status`, the `fleet-stop` feature of
    each suite, and the CI job `fleet-stop-drill`. Its tests prove decision 11's drill, that an
    agent principal can never start the fleet, and that the stop key cannot start it.
+   *In: the controller's stop file, stop flag, routes (scopes `stop` and `admin`) and `/health`,
+   `hnx fleet` for the controller, and the `fleet-stop` feature of `orchestration-features`. Not in:
+   the gateway and its stop key, the broker, `--scope all`, the drill job and the UPS hook. A run
+   admitted but not started goes back to the queue rather than being cancelled.*
 10. **Task evals.** This step adds `hnx evals run|check`, the graders, the `harness` mode,
     and a suite for every example agent, with `hnx evals check` in `make check`. Its tests prove
     that each grader catches its mutant, that a change to a prompt, a profile, a pin or a fixture
@@ -716,7 +721,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 6 Controller | Not built |
 | 7 Runner contract | Not built |
 | 8 The `agent-ops` module | Not built |
-| 9 Fleet stop | Not built |
+| 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`. Missing: the gateway, the broker and `hnx fleet stop --scope all` |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
 | 11 Honeytokens | Not built |
 | 12 The recall wake | Not built |
