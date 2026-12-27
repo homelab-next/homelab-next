@@ -174,8 +174,8 @@ observable that already gives a recorded input, or `--`, is refused. The check m
 Two other observables take a fixture. The `installs_to` path of a catalogued check (a role's
 installed copy): the control runs the tree's script. And an `hnx` command listed in
 `PLATFORM_FIXTURE_ARGS` of [`homelabnext/scripts/run.py`](../homelabnext/scripts/run.py), which is no
-script and so has no header: `hnx lake source-census` takes `--control FILE`. A check given a
-recorded input says so on each verdict line, and writes no state.
+script and so has no header: `hnx lake source-census` and `hnx agent-ops check` take
+`--control FILE`. A check given a recorded input says so on each verdict line, and writes no state.
 
 An observable never gives such an option itself: a live run would judge the recorded input and
 read as a pass. `runner-lint` refuses it, for the registers' criteria and the modules'. Two

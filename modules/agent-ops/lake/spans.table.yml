@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# The platform/lake_table record of agent_ops.spans (ADR-0047 decision 4), owned by agent-ops, its sole writer.
+id: table:agent_ops.spans
+owner: agent-ops
+schema: roles/agent_ops/files/schemas/spans.v1.json
+retention_days: 400
+tlp: red
+maintenance:
+  compact: true
+  expire_snapshots_days: 7
+freshness:
+  cadence: batch
+  stale_after_s: 172800

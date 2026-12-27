@@ -352,6 +352,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "settings) | show (one stored brief as text); plain code, no model, sends nothing",
         lambda a: importlib.import_module("homelabnext.brief.cli").main(a),
     ),
+    "agent-ops": (
+        "agent-run spans in the lake (module agent-ops): collect (one pass) | check (the two "
+        "criteria: whole traces, budgets) | validate | ensure-tables",
+        lambda a: importlib.import_module("homelabnext.agent_ops.cli").main(a),
+    ),
     "agent-watch": (
         "the broker's refused requests as findings (docs/agent-watch.md): run (judge the days not judged yet) | "
         "check (the settings) | show (one day as text); plain code, tells and does nothing else",

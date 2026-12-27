@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the settings
+      ansible.builtin.assert:
+        that:
+          - agent_ops_logical_id is match('^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z')
+          - agent_ops_user is match(agent_ops_name_pattern) and agent_ops_user != 'root'
+          - agent_ops_group is match(agent_ops_name_pattern)
+          - agent_ops_measure_from | string is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z')
+          - agent_ops_tlp in ['green', 'amber', 'amber+strict', 'red']
+          - agent_ops_oncalendar is match('^[A-Za-z0-9*:/,. -]{3,80} UTC\Z')
+          - >-
+            ([agent_ops_broker_state_root, agent_ops_hnx_bin, agent_ops_profiles_src] + agent_ops_hidden_paths)
+            | reject('match', agent_ops_path_pattern) | list | length == 0
+        fail_msg: >-
+          agent-ops: a registry-style id, the broker's user (never root), the day the module began, a TLP label
+          that is not clear, a calendar ending in UTC and absolute canonical paths are required
+  tags: [health, backup, restore, export, upgrade, readiness]

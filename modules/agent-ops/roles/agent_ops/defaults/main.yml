@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# The agent run traces (modules/agent-ops). Required, with no default: agent_ops_logical_id, agent_ops_lake_domain, agent_ops_lake_warehouse, agent_ops_lake_catalog, agent_ops_gateway_url, agent_ops_controller_url, agent_ops_events_stream, agent_ops_events_subject_prefix, agent_ops_measure_from, agent_ops_profiles_src.
+# The module's lake account.
+agent_ops_lake_user: agent-ops
+# A private CA for the lake endpoints; empty for the system's.
+agent_ops_lake_ca_file: ''
+# The lake account's password, by name.
+agent_ops_lake_password_ref: secret:agent-ops/lake-password
+# Create the namespace and the table when missing (never alters one).
+agent_ops_ensure_tables: true
+# A private CA for the gateway.
+agent_ops_gateway_ca_file: ''
+# The gateway telemetry reader's key, by name.
+agent_ops_telemetry_key_ref: secret:agent-ops/telemetry-key
+# A private CA for the controller.
+agent_ops_controller_ca_file: ''
+# The token of scope read on the controller, by name.
+agent_ops_read_token_ref: secret:agent-ops/read-token
+# The bus account.
+agent_ops_events_user: agent-ops
+# A private CA for the bus.
+agent_ops_events_ca_file: ''
+# The bus account's password, by name.
+agent_ops_events_password_ref: secret:agent-ops/events-password
+# The gateway spec's run_binding_required_from; empty while it is not set.
+agent_ops_run_binding_required_from: ''
+# The controller's events.gateway_tag_prefix.
+agent_ops_gateway_tag_prefix: ''
+# How long after it finished a run is judged.
+agent_ops_settle_s: 3600
+# How long a settled run stays judged.
+agent_ops_window_s: 86400
+# The TLP label of every row (never clear).
+agent_ops_tlp: red
+# The broker's system user, the only one that may read its audit records.
+agent_ops_user: hnx-broker
+# The broker's system group.
+agent_ops_group: hnx-broker
+# The broker's state root (role broker, broker_state_root).
+agent_ops_broker_state_root: /var/lib/hnx-broker
+# What else of the broker the collector must not see.
+agent_ops_hidden_paths:
+- /run/hnx-broker
+- /run/hnx-broker-handlers
+- /etc/hnx-broker
+- /etc/hnx-broker-relay
+- /var/lib/hnx-broker-relay
+- /var/backups/hnx-broker
+- /srv/agents
+# The hnx command of the runtime release (role hnx_runtime).
+agent_ops_hnx_bin: /opt/hnx/bin/hnx
+# The collector's calendar (ending in UTC).
+agent_ops_oncalendar: '*-*-* *:0/10:00 UTC'
+# Where the units are written.
+agent_ops_unit_dir: /etc/systemd/system
+# systemctl.
+agent_ops_systemctl_cli: systemctl
+# The shared last-run record directory.
+agent_ops_last_run_dir: /var/lib/homelabnext/last-run
+# The group that reads the last-run records.
+agent_ops_last_run_group: root
+# The shared last-run writer.
+agent_ops_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
+# Unused: nothing is restored.
+agent_ops_restore_source: ''
+# how ensure-tables and the health hook run AS the broker's user (a role test sets an empty list)
+agent_ops_as_service_user: [runuser, -u, "{{ agent_ops_user }}", --]

@@ -11,9 +11,9 @@ build_total: 13
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
   profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; step 4; step 6; of step 9 the controller's and
-  the gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the
-  broker's `request` and `audit` minors, steps 5, 7 and 8, the broker's part of step 9, the
+  token admission, trace fields and `traceparent`; step 4; step 6; of step 8 the module, its table, collector and invariants;
+  of step 9 the controller's and the gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the
+  broker's `request` and `audit` minors, steps 5 and 7, step 8's tool-call spans and trace view, the broker's part of step 9, the
   broker's and the lake's part of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
@@ -720,7 +720,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
     `examples/registers/invariants.yml`. The ADR is proposed for acceptance once steps 2 to 12 have
     merged and the lab's first live stop drill and honeytoken drill have evidence.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
 Plan steps against the tree. "Built" means present in homelab-next.
 
@@ -733,7 +733,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 5 Broker | Not built |
 | 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles |
 | 7 Runner contract | Not built |
-| 8 The `agent-ops` module | Not built |
+| 8 The `agent-ops` module | Part: the module, the table `agent_ops.spans`, the collector (run, model-call and broker-request spans) and the two invariants, off until a site selects it. Missing: tool-call spans (no read route gives the runner's entries) and the hub's trace view |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`; the gateway (stop file, stop flag, stop key, routes, role, `--scope all`, `inference` feature). Missing: the broker |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
 | 11 Honeytokens | Part: the placement schema, `hnx honeytokens` (`new`, `digests`, `check`, `collect`, `drill`), the gateway's detector and lab-credential scan with `gateway.FuzzHoneytokenScan`, the gateway role's digest set, the event `agent.honeytoken.seen` 1.0 and the canary Sigma rules. Off unless the gateway spec has `honeytokens`. Missing: the broker's detector, the lake query |

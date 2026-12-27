@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Every secret resolves, in its form
+  ansible.builtin.include_tasks: credentials.yml
+
+- name: Create the directories
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Write the settings, the secrets, the schema and the profiles
+  ansible.builtin.include_tasks: config.yml
+
+- name: Create the namespace and its table (never alters an existing one)
+  ansible.builtin.command:
+    argv: "{{ agent_ops_as_service_user + [agent_ops_hnx_bin, 'agent-ops', 'ensure-tables', '--config', agent_ops_config_file] }}"
+  changed_when: false
+  when: agent_ops_ensure_tables | bool and not ansible_check_mode
+
+- name: The collector's service and timer
+  ansible.builtin.include_tasks: units.yml

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# The collector is code in the runtime release, so this hook proves the installed release answers it.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Ask the release for the command
+      ansible.builtin.command:
+        argv: ["{{ agent_ops_hnx_bin }}", agent-ops, --help]
+      register: agent_ops_help
+      changed_when: false
+      check_mode: false
+      failed_when: false
+    - name: It answers
+      ansible.builtin.assert:
+        that: agent_ops_help.rc == 0
+        fail_msg: >-
+          agent-ops: `{{ agent_ops_hnx_bin }} agent-ops --help` failed (exit {{ agent_ops_help.rc }}): the
+          installed runtime release does not carry the command; install a newer release first
+  tags: [upgrade, readiness]

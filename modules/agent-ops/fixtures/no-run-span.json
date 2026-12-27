@@ -1,0 +1,49 @@
+{
+  "now": "2026-01-02T12:00:00Z",
+  "settings": {
+    "measure_from": "2026-01-01"
+  },
+  "profiles": {
+    "profile:triage": {
+      "gateway_key_alias": "agent-triage",
+      "budgets": {
+        "max_input_tokens": 100000,
+        "max_output_tokens": 20000,
+        "max_tool_calls": 10
+      }
+    }
+  },
+  "runs": [
+    {
+      "run_id": "run-0007",
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "profile": "profile:triage",
+      "state": "done",
+      "created_at": "2026-01-02T08:00:00Z",
+      "finished_at": "2026-01-02T08:05:00Z",
+      "api_calls": 1,
+      "cloud_fallback_used": false
+    }
+  ],
+  "spans": [
+    {
+      "kind": "model-call",
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "run_id": "run-0007"
+    }
+  ],
+  "usage": [
+    {
+      "turn_id": "req-0001",
+      "ts": "2026-01-02T08:01:00Z",
+      "owner": "profile:triage",
+      "key": "agent-triage",
+      "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "trace_verified": true,
+      "input_tokens": 4000,
+      "output_tokens": 300,
+      "tool_calls": 2,
+      "status": 200
+    }
+  ]
+}
