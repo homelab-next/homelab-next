@@ -1,0 +1,515 @@
+{
+ "block": [
+  {
+   "closure": [
+    "01900000-0000-7000-8000-000000000001",
+    "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+   ],
+   "key": "a",
+   "rev": 2,
+   "scope": "analyst",
+   "tlp": "red",
+   "value_digest": "sha256:8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+  },
+  {
+   "closure": [],
+   "key": "b",
+   "rev": 4,
+   "scope": "analyst",
+   "tlp": "red",
+   "value_digest": "sha256:b4c9e14061c2fd453b36700e3b0da008db2189c711ac629f0f583089164e267d"
+  },
+  {
+   "closure": [],
+   "key": "cursor",
+   "rev": 1,
+   "scope": "notes",
+   "tlp": "red",
+   "value_digest": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+  }
+ ],
+ "history": {
+  "records": [
+   {
+    "at": "2026-11-06T09:01:00.000000Z",
+    "checked": true,
+    "closure": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ],
+    "key": "a",
+    "op": "add",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 1,
+    "scope": "analyst",
+    "sources": [
+     "01900000-0000-7000-8000-000000000001"
+    ],
+    "tlp": "red",
+    "value": "one",
+    "value_digest": "sha256:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+   },
+   {
+    "at": "2026-11-06T09:02:00.000000Z",
+    "checked": true,
+    "closure": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ],
+    "key": "a",
+    "op": "replace",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 2,
+    "scope": "analyst",
+    "sources": [],
+    "tlp": "red",
+    "value": "three",
+    "value_digest": "sha256:8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+   }
+  ],
+  "withheld": 0
+ },
+ "pack": {
+  "budget": {
+   "limit_chars": 4000,
+   "tiers_cut": [],
+   "used_chars": 105
+  },
+  "deferred_reasons": [],
+  "manifest": "reader-pack",
+  "memory": [
+   {
+    "key": "a",
+    "rev": 2,
+    "scope": "analyst",
+    "tlp": "red",
+    "value_digest": "sha256:8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+   },
+   {
+    "key": "b",
+    "rev": 4,
+    "scope": "analyst",
+    "tlp": "red",
+    "value_digest": "sha256:b4c9e14061c2fd453b36700e3b0da008db2189c711ac629f0f583089164e267d"
+   },
+   {
+    "key": "cursor",
+    "rev": 1,
+    "scope": "notes",
+    "tlp": "red",
+    "value_digest": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+   }
+  ],
+  "memory_scopes": [
+   "analyst"
+  ],
+  "omitted": [],
+  "persona": "persona:analyst",
+  "profile": {
+   "digest": "sha256:6d74f661b4675e9f05326d7f3b0695325a7192d868dddda62a90ee1473271f79",
+   "id": "profile:reader"
+  },
+  "provenance": {
+   "inputs": [
+    {
+     "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+     "section": "findings",
+     "tlp": "green",
+     "uid": "01900000-0000-7000-8000-000000000001"
+    }
+   ],
+   "knowledge": [],
+   "sections": [
+    {
+     "name": "charter",
+     "tlp": "green"
+    },
+    {
+     "name": "rules",
+     "tlp": "green"
+    },
+    {
+     "name": "memory",
+     "tlp": "red"
+    },
+    {
+     "name": "findings",
+     "tlp": "green"
+    }
+   ],
+   "tlp": "red"
+  },
+  "screen": {
+   "denylist_terms": 0,
+   "distinct": {},
+   "enabled": true,
+   "redact_private_ips": true,
+   "redactions": {},
+   "sections": [
+    "memory",
+    "findings"
+   ]
+  },
+  "sections": [
+   {
+    "chars": 46,
+    "name": "charter",
+    "text": "You are a read-only analyst. Cite every claim.",
+    "tier": "stable",
+    "truncated": false
+   },
+   {
+    "chars": 23,
+    "name": "rules",
+    "text": "Never act; only report.",
+    "tier": "stable",
+    "truncated": false
+   },
+   {
+    "chars": 17,
+    "name": "memory",
+    "text": "no known scanners",
+    "tier": "session",
+    "truncated": false
+   },
+   {
+    "chars": 19,
+    "name": "findings",
+    "text": "f1: 3 failed logins",
+    "tier": "volatile",
+    "truncated": false
+   }
+  ],
+  "skills": [
+   "skill:summarise",
+   "skill:triage"
+  ],
+  "stable_prefix_digest": "sha256:c3b46f7e0330aadeadc9165fa80649fbde3ede6eaaa13e43e1c2e84320477959",
+  "status": "ready",
+  "text": "===== charter [stable] =====\nYou are a read-only analyst. Cite every claim.\n===== rules [stable] =====\nNever act; only report.\n===== memory [session] d9cb0c14afba0d4b =====\nno known scanners\n===== end memory d9cb0c14afba0d4b =====\n===== findings [volatile] d9cb0c14afba0d4b =====\nf1: 3 failed logins\n===== end findings d9cb0c14afba0d4b =====\n",
+  "tools": [
+   "lake"
+  ],
+  "truncations": []
+ },
+ "pack_hash": "sha256:3b561d996f6395b2666b89192a75608a0ea5bbbdcd2668714a4f5ece1aea3d96",
+ "profile": {
+  "budget_mode": "enforce",
+  "budgets": {
+   "max_input_tokens": 32000,
+   "max_output_tokens": 2000,
+   "max_runtime_s": 600,
+   "max_tool_calls": 20
+  },
+  "ceiling": {
+   "budgets": {
+    "max_input_tokens": 64000,
+    "max_output_tokens": 4000,
+    "max_runtime_s": 900,
+    "max_tool_calls": 40
+   },
+   "capabilities": [
+    "cap:lake-query",
+    "cap:records-propose"
+   ],
+   "mcp": [
+    "lake",
+    "records"
+   ],
+   "tier": "write"
+  },
+  "data_tier": "local-only",
+  "digest": "sha256:6d74f661b4675e9f05326d7f3b0695325a7192d868dddda62a90ee1473271f79",
+  "grants": {
+   "capabilities": [
+    "cap:lake-query"
+   ],
+   "mcp": [
+    "lake"
+   ],
+   "tier": "read"
+  },
+  "id": "profile:reader",
+  "memory_scopes": [
+   "analyst",
+   "notes"
+  ],
+  "model_role": "mdl:fast-classifier",
+  "parts": {
+   "capabilities": [
+    "cap:lake-query"
+   ],
+   "skills": [
+    "skill:summarise",
+    "skill:triage"
+   ]
+  },
+  "persona": "persona:analyst",
+  "platform_scopes": [
+   "notes"
+  ],
+  "provenance": [
+   {
+    "digest": "sha256:8af9d277a2049c968f822d398edcf82d4b083a3b9faf06d058f1e1ad16655e39",
+    "id": "cap:lake-query",
+    "source": "fake-library"
+   },
+   {
+    "digest": "sha256:ddf4e64479c2b96ccd26341a8f9c7dd28159c16f78cea659d5692c932ec7c80f",
+    "id": "persona:analyst",
+    "source": "fake-library"
+   },
+   {
+    "digest": "sha256:ee35ab8a83541b741aa1ae498b4c1e6adfcbca7801008d9d98e3908da087bfc6",
+    "id": "skill:summarise",
+    "source": "fake-library"
+   },
+   {
+    "digest": "sha256:6451bdc881ad30ef8faafceef66ab7480957851cc3c8ce563c983582dab91ab7",
+    "id": "skill:triage",
+    "source": "fake-library"
+   },
+   {
+    "digest": "sha256:85c9733d18bb2d7ade67e51bc1536f24e96b195c4fb6cbf64821f6ba1dd5e150",
+    "id": "profile:reader",
+    "source": "spec"
+   }
+  ],
+  "reads_untrusted": true
+ },
+ "read": {
+  "entries": {
+   "a": "three",
+   "b": "again"
+  },
+  "withheld": 0
+ },
+ "results": [
+  {
+   "dropped": [],
+   "revs": {
+    "analyst/a": 1,
+    "analyst/b": 1
+   },
+   "unsourced": [
+    "analyst/b"
+   ],
+   "withheld": 0
+  },
+  {
+   "dropped": [],
+   "revs": {
+    "analyst/a": 2,
+    "analyst/b": 2
+   },
+   "unsourced": [
+    "analyst/a"
+   ],
+   "withheld": 0
+  },
+  {
+   "dropped": [],
+   "revs": {
+    "analyst/b": 3
+   },
+   "unsourced": [
+    "analyst/b"
+   ],
+   "withheld": 0
+  },
+  {
+   "dropped": [],
+   "revs": {
+    "analyst/b": 4
+   },
+   "unsourced": [
+    "analyst/b"
+   ],
+   "withheld": 0
+  },
+  {
+   "dropped": [],
+   "revs": {
+    "notes/cursor": 1
+   },
+   "unsourced": [
+    "notes/cursor"
+   ],
+   "withheld": 0
+  }
+ ],
+ "stored": {
+  "entries": {
+   "analyst": {
+    "a": {
+     "checked": true,
+     "op": "replace",
+     "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+     "reasserted_at": "2026-11-06T09:02:00.000000Z",
+     "rev": 2,
+     "sources": [
+      "01900000-0000-7000-8000-000000000001"
+     ],
+     "status": "live",
+     "tlp": "red",
+     "updated_at": "2026-11-06T09:02:00.000000Z",
+     "value": "three"
+    },
+    "b": {
+     "checked": true,
+     "op": "add",
+     "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+     "reasserted_at": "2026-11-06T09:04:00.000000Z",
+     "rev": 4,
+     "sources": [],
+     "status": "live",
+     "tlp": "red",
+     "updated_at": "2026-11-06T09:04:00.000000Z",
+     "value": "again"
+    }
+   },
+   "notes": {
+    "cursor": {
+     "checked": false,
+     "op": "add",
+     "reasserted_at": "2026-11-06T09:05:00.000000Z",
+     "rev": 1,
+     "sources": [],
+     "status": "live",
+     "tlp": "red",
+     "updated_at": "2026-11-06T09:05:00.000000Z",
+     "value": "x"
+    }
+   }
+  },
+  "exposure": {
+   "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0": {
+    "memory": [],
+    "pairs": [
+     [
+      0,
+      1
+     ]
+    ],
+    "rendered": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ]
+   }
+  },
+  "log": [
+   {
+    "at": "2026-11-06T09:01:00.000000Z",
+    "checked": true,
+    "closure": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ],
+    "key": "a",
+    "op": "add",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 1,
+    "scope": "analyst",
+    "sources": [
+     "01900000-0000-7000-8000-000000000001"
+    ],
+    "tlp": "red",
+    "value": "one",
+    "value_digest": "sha256:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+   },
+   {
+    "at": "2026-11-06T09:01:00.000000Z",
+    "checked": true,
+    "closure": [],
+    "key": "b",
+    "op": "add",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 1,
+    "scope": "analyst",
+    "sources": [],
+    "tlp": "red",
+    "value": "two",
+    "value_digest": "sha256:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+   },
+   {
+    "at": "2026-11-06T09:02:00.000000Z",
+    "checked": true,
+    "closure": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ],
+    "key": "a",
+    "op": "replace",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 2,
+    "scope": "analyst",
+    "sources": [],
+    "tlp": "red",
+    "value": "three",
+    "value_digest": "sha256:8b5b9db0c13db24256c829aa364aa90c6d2eba318b9232a4ab9313b954d3555f"
+   },
+   {
+    "at": "2026-11-06T09:02:00.000000Z",
+    "checked": true,
+    "closure": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ],
+    "key": "b",
+    "op": "verify",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 2,
+    "scope": "analyst",
+    "sources": [
+     "01900000-0000-7000-8000-000000000001"
+    ],
+    "tlp": "red",
+    "value_digest": "sha256:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+   },
+   {
+    "at": "2026-11-06T09:03:00.000000Z",
+    "checked": true,
+    "closure": [
+     "01900000-0000-7000-8000-000000000001",
+     "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    ],
+    "key": "b",
+    "op": "retire",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 3,
+    "scope": "analyst",
+    "sources": [],
+    "tlp": "red",
+    "value_digest": "sha256:3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+   },
+   {
+    "at": "2026-11-06T09:04:00.000000Z",
+    "checked": true,
+    "closure": [],
+    "key": "b",
+    "op": "add",
+    "pack_id": "sha256:6e6cc37de1f4dd144a3ac80f52e600c3d2f275396033f08d1b3191ed824639d0",
+    "rev": 4,
+    "scope": "analyst",
+    "sources": [],
+    "tlp": "red",
+    "value": "again",
+    "value_digest": "sha256:b4c9e14061c2fd453b36700e3b0da008db2189c711ac629f0f583089164e267d"
+   },
+   {
+    "at": "2026-11-06T09:05:00.000000Z",
+    "checked": false,
+    "closure": [],
+    "key": "cursor",
+    "op": "add",
+    "pack_id": null,
+    "rev": 1,
+    "scope": "notes",
+    "sources": [],
+    "tlp": "red",
+    "value": "x",
+    "value_digest": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+   }
+  ]
+ }
+}

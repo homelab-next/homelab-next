@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:fa5d4bbb9310aad0
+summary_of: outline:sha256:87a83bd849c078bf
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -44,8 +44,8 @@ fakes. Contracts live in `schemas/agent/` and `schemas/broker/`; code in `homela
 | `broker/approval` | approver identity plus `request_digest` |
 | `broker/audit` | one audit record of the broker service: operation, outcome, machine reason, redacted args |
 
-All are versioned 1.0 except `agent/profile` (1.8), `agent/report_result` (1.2),
-`agent/context_manifest` (1.3), `agent/golden_task` (1.2), `broker/manifest` (1.12),
+All are versioned 1.0 except `agent/profile` (1.9), `agent/report_result` (1.3),
+`agent/context_manifest` (1.4), `agent/golden_task` (1.2), `broker/manifest` (1.12),
 `broker/handler` (1.3), `broker/audit` (1.7) and `broker/decision` (1.2); every later minor is
 additive, and each schema's `description` says what each minor added. Every version is
 frozen under `schemas/_frozen/`, and registered with `tools/schema_check.py`
@@ -1085,6 +1085,33 @@ Two stores are called memory, and only this one carries the M-09 guarantees. The
 scopes, no keys, no retire, no schema. It is a scratch-notes lane, not a path into
 `MemoryStore`; whether to route it through `MemoryStore.apply_updates` or rename it is an open
 decision.
+### Consolidation (ADR-0050): what is there
+
+Offline consolidation of memory is being built in steps. Nothing runs it yet.
+
+A profile opts in with `memory_consolidation`, and may then state `memory_index`:
+
+```yaml
+memory_consolidation:
+  model_role: mdl:main-reasoner   # required
+  budgets: {max_input_tokens: 32000, max_output_tokens: 4000, max_runtime_s: 900, max_tool_calls: 0}
+  every: 24h                      # the rest are the defaults
+  hypothesis_ttl: 14d
+  max_runs: 20
+  max_retires: 20
+  max_pending: 10
+  auto_promote: false
+memory_index: {max_bytes: 25000, max_entries: 200, tail: off}
+```
+
+The compiler adds the platform scope `memory-consolidation`. It refuses a spec that names that
+scope, `auto_promote` or `tail: keys` on a profile that reads untrusted content, caps above the
+ceiling policy's, and a role that leaves the lab under a higher TLP ceiling (`hnx agent compile
+--roles TABLE`). A profile without the block compiles as before.
+
+A report may carry `rung`, `kind`, `consolidation_reason` and `expect_rev` (`report_result` 1.3).
+The store refuses all four from an ordinary pack.
+
 ## Prompt templates (G-01)
 
 Every prompt the platform sends is a template under `homelabnext/agent/prompts/templates/`

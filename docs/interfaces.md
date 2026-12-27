@@ -506,15 +506,15 @@ change until its ADR is accepted):
 <!-- hnx:gen:fact:schema-versions -->
 | schema (`$id` name) | version | file | status |
 |---|---|---|---|
-| `agent/context_manifest` | 1.3 | `schemas/agent/context_manifest.schema.json` | stable |
+| `agent/context_manifest` | 1.4 | `schemas/agent/context_manifest.schema.json` | stable |
 | `agent/golden_task` | 1.2 | `schemas/agent/golden_task.schema.json` | stable |
 | `agent/handoff` | 1.0 | `schemas/agent/handoff.schema.json` | stable |
 | `agent/injection_corpus` | 1.0 | `schemas/agent/injection_corpus.schema.json` | stable |
 | `agent/ledger_value` | 1.0 | `schemas/agent/ledger_value.schema.json` | draft |
 | `agent/pregate_output` | 1.0 | `schemas/agent/pregate_output.schema.json` | stable |
-| `agent/profile` | 1.8 | `schemas/agent/profile.schema.json` | stable |
+| `agent/profile` | 1.9 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
-| `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
+| `agent/report_result` | 1.3 | `schemas/agent/report_result.schema.json` | stable |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.7 | `schemas/broker/audit.schema.json` | stable |
@@ -539,6 +539,7 @@ change until its ADR is accepted):
 | `events/agent.job.finished` | 1.3 | `schemas/events/agent.job.finished.schema.json` | stable |
 | `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
 | `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
+| `events/agent.memory.consolidated` | 1.0 | `schemas/events/agent.memory.consolidated.schema.json` | draft |
 | `events/alert.created` | 1.4 | `schemas/events/alert.created.schema.json` | stable |
 | `events/case.opened` | 1.2 | `schemas/events/case.opened.schema.json` | stable |
 | `events/decision.requested` | 1.2 | `schemas/events/decision.requested.schema.json` | stable |

@@ -44,6 +44,7 @@ stays typed RPC. Every type under `schemas/events/` has its class here
 | `homelabnext.ops.alert.firing` | reaction |
 | `homelabnext.agent.honeytoken.seen` | reaction |
 | `homelabnext.agent.activity` | record |
+| `homelabnext.agent.memory.consolidated` | record |
 | `homelabnext.agent.job.started` | record |
 | `homelabnext.agent.job.finished` | record |
 | `homelabnext.project.changed` | record |

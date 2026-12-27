@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.memory.consolidated/1.0",
+  "title": "Event homelabnext.agent.memory.consolidated",
+  "x-draft": "ADR-0050 decision 7 (accepted 2026-12-25): nothing emits it until the plan's step 7, so it may change until then",
+  "description": "What one memory-consolidation pass did: names and numbers only, never a key or a value. Labelled red. An envelope without tlp reads red.",
+  "allOf": [
+    {
+      "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
+    },
+    {
+      "properties": {
+        "type": {
+          "const": "homelabnext.agent.memory.consolidated"
+        },
+        "tlp": {
+          "const": "red"
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "profile",
+            "run_id",
+            "reasons",
+            "pending",
+            "expired",
+            "dropped_transcripts",
+            "refusals",
+            "foreign_rows",
+            "headroom",
+            "size_ratio"
+          ],
+          "properties": {
+            "profile": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/profile_id"
+            },
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$(?!\\n)"
+            },
+            "trace_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$(?!\\n)"
+            },
+            "reasons": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "corrected",
+                "confirmed",
+                "merged",
+                "duplicate",
+                "promoted",
+                "demoted",
+                "contradicted",
+                "live-state"
+              ],
+              "properties": {
+                "corrected": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "confirmed": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "merged": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "duplicate": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "promoted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "demoted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "contradicted": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "live-state": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "description": "updates taken per consolidation_reason"
+            },
+            "suggested": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "corrections and retirements stored as suggestions, not applied"
+            },
+            "pending": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "expired": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dropped_transcripts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "refusals": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "expect-rev",
+                "per-key",
+                "retire-cap",
+                "record-cap",
+                "byte-cap",
+                "deny",
+                "source",
+                "label",
+                "schema",
+                "budget",
+                "pending-full",
+                "clock"
+              ],
+              "properties": {
+                "expect-rev": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "per-key": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "retire-cap": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "record-cap": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "byte-cap": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "deny": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "label": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "budget": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending-full": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "clock": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "description": "refused batches per class"
+            },
+            "foreign_rows": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "activity rows dropped for a foreign via"
+            },
+            "headroom": {
+              "type": "object",
+              "description": "records left under each scope's record cap",
+              "propertyNames": {
+                "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+              },
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "size_ratio": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index_bytes",
+                "source_bytes",
+                "partial",
+                "unmeasured"
+              ],
+              "properties": {
+                "index_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "source_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "partial": {
+                  "type": "boolean"
+                },
+                "unmeasured": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    }
+  ]
+}

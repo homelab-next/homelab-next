@@ -239,6 +239,8 @@ from .screen import SECRET_TYPES, Screener
 OPS = ("add", "replace", "retire", "verify")
 #: the ops that reassert a fact (set ``reasserted_at``) and that a :class:`Verifier` is asked about
 REASSERTING = frozenset({"add", "replace", "verify"})
+#: the fields of an update only a memory-consolidation pass may set (ADR-0050 decision 2)
+CONSOLIDATION_FIELDS = frozenset({"rung", "kind", "consolidation_reason", "expect_rev"})
 #: updates in one batch (ADR-0037 decision 7 keeps list limits in code)
 MAX_UPDATES = MAX_MEMORY_UPDATES
 #: identifiers in one record's base-source closure (ADR-0037 decision 10)
@@ -2013,6 +2015,14 @@ class MemoryStore:
         errs = update_errors(updates, owner)
         if errs:
             raise MemoryUpdateError(errs)
+        extra = [
+            f"memory_updates/{n}: {', '.join(sorted(CONSOLIDATION_FIELDS & set(u)))} is for a "
+            "memory-consolidation pass only; nothing was applied"
+            for n, u in enumerate(updates)
+            if CONSOLIDATION_FIELDS & set(u)
+        ]
+        if extra:
+            raise MemoryUpdateError(extra)
         foreign = sorted({u["scope"] for u in updates} - scopes)
         if foreign:
             raise MemoryAccessError(

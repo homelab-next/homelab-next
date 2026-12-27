@@ -1,7 +1,9 @@
 ---
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
-summary_of: outline:sha256:0967ea00e26bffc4
-build: none
+summary_of: outline:sha256:597ab90217001f40
+build: partly
+build_done: 2
+build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
 
@@ -622,3 +624,34 @@ waits for ADR-0047's task evals.
 The operator accepted this record and answered on the same day that the memory pass only suggests. So the parts of
 decisions 4 and 5 that let a pass correct or retire an entry by itself are not to be built or switched on without a new
 word of the operator's. Whatever the pass finds goes out as a suggestion that a person or the owning agent takes up.
+
+### Status of the build (2026-12-27)
+
+| Step | State |
+|---|---|
+| 1. This ADR | Built |
+| 2. Contracts | Built: `agent/profile` 1.9, `report_result` 1.3, `context_manifest` 1.4, the draft event. `prompt_context.memory_index` moved to step 5 |
+| 3. The store | Not built |
+| 4. The renderer and the index file | Not built |
+| 5. The controller's blocks | Not built |
+| 6. The pass | Not built |
+| 7. Counting and the replay | Not built |
+| 8. Memory arms in the task evals | Not built |
+| 9. Docs | Not built: each step brings its own part |
+
+Where step 2 differs from the text above:
+
+- **Versions.** ADR-0047 took `agent/profile` 1.8 in the meantime, so the profile fields are 1.9. The
+  other three are as claimed: `report_result` 1.3, `context_manifest` 1.4 and
+  `agent.memory.consolidated` 1.0 (a draft).
+- **`orchestrator_profile.prompt_context.memory_index`** is not in the schema yet. The controller's
+  loader refuses a key it does not read, and a test holds that the schema names exactly the keys the
+  loader reads. The key arrives with the loader in step 5.
+- **The role table.** The compiler reads no role table by itself. A spec with `memory_consolidation`
+  and a TLP ceiling above `clear` compiles only with `--roles`, and the role must be in it.
+- **No default for `budgets`.** A pass without budgets would be unbounded, so the compiler requires
+  them and holds them to the profile's budget ceiling. A policy entry's `memory_index` lowers the
+  index caps.
+- **Refusal classes.** The event adds `clock` to the list of decision 7: a clock behind the log
+  refuses a batch too.
+
