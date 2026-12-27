@@ -11,7 +11,7 @@ fails its schema is left where it is.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Container, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,7 +55,7 @@ def cite_of(key: str, value: Mapping[str, Any]) -> str:
     end."""
     if key.split("-", 1)[1].startswith("task-"):
         return value["id"]
-    end = {"run_id": value["id"], "outcome": value["status"], "finished_at": value["closed_at"]}
+    end = {"run_id": value["id"], "outcome": value["status"], "finished_at": value["updated_at"]}
     return digest_of(end)
 
 
@@ -67,6 +67,13 @@ class Plan:
         self.cites: dict[str, str] = {}
         self.removed: Counter[str] = Counter()
         self._loaded: dict[tuple[str, str], dict[str, Any] | None] = {}
+
+    def fork(self) -> Plan:
+        """A copy to try changes on."""
+        other = Plan(self.stored)
+        other.changed, other.cites = dict(self.changed), dict(self.cites)
+        other._loaded = self._loaded
+        return other
 
     def get(self, key: str) -> str | None:
         return self.changed[key] if key in self.changed else self.stored.get(key)
@@ -101,10 +108,10 @@ class Plan:
     def commit(self, changes: Mapping[str, str | None]) -> None:
         self.changed.update(changes)
 
-    def step(self, caps: Caps, safe: Container[str], room: int) -> bool:
-        """One removal toward the caps, or False when none can be made. ``safe`` names the sources
-        whose cursor moves with this batch: removing a closed item of another one would let the
-        next fold, which reads the same records, count it again."""
+    def step(self, caps: Caps, safe: Callable[[str], bool], room: int) -> bool:
+        """One removal toward the caps, or False when none can be made. ``safe`` says of a key
+        whether it may leave: not an item of this fold's records, which the next fold may read
+        again and would count twice, and not one of a source that was not read."""
         found = None
         if len(self.keys("exc-", "rollup-")) > caps.cold:
             found = self._merge() or self._fold_exception(safe)
@@ -179,11 +186,11 @@ class Plan:
             return changes, "rollups-merged", len(group), {}
         return None
 
-    def _oldest(self, prefix: str, safe: Container[str]) -> list[tuple[str, dict[str, Any]]]:
-        found = [(k, v) for k in self.keys(prefix) if source_of(k) in safe and (v := self.load(k))]
+    def _oldest(self, prefix: str, safe: Callable[[str], bool]) -> list[tuple[str, dict[str, Any]]]:
+        found = [(k, v) for k in self.keys(prefix) if safe(k) and (v := self.load(k))]
         return sorted(found, key=lambda f: (f[1].get("class") == "keep", f[1]["closed_at"], f[0]))
 
-    def _fold_exception(self, safe: Container[str]) -> tuple | None:
+    def _fold_exception(self, safe: Callable[[str], bool]) -> tuple | None:
         for key, value in self._oldest("exc-", safe):
             roll = self._rollup(value["profile"], value["closed_at"][:7], {}, 1)
             if roll is None:
@@ -192,7 +199,7 @@ class Plan:
             return changes, "exceptions-folded", 1, {key: cite_of(key, value)}
         return None
 
-    def _evict(self, safe: Container[str]) -> tuple | None:
+    def _evict(self, safe: Callable[[str], bool]) -> tuple | None:
         """The warm entry that goes first: ``count`` before ``keep``, then the oldest."""
         for key, value in self._oldest("warm-", safe):
             cites = {key: cite_of(key, value)}
@@ -209,6 +216,7 @@ class Plan:
                 f: value[f]
                 for f in ("closed_at", "id", "profile", "report_digest", "status", "tlp")
             }
+            line["updated_at"] = value["updated_at"]
             cites[kept] = cites[key]
             return {key: None, kept: canonical_json(line)}, "warm-keep", 1, cites
         return None

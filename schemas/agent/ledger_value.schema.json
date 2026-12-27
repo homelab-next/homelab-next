@@ -27,7 +27,6 @@
         "blocked_on",
         "id",
         "profile",
-        "reopened",
         "report_digest",
         "report_pack_id",
         "status",
@@ -44,6 +43,10 @@
               "$ref": "#/$defs/id"
             }
           ]
+        },
+        "folded_at": {
+          "$ref": "#/$defs/time",
+          "description": "When the fold wrote this value."
         },
         "id": {
           "$ref": "#/$defs/id"
@@ -111,7 +114,6 @@
         "closed_at",
         "id",
         "profile",
-        "reopened",
         "report_digest",
         "report_pack_id",
         "status",
@@ -137,6 +139,10 @@
         },
         "closed_at": {
           "$ref": "#/$defs/time"
+        },
+        "folded_at": {
+          "$ref": "#/$defs/time",
+          "description": "When the fold wrote this value."
         },
         "id": {
           "$ref": "#/$defs/id"
@@ -204,7 +210,8 @@
         "profile",
         "report_digest",
         "status",
-        "tlp"
+        "tlp",
+        "updated_at"
       ],
       "properties": {
         "closed_at": {
@@ -238,6 +245,16 @@
         },
         "tlp": {
           "$ref": "#/$defs/tlp"
+        },
+        "updated_at": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/time"
+            }
+          ]
         }
       }
     },

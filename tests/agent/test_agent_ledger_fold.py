@@ -100,6 +100,7 @@ def test_no_free_text_of_a_source_reaches_the_batch_or_the_store():
     assert value == canonical_json(
         {
             "blocked_on": None,
+            "folded_at": "2027-01-15T09:00:00Z",
             "id": _uid(1),
             "profile": None,
             "reopened": 0,
@@ -218,11 +219,11 @@ def test_a_large_feed_is_bounded_counted_and_taken_up_by_later_runs():
     feeds = {"projects": Feed(records, "200"), "jobs": Feed(jobs, "e-5")}
     first = _cycle(store, profile, **feeds)
     # a place is set aside for each changed cursor; a held source's stays empty
-    assert len(first.updates) == MAX_UPDATES - 2
+    assert len(first.updates) == MAX_UPDATES - 3  # one place for the newest time read
     # the runs end after the items change, so they wait behind them
     assert first.held == ("jobs", "projects")
     assert "cursor-jobs" not in ledger.entries(store, profile)
-    assert first.deferred == 205 - (MAX_UPDATES - 2)
+    assert first.deferred == 205 - (MAX_UPDATES - 3)
     for _ in range(3):
         batch = _cycle(store, profile, **feeds)
         assert len(batch.updates) <= MAX_UPDATES

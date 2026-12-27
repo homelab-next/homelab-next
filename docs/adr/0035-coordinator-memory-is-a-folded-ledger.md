@@ -382,12 +382,17 @@ Where the build differs from the text above:
 - A run id longer than 55 characters is keyed by its digest, so that `warm-run-<id>` fits a memory
   key.
 - An exception key does not hold the reopen count, so an item that reopens from one counts 1.
-- The closed items of a source that did not fit a batch, or was not read, stay in the warm tier
-  until its cursor moves. The next fold reads the same records again, and would count an item
-  removed before then a second time. The tier can be over its cap for that long, and the fold says
-  so.
-- A closed item the ledger no longer holds is recorded again when a record says it was made or
-  closed. A backend that says so for a later edit of a closed item would count that close twice.
+- The closed items among a fold's own records, and those of a source that was not read, stay in
+  the warm tier: a later fold may read them again and would count them twice. The tier can be over
+  its cap by that much, and the fold says so.
+  While a tier is over its cap, the records get 40% of a batch, so that removals have room.
+- A backend may report "closed" for any later edit of a closed item. A closed item the ledger does
+  not hold is therefore recorded only if its uid is newer than the newest record an earlier fold
+  read (the `cursor-seen-projects` key). This takes the clock that makes uids and the source's clock
+  to agree. A run has no such time: a finished-job event delivered twice, after its run has left the
+  warm tier, is counted twice.
+- A closed item read again with another end, and no open state between, replaces the warm value
+  as `keep`.
 
 ## Alternatives
 

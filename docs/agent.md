@@ -729,6 +729,9 @@ comes with them.
 - **Values.** Each value passes the draft schema `agent/ledger_value` for the tier its key names
   (`homelabnext.agent.ledger_values`). A stored value that does not is named in the batch and never
   shown or repaired; it changes only when a source gives its item a new state.
+  The records of one item are folded in order; a state older than the stored one is ignored. A
+  closed item the ledger does not hold is recorded only if it was made after what an earlier fold
+  read, so a later edit of it is not counted again.
 - **Retention.** A closed item moves from its open key to `warm-`, with a class set by code:
   `count` for one that completed and never reopened, else `keep`. Past the warm cap, `count`
   entries go first, oldest first, into `rollup-` counts, then `keep` ones into `exc-` lines. Past
@@ -738,6 +741,7 @@ comes with them.
   5 nominations a fold.
 - **Pack.** `homelabnext.agent.ledger_pack.render` gives counts and one line for each entry, filled
   by priority up to a share of 8,000 characters, and says how many lines it left out at each level.
+  A profile the caller does not name as known is shown as `unknown`.
   The text is in the untrusted-data envelope and belongs in a `source: input` section.
 
 A profile that writes the ledger needs `keep_last` for `cursor-*` and `rollup-*` in the

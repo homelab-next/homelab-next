@@ -11,7 +11,9 @@ then one line for each entry, filled by priority until the ledger's share of the
 5. routine work, as counts per profile and period.
 
 Within a level newer entries go first. What does not fit is counted by level in the text. Only
-live entries that pass their schema are shown; the rest are counted, never shown.
+live entries that pass their schema are shown; the rest are counted, never shown, and make the
+label ``red``. A profile is named only when the caller says it knows it; another is shown as
+``unknown`` and counted. "Changed" goes by the fold's own time, so late news counts.
 
 The text comes from records and events outside the platform, so it is in the untrusted-data
 envelope (:mod:`~homelabnext.agent.envelope`). It belongs in a manifest section of ``source:
@@ -22,7 +24,7 @@ input``, which the pack assembler screens and fences; never in a static or stabl
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -54,12 +56,19 @@ class Rendered:
     digests: tuple[str, ...]
     #: the counts alone are over the budget
     exceeded: bool
+    #: values naming a profile that is not known
+    unknown_profiles: int
 
 
 def _when(t: datetime, name: str) -> str:
     if not isinstance(t, datetime) or t.tzinfo is None:
         raise ValueError(f"{name} must be an aware datetime")
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _since(value: Mapping[str, Any]) -> str:
+    """When the ledger learned of this state: the fold's time, else the source's."""
+    return value.get("folded_at") or value["updated_at"] or ""
 
 
 def _line(key: str, value: Mapping[str, Any]) -> str:
@@ -104,10 +113,12 @@ def render(
     *,
     now: datetime,
     since: datetime | None,
+    profiles: Collection[str],
     budget_chars: int = LEDGER_CHARS,
 ) -> Rendered:
     """The ledger's text for the cycle at ``now``; ``since`` is the last cycle's time, None for
-    the first. ``entries`` are the live entries (:func:`~homelabnext.agent.ledger.entries`)."""
+    the first. ``entries`` are the live entries (:func:`~homelabnext.agent.ledger.entries`),
+    ``profiles`` the ids of the profiles that exist (``profile:<name>``)."""
     present = _when(now, "now")
     last = "" if since is None else _when(since, "since")
     behind = last > present
@@ -123,11 +134,16 @@ def render(
             invalid.append(key)
         else:
             docs[key] = value
+    unknown = 0
+    for key, value in docs.items():
+        if value["profile"] is not None and value["profile"] not in profiles:
+            unknown += 1
+            docs[key] = {**value, "profile": "unknown"}
 
     hot = [(k, v) for k, v in docs.items() if values.tier_of(k) == "hot"]
     attention = [f for f in hot if f[1]["status"] in _ATTENTION or f[1]["blocked_on"]]
     calm = [f for f in hot if f not in attention]
-    changed = [f for f in calm if not last or (f[1]["updated_at"] or "") > last]
+    changed = [f for f in calm if not last or _since(f[1]) > last]
     others = [f for f in calm if f not in changed]
     kept = [
         (k, v)
@@ -146,10 +162,10 @@ def render(
     levels.append([(line, None, None) for line in _routine(docs)])
 
     statuses = Counter(v["status"] for _, v in hot)
-    fresh = sum(not last or (v["updated_at"] or "") > last for _, v in hot)
-    closed = sum(k.startswith("warm-") and (not last or v["closed_at"] > last)
-                 for k, v in docs.items())  # fmt: skip
-    label = str(tlp.strictest(v["tlp"] for v in docs.values()))
+    fresh = sum(not last or _since(v) > last for _, v in hot)
+    closed = sum(k.startswith("warm-") and (not last or _since(v) > last) for k, v in docs.items())
+    # what fails the schema cannot be shown to carry no stricter label
+    label = "red" if invalid else str(tlp.strictest(v["tlp"] for v in docs.values()))
     head = [
         f"fleet ledger, TLP:{label.upper()}",
         f"open: {len(hot)}" + "".join(f" {s}={n}" for s, n in sorted(statuses.items())),
@@ -162,6 +178,8 @@ def render(
     def foot(left: Mapping[int, int]) -> list[str]:
         cut = ", ".join(f"level {n} ({LEVELS[n - 1]}): {c}" for n, c in sorted(left.items()))
         out = [f"left out for size: {cut or 'nothing'}"]
+        if unknown:
+            out.append(f"profile names not known, shown as unknown: {unknown}")
         if invalid:
             out.append(f"values that fail the schema, not shown: {len(invalid)}")
         return out
@@ -170,8 +188,12 @@ def render(
         return wrap_untrusted("\n".join(lines), "fleet-ledger", "ledger-pack")
 
     # room for the footer as long as it can get, then lines until one does not fit
-    worst = {n: len(found) for n, found in enumerate(levels, 1) if found}
-    free = budget_chars - len(wrapped(head + foot(worst)))
+    everything = [line for found in levels for line, _, _ in found]
+    if len(wrapped(head + everything + foot({}))) <= budget_chars:
+        free = sum(len(line) + 1 for line in everything)
+    else:
+        worst = {n: len(found) for n, found in enumerate(levels, 1) if found}
+        free = budget_chars - len(wrapped(head + foot(worst)))
     shown: list[str] = []
     keys: list[str] = []
     digests: set[str] = set()
@@ -196,4 +218,5 @@ def render(
         keys=tuple(keys),
         digests=tuple(sorted(digests)),
         exceeded=len(text) > budget_chars,
+        unknown_profiles=unknown,
     )

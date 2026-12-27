@@ -27,10 +27,19 @@ When it closes, that key is retired and ``warm-`` and the key is added, with its
 warm cap entries leave for the cold tier: ``count`` ones into ``rollup-`` counts, ``keep`` ones
 into ``exc-`` keys. A reopened item loses its closed forms and counts one more in ``reopened``.
 
+**Every state, in order.** The records of one key are folded one after another, so a feed gives
+the same ledger however it is cut into folds (while no cap removes anything between them). A state
+older than the stored one is ignored and counted.
+
+**One close, counted once.** A record says an item is closed, not always that it closed now (an
+edit of a closed item looks the same). A closed item the ledger does not hold is recorded only if
+its uid was made after the newest record of an earlier fold, ``cursor-seen-projects``: everything
+older was read then, and was either open (and so still held) or counted. A first fold records all.
+
 **What a batch cannot hold is counted.** A batch has at most :data:`~homelabnext.agent.memory.
 MAX_UPDATES` updates. A source with items left over keeps its old cursor (:attr:`Batch.held`), so
-the next run reads the same records and takes the rest. The closed items of a held or unread
-source are not removed for a cap until its cursor moves, so none is counted twice.
+the next run reads the same records and takes the rest. The closed items of this fold's records,
+and of a source that was not read, are not removed for a cap, so none is counted twice.
 
 **Not built:** no source opens a ``run-`` key, and nothing marks a run ``overdue``. No profile,
 timer or right calls this module.
@@ -44,7 +53,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from homelabnext.identity.uid import UID_RE
+from homelabnext.identity.uid import UID_RE, uid_time
 from homelabnext.orchestration.fleet_record import IDS, time_of
 from homelabnext.projects.model import STATUSES, TERMINAL, Change
 
@@ -52,7 +61,7 @@ from . import ledger_values as values
 from .compiler import VerifiedProfile
 from .digest import canonical_json, digest_of
 from .errors import AgentError
-from .ledger_tiers import Caps, Plan, retention
+from .ledger_tiers import Caps, Plan, retention, source_of
 from .memory import MAX_UPDATES, MemoryStore
 
 __all__ = [
@@ -68,9 +77,15 @@ __all__ = [
 ]
 
 SCOPE = "fleet-ledger"
+#: the part of a batch the records get while a tier is over its cap
+ITEM_SHARE_PERCENT = 40
+#: the newest record time read from the projects feed; a cursor key, so it is never shown
+SEEN = "cursor-seen-projects"
+_STAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z")
 #: the whole of an open item's value; a field no source gives is null
 FIELDS = (
     "blocked_on",
+    "folded_at",
     "id",
     "profile",
     "reopened",
@@ -110,8 +125,10 @@ class Batch:
     deferred: int = 0
     #: records with no id of the exact form: they cannot be keyed, now or later
     refused: int = 0
-    #: records of a closed item the ledger does not hold that say no close (an edit of it)
+    #: closed items the ledger does not hold and had read before: they were counted then
     unrecorded: int = 0
+    #: records older than the state the ledger holds
+    ignored: int = 0
     #: sources whose cursor stays where it was
     held: tuple[str, ...] = ()
     #: keys whose stored value failed its schema when the fold began
@@ -132,6 +149,8 @@ class Batch:
             out.append(f"{tier} tier: {held} entries, over its cap of {cap}{why}")
         if self.invalid:
             out.append(f"{len(self.invalid)} stored values fail their schema and are not shown")
+        if self.ignored:
+            out.append(f"{self.ignored} states older than the stored one were ignored")
         if self.nominations_over:
             out.append(f"{self.nominations_over} nominations over the limit were ignored")
         return tuple(out)
@@ -156,8 +175,6 @@ class _Item:
     key: str
     value: Mapping[str, Any]
     closed: bool
-    #: the records say the item was closed or made, not only edited
-    ended: bool
     cites: str
     at: str
     order: tuple[Any, ...]
@@ -166,6 +183,7 @@ class _Item:
 def _value(ident: str, profile: str | None, status: str, at: str | None) -> dict[str, Any]:
     value = dict.fromkeys(FIELDS)
     value.update(id=ident, profile=profile, reopened=0, status=status, tlp=TLP, updated_at=at)
+    del value["folded_at"]  # the fold's own time, set when the value is written
     return value
 
 
@@ -178,8 +196,7 @@ def _project_item(change: Change, latest: str) -> _Item | None:
     value = _value(uid, None, status, at if at and at <= latest else None)
     version = change.version if type(change.version) is int else 0
     order = (version, at or "", canonical_json(value))
-    closed, ended = status in TERMINAL, change.op in ("created", "closed")
-    return _Item("projects", f"task-{uid}", value, closed, ended, uid, at or "", order)
+    return _Item("projects", f"task-{uid}", value, status in TERMINAL, uid, at or "", order)
 
 
 def _job_item(data: Mapping[str, Any], latest: str) -> _Item | None:
@@ -197,28 +214,51 @@ def _job_item(data: Mapping[str, Any], latest: str) -> _Item | None:
     # the event says the run has ended, whatever word it has for how
     cites = digest_of({"run_id": run, "outcome": status, "finished_at": at})
     order = (at or "", canonical_json(value))
-    return _Item("jobs", values.run_key(run), value, True, True, cites, at or "", order)
+    return _Item("jobs", values.run_key(run), value, True, cites, at or "", order)
+
+
+def _instant(text: Any) -> str | None:
+    """A record time to the microsecond, as it sorts; None when it is no time."""
+    found = _STAMP.fullmatch(text) if isinstance(text, str) else None
+    if found is None or time_of(text) is None:
+        return None
+    return f"{found[1]}.{(found[2] or '')[:6].ljust(6, '0')}Z"
+
+
+def _stored(plan: Plan, key: str) -> dict[str, Any] | None:
+    """The state the ledger holds for an item, open or closed, when it passes."""
+    found = (plan.load(p + key) for p in ("", "warm-", "exc-"))
+    return next((v for v in found if v is not None), None)
+
+
+def _older(at: str | None, than: str | None) -> bool:
+    return bool(at and than) and at < than[: len(at)]
 
 
 def _moves(
-    plan: Plan, item: _Item, stamp: str, nominated: bool
-) -> tuple[dict[str, str | None], str | None, bool]:
-    """What ``item`` changes in the ledger: the changes, the kind of removal among them (if any),
-    and whether a nomination was what made it ``keep``."""
+    plan: Plan, item: _Item, stamp: str, nominated: bool, new: bool
+) -> tuple[dict[str, str | None], str | None, bool] | None:
+    """What one state of an item changes in the ledger: the changes, the kind of removal among
+    them (if any), and whether a nomination was what made it ``keep``. None for a closed item the
+    ledger does not hold and may not record (``new`` is false)."""
     hot, warm, exc = item.key, f"warm-{item.key}", f"exc-{item.key}"
     live = plan.get(hot) is not None
     held = plan.load(hot) or {}
     closed = [k for k in (warm, exc) if plan.get(k) is not None]
     prior = [v for k in closed if (v := plan.load(k)) is not None]
     reopened = held.get("reopened", 0)
+    stored = any(k in plan.stored for k in closed)
     if not item.closed:
         if closed:  # reopened: the closed forms leave at once
             reopened = max([reopened, *(v.get("reopened", 0) for v in prior)]) + 1
         kind = None
-        if closed:
+        if stored:
             kind = "reopened-warm" if warm in closed else "reopened-exception"
-        value = canonical_json({**item.value, "reopened": reopened})
-        return {**dict.fromkeys(closed), hot: value}, kind, False
+        value = {**item.value, "reopened": reopened}
+        changes: dict[str, str | None] = dict.fromkeys(closed)
+        if {k: v for k, v in held.items() if k != "folded_at"} != value:
+            changes[hot] = canonical_json({**value, "folded_at": stamp})
+        return changes, kind, False
     status = item.value["status"]
     kind = None
     if not live and closed:
@@ -226,7 +266,9 @@ def _moves(
         if not prior or any(v["status"] == status for v in prior):
             return {}, None, False
         reopened = max(v.get("reopened", 0) for v in prior) + 1
-        kind = "superseded"
+        kind = "superseded" if stored else None
+    elif not live and not new:
+        return None
     # an open value that fails its schema may have hidden a reopen: keep
     cls = "keep" if live and not held else retention(status, reopened)
     chosen = nominated and cls == "count"
@@ -234,9 +276,10 @@ def _moves(
         **item.value,
         "class": "keep" if chosen else cls,
         "closed_at": item.value["updated_at"] or stamp,
+        "folded_at": stamp,
         "reopened": reopened,
     }
-    changes: dict[str, str | None] = dict.fromkeys(closed)
+    changes = dict.fromkeys(closed)
     changes[warm] = canonical_json(value)
     if live:
         changes[hot] = None
@@ -264,15 +307,18 @@ def fold(
     utc = now.astimezone(UTC)
     stamp = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     latest = (utc + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    seen = entries.get(SEEN)
+    if seen is not None and _instant(seen) is None:
+        raise LedgerError(f"{SEEN} is not a time; nothing was folded")
     feeds = [
         (name, feed, read)
         for name, feed, read in (("jobs", jobs, _job_item), ("projects", projects, _project_item))
         if feed is not None
     ]
-    items: dict[str, _Item] = {}
-    ended: set[str] = set()
+    items: dict[str, list[_Item]] = {}
     cursors: dict[str, str] = {}
     read_sources: set[str] = set()
+    newest = seen
     refused = 0
     for name, feed, read in feeds:
         if feed.cursor == "" and not feed.records:
@@ -287,10 +333,13 @@ def fold(
             if item is None:
                 refused += 1
                 continue
-            if item.ended:
-                ended.add(item.key)
-            if item.key not in items or item.order > items[item.key].order:
-                items[item.key] = item
+            items.setdefault(item.key, []).append(item)
+            at = _instant(record.at) if name == "projects" else None
+            if at and item.at and (newest is None or at > newest):
+                newest = at
+
+    def may_leave(key: str) -> bool:
+        return source_of(key) in read_sources and key.split("-", 1)[1] not in items
 
     plan = Plan(entries)
     invalid = tuple(
@@ -298,58 +347,91 @@ def fold(
     )
     wanted = {k for k in nominated if isinstance(k, str)}
     # the cursors take their places first: a full batch still moves every source it finishes
-    room = MAX_UPDATES - len(cursors)
+    room = MAX_UPDATES - len(cursors) - (newest != seen)
+    # over a cap with something that may leave, the records get the smaller part, so that a
+    # source that is never finished cannot fill every batch and leave no room for a removal
+    over_cap = len(plan.keys("warm-")) > caps.warm or len(plan.keys("exc-", "rollup-")) > caps.cold
+    may = over_cap and any(may_leave(k) for k in plan.keys("warm-", "exc-"))
+    share = room * ITEM_SHARE_PERCENT // 100 if may else room
     held: set[str] = set()
-    deferred = unrecorded = honoured = nominations_over = 0
-    for item in sorted(items.values(), key=lambda i: (i.at, i.key)):
-        unknown = all(plan.get(p + item.key) is None for p in ("", "warm-", "exc-"))
-        if item.closed and unknown and item.key not in ended:
-            unrecorded += 1
-            continue
-        allowed = honoured < caps.nominations
-        changes, kind, chosen = _moves(plan, item, stamp, allowed and item.key in wanted)
+    deferred = unrecorded = ignored = honoured = nominations_over = 0
+    ordered = {key: sorted(found, key=lambda i: i.order) for key, found in items.items()}
+    for key, states in sorted(ordered.items(), key=lambda kv: (kv[1][-1].at, kv[0])):
+        # a fold that reads the same records again starts after the state it already holds
+        have = _stored(plan, key)
+        if have is not None:
+            same = (have["status"], have["updated_at"])
+            for n in range(len(states) - 1, -1, -1):
+                if (states[n].value["status"], states[n].value["updated_at"]) == same:
+                    states = states[n + 1 :]
+                    break
+        trial = plan.fork()
+        touched: set[str] = set()
+        kinds: list[str] = []
+        chose = unknown = False
+        for item in states:
+            now_held = _stored(trial, key)
+            if now_held and _older(item.value["updated_at"], now_held["updated_at"]):
+                ignored += 1
+                continue
+            new = item.source != "projects" or seen is None
+            new = new or uid_time(item.value["id"]) > datetime.fromisoformat(_instant(seen))
+            allowed = honoured < caps.nominations
+            moved = _moves(trial, item, stamp, allowed and key in wanted, new)
+            if moved is None:
+                unknown = True
+                continue
+            changes, kind, chosen = moved
+            trial.commit(changes)
+            trial.cites.update(dict.fromkeys(changes, item.cites))
+            touched.update(changes)
+            chose = chose or chosen
+            if kind:
+                kinds.append(kind)
+        unrecorded += unknown
+        changes = {k: trial.get(k) for k in touched}
         if not any(plan.cost(k, v) for k, v in changes.items()):
             continue
-        if held or plan.size(changes) > room:
+        if held or plan.size(changes) > share:
             deferred += 1
-            held.add(item.source)
+            held.add(states[0].source)
             continue
-        if kind:
-            plan.removed[kind] += 1
-        honoured += chosen
-        warm = changes.get(f"warm-{item.key}")
-        if not allowed and item.key in wanted and warm and '"class":"count"' in warm:
-            nominations_over += 1
+        plan.removed.update(kinds)
+        honoured += chose
+        warm = changes.get(f"warm-{key}")
+        if honoured >= caps.nominations and not chose and key in wanted:
+            nominations_over += bool(warm) and '"class":"count"' in warm
         plan.commit(changes)
-        plan.cites.update(dict.fromkeys(changes, item.cites))
+        plan.cites.update({k: trial.cites[k] for k in changes})
 
-    while plan.step(caps, read_sources - held, room):
+    while plan.step(caps, may_leave, room):
         pass
 
     updates: list[dict[str, Any]] = []
     adds: list[dict[str, Any]] = []
-    for key, new in sorted(plan.changed.items()):
-        cost = plan.cost(key, new)
+    for key, value in sorted(plan.changed.items()):
+        cost = plan.cost(key, value)
         if not cost:
             continue
         cite = {"sources": [plan.cites[key]]} if key in plan.cites else {}
         base = {"scope": SCOPE, "key": key, **cite}
-        if new is None:
+        if value is None:
             updates.append({**base, "op": "retire"})
             continue
-        if values.load(key, new) is None:
+        if values.load(key, value) is None:
             raise LedgerError(f"a value the fold made for {key} fails its schema; nothing folded")
         if cost == 2:
             updates.append({**base, "op": "retire"})
         op = "replace" if cost == 1 and key in entries else "add"
-        adds.append({**base, "op": op, "value": new})
+        adds.append({**base, "op": op, "value": value})
     updates += adds
-    for name, cursor in sorted(cursors.items()):
-        if name not in held:
-            key = f"cursor-{name}"
-            op = "replace" if key in entries else "add"
-            # a cursor is a position, not provenance: no sources (ADR-0037 decision 17)
-            updates.append({"scope": SCOPE, "op": op, "key": key, "value": cursor})
+    positions = {f"cursor-{n}": c for n, c in cursors.items() if n not in held}
+    if newest != seen and "projects" not in held:
+        positions[SEEN] = newest
+    for key, position in sorted(positions.items()):
+        op = "replace" if key in entries else "add"
+        # a cursor is a position, not provenance: no sources (ADR-0037 decision 17)
+        updates.append({"scope": SCOPE, "op": op, "key": key, "value": position})
     tiers = (
         ("hot", len(plan.keys(*values.OPEN_PREFIXES)), caps.hot),
         ("warm", len(plan.keys("warm-")), caps.warm),
@@ -360,6 +442,7 @@ def fold(
         deferred=deferred,
         refused=refused,
         unrecorded=unrecorded,
+        ignored=ignored,
         held=tuple(sorted(held)),
         invalid=invalid,
         removed=dict(+plan.removed),

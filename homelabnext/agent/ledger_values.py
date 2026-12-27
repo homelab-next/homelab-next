@@ -88,4 +88,6 @@ def load(key: str, text: Any) -> dict[str, Any] | None:
         return None
     if not _validator(tier).is_valid(doc) or not _belongs(key, tier, doc):
         return None
+    if tier in ("hot", "warm"):
+        doc.setdefault("reopened", 0)  # a value written before the field was
     return doc
