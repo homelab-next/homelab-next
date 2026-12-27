@@ -155,6 +155,7 @@ contributes:
     profile: profile:external-collector-analyst
     charter: agents/external-collector-analyst.md
     spec: agents/external-collector-analyst.spec.yml
+    evals: agents/external-collector-analyst.evals.yml
     needs:
     - cap: cap:lake-query
       access: read

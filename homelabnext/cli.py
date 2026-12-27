@@ -205,6 +205,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "canary (the egress canary)",
         lambda a: importlib.import_module("homelabnext.golden.cli").main(a),
     ),
+    "evals": (
+        "task evals for agents: run|check (ADR-0047 decision 9)",
+        lambda a: importlib.import_module("homelabnext.golden.evals_cli").main(a),
+    ),
     "site": (
         "the site/network model: validate|plan|render|ir|adapters|review-tier|query (the "
         "first-match verdict for one flow)",

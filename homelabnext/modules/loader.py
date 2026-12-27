@@ -714,7 +714,7 @@ def contributed_files(doc: Doc) -> Iterator[tuple[str, str]]:
     for key, entries in c.items():
         for e in entries:
             if isinstance(e, dict):
-                for f in ("file", "charter", "spec", "context_manifest"):
+                for f in ("file", "charter", "spec", "context_manifest", "evals"):
                     if f in e:
                         yield key, e[f]
                 yield from (("prompts", f) for f in e.get("prompts", {}).values())

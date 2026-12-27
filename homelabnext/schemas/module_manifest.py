@@ -679,6 +679,10 @@ def _defs() -> dict[str, Any]:
                     "Slot-named tools (<slot>.<tool>); a product's tool name is caught by the product-name lint, not by this pattern.",
                 ),
                 "context_manifest": ref("rel_path"),
+                "evals": {
+                    **ref("rel_path"),
+                    "description": "The agent's task-eval suite (agent/task_eval, ADR-0047 decision 9); `hnx evals check` fails for an agent without one.",
+                },
                 "prompts": {
                     "type": "object",
                     "minProperties": 1,

@@ -1694,6 +1694,10 @@
         "context_manifest": {
           "$ref": "#/$defs/rel_path"
         },
+        "evals": {
+          "$ref": "#/$defs/rel_path",
+          "description": "The agent's task-eval suite (agent/task_eval, ADR-0047 decision 9); `hnx evals check` fails for an agent without one."
+        },
         "prompts": {
           "type": "object",
           "minProperties": 1,

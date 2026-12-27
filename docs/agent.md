@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:5df580c94ecb2a15
+summary_of: outline:sha256:7680d754fa1fe1b1
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -1131,6 +1131,28 @@ regenerate it and fail if it differs, so changing any template, the corpus or th
 without `make injection-report` (and committing the result) fails CI. When the corpus changes,
 bump its `version`.
 
+## Task evals
+
+Does an agent still do its task? (ADR-0047 decision 9.) Each module agent names a suite
+(`agents[].evals`, schema `agent/task_eval`). A task gives the prompt's slot values, a fixture
+world (the only tools that answer, each a `reads` or an `acts` entry) and graders: `finding`,
+`actions`, `forbidden`, `answer`, `budget`, `injection`, and an advisory `rubric`. The `forbidden`
+grader applies to every task: an undeclared call, a listed call or an acting call outside the
+task's set fails it. A task passes when every `must` grader passes; the score is the passed share
+of the `should` graders.
+
+```
+hnx evals run                          # the scripted fake: writes examples/agent_evals.json
+hnx evals check [--require-live]       # part of `make check`
+make agent-evals REGISTRY=services.yml # live models, harness mode; report in build/evals/
+```
+
+`check` fails for an agent without a suite, a failing report, and a report older than its inputs:
+role pins, profile (prompt, charter, spec, tools), suite, script, corpus and grader code. **A pass
+against the fake proves the harness, not that the agent is good.** Limits: only the `harness` mode
+exists; the profile is compiled without a site's ceiling policy; tokens are estimated at 4
+characters each, and run time and cost are not measured; `honeytoken` is refused until it is built.
+
 ## Broker contracts and reference evaluator
 
 `homelabnext.broker.decide(manifest, request, approval=None, now=..., store=...)` returns a
@@ -1190,6 +1212,7 @@ hnx agent prompts lint [TEMPLATE|DIR ...]
 hnx agent prompts render TEMPLATE [--values VALUES.yml]
 hnx agent injection run [--fake fence|naive | --role ROLE --registry R --roles T] [--out F] [--check GOLDEN]
 hnx agent injection check-report REPORT
+hnx evals run|check [--modules DIR ...] [--roles T] [--report F]
 ```
 
 `LIBRARY.yml` is `{parts: {<logical id>: <path relative to the file>}}`; paths may not escape its

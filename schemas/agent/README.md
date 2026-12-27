@@ -12,6 +12,7 @@ Contracts for the agent layer (library: `homelabnext.agent`, guide: `docs/agent.
 | `handoff` | a reader -> actor handoff: the reader, the actor, the schema the reader's `output` must satisfy, and the broker actions the actor may take with params bound to constrained output fields (G-04) |
 | `golden_task` | the `homelabnext.golden` suite file format (the loader and this schema reject the same negatives); 1.1 adds the tool-using suites of the Code Mode golden harness: `modes`, `grant`, `max_turns`, a task's `fixtures`, `inject` and `checks` (`docs/codemode.md`, CM-6); 1.2 adds decision suites for a decision role: `kind: decision`, a task's `question` (the noul question about its `prompt`) and the `probability` scorer (a `min`/`max` band) |
 | `prompt_template` | a prompt: trusted `system`/`instructions` text plus slots, each declaring `trust: trusted\|untrusted`; untrusted slots render only fenced (G-01) |
+| `task_eval` | one agent's task-eval suite: fixture world and graders (`docs/agent.md`, "Task evals") |
 | `injection_corpus` | the versioned prompt-injection corpus: per case a payload, a canary and/or forbidden tool, and the fake model's markers (G-02) |
 
 `platform/agent_profile` is the lean runtime view of a profile; `agent/profile` is the compiler's
