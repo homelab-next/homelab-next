@@ -7,8 +7,6 @@ copy_out.yml: Name the copied files
 dump.yml: Write the listing
 dump.yml: Write the listing
 export.yml: Say so when the final results pass could not read the datastore (the exit copy still has every earlier summary)
-export.yml: The copy is whole and the database holds what the site expects
-export.yml: Write the manifest
 export_one.yml: Read what the application and the copy report
 health.yml: A no-op execution goes through the API, the scheduler and the action runner
 health.yml: Fail when renewal has not kept the certificate ahead of its expiry
@@ -35,7 +33,6 @@ main.yml: Refuse to go on when it never answered
 main.yml: Run the migration (one way, the dump is the way back)
 migrate.yml: Migrate (a new backup file in the owner-only export directory)
 quiesce.yml: Name the lane's units
-readiness.yml: Refuse a guest without zstd
 recover.yml: Fail with the reason and the state
 restore.yml: Check the export before changing anything
 restore.yml: Copy, verify and install the database

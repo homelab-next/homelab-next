@@ -6,7 +6,8 @@
 # file, decompresses whole and ends with the dump's completion line, and the platform's database
 # holds NO events, attributes or objects (an import is not a merge). The application is stopped for
 # the load (nothing else writes the database), the dump's tables replace the freshly built ones
-# (the audit log table, excluded from the dump, stays as the fresh empty one), and the counts are
+# (the audit log table, excluded from the dump, stays as the fresh empty one; the fresh record of the
+# migrations done goes, so that an older version's tables are migrated on the next start), and the counts are
 # read BEFORE the application starts again and must EQUAL the source's: a count that is zero where
 # the source has rows, or that differs, fails the import and the application is left stopped. A
 # platform started on a failed import would begin fetching feeds into half a database.
@@ -64,9 +65,11 @@
           misp: the database already holds {{ misp_counts.events }} events, {{ misp_counts.attributes }}
           attributes and {{ misp_counts.objects }} objects; the import is not a merge. Move
           {{ misp_data_root }} aside and deploy again, then import into that.
+    - name: Read which containers the project on disk has
+      ansible.builtin.include_tasks: layout.yml
     - name: Stop the application (nothing else may write the database during the load)
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", stop, misp-core]
+        argv: "{{ ['docker', 'compose', '-f', misp_dir ~ '/docker-compose.yml', 'stop'] + misp_app_services }}"
       changed_when: true
     - name: Load the dump (replaces every table it holds)
       ansible.builtin.include_tasks: helper.yml
@@ -88,9 +91,12 @@
     - name: Put the attachments in place
       ansible.builtin.include_tasks: restore_files.yml
       when: misp_restore_files_tar | length > 0
+    - name: Give the extracted attachments to the application's user
+      ansible.builtin.include_tasks: own.yml
+      when: misp_restore_files_tar | length > 0
     - name: Start the application on the imported database
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", up, -d, --wait, misp-core]
+        argv: "{{ ['docker', 'compose', '-f', misp_dir ~ '/docker-compose.yml', 'up', '-d', '--wait'] + misp_app_services }}"
       changed_when: true
     - name: Wait for the start on the imported database to finish (its schema updates)
       ansible.builtin.include_tasks: settle.yml
@@ -104,7 +110,7 @@
       ansible.builtin.include_tasks: settle.yml
     - name: Wait for the application to answer
       ansible.builtin.command:
-        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_status_script }}"]
+        argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, "{{ misp_web_service }}", sh, -c, "{{ misp_api_status_script }}"]
         expand_argument_vars: false
       environment:
         HNX_PATH: /users/heartbeat
