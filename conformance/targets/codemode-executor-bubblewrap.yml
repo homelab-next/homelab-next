@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Code Mode executor on bubblewrap inside a systemd scope (ADR-0031 CM-8b).  It needs Linux
+# with user namespaces, a user systemd and bwrap (HNX_CODEMODE_BWRAP names it, else PATH), and
+# does not start without them.  Passing this suite does not show it is an isolation boundary:
+# the probes of CM-13 and CM-14 have not run.
+#   hnx conform run codemode-executor --target codemode-executor-bubblewrap
+name: codemode-executor-bubblewrap
+capabilities:
+  codemode-executor:
+    adapter: homelabnext.codemode.bwrap_executor:BwrapExecutor

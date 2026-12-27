@@ -38,7 +38,6 @@ import contextlib
 import json
 import math
 import os
-import re
 import select
 import shutil
 import signal
@@ -52,51 +51,25 @@ from pathlib import Path
 
 from conformance.protocols.codemode_executor import (
     DEFAULT_BROKER_BIND,
-    ERROR_KINDS,
-    MAX_PROGRAM_CHARS,
-    MESSAGE_MAX,
-    MESSAGE_UNSAFE,
     STATUSES,
     BrokerEndpoint,
     ExecutionError,
     ExecutionResult,
     Limits,
     PendingCall,
-    ProgramTooLarge,
-    UnencodableProgram,
-    UnsupportedLanguage,
+)
+from homelabnext.codemode.executor_common import (
+    check_program,
+    clean_message,
+    cut_text,
+    ok_result,
+    reported_error,
 )
 
 CHILD = Path(__file__).with_name("code_executor_child.py")
 _POLL_S = 0.005  # how often the CPU clock and the wall clock are looked at
 _HEADER_MAX = 65536  # the child's header line (an error message at most 8000 chars); more is not
-_UNSAFE = re.compile(MESSAGE_UNSAFE)
 _REAP_S = 2.0  # how long a killed run's process may take to be reported gone
-
-
-def _boundary(data: bytes) -> bytes:
-    """``data`` without a UTF-8 sequence cut short at its end."""
-    for back in range(1, min(4, len(data)) + 1):
-        b = data[-back]
-        if b & 0xC0 != 0x80:  # the last lead byte (or ASCII)
-            need = 1 if b < 0x80 else 2 if b >> 5 == 0b110 else 3 if b >> 4 == 0b1110 else 4
-            return data[:-back] if need > back and b >= 0xC0 else data
-    return data
-
-
-def cut_text(data: bytes, limit: int) -> str:
-    """``data`` as text of at most ``limit`` UTF-8 bytes.  The bytes are cut, then cut back to a
-    character boundary, so a character split by the cap is dropped, not turned into U+FFFD;
-    invalid bytes elsewhere become U+FFFD, which can be longer than the byte it replaces, so the
-    text is cut again, on a boundary, when that pushes it over."""
-    text = _boundary(data[:limit]).decode("utf-8", "replace")
-    raw = text.encode()
-    return text if len(raw) <= limit else _boundary(raw[:limit]).decode("utf-8")
-
-
-def clean_message(text: str) -> str:
-    """One line of at most MESSAGE_MAX characters, unsafe characters as spaces."""
-    return _UNSAFE.sub(" ", text)[:MESSAGE_MAX]
 
 
 def _resident_bytes(pid: int) -> int | None:
@@ -240,19 +213,7 @@ class ForkingExecutor:
         limits: Limits,
         prelude: str = "",
     ) -> ExecutionResult:
-        if language not in self.languages:
-            raise UnsupportedLanguage(
-                f"this executor runs {sorted(self.languages)}, not {language!r}"
-            )
-        for what, text in (("program", program), ("prelude", prelude)):
-            if len(text) > MAX_PROGRAM_CHARS:
-                raise ProgramTooLarge(f"{what}: {len(text)} characters, over {MAX_PROGRAM_CHARS}")
-            try:
-                text.encode("utf-8")
-            except UnicodeEncodeError as exc:
-                raise UnencodableProgram(
-                    f"{what}: not UTF-8 text at character {exc.start}"
-                ) from None
+        check_program(self.languages, language, program, prelude)
         workdir = self._workdir()
         try:
             return self._run(
@@ -402,13 +363,10 @@ def outcome(
     if status not in STATUSES or status == "limit":  # a limit is the parent's to decide
         return _sandbox_error("the sandbox wrote an unknown status", output)
     if status == "error":
-        err = head.get("error")
-        if not isinstance(err, dict):
+        error = reported_error(head.get("error"))
+        if error is None:
             return _sandbox_error("the sandbox wrote a malformed error", output)
-        kind = err.get("kind") if err.get("kind") in ERROR_KINDS else "sandbox"
-        message = err.get("message", "")
-        message = clean_message(message if isinstance(message, str) else "")
-        return ExecutionResult("error", error=ExecutionError(kind, message), output=output)
+        return ExecutionResult("error", error=error, output=output)
     if status == "paused":
         pending = _pending(head.get("pending"))
         if not pending:
@@ -416,14 +374,8 @@ def outcome(
         return ExecutionResult("paused", pending=pending, output=output)
     if status != "ok":
         return ExecutionResult(status, output=output)
-    if truncated:
-        value = body.decode("utf-8", "ignore")  # drops a character cut in half
-        return ExecutionResult("ok", value=value, truncated=True, output=output)
-    try:
-        value = json.loads(body or b"null")
-    except ValueError:
-        return _sandbox_error("the sandbox wrote a value that is not JSON", output)
-    return ExecutionResult("ok", value=value, output=output)
+    result = ok_result(body, truncated, output)
+    return result or _sandbox_error("the sandbox wrote a value that is not JSON", output)
 
 
 def _pending(entries: object) -> tuple[PendingCall, ...]:

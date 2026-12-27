@@ -27,9 +27,11 @@ explicit allowlist and/or the index's ``read`` tier, never what the profile happ
 program of a profile that may write still gets a token that cannot.  No list, no start
 (:class:`ServiceError`).  This is the smallest form of ADR-0031's open read-only variant.
 
-**Executors.**  ``EXECUTORS`` is the fixed table ``--executor`` chooses from.  The only entry is
-the forking test fake, which is **not an isolation boundary**; it is refused unless the caller
-says ``test_only_fake``, and no deployment passes that.  The real executor is CM-8b.
+**Executors.**  ``EXECUTORS`` is the fixed table ``--executor`` chooses from.  ``bubblewrap``
+(:mod:`homelabnext.codemode.bwrap_executor`, CM-8b) starts only where its box and limits can be
+made; it is not yet shown to be an isolation boundary (CM-13 and CM-14 have not run).  The
+forking test fake is **not an isolation boundary**; it is refused unless the caller says
+``test_only_fake``, and no deployment passes that.
 
 The sweep (mark crashed runs ``interrupted``, drop expired journals) runs on a thread, once a
 minute.  Peers are served on threads, at most ``max_connections`` at once (more are answered
@@ -105,8 +107,21 @@ def _test_fake() -> Any:
     return ForkingExecutor()
 
 
-#: ``--executor`` names -> (factory, test_only).  CM-8b adds the real one with ``test_only`` False.
-EXECUTORS: dict[str, tuple[Callable[[], Any], bool]] = {"test-fake": (_test_fake, True)}
+def _bubblewrap() -> Any:
+    from .bwrap_executor import BwrapExecutor, ExecutorUnavailable
+
+    try:  # one harmless run: it does not start where the box or its limits cannot be made
+        return BwrapExecutor()
+    except ExecutorUnavailable as exc:
+        raise ServiceError(str(exc)) from None
+
+
+#: ``--executor`` names -> (factory, test_only).  ``bubblewrap`` is not yet shown to be an
+#: isolation boundary: the probes of CM-13 and CM-14 have not run against it.
+EXECUTORS: dict[str, tuple[Callable[[], Any], bool]] = {
+    "bubblewrap": (_bubblewrap, False),
+    "test-fake": (_test_fake, True),
+}
 
 
 def make_executor(name: str, *, test_only_fake: bool = False) -> Any:

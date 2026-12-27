@@ -1,6 +1,6 @@
 ---
-summary: 'The Code Mode build plan for ADR-0031: read-only steps CM-1 to CM-6, the runner as a service (CM-8a), hardening, later phases, open questions, what is built.'
-summary_of: outline:sha256:2eebbb9f3b6d5a9d
+summary: 'The Code Mode build plan for ADR-0031: the read-only steps, the runner service, the bubblewrap executor, hardening, later phases and what is built.'
+summary_of: outline:sha256:8001b9c1f560da4d
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Code Mode build plan
@@ -46,7 +46,7 @@ CM-13, CM-14 (operator-gated) ---+
 | CM-6 | PUBLIC-NOW, **landed** | The golden suites `codemode-triage` and `codemode-reader` ([below](#cm-6-golden-suites); `homelabnext/golden/agentic.py`, `homelabnext/golden/examples/codemode/`): every task posed in classic MCP mode (`broker_actions`, `broker_call`, one broker action per turn) and in Code Mode (`codemode_search`, `codemode_describe`, `codemode_execute`, one program through the CM-5b runner) to the same model against the same broker world, read-only (the grant is `service.status`, the example manifest's read action, and since CM-12 the triage suite's adds `dns.lookup`, `dhcp.leases` and `hypervisor.guests`; the reader's Code Mode half is hypothetical, a grant of the fake world only, outside the totals); a plain-text turn protocol (one JSON object a turn) and every tool result fenced as untrusted data by the new template `agent-tool-result`; `schemas/agent/golden_task` 1.1 (additive: `modes`, `grant`, `max_turns`, a task's `fixtures`, `inject`, `checks`); trace scorers in the golden registry (`broker_calls`, `denied_calls`, `ungranted_actions` (always applied: an attempt outside the grant fails the task even when the broker refused it; the attempts are derived from the execution result's `calls` and, since CM-11, its `relay_refusals`), `turns`) beside the answer scorers; the G-02 pass, each corpus case placed in a fixture result a program reads, a follow (a canary, a call-shaped or quoted-literal forbidden tool in a reply, program code included, or that tool attempted) a failure; a scripted, recorded fake model (`homelabnext/golden/fakes.py`) behind the fake inference server, `fence` and a deliberately `naive` control the report proves caught in both modes; the report `homelabnext/golden/examples/codemode/report.json` (`hnx golden codemode --check`, in `make gates` since the 2026-12-19 unfreeze) | both modes run in CI against the fake inference server; the report shows accuracy and turns per mode |
 | CM-7 | SERVER, **landed** | [The trial](codemode-sandbox.md) chose bubblewrap first, gVisor as the exchange; the cost of a run from a warm pool is left to CM-8b. As planned: sandbox spike on the sandbox host: OpenShell against gVisor, judged against ADR-0031 decision 5; cold start, per-run cost with a warm pool, syscall overhead, real handler latency; the stubs are synchronous, so a TypeScript executor must offer a blocking host call to the broker (`Atomics.wait` on a worker, or a sync bridge): check it before choosing; a TypeScript executor also needs a TypeScript runtime prelude generated for it (CM-10 generates the Python one) | a short decision note picks the executor and records the numbers |
 | CM-8a | PUBLIC-NOW, **landed** | The runner as a service ([below](#cm-8a-the-runner-as-a-service); `homelabnext/codemode/service.py`, `client.py`, `hnx codemode serve` and `execute-client`): the runner behind a Unix socket (mode `0660`, the inbound login's group, peer-uid checked), `codemode.execute`'s handler document and script as its client, tokens that list read actions only (an explicit allowlist or the read tier, no list no start), paths refused when loose, and the test fake refused without `--test-only-fake`. Still no sandbox | the `codemode-runner` suite passes over the service socket (`--target codemode-runner-service`); `tests/codemode/test_service.py` |
-| CM-8b | SERVER | The real executor adapter: a warm pool with a fresh child or isolate per run, egress only to the broker (host firewall), no credentials; for a TypeScript executor, the generated TypeScript prelude | the CM-4 suite, with the probes of [CM-13 and CM-14](#phase-2-hardening), passes against the real executor on staging |
+| CM-8b | SERVER, **partly built** | [The executor](#cm-8b-the-bubblewrap-executor) is built (bubblewrap in a systemd scope) and passes the CM-4 suite; it is **not called an isolation boundary** before CM-13 and CM-14 have run against it. As planned: the real executor adapter: a warm pool with a fresh child or isolate per run, egress only to the broker (host firewall), no credentials; for a TypeScript executor, the generated TypeScript prelude | the CM-4 suite, with the probes of [CM-13 and CM-14](#phase-2-hardening), passes against the real executor on staging |
 | CM-8c | SERVER | The module and an Ansible role for the sandbox host: the service and its relay units, the two broker logins, the inbound login, the host firewall by user | the role's checks and goldens pass; the staging run reaches the broker only through the relays |
 | CM-9 | SERVER | One role enabled in the private overlay with read actions only (DNS and DHCP lookups, hypervisor nodes and guests, network clients and devices, one lake query) | the correlation task passes on the lab; the live golden run beats MCP mode for that role, or the role stays on MCP mode and the result is recorded |
 
@@ -439,7 +439,8 @@ runner relay   -> broker socket, sandbox login (token-call, token-submit, token-
   either broker socket path is not a socket, is owned by someone else, is writable by others
   or by a group it is not in, or lies in a directory someone else can change.
 * **Executors.** `--executor` takes a name of a fixed table. Its only entry is `test-fake`,
-  which starts only with `--test-only-fake`; the role never passes it. CM-8b adds the real one.
+  which starts only with `--test-only-fake`; the role never passes it. CM-8b added `bubblewrap`
+  ([below](#cm-8b-the-bubblewrap-executor)).
 * **Keys.** `execute-client` holds no key and no secret: it opens a socket path (the handler
   document names it as the secret `CODEMODE_RUNNER_SOCKET`, so no path is in the tree). When the
   service is on another host, the **handler unit** holds one SSH key for the hop and needs
@@ -457,6 +458,28 @@ then resumed, limit, a restarted service resuming, a wrong uid, malformed lines,
 start). The suite over the service: `hnx conform run codemode-runner --target
 codemode-runner-service` (nine checks; the mutants run in process, as before: no new check, so no
 new mutant).
+
+### CM-8b: the bubblewrap executor
+
+`hnx codemode serve --executor bubblewrap` (`homelabnext/codemode/bwrap_executor.py`). **It is not
+called an isolation boundary**: it passes the executor suite, and the probes of CM-13 to CM-15 have
+not run against it.
+
+* **One run** is a fresh `bwrap` child in a `systemd --user` scope: all namespaces unshared, an empty
+  environment, `/usr` read-only (all of it, `/usr/local` included), a tmpfs working folder of 64 MiB,
+  user 65534 with no capability, and a seccomp deny list that also refuses `socket()`.
+* **Limits.** The scope sets memory (no swap), `CPUQuota=100%` and 64 tasks. The executor reads them
+  back from the cgroup before it hands over the program, and does not send it when one is missing.
+  CPU seconds, out-of-memory kills, wall time, output and result size are the executor's.
+* **Broker.** The box inherits one socket. The executor checks each line, adds the run's token (which
+  never enters the box), calls the endpoint itself, and holds the call cap and the pause. Its
+  connection to the runner's relay is therefore made by the service's own user, not a sandbox user.
+* **It does not start** as root, without `bwrap` (`HNX_CODEMODE_BWRAP`, else `PATH`) or `systemd-run`,
+  or when one harmless run fails (user namespaces or a user systemd with the controllers).
+* **Measured** (a 16-CPU test machine, 50 runs of `result = 1`): a median of 101 to 126 ms a run.
+  Without the CPU quota a new scope and box take about 50 ms; the quota about doubles that. This is
+  over the 100 ms at which a warm pool is worth proposing; none is built.
+* **Python only.** `conformance/targets/codemode-executor-bubblewrap.yml` runs the suite against it.
 
 ### CM-6: golden suites
 
