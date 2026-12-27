@@ -102,6 +102,16 @@ h3 { font-size: 1rem; margin: 18px 0 6px; }
 .card > .m { margin-top: 6px; }
 .card > .tap { display: block; color: inherit; text-decoration: none; }
 a.card:active, a.row:active { background: var(--up); }
+/* a request's card in the list, with its buttons: a finger may scroll from any of them */
+.req { overflow-wrap: anywhere; }
+.req .btns { margin-top: 12px; }
+.req .btns .btn { flex: 1 1 5rem; }
+.req .btns .btn.hold { flex: 3 1 11rem; touch-action: pan-y; }
+.req .hint { margin-top: 8px; }
+.req pre.sending { white-space: pre-wrap; }
+.req .room { visibility: hidden; }
+.req .room.tall { min-height: 9rem; }
+
 /* a card of the daily brief that opens: all of it is the target */
 .card.bc { padding: 0; overflow-wrap: anywhere; }
 .bc > summary { display: block; list-style: none; cursor: pointer; min-height: 44px; padding: 14px 16px; }

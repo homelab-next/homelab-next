@@ -324,11 +324,11 @@ def test_the_list_filters_by_risk_and_leads_to_a_request(lab):
     low = {**row, "id": "req-low", "title": "Rename a page", "risk": "low"}
     answers = edit(answers, REQUESTS, waiting=2, requests=[high, low])
     first, second = drive(answers, "look", ["click", "=high 1"], "look", url="/app/requests")
-    assert first["buttons"] == ["All 2", "high 1", "low 1"] and len(first["cards"]) == 2
+    assert first["buttons"][:3] == ["All 2", "high 1", "low 1"] and len(first["cards"]) == 2
     assert first["badge"] == "2 waiting"
     assert len(second["cards"]) == 1 and "Open a port" in second["cards"][0]
     assert second["history"] == first["history"] and second["asked"] == first["asked"]
-    assert ["/app/requests?request=req-high", second["cards"][0]] in second["links"]
+    assert "/app/requests?request=req-high" in [href for href, _said in second["links"]]
 
 
 @in_jsdom
@@ -1084,8 +1084,12 @@ def test_hostile_strings_in_every_field_are_text(lab, url):
     seen = one(answers, url=url)
     assert squeeze(NASTY.replace("\x07", "")).split(" ")[0] in seen["view"].replace("\x07", "")
     assert "<script>" in seen["view"] and seen["pwned"] is None
-    assert set(seen["tags"]) <= TAGS | (MARKUP if url == AT_REQUEST else set())
-    assert {n.lower() for n in seen["names"]} <= NAMES
+    # the <i> of a button to hold, on a request and on a card of the list
+    held = {"i"} if url == "/app/requests" else set()
+    assert set(seen["tags"]) <= TAGS | held | (MARKUP if url == AT_REQUEST else set())
+    assert {n.lower() for n in seen["names"]} <= NAMES | (
+        {"aria-describedby", "id"} if url == "/app/requests" else set()
+    )
     for c in seen["classes"]:
         assert re.fullmatch(r"[a-z][a-z0-9]*", c), c
     for href, _text in seen["links"]:

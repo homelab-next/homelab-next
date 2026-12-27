@@ -391,6 +391,17 @@ def brief_card(got):
         assert fits["csp"] == [], width
 
 
+def list_cards(got):
+    """Under a finger: a scroll that starts on a button approves nothing, a hold approves one, and
+    no card moves up under the finger."""
+    v = got["listCards"]
+    assert (v["cards"], v["buttons"]) == (3, 3)
+    assert v["scrolled"] > 50 and v["byScroll"] == 0 and v["byHold"] == 1
+    assert all(move >= 0 for move in v["moved"]), v["moved"]
+    assert v["fits"]["wide"] == [] and v["fits"]["small"] == [] and v["fits"]["page"] <= 390
+    assert v["fits"]["csp"] == []
+
+
 def drawing(got):
     assert got["tags"] and all(abs(off) <= 1 for off in got["tags"]), got["tags"]
     text, room = got["text"]
@@ -530,6 +541,7 @@ JUDGES = {
     "errors": no_errors,
     "views": views,
     "brief-card": brief_card,
+    "list-cards": list_cards,
     "drawing": drawing,
     "states": states,
     "service-worker": service_worker,

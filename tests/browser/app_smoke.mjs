@@ -668,5 +668,50 @@ await step("brief-card", async (opened) => {
   }
 });
 
+// ── the cards of the list, under a finger: a scroll approves nothing, a hold approves one ──
+await step("list-cards", async (opened) => {
+  const page = await opened(390, { serviceWorkers: "block", hasTouch: true, isMobile: true });
+  await edge(page, "busy");
+  await post(page, "");
+  await go(page, "/app/requests");
+  const holds = page.locator("#view .card .hold");
+  await page.waitForFunction(() => document.querySelector("#view .card .hold:not([disabled])"));
+  const finger = await page.context().newCDPSession(page);
+  const middle = async (node) => {
+    await node.scrollIntoViewIfNeeded();
+    const box = await node.boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const tops = () => page.evaluate(() => [...document.querySelectorAll("#view .card.req")].map((n) => Math.round(n.offsetTop)));
+  const got = { cards: await page.locator("#view .card.req").count(), buttons: await holds.count() };
+  await page.locator("#view .card.req").last().getByRole("button", { name: "Deny", exact: true }).tap();
+  await picture(page, "list-cards-390");
+  let before = await posted(page);
+  await page.setViewportSize({ width: 390, height: 520 }); // the list is longer than the screen
+  await page.evaluate(() => { document.getElementById("view").scrollTop = 0; });
+  const at = await middle(holds.first());
+  const top = await page.evaluate(() => document.getElementById("view").scrollTop);
+  // the finger lands on the button, rests, and then pulls the list up
+  await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+  await page.waitForTimeout(200);
+  for (let n = 1; n <= 10; n += 1) await finger.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: at.x, y: at.y - 16 * n }] });
+  await page.waitForTimeout(1200);
+  await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  got.scrolled = (await page.evaluate(() => document.getElementById("view").scrollTop)) - top;
+  got.byScroll = (await posted(page)) - before;
+  before = await posted(page);
+  const spot = await middle(holds.first());
+  const standing = await tops();
+  await finger.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [spot] });
+  await page.waitForTimeout(1200);
+  await finger.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.locator("#view .card.req .told").first().waitFor();
+  got.byHold = (await posted(page)) - before;
+  got.moved = (await tops()).map((y, n) => y - standing[n]);
+  got.fits = await page.evaluate(fit);
+  await picture(page, "list-cards-decided-390");
+  out.listCards = got;
+});
+
 await browser.close();
 console.log(JSON.stringify(out));

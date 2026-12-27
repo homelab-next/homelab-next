@@ -592,11 +592,9 @@ def test_who_may_only_read_gets_no_button_and_no_token(lab):
 @pytest.mark.parametrize(
     "url", [AT_REQUEST + "&do=approve", AT_REQUEST + "&decision=deny#approve", "/app/requests"]
 )
-def test_no_address_and_no_list_decides_anything(lab, url):
+def test_no_address_and_nothing_without_a_press_decides(lab, url):
     seen = one(rated(lab), ["tick", 60000], url=url)
     assert seen["posted"] == []
-    if url == "/app/requests":
-        assert seen["hold"] is None and seen["buttons"] == []
 
 
 # ---------------------------------------------------------------- the trip to the sign-in
@@ -1158,3 +1156,212 @@ def test_a_copy_that_goes_stale_during_a_hold_is_not_approved(lab):
     seen = one(before, ["tick", 59500], ["answers", deaf], ["down", HOLD], ["tick", 900], "up",
                url=AT_REQUEST)  # fmt: skip
     assert seen["posted"] == []
+
+
+# ---------------------------------------------------------------- from the card in the list
+AT_LIST = "/app/requests"
+RECORDED = "Your approval is recorded."
+
+
+def two_waiting(lab):
+    """Two requests on the hub, each with an id of its own."""
+    first = proposal_row()
+    second = proposal_row(request_id="req-two", digest=OTHER_DIGEST)
+    second["created"] = first["created"]
+    lab.broker.rows = [first, second]
+    answers = told(lab)
+    answers["/app/request.json?request=req-two"] = told(lab, "/app/request.json?request=req-two")[
+        "/app/request.json?request=req-two"
+    ]
+    return answers
+
+
+def listed(answers, **change):
+    """The list's answer with its requests changed."""
+    rows = [{**r, **change} for r in answers[REQUESTS]["doc"]["requests"]]
+    return edit(answers, REQUESTS, requests=rows)
+
+
+@in_jsdom
+def test_a_hold_on_a_card_approves_exactly_that_request(lab):
+    answers = two_waiting(lab)
+    said = {"ok": True, "outcome": "approved", "message": "", "request_id": "req-two"}
+    answers = {**answers, DECIDE: {"status": 200, "doc": said}}
+    seen = one(answers, *held_down("@2 " + HOLD), url=AT_LIST)
+    (sent,) = seen["posted"]
+    row = answers[REQUESTS]["doc"]["requests"][1]
+    assert sent["to"] == DECIDE and sent["fields"] == {
+        "request_id": "req-two",
+        "digest": row["digest"],
+        "decision": "approve",
+        "token": row["token"],
+    }
+    assert seen["buttons"].count(HOLD) == 1 and seen["buttons"].count("Deny") == 1  # the other's
+    assert len([c for c in seen["cards"] if "Read all of it" in c]) == 2  # both stand
+
+
+@in_jsdom
+def test_on_a_card_a_tap_a_short_press_and_a_scroll_approve_nothing(lab):
+    answers = two_waiting(lab)
+    for steps in (
+        [["tap", HOLD]],
+        held_down("@1 " + HOLD, ms=500),
+        [["down", HOLD], ["tick", 300], ["scroll", 60]],
+        [["down", HOLD], ["tick", 300], ["move", [10, 30]]],  # the finger starts to pan
+        [["down", HOLD], ["tick", 300], "cancel"],
+    ):
+        assert one(answers, *steps, ["tick", 2000], url=AT_LIST)["posted"] == [], steps
+
+
+@in_jsdom
+def test_two_cards_are_approved_one_after_the_other(lab):
+    answers = two_waiting(lab)
+    reply = {"status": 200, "doc": {"ok": True, "outcome": "approved", "message": ""}}
+    replies = [{**reply, "doc": {**reply["doc"], "request_id": rid}} for rid in (RID, "req-two")]
+    seen = one(
+        {**answers, DECIDE: replies[0]},
+        *held_down("@1 " + HOLD),
+        ["answers", {DECIDE: replies[1]}],
+        *held_down(HOLD),
+        url=AT_LIST,
+    )
+    assert [p["fields"]["request_id"] for p in seen["posted"]] == [RID, "req-two"]
+    assert seen["view"].count(RECORDED) == 2 and HOLD not in seen["buttons"]
+
+
+@in_jsdom
+def test_a_recorded_card_stays_until_the_next_refresh(lab):
+    answers = two_waiting(lab)
+    left = [answers[REQUESTS]["doc"]["requests"][1]]
+    after = edit(answers, REQUESTS, requests=left, waiting=1)
+    reply = {
+        "status": 200,
+        "doc": {"ok": True, "outcome": "approved", "message": "", "request_id": RID},
+        "then": {
+            REQUESTS: after[REQUESTS],
+            REQUEST: {
+                "status": 404,
+                "doc": {**answers[REQUEST]["doc"], "request": None, "why": "not waiting"},
+            },
+        },
+    }
+    at_once, later = drive(
+        {**answers, DECIDE: reply},
+        *held_down("@1 " + HOLD),
+        "look",
+        ["tick", 31000],
+        "look",
+        url=AT_LIST,
+    )
+    assert RECORDED in at_once["view"] and len(at_once["cards"]) == 2
+    assert RECORDED not in later["view"] and len(later["cards"]) == 1
+
+
+@in_jsdom
+def test_a_digest_that_changed_before_the_hold_ends_approves_nothing_and_says_so(lab):
+    answers = two_waiting(lab)
+    rows = answers[REQUESTS]["doc"]["requests"]
+    new = edit(answers, REQUESTS, requests=[{**rows[0], "digest": "sha256:" + "e" * 64}, rows[1]])
+    seen = one(
+        answers,
+        ["tick", 29500],
+        ["answers", {REQUESTS: new[REQUESTS]}],
+        ["down", "@1 " + HOLD],
+        ["tick", 900],
+        "up",
+        url=AT_LIST,
+    )
+    assert seen["posted"] == []
+    assert "This request changed since you read it" in seen["view"]
+    assert "Approve opens in a moment" in seen["view"]
+    after = one(
+        answers,
+        ["tick", 29500],
+        ["answers", {REQUESTS: new[REQUESTS]}],
+        ["tick", 4000],
+        *held_down("@1 " + HOLD),
+        url=AT_LIST,
+    )
+    assert [p["fields"]["digest"] for p in after["posted"]] == ["sha256:" + "e" * 64]
+
+
+@in_jsdom
+def test_a_card_denies_with_a_reason_typed_on_it(lab):
+    answers = two_waiting(lab)
+    opened, seen = drive(
+        answers,
+        ["click", "@2 =Deny"],
+        "look",
+        ["type", ["note-req-two", "not tonight"]],
+        ["tick", 600],
+        ["click", "Deny this request"],
+        ["tick", 100],
+        "look",
+        url=AT_LIST,
+    )
+    assert list(opened["fields"]) == ["note-req-two"] and opened["posted"] == []
+    (sent,) = seen["posted"]
+    assert (sent["fields"]["request_id"], sent["fields"]["decision"], sent["fields"]["note"]) == (
+        "req-two",
+        "deny",
+        "not tonight",
+    )
+
+
+@in_jsdom
+def test_who_may_not_decide_sees_no_button_on_a_card(lab):
+    answers = two_waiting(lab)
+    viewer = listed(answers, can_decide=False, token=None)
+    seen = one(edit(viewer, REQUESTS, can_decide=False), url=AT_LIST)
+    assert len(seen["cards"]) == 2 and seen["hold"] is None
+    assert not {"Deny", HOLD} & set(seen["buttons"])
+
+
+@in_jsdom
+def test_a_card_that_cannot_be_shown_whole_has_only_deny_and_the_reason(lab):
+    answers = two_waiting(lab)
+    part = listed(answers, not_shown=["params"], not_shown_why="a parameter is not shown")
+    seen = one(part, url=AT_LIST)
+    assert seen["hold"] is None and seen["buttons"].count("Deny") == 2
+    assert "A parameter is not shown. It cannot be approved here" in seen["view"]
+
+
+@in_jsdom
+def test_an_old_list_is_read_again_before_a_card_approves(lab):
+    answers = two_waiting(lab)
+    seen = one(
+        answers,
+        "hide",
+        ["answers", {REQUESTS: {"hang": True}}],
+        "show",
+        *held_down("@1 " + HOLD),
+        url=AT_LIST,
+    )
+    assert seen["posted"] == []
+
+
+@in_jsdom
+def test_a_lost_answer_keeps_the_card_and_asks_again(lab):
+    answers = two_waiting(lab)
+    lost = {**answers, DECIDE: {"fail": True, "then": {REQUEST: {"fail": True}}}}
+    at_once, later = drive(
+        lost, *held_down("@1 " + HOLD), ["tick", 5000], "look",
+        ["answers", {REQUESTS: edit(answers, REQUESTS, requests=[])[REQUESTS]}],
+        ["tick", 31000], "look", url=AT_LIST,
+    )  # fmt: skip
+    for seen in (at_once, later):
+        assert len(seen["posted"]) == 1 and UNSURE in " ".join(seen["status"])
+        assert "Check again" in seen["buttons"]
+    assert any("Rotate keys" in c for c in later["cards"])
+
+
+@in_jsdom
+def test_what_kept_a_press_from_being_sent_is_said_once_on_its_card(lab):
+    answers = two_waiting(lab)
+    home = told(lab, HOME)[HOME]
+    other = {**home, "doc": {**home["doc"], "user": "somebody@example.com"}}
+    seen = one(
+        answers, ["click", "@1 =Deny"], ["type", ["note-" + RID, "not tonight"]], ["tick", 600],
+        ["answers", {HOME: other}], ["click", "Deny this request"], ["tick", 100], url=AT_LIST,
+    )  # fmt: skip
+    assert seen["posted"] == [] and seen["view"].count("Nothing was sent") == 1

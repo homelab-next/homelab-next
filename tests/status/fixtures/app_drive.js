@@ -165,10 +165,12 @@ function look() {
   };
 }
 
-function find(what) {
+// "@2 words" is the second that has them
+function find(said) {
   const d = win.document;
-  const hit = [...d.querySelectorAll("#app a, #app button, #app summary")].find((n) => (what.startsWith("=")
-    ? words(n) === what.slice(1) : words(n).includes(what)));
+  const [, nth, what] = /^(?:@(\d+) )?([\s\S]*)$/.exec(said);
+  const hit = [...d.querySelectorAll("#app a, #app button, #app summary")].filter((n) => (what.startsWith("=")
+    ? words(n) === what.slice(1) : words(n).includes(what)))[(nth || 1) - 1];
   if (!hit) throw new Error("nothing to press: " + what + " in " + words(d.getElementById("app")));
   return hit;
 }
