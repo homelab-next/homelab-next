@@ -34,7 +34,7 @@ rc=$?
 fi
 if [ "$rc" -eq 1 ]; then
 python3 - "$STATE/clamscan.log.tmp" {{ clamav_cli | quote }} <<'MEMBERS' || :
-import os, re, subprocess, sys, unicodedata
+import os, re, shutil, subprocess, sys, unicodedata
 
 LIMIT, FILES = 300, 20
 report, cli = os.fsencode(sys.argv[1]), sys.argv[2]
@@ -73,6 +73,7 @@ for n, line in enumerate(lines):
         lines[n] = found[1] + b" (inside: " + name.encode() + b"): " + found[2] + b" FOUND"
 with open(report + b".named", "wb") as f:
     f.write(b"\n".join(lines))
+shutil.copymode(report, report + b".named")  # the scanner keeps its report from other users
 os.replace(report + b".named", report)
 MEMBERS
 fi

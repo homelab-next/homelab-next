@@ -55,10 +55,11 @@ def stand_in(tmp_path, path, member_lines):
     cli = tmp_path / "clamscan"
     cli.write_text(
         f"#!{sys.executable}\n"
-        "import sys\n"
+        "import os, sys\n"
         "log = [a[6:] for a in sys.argv if a.startswith('--log=')]\n"
         "if log:\n"
         f"    open(log[0], 'w').write('\\n-----\\n\\n' + {f'{path}: {SIG} FOUND' + chr(10)!r})\n"
+        "    os.chmod(log[0], 0o640)\n"
         "else:\n"
         f"    assert '--archive-verbose' in sys.argv and sys.argv[-1] == {str(path)!r}\n"
         f"    sys.stdout.write({again or ''!r})\n"
@@ -75,6 +76,8 @@ def one_find(tmp_path, member_lines, name="one.tar"):
     path.write_bytes(b"x")
     report, rc = scan(tmp_path, share, stand_in(tmp_path, path, member_lines))
     assert rc == "1"
+    # as the scanner made it: not readable by every user of the guest
+    assert (tmp_path / "state" / "clamscan.log").stat().st_mode & 0o777 == 0o640
     found = FIND.findall(report)
     assert len(found) == 1 and report.count(" FOUND") >= 1
     assert found[0][1] == SIG
