@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias.**
 
 - Contract: [`conformance.protocols.inference`](../../conformance/protocols/inference.py) (`conformance.protocols.inference:InferenceClient`)
-- Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (33 checks: 31 MUST, 2 SHOULD)
+- Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (51 checks: 49 MUST, 2 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/inference.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -895,6 +896,8 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 | Schema | Loaded by |
 |---|---|
+| [`schemas/platform/gateway_config.schema.json`](../../schemas/platform/gateway_config.schema.json) | `homelabnext.orchestration.trace` |
+| [`schemas/platform/model_roles.json`](../../schemas/platform/model_roles.json) | `homelabnext.registry.models` |
 | [`schemas/platform/service.json`](../../schemas/platform/service.json) | `homelabnext.registry.model` |
 | [`schemas/status/observation.schema.json`](../../schemas/status/observation.schema.json) | `homelabnext.status.model` |
 
@@ -937,6 +940,24 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `turn-records-only-the-asked-tags` | MUST | 1.0 |  | every turn carries one of the tags asked for; a tag no request used gives no turns, and each tag alone gives exactly that tag's turns | `turn-records` |
 | `turn-records-in-the-window` | MUST | 1.0 |  | every turn started inside the window asked for (whole seconds), and a window before any gives none | `turn-records` |
 | `turn-records-stable-ids` | MUST | 1.0 |  | reading the same window twice gives the same turn ids, once each (a re-read rewrites, never adds) | `turn-records` |
+| `trace-context-verified-turn` | MUST | 1.1 |  | a call with its run token is served and its turn record names the verified trace, the caller's span as parent and a span of the gateway's own | `gateway`, `trace-context` |
+| `trace-context-token-required` | MUST | 1.1 |  | a call with no run token on a key that requires one is a 401 run_token_required | `gateway`, `trace-context` |
+| `trace-context-invalid-token-refused` | MUST | 1.1 |  | a forged, expired, empty or twice-sent run token is a 401 run_token_invalid | `gateway`, `trace-context` |
+| `trace-context-mismatch-refused` | MUST | 1.1 |  | a genuine run token of another key, or of another trace than the traceparent's, is a 403 run_token_mismatch | `gateway`, `trace-context` |
+| `trace-context-optional-unverified` | MUST | 1.1 |  | on a key whose binding is optional a call with no run token is served and recorded unverified, and one with a bad token is refused | `gateway`, `trace-context` |
+| `trace-context-traceparent-local-only` | MUST | 1.1 |  | the inference server receives a fresh traceparent, its parent the gateway's span, for a verified call to a role that stays in the lab, and none for one that leaves it | `gateway`, `trace-context` |
+| `budget-exhausted-is-403` | MUST | 1.1 |  | a call of a run that has spent a budget is a 403 run_budget_exhausted naming the budget, its limit and what was used, never a 429; every model call says what is left | `gateway`, `trace-context`, `run-budgets` |
+| `budget-counts-tool-calls` | MUST | 1.1 |  | the tool calls a run's replies emit are counted, parallel and streamed ones included, and once they reach max_tool_calls the next call is served in wrap-up | `gateway`, `trace-context`, `run-budgets` |
+| `budget-parallel-tool-calls-off` | MUST | 1.1 |  | with fewer than 4 tool calls left the inference server is sent parallel_tool_calls false, and not before | `gateway`, `trace-context`, `run-budgets` |
+| `budget-wrap-up-narrows-tools` | MUST | 1.1 |  | a run out of tool calls is still served to file its finding, offered only the wrap-up tools with tool_choice auto and recorded so; after the wrap-up turns the call is refused | `gateway`, `trace-context`, `run-budgets` |
+| `budget-wrap-up-violation` | MUST | 1.1 |  | a wrap-up reply that calls another tool ends wrap-up: the turn is marked wrap_up_violation and the next call is refused | `gateway`, `trace-context`, `run-budgets` |
+| `budget-unverified-untouched` | MUST | 1.1 |  | a call with no run token on an optional key has no budget: its tools and parallel_tool_calls reach the inference server as sent, and no reply names what is left | `gateway`, `trace-context`, `run-budgets` |
+| `trace-context-tool-calls` | MUST | 1.1 |  | the turn record of a verified call counts the two tool calls its reply emitted | `gateway`, `trace-context` |
+| `fleet-stop-refuses-agent-keys` | MUST | 1.1 |  | a stopped gateway answers a call on an agent's key with 403 fleet_stopped, not with a run-token or a concurrency refusal | `gateway`, `fleet-stop` |
+| `fleet-stop-refuses-optional-keys` | MUST | 1.1 |  | a stopped gateway refuses a key whose run_binding is optional, which carries agent traffic | `gateway`, `fleet-stop` |
+| `fleet-stop-scope` | MUST | 1.1 |  | a service key is served while the agents are stopped and refused while everything is (scope all) | `gateway`, `fleet-stop` |
+| `fleet-stop-serves-operator-reads` | MUST | 1.1 |  | the admin and telemetry keys still read while the fleet is stopped, at scope all | `gateway`, `fleet-stop` |
+| `fleet-stop-key-cannot-start` | MUST | 1.1 |  | the stop key stops and does nothing else: it cannot start the fleet or call a model | `gateway`, `fleet-stop` |
 
 ### Features an adapter may declare
 
@@ -945,10 +966,13 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `anthropic-messages` | product feature (checks skip without it) | `messages-returns-message`, `messages-accepts-both-key-headers`, `messages-system-and-sampling-accepted`, `messages-stream-event-sequence`, `messages-error-envelope`, `messages-rejects-bad-key`, `messages-tlp-refused-as-chat`, `messages-tool-use-round-trip`, `messages-tool-use-stream` |
 | `anthropic-tools` | product feature (checks skip without it) | `messages-tool-use-round-trip`, `messages-tool-use-stream` |
 | `embeddings` | product feature (checks skip without it) | `embeddings-fixed-dimension`, `embeddings-deterministic-and-distinct` |
-| `gateway` | product feature (checks skip without it) | `gateway-rejects-bad-key`, `gateway-limit-throttles`, `gateway-models-match-roles`, `gateway-refuses-role-above-key-ceiling`, `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped` |
+| `fleet-stop` | product feature (checks skip without it) | `fleet-stop-refuses-agent-keys`, `fleet-stop-refuses-optional-keys`, `fleet-stop-scope`, `fleet-stop-serves-operator-reads`, `fleet-stop-key-cannot-start` |
+| `gateway` | product feature (checks skip without it) | `gateway-rejects-bad-key`, `gateway-limit-throttles`, `gateway-models-match-roles`, `gateway-refuses-role-above-key-ceiling`, `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped`, `trace-context-verified-turn`, `trace-context-token-required`, `trace-context-invalid-token-refused`, `trace-context-mismatch-refused`, `trace-context-optional-unverified`, `trace-context-traceparent-local-only`, `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched`, `trace-context-tool-calls`, `fleet-stop-refuses-agent-keys`, `fleet-stop-refuses-optional-keys`, `fleet-stop-scope`, `fleet-stop-serves-operator-reads`, `fleet-stop-key-cannot-start` |
+| `run-budgets` | product feature (checks skip without it) | `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched` |
 | `streaming` | product feature (checks skip without it) | `stream-matches-completion` |
 | `tlp-admit` | product feature (checks skip without it) | `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped`, `messages-tlp-refused-as-chat` |
 | `tlp-ceiling` | product feature (checks skip without it) | `gateway-refuses-role-above-key-ceiling` |
+| `trace-context` | product feature (checks skip without it) | `trace-context-verified-turn`, `trace-context-token-required`, `trace-context-invalid-token-refused`, `trace-context-mismatch-refused`, `trace-context-optional-unverified`, `trace-context-traceparent-local-only`, `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched`, `trace-context-tool-calls` |
 | `turn-records` | product feature (checks skip without it) | `turn-records-are-neutral`, `turn-records-only-the-asked-tags`, `turn-records-in-the-window`, `turn-records-stable-ids` |
 
 ### Defects the suite is proven to catch
@@ -958,7 +982,19 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `alias-swap` | `chat-echoes-requested-model` | replies come from a different model |
+| `budget-parallel-kept` | `budget-parallel-tool-calls-off` | parallel tool calls stay on near the limit |
+| `budget-refusal-is-429` | `budget-exhausted-is-403` | a spent run budget is a 429, which a client retries |
+| `budget-streamed-calls-uncounted` | `budget-counts-tool-calls` | the tool calls of a streamed reply are not counted |
+| `budget-tools-kept` | `budget-wrap-up-narrows-tools` | a wrap-up turn is offered every tool |
+| `budget-unverified-held` | `budget-unverified-untouched` | a call with no run token is held to a budget |
+| `budget-violation-ignored` | `budget-wrap-up-violation` | another tool call in wrap-up neither ends it nor is recorded |
 | `ceiling-ignored` | `gateway-refuses-role-above-key-ceiling` | a key above a cloud role's TLP ceiling is scoped to it |
+| `fleet-agent-served` | `fleet-stop-refuses-agent-keys` | a stopped gateway serves an agent's key |
+| `fleet-agent-throttled` | `fleet-stop-refuses-agent-keys` | a stopped agent's call is answered concurrency_limited |
+| `fleet-operator-refused` | `fleet-stop-serves-operator-reads` | a stopped gateway refuses the operator's reads |
+| `fleet-optional-served` | `fleet-stop-refuses-optional-keys` | a stopped gateway serves an optional key |
+| `fleet-scope-ignored` | `fleet-stop-scope` | scope all still serves service keys |
+| `fleet-stop-key-starts` | `fleet-stop-key-cannot-start` | the stop key starts the fleet |
 | `messages-openai-error-envelope` | `messages-error-envelope` | the Messages route refuses in the OpenAI error envelope |
 | `messages-stop-reason-unmapped` | `messages-returns-message` | the Messages route answers an OpenAI finish_reason as its stop_reason |
 | `messages-x-api-key-ignored` | `messages-returns-message` | the Messages route reads only Authorization, never x-api-key |
@@ -966,6 +1002,13 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 | `tlp-label-only` | `tlp-admit-judged-at-key-ceiling` | a role that leaves the lab judges a request at its label alone, below the key's ceiling |
 | `tlp-refusal-substitutes` | `tlp-admit-unlabelled-refused` | a TLP refusal of the requested role falls back to a role that stays in the lab |
 | `tlp-unknown-label-clear` | `tlp-admit-above-ceiling-refused` | an X-HNX-TLP value that is no label is read as clear, not red |
+| `trace-first-of-two` | `trace-context-invalid-token-refused` | a run token header sent twice is read as its first field |
+| `trace-id-unbound` | `trace-context-mismatch-refused` | a run token is not held to the traceparent's trace id |
+| `trace-optional-ignores-bad-token` | `trace-context-optional-unverified` | a bad token on an optional key is served as if absent |
+| `trace-token-not-required` | `trace-context-token-required` | a key that requires a run token is served without one |
+| `trace-tool-calls-uncounted` | `trace-context-tool-calls` | a reply's tool calls are never counted |
+| `trace-traceparent-leaves` | `trace-context-traceparent-local-only` | a role that leaves the lab is sent the traceparent too |
+| `trace-unrecorded` | `trace-context-verified-turn` | a verified call's turn record says the trace is unverified |
 
 ## Implementations
 
@@ -982,7 +1025,7 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 The `inference` contract through an LLM gateway, stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/inference-gateway.yml`](../../compose/lab-in-a-box/targets/inference-gateway.yml) (target `lab-inference-gateway`)
-- Factory: `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
+- Factory: `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None, fleet_stop_key: str | None=None, run_key: str | None=None, run_kid: str | None=None, run_required_key: str | None=None, run_required_alias: str | None=None, run_optional_key: str | None=None, run_optional_alias: str | None=None, upstream_capability: str | None=None) -> GatewayTarget`
 - Config in the target: `{roles: schemas/platform/examples/model_roles.valid.json, model: fast-classifier, embed_model: embedder, capability: llm-gateway, throttle_key: 'secret:llm-gateway/key-conformance-throttle', throttle_model: fast-classifier, throttle_requests: 3}`
 - Features declared: `streaming`, `embeddings`, `gateway`
 
@@ -1021,6 +1064,18 @@ admin key, plus the three methods of feature `gateway`
   `anthropic-tools`, ADR-0058) - a `~.anthropic_messages.MessagesClient` on the gateway's
   own key, and on the `tlp_sender_key` key with the two roles of `tlp_admit()`;
 
+* `trace_call()` and `mint_token()` (feature `trace-context`, ADR-0047) - a call on a key
+  whose `run_binding` is `required` or `optional` (`run_required_key`,
+  `run_optional_key` and their aliases) to `turn_model`, or to `tlp_model`, and what it
+  left: its turn records (`telemetry_key`) and the `traceparent` of each request the fake
+  inference server received for it, read from that server
+  (`HNX_ENDPOINT_<UPSTREAM_CAPABILITY>`).  Tokens are signed with `run_key`.
+
+* `fleet_*()` (feature `fleet-stop`, ADR-0047 decision 11) - **they stop the gateway under
+  test** with `fleet_stop_key` and start it with the admin key: claim the feature only for a
+  gateway nothing depends on.  The agent's key is `run_required_key`, the service key
+  `tlp_sender_key`.
+
 `embed_model` names the embedding role the embeddings checks call (default: `model`).
 
 Keys are `secret:` references, read from `HNX_SECRET_<NAME>` at every call (never held).
@@ -1034,9 +1089,9 @@ swap (ADR-0022 names the documented exit) is a target file plus this suite (docs
 The `inference` contract through an LLM gateway, stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/inference-own-gateway.yml`](../../compose/lab-in-a-box/targets/inference-own-gateway.yml) (target `lab-inference-own-gateway`)
-- Factory: `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`
-- Config in the target: `{roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json, model: fast-classifier, embed_model: embedder, capability: llm-gateway, throttle_key: 'secret:llm-gateway/key-conformance-throttle', throttle_model: fast-classifier, throttle_requests: 3, over_ceiling_key: 'secret:llm-gateway/key-conformance-red', over_ceiling_model: cloud-reasoner, over_ceiling_served: fast-classifier, tlp_sender_key: 'secret:llm-gateway/key-conformance-clear', tlp_model: cloud-reasoner, tlp_local_model: fast-classifier, failover_model: failover, failover_served: fast-classifier-1, telemetry_key: 'secret:llm-gateway/key-telemetry-reader'}`
-- Features declared: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`, `anthropic-messages`, `anthropic-tools`
+- Factory: `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None, fleet_stop_key: str | None=None, run_key: str | None=None, run_kid: str | None=None, run_required_key: str | None=None, run_required_alias: str | None=None, run_optional_key: str | None=None, run_optional_alias: str | None=None, upstream_capability: str | None=None) -> GatewayTarget`
+- Config in the target: `{roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json, model: fast-classifier, embed_model: embedder, capability: llm-gateway, throttle_key: 'secret:llm-gateway/key-conformance-throttle', throttle_model: fast-classifier, throttle_requests: 3, over_ceiling_key: 'secret:llm-gateway/key-conformance-red', over_ceiling_model: cloud-reasoner, over_ceiling_served: fast-classifier, tlp_sender_key: 'secret:llm-gateway/key-conformance-clear', tlp_model: cloud-reasoner, tlp_local_model: fast-classifier, failover_model: failover, failover_served: fast-classifier-1, telemetry_key: 'secret:llm-gateway/key-telemetry-reader', run_key: 'secret:llm-gateway/conformance-run-token', run_kid: k1, run_required_key: 'secret:llm-gateway/key-conformance-run', run_required_alias: conformance-run, run_optional_key: 'secret:llm-gateway/key-conformance-run-optional', run_optional_alias: conformance-run-optional, upstream_capability: inference-upstream, fleet_stop_key: 'secret:llm-gateway/conformance-stop-key'}`
+- Features declared: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit`, `turn-records`, `anthropic-messages`, `anthropic-tools`, `trace-context`, `run-budgets`, `fleet-stop`
 
 <details><summary>Full adapter notes</summary>
 
@@ -1072,6 +1127,18 @@ admin key, plus the three methods of feature `gateway`
 * `messages_client()` and `messages_tlp()` (features `anthropic-messages` and
   `anthropic-tools`, ADR-0058) - a `~.anthropic_messages.MessagesClient` on the gateway's
   own key, and on the `tlp_sender_key` key with the two roles of `tlp_admit()`;
+
+* `trace_call()` and `mint_token()` (feature `trace-context`, ADR-0047) - a call on a key
+  whose `run_binding` is `required` or `optional` (`run_required_key`,
+  `run_optional_key` and their aliases) to `turn_model`, or to `tlp_model`, and what it
+  left: its turn records (`telemetry_key`) and the `traceparent` of each request the fake
+  inference server received for it, read from that server
+  (`HNX_ENDPOINT_<UPSTREAM_CAPABILITY>`).  Tokens are signed with `run_key`.
+
+* `fleet_*()` (feature `fleet-stop`, ADR-0047 decision 11) - **they stop the gateway under
+  test** with `fleet_stop_key` and start it with the admin key: claim the feature only for a
+  gateway nothing depends on.  The agent's key is `run_required_key`, the service key
+  `tlp_sender_key`.
 
 `embed_model` names the embedding role the embeddings checks call (default: `model`).
 
@@ -1165,7 +1232,7 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
    def make(**config) -> InferenceClient: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.llm_gateway:make` is `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None) -> GatewayTarget`.
+   The factory this repository ships: `homelabnext.conform.adapters.llm_gateway:make` is `make(*, roles: str, key: str='secret:llm-gateway/admin-key', throttle_key: str | None=None, throttle_model: str | None=None, throttle_requests: int | None=None, over_ceiling_key: str | None=None, over_ceiling_model: str | None=None, over_ceiling_served: str | None=None, model: str | None=None, capability: str='llm-gateway', timeout: float=30.0, allow_plaintext: bool=False, embed_model: str | None=None, tlp_sender_key: str | None=None, tlp_model: str | None=None, tlp_local_model: str | None=None, failover_model: str | None=None, failover_served: str | None=None, telemetry_key: str | None=None, turn_model: str | None=None, fleet_stop_key: str | None=None, run_key: str | None=None, run_kid: str | None=None, run_required_key: str | None=None, run_required_alias: str | None=None, run_optional_key: str | None=None, run_optional_alias: str | None=None, upstream_capability: str | None=None) -> GatewayTarget`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
@@ -1179,10 +1246,13 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
        - anthropic-messages
        - anthropic-tools
        - embeddings
+       - fleet-stop
        - gateway
+       - run-budgets
        - streaming
        - tlp-admit
        - tlp-ceiling
+       - trace-context
        - turn-records
    ```
 
@@ -1193,4 +1263,4 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
    hnx conform run inference --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (31) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (49) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

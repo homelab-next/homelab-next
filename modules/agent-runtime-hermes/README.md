@@ -170,7 +170,12 @@ and by default idles for ten minutes. So:
 - **Idle exit low.** `gateway.unmanaged_idle_exit_seconds` is 5, as a third line of defence.
 
 The prompt goes in on stdin, never argv. The gateway key and the run token are never written to
-the home: the config names environment variables that only the runtime's processes get.
+the home: the config names environment variables that only the runtime's processes get, and names
+both to the runtime as credentials (`key_env`, `run_token_env`), so it leaves them out of the
+environment of what its tools start. That is no boundary against a tool that runs as the same user
+and reads the runtime's `/proc` entry or the run's credential files. A new pin: read
+`local_env_policy.py` again, the runtime decides there by the field's name; a shell hook would get
+both (none is configured).
 
 ## What the run may reach
 
@@ -216,7 +221,7 @@ failed request, the runtime's own exit reason), never from text the model may ha
 `400 context_length_exceeded` (or `upstream_rejected`), `budget_exhausted` from its `403 run_budget_exhausted`,
 `ConcurrencyLimited` (exit 75) from its `429 concurrency_limited`, and `BackendFault` (exit 69)
 when a model call got no HTTP answer at all. A `signal` record `backend_absent` is written when
-the gateway answered `upstream_unavailable`.
+the gateway answered `upstream_unavailable`. The gateway's `403 fleet_stopped` exits 75 too: no other backend, no cloud.
 
 The context window is always set (`--context-length`, default 131072). A runtime left to find it
 out probes the model endpoint, and a probe is a gateway call that no usage record accounts for;

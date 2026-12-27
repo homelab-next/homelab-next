@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``orchestration-features``: the optional features of the orchestration contract (clauses f-j
+"""``orchestration-features``: the optional features of the orchestration contract (clauses f-k
 of ``conformance/protocols/orchestration.py``; docs/orchestration-controller.md, "Additive
 ``orchestration`` contract features").
 
@@ -18,23 +18,35 @@ only it, catches.
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 from conformance.fakes.orchestrator import (
     BestEffortPlacementOrchestrator,
+    BudgetFromTextOrchestrator,
+    BudgetRetriedOrchestrator,
+    DeadlinePerAttemptOrchestrator,
     ExclusiveNotEnforcedOrchestrator,
     FakeOrchestrator,
     LocalOnlyEscalatesOrchestrator,
+    RestartForgetsStopOrchestrator,
+    ResubmitKeepsTraceOrchestrator,
     RetryIgnoresConstraintsOrchestrator,
     RowPerAttemptOrchestrator,
     ShadowLimitCountsRunningOrchestrator,
     ShadowRetryOnRealLaneOrchestrator,
+    StopAcceptsSubmitsOrchestrator,
+    StopCancelsQueuedOrchestrator,
+    StopLeavesRunningOrchestrator,
+    TracePerAttemptOrchestrator,
 )
 from conformance.protocols.orchestration import (
     LANES,
     TERMINAL,
+    BudgetSpent,
     OrchestrationError,
     ShadowRunPending,
+    Unavailable,
 )
 from homelabnext.conform.core import Mutant, Skip, Suite
 
@@ -44,10 +56,10 @@ from .orchestration import START_S, _drive, _Gate, _grace, _until
 SUITE = Suite(
     "orchestration-features",
     "optional orchestration features: priority, shadow runs, placement constraints, local-only "
-    "jobs and the run list",
+    "jobs, the run list, the fleet stop, run budgets and run traces",
     "conformance.protocols.orchestration:OrchestrationFeatures",
     tier="extended",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 
@@ -371,6 +383,232 @@ def _(o):
     o.cancel(queued)
 
 
+# ---------------------------------------------------------------- k. fleet-stop
+# Every check starts the fleet again however it ends: a target left stopped fails all that follow.
+@SUITE.check(
+    "stopped-fleet-refuses-submits",
+    "while stopped a submit raises an OrchestrationError, a second stop is no error, and after start "
+    "submits run again",
+    requires=["fleet-stop"],
+    since="1.1",
+)
+def _(o):
+    name = uniq("job")
+    o.define(name, lambda p: "ok")
+    try:
+        o.stop()
+        o.stop()
+        raises(
+            lambda: o.submit(name, {}, idempotency_key=uniq("k")),
+            "a submit while the fleet is stopped",
+            OrchestrationError,
+        )
+    finally:
+        o.start()
+    rid = o.submit(name, {}, idempotency_key=uniq("k"))
+    assert o.wait(rid, timeout=START_S).state == "succeeded", "no run after start"
+
+
+@SUITE.check(
+    "fleet-stop-cancels-running-runs",
+    "stop ends a running run cancelled within the grace and releases its hold, whether or not "
+    "the job body cooperates",
+    requires=["fleet-stop"],
+    since="1.1",
+)
+def _(o):
+    name, gate = uniq("job"), _Gate()
+    o.define(name, gate)
+    rid = o.submit(name, {}, idempotency_key=uniq("k"))
+    _drive(o, rid, START_S)
+    try:
+        assert gate.started.wait(START_S), "the run never started"
+        o.stop()
+        st = o.wait(rid, timeout=_grace(o))
+        assert st.state == "cancelled", f"the running run is {st.state} after stop"
+        if "admission" in o.features:
+            assert _until(lambda: rid not in o.capacity().holders, _grace(o)), "hold kept"
+    finally:
+        gate.release.set()
+        o.start()
+
+
+@SUITE.check(
+    "fleet-stop-keeps-queued-runs",
+    "a run queued when the fleet stops stays queued and does not execute, and runs after start",
+    requires=["fleet-stop"],
+    since="1.1",
+)
+def _(o):
+    limit = o.capacity().limit if "admission" in o.features else None
+    gates = [_Gate() for _ in range(int(limit or 1))]
+    name, calls = uniq("job"), []
+    o.define(name, lambda p: calls.append(1))
+    try:
+        for gate in gates:
+            blocker = uniq("job")
+            o.define(blocker, gate)
+            _drive(o, o.submit(blocker, {}, idempotency_key=uniq("k")), START_S)
+            assert gate.started.wait(START_S), "a blocking run never started"
+        rid = o.submit(name, {}, idempotency_key=uniq("k"))
+        if o.wait(rid, timeout=0).state != "queued":
+            raise Skip("the slots cannot be filled, so no run can be kept waiting")
+        o.stop()
+        st = o.wait(rid, timeout=_bound(o))
+        assert (st.state, calls) == ("queued", []), f"the queued run is {st.state}, ran {calls}"
+    finally:
+        for gate in gates:
+            gate.release.set()
+        o.start()
+    assert o.wait(rid, timeout=START_S).state == "succeeded", "the kept run never ran"
+
+
+@SUITE.check(
+    "fleet-stop-survives-a-restart",
+    "a restart while stopped stays stopped: nothing submitted then executes",
+    requires=["fleet-stop", "fault-injection"],
+    since="1.1",
+)
+def _(o):
+    name, calls = uniq("job"), []
+    o.define(name, lambda p: calls.append(1))
+    try:
+        o.stop()
+        o.restart()
+        try:
+            rid = o.submit(name, {}, idempotency_key=uniq("k"))
+        except OrchestrationError:
+            return
+        o.wait(rid, timeout=_bound(o))
+        assert calls == [], "a run executed after a restart of a stopped fleet"
+    finally:
+        o.start()
+
+
+# ---------------------------------------------------------------- l. budgets
+@SUITE.check(
+    "budget-exhausted-run-is-never-retried-or-moved",
+    "a run whose budget is spent ends failed as a budget after that attempt: no retry, on this "
+    "backend or another",
+    requires=["budgets"],
+    since="1.1",
+)
+def _(o):
+    name, calls = uniq("job"), []
+
+    def spent(p):
+        calls.append(1)
+        raise BudgetSpent("tool_calls")
+
+    o.define(name, spent, retries=2)
+    rid = o.submit(name, {}, idempotency_key=uniq("k"))
+    st = o.wait(rid, timeout=START_S)
+    assert (st.state, st.attempts) == ("failed", 1), f"status {st}"
+    assert o.failure(rid) == "budget", f"the failure is {o.failure(rid)!r}"
+    assert not _until(lambda: len(calls) > 1, _bound(o)), "the job body ran again"
+
+
+@SUITE.check(
+    "budget-class-needs-a-typed-signal",
+    "an error that only says the budget is spent is an ordinary failure: it is retried and not "
+    "classed as a budget",
+    requires=["budgets"],
+    since="1.1",
+)
+def _(o):
+    name = uniq("job")
+
+    def says_so(p):
+        raise RuntimeError("403 run_budget_exhausted: the run's budget is spent")
+
+    o.define(name, says_so, retries=1)
+    rid = o.submit(name, {}, idempotency_key=uniq("k"))
+    st = o.wait(rid, timeout=START_S)
+    assert (st.state, st.attempts) == ("failed", 2), f"status {st}"
+    assert o.failure(rid) != "budget", "the text of a refusal made a budget failure"
+
+
+@SUITE.check(
+    "runtime-budget-is-the-run-deadline",
+    "max_runtime_s is one deadline for all of a run's attempts: the run ends failed as a "
+    "deadline, and its hold is released",
+    requires=["budgets"],
+    since="1.1",
+)
+def _(o):
+    name = uniq("job")
+
+    def slow_failure(p):
+        time.sleep(0.6)
+        raise RuntimeError("transient")
+
+    o.define(name, slow_failure, retries=5, max_runtime_s=1)
+    rid = o.submit(name, {}, idempotency_key=uniq("k"))
+    st = o.wait(rid, timeout=START_S)
+    # a second attempt may start inside the second; a third cannot
+    assert st.state == "failed" and st.attempts <= 2, f"status {st}"
+    assert o.failure(rid) == "deadline", f"the failure is {o.failure(rid)!r}"
+    if "admission" in o.features:
+        assert _until(lambda: rid not in o.capacity().holders, _grace(o)), "hold kept"
+
+
+# ---------------------------------------------------------------- m. trace
+def _is_trace(value: str) -> bool:
+    return len(value) == 32 and set(value) <= set("0123456789abcdef") and set(value) != {"0"}
+
+
+@SUITE.check(
+    "every-attempt-shares-the-run-trace",
+    "a run has one trace id that each of its attempts carries, and another run has another",
+    requires=["trace"],
+    since="1.1",
+)
+def _(o):
+    name, calls = uniq("job"), []
+    o.define(name, _flaky(calls), retries=1)
+    ids = [o.submit(name, {"tag": t}, idempotency_key=uniq("k")) for t in ("a", "b")]
+    for rid in ids:
+        st = o.wait(rid, timeout=START_S)
+        assert (st.state, st.attempts) == ("succeeded", 2), f"status {st}"
+        run = o.trace(rid).trace_id
+        assert _is_trace(run), f"not a trace id: {run!r}"
+        assert o.attempt_traces(rid) == (run, run), (
+            f"the attempts carried {o.attempt_traces(rid)}, the run's trace is {run}"
+        )
+    assert o.trace(ids[0]).trace_id != o.trace(ids[1]).trace_id, "two runs share a trace"
+
+
+@SUITE.check(
+    "resubmit-gets-a-new-linked-trace",
+    "the resubmit of a failed run has a trace of its own that names the failed run's",
+    requires=["trace"],
+    since="1.1",
+)
+def _(o):
+    name, busy = uniq("job"), [True]
+
+    def fails(p):
+        if busy:
+            raise Unavailable("no capacity")
+        raise RuntimeError("no")
+
+    o.define(name, fails)
+    first = o.submit(name, {}, idempotency_key=uniq("k"))
+    # a product may wait and ask again for a while before it gives a run up for capacity (ours:
+    # half a minute on an idle host)
+    st = o.wait(first, timeout=8 * START_S)
+    assert st.state == "failed", f"without capacity: status {st}"
+    busy.clear()
+    second = o.resubmit(first)
+    st = o.wait(second, timeout=START_S)
+    assert st.state == "failed", f"the resubmit: status {st}"
+    old, new = o.trace(first), o.trace(second)
+    assert old.parent_trace_id is None, f"a first run names a parent: {old}"
+    assert _is_trace(new.trace_id) and new.trace_id != old.trace_id, f"{new} after {old}"
+    assert new.parent_trace_id == old.trace_id, f"the resubmit does not name its parent: {new}"
+    assert o.attempt_traces(second) == (new.trace_id,), "the attempt carried another trace"
+
+
 def make_fake():
     return FakeOrchestrator()
 
@@ -417,5 +655,59 @@ MUTANTS = {
         "runs-lists-every-run-once-in-its-state",
         "runs() lists a retried run once per attempt",
         features=frozenset({"list-runs"}),
+    ),
+    "stop-accepts-submits": Mutant(
+        StopAcceptsSubmitsOrchestrator,
+        "stopped-fleet-refuses-submits",
+        "a stopped fleet accepts submits",
+        features=frozenset({"fleet-stop"}),
+    ),
+    "stop-leaves-running": Mutant(
+        StopLeavesRunningOrchestrator,
+        "fleet-stop-cancels-running-runs",
+        "a stop leaves the running runs running",
+        features=frozenset({"fleet-stop"}),
+    ),
+    "stop-cancels-queued": Mutant(
+        StopCancelsQueuedOrchestrator,
+        "fleet-stop-keeps-queued-runs",
+        "a stop throws the queue away",
+        features=frozenset({"fleet-stop"}),
+    ),
+    "restart-forgets-stop": Mutant(
+        RestartForgetsStopOrchestrator,
+        "fleet-stop-survives-a-restart",
+        "a restart starts a stopped fleet",
+        features=frozenset({"fleet-stop", "fault-injection"}),
+    ),
+    "budget-retried": Mutant(
+        BudgetRetriedOrchestrator,
+        "budget-exhausted-run-is-never-retried-or-moved",
+        "a spent budget is retried",
+        features=frozenset({"budgets"}),
+    ),
+    "budget-from-text": Mutant(
+        BudgetFromTextOrchestrator,
+        "budget-class-needs-a-typed-signal",
+        "the text of a refusal makes a budget failure",
+        features=frozenset({"budgets"}),
+    ),
+    "deadline-per-attempt": Mutant(
+        DeadlinePerAttemptOrchestrator,
+        "runtime-budget-is-the-run-deadline",
+        "every attempt gets the whole runtime again",
+        features=frozenset({"budgets"}),
+    ),
+    "trace-per-attempt": Mutant(
+        TracePerAttemptOrchestrator,
+        "every-attempt-shares-the-run-trace",
+        "a retry starts a new trace",
+        features=frozenset({"trace"}),
+    ),
+    "resubmit-keeps-trace": Mutant(
+        ResubmitKeepsTraceOrchestrator,
+        "resubmit-gets-a-new-linked-trace",
+        "a resubmit reuses its parent's trace",
+        features=frozenset({"trace"}),
     ),
 }

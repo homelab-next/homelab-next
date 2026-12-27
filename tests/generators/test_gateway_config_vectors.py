@@ -65,6 +65,9 @@ DIFFERENCES = {
     "embedding-anthropic": CROSS + "an embedding role is never served by an anthropic deployment",
     "fallback": CROSS + "a fallback is another role of the same kind, and an in-lab role does "
     "not fall back to one that leaves the lab",
+    "run-binding": CROSS + "a key with run_binding required or optional needs run_token_keys",
+    "date": "the reader parses run_binding_required_from as a calendar date; JSON Schema's "
+    "format is an annotation, so the schema takes any four-two-two digits",
     "max-cost": CROSS + "a role's max_cost needs its cost_per_1k_tokens",
     "keys-order": CROSS + "keys are sorted by alias and each alias is declared once",
     "env-reuse": CROSS + "every environment name serves one principal",
@@ -141,6 +144,9 @@ EDITS: list[tuple[str, list[tuple[tuple, Any]], str, str | None]] = [
      "refuse", None),
     ("cost-negative", [(_role("embedder", "cost_per_1k_tokens"), -1)], "refuse", None),
     ("deployment-extra-field", [(_dep("embedder", "rpm"), 1)], "refuse", None),
+    ("deployment-priority-0", [(_dep("embedder", "priority"), 0)], "refuse", None),
+    ("deployment-max-context-tokens-0", [(_dep("embedder", "max_context_tokens"), 0)],
+     "refuse", None),
     ("deployment-missing-api-key-env", [(_dep("embedder", "api_key_env"), DEL)], "refuse", None),
     ("deployment-id-not-slug", [(_dep("embedder", "id"), "Embedder-1")], "refuse", None),
     ("backend-empty", [(_dep("embedder", "backend"), "")], "refuse", None),
@@ -195,6 +201,8 @@ EDITS: list[tuple[str, list[tuple[tuple, Any]], str, str | None]] = [
     ("conformance-only-null", [(("conformance_only",), None)], "refuse", None),
     ("thinking-budget", [(_dep("small-local", "thinking_budget"), True),
                          (_key(1, "thinking_budget_tokens"), 4000)], "accept", None),
+    ("thinking-budget-switch-false", [(_dep("cloud-reasoner", "thinking_budget"), False)],
+     "accept", None),
     ("thinking-budget-0", [(_key(1, "thinking_budget_tokens"), 0)], "refuse", None),
     ("thinking-budget-negative", [(_key(1, "thinking_budget_tokens"), -1)], "refuse", None),
     ("thinking-budget-string", [(_key(1, "thinking_budget_tokens"), "4000")], "refuse", None),
@@ -208,6 +216,28 @@ EDITS: list[tuple[str, list[tuple[tuple, Any]], str, str | None]] = [
     ("thinking-budget-on-anthropic", [(_dep("agent-local", "protocol"), "anthropic"),
                                       (_dep("agent-local", "thinking_budget"), True)],
      "refuse", None),
+    ("run-tokens", [(("run_token_keys",), {"k1": "HNX_SECRET_RUN_1", "k-2.b": "HNX_SECRET_RUN_2"}),
+                    (("run_binding_required_from",), "2099-12-31"),
+                    (_key(0, "run_binding"), "optional"), (_key(1, "run_binding"), "required")],
+     "accept", None),
+    ("run-binding-none-without-keys", [(_key(0, "run_binding"), "none")], "accept", None),
+    ("run-binding-unknown", [(_key(0, "run_binding"), "always")], "refuse", None),
+    ("run-binding-empty", [(_key(0, "run_binding"), "")], "refuse", None),
+    ("run-binding-null", [(_key(0, "run_binding"), None)], "refuse", None),
+    ("run-token-keys-empty", [(("run_token_keys",), {})], "refuse", None),
+    ("run-token-keys-null", [(("run_token_keys",), None)], "refuse", None),
+    ("run-token-keys-three", [(("run_token_keys",),
+                               {f"k{i}": f"HNX_SECRET_RUN_{i}" for i in (1, 2, 3)})],
+     "refuse", None),
+    ("run-token-kid", [(("run_token_keys",), {"-k": "HNX_SECRET_RUN_1"})], "refuse", None),
+    ("run-token-kid-65", [(("run_token_keys",), {"k" * 65: "HNX_SECRET_RUN_1"})], "refuse", None),
+    ("run-token-value", [(("run_token_keys",), {"k1": "a-literal-value"})], "refuse", None),
+    ("run-token-env-null", [(("run_token_keys",), {"k1": None})], "refuse", None),
+    ("run-binding-date-shape", [(("run_binding_required_from",), "31.12.2099")], "refuse", None),
+    ("run-binding-date-go-zero", [(("run_binding_required_from",), "0001-01-01")], "refuse", None),
+    ("run-binding-date-2019", [(("run_binding_required_from",), "2019-12-31")], "refuse", None),
+    ("run-binding-date-2020", [(("run_binding_required_from",), "2020-01-01")], "accept", None),
+    ("run-binding-date-null", [(("run_binding_required_from",), None)], "refuse", None),
     # -- the reader's own rules: the schema accepts, Go refuses (or, for the minor, the reverse)
     ("thinking-budget-with-fraction", [(_key(1, "thinking_budget_tokens"), 4000.0)],
      "refuse", "integer"),
@@ -239,6 +269,10 @@ EDITS: list[tuple[str, list[tuple[tuple, Any]], str, str | None]] = [
      "refuse", "fallback"),
     ("fallback-leaves-lab", [(_role("small-local", "fallbacks"), ["cloud-reasoner"])],
      "refuse", "fallback"),
+    ("run-binding-without-keys", [(_key(0, "run_binding"), "required")], "refuse", "run-binding"),
+    ("run-binding-not-a-day", [(("run_binding_required_from",), "2099-02-30")], "refuse", "date"),
+    ("run-token-env-reused", [(("run_token_keys",), {"k1": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY"})],
+     "refuse", "env-reuse"),
     ("max-cost-without-cost", [(_role("cloud-reasoner", "cost_per_1k_tokens"), None)],
      "refuse", "max-cost"),
     ("keys-unsorted", [(("keys",), "@keys-reversed")], "refuse", "keys-order"),
@@ -312,7 +346,11 @@ def build() -> dict:
 
 
 def _text() -> str:
-    return json.dumps(build(), indent=1, ensure_ascii=True) + "\n"
+    """One vector a line: a change shows which one, and the file stays under the size limit."""
+    doc = build()
+    vectors = ",\n".join(json.dumps(v, ensure_ascii=True) for v in doc.pop("vectors"))
+    head = json.dumps(doc, indent=1, ensure_ascii=True).removesuffix("\n}")
+    return f'{head},\n "vectors": [\n{vectors}\n ]\n}}\n'
 
 
 @pytest.mark.static

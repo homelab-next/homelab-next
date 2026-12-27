@@ -2,12 +2,19 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Refuse a change that would leave a stop file behind
+  ansible.builtin.include_tasks: fleet_stop_kept.yml
+
 # a reference with no secret behind it is refused here, before any file is written
 - name: Refuse an unset or malformed credential
   ansible.builtin.include_tasks: credentials.yml
 
 - name: Create the accounts and the data directories
   ansible.builtin.include_tasks: dirs.yml
+
+- name: Create the fleet stop's directory and try it as the service user
+  ansible.builtin.include_tasks: fleet_stop_dir.yml
+  when: orchestration_fleet_stop_dir != ''
 
 - name: Install the pinned binary
   ansible.builtin.include_tasks: binary.yml

@@ -656,7 +656,7 @@ func (r *Runner) classify(ctx context.Context, h *run, rec supervisorRecord, rec
 	if endRec != nil {
 		if b, ok := endRec["budget_exhausted"].(string); ok {
 			if seen, ok := r.awaitRecords(ctx, h, end); ok && slices.ContainsFunc(seen, func(x GatewayRecord) bool {
-				return x.Status == 403 && x.ErrorCode == "run_budget_exhausted"
+				return x.Status == 403 && x.ErrorCode == "run_budget_exhausted" && !x.BudgetHeld
 			}) {
 				return runner.BudgetExhausted, "budget " + b + ", refused by the gateway"
 			}

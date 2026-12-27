@@ -24,6 +24,12 @@ ExecStart={{ orchestration_bin }} serve --config {{ orchestration_controller_yam
 # environment variable: the controller reads the file at start and then is not dumpable
 LoadCredential=events-token:{{ orchestration_events_token_file }}
 {% endif %}
+{% for k in orchestration_run_token_keys %}
+LoadCredential=run-token-{{ k.kid }}:{{ orchestration_config_dir }}/run-token-{{ k.kid }}.key
+{% endfor %}
+{% if orchestration_run_usage_gateway_url != '' %}
+LoadCredential=run-usage-key:{{ orchestration_config_dir }}/run-usage.key
+{% endif %}
 # SIGHUP reloads the tokens file; a rotation needs no restart (which would end every running job)
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
@@ -42,6 +48,11 @@ RuntimeDirectory=hnx-{{ orchestration_logical_id }}
 RuntimeDirectoryMode=0700
 UMask=0077
 ReadWritePaths={{ orchestration_data_root }}
+{% if orchestration_fleet_stop_dir != '' %}
+# the fleet stop's switch: root's to set and clear, only read here ("-": a missing directory reads
+# as stopped, it does not fail the start)
+ReadOnlyPaths=-{{ orchestration_fleet_stop_dir }}
+{% endif %}
 {% if orchestration_job_units | length > 0 %}
 # the module job units' run files (README "The run file"): the controller writes them, each job reads its own
 ReadWritePaths={{ orchestration_dispatch_service_run_dir }}

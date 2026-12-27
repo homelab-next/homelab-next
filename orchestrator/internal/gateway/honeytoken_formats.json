@@ -1,0 +1,31 @@
+{
+  "credential": {
+    "api-key": {
+      "alphabet": [
+        "AZ",
+        "az",
+        "09"
+      ],
+      "length": 48,
+      "prefix": "sk-"
+    },
+    "aws-access-key-id": {
+      "alphabet": [
+        "AZ",
+        "27"
+      ],
+      "length": 16,
+      "prefix": "AKIA"
+    },
+    "github-token": {
+      "alphabet": [
+        "AZ",
+        "az",
+        "09"
+      ],
+      "length": 36,
+      "prefix": "ghp_"
+    }
+  },
+  "version": 1
+}

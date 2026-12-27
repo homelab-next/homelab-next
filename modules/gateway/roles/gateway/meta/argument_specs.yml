@@ -143,6 +143,10 @@ argument_specs:
         type: int
         description: "MiB: health fails when usage.jsonl is larger (the gateway does not rotate it)."
         default: 2048
+      gateway_fleet_stop_dir: &fleetdir
+        type: str
+        description: "The directory of the fleet stop file (ADR-0047 decision 11): root's, mounted read-only; empty: no stop file."
+        default: ""
       gateway_start: &start
         type: bool
         description: "Run docker compose up after rendering."
@@ -177,6 +181,7 @@ argument_specs:
       gateway_usage_max_mb: *usagemax
       gateway_health_timeout: *htimeout
       gateway_admin_key_ref: *adminkey
+      gateway_fleet_stop_dir: *fleetdir
   readiness:
     short_description: Fail unless the container engine is ready and every key the gateway's config names resolves in its form.
     options:
@@ -207,6 +212,7 @@ argument_specs:
       gateway_gid: *gid
       gateway_prompt_check: *prompt
       gateway_prompt_check_operator_uids: *promptops
+      gateway_fleet_stop_dir: *fleetdir
   restore:
     short_description: Check an export (listing, size, sha256, every line a record) and restore the usage records from it, the gateway stopped meanwhile.
     options:

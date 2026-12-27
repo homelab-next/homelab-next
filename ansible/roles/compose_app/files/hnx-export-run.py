@@ -5,7 +5,7 @@
 #   kind: job
 #   purpose: Take the application-consistent dump of every database engine a compose application runs, and a consistent copy of its SQLite files and state trees, or an encrypted copy of state that holds secrets (ADR-0042 decision 2, ADR-0008 decision 1), into the application's export directory, where the guest's image backup picks it up.
 #   owner: platform
-#   trigger: [role:compose_app, timer:compose_app/export]
+#   trigger: [role:compose_app, timer:compose_app/export, script:lab-service-drill]
 #   inputs: the manifest the role renders (--manifest)
 #   outputs: <export dir>/<service>/<database>.dump or all-databases.sql (for a sqlite job <name>/<file>.sqlite, for a tree job <name>/<name>.tar.gz, for a sealed job <name>/<name>.tar.age and <name>.tar.age.json), <export dir>/listing.sha256 and manifest.json (mode 0600, directories 0700); the previous dump of a service is kept once as <service>.prev
 #   installs_to: /usr/local/libexec/homelabnext/hnx-export-run

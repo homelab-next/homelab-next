@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criteria of the ups module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0042 decisions 4 and 9).
+# Exit 0 is a pass, 1 a fail, 100 could not measure. They read the site's files in /etc/hnx-modules/ups,
+# which the site places there; without them they could not measure, never a pass.
+criteria:
+  - id: ups/power-declared
+    cadence: "*-*-* 14:37:00 UTC"
+    statement: The site has a power section, and every machine names a known UPS or says why it has none (F-20).
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run ups/ups-criteria --criterion power
+    expected: exit 0
+    positive_control: {fixture: tests/recovery/fixtures/ups-undeclared}
+    remediation: >-
+      Add the power section to the site file, or the power declaration the message names.
+  - id: ups/shutdown-plan-current
+    cadence: "*-*-* 14:37:00 UTC"
+    statement: The installed UPS shutdown plan is the one the site's files give, and a dry run of each of its
+      hosts creates the stop files first.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run ups/ups-criteria --criterion plan
+    expected: exit 0; a dry run on the files, never proof that a machine shuts down
+    positive_control: {fixture: tests/recovery/fixtures/ups-stale-plan}
+    remediation: >-
+      Write the plan again (hnx recovery ups plan --out) and converge the hosts with it.

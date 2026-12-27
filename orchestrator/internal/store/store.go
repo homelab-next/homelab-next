@@ -8,6 +8,7 @@
 package store
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 	_ "modernc.org/sqlite" // the database/sql driver "sqlite"
 )
 
@@ -420,6 +422,9 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 	if err := checkLimits(tx, j, lim); err != nil {
 		return err
 	}
+	if err := mintTrace(tx, j); err != nil {
+		return err
+	}
 	if j.Shadow {
 		var active bool
 		if err := tx.QueryRow(`SELECT EXISTS (
@@ -444,15 +449,15 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 			shadow, local_attempts, cloud_fallback_used, local_failed_reason,
 			session_id, idempotency_key, created_at, started_at, deadline,
 			finished_at, result_path, evidence_refs, task_description, response_body,
-			retry_of_run_id, submitted_by, resubmits, parent_profile_revision, task_sha256
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			retry_of_run_id, submitted_by, resubmits, parent_profile_revision, task_sha256, trace_id, parent_trace_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.RunID, j.AgentKey, j.ProfileID, j.ProfileRevision, j.Priority, j.Seq, string(j.State),
 		boolToInt(j.Shadow), j.LocalAttempts, boolToInt(j.CloudFallbackUsed), j.LocalFailedReason,
 		j.SessionID, nullIfEmpty(j.IdempotencyKey), j.CreatedAt.Format(time.RFC3339Nano),
 		timePtrToString(j.StartedAt), timePtrToString(j.Deadline), timePtrToString(j.FinishedAt),
 		j.ResultPath, j.EvidenceRefs, j.TaskDescription, nullIfEmpty(j.ResponseBody),
 		nullIfEmpty(j.RetryOfRunID), nullIfEmpty(j.SubmittedBy), j.Resubmits, nullIfEmpty(j.ParentProfileRevision),
-		taskDigest(j.TaskDescription),
+		taskDigest(j.TaskDescription), nullIfEmpty(j.TraceID), nullIfEmpty(j.ParentTraceID),
 	)
 	if err != nil {
 		if j.IdempotencyKey != "" && strings.Contains(err.Error(), "idempotency") {
@@ -467,6 +472,51 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 		return fmt.Errorf("insert job: %w", err)
 	}
 	return nil
+}
+
+// mintTrace gives a new run its trace id (ADR-0047 decision 1) and a retry its parent's as
+// parent: a new run is a new trace, whoever creates it.
+func mintTrace(tx *sql.Tx, j *Job) error {
+	id, err := trace.NewTraceID(rand.Reader)
+	if err != nil {
+		return fmt.Errorf("mint the run's trace: %w", err)
+	}
+	j.TraceID, j.ParentTraceID = id, ""
+	if j.RetryOfRunID == "" {
+		return nil
+	}
+	var parent sql.NullString
+	err = tx.QueryRow(`SELECT trace_id FROM jobs WHERE run_id = ?`, j.RetryOfRunID).Scan(&parent)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the retried run's trace: %w", err)
+	}
+	j.ParentTraceID = parent.String
+	return nil
+}
+
+// EnsureTrace gives a run from before the trace column its trace, and returns the run's.
+func (s *Store) EnsureTrace(runID string) (string, error) {
+	id, err := trace.NewTraceID(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	var got string
+	err = s.db.QueryRow(`UPDATE jobs SET trace_id = COALESCE(NULLIF(trace_id, ''), ?) WHERE run_id = ? RETURNING trace_id`, id, runID).Scan(&got)
+	return got, err
+}
+
+// SetDeadline records when runID's budgeted runtime ends, in UTC.
+func (s *Store) SetDeadline(runID string, at time.Time) error {
+	at = at.UTC()
+	_, err := s.db.Exec(`UPDATE jobs SET deadline = ? WHERE run_id = ?`, timePtrToString(&at), runID)
+	return err
+}
+
+// SetBudgetExhausted records which run budget was spent. Written before the failing transition,
+// whose finished event reads it.
+func (s *Store) SetBudgetExhausted(runID, budget string) error {
+	_, err := s.db.Exec(`UPDATE jobs SET budget_exhausted = ? WHERE run_id = ?`, nullIfEmpty(budget), runID)
+	return err
 }
 
 // MaxIdempotencyKeyLen bounds an idempotency key, in bytes.
@@ -594,6 +644,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
+		trace_id, parent_trace_id, budget_exhausted,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -1185,6 +1236,7 @@ func scanJob(row scannable) (*Job, error) {
 	var costUSD sql.NullFloat64
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
+	var traceID, parentTraceID, budgetExhausted sql.NullString
 
 	if err := row.Scan(
 		&j.RunID, &j.AgentKey, &profileID, &profileRevision, &j.Priority, &j.Seq, &state,
@@ -1194,7 +1246,8 @@ func scanJob(row scannable) (*Job, error) {
 		&localBackendUsed, &inputTokens, &outputTokens, &reasoningTokens, &apiCalls, &retryOfRunID,
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
-		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice, &retriedBy,
+		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
+		&traceID, &parentTraceID, &budgetExhausted, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1252,6 +1305,7 @@ func scanJob(row scannable) (*Job, error) {
 	j.SubmittedBy = submittedBy.String
 	j.FailureClass = failureClass.String
 	j.RetriedByRunID = retriedBy.String
+	j.TraceID, j.ParentTraceID, j.BudgetExhausted = traceID.String, parentTraceID.String, budgetExhausted.String
 	j.ParentProfileRevision = parentProfileRevision.String
 	j.Resubmits = int(resubmits.Int64)
 	if !resubmits.Valid && j.RetryOfRunID != "" {
@@ -1352,4 +1406,38 @@ func (s *Store) LoadDrains() (map[string]time.Time, error) {
 		out[name] = t
 	}
 	return out, rows.Err()
+}
+
+// FleetFlag is the controller's own stop flag (ADR-0047 decision 11), kept in the database, so a
+// restart while stopped stays stopped.
+func (s *Store) FleetFlag() FleetFlag { return FleetFlag{s} }
+
+// FleetFlag satisfies fleetstop.Flag.
+type FleetFlag struct{ s *Store }
+
+// IsSet reports whether the flag is set.
+func (f FleetFlag) IsSet() (bool, error) {
+	var n int
+	if err := f.s.db.QueryRow(`SELECT COUNT(*) FROM fleet_stop`).Scan(&n); err != nil {
+		return false, fmt.Errorf("read the stop flag: %w", err)
+	}
+	return n > 0, nil
+}
+
+// Set sets the flag; a second Set keeps the first one's time.
+func (f FleetFlag) Set() error {
+	_, err := f.s.db.Exec(`INSERT INTO fleet_stop (id, since) VALUES (1, ?) ON CONFLICT(id) DO NOTHING`,
+		time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("set the stop flag: %w", err)
+	}
+	return nil
+}
+
+// Clear clears the flag.
+func (f FleetFlag) Clear() error {
+	if _, err := f.s.db.Exec(`DELETE FROM fleet_stop`); err != nil {
+		return fmt.Errorf("clear the stop flag: %w", err)
+	}
+	return nil
 }

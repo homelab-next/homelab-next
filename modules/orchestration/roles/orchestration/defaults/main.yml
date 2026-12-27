@@ -30,6 +30,12 @@ orchestration_config_dir: /etc/hnx/orchestration
 # the module's data root on its host (docs/modules/data.md): controller.db (the store, owner-only),
 # runs/ (each session's working directory), usage/ and export/
 orchestration_data_root: /var/lib/hnx-modules/orchestration
+# The fleet stop's local switch (ADR-0047 decision 11; docs/orchestration-controller.md, "Fleet stop"):
+# while anything is at <dir>/stop, or <dir> is missing, the controller is stopped. The directory is
+# root's (0755), outside everything a deploy rewrites and not under /etc/hnx, which other roles close to
+# everyone but root; the role creates it once and never touches what is in it, and the unit sees it
+# read-only. "": no stop file (only for a rollback to a release without it).
+orchestration_fleet_stop_dir: /etc/hnx-fleet-stop
 orchestration_systemd_dir: /etc/systemd/system
 orchestration_systemctl_cli: systemctl
 orchestration_start: true
@@ -240,7 +246,8 @@ orchestration_findings_check: record
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host
 # only as its sha256. The scopes are the controller's: jobs (one's own jobs), read (every caller's
-# summaries), status (the queue's counts only), metrics (GET /metrics), admin (everything).
+# summaries), status (the queue's counts only), metrics (GET /metrics), stop (stop the fleet and read
+# whether it is stopped, never start it), admin (everything).
 orchestration_admin_ref: secret:orchestration/admin-token
 orchestration_jobs_ref: secret:orchestration/jobs-token
 orchestration_status_ref: secret:orchestration/status-token
@@ -275,6 +282,13 @@ orchestration_gateway_key_ref: secret:orchestration/gateway-key
 # corroborate a budget or context refusal. It stops no run (this role leaves liveness at cpu) and is not a budget: the gateway and the
 # broker enforce budgets. The key sees every caller's records. "" (default): no file, no read.
 orchestration_gateway_usage_key_ref: ""
+# Run tokens (ADR-0047 step 6; kind profile only, off by default): [{kid, secret}], one entry, or two while a key rotates. kid is the
+# id the gateway's run_tokens names the same key by, secret its secret: reference (32 to 256 characters). The first entry signs.
+orchestration_run_token_keys: []
+# The budget backstop (ADR-0047 decision 8; off by default): the gateway's https base URL, by name, and the secret: reference of a key
+# with its telemetry role. The controller reads the running runs' spend there and cancels one past its budget.
+orchestration_run_usage_gateway_url: ""
+orchestration_run_usage_key_ref: ""
 # Explicit opt-in, LAN only, for an events forwarder or a gateway that has no TLS: the bearer token
 # or the gateway key then travels in clear. Off: the role refuses either over plain http.
 orchestration_allow_plain_http: false

@@ -3,3 +3,8 @@
 [{{ nut_ups_monitor_user }}]
   password = {{ (nut_ups_pw.content | default('Y2hlY2s=')) | b64decode | trim }}
   upsmon primary
+{% for u in nut_ups_remote_users %}
+[{{ u.name }}]
+  password = {{ lookup('hnx_secret', u.password_ref) }}
+  upsmon secondary
+{% endfor %}

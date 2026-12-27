@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every value lands in a unit line, a path or the runner's settings, so each is checked first.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - ups_shutdown_plan_src is match('^/.+')
+      - ups_shutdown_host is match('^[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z')
+      - ups_shutdown_upsd is match('^[A-Za-z0-9._-]+(:[0-9]{1,5})?\Z')
+      - ups_shutdown_user is match('^[A-Za-z0-9_-]{1,32}\Z')
+      - ups_shutdown_password_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - ups_shutdown_ca_src == '' or ups_shutdown_ca_src is match('^/.+')
+      - ups_shutdown_act is boolean
+      - ups_shutdown_poll_s | int > 0 and ups_shutdown_stale_polls | int > 0
+      - >-
+        [ups_shutdown_on_battery_s, ups_shutdown_runtime_below_s, ups_shutdown_wave_wait_s,
+         ups_shutdown_guest_stop_wait_s, ups_shutdown_monitor_wait_s] | map('int') | select('lt', 0) | list | length == 0
+      - ups_shutdown_halt_command is sequence and ups_shutdown_halt_command is not string
+      - ups_shutdown_guests_command is sequence and ups_shutdown_guests_command is not string
+      - >-
+        [ups_shutdown_config_dir, ups_shutdown_unit_dir, ups_shutdown_hnx_bin]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+    fail_msg: >-
+      ups_shutdown: needs the plan (an absolute path on the controller), upsd as host[:port], this host's
+      own user and a secret: reference, plain waits and absolute paths

@@ -57,3 +57,19 @@ func contextFloor(role *Role, need int) int {
 func (d *Deployment) tooSmall(floor int) bool {
 	return d.MaxContextTokens > 0 && d.MaxContextTokens < floor
 }
+
+// windowEndsBefore: the smallest window declared for role leaves the reply fewer than n tokens
+// beside the request's input. An output limit of n would then bound nothing there, and a backend
+// may refuse a request whose input and limit do not fit its window together.
+func (cl *call) windowEndsBefore(role *Role, n int64) bool {
+	window := math.MaxInt
+	if role.MaxContextTokens != nil {
+		window = *role.MaxContextTokens
+	}
+	for _, d := range nonNil(role) {
+		if d.MaxContextTokens > 0 {
+			window = min(window, d.MaxContextTokens)
+		}
+	}
+	return n > int64(window-cl.contextNeed(fitBytesPerToken))
+}

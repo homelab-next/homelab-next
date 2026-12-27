@@ -1,6 +1,6 @@
 ---
 summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:17e2d3c51c634972
+summary_of: outline:sha256:e4516149d9863226
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -92,7 +92,9 @@ accepted). It holds:
 - each key's alias, environment name, owner, data tier, sending ceiling, the roles it may call
   (its own and their fallback chains) and its limits;
 - the admin key's environment name (the spec's `admin_key`; its ceiling is always `red`) and the
-  telemetry reader's (it may call `GET /v1/usage` only).
+  telemetry reader's (it may call `GET /v1/usage` only);
+- with `run_tokens` only: the run token keys' environment names, the date and each bound key's
+  `run_binding` ([Run tokens](#run-tokens)).
 
 Only environment names appear, never a value. JSON carries no comment, and the contract allows no
 extra key, so the generated-by line and the digest are in the sibling `gateway/.hnx-generated`,
@@ -140,6 +142,177 @@ hnx gen gateway render SPEC OUT_DIR --conformance [--conformance-host HOST]
 Packaged examples carry `gateway.json` but not its `.hnx-generated` marker: no dotfile goes into a
 wheel (the sdist drops them, and the two wheels must be identical); `hnx` never reads the marker
 from the package.
+
+## Run tokens
+
+The gateway can require a run token on model calls
+([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md) decision 5). It is **off**
+unless the spec has a `run_tokens:` block; without one, `gateway.json` and every record are as
+before.
+
+```yaml
+run_tokens:
+  keys: {k1: secret:llm-gateway/run-token-1}   # kid -> secret; two entries during a rotation
+  required_from: 2099-12-31                    # UTC day, 2020-01-01 or later
+  profile_keys: optional                       # or required: every agent profile's key
+keys:
+  - name: a-service
+    run_binding: optional                      # or required; absent: not looked at
+    # ...
+```
+
+`gateway.json` then carries `run_token_keys` (kid to environment name), `run_binding_required_from`
+and `run_binding` on the bound keys. A run token key is at least 32 bytes and no caller's,
+provider's or other kid's value. `profile_keys` has no default on purpose: `required` refuses every model call of a profile whose
+runs carry no token. Keep `optional` and a `required_from` in the future until the controller mints
+them ([orchestration-controller.md](orchestration-controller.md#run-traces-tokens-and-budgets)) and
+the usage records of every such key say `trace_verified: true`.
+
+Only model calls are judged (chat, embeddings, decisions, Messages), right after the caller's key
+and before the body is read or a slot is taken. The listing, usage and metrics routes and
+`count_tokens` ask for no token.
+
+| Refusal | Status | When |
+|---|---|---|
+| `run_token_required` | 401 | no `X-HNX-Run-Token` on a `required` key, or on an `optional` one from `required_from` on |
+| `run_token_invalid` | 401 | sent twice, empty, malformed, unknown kid, wrong MAC or audience, expired |
+| `run_token_mismatch` | 403 | a genuine token for another key, or for another trace id than the request's `traceparent` |
+
+A token only adds refusals: scope, limits, TLP and the prompt check judge an admitted call as
+before. A refusal here writes no usage record; it is logged with the key alias, the code and a
+count, at most once a second for each, and what is still counted is written at shutdown. The token itself is never logged, recorded or sent on.
+
+Records of a bound key carry `trace_id`, `span_id`, `parent_span_id`, `trace_verified` and
+`tool_calls` (the tool calls the returned reply emitted; past 256 calls in one stream the count
+may be higher than what was emitted, never lower). On an `optional` key without a token
+the ids are what the caller's `traceparent` says (null without one) and `trace_verified` is false.
+For a verified call, and only to a deployment with `locality: local`, the gateway sends its own
+fresh `traceparent`; the caller's is never forwarded.
+
+**Rotation:** add the new kid beside the old one, restart, switch the minter, wait past the longest
+run, remove the old kid, restart. A token of a removed kid is `run_token_invalid`.
+
+## Run budgets
+
+A verified run is held to the budgets its token carries (ADR-0047 decisions 6 and 7): input
+tokens, output tokens, cost and the tool calls the model emits. A call without a verified token
+has no budget and is served as before.
+
+- **One count per trace.** All its calls, attempts and fallbacks spend it. A call reserves its
+  estimate at admission and is settled on the reply. An upstream error status costs nothing. A
+  reply that was thrown away for a fallback is charged its tokens but not its tool calls: the run
+  never receives them and cannot execute them.
+- **Refusal.** 403 `run_budget_exhausted`, naming `budget` (`input_tokens`, `output_tokens`,
+  `cost_usd` or `tool_calls`), `limit` and `used`. Never 429: waiting does not help. Every model
+  call of a run carries `X-HNX-Budget-Remaining`, for example
+  `input_tokens=900, output_tokens=64, tool_calls=3, cost_usd=1.25` (cost only with a cost budget).
+- **Overshoot.** With fewer than 4 tool calls left, `parallel_tool_calls: false` is sent, so a run
+  passes its tool budget by at most one reply for each call in flight. Further from the limit a
+  reply may hold several calls. Token counts can pass a limit by what one reply used beyond its
+  reservation.
+- **Output limit.** A call without `max_tokens` reserves the role's whole context. A verified run
+  with less room than that reserves what it has, outside the wrap-up reserve (inside it in
+  wrap-up), and sends it upstream as `max_tokens`, unless the smallest context window declared for
+  the role ends the reply before that.
+- **Unknown usage.** A reply without its final usage (a broken or abandoned stream, no `usage`)
+  is charged at least what it reserved.
+- **Calls in flight.** A call that only their reservations leave no room for is served in
+  wrap-up and takes no turn, or is refused with a message that says so. That refusal's record says
+  `budget_held: true`: the budget is not spent, and a reader (the controller) must not take it for
+  spent.
+- **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
+  `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
+  (`finding.file`, `finding.write`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
+  all. Their records say `budget_phase: wrap-up`. A call of another tool, or one too many, ends it
+  and is recorded `wrap_up_violation`, and the run is refused. Once the turns are taken, a call that
+  needs wrap-up is refused; a smaller one that fits outside the reserve is still served.
+- **Matching names.** Every character outside `[A-Za-z0-9]` is read as `_`; a tool matches a
+  listed name when the two are then equal or the tool's name ends with `_` and that name, so
+  `mcp__broker__finding_write` is `finding.write`. It is not a security boundary: the broker decides
+  what may be done. When no offered tool matches, the call is sent without tools.
+- **The reserve** is `run_wrap_up_reserve_tokens` (4096), at most a quarter of each budget. A role without `cost_per_1k_tokens` costs nothing.
+- **The spec** may set `wrap_up_turns` (0 to 16) and `wrap_up_reserve_tokens` in `run_tokens`.
+- **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what
+  holds then. At most 65536 runs are held. When full, only runs whose token has expired are
+  forgotten; a new run is otherwise refused with a 503 `run_budget_unavailable`.
+
+## Fleet stop
+
+One switch for every agent's model traffic
+([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md) decision 11). It is **off**
+unless the site sets it up; without it, `gateway.json`, the compose file and the routes are as
+before.
+
+```yaml
+fleet_stop:                                   # in the spec
+  stop_key: secret:llm-gateway/fleet-stop     # may stop and read status, nothing else
+```
+
+The role takes `gateway_fleet_stop_dir` (use `/etc/hnx-fleet-stop`, the directory every point on a
+host shares; never under `/etc/hnx`). The spec's key needs it; the directory alone gives the stop
+file and no routes. The binary's flags are `-fleet-stop-file` and `-fleet-stop-flag` (by default
+`fleet-stop.flag` beside the usage file).
+
+**While stopped** a refused call is 403 `fleet_stopped`, in the protocol's own error form, right
+after authentication and before the run-token checks and the in-flight cap. It reaches no upstream
+and spends nothing.
+
+| Scope | Refused | Served |
+|---|---|---|
+| `agents` (default) | keys owned by a profile, keys with `run_binding` (`required` or `optional`), keys marked `agent: true` | service, admin and telemetry keys |
+| `all` | those and every service key | admin and telemetry keys |
+
+A key that carries agent traffic without a run token is served at scope `agents` unless its spec
+entry says `agent: true`; `render` and `--check` list both kinds by alias.
+
+A call whose sending upstream has begun (dialling included) counts as sent and finishes. Nothing new is sent: a call waiting to be admitted, a retry
+and a fallback are all refused. The log names the refused key, at most once a second; no usage
+record is written.
+
+**Two switches**, and either one stops:
+
+- The **stop file** `stop` in the stop directory: root's, read-only in the container. It works with
+  no network: `sudo touch /etc/hnx-fleet-stop/stop`. Alone it means scope `agents`.
+- The **stop flag** in the gateway's state directory, set by the routes, holding the scope.
+
+A switch that cannot be read (a directory at the name, no permission, a half-written flag, a
+missing stop directory) reads as stopped at scope `all`. A restart stays stopped.
+
+**Stop the controller as well** (`hnx fleet stop` with both listed does). With only the gateway
+stopped, a controller that runs on waits a while on each run, then ends it `failed` with class
+`capacity`: its queue drains into failed runs, which have to be submitted again. A chat front end
+that is restarted while the gateway is stopped at scope `all` may list only its always-on model
+until the gateway serves again.
+
+**In a container, use the file, never the directory.** A running container keeps the directory it
+started with: removing the directory on the host stops nothing, Docker makes an empty one at the next
+start of the container, and a stop file in a directory that was removed and made again is not seen
+until the container is restarted. Check with `GET /healthz`.
+
+| Route | Key | Does |
+|---|---|---|
+| `POST /admin/fleet/stop?scope=agents\|all` | stop or admin | stops; a scope only widens |
+| `GET /admin/fleet` | stop or admin | the state |
+| `POST /admin/fleet/start` | admin only | clears the flag; the stop file stays until root removes it |
+
+`GET /healthz` reports `fleet_stopped`, and while stopped `scope` and `held_by`. If the flag cannot
+be stored, the stop route answers 500 and the running gateway stays stopped, but a restart would
+not: create the stop file. `hnx fleet` drives these routes
+([Fleet stop](orchestration-controller.md#fleet-stop)).
+
+**Deploys.** The role never removes the stop file, and refuses a run that would move or drop a
+switch that is set. Only a first install creates the stop directory: if it has gone, the deploy,
+upgrade and restore refuse, because a new empty one would start the fleet. Docker itself may
+create a missing mount source when it starts the container, so do not remove the directory.
+
+## Honeytokens
+
+Off unless the spec has a `honeytokens` block (`digests_file`, `digest_key`, `canary_zone`; all
+three). With it, a request to a role that leaves the lab is scanned for planted decoys and for the
+lab's own credentials, and a hit is answered as a TLP refusal of that call (ADR-0047 decision 10;
+[honeytokens.md](honeytokens.md)). The gateway holds digests, never values. The usage record gains
+`trip` and `trip_tokens`; the event `agent.honeytoken.seen` is made from those records by the
+collector (`hnx honeytokens collect`), so the gateway needs no new network path.
 
 ## The locality rule
 
@@ -390,6 +563,19 @@ include its whole chain, so a fallback is never judged stricter than the role ad
 skip check uses a fallback refused by its own token limit, and the gateway's unit tests cover the
 TLP case (ADR-0038, amendment).
 
+A target that also declares `fleet-stop` (`FleetStopGateway`) adds five checks. **They stop the
+gateway under test** and start it again with the admin key, so only the conformance target claims
+the feature, never a gateway something depends on. They need `fleet_stop_key`, the two run keys,
+`telemetry_key` and `tlp_sender_key` (the service key).
+
+| Check | Fails when |
+|---|---|
+| `fleet-stop-refuses-agent-keys` | a key that requires a run token is not answered 403 `fleet_stopped` while stopped |
+| `fleet-stop-refuses-optional-keys` | the same, for a `run_binding: optional` key |
+| `fleet-stop-scope` | a service key is refused at scope `agents`, or served at scope `all` |
+| `fleet-stop-serves-operator-reads` | the admin or telemetry key cannot read at scope `all` |
+| `fleet-stop-key-cannot-start` | the stop key starts the fleet or calls a model |
+
 ## Running the suite against the lab's own gateway
 
 The lab's own gateway (ADR-0038) is `orchestrator/cmd/gateway`, built in this repository's Go
@@ -410,7 +596,9 @@ the conformance gateway spec, the test-only render and a target:
   is committed beside it (`gateway/`), held by `make gateway-check`.
 - `compose/lab-in-a-box/targets/inference-own-gateway.yml`, the target with every feature of the
   acceptance run: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit` and
-  `turn-records`. The plain client sends no `X-HNX-TLP`, so `model`, `embed_model` and
+  `turn-records`, the Messages route's and `trace-context` (the two `conformance-run` keys; the
+  suite mints their tokens and asks the fake, at `HNX_ENDPOINT_INFERENCE_UPSTREAM`, what
+  `traceparent` it received). The plain client sends no `X-HNX-TLP`, so `model`, `embed_model` and
   `throttle_model` are roles that stay in the lab.
 
 By hand, on one machine (the fake, the gateway and the suite on loopback; the script does the
@@ -426,10 +614,12 @@ python3 conformance/fakes/openai_server.py --port 8000 \
   --model example-cloud-chat &
 # every *_env the rendered gateway.json names, each client key at least 32 bytes and distinct:
 # HNX_SECRET_LLM_GATEWAY_ADMIN_KEY, ..._KEY_CONFORMANCE_THROTTLE, ..._KEY_CONFORMANCE_CLEAR,
-# ..._KEY_CONFORMANCE_RED, ..._KEY_TELEMETRY_READER, ..._CONFORMANCE_CLOUD_KEY (sent to the fake)
+# ..._KEY_CONFORMANCE_RED, ..._KEY_TELEMETRY_READER, ..._CONFORMANCE_CLOUD_KEY (sent to the fake),
+# ..._KEY_CONFORMANCE_RUN, ..._KEY_CONFORMANCE_RUN_OPTIONAL, ..._CONFORMANCE_RUN_TOKEN
 build/bin/llm-gateway -config "$scratch/gateway/gateway.json" -conformance -listen $lo:4100 \
   -usage "$scratch/usage.jsonl" &
 export HNX_ENDPOINT_LLM_GATEWAY=http://$lo:4100
+export HNX_ENDPOINT_INFERENCE_UPSTREAM=http://$lo:8000   # trace-context reads the fake
 hnx conform run inference --target compose/lab-in-a-box/targets/inference-own-gateway.yml
 ```
 

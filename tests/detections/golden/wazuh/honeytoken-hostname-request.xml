@@ -1,0 +1,7 @@
+<!-- det:honeytoken-hostname-request -->
+<rule id="900014" level="15">
+  <if_group>hnx_generic</if_group>
+  <field name="url.domain" type="pcre2">(?:(?i:\.canary\.example\.com$))|(?:(?i:\.canary\.example\.com\.$))</field>
+  <description>A canary hostname was requested</description>
+  <mitre><id>T1567</id></mitre>
+</rule>

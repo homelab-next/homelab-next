@@ -43,7 +43,7 @@ HISTORY = [
     ("20260911120000_StripEmbeddedLinkedChildren", KNOWN["product_version"] + ".0.0"),
 ]
 # what the release after the pinned one added: the target does not know it
-NEWER = ("20260912120000_HarmonizeConflictingUserData", v4(12, 2, 0, 0))
+NEWER = ("20261101000000_FromALaterRelease", v4(12, 5, 0, 0))
 
 
 def add_history(db: Path, rows) -> None:
@@ -489,9 +489,12 @@ def test_the_known_migrations_are_the_pinned_versions():
     assert (
         mm.dump_known(KNOWN) == (ROOT / "modules" / "media" / "known-migrations.json").read_text()
     )
-    # the newest migration of the 2026-11-17 source is known; what the next release added is not
+    # the newest migration of the 2026-11-17 source is known; one of a later release is not
     assert "20260911120000_StripEmbeddedLinkedChildren" in KNOWN["code"]
     assert "20260113233500_DropExtraIdsColumn" in KNOWN["database"]
+    # what 12.2 added
+    assert "20261002210711_MakeOwnerIdIndexesPartial" in KNOWN["database"]
+    assert "20260915104305_FixNullEncoderPreset" in KNOWN["code"]
     assert NEWER[0] not in KNOWN["code"] + KNOWN["database"]
 
 
@@ -499,13 +502,13 @@ def test_a_list_for_another_version_than_the_pin_is_refused(tmp_path):
     other = tmp_path / "known.json"
     other.write_text(json.dumps({**RAW_KNOWN, "product_version": "12.0"}))
     with pytest.raises(
-        mm.ImportFailed, match=r"lists the migrations of 12\.0 but the module pins 12\.1"
+        mm.ImportFailed, match=r"lists the migrations of 12\.0 but the module pins 12\.4"
     ):
         mm.load_known(other, expect_version=mm.pinned_version())
     other.write_text(json.dumps({**RAW_KNOWN, "code": [["2026", "x y"]]}))
     with pytest.raises(mm.ImportFailed, match="malformed migration ids"):
         mm.load_known(other)
-    other.write_text(json.dumps({"product_version": "12.1", "database": [], "code": []}))
+    other.write_text(json.dumps({"product_version": "12.4", "database": [], "code": []}))
     with pytest.raises(mm.ImportFailed, match="not a known-migrations list"):
         mm.load_known(other)
 
@@ -519,11 +522,11 @@ def test_a_source_a_newer_server_migrated_is_refused_by_import_and_counts(src, t
         mm.import_config(src, dst, {"/media": "/srv/media"})
     msg = str(e.value)
     assert "1 migration(s) the target does not know" in msg
-    assert f"20260912120000_HarmonizeConflictingUserData (recorded as {NEWER[1]})" in msg
+    assert f"20261101000000_FromALaterRelease (recorded as {NEWER[1]})" in msg
     assert f"than the target {KNOWN['product_version']}" in msg and "downgrade" in msg
     assert not dst.exists() and not dst.with_name("dst.partial").exists()  # nothing was made
     assert mm.main(["counts", str(src)]) == 1
-    assert "HarmonizeConflictingUserData" in capsys.readouterr().err
+    assert "FromALaterRelease" in capsys.readouterr().err
     assert mm.main(["import", str(src), str(dst)]) == 1
     assert "does not know" in capsys.readouterr().err
 
@@ -538,7 +541,7 @@ def test_a_known_migration_a_newer_server_wrote_is_refused(tmp_path):
     c.commit()
     c.close()
     with pytest.raises(
-        mm.ImportFailed, match=r"1 written by a newer version: .*\(written by 12\.2\.0\.0\)"
+        mm.ImportFailed, match=r"1 written by a newer version: .*\(written by 12\.5\.0\.0\)"
     ):
         mm.import_config(src, tmp_path / "t" / "a" / "dst")
 
@@ -565,9 +568,9 @@ def test_a_schema_rows_library_version_is_not_taken_for_the_server(tmp_path):
 
 def test_an_asserted_source_version_newer_than_the_target_is_refused(src, tmp_path, capsys):
     dst = tmp_path / "t" / "a" / "dst"
-    with pytest.raises(mm.ImportFailed, match=r"the source server is 12\.4, newer than the target"):
-        mm.import_config(src, dst, source_version="12.4")
-    assert mm.main(["import", str(src), str(dst), "--source-version", "12.4"]) == 1
+    with pytest.raises(mm.ImportFailed, match=r"the source server is 12\.5, newer than the target"):
+        mm.import_config(src, dst, source_version="12.5")
+    assert mm.main(["import", str(src), str(dst), "--source-version", "12.5"]) == 1
     assert (
         mm.main(["import", str(src), str(dst), "--source-version", KNOWN["product_version"]]) == 0
     )

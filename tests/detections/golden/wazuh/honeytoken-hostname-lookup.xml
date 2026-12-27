@@ -1,0 +1,7 @@
+<!-- det:honeytoken-hostname-lookup -->
+<rule id="900013" level="15">
+  <if_group>hnx_generic</if_group>
+  <field name="dns.question.name" type="pcre2">(?:(?i:\.canary\.example\.com$))|(?:(?i:\.canary\.example\.com\.$))</field>
+  <description>A canary hostname was looked up</description>
+  <mitre><id>T1567</id></mitre>
+</rule>

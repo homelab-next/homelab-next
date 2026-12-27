@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
 // Caller kinds.
@@ -22,6 +24,8 @@ const (
 const (
 	AdminAlias     = "@admin"
 	TelemetryAlias = "@telemetry"
+	// unknownAlias is the record's key and owner for a planted credential presented as a key.
+	unknownAlias = "@unknown"
 )
 
 // MinClientKeyBytes is the shortest value a caller key may have: keys[] and telemetry (ADR-0038 d2), and
@@ -66,6 +70,11 @@ func (c *caller) sender() Label {
 type Secrets struct {
 	callers  []*caller
 	upstream map[string]string
+	// runKeys are the run token keys by kid
+	runKeys map[string]trace.Key
+	// stopKey is the digest of the fleet stop key, nil without one. It is no caller: it opens no
+	// model route.
+	stopKey *[sha256.Size]byte
 }
 
 // LoadSecrets reads every *_env the config names through lookup (os.LookupEnv in production). A
@@ -111,6 +120,46 @@ func LoadSecrets(c *Config, lookup func(string) (string, bool)) (*Secrets, error
 			}
 		}
 	}
+	s.runKeys = map[string]trace.Key{}
+	others := map[[sha256.Size]byte]string{}
+	for _, v := range s.upstream {
+		others[sha256.Sum256([]byte(v))] = "a provider key"
+	}
+	for _, c := range s.callers {
+		others[c.digest] = "environment variable " + c.env
+	}
+	for _, kid := range sortedKeys(c.RunTokenKeys) {
+		env := c.RunTokenKeys[kid]
+		v, ok := read(env)
+		if !ok {
+			continue
+		}
+		// a key that is also a credential would let its holder mint run tokens
+		digest := sha256.Sum256([]byte(v))
+		if who, used := others[digest]; used {
+			p.add("environment variable %s holds the same key as %s", env, who)
+		}
+		others[digest] = "environment variable " + env
+		key, err := trace.NewKey([]byte(v))
+		if err != nil {
+			p.add("environment variable %s holds a key shorter than %d bytes", env, trace.MinKeyBytes)
+			continue
+		}
+		s.runKeys[kid] = key
+	}
+	if c.FleetStopKeyEnv != nil {
+		env := *c.FleetStopKeyEnv
+		if v, ok := read(env); ok {
+			if len(v) < MinClientKeyBytes {
+				p.add("environment variable %s holds a key shorter than %d bytes", env, MinClientKeyBytes)
+			}
+			digest := sha256.Sum256([]byte(v))
+			if who, used := others[digest]; used {
+				p.add("environment variable %s holds the same key as %s", env, who)
+			}
+			s.stopKey = &digest
+		}
+	}
 	for i, a := range s.callers {
 		for _, b := range s.callers[i+1:] {
 			if a.digest == b.digest {
@@ -145,6 +194,16 @@ func (s *Secrets) authenticateAnthropic(r *http.Request) *caller {
 	return s.byToken(strings.TrimSpace(r.Header.Get("X-Api-Key")))
 }
 
+// isStopKey says whether the request's bearer token is the fleet stop key, in constant time.
+func (s *Secrets) isStopKey(r *http.Request) bool {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") || s.stopKey == nil {
+		return false
+	}
+	d := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return subtle.ConstantTimeCompare(d[:], s.stopKey[:]) == 1
+}
+
 func (s *Secrets) byToken(token string) *caller {
 	if token == "" {
 		return nil
@@ -154,6 +213,24 @@ func (s *Secrets) byToken(token string) *caller {
 	for _, c := range s.callers {
 		if subtle.ConstantTimeCompare(d[:], c.digest[:]) == 1 {
 			found = c
+		}
+	}
+	return found
+}
+
+// owns says whether value is one of the keys the gateway itself holds or takes.
+func (s *Secrets) owns(value []byte) bool {
+	d := sha256.Sum256(value)
+	found := s.stopKey != nil && subtle.ConstantTimeCompare(d[:], s.stopKey[:]) == 1
+	for _, c := range s.callers {
+		if subtle.ConstantTimeCompare(d[:], c.digest[:]) == 1 {
+			found = true
+		}
+	}
+	for _, v := range s.upstream {
+		u := sha256.Sum256([]byte(v))
+		if subtle.ConstantTimeCompare(d[:], u[:]) == 1 {
+			found = true
 		}
 	}
 	return found

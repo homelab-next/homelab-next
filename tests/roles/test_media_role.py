@@ -4,7 +4,8 @@ main renders the server through compose_app (library read-only, cache outside th
 secrets, Quick Connect seeded without overwriting) and a second run is ``changed=0``; malformed
 inputs and a missing library are refused; health passes against a stand-in and fails on a server
 that is not Healthy, has another server id or has Quick Connect off; export archives the config
-with the server stopped and restore refuses a tampered archive; upgrade refuses an unpinned target."""
+with the server stopped and restore refuses a tampered archive; a newer pin first starts only after a
+checked copy of the config and an older pin is refused; upgrade refuses an unpinned target."""
 
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ import pwd
 import runpy
 import shutil
 import sqlite3
+import subprocess
+import sys
 import tarfile
 import time
 import xml.etree.ElementTree as ET
@@ -689,9 +692,8 @@ def test_health_fails_when_the_container_is_unhealthy(tmp_path):
 
 
 def _config(root: Path) -> None:
-    (root / "config" / "data").mkdir(parents=True)
-    (root / "config" / "config").mkdir()
-    (root / "config" / "log").mkdir()
+    for name in ("data", "config", "log"):
+        (root / "config" / name).mkdir(parents=True, exist_ok=True)
     (root / "config" / "data" / "device.txt").write_text(SERVER_ID)
     (root / "config" / "data" / "main.db").write_bytes(b"db")
     (root / "config" / "log" / "x.log").write_text("noise")
@@ -792,17 +794,17 @@ def test_upgrade_refuses_an_unpinned_target_and_records_a_pinned_one(tmp_path):
             tmp_path,
             ROLE,
             "upgrade",
-            {**v, "media_target_image": REPO + ":10.99.0"},
+            {**v, "media_target_image": REPO + ":99.0.0"},
         ).returncode
         != 0
     )
-    other = "docker.io/someone/other:10.99.0@sha256:" + "a" * 64
+    other = "docker.io/someone/other:99.0.0@sha256:" + "a" * 64
     assert run_role(tmp_path, ROLE, "upgrade", {**v, "media_target_image": other}).returncode != 0
-    target = REPO + ":10.99.0@sha256:" + "a" * 64
+    target = REPO + ":99.0.0@sha256:" + "a" * 64
     ok = run_role(tmp_path, ROLE, "upgrade", {**v, "media_target_image": target})
     assert ok.returncode == 0, ok.stdout + ok.stderr
     pending = json.loads((tmp_path / "app" / "pending-upgrade.json").read_text())
-    assert pending == {"service": "media", "tag": "10.99.0", "digest": "sha256:" + "a" * 64}
+    assert pending == {"service": "media", "tag": "99.0.0", "digest": "sha256:" + "a" * 64}
 
 
 def _export_for_restore(tmp_path):
@@ -867,6 +869,8 @@ def test_restore_with_another_server_id_leaves_the_server_running_and_the_config
 
 def test_restore_starts_the_server_only_after_the_swap(tmp_path):
     v, src, log, env = _export_for_restore(tmp_path)
+    (tmp_path / "app").mkdir(exist_ok=True)
+    (tmp_path / "app" / "docker-compose.yml").write_text("services: {}\n")
     ok = run_role(
         tmp_path, ROLE, "restore",
         {**v, "media_restore_source": str(src), "media_expected_server_id": SERVER_ID, "media_start": True}, env=env,
@@ -967,16 +971,6 @@ def _server(tmp_path: Path) -> None:
 def _main(tmp_path: Path, v: dict, check: bool = False):
     env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
     return run_role(tmp_path, ROLE, "main", v, env=env, check=check)
-
-
-def _events(tmp_path: Path) -> list:
-    """The stops and ups since the last call."""
-    log = tmp_path / "events"
-    if not log.exists():
-        return []
-    events = [json.loads(line) for line in log.read_text().splitlines()]
-    log.unlink()
-    return events
 
 
 def _installed(tmp_path: Path, **kw) -> dict:
@@ -1158,3 +1152,436 @@ def test_realtime_monitor_refuses_another_value(tmp_path, value):
     r = run_role(tmp_path, ROLE, "main", media_vars(tmp_path, media_realtime_monitor=value))
     assert r.returncode != 0, r.stdout
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+# ----------------------------------------------------------------------------- a newer version
+
+
+OLD_TAG, NEW_TAG = "12.1", DEFAULT_IMAGE.split("@")[0].rsplit(":", 1)[1]
+OLD_IMAGE = f"{REPO}:{OLD_TAG}@sha256:" + "1" * 64
+
+
+DB = runpy.run_path(str(NEW_FILES))["DATABASE"]  # the server's database, under config/
+
+
+def _versioned(tmp_path: Path) -> None:
+    """A docker that keeps one container (``state``), records each stop, up and down with the version
+    the compose file names then (``stop.fails``, ``up.fails``), and each inspected and pulled
+    reference in ``refs`` (``image.present``, ``pull.fails``); a tar that records the copy and the
+    compare (``compare.fails``; ``link.appears``: a link is made as the copy starts); and a df that
+    reports one free byte while ``disk.full`` exists."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    head = f"import os, pathlib, re, sys\nt = pathlib.Path({str(tmp_path)!r})\na = sys.argv[1:]\n"
+    note = "open(t / 'events', 'a').write"
+    fake(
+        bindir / "docker",
+        head + "if a[:2] == ['image', 'inspect'] or a[:1] == ['pull']:\n"
+        "    verb = 'pull' if a[0] == 'pull' else 'inspect'\n"
+        "    open(t / 'refs', 'a').write(verb + ' ' + a[-1] + '\\n')\n"
+        "    if verb == 'inspect':\n"
+        "        sys.exit(0 if (t / 'image.present').exists() else 1)\n"
+        f"    {note}('pull\\n')\n"
+        "    sys.exit('manifest unknown' if (t / 'pull.fails').exists() else 0)\n"
+        "if 'ps' in a:\n"
+        "    if (t / 'state').exists():\n"
+        "        print('c0ffee')\n"
+        "    sys.exit(0)\n"
+        "verb = next((x for x in ('stop', 'up', 'down') if x in a), None)\n"
+        "if verb:\n"
+        "    text = (t / 'app' / 'docker-compose.yml').read_text()\n"
+        f"    {note}(verb + ' ' + re.search(r'image: \\S*?:([0-9.]+)@', text)[1] + '\\n')\n"
+        "    if (t / (verb + '.fails')).exists():\n"
+        "        sys.exit(verb + ': the daemon says no')\n"
+        "    if verb == 'up':\n"
+        "        (t / 'state').write_text('running')\n"
+        "    else:\n"
+        "        (t / 'state').unlink(missing_ok=True)\n",
+    )
+    fake(
+        bindir / "tar",
+        head + "if '-czf' in a:\n"
+        f"    {note}('copy\\n')\n"
+        "    if (t / 'link.appears').exists():\n"
+        "        os.symlink('device.txt', a[a.index('-C') + 1] + '/data/late')\n"
+        "if '--compare' in a:\n"
+        f"    {note}('compare\\n')\n"
+        "    if (t / 'compare.fails').exists():\n"
+        "        sys.exit('database: Contents differ')\n"
+        f"os.execv({shutil.which('tar')!r}, ['tar', *a])\n",
+    )
+    fake(
+        bindir / "df",
+        head + "if (t / 'disk.full').exists():\n"
+        "    print('Avail\\n1')\n"
+        "    sys.exit(0)\n"
+        f"os.execv({shutil.which('df')!r}, ['df', *a])\n",
+    )
+
+
+def _old_server(tmp_path: Path, **kw) -> dict:
+    """An older version installed, with its database; returns the variables without an image."""
+    _versioned(tmp_path)
+    v = _realtime_vars(tmp_path, "keep", **kw)
+    first = _main(tmp_path, {**v, "media_image": OLD_IMAGE})
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert _copies(tmp_path) == []  # a fresh install has nothing to copy
+    _config(tmp_path / "data")
+    ((tmp_path / "data" / "config").joinpath(*DB)).write_bytes(b"old database")
+    _events(tmp_path, text=True)
+    _refs(tmp_path)
+    return v
+
+
+def _events(tmp_path: Path, text: bool = False) -> list:
+    """The stops and ups since the last call (``text``: plain lines, else JSON ones)."""
+    log = tmp_path / "events"
+    if not log.exists():
+        return []
+    lines = log.read_text().splitlines()
+    log.unlink()
+    return lines if text else [json.loads(line) for line in lines]
+
+
+def _copies(tmp_path: Path) -> list[str]:
+    export = tmp_path / "data" / "export"
+    return sorted(p.name for p in export.iterdir() if p.name.startswith("before-"))
+
+
+def _refs(tmp_path: Path) -> list[str]:
+    """The references inspected and pulled since the last call."""
+    log = tmp_path / "refs"
+    lines = log.read_text().splitlines() if log.exists() else []
+    log.unlink(missing_ok=True)
+    return lines
+
+
+PINNED = REPO + "@" + DEFAULT_IMAGE.split("@")[1]  # the reference the role inspects and pulls
+
+
+def _image_tag(tmp_path: Path) -> str:
+    doc = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
+    return doc["services"]["media"]["image"].split("@")[0].rsplit(":", 1)[1]
+
+
+STEP = f"before-{NEW_TAG}-from-{OLD_TAG}"
+
+
+def test_a_newer_pin_copies_and_checks_the_config_before_it_first_starts(tmp_path):
+    v = _old_server(tmp_path)
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path, text=True) == [
+        "pull",
+        f"stop {OLD_TAG}",
+        "copy",
+        "compare",
+        f"up {NEW_TAG}",
+    ]
+    assert _copies(tmp_path) == [STEP]
+    assert _refs(tmp_path) == [f"inspect {PINNED}", f"pull {PINNED}"]
+    copy = tmp_path / "data" / "export" / STEP
+    archive = copy / "media-config.tar.gz"
+    with tarfile.open(archive) as t:
+        names = t.getnames()
+        assert t.extractfile("./" + "/".join(DB)).read() == b"old database"
+    assert "./data/device.txt" in names and not any("log" in n for n in names)
+    listing = json.loads((copy / "listing.jsonl").read_text())
+    assert listing["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert listing["size"] == archive.stat().st_size > 0
+    again = _main(tmp_path, v)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    assert _events(tmp_path, text=True) == [f"up {NEW_TAG}"] and _copies(tmp_path) == [STEP]
+
+
+def test_going_back_follows_the_readme_and_restore_needs_no_compose_file(tmp_path):
+    """ "Going back": compose down, move the compose file away, the old pin, restore with nothing
+    started, install."""
+    v = _old_server(tmp_path)
+    assert _main(tmp_path, v).returncode == 0
+    database = (tmp_path / "data" / "config").joinpath(*DB)
+    database.write_bytes(b"migrated database")
+    _events(tmp_path, text=True)
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    compose = tmp_path / "app" / "docker-compose.yml"
+    subprocess.run(["docker", "compose", "-f", str(compose), "down"], env=env, check=True)
+    compose.rename(compose.with_suffix(".yml.newer"))
+    source = str(tmp_path / "data" / "export" / STEP)
+    back = {**v, "media_image": OLD_IMAGE, "media_restore_source": source, "media_start": False}
+    r = run_role(tmp_path, ROLE, "restore", back, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert database.read_bytes() == b"old database"
+    assert _events(tmp_path, text=True) == [f"down {NEW_TAG}"]
+    r = _main(tmp_path, {**v, "media_image": OLD_IMAGE})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path, text=True) == ["pull", "copy", "compare", f"up {OLD_TAG}"]
+
+
+def test_a_moved_digest_under_the_same_tag_is_copied_too(tmp_path):
+    v = _old_server(tmp_path)
+    assert _main(tmp_path, v).returncode == 0
+    _events(tmp_path, text=True)
+    _refs(tmp_path)
+    moved = DEFAULT_IMAGE.split("@")[0] + "@sha256:" + "2" * 64
+    r = _main(tmp_path, {**v, "media_image": moved})
+    assert r.returncode == 0, r.stdout + r.stderr
+    events = _events(tmp_path, text=True)
+    assert events == ["pull", f"stop {NEW_TAG}", "copy", "compare", f"up {NEW_TAG}"]
+    assert _refs(tmp_path)[-1] == f"pull {REPO}@sha256:" + "2" * 64
+    assert f"before-{NEW_TAG}-from-{NEW_TAG}" in _copies(tmp_path)
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_a_run_that_starts_nothing_stops_a_running_server_for_the_copy(tmp_path, running):
+    v = _old_server(tmp_path)
+    if not running:
+        (tmp_path / "state").unlink()
+    (tmp_path / "compare.fails").write_text("")
+    r = _main(tmp_path, {**v, "media_start": False})
+    assert r.returncode != 0, r.stdout
+    again = [f"up {OLD_TAG}"] if running else []  # started again only if it was running
+    assert _events(tmp_path, text=True) == [f"stop {OLD_TAG}", "copy", "compare", *again]
+    (tmp_path / "compare.fails").unlink()
+    r = _main(tmp_path, {**v, "media_start": False})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path, text=True) == [f"stop {OLD_TAG}", "copy", "compare"]
+    assert not (tmp_path / "state").exists() and _copies(tmp_path) == [STEP]
+
+
+def test_a_failure_after_the_copy_starts_the_old_server_and_the_rerun_upgrades(tmp_path):
+    v = _old_server(tmp_path)
+    encoding = tmp_path / "data" / "config" / "config" / "encoding.xml"
+    good = encoding.read_text()
+    encoding.write_text("not xml")
+    r = _main(tmp_path, v)
+    words = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "not well-formed" in words, r.stdout
+    assert "The server is running." in words and f"export/{STEP}" in words
+    events = _events(tmp_path, text=True)
+    assert events == ["pull", f"stop {OLD_TAG}", "copy", "compare", f"up {OLD_TAG}"]
+    assert _image_tag(tmp_path) == OLD_TAG
+    encoding.write_text(good)
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _image_tag(tmp_path) == NEW_TAG and _copies(tmp_path) == [STEP, STEP + ".2"]
+
+
+def test_a_new_server_that_does_not_start_is_reported_down_with_the_copy(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "up.fails").write_text("")
+    r = _main(tmp_path, v)
+    words = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "The server is DOWN." in words and f"export/{STEP}" in words
+    assert _events(tmp_path, text=True)[-1] == f"up {NEW_TAG}"  # the old one is not started
+
+
+def test_an_old_server_that_does_not_start_again_keeps_the_first_error(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "compare.fails").write_text("")
+    (tmp_path / "up.fails").write_text("")
+    r = _main(tmp_path, v)
+    words = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "Contents differ" in words and "The server is DOWN" in words
+
+
+def test_a_stop_that_fails_takes_no_copy(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "stop.fails").write_text("")
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "stop: the daemon says no" in r.stdout, r.stdout
+    assert _events(tmp_path, text=True) == ["pull", f"stop {OLD_TAG}", f"up {OLD_TAG}"]
+    assert _copies(tmp_path) == []
+
+
+def test_a_database_without_a_server_id_is_refused_before_anything_stops(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "data" / "config" / "data" / "device.txt").unlink()
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "no device.txt" in " ".join(r.stdout.split()), r.stdout
+    assert _events(tmp_path, text=True) == [] and _refs(tmp_path) == []
+
+
+def test_two_links_inside_the_config_are_refused_and_one_from_outside_passes(tmp_path):
+    v = _old_server(tmp_path)
+    data = tmp_path / "data" / "config" / "data"
+    os.link(data / "device.txt", tmp_path / "snapshot-copy")  # as a snapshot tool makes them
+    os.link(data / "device.txt", data / "twin")
+    r = _main(tmp_path, v)
+    words = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "./data/device.txt, ./data/twin" in words, r.stdout
+    assert _events(tmp_path, text=True) == []
+    (data / "twin").unlink()
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _copies(tmp_path) == [STEP]
+
+
+def test_a_copy_that_does_not_compare_starts_the_old_server_and_never_the_new_one(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "compare.fails").write_text("")
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "so it was not started" in r.stdout, r.stdout
+    assert "Contents differ" in r.stdout
+    stopped = ["pull", f"stop {OLD_TAG}", "copy", "compare", f"up {OLD_TAG}"]
+    assert _events(tmp_path, text=True) == stopped
+    assert _image_tag(tmp_path) == OLD_TAG and _copies(tmp_path) == []
+
+
+def test_a_link_in_the_config_is_refused_by_name_before_anything_stops(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "data" / "config" / "data" / "link").symlink_to("device.txt")
+    (tmp_path / "data" / "config" / "log" / "left-out").symlink_to("x.log")  # not in the copy
+    r = _main(tmp_path, v)
+    words = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "./data/link" in words and "left-out" not in words, r.stdout
+    assert _events(tmp_path, text=True) == []
+    assert _image_tag(tmp_path) == OLD_TAG and _copies(tmp_path) == []
+
+
+def test_a_link_that_only_the_archive_holds_still_fails_the_copy(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "link.appears").write_text("")
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "link or special file" in r.stdout, r.stdout
+    assert _events(tmp_path, text=True)[-1] == f"up {OLD_TAG}" and _image_tag(tmp_path) == OLD_TAG
+
+
+def test_a_pull_that_fails_stops_nothing_and_writes_nothing(tmp_path):
+    v = _old_server(tmp_path)
+    compose = (tmp_path / "app" / "docker-compose.yml").read_text()
+    (tmp_path / "pull.fails").write_text("")
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "manifest unknown" in r.stdout, r.stdout
+    assert _refs(tmp_path) == [f"inspect {PINNED}", f"pull {PINNED}"]
+    assert _events(tmp_path, text=True) == ["pull"]
+    assert (tmp_path / "app" / "docker-compose.yml").read_text() == compose
+    assert list((tmp_path / "data" / "export").iterdir()) == []
+
+
+def test_an_image_the_host_has_is_not_pulled(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "image.present").write_text("")
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path, text=True)[0] == f"stop {OLD_TAG}"
+    assert _refs(tmp_path) == [f"inspect {PINNED}"]
+
+
+def test_too_little_space_stops_nothing_and_starts_nothing_new(tmp_path):
+    v = _old_server(tmp_path)
+    (tmp_path / "disk.full").write_text("")
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "bytes free" in " ".join(r.stdout.split()), r.stdout
+    assert _events(tmp_path, text=True) == [
+        "pull"
+    ]  # measured after the pull, which takes space too
+    assert _image_tag(tmp_path) == OLD_TAG and _copies(tmp_path) == []
+
+
+def test_an_earlier_copy_is_never_overwritten(tmp_path):
+    v = _old_server(tmp_path)
+    earlier = tmp_path / "data" / "export" / STEP
+    earlier.mkdir()
+    (earlier / "media-config.tar.gz").write_bytes(b"keep me")
+    r = _main(tmp_path, v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _copies(tmp_path) == [STEP, STEP + ".2"]
+    assert [p.name for p in earlier.iterdir()] == ["media-config.tar.gz"]
+    assert (earlier / "media-config.tar.gz").read_bytes() == b"keep me"
+    assert (tmp_path / "data" / "export" / (STEP + ".2") / "listing.jsonl").exists()
+
+
+def test_an_unfinished_copy_an_interrupted_run_left_is_refused_and_kept(tmp_path):
+    v = _old_server(tmp_path)
+    left = tmp_path / "data" / "export" / "before.partial"
+    left.mkdir()
+    r = _main(tmp_path, v)
+    assert r.returncode != 0 and "interrupted run" in " ".join(r.stdout.split()), r.stdout
+    assert _events(tmp_path, text=True) == [] and left.is_dir() and _copies(tmp_path) == []
+
+
+def test_the_upgrade_playbook_runs_to_its_end_and_copies_before_the_new_image_starts(tmp_path):
+    """The real playbook and roles (tests/modules/test_upgrade_playbooks.py stands the roles in,
+    for the playbooks whose converge is conditional)."""
+    v = _old_server(tmp_path)
+    playbook = ROOT / "modules" / "media" / "playbooks" / "upgrade.yml"
+    group = yaml.safe_load(playbook.read_text())[0]["hosts"]
+    (tmp_path / "inv.ini").write_text(f"[{group}]\nlocalhost ansible_connection=local\n")
+    given = {
+        **v, "media_target_image": DEFAULT_IMAGE, "ansible_become": False,
+        "hnx_registry_file": str(ROOT / "ansible/inventory/example/registry.yml"),
+        "ansible_python_interpreter": sys.executable,
+    }  # fmt: skip
+    (tmp_path / "vars.json").write_text(json.dumps(given))
+    env = dict(
+        os.environ,
+        PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        ANSIBLE_CONFIG=str(ROOT / "ansible" / "ansible.cfg"),
+        ANSIBLE_ROLES_PATH=f"{Path(ROLE).parent}:{ROOT / 'ansible' / 'roles'}",
+        ANSIBLE_HOME=str(tmp_path / ".ansible"),
+        ANSIBLE_NOCOLOR="1",
+    )
+    r = subprocess.run(
+        ["ansible-playbook", "-i", "inv.ini", "-e", "@vars.json", str(playbook)],
+        capture_output=True, text=True, env=env, cwd=tmp_path,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]
+    assert _events(tmp_path, text=True) == [
+        "pull",
+        f"stop {OLD_TAG}",
+        "copy",
+        "compare",
+        f"up {NEW_TAG}",
+    ]
+    assert _copies(tmp_path) == [STEP] and _image_tag(tmp_path) == NEW_TAG
+    assert (tmp_path / "app" / "pending-upgrade.json").exists()
+
+
+def test_a_pin_older_than_the_running_version_is_refused(tmp_path):
+    _versioned(tmp_path)
+    v = _realtime_vars(tmp_path, "keep")
+    assert _main(tmp_path, v).returncode == 0
+    _events(tmp_path, text=True)
+    r = _main(tmp_path, {**v, "media_image": OLD_IMAGE})
+    words = " ".join(r.stdout.split())
+    assert (
+        r.returncode != 0 and f"names {NEW_TAG} and the run asks for the older {OLD_TAG}" in words
+    )
+    assert _events(tmp_path, text=True) == [] and _image_tag(tmp_path) == NEW_TAG
+    hook = run_role(tmp_path, ROLE, "upgrade", {**v, "media_target_image": OLD_IMAGE})
+    assert hook.returncode != 0 and "asks for the older" in " ".join(hook.stdout.split())
+    assert not (tmp_path / "app" / "pending-upgrade.json").exists()
+
+
+def test_a_restored_config_without_a_compose_file_is_copied_as_from_unknown(tmp_path):
+    _versioned(tmp_path)
+    _config(tmp_path / "data")
+    ((tmp_path / "data" / "config").joinpath(*DB)).write_bytes(b"restored")
+    r = _main(tmp_path, _realtime_vars(tmp_path, "keep"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path, text=True) == ["pull", "copy", "compare", f"up {NEW_TAG}"]
+    assert _copies(tmp_path) == [f"before-{NEW_TAG}-from-unknown"]
+
+
+def test_check_mode_takes_no_copy_and_still_refuses(tmp_path):
+    v = _old_server(tmp_path)
+    r = _main(tmp_path, v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _events(tmp_path, text=True) == [] and _copies(tmp_path) == []
+    (tmp_path / "data" / "config" / "data" / "link").symlink_to("device.txt")
+    r = _main(tmp_path, v, check=True)
+    assert r.returncode != 0 and "./data/link" in r.stdout, r.stdout
+    (tmp_path / "data" / "config" / "data" / "link").unlink()
+    r = _main(
+        tmp_path, {**v, "media_image": DEFAULT_IMAGE.replace(f":{NEW_TAG}@", ":1.0@")}, check=True
+    )
+    assert r.returncode != 0 and "asks for the older" in " ".join(r.stdout.split()), r.stdout
+
+
+def test_health_fails_on_a_server_that_refuses_an_empty_database(tmp_path):
+    role_vars = yaml.safe_load((Path(ROLE) / "vars" / "main.yml").read_text())
+    (words,) = [p for p in role_vars["media_startup_failure_patterns"] if "empty database" in p]
+    log = f"[FTL] Main: This server has been set up before, but the database does not exist. {words}.\n"
+    with Server() as srv:
+        r = _health(tmp_path, srv, docker=_docker(tmp_path, log=log))
+    assert r.returncode != 0 and "the server did not start" in r.stdout, r.stdout

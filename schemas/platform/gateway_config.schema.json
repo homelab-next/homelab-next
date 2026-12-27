@@ -50,6 +50,56 @@
         "$ref": "#/$defs/key"
       }
     },
+    "honeytokens": {
+      "description": "optional: the honeytoken and lab-credential scan of cloud-bound bodies (ADR-0047 decision 10, docs/honeytokens.md): the digest set file (beside gateway.json when relative), the environment variable holding its digest key (at least 32 bytes) and the canary zone. All three or no block. Rendered only for a spec with honeytokens",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["digests_file", "digest_key_env", "canary_zone"],
+      "properties": {
+        "digests_file": {"type": "string", "minLength": 1},
+        "digest_key_env": {"type": "string", "pattern": "^HNX_SECRET_[A-Z0-9_]+$", "maxLength": 128},
+        "canary_zone": {"type": "string", "pattern": "^([a-z0-9-]+\\.)+[a-z0-9-]+$", "maxLength": 190}
+      }
+    },
+    "run_token_keys": {
+      "description": "optional: the gateway's run token keys (ADR-0047 decision 5), kid to the environment variable holding the key, at least 32 bytes; two during a rotation. Rendered only for a spec with run_tokens",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 2,
+      "propertyNames": {
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^HNX_SECRET_[A-Z0-9_]+$(?!\\n)"
+      }
+    },
+    "run_binding_required_from": {
+      "description": "optional: the day (UTC) on and after which a key with run_binding optional too is refused without a run token, 2020-01-01 or later; a required key is refused without one whatever the date",
+      "type": "string",
+      "format": "date",
+      "pattern": "^(20[2-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})-[0-9]{2}-[0-9]{2}$(?!\\n)"
+    },
+    "run_wrap_up_turns": {
+      "description": "optional: how many model calls of a run are served in wrap-up (ADR-0047 decision 7); 2 when absent. Rendered only for a spec with run_tokens that sets it",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16
+    },
+    "run_wrap_up_reserve_tokens": {
+      "description": "optional: the tokens a run's token budgets (and their cost) keep back for wrap-up; 4096 when absent. Rendered only for a spec with run_tokens that sets it",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1048576
+    },
+    "fleet_stop_key_env": {
+      "description": "optional: the environment variable holding the fleet stop key (ADR-0047 decision 11), at least 32 bytes and no other credential: it may stop the gateway and read its stop, never start it or call a model. Rendered only for a spec with fleet_stop",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^HNX_SECRET_[A-Z0-9_]+$(?!\\n)"
+    },
     "conformance_only": {
       "description": "true only in a config rendered with the renderer's test-only option (a conformance run against a fake); the gateway refuses to start on it unless run in conformance mode on loopback, and a lab render never carries it (omitted when false)",
       "type": "boolean"
@@ -398,6 +448,14 @@
               "$ref": "#/$defs/key_limits"
             }
           ]
+        },
+        "run_binding": {
+          "description": "optional: whether this key's model calls carry a run token in X-HNX-Run-Token (ADR-0047 decision 5). required: a call without one is refused; optional: served and recorded unverified until run_binding_required_from; a present token that fails is refused on both. Absent or none: not looked at. required and optional need run_token_keys",
+          "enum": ["required", "optional", "none"]
+        },
+        "agent": {
+          "description": "optional: the key carries agent traffic without a run token; the fleet stop (ADR-0047 decision 11) counts it as an agent's, as it does a profile's key and a key with run_binding",
+          "type": "boolean"
         },
         "thinking_budget_tokens": {
           "description": "optional: the most reasoning tokens one chat answer to this key may take on a deployment with thinking_budget; the gateway sets it on the request, or lowers a larger one. Absent: the request is left as sent",

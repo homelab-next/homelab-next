@@ -895,7 +895,8 @@
       "status": "active",
       "trigger": [
         "role:compose_app",
-        "timer:compose_app/export"
+        "timer:compose_app/export",
+        "script:lab-service-drill"
       ]
     },
     {
@@ -2347,6 +2348,25 @@
     },
     {
       "exit": {
+        "0": "the restored catalog matched its fingerprint and passed the suite within the row's rto",
+        "1": "the drill failed; drills.json says why",
+        "2": "usage"
+      },
+      "id": "lab-service-drill",
+      "inputs": "the compose command after -- (without -f), a running stack, examples/services.yml, targets/lake-catalog.yml, LAB_ settings",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "drills.json in --report-dir",
+      "owner": "lab-in-a-box",
+      "path": "compose/lab-in-a-box/drill_service.py",
+      "purpose": "Dump the lab's catalog database, restore it into a throw-away instance and run the lake-catalog suite on it.",
+      "status": "active",
+      "trigger": [
+        "script:lab-smoke"
+      ]
+    },
+    {
+      "exit": {
         "0": "all good",
         "1": "a service or check failed",
         "2": "usage",
@@ -2355,7 +2375,7 @@
         "5": "a published port is already bound on this host"
       },
       "id": "lab-smoke",
-      "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment); --cold-start or --power-cut",
+      "inputs": "compose/lab-in-a-box settings (.env.example, .env, environment); --cold-start or --power-cut, --service-drill",
       "kind": "tool",
       "language": "shell",
       "outputs": "build/lab-smoke/report.json (or --report-dir)",
@@ -2366,6 +2386,7 @@
       "trigger": [
         "ci:nightly/lab-in-a-box",
         "ci:nightly/lab-cold-start",
+        "ci:nightly/lab-service-drill",
         "ci:ci/lab-in-a-box",
         "make:lab-smoke"
       ]
@@ -4228,6 +4249,37 @@
       "trigger": [
         "timer:trivy/scan",
         "role:trivy"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "ups-criteria",
+      "input_args": [
+        "--site",
+        "--guests",
+        "--registry",
+        "--stop-points",
+        "--plan"
+      ],
+      "inputs": "site.yml, the guest directory, services.yml, stop-points and plan.json",
+      "invariant": [
+        "ups/power-declared",
+        "ups/shutdown-plan-current"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per finding",
+      "owner": "platform",
+      "path": "modules/ups/checks/ups-criteria.py",
+      "purpose": "Fail when a machine does not say what powers it, or the installed UPS shutdown plan is not the one the site's files give.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {

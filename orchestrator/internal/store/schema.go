@@ -73,6 +73,10 @@ var addedColumns = []column{
 	{"acceptance", "TEXT"},
 	{"injected_facts", "TEXT"},
 	{"facts_notice", "TEXT"},
+	// ADR-0047 step 6. NULL on a run from before the columns: it has no trace and never gets one.
+	{"trace_id", "TEXT"},
+	{"parent_trace_id", "TEXT"},
+	{"budget_exhausted", "TEXT"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A
@@ -98,6 +102,12 @@ const (
 )`
 	drainsTableDDL = `CREATE TABLE IF NOT EXISTS backend_drains (
 	backend TEXT PRIMARY KEY,
+	since TEXT NOT NULL
+)`
+	// fleetStopTableDDL is the controller's stop flag (ADR-0047 decision 11): its one row is the
+	// flag set.
+	fleetStopTableDDL = `CREATE TABLE IF NOT EXISTS fleet_stop (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
 	since TEXT NOT NULL
 )`
 	retryOfIndex            = "idx_jobs_retry_of"
@@ -260,6 +270,9 @@ func planMigration(st schemaState) ([]migrationStep, error) {
 	if !st.tables["backend_drains"] {
 		steps = append(steps, migrationStep{describe: "create table backend_drains", stmt: drainsTableDDL})
 	}
+	if !st.tables["fleet_stop"] {
+		steps = append(steps, migrationStep{describe: "create table fleet_stop", stmt: fleetStopTableDDL})
+	}
 	if st.indexes[globalIdempotencyIndex] {
 		steps = append(steps, migrationStep{describe: "drop index " + globalIdempotencyIndex, stmt: `DROP INDEX ` + globalIdempotencyIndex})
 	}
@@ -284,7 +297,7 @@ type execer interface {
 
 // createSchema creates every table and index of a new database.
 func createSchema(tx execer) error {
-	stmts := []string{jobsTableDDL(), outboxTableDDL, drainsTableDDL}
+	stmts := []string{jobsTableDDL(), outboxTableDDL, drainsTableDDL, fleetStopTableDDL}
 	for _, ix := range plainIndexes {
 		stmts = append(stmts, ix.ddl)
 	}

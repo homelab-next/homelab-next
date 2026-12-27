@@ -90,7 +90,11 @@ def _render(tmp_path, **kw):
     }
     v.update(kw)
     out = tmp_path / "check.py"
-    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+    env = jinja2.Environment(
+        autoescape=jinja2.select_autoescape(default_for_string=False),  # configuration, no HTML
+        undefined=jinja2.StrictUndefined,
+        keep_trailing_newline=True,
+    )
     env.filters["to_json"] = json.dumps
     out.write_text(env.from_string(TEMPLATE.read_text()).render(**v))
     return out
@@ -206,3 +210,68 @@ def test_metrics_only_config_installs_the_checker_and_touches_no_nut_file(tmp_pa
     assert not list((tmp_path / "nut").iterdir())  # no NUT configuration written
     assert not (tmp_path / "state/upsmon-password").exists()
     assert [c for c in calls(tmp_path) if "is-active" not in c] == ["systemctl daemon-reload"]
+
+
+DEFAULT_RENDERING = Path(__file__).parent / "fixtures" / "nut_ups_default"
+
+
+@pytest.mark.parametrize(
+    "extra", [{}, {"nut_ups_listen_addresses": [], "nut_ups_remote_users": []}]
+)
+def test_a_site_that_serves_no_other_host_gets_the_files_it_always_got(tmp_path, extra):
+    """The fixtures were rendered by the role before it could serve other hosts."""
+    r = run_role(tmp_path, "nut_ups", "config", _vars(tmp_path, **extra))
+    assert r.returncode == 0, r.stdout + r.stderr
+    pw = (tmp_path / "state/upsmon-password").read_text().strip()
+    for expected in sorted(DEFAULT_RENDERING.iterdir()):
+        got = (tmp_path / "nut" / expected.name).read_text().replace(pw, "@PASSWORD@")
+        assert got == expected.read_text(), expected.name
+
+
+SERVING = {
+    "nut_ups_listen_addresses": ["ups.example.com"],
+    "nut_ups_tls_certfile": "/etc/nut/upsd.pem",
+    "nut_ups_remote_users": [{"name": "host-a", "password_ref": "secret:ups/host-a"}],
+}
+HOST_A = {"HNX_SECRET_UPS_HOST_A": "fake-password-0123456789"}
+
+
+def test_serving_other_hosts_adds_tls_and_one_secondary_per_host(tmp_path):
+    r = run_role(tmp_path, "nut_ups", "config", _vars(tmp_path, **SERVING), env=HOST_A)
+    assert r.returncode == 0, r.stdout + r.stderr
+    upsd = (tmp_path / "nut/upsd.conf").read_text()
+    assert upsd.endswith(
+        "LISTEN localhost 3493\nLISTEN ups.example.com 3493\nCERTFILE /etc/nut/upsd.pem\n"
+    )
+    users = (tmp_path / "nut/upsd.users").read_text()
+    assert users.endswith("[host-a]\n  password = fake-password-0123456789\n  upsmon secondary\n")
+    assert "fake-password" not in r.stdout
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"nut_ups_tls_certfile": ""},
+        {"nut_ups_remote_users": []},
+        {"nut_ups_remote_users": [{"name": "host-a", "password_ref": "plain"}]},
+        {"nut_ups_listen_addresses": ["ups.example.com\nMAXAGE 1"]},
+    ],
+)
+def test_serving_without_tls_or_a_reference_is_refused(tmp_path, bad):
+    r = run_role(tmp_path, "nut_ups", "config", _vars(tmp_path, **{**SERVING, **bad}), env=HOST_A)
+    assert r.returncode != 0
+    assert not (tmp_path / "nut/upsd.conf").exists()
+
+
+def test_ignorelb_is_off_unless_asked(tmp_path):
+    v = _vars(tmp_path, nut_ups_ignorelb_charge_percent=30)
+    r = run_role(tmp_path, "nut_ups", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (
+        (tmp_path / "nut/ups.conf")
+        .read_text()
+        .endswith(
+            '  desc = "UPS attached by USB"\n  ignorelb\n'
+            "  override.battery.charge.low = 30\n  override.battery.runtime.low = 0\n"
+        )
+    )

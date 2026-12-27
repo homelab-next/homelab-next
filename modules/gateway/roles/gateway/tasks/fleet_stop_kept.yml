@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# A stop file, a missing stop file directory, or the gateway's own stop flag, holds the fleet
+# stopped. A run that would move or drop the switch while it is there, or create the directory anew,
+# would start the fleet again, so it stops here, before anything is written or started.
+- name: Look for the application in place
+  ansible.builtin.stat:
+    path: "{{ gateway_dir }}/docker-compose.yml"
+  register: gateway_old_compose_stat
+
+- name: Read the application in place
+  ansible.builtin.slurp:
+    src: "{{ gateway_dir }}/docker-compose.yml"
+  register: gateway_old_compose
+  when: gateway_old_compose_stat.stat.exists
+
+- name: Note the stop file directory it mounts
+  ansible.builtin.set_fact:
+    gateway_old_stop_dir: >-
+      {{ ((gateway_old_compose.content | b64decode | from_yaml).services.gateway.volumes
+          | select('match', '.*:' ~ gateway_container_fleet_stop_dir ~ ':ro$') | map('regex_replace', ':.*', '')
+          | list | first | default(''))
+         if gateway_old_compose_stat.stat.exists else '' }}
+
+- name: Look for the stop file directory it mounts
+  ansible.builtin.stat:
+    path: "{{ gateway_old_stop_dir }}"
+    follow: true  # a link to a directory is one
+  register: gateway_old_dir
+  when: gateway_old_stop_dir != ''
+
+# Only a first install creates it. A running container keeps the directory it started with, so one that
+# was removed and made again is not the one it reads until the container is restarted.
+- name: Refuse to run over a stop file directory that has gone
+  ansible.builtin.assert:
+    that: gateway_old_dir.stat.isdir | default(false)
+    quiet: true
+    fail_msg: >-
+      gateway: the stop file directory {{ gateway_old_stop_dir }} is missing or is no directory,
+      so nobody can tell here whether the fleet is meant to be stopped, and creating it here would
+      start the fleet again. Make it by hand as root (install -d -m 0755), with a file named stop in
+      it if the fleet stays stopped, and restart the gateway's container, which still has the old one.
+  when: gateway_old_stop_dir != ''
+
+- name: Look for that stop file
+  ansible.builtin.stat:
+    path: "{{ gateway_old_stop_dir }}/stop"
+    follow: false
+  register: gateway_old_stop
+  when: gateway_old_stop_dir != '' and gateway_old_stop_dir != gateway_fleet_stop_dir
+
+- name: Refuse to leave a stop file that holds the fleet
+  ansible.builtin.assert:
+    that: not gateway_old_stop.stat.exists
+    quiet: true
+    fail_msg: >-
+      gateway: the fleet is stopped by {{ gateway_old_stop_dir }}/stop, and this run would configure
+      the gateway without that file (gateway_fleet_stop_dir), which starts the fleet again. Remove
+      the file as root if the fleet may start, or keep the setting.
+  when: gateway_old_stop_dir != '' and gateway_old_stop_dir != gateway_fleet_stop_dir
+
+- name: Look for the gateway's stop flag when the run takes the fleet stop away
+  ansible.builtin.stat:
+    path: "{{ gateway_fleet_stop_flag }}"
+    follow: false
+  register: gateway_old_flag
+  when: gateway_fleet_stop_dir == ''
+
+- name: Refuse to stop reading a stop flag that is there
+  ansible.builtin.assert:
+    that: not gateway_old_flag.stat.exists
+    quiet: true
+    fail_msg: >-
+      gateway: the gateway's stop flag {{ gateway_fleet_stop_flag }} is there, and a gateway
+      configured without the fleet stop does not read it, which starts the fleet again. Start the
+      fleet first (hnx fleet start), or keep the setting.
+  when: gateway_fleet_stop_dir == ''

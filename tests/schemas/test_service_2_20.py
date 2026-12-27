@@ -22,9 +22,8 @@ DOC = yaml.safe_load((ROOT / "examples/services.yml").read_text())
 ROWS = sorted((ROOT / "modules").glob("*/registry/services.yml"))
 
 
-def test_version_is_2_20_frozen_and_additive():
-    assert CURRENT["$id"].endswith("/platform/service/2.20")
-    assert FROZEN_220 == CURRENT
+def test_2_20_is_additive_over_2_19():
+    assert FROZEN_220["$id"].endswith("/platform/service/2.20")
     assert sc.is_additive(FROZEN_219, CURRENT) == []
 
 

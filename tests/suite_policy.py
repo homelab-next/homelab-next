@@ -290,6 +290,13 @@ def is_xdist_controller(config: pytest.Config) -> bool:
     return config.pluginmanager.hasplugin("dsession")
 
 
+@pytest.hookimpl(optionalhook=True)  # the hook exists only where pytest-xdist is installed
+def pytest_configure_node(node) -> None:
+    """Tell each worker how the tests are handed out: its own ``--dist`` always reads "no"
+    (``tests/roles/conftest.py`` starts a whole file's first runs only when the file stays whole)."""
+    node.workerinput["hnx_dist"] = node.config.getoption("dist")
+
+
 def is_xdist_worker(config: pytest.Config) -> bool:
     return hasattr(config, "workerinput")
 

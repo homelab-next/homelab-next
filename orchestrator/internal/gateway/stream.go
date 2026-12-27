@@ -105,6 +105,8 @@ func (r *relay) end(why string, callerGone bool, u tokenUsage) result {
 		return res
 	}
 	res := result{answered: true, status: http.StatusOK, usage: u, ttft: r.ttft}
+	// before the last of the reply goes out: the run's next call sees what this one spent
+	r.cl.replying(u)
 	if !callerGone {
 		r.cl.mark.stamp() // the last of the reply follows: an error event, or [DONE]
 	}

@@ -242,11 +242,12 @@ class OpenAICompat:
         except (KeyError, TypeError, ValueError) as exc:
             raise InferenceError("systemone: unexpected shape") from exc
 
-    def _fields_json(
-        self, path: str, body: dict[str, Any], fields: Sequence[tuple[str, str]]
-    ) -> dict[str, Any]:
+    def post_fields(
+        self, path: str, body: Mapping[str, Any], fields: Sequence[tuple[str, str]]
+    ) -> tuple[int, Any, bytes]:
         """POST ``body`` to ``path`` over :mod:`http.client` with ``fields`` added as header
-        fields; no redirect is followed (a 3xx is an error), the reply is read bounded."""
+        fields, and return the status, the reply's header fields and its body, whatever the
+        status; no redirect is followed and the reply is read bounded."""
         parts = urllib.parse.urlsplit(self._base + path)
         check_header_fields(fields)
         conn = open_connection(parts, self._timeout)
@@ -270,11 +271,18 @@ class OpenAICompat:
                 raw = read_bounded(resp, self.max_bytes)
             except ResponseTooLarge as exc:
                 raise InferenceError(f"{path}: {exc}", path=path) from None
-            status = resp.status
+            status, got = resp.status, resp.headers
         except (http.client.HTTPException, OSError) as exc:
             raise InferenceError(f"transport error: {type(exc).__name__}", path=path) from exc
         finally:
             conn.close()
+        return status, got, raw
+
+    def _fields_json(
+        self, path: str, body: dict[str, Any], fields: Sequence[tuple[str, str]]
+    ) -> dict[str, Any]:
+        """:meth:`post_fields`, the reply decoded; a status of 300 or more is an error."""
+        status, _, raw = self.post_fields(path, body, fields)
         if status >= 300:
             detail, code = _error_parts(raw[:4096])
             raise InferenceError(

@@ -22,7 +22,7 @@ version: 0.1.0
 origin: {kind: in-tree}
 product:
   name: jellyfin
-  version: "12.1"
+  version: "12.4"
 licence:
   kind: open-source
   spdx: GPL-2.0-only
@@ -77,7 +77,7 @@ not_state:
   - {id: restoring, path: config.restoring, reason: "a restore's staging directory, gone when the restore ends"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
-  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, the config is exported, then it converges (the server migrates its own databases on first start with a newer version)"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest): the role's upgrade hook validates and records it, then it converges; the converge takes a checked copy of the config, with the server stopped, before the newer server first starts and migrates its database"}
   remove:
     playbook: playbooks/remove.yml
     export_first: true

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Upgrade the runner of the UPS plan
+  hosts: mod_ups_ups_host
+  become: true
+  tasks:
+    - name: Validate the upgrade
+      ansible.builtin.include_role:
+        name: ups_shutdown
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: ups_shutdown

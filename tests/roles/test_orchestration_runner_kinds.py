@@ -33,6 +33,7 @@ from test_orchestration_role import (
     SECRETS,
     fake_binary,
     registry,
+    sha,
     tree_text,
     vars_for,
 )
@@ -106,11 +107,13 @@ def normalised(tmp: Path, path: Path) -> str:
 def test_a_controller_configured_as_before_renders_the_same_configuration(tmp_path, case):
     """The golden files are the template's output before ``orchestration_runner_kind`` existed
     (the exec runner alone: the smoke session, and job units behind the dispatcher with a gateway
-    and events). Neither case sets a new variable, and each must still match byte for byte."""
+    and events). Neither case sets a new variable but the fleet stop's directory, the one setting
+    since then that is on by default: without it each must still match byte for byte, and with it
+    only the lines about it are new."""
     binary = fake_binary(tmp_path)
-    kw = {}
+    kw = {"orchestration_fleet_stop_dir": ""}
     if case == "exec-dispatch":
-        kw = dispatch_vars(tmp_path)
+        kw |= dispatch_vars(tmp_path)
         site_profiles(tmp_path, JOB_AGENTS)
     v = vars_for(tmp_path, binary, **kw)
     r = run_role(tmp_path, ROLE, "main", v, env=ENV)
@@ -127,6 +130,17 @@ def test_a_controller_configured_as_before_renders_the_same_configuration(tmp_pa
         if os.environ.get("HNX_WRITE_GOLDEN") == "orchestration":
             golden.write_text(got)
         assert got == golden.read_text(), f"{name} differs from {golden.name}"
+    stop_dir = tmp_path / "etc" / "fleet-stop"
+    r = run_role(
+        tmp_path, ROLE, "main", v | {"orchestration_fleet_stop_dir": str(stop_dir)}, env=ENV
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    old = (GOLDEN / f"orchestration.{case}.controller.yaml").read_text().splitlines()
+    new = normalised(tmp_path, etc / "controller.yaml").splitlines()
+    assert [line for line in new if line not in old] == [
+        'fleet_stop_file: "/T/etc/fleet-stop/stop"'
+    ]
+    assert [line for line in new if line in old] == old
 
 
 # ------------------------------------------------------------- the runner chosen per profile
@@ -625,3 +639,113 @@ def test_the_status_hubs_token_is_its_own_secret(tmp_path):
     ]
     got = run_cases(tmp_path, ROLE, "validate", v, cases, parallel=True)
     assert [failed for failed, _ in got] == [False, True, True, True], got
+
+
+# ------------------------------------------------------- run tokens and the budget backstop
+RUN_KEYS = {"K1": "run-key-one-" + "1" * 30, "K2": "run-key-two-" + "2" * 30}
+USAGE_KEY = "usage-reader-" + "u" * 30
+
+
+def run_ref(name: str) -> str:
+    return "secret:orchestration/run/name".replace("name", name)
+
+
+def run_key_vars(*kids: str, usage: bool = True) -> dict:
+    over = {
+        "orchestration_run_token_keys": [{"kid": k, "secret": run_ref(k.lower())} for k in kids]
+    }
+    if usage:
+        over |= {
+            "orchestration_run_usage_gateway_url": "https://llm.example.internal",
+            "orchestration_run_usage_key_ref": run_ref("usage"),
+        }
+    return over
+
+
+def run_key_env() -> dict:
+    keys = {**RUN_KEYS, "USAGE": USAGE_KEY}
+    return {**agent_env(), **{f"HNX_SECRET_ORCHESTRATION_RUN_{k}": v for k, v in keys.items()}}
+
+
+def test_run_tokens_and_the_backstop_render_their_keys_as_the_units_credentials(tmp_path):
+    v = profile_vars(tmp_path, **run_key_vars("K1", "K2"))
+    r = run_role(tmp_path, ROLE, "main", v, env=run_key_env(), verbose=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    cfg = yaml.safe_load((etc / "controller.yaml").read_text())
+    creds = "/run/credentials/hnx-orchestrator.service/"
+    assert cfg["run_tokens"] == {
+        "gateway": {
+            "signing_kid": "K1",
+            "keys": {k: {"file": f"{creds}run-token-{k}"} for k in ("K1", "K2")},
+        }
+    }
+    assert cfg["run_usage"] == {
+        "gateway_url": "https://llm.example.internal",
+        "key": {"file": creds + "run-usage-key"},
+    }
+    # the check outside the unit has no credential to read
+    check = yaml.safe_load((etc / "controller.check.yaml").read_text())
+    assert "run_tokens" not in check and "run_usage" not in check
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    files = {"run-token-K1": "K1", "run-token-K2": "K2"}
+    for name, kid in files.items():
+        path = etc / f"{name}.key"
+        assert f"LoadCredential={name}:{path}" in unit
+        assert path.read_text() == RUN_KEYS[kid] + "\n"
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
+    assert f"LoadCredential=run-usage-key:{etc}/run-usage.key" in unit
+    assert (etc / "run-usage.key").read_text() == USAGE_KEY + "\n"
+    for secret in (*RUN_KEYS.values(), USAGE_KEY):
+        assert secret not in r.stdout + r.stderr + unit + (etc / "controller.yaml").read_text()
+    again = run_role(tmp_path, ROLE, "main", v, env=run_key_env())
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    # the rotation's end and the backstop off: their files go with their settings
+    after = {**v, **run_key_vars("K2", usage=False)}
+    after |= {"orchestration_run_usage_gateway_url": "", "orchestration_run_usage_key_ref": ""}
+    r = run_role(tmp_path, ROLE, "main", after, env=run_key_env())
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.name for p in etc.glob("run-*")) == ["run-token-K2.key"]
+    assert "run-token-K1" not in (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+
+
+def test_a_rotated_out_run_key_stays_until_the_unit_is_up_without_it(tmp_path):
+    v = profile_vars(tmp_path, **run_key_vars("K1", "K2"))
+    r = run_role(tmp_path, ROLE, "main", v, env=run_key_env())
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = Path(fake(tmp_path / "refuses-src", "import sys\nsys.exit(1)\n"))
+    broken = {
+        **v,
+        **run_key_vars("K2"),
+        "orchestration_binary": str(refuses),
+        "orchestration_binary_sha256": sha(refuses),
+    }
+    r = run_role(tmp_path, ROLE, "main", broken, env=run_key_env())
+    assert r.returncode != 0, r.stdout
+    # it got past the configuration: the incoming controller is what refused it
+    assert "Have the controller check" in r.stdout or "agents.yml" in r.stdout, r.stdout
+    # the unit and the configuration still name K1, so the next restart needs its file
+    etc = tmp_path / "etc" / "orchestration"
+    assert "run-token-K1" in (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    assert (etc / "run-token-K1.key").read_text() == RUN_KEYS["K1"] + "\n"
+
+
+BAD_RUN = [
+    ("three_keys", run_key_vars("K1", "K2", "K3")),
+    ("one_ref_twice", {"orchestration_run_token_keys": [{"kid": k, "secret": run_ref("k1")} for k in ("a", "b")]}),
+    ("a_callers_token", {"orchestration_run_token_keys": [{"kid": "a", "secret": "secret:orchestration/jobs-token"}]}),
+    ("a_kid_with_a_slash", {"orchestration_run_token_keys": [{"kid": "a/b", "secret": run_ref("k1")}]}),
+    ("usage_without_a_key", {"orchestration_run_usage_gateway_url": "https://llm.example.internal"}),
+    ("a_key_without_a_url", {"orchestration_run_usage_key_ref": run_ref("usage")}),
+    ("usage_over_plain_http", {**run_key_vars(), "orchestration_run_usage_gateway_url": "http://llm.example.internal"}),
+    ("tokens_on_the_exec_runner", {**run_key_vars("K1"), "orchestration_runner_kind": "exec",
+                                   "orchestration_agent_profiles": []}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("case,over", BAD_RUN, ids=[c for c, _ in BAD_RUN])
+def test_malformed_run_token_settings_are_refused_before_a_file_is_written(tmp_path, case, over):
+    v = profile_vars(tmp_path, **over)
+    r = run_role(tmp_path, ROLE, "main", v, env=run_key_env())
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "etc" / "orchestration").exists()

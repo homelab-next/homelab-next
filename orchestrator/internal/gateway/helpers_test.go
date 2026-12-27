@@ -147,6 +147,7 @@ type fixture struct {
 	usage    string
 	usageLog *UsageLog // the fixture's own, also when an option replaces it
 	gw       *httptest.Server
+	server   *Server // behind gw
 	cfg      map[string]any
 
 	inflight atomic.Int64 // gateway handlers running: waitIdle waits for them
@@ -241,7 +242,8 @@ func newFixtureOpts(t *testing.T, opt func(*Options), edit ...func(cfg map[strin
 	if opt != nil {
 		opt(&o)
 	}
-	f.gw = httptest.NewServer(f.track(New(o)))
+	f.server = New(o)
+	f.gw = httptest.NewServer(f.track(f.server))
 	t.Cleanup(f.gw.Close)
 	return f
 }

@@ -1,0 +1,26 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+{{ ups_shutdown_marker }}; local changes are overwritten.
+[Unit]
+Description=This host's part of the UPS shutdown plan (ADR-0042){{ '' if ups_shutdown_act | bool else ': dry run' }}
+After=network-online.target
+Wants=network-online.target
+# started before the guests' units, so stopped after them at shutdown: the host stays logged in to upsd
+# (and the monitor keeps waiting) until the guests are down
+Before=pve-guests.service libvirt-guests.service
+
+[Service]
+Type=simple
+ExecStart={{ ups_shutdown_hnx_bin }} recovery ups run --config {{ ups_shutdown_config_file }}
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+{% if not (ups_shutdown_act | bool) %}
+# act is off: the file system is read-only to it as well
+ProtectSystem=strict
+CapabilityBoundingSet=
+{% endif %}
+
+[Install]
+WantedBy=multi-user.target
