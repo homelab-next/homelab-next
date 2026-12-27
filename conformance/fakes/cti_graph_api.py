@@ -44,7 +44,7 @@ FORMS = {
     "sha256": "hash:sha256",
 }
 _LIFT = re.compile(r"[a-z][a-z0-9:]*|syn:tag=[a-z0-9._]+")
-_ADD = re.compile(r"\[\s*([a-z][a-z0-9:]*)=([^\]\s]+)\s*\]")
+_ADD = re.compile(r"\[\s*([a-z][a-z0-9:]*)=([^\[\]\s]+)\s*\]")
 
 
 class StandInGraph(LoopbackAPI):
