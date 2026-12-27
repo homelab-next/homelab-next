@@ -26,7 +26,6 @@
     }
   ],
   "notes": [
-    "no plan finds a gateway's or a broker's fleet-stop point by itself: name its host with --stop-point"
   ],
   "ups": [
     {

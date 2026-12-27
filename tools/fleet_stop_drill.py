@@ -26,9 +26,10 @@ three services) and ``--agent-uid`` (the agents' side): the broker knows a calle
 the operator's relay is root.  Without them everything runs as one user, the broker is stopped by
 its stop file alone, and what needs a second uid is COULD NOT MEASURE, never a pass.
 
-A redeploy here is each role's own task that creates the stop directory and its
-``fleet_stop_kept.yml``, run by ansible-playbook over the drill's directories, then the process
-started again: no installed unit, no systemd, no container.
+A redeploy here is each role's own task that creates the stop directory, its
+``fleet_stop_kept.yml`` and the file it hands its service (configuration, compose file, unit), run
+twice by ansible-playbook over the drill's directories, then each process started again with the
+switch that file passes: no installed unit, no systemd, no container.
 
 The 15 s of decision 11 are measured from the start of the stop command.  The same probes are
 timed before the stop; where that control round was slow, a late answer is COULD NOT MEASURE.
@@ -46,6 +47,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import secrets
 import shutil
 import signal
@@ -68,7 +70,6 @@ from homelabnext.recovery import service_drill  # noqa: E402
 
 LOOPBACK = controller_harness.LOOPBACK
 GATEWAY_SPEC = REPO / "compose/lab-in-a-box/config/llm-gateway-conformance/gateway.yml"
-FAKE_UPSTREAM = REPO / "conformance/fakes/openai_server.py"
 UPSTREAM_PORT = 8000  # the conformance spec's own
 UPSTREAM_MODELS = (
     "conformance-chat",
@@ -81,6 +82,33 @@ LIMIT_S = 15.0
 #: a control round of the probes slower than this makes a late answer the machine's
 SLOW_CONTROL_S = 3.0
 UP_S = 60.0
+#: every route the gateway serves a caller's key on (orchestrator/internal/gateway, server.go and
+#: messages.go; tests/test_fleet_stop_drill.py holds this list to them): a stopped fleet answers an
+#: agent's key 403 fleet_stopped on each
+_TURN = [{"role": "user", "content": "drill"}]
+_ANTHROPIC = {"anthropic-version": "2023-06-01"}
+_MESSAGES = {"model": "fast-classifier", "max_tokens": 16, "messages": _TURN}
+AGENT_ROUTES = (
+    ("POST", "/v1/chat/completions", {"model": "fast-classifier", "messages": _TURN}, {}),
+    ("POST", "/v1/messages", _MESSAGES, _ANTHROPIC),
+    ("POST", "/v1/messages/count_tokens", _MESSAGES, _ANTHROPIC),
+    ("POST", "/v1/embeddings", {"model": "embedder", "input": "drill"}, {}),
+    ("POST", "/v1/systemone", {"model": "fast-classifier", "input": "drill"}, {}),
+    ("GET", "/v1/models", None, {}),
+    ("GET", "/v1/models", None, _ANTHROPIC),
+    ("GET", "/v1/usage?start=0&end=1", None, {}),
+    ("GET", "/metrics", None, {}),
+)
+#: the fake upstream, answering every chat with this run's own word: a reply that carries it came
+#: from this process and not from whatever else listens on the port
+UPSTREAM = """
+import sys, threading
+sys.path.insert(0, sys.argv[1])
+from conformance.fakes.openai_server import FakeOpenAIServer
+FakeOpenAIServer(models=sys.argv[6:], default_reply=sys.argv[3], host=sys.argv[4],
+                 port=int(sys.argv[5])).start()
+threading.Event().wait()
+"""
 RUNS = 3  # with a concurrency of 2: two running, one queued
 
 PASS, FAIL, UNMEASURED = "PASS", "FAIL", "COULD NOT MEASURE"
@@ -153,9 +181,11 @@ def check(ok: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-def http(method: str, url: str, token: str | None = None, body=None) -> tuple[int, dict]:
+def http(
+    method: str, url: str, token: str | None = None, body=None, headers=None
+) -> tuple[int, dict]:
     """``(status, JSON object)``; 0 where nothing answered."""
-    req = urllib.request.Request(url, method=method)
+    req = urllib.request.Request(url, method=method, headers=headers or {})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     if body is not None:
@@ -204,6 +234,9 @@ class Drill:
         self.control_s = 0.0
         self.seconds: dict[str, float] = {}
         self.left: dict[str, str] = {}
+        self.nonce = f"drill-{secrets.token_hex(8)}"
+        #: the stop file each service is started with; a redeploy takes it from what the role rendered
+        self.switch: dict[str, Path | None] = dict(self.stop_files)
         self.running: list[str] = []
 
     # ---------------------------------------------------------------- setting up
@@ -358,7 +391,31 @@ class Drill:
             check(time.monotonic() < end, f"{what}: not within {seconds:.0f} s")
             time.sleep(0.1)
 
+    def start_upstream(self) -> None:
+        self.spawn(
+            "upstream",
+            [sys.executable, "-I", "-c", UPSTREAM, str(REPO), str(self.work) + "/", self.nonce,
+             LOOPBACK, str(UPSTREAM_PORT), *UPSTREAM_MODELS],
+        )  # fmt: skip
+
+        def answers() -> bool:
+            check(
+                self.procs["upstream"].poll() is None,
+                f"the fake upstream exited: is something else on port {UPSTREAM_PORT}?",
+            )
+            body = {"model": UPSTREAM_MODELS[0], "messages": _TURN}
+            url = f"http://{LOOPBACK}:{UPSTREAM_PORT}/v1/chat/completions"
+            return self.nonce in json.dumps(http("POST", url, body=body)[1])
+
+        self.wait("the fake upstream's own answer", answers)
+
     def start_controller(self) -> None:
+        path = self.controller_dir / "controller.yaml"
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+        cfg.pop("fleet_stop_file", None)
+        if self.switch["controller"]:
+            cfg["fleet_stop_file"] = str(self.switch["controller"])
+        path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
         self.spawn(
             "controller",
             [
@@ -371,14 +428,12 @@ class Drill:
         self.wait("the controller", lambda: http("GET", f"{self.api}/healthz")[0] == 200)
 
     def start_gateway(self) -> None:
-        self.spawn(
-            "gateway",
-            [str(self.gateway), "-config", str(self.gateway_config), "-conformance",
-             "-listen", f"{LOOPBACK}:{self.gw_port}", "-usage", str(self.usage),
-             "-fleet-stop-file", str(self.stop_files["gateway"]),
-             "-fleet-stop-flag", str(self.gateway_flag)],
-            self.gateway_env,
-        )  # fmt: skip
+        argv = [str(self.gateway), "-config", str(self.gateway_config), "-conformance",
+                "-listen", f"{LOOPBACK}:{self.gw_port}", "-usage", str(self.usage),
+                "-fleet-stop-flag", str(self.gateway_flag)]  # fmt: skip
+        if self.switch["gateway"]:
+            argv += ["-fleet-stop-file", str(self.switch["gateway"])]
+        self.spawn("gateway", argv, self.gateway_env)
         self.wait("the gateway", lambda: http("GET", f"{self.gw}/healthz")[0] == 200)
 
     def start_broker(self) -> None:
@@ -386,12 +441,12 @@ class Drill:
             self.socket.unlink()
         argv = [sys.executable, "-m", "homelabnext.cli", "broker", "serve",
                 "--manifest", str(self.manifest), "--state", str(self.broker_state),
-                "--socket", str(self.socket),
-                "--fleet-stop-file", str(self.stop_files["broker"])]  # fmt: skip
+                "--socket", str(self.socket)]  # fmt: skip
         if self.two_uids:
             group = grp.getgrgid(self.agent_gid).gr_name
             argv += ["--socket-mode", "660", "--socket-group", group]
-        self.spawn("broker", argv)
+        switch = self.switch["broker"]  # as the role's unit passes it
+        self.spawn("broker", argv, {"HNX_BROKER_FLEET_STOP_FILE": str(switch or "")})
         self.wait("the broker", lambda: bool(self.broker_ask("actions")))  # refused, while stopped
 
     def start_all(self) -> None:
@@ -404,12 +459,32 @@ class Drill:
             self.kill(name)
         self.start_all()
 
+    def end_sleepers(self) -> None:
+        """Each fake runtime is in a process group of its own, so ending the controller leaves it.
+        Only a process whose command line still names this run's sleeper is ended."""
+        sleeper = str(self.work / "controller" / "sleeper.py")
+        pids = self.work / "controller" / "pids"
+        seen = {int(p.name) for p in pids.iterdir() if p.name.isdigit()} if pids.is_dir() else set()
+        # one started and not yet past its own first line has no file in pids
+        for pid in seen | set(processes_naming(sleeper)):
+            if pid in processes_naming(sleeper):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+
     def close(self) -> None:
-        for name in list(self.procs):
+        for name in sorted(self.procs, key=lambda n: n != "controller"):  # it starts sleepers
             self.kill(name)
+        self.end_sleepers()
         for d in self.stop_dirs.values():
             with contextlib.suppress(OSError):
                 d.chmod(0o755)
+
+    def left_behind(self, seconds: float = 10.0) -> list[int]:
+        """The processes that still name this run's work directory."""
+        end = time.monotonic() + seconds
+        while (left := processes_naming(f"{self.work}/")) and time.monotonic() < end:
+            time.sleep(0.1)
+        return left
 
     # ---------------------------------------------------------------- probes
     def agent(self, request: dict) -> str:
@@ -467,11 +542,20 @@ class Drill:
         }
         return http("POST", f"{self.api}/jobs", token, body)
 
-    def model_call(self, key: str) -> tuple[int, str]:
-        body = {"model": "fast-classifier", "messages": [{"role": "user", "content": "drill"}]}
-        status, doc = http("POST", f"{self.gw}/v1/chat/completions", key, body)
+    def model_call(self, key: str, route: tuple = AGENT_ROUTES[0]) -> tuple[int, str, dict]:
+        method, path, body, headers = route
+        status, doc = http(method, f"{self.gw}{path}", key, body, headers)
         error = doc.get("error")
-        return status, str(error.get("code", "")) if isinstance(error, dict) else ""
+        return status, str(error.get("code", "")) if isinstance(error, dict) else "", doc
+
+    def key_refused(self, name: str, key: str) -> str:
+        """Empty where every route refuses ``key`` as stopped; else what one of them answered."""
+        for route in AGENT_ROUTES:
+            status, code, _ = self.model_call(key, route)
+            if (status, code) != (403, "fleet_stopped"):
+                how = " (Anthropic)" if route[3] else ""
+                return f"the key {name} on {route[0]} {route[1]}{how}: HTTP {status} {code!r}"
+        return ""
 
     def states(self) -> list[str]:
         return [
@@ -498,8 +582,7 @@ class Drill:
         status, doc = self.submit(self.admin_token)
         check((status, doc.get("reason")) == (503, "fleet_stopped"), f"a submit: HTTP {status}")
         for name, key in self.agent_keys.items():
-            got = self.model_call(key)
-            check(got == (403, "fleet_stopped"), f"the key {name}: {got}")
+            check(not (problem := self.key_refused(name, key)), problem)
 
     # ---------------------------------------------------------------- in flight, control, stop
     def in_flight(self) -> None:
@@ -522,10 +605,16 @@ class Drill:
         self.request_id = reply["result"]["request_id"]
         begin = time.monotonic()
         for name, key in self.optional_keys.items():
-            status, code = self.model_call(key)
-            check(status == 200, f"control: the key {name} before the stop: {status} {code}")
+            for route in AGENT_ROUTES[:2]:  # chat and Messages
+                status, _, doc = self.model_call(key, route)
+                check(
+                    status == 200, f"control: {name} on {route[1]} before the stop: HTTP {status}"
+                )
+                check(self.nonce in json.dumps(doc), f"control: {route[1]}: not the fake's answer")
         for name, key in self.agent_keys.items():
-            check(self.model_call(key)[1] != "fleet_stopped", f"control: {name} is stopped already")
+            for route in AGENT_ROUTES:
+                code = self.model_call(key, route)[1]
+                check(code != "fleet_stopped", f"control: {name} is stopped already")
         reply = self.broker_ask("call", action="service.status", target="svc:web", params={})
         check(reply.get("ok") is True, f"control: a broker call before the stop: {reply}")
         self.states()
@@ -595,9 +684,8 @@ class Drill:
 
     def _left_agent_keys(self) -> str:
         for name, key in self.agent_keys.items():
-            got = self.model_call(key)
-            if got != (403, "fleet_stopped"):
-                return f"the key {name}: {got}"
+            if problem := self.key_refused(name, key):
+                return problem
         return "" if self.agent_keys else "the rendered gateway has no agent key"
 
     def _left_broker(self) -> str:
@@ -647,7 +735,8 @@ class Drill:
         return self.within("submits-refused")
 
     def agent_keys_refused(self, begin: float) -> str:
-        return f"keys {sorted(self.agent_keys)}: " + self.within("agent-keys-refused")
+        note = self.within("agent-keys-refused")
+        return f"keys {sorted(self.agent_keys)} on {len(AGENT_ROUTES)} routes: {note}"
 
     def agent_broker_calls_refused(self, begin: float) -> str:
         how = "the relay" if self.two_uids else "the stop file alone"
@@ -657,8 +746,7 @@ class Drill:
     def optional_key_refused(self, begin: float) -> str:
         check(bool(self.optional_keys), "the rendered gateway has no key with run_binding optional")
         for name, key in self.optional_keys.items():
-            got = self.model_call(key)
-            check(got == (403, "fleet_stopped"), f"the key {name}: {got}")
+            check(not (problem := self.key_refused(name, key)), problem)
         return f"keys {sorted(self.optional_keys)}: 403 fleet_stopped, 200 before the stop"
 
     def telemetry_and_operator_reads_work(self, begin: float) -> str:
@@ -745,55 +833,76 @@ class Drill:
             f.touch()
         for name in ("controller", "gateway", "broker"):
             self.kill(name)
-        stripped = self._redeploy()
-        check(all(f.exists() for f in self.stop_files.values()), "the redeploy removed a stop file")
-        self.start_all()
-        self.all_stopped()
-        for role in ("controller", "gateway"):
-            switches = {h.get("switch") for h in self.held(role).get("held_by", [])}
-            check(switches == {"stop-file", "stop-flag"}, f"the {role} is held by {switches}")
-        note = "each role's stop-directory task and fleet_stop_kept.yml, then the process again"
+        try:
+            stripped = self._redeploy()
+            kept = all(f.exists() for f in self.stop_files.values())
+            check(kept, "the redeploy removed a stop file")
+            self.start_all()  # with the switch each rendered file passes, if it passes one
+            self.all_stopped()
+            both = {"stop-file", "stop-flag"}
+            for role in ("controller", "gateway", "broker"):
+                if role == "broker" and not self.two_uids:
+                    continue  # no flag: it is stopped by the file alone, and all_stopped saw that
+                doc = self.relay("health") if role == "broker" else self.held(role)
+                switches = {h.get("switch") for h in doc.get("held_by", [])}
+                check(switches == both, f"the {role} is held by {switches}")
+            for role, path in self.switch.items():
+                check(path == self.stop_files[role], f"the {role}'s rendered file passes {path}")
+        finally:  # the next check needs all three running, on the drill's own switches
+            if self.switch != self.stop_files or "broker" not in self.procs:
+                self.switch = dict(self.stop_files)
+                self.restart_all()
+        note = "each role's stop-directory task, fleet_stop_kept.yml and rendered service file"
         return note + (f" ({stripped})" if stripped else "")
 
     def _redeploy(self) -> str:
-        """The stand-in for a redeploy: each role's own two task files over the drill's paths."""
+        """The stand-in for a redeploy, run twice (the install, then the redeploy over it): each
+        role's own task files and the file it hands its service (the controller's configuration,
+        the gateway's compose file, the broker's unit) over the drill's paths.  The switch each
+        service is started with next is read from those files."""
         w = self.work / "redeploy"
-        (w / "compose").mkdir(parents=True)
-        (w / "systemd").mkdir()
-        compose = {"services": {"gateway": {"volumes": [
-            f"{self.stop_dirs['gateway']}:/etc/llm-gateway-fleet-stop:ro"]}}}  # fmt: skip
-        (w / "compose" / "docker-compose.yml").write_text(yaml.safe_dump(compose))
-        (w / "systemd" / "hnx-broker.service").write_text(
-            f"[Service]\nEnvironment=HNX_BROKER_FLEET_STOP_FILE={self.stop_files['broker']}\n"
-        )
+        for part in ("compose", "systemd", "etc"):
+            (w / part).mkdir(parents=True)
         owner = pwd.getpwuid(self.uid).pw_name
         group = grp.getgrgid(self.gid).gr_name
         variables = {
             "ansible_python_interpreter": sys.executable,
-            "orchestration_config_dir": str(self.controller_dir),
+            "ansible_host": "drill.example.com",
+            "orchestration_logical_id": "orchestrator",
+            "orchestration_config_dir": str(w / "etc"),
             "orchestration_fleet_stop_dir": str(self.stop_dirs["controller"]),
-            "orchestration_fleet_stop_file": str(self.stop_files["controller"]),
             "orchestration_owner": owner,
             "orchestration_owner_group": group,
+            "gateway_logical_id": "inference",
+            "gateway_image": f"localhost/hnx-llm-gateway:drill@sha256:{'0' * 64}",
             "gateway_dir": str(w / "compose"),
+            "gateway_data_root": str(w / "data"),
             "gateway_owner": owner,
             "gateway_fleet_stop_dir": str(self.stop_dirs["gateway"]),
-            "gateway_container_fleet_stop_dir": "/etc/llm-gateway-fleet-stop",
-            "gateway_fleet_stop_flag": str(self.gateway_flag),
+            "broker_logical_id": "broker",
             "broker_systemd_dir": str(w / "systemd"),
             "broker_fleet_stop_dir": str(self.stop_dirs["broker"]),
         }
-        roles = {
-            "orchestration": (REPO / "modules/orchestration/roles/orchestration/tasks", "fleet_stop_dir.yml"),
-            "gateway": (REPO / "modules/gateway/roles/gateway/tasks", "main.yml"),
-            "broker": (REPO / "ansible/roles/broker/tasks", "main.yml"),
-        }  # fmt: skip
+        controller = REPO / "modules/orchestration/roles/orchestration"
+        gateway = REPO / "modules/gateway/roles/gateway"
+        broker = REPO / "ansible/roles/broker"
+        compose_app = REPO / "ansible/roles/compose_app"
         tasks, stripped = [], ""
-        for role, (where, source) in roles.items():
-            tasks.append({"ansible.builtin.include_tasks": str(where / "fleet_stop_kept.yml")})
+        for role_dir in (controller, gateway, broker, compose_app):
+            for part in ("defaults", "vars"):
+                if (values := role_dir / part / "main.yml").is_file():
+                    tasks.append({"ansible.builtin.include_vars": {"file": str(values)}})
+        for role, where, source in (
+            ("orchestration", controller, "fleet_stop_dir.yml"),
+            ("gateway", gateway, "main.yml"),
+            ("broker", broker, "main.yml"),
+        ):
+            tasks.append(
+                {"ansible.builtin.include_tasks": str(where / "tasks/fleet_stop_kept.yml")}
+            )
             found = [
                 t
-                for t in yaml.safe_load((where / source).read_text(encoding="utf-8"))
+                for t in yaml.safe_load((where / "tasks" / source).read_text(encoding="utf-8"))
                 if t.get("name") == "Create the fleet stop's directory"
             ]
             check(len(found) == 1, f"{role}: {len(found)} tasks create the stop directory")
@@ -802,18 +911,41 @@ class Drill:
                 del found[0]["ansible.builtin.file"]["group"]
                 stripped = f"not root: the {role}'s directory task ran without its owner and group"
             tasks += found
+
+        def render(source: Path, dest: str) -> dict:
+            args = {"src": str(source), "dest": str(w / dest), "mode": "0644"}
+            return {"ansible.builtin.template": args}
+
+        compose_vars = {
+            f"compose_app_{k}": f"{{{{ gateway_app.compose_app_{k} }}}}"
+            for k in ("name", "dir", "spec")
+        }
+        tasks += [
+            render(controller / "templates/controller.yaml.j2", "etc/controller.yaml"),
+            render(broker / "templates/hnx-broker.service.j2", "systemd/hnx-broker.service"),
+            {"ansible.builtin.include_tasks": str(gateway / "tasks/app.yml")},
+            {"ansible.builtin.set_fact": compose_vars},
+            render(compose_app / "templates/compose.yml.j2", "compose/docker-compose.yml"),
+        ]
         play = [
             {"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tasks}
         ]
         (w / "play.yml").write_text(yaml.safe_dump(play, sort_keys=False))
         (w / "vars.json").write_text(json.dumps(variables))
-        r = subprocess.run(
-            ["ansible-playbook", "-i", "localhost,", "-e", f"@{w / 'vars.json'}", str(w / "play.yml")],
-            capture_output=True, text=True, cwd=w, timeout=600,
-            env=dict(os.environ, ANSIBLE_CONFIG=str(REPO / "ansible/ansible.cfg"),
-                     ANSIBLE_HOME=str(w / ".ansible"), ANSIBLE_NOCOLOR="1"),
-        )  # fmt: skip
-        check(r.returncode == 0, f"the redeploy's playbook: {(r.stdout + r.stderr)[-1500:]}")
+        argv = ["ansible-playbook", "-i", "localhost,", "-e", f"@{w / 'vars.json'}"]
+        env = dict(
+            os.environ,
+            ANSIBLE_CONFIG=str(REPO / "ansible/ansible.cfg"),
+            ANSIBLE_HOME=str(w / ".ansible"),
+            ANSIBLE_NOCOLOR="1",
+        )
+        for run in ("install", "redeploy"):
+            r = subprocess.run(
+                [*argv, str(w / "play.yml")],
+                capture_output=True, text=True, cwd=w, timeout=600, env=env,
+            )  # fmt: skip
+            check(r.returncode == 0, f"the {run}'s playbook: {(r.stdout + r.stderr)[-4000:]}")
+        self.switch = rendered_switches(w)
         return stripped
 
     def unreadable_stop_file_reads_stopped(self, begin: float) -> str:
@@ -834,8 +966,7 @@ class Drill:
                     check(reply.get("reason") == "fleet_stopped", f"a submit: HTTP {status}")
                 if role == "gateway":
                     for name, key in self.agent_keys.items():
-                        got = self.model_call(key)
-                        check(got == (403, "fleet_stopped"), f"the key {name}: {got}")
+                        check(not (problem := self.key_refused(name, key)), problem)
                 reasons = sorted({h.get("reason") for h in doc.get("held_by", [])})
                 said.append(f"{role}" + (f" ({', '.join(reasons)})" if reasons else ""))
             finally:
@@ -847,12 +978,7 @@ class Drill:
         results: dict[str, tuple[str, str]] = {}
         try:
             self.prepare()
-            self.spawn(
-                "upstream",
-                [sys.executable, "-I", str(FAKE_UPSTREAM), "--host", LOOPBACK,
-                 "--port", str(UPSTREAM_PORT),
-                 *(a for m in UPSTREAM_MODELS for a in ("--model", m))],
-            )  # fmt: skip
+            self.start_upstream()
             self.start_all()
             self.in_flight()
             begin = time.monotonic()
@@ -873,7 +999,58 @@ class Drill:
             except Exception as exc:  # one check's failure is not another's
                 results[name] = (FAIL, f"{type(exc).__name__}: {exc}")
             say(name, *results[name])
+        upstream = self.procs.get("upstream")
+        if upstream is not None and upstream.poll() is not None:
+            results["upstream"] = (FAIL, f"the fake upstream exited {upstream.returncode}")
+            say("upstream", *results["upstream"])
         return results
+
+
+def processes_naming(text: str) -> list[int]:
+    """The other processes whose command line holds ``text``."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and int(entry.name) != os.getpid():
+            with contextlib.suppress(OSError):
+                if text.encode() in (entry / "cmdline").read_bytes():
+                    found.append(int(entry.name))
+    return found
+
+
+def rendered_switches(w: Path) -> dict[str, Path | None]:
+    """The stop file each rendered service file passes to its service; None where it passes none."""
+    controller = yaml.safe_load((w / "etc/controller.yaml").read_text(encoding="utf-8"))
+    compose = yaml.safe_load((w / "compose/docker-compose.yml").read_text(encoding="utf-8"))
+    gateway = compose["services"]["gateway"]
+    command = gateway["command"]
+    inside = None
+    if "-fleet-stop-file" in command:
+        inside = Path(command[command.index("-fleet-stop-file") + 1])
+    mounted = None
+    for volume in gateway.get("volumes", []):
+        host, target, *_ = volume.split(":")
+        if inside is not None and str(inside.parent) == target:
+            mounted = Path(host) / inside.name
+    unit = (w / "systemd/hnx-broker.service").read_text(encoding="utf-8")
+    passed = re.search(r"^Environment=HNX_BROKER_FLEET_STOP_FILE=(\S+)$", unit, re.M)
+    named = controller.get("fleet_stop_file")
+    return {
+        "controller": Path(named) if named else None,
+        "gateway": mounted,
+        "broker": Path(passed[1]) if passed else None,
+    }
+
+
+def keep_records(out: Path, outcome: dict, uid: int, gid: int) -> None:
+    """Add the run to the records file.  Run as root, the file stays its owner's, and a new one is
+    the services' user's: the writer makes it 0600, which root would keep to itself."""
+    before = out.stat() if out.exists() else None
+    service_drill.save(out, ROW, outcome)
+    if os.geteuid() == 0:
+        owner = (before.st_uid, before.st_gid) if before else (uid, gid)
+        for path in (out, out.with_name(f"{out.name}.lock")):
+            if path.exists():
+                os.chown(path, *owner)
 
 
 def say(name: str, status: str, detail: str) -> None:
@@ -929,16 +1106,22 @@ def main(argv: list[str] | None = None) -> int:
         results = drill.run_checks()
     finally:
         drill.close()
+    if left := drill.left_behind():
+        results["left-behind"] = (FAIL, f"processes of the drill are still running: {left}")
+    print("--- the eleven checks of decision 11")
+    for name in CHECKS:
+        print(f"{results[name][0]:17} {name}")
+    for name in results.keys() - set(CHECKS):
+        say(name, *results[name])
     print(
         "stood in: a fake runtime under the exec runner for the agents; the fake inference server "
-        "for a model; role task files under ansible-playbook for a redeploy; loopback for the network"
+        "for a model; role task and service files under ansible-playbook for a redeploy; loopback for the network"
     )
     code = exit_code(results)
     print(f"fleet stop drill: exit {code}; users: {'two' if drill.two_uids else 'one'}")
     if args.out:
-        service_drill.save(
-            args.out, ROW, record(results, time.monotonic() - began, datetime.now(UTC))
-        )
+        outcome = record(results, time.monotonic() - began, datetime.now(UTC))
+        keep_records(args.out, outcome, drill.uid, drill.gid)
     if code == 1:
         for log in sorted(args.work.glob("*.log")):
             print(f"--- {log.name}\n{log.read_text(errors='replace')[-2000:]}")

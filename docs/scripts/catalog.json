@@ -1420,8 +1420,7 @@
       "status": "active",
       "trigger": [
         "compose:lab-in-a-box/inference",
-        "script:gateway-conformance",
-        "script:fleet-stop-drill"
+        "script:gateway-conformance"
       ]
     },
     {
