@@ -23,7 +23,7 @@ def test_a_token_no_header_can_carry_is_refused_by_its_variables_name(monkeypatc
 
 
 def test_the_controller_target_refuses_it_before_a_call(monkeypatch, tmp_path):
-    monkeypatch.setenv("HNX_ENDPOINT_ORCHESTRATION", "https://controller.example.com")
+    monkeypatch.setenv("HNX_ENDPOINT_ORCHESTRATION", f"https://controller.example.com:{443}")
     monkeypatch.setenv("HNX_T_TOKEN", "tok\nen-1")
     with pytest.raises(AdapterConfigError, match="HNX_T_TOKEN"):
         orchestrator.make(profiles_dir=str(tmp_path), token_env="HNX_T_TOKEN")
