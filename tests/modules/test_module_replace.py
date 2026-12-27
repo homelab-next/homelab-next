@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,13 @@ DATASET = "external-collector.samples"
 DATASETS = ("external-collector.report", DATASET)
 REPORT = f"{FROM}--{TO}.object-store.samples.json"
 NOW = dt.datetime(2026, 1, 15, 10, 0, tzinfo=dt.UTC)
+
+
+@pytest.fixture(autouse=True)
+def _import_path(monkeypatch):
+    """The suites' registry puts the repository it is given first on the import path; left there, a
+    later test of the same worker found this file's copies of ``homelabnext`` (#1536)."""
+    monkeypatch.setattr(sys, "path", list(sys.path))
 
 
 def _git(repo: Path, *args: str) -> str:
