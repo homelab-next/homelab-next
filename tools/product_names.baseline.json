@@ -552,7 +552,7 @@
    "stackstorm": 3
   },
   "homelabnext/secretseed/__init__.py": {
-   "openbao": 22,
+   "openbao": 21,
    "vaultwarden": 17
   },
   "homelabnext/secretseed/cli.py": {

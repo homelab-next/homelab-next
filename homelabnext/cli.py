@@ -235,6 +235,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "stop every agent run at once, start again, status (ADR-0047 decision 11; the controller only so far)",
         lambda a: importlib.import_module("homelabnext.fleet_stop").main(a),
     ),
+    "honeytokens": (
+        "decoys planted where agents read: new|digests|check|collect|drill (ADR-0047 decision 10, docs/honeytokens.md)",
+        lambda a: importlib.import_module("homelabnext.honeytokens.cli").main(a),
+    ),
     "decommission": (
         "per-guest teardown audit: check|plan NAME, snapshot (live state export) (read-only, all planes)",
         lambda a: importlib.import_module("homelabnext.decommission.cli").main(a),

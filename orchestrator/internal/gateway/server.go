@@ -82,6 +82,8 @@ type Options struct {
 	MaxRunBudgets int
 	// Fleet is the fleet stop's switches (ADR-0047 decision 11); nil: this gateway has none.
 	Fleet *fleetstop.Scoped
+	// Honeytokens is the loaded detector (LoadHoneytokens); nil: nothing is scanned.
+	Honeytokens *Honeytokens
 }
 
 // Server is the gateway's HTTP handler.
@@ -112,6 +114,7 @@ type Server struct {
 	runsFull      refusalLog
 	fleet         *fleetstop.Scoped
 	fleetRefusals refusalLog
+	honey         *Honeytokens
 }
 
 // New builds a Server.
@@ -119,7 +122,7 @@ func New(o Options) *Server {
 	s := &Server{cfg: o.Config, secrets: o.Secrets, usage: o.Usage, now: o.Now,
 		timeout: o.UpstreamTimeout, localClient: o.LocalClient, cloudClient: o.CloudClient, log: o.Logger,
 		reserveTokens: o.ReserveTokens, prompt: o.PromptCheck, promptTimeout: o.PromptCheckTimeout,
-		fleet: o.Fleet}
+		fleet: o.Fleet, honey: o.Honeytokens}
 	if s.prompt == nil {
 		s.prompt = promptegress.Default()
 	}
@@ -194,7 +197,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case "GET /v1/models", "GET /v1/usage", "GET /metrics", "POST /v1/chat/completions", "POST /v1/embeddings", "POST /v1/systemone":
 		c := s.secrets.authenticate(r)
 		if c == nil {
-			errAuth.write(w)
+			s.refuseKey(w, r)
 			return
 		}
 		// right after authentication: a stopped fleet answers fleet_stopped, whatever else would refuse

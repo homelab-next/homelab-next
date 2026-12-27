@@ -24,6 +24,8 @@ const (
 const (
 	AdminAlias     = "@admin"
 	TelemetryAlias = "@telemetry"
+	// unknownAlias is the record's key and owner for a planted credential presented as a key.
+	unknownAlias = "@unknown"
 )
 
 // MinClientKeyBytes is the shortest value a caller key may have: keys[] and telemetry (ADR-0038 d2), and
@@ -211,6 +213,24 @@ func (s *Secrets) byToken(token string) *caller {
 	for _, c := range s.callers {
 		if subtle.ConstantTimeCompare(d[:], c.digest[:]) == 1 {
 			found = c
+		}
+	}
+	return found
+}
+
+// owns says whether value is one of the keys the gateway itself holds or takes.
+func (s *Secrets) owns(value []byte) bool {
+	d := sha256.Sum256(value)
+	found := s.stopKey != nil && subtle.ConstantTimeCompare(d[:], s.stopKey[:]) == 1
+	for _, c := range s.callers {
+		if subtle.ConstantTimeCompare(d[:], c.digest[:]) == 1 {
+			found = true
+		}
+	}
+	for _, v := range s.upstream {
+		u := sha256.Sum256([]byte(v))
+		if subtle.ConstantTimeCompare(d[:], u[:]) == 1 {
+			found = true
 		}
 	}
 	return found

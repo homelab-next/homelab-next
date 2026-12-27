@@ -1,6 +1,6 @@
 ---
 summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:d1c169ada57e8ba6
+summary_of: outline:sha256:e4516149d9863226
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -288,6 +288,15 @@ not: create the stop file. `hnx fleet` drives these routes
 switch that is set. Only a first install creates the stop directory: if it has gone, the deploy,
 upgrade and restore refuse, because a new empty one would start the fleet. Docker itself may
 create a missing mount source when it starts the container, so do not remove the directory.
+
+## Honeytokens
+
+Off unless the spec has a `honeytokens` block (`digests_file`, `digest_key`, `canary_zone`; all
+three). With it, a request to a role that leaves the lab is scanned for planted decoys and for the
+lab's own credentials, and a hit is answered as a TLP refusal of that call (ADR-0047 decision 10;
+[honeytokens.md](honeytokens.md)). The gateway holds digests, never values. The usage record gains
+`trip` and `trip_tokens`; the event `agent.honeytoken.seen` is made from those records by the
+collector (`hnx honeytokens collect`), so the gateway needs no new network path.
 
 ## The locality rule
 

@@ -13,6 +13,7 @@ rows:
       - orchestrator/internal/gateway/counters.go
       - orchestrator/internal/gateway/errors.go
       - orchestrator/internal/gateway/fit.go
+      - orchestrator/internal/gateway/honeytoken.go
       - orchestrator/internal/gateway/inflight.go
       - orchestrator/internal/gateway/limits.go
       - orchestrator/internal/gateway/messages.go
@@ -48,7 +49,13 @@ rows:
       - orchestrator/internal/gateway/stream_openai.go:openAIStream.chunk
       - orchestrator/internal/gatewaytag/gatewaytag.go:Valid
       - orchestrator/internal/gatewaytag/gatewaytag.go:ValidRunID
-    fuzz: []
+      - orchestrator/internal/gateway/honeytoken.go:scanCandidates
+      - orchestrator/internal/gateway/honeytoken.go:unescape
+    fuzz:
+      - target: orchestrator/internal/gateway:FuzzHoneytokenScan
+        covers:
+          - orchestrator/internal/gateway/honeytoken.go:scanCandidates
+          - orchestrator/internal/gateway/honeytoken.go:unescape
     waived:
       - entrypoint: orchestrator/internal/gateway/messages.go:chatToMessages
         reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/messages_test.go

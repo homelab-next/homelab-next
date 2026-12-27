@@ -1,0 +1,76 @@
+---
+summary: 'Honeytokens: decoys planted where agents read and caught on their way out of the lab; how to plant one, what a trip does, how to retire it.'
+summary_of: outline:sha256:9044b68c30bbd754
+---
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Honeytokens
+
+A honeytoken is a decoy that no real work uses. Reading it is normal. **Moving it is the
+detection** ([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md) decision 10).
+
+## Plant one
+
+```bash
+hnx honeytokens new --kind credential --planted-in decoy-file:agents/reader/.env >> placements.yml
+hnx honeytokens digests --placements placements.yml --verifier gateway \
+  --digest-key secret:llm-gateway/honeytoken-digest-key --out gateway.digests.json
+hnx honeytokens check --placements placements.yml --tree . --digests gateway.digests.json
+```
+
+`new` prints a placement record without the value. Read the value from the secret store (the
+record's `secret:` reference) and put it where the record says. Keep the records private and
+sealed: together they say where every decoy is. Put them under one `honeytokens:` list.
+
+Then add to the gateway spec, with the digest set beside it, and deploy the gateway:
+
+```yaml
+honeytokens:
+  digests_file: gateway.digests.json
+  digest_key: secret:llm-gateway/honeytoken-digest-key   # 32 bytes or more
+  canary_zone: canary.example.com
+```
+
+## When one trips
+
+The gateway answers as it answers a TLP refusal: 403 `tlp_refused` (401 when the token was used as
+a key). Only the usage record and the event say why. `hnx honeytokens collect` turns the records
+into `agent.honeytoken.seen` events and pages once per token. Run it on a timer:
+
+```bash
+hnx honeytokens collect --forwarder https://events.example.com/ingest --state honeytokens.json \
+  --placements placements.yml --notify-config notify.yml
+```
+
+Follow the event's trace id to the run.
+
+## Retire one
+
+Set `state: retired` in its record, run `digests` again, deploy, and plant a new one. A tripped
+token is spent.
+
+## What is scanned
+
+In a request to a role that **leaves the lab** (nothing is scanned for a role that stays in):
+
+| Found | Reason recorded |
+|---|---|
+| A planted credential in a declared format (`homelabnext/honeytokens/formats.json`) | `honeytoken` |
+| A planted name, one label under the canary zone | `honeytoken` |
+| A run token (`hnxrun1.`), a key in the gateway's own format, or any key the gateway holds | `lab-credential` |
+
+Not found by the gateway: a `record` decoy in free text (the gateway does no general content
+inspection), a value that was encoded or split by the sender, and an embedding input sent as token
+numbers. The Sigma rules `det:honeytoken-hostname-lookup` and `det:honeytoken-hostname-request` see a
+canary name in resolver and egress logs; a site copies them with its own zone.
+
+The broker's detector and the lake query are not built yet.
+
+## Prove it works
+
+```bash
+cd orchestrator && go build -o /tmp/llm-gateway ./cmd/gateway && cd ..
+hnx honeytokens drill --gateway-binary /tmp/llm-gateway --evidence evidence.json
+```
+
+It makes throw-away tokens, sends each across every gateway boundary in front of a fake model, and
+writes the result to the evidence file. It needs no lab and no secret store.

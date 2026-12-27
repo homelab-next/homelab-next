@@ -107,6 +107,7 @@ homelabnext = [
   "range/*.json",
   "risk/*.json",
   "credential_patterns.json",
+  "honeytokens/formats.json",
   "agent/terms.md",
   "agent/prompts/templates/*.yml",
   "agent/prompts/injection/*.yml",

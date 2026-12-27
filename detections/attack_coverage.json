@@ -2,9 +2,9 @@
   "schema": "homelabnext.detections.attack_coverage/v1",
   "counted_from": "rules whose must_fire and must_not_fire fixtures all pass",
   "summary": {
-    "rules_total": 12,
-    "rules_counted": 12,
-    "techniques_covered": 9,
+    "rules_total": 14,
+    "rules_counted": 14,
+    "techniques_covered": 10,
     "tactics_covered": 8
   },
   "techniques": {
@@ -74,6 +74,15 @@
         "credential-access"
       ]
     },
+    "T1567": {
+      "rules": [
+        "det:honeytoken-hostname-lookup",
+        "det:honeytoken-hostname-request"
+      ],
+      "tactics": [
+        "exfiltration"
+      ]
+    },
     "T1567.002": {
       "rules": [
         "det:model-runtime-egress-drop",
@@ -96,6 +105,7 @@
       "T1059.001"
     ],
     "exfiltration": [
+      "T1567",
       "T1567.002"
     ],
     "impact": [
@@ -167,11 +177,11 @@
   "backends": {
     "wazuh": {
       "counted_from": "the same fixtures, run through the backend's compiled rules",
-      "rules_counted": 12,
-      "techniques_covered": 9,
+      "rules_counted": 14,
+      "techniques_covered": 10,
       "must_fire": {
-        "fired": 29,
-        "total": 29
+        "fired": 33,
+        "total": 33
       },
       "uncounted": []
     }

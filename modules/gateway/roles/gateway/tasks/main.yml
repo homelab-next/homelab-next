@@ -58,6 +58,17 @@
 
 # Read-only in the container: the file the generator rendered and audited, nothing else. It names
 # the environment variables the keys arrive in, never a value.
+# root-owned and read only in the container (ADR-0047 decision 10): digests, never a value
+- name: Install the decoy digest set
+  ansible.builtin.copy:
+    src: "{{ gateway_spec | dirname }}/{{ gateway_decoy_file }}"
+    dest: "{{ gateway_data_root }}/config/{{ gateway_decoy_file }}"
+    owner: "{{ gateway_owner }}"
+    group: "{{ gateway_group }}"
+    mode: "0440"
+  register: gateway_digests_written
+  when: gateway_decoy_file != ''
+
 - name: Install the configuration
   ansible.builtin.copy:
     dest: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
@@ -105,7 +116,8 @@
   changed_when: true
   when: >-
     gateway_start | bool and not ansible_check_mode and
-    (gateway_config_written is changed or gateway_prompt_check_written is changed or compose_app_secrets_written is changed)
+    (gateway_config_written is changed or gateway_prompt_check_written is changed or
+     gateway_digests_written is changed or compose_app_secrets_written is changed)
 
 - name: Wait until the gateway answers
   ansible.builtin.uri:

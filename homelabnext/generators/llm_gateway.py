@@ -254,6 +254,8 @@ class Spec:
     run_binding_required_from: str = ""
     #: the ``run_tokens`` block's wrap-up settings it sets, as ``gateway.json`` names them
     run_wrap_up: dict[str, int] = field(default_factory=dict)
+    #: the ``honeytokens`` block (``digests_file``, ``digest_key``, ``canary_zone``); empty: off
+    honeytokens: dict[str, str] = field(default_factory=dict)
 
 
 def internal_host(spec: Spec, host: str) -> bool:
@@ -360,6 +362,32 @@ def _run_tokens(doc: Mapping[str, Any], problems: list[str]) -> tuple[dict[str, 
         )
         profile = ""
     return keys, day, profile
+
+
+#: the digest set's file name: installed beside ``gateway.json``, so never a path
+DIGESTS_FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.digests\.json\Z")
+ZONE_RE = re.compile(
+    r"^(?=.{3,190}\Z)(?:(?!-)[a-z0-9-]{1,63}(?<!-)\.)+(?!-)[a-z0-9-]{1,63}(?<!-)\Z"
+)
+
+
+def _honeytokens(doc: Mapping[str, Any], problems: list[str]) -> dict[str, str]:
+    """The ``honeytokens`` block (ADR-0047 decision 10): all three settings, or no block."""
+    if "honeytokens" not in doc:
+        return {}
+    raw = doc["honeytokens"]
+    if not isinstance(raw, Mapping) or set(raw) != {"digests_file", "digest_key", "canary_zone"}:
+        problems.append("honeytokens takes digests_file, digest_key and canary_zone, all three")
+        return {}
+    name, zone = str(raw["digests_file"]), str(raw["canary_zone"])
+    if not DIGESTS_FILE_RE.match(name):
+        problems.append(
+            "honeytokens.digests_file is a file name ending .digests.json, beside the spec"
+        )
+    if not ZONE_RE.match(zone):
+        problems.append("honeytokens.canary_zone is a lower-case DNS name of two labels or more")
+    ref = _secret("honeytokens.digest_key", raw["digest_key"], problems)
+    return {"digests_file": name, "digest_key": ref, "canary_zone": zone}
 
 
 def _old_admin_name(ref: str) -> bool:
@@ -577,7 +605,7 @@ def spec_from_dict(
         "roles", "profiles", "registry", "domain", "svc_label", "admin_key", "database_url",
         "backends", "local_only", "keys", "serving", "name", "controller",
         "telemetry_reader", "conformance", "run_tokens",
-        "fleet_stop",
+        "fleet_stop", "honeytokens",
     }  # fmt: skip
     spec_name = doc.get("name", "")
     if spec_name != "" and not (isinstance(spec_name, str) and SLUG_RE.match(spec_name)):
@@ -891,6 +919,9 @@ def spec_from_dict(
             stop_key = others["fleet_stop.stop_key"] = _secret(
                 "fleet_stop.stop_key", raw_stop["stop_key"], problems
             )
+    honeytokens = _honeytokens(doc, problems)
+    if honeytokens:
+        others["honeytokens.digest_key"] = honeytokens["digest_key"]
     problems += _secret_collisions(keys, admin_key, backends, others)
     test_only = _conformance(
         doc.get("conformance"), conformance, conformance_host, service_domain, problems
@@ -922,6 +953,7 @@ def spec_from_dict(
         run_token_keys=run_keys,
         run_binding_required_from=required_from,
         run_wrap_up=wrap_up,
+        honeytokens=honeytokens,
     )
     if not problems:
         problems += thinking_budget_problems(spec, doc.get("keys") or [])
@@ -1406,6 +1438,12 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
         doc |= spec.run_wrap_up
     if spec.fleet_stop_key is not None:  # only a spec with fleet_stop: else unchanged
         doc["fleet_stop_key_env"] = secret_env_name(spec.fleet_stop_key)
+    if spec.honeytokens:  # only a spec with honeytokens: else unchanged
+        doc["honeytokens"] = {
+            "digests_file": spec.honeytokens["digests_file"],
+            "digest_key_env": secret_env_name(spec.honeytokens["digest_key"]),
+            "canary_zone": spec.honeytokens["canary_zone"],
+        }
     if spec.conformance is not None:  # contract R14
         doc["conformance_only"] = True
     return doc
@@ -1690,6 +1728,11 @@ def _audit_neutral(text: str, hosts: set[str], strict: Mapping[str, str], spec: 
             if "fleet_stop_key_env" in doc
             else []
         ),
+        *(
+            [("honeytokens.digest_key_env", doc["honeytokens"].get("digest_key_env"))]
+            if isinstance(doc.get("honeytokens"), Mapping)
+            else []
+        ),
     ]:
         client.setdefault(str(env), []).append(who)
     for env, whos in sorted(client.items()):
@@ -1734,7 +1777,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
     for name in (
         "version", "name", "admin_key_env", "telemetry_reader", "run_token_keys",
         "run_binding_required_from", "run_wrap_up_turns", "run_wrap_up_reserve_tokens",
-        "fleet_stop_key_env",
+        "fleet_stop_key_env", "honeytokens",
     ):  # fmt: skip
         if not _same(doc.get(name), want.get(name)):
             problems.append(f"{name} must be {json.dumps(want.get(name))}, the spec's")
