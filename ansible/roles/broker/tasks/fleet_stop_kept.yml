@@ -26,6 +26,25 @@
   register: broker_old_stop
   when: broker_old_stop_file != ''
 
+# a missing directory is a standing stop too: creating it, or dropping the setting, starts the fleet
+- name: Look for that stop file's directory
+  ansible.builtin.stat:
+    path: "{{ broker_old_stop_file | dirname }}"
+  register: broker_old_stop_dir
+  when: broker_old_stop_file != ''
+
+- name: Refuse to start the fleet that a missing directory holds stopped
+  ansible.builtin.assert:
+    that: broker_old_stop_dir.stat.isdir | default(false)
+    quiet: true
+    fail_msg: >-
+      broker: {{ broker_old_stop_file | dirname }}, the directory of the stop file the installed
+      unit names, is missing, so the fleet is stopped, and this run would start it. By hand, as
+      root: create the directory (install -d -o root -g root -m 0755
+      {{ broker_old_stop_file | dirname }}); to stay stopped also create the file
+      {{ broker_old_stop_file }} (with it, keep the setting); then run again.
+  when: broker_old_stop_file != ''
+
 - name: Refuse to leave a stop file that holds the fleet
   ansible.builtin.assert:
     that: not broker_old_stop.stat.exists

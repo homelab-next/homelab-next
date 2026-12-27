@@ -5,13 +5,18 @@ switch that cannot be read stops, and only a person starts again."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
+import socket
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
 
 from conformance.protocols.broker import ArgSpec, BrokerError, Denied
+from homelabnext import fleet_stop as cli
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.broker import fleet
 from homelabnext.broker.server import (
@@ -415,3 +420,135 @@ def test_the_refusal_stands_when_the_trail_cannot_take_it(tmp_path, monkeypatch)
     with pytest.raises(Denied) as info:
         svc.call(AGENT, "echo.one", {"text": "a"})
     assert info.value.reason == "fleet-stopped"
+
+
+# -- found by a second reader -------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _listening(svc, uid):
+    """The broker's request handling behind a real socket, as the peer ``uid``."""
+    with tempfile.TemporaryDirectory() as short:
+        path = f"{short}/broker.sock"
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen()
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    raw = conn.makefile("rb").read()
+                    out = handle_request(svc, PeerMap(svc.manifest), uid, raw.rstrip(b"\n"))
+                    conn.sendall(json.dumps(out).encode() + b"\n")
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            yield path
+        finally:
+            server.shutdown(socket.SHUT_RDWR)
+            server.close()
+            thread.join(5)
+
+
+def test_the_documented_command_stops_and_starts(tmp_path, capsys):
+    svc = _svc(tmp_path)
+    with _listening(svc, RELAY) as path:
+        cfg = tmp_path / "fleet.yml"
+        cfg.write_text(f"points:\n  broker:\n    socket: {path}\n    approver: {PERSON}\n")
+        assert cli.main(["stop", "--config", str(cfg)]) == 0, capsys.readouterr().out
+        assert svc.fleet.stopped()
+        assert cli.main(["start", "--config", str(cfg)]) == 0, capsys.readouterr().out
+        assert not svc.fleet.stopped()
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_a_start_that_cannot_be_made_durable_changes_nothing(tmp_path, monkeypatch, held):
+    svc = _svc(tmp_path)
+    if held:
+        svc.fleet_stop(PERSON)
+
+    def full(path):
+        raise OSError(28, "full")
+
+    monkeypatch.setattr(fleet, "_sync_dir", full)
+    with pytest.raises(BrokerError) as info:
+        svc.fleet_start(PERSON)
+    assert info.value.reason == "fleet-start-not-stored"
+    assert svc.fleet.stopped() is held
+    assert ("stays stopped" if held else "is not stopped") in str(info.value)
+    monkeypatch.undo()
+    assert svc.fleet_start(PERSON)["fleet_stopped"] is False
+
+
+def test_a_stop_during_admission_stores_nothing(tmp_path, monkeypatch):
+    svc = _svc(tmp_path)
+    admit = svc._admit
+
+    def then_stop(*a):
+        out = admit(*a)
+        svc.fleet.stop()
+        return out
+
+    monkeypatch.setattr(svc, "_admit", then_stop)
+    _refused(lambda: svc.submit(AGENT, "service.restart", {"grace_s": 1}, target="svc:queue"))
+    assert svc.state.request_ids() == []
+
+
+def test_a_stop_while_a_token_is_being_issued_issues_none(tmp_path, monkeypatch):
+    svc = _svc(tmp_path)
+    monkeypatch.setattr(svc, "sweep_tokens", svc.fleet.stop)  # after the first look
+    monkeypatch.setitem(svc._runners, "svc:codemode-runner", None)
+    _refused(
+        lambda: svc.issue_token(
+            "svc:codemode-runner", "req-1", sandbox_id="s", actions=["echo.one"]
+        )
+    )
+
+
+def test_a_refused_operator_is_audited(tmp_path):
+    svc = _svc(tmp_path)
+    _refused(lambda: svc.fleet_stop("sso:stranger"), "approval-approver-not-allowed")
+    [rec] = _records(svc, operation="fleet-stop")
+    assert (rec["caller"], rec["outcome"], rec["reason"]) == (
+        "sso:stranger",
+        "denied",
+        "approval-approver-not-allowed",
+    )
+
+
+def test_a_stop_holds_from_its_first_step(tmp_path, monkeypatch):
+    svc = _svc(tmp_path)
+    seen = []
+
+    class Watched:
+        def __enter__(self):  # before the stop has the lock, and so before it has done anything
+            seen.append(svc.fleet.state())
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(svc.fleet, "_lock", Watched())
+    svc.fleet.stop()
+    assert seen == [
+        {
+            "fleet_stopped": True,
+            "held_by": [{"switch": "stop-flag", "reason": "a stop is being stored"}],
+        }
+    ]
+
+
+def test_a_stop_holds_whatever_its_writing_raises(tmp_path, monkeypatch):
+    svc = _svc(tmp_path)
+
+    def broken():
+        raise MemoryError
+
+    monkeypatch.setattr(svc.fleet, "_write", broken)
+    with pytest.raises(MemoryError):
+        svc.fleet.stop()
+    assert svc.fleet.stopped()

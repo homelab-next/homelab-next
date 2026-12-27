@@ -347,7 +347,10 @@ that cannot be read reads as stopped. A restart stays stopped.
 | `stop-flag` | the file `fleet-stop-flag` in the state directory | `fleet-stop` / `fleet-start` on the socket; an approved `fleet.stop` sets it |
 
 If the flag cannot be written, `fleet-stop` answers `fleet-stop-not-stored`: the running broker
-stays stopped and a restart would not, so create the stop file.
+stays stopped and a restart would not, so create the stop file. Such a stop is held in one
+process only: another broker over the same state directory does not see it. Put the stop
+directory outside `/etc/hnx` (`/etc/hnx-fleet-stop`): a directory the broker's user cannot enter
+reads as stopped, and no start clears that.
 
 **Who.** `fleet-stop` and `fleet-start` are an approval relay's operations: the relay names the
 person it signed in, who must be a human on the manifest's `approvers`. The second factor is the

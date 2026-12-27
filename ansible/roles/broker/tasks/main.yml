@@ -97,6 +97,25 @@
     mode: "0755"
   when: broker_fleet_stop_dir != ''
 
+# a parent the broker's user cannot enter reads as stopped for ever, and no start clears it
+- name: Prove the broker's user reaches the fleet stop's directory
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ broker_user }}", --, test, -x, "{{ broker_fleet_stop_dir }}"]
+  register: broker_fleet_stop_reach
+  changed_when: false
+  failed_when: false
+  when: broker_fleet_stop_dir != ''
+
+- name: Refuse a fleet stop directory the broker cannot reach
+  ansible.builtin.assert:
+    that: broker_fleet_stop_reach.rc | default(0) == 0
+    quiet: true
+    fail_msg: >-
+      broker: {{ broker_user }} cannot reach {{ broker_fleet_stop_dir }} (a parent directory it
+      may not enter): the broker would read this as stopped, and no start would clear it. Choose
+      another broker_fleet_stop_dir, for example /etc/hnx-fleet-stop.
+  when: broker_fleet_stop_dir != ''
+
 # the socket's directory: the broker's, in the clients' group, 2750: setgid, so the socket the
 # broker binds in it is born in that group and serve needs no chown (no --socket-group; the unit
 # keeps ~@privileged). The server refuses anything group-writable or open to others. tmpfiles.d

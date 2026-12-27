@@ -103,7 +103,7 @@ the same without the build; it needs no network beyond loopback.
 
 To stop every agent run (ADR-0047 decision 11; the controller and the broker have a stop, the gateway has none yet):
 
-1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx/fleet-stop/stop`
+1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx-fleet-stop/stop`
 2. Or from your terminal: `hnx fleet stop --config fleet.yml`
 3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
 4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
@@ -145,8 +145,8 @@ points:
     start_token_file: /path/to/admin-token # or start_token_env; scope admin
   broker:                                  # on the broker's host, as an approval relay's user
     socket: /run/hnx-broker/broker.sock
-    approver: https://idp.example.com/realms/lab:operator-one  # issuer:subject of who is asking
-    stop_file: /etc/hnx/fleet-stop/stop    # printed when the broker is not stopped
+    approver: sso:operator-one             # who is asking: the manifest approver's issuer:subject
+    stop_file: /etc/hnx-fleet-stop/stop    # printed when the broker is not stopped
 ```
 
 It exits non-zero unless every listed point reports what was asked, and prints the stop file to

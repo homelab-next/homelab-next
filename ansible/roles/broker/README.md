@@ -75,8 +75,9 @@ without the host's boot id. Details: [Notifications](../../../docs/broker.md#dep
 
 ## Fleet stop
 
-`broker_fleet_stop_dir` (off unless set; for example `/etc/hnx/fleet-stop`, which the
-orchestration role uses on its host) gives the broker its local stop switch: root creates
+`broker_fleet_stop_dir` (off unless set; use `/etc/hnx-fleet-stop`, which the orchestration
+role (`modules/orchestration`) uses too; not under `/etc/hnx`, which the broker cannot enter
+once backups have run) gives the broker its local stop switch: root creates
 `<dir>/stop` to stop every agent request, and removes it. See [docs/broker.md, "Fleet
 stop"](../../../docs/broker.md#fleet-stop). Rollback: a release without the fleet stop ignores
 the file, so stop the service first if the fleet must stay stopped.

@@ -13,8 +13,8 @@ The points come from a YAML file (``--config`` or ``HNX_FLEET_CONFIG``)::
         ca_file: /path/to/ca.pem                  # optional
       broker:
         socket: /run/hnx-broker/broker.sock       # run as one of its approval relays
-        approver: https://idp.example.com/realms/lab:operator-one
-        stop_file: /etc/hnx/fleet-stop/stop
+        approver: sso:operator-one                # the manifest approver: issuer:subject
+        stop_file: /etc/hnx-fleet-stop/stop
 
 The broker is reached on its socket, so its line works on the broker's host, as a user the
 manifest lists in ``approval_relays``; ``approver`` is the person stopping or starting.  The
@@ -105,8 +105,12 @@ def load_points(path: str) -> list[Point]:
             if not cfg.get("socket", "").startswith("/"):
                 raise ConfigError(f"{path}: broker: socket is an absolute path")
             issuer, sep, subject = cfg.get("approver", ":").rpartition(":")
-            if "approver" in cfg and not (sep and issuer and subject):
-                raise ConfigError(f"{path}: broker: approver is issuer:subject")
+            bad = not (sep and issuer and subject) or ":" in issuer or "/" in issuer
+            if "approver" in cfg and bad:
+                raise ConfigError(
+                    f"{path}: broker: approver is issuer:subject, the issuer the slug the "
+                    "manifest names (no ':' or '/')"
+                )
             out.append(Point(name, "", cfg))
             continue
         url = str(cfg.get("url", "")).rstrip("/")
@@ -189,8 +193,7 @@ def _broker(point: Point, op: str) -> dict[str, Any]:
     client = BrokerClient(point.cfg["socket"], timeout_s=_TIMEOUT)
     fields = {}
     if op != "health":
-        # the issuer is a URL with colons of its own; a username has none
-        issuer, _, subject = point.cfg.get("approver", "").rpartition(":")
+        issuer, _, subject = point.cfg.get("approver", "").partition(":")
         if not issuer:
             raise ValueError("no approver is configured")
         fields["approver"] = {"issuer": issuer, "subject": subject}
@@ -316,7 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     results = [act(p) for p in points if p.name in COVERED]  # every point, whatever fails
     listed = {p.name for p in points}
     for name in NOT_COVERED:
-        _say(f"{name}: not covered yet: it has no stop" + (" (listed)" if name in listed else ""))
+        how = "listed" if name in listed else "not listed"
+        _say(f"{name}: not covered yet: it has no stop ({how})")
     for name in COVERED:
         if name not in listed:
             _say(f"{name}: not listed: it was not asked")

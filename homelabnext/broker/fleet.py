@@ -147,6 +147,10 @@ class FleetStop:
     def start(self) -> None:
         """Clear the flag.  The stop file stays: only root on the host removes it."""
         with self._lock:
+            # a broker that is stopped by its flag stays so, in memory, until the removal is on
+            # disk; one that is not stopped is not stopped by a start that fails
+            if read_switch(self.flag):
+                self._unstored = True
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(self.flag)
             _sync_dir(self.flag.parent)
@@ -305,8 +309,9 @@ class _FleetMixin:
                     "error",
                     reason="fleet-start-not-stored",
                 )
+            now = "stays stopped" if self.fleet.stopped() else "is not stopped"
             raise _reasoned(
-                "the stop flag could not be cleared: the fleet stays stopped",
+                f"the start could not be stored; this broker {now}: start again",
                 "fleet-start-not-stored",
             ) from None
         log.warning("fleet start by %s", operator)

@@ -198,6 +198,7 @@ class _CodemodeTokensMixin:
             )
         self.sweep_tokens()
         with self.tokens.locked():
+            self.refuse_if_stopped(runner, "token-issue", "codemode.execute", request_id)
             run = self.tokens.inflight(request_id)
             if (
                 run is None

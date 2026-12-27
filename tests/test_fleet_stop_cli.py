@@ -191,7 +191,7 @@ def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path,
 
 # -- the broker, on its socket ------------------------------------------------------------------
 
-APPROVER = "https://idp.example.com/realms/lab:operator-one"
+APPROVER = "sso:operator-one"
 
 
 class BrokerStub:
@@ -235,7 +235,7 @@ def test_stop_and_start_reach_the_broker_too(tmp_path, capsys, broker):
         cfg = both(tmp_path, url)
         code, text = run(capsys, "stop", "--config", cfg)
         assert code == 0 and "broker: stopped (stop-flag: set)" in text and broker.stub.flag
-        person = {"issuer": "https://idp.example.com/realms/lab", "subject": "operator-one"}
+        person = {"issuer": "sso", "subject": "operator-one"}
         assert broker.asked[0] == ("fleet-stop", {"approver": person})
         code, text = run(capsys, "status", "--config", cfg)
         assert code == 0 and "broker: stopped" in text
@@ -250,7 +250,7 @@ def test_a_broker_that_is_not_stopped_fails_the_command(tmp_path, capsys, broker
     with serve(stub) as url:
         code, text = run(capsys, "stop", "--config", both(tmp_path, url))
     assert code == 1 and stub.flag, "the controller is stopped whatever the broker does"
-    assert "broker: NOT STOPPED" in text and "sudo touch /etc/hnx/fleet-stop/stop" in text
+    assert "broker: NOT STOPPED" in text and f"sudo touch {fleet_stop.STOP_FILE}" in text
     assert "systemctl stop hnx-broker" in text
 
 
@@ -263,10 +263,46 @@ def test_a_broker_alone_may_be_listed(tmp_path, capsys, broker):
 
 
 @pytest.mark.parametrize(
-    "cfg", [{"socket": "run/broker.sock"}, {"approver": "operator-one"}, {"token_env": "T_STOP"}]
+    "cfg",
+    [
+        {"socket": "run/broker.sock"},
+        {"approver": "operator-one"},
+        {"approver": "https://idp.example.com/realms/lab:operator-one"},
+        {"approver": "idp/lab:operator-one"},
+        {"approver": "a:b:operator-one"},
+        {"token_env": "T_STOP"},
+    ],
 )
 def test_a_broker_point_that_cannot_be_asked_is_refused(tmp_path, capsys, cfg):
     code, text = run(
         capsys, "stop", "--config", both(tmp_path, "https://orchestrator.example.com", **cfg)
     )
     assert code == 2 and "broker" in text
+
+
+def test_a_start_the_broker_refused_fails_though_it_reads_as_running(tmp_path, capsys, broker):
+    def request(op, **fields):
+        if op != "health":
+            err = BrokerError("no")
+            err.reason = "approval-approver-not-allowed"
+            raise err
+        return broker.stub.state()
+
+    broker.request = request
+    with serve(Stub()) as url:
+        code, text = run(capsys, "start", "--config", both(tmp_path, url))
+    assert code == 1 and "broker: running; the start request failed" in text
+
+
+def test_status_fails_for_an_unreachable_point_and_names_what_is_not_listed(
+    tmp_path, capsys, broker
+):
+    path = tmp_path / "fleet.yml"
+    point = {"socket": "/run/hnx-broker/broker.sock", "approver": APPROVER}
+    path.write_text(yaml.safe_dump({"points": {"broker": point}}))
+    code, text = run(capsys, "status", "--config", str(path))
+    assert code == 0 and "controller: not listed" in text
+    assert "gateway: not covered yet: it has no stop (not listed)" in text
+    broker.error = "transport-error"
+    code, text = run(capsys, "status", "--config", str(path))
+    assert code == 1 and "broker: UNKNOWN: not reached" in text

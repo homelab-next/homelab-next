@@ -97,6 +97,8 @@ class _RequestsMixin:
         if decision.get("gate_held"):  # the manifest would let it run: only this says it waits
             record["gate_held"] = True
         with self._submit_lock:
+            # read again where it is stored: a stop set since admission keeps nothing
+            self.refuse_if_stopped(caller, "submit", command, rid)
             limit = self.pending_limit(request["actor"])
             if len(self._pending_of(request["actor"])) >= limit:
                 self._audit(

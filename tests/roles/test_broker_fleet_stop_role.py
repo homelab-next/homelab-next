@@ -13,7 +13,7 @@ from test_control_plane_roles import BROKER, ROLES, _here_registry, _manifest, _
 pytestmark = pytest.mark.requires_tool("ansible-playbook")
 
 TASKS = ROLES / "broker/tasks"
-SET = {**BROKER, "broker_fleet_stop_dir": "/etc/hnx/fleet-stop"}
+SET = {**BROKER, "broker_fleet_stop_dir": "/etc/hnx-fleet-stop"}
 
 
 def _tasks(name):
@@ -27,13 +27,13 @@ def test_unset_the_unit_has_no_stop_file(tmp_path):
 
 def test_the_unit_reads_the_stop_file_and_cannot_write_its_directory(tmp_path):
     lines = _render(tmp_path, "broker", SET)["hnx-broker.service"].splitlines()
-    assert "Environment=HNX_BROKER_FLEET_STOP_FILE=/etc/hnx/fleet-stop/stop" in lines
-    assert "ReadOnlyPaths=-/etc/hnx/fleet-stop" in lines
+    assert "Environment=HNX_BROKER_FLEET_STOP_FILE=/etc/hnx-fleet-stop/stop" in lines
+    assert "ReadOnlyPaths=-/etc/hnx-fleet-stop" in lines
     assert not any(ln.startswith("ReadWritePaths=") and "fleet-stop" in ln for ln in lines)
 
 
 def test_the_role_makes_the_directory_roots_and_never_removes_it():
-    [task] = [t for t in _tasks("main.yml") if "fleet stop's directory" in t.get("name", "")]
+    [task] = [t for t in _tasks("main.yml") if t.get("name", "").startswith("Create the fleet")]
     assert task["ansible.builtin.file"] == {
         "path": "{{ broker_fleet_stop_dir }}",
         "state": "directory",
@@ -51,21 +51,31 @@ def test_the_role_refuses_a_directory_the_broker_could_write_or_that_is_lost(tmp
     good = {**SET, "broker_manifest": _manifest(tmp_path, "lab-broker-proof"),
             "hnx_registry_file": _here_registry(tmp_path)}  # fmt: skip
     _refusals(tmp_path, "broker", good, [
-        {"broker_fleet_stop_dir": "/run/hnx/fleet-stop"},
+        {"broker_fleet_stop_dir": "/run/hnx-fleet-stop"},
         {"broker_fleet_stop_dir": "/etc/../var/x"},
         {"broker_fleet_stop_dir": "fleet-stop"},
         {"broker_fleet_stop_dir": "/var/lib/hnx-broker/fleet-stop"},
         {"broker_fleet_stop_dir": "/etc/hnx-broker/fleet-stop"},
+        {"broker_fleet_stop_dir": "/etc/hnx/fleet-stop"},
     ])  # fmt: skip
 
 
 @pytest.mark.parametrize(
     ("set_to", "file_there", "refused"),
-    [("same", True, False), ("", True, True), ("other", True, True), ("", False, False)],
+    [
+        ("same", True, False),
+        ("", True, True),
+        ("other", True, True),
+        ("", False, False),
+        ("same", None, True),
+        ("", None, True),
+        ("other", None, True),
+    ],
 )
 def test_a_set_stop_file_is_never_left_behind(tmp_path, set_to, file_there, refused):
     stops, units = tmp_path / "stops", tmp_path / "units"
-    stops.mkdir()
+    if file_there is not None:  # None: the directory itself is gone
+        stops.mkdir()
     units.mkdir()
     if file_there:
         (stops / "stop").write_text("")
@@ -89,4 +99,23 @@ def test_a_set_stop_file_is_never_left_behind(tmp_path, set_to, file_there, refu
         cwd=tmp_path,
     )
     assert (r.returncode != 0) is refused, r.stdout + r.stderr
-    assert not refused or "starts the fleet again" in r.stdout
+    said = "is missing" if file_there is None else "starts the fleet again"
+    assert not refused or said in r.stdout
+
+
+def test_the_role_looks_for_a_set_stop_first_and_proves_the_broker_reaches_the_directory():
+    tasks = _tasks("main.yml")
+    names = [t.get("name", "") for t in tasks]
+    includes = [t.get("ansible.builtin.include_tasks") for t in tasks]
+    kept, made = (
+        includes.index("fleet_stop_kept.yml"),
+        names.index("Create the fleet stop's directory"),
+    )
+    assert includes.index("validate.yml") < kept < names.index("Create the groups") < made
+    proof = tasks[made + 1]
+    assert proof["ansible.builtin.command"]["argv"] == [
+        "runuser", "-u", "{{ broker_user }}", "--", "test", "-x", "{{ broker_fleet_stop_dir }}"
+    ]  # fmt: skip
+    assert tasks[made + 2]["ansible.builtin.assert"]["that"] == (
+        "broker_fleet_stop_reach.rc | default(0) == 0"
+    )
