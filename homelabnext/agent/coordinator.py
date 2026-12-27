@@ -4,18 +4,18 @@
 The **reader** holds the fleet ledger and opens other profiles' reports, whose text an outsider
 may have steered; it holds no acting grant. The **actor** acts and never reads that text: it gets
 the output of the G-04 handoff (:mod:`~homelabnext.agent.handoff`) and nothing else. The handoff
-applies these checks to every reader that lists the ledger's scope in its ``memory_scopes``, so
-they hang on what the profile holds, not on its name or on a caller remembering to ask.
+applies these checks when the reader holds the ledger's scope or its pack carries a ``ledger``
+block, so they hang on what the profile holds and was given, not on its name or on a caller
+remembering to ask.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .digest import digest_of
-from .memory import LEDGER_SCOPE
-from .pack import LEDGER_SECTION, pack_profile
+from .pack import LEDGER_SCOPE, LEDGER_SECTION, pack_profile
 
 __all__ = ["KEY_PREFIXES", "citation_problems", "owns_ledger", "split_problems"]
 
@@ -32,9 +32,13 @@ def owns_ledger(profile: Any) -> bool:
 
 
 def split_problems(
-    actor: Mapping[str, Any], broker_manifest: Mapping[str, Any], reader_id: str
+    actor: Mapping[str, Any],
+    broker_manifest: Mapping[str, Any],
+    reader_id: str,
+    actions: Iterable[str],
 ) -> list[str]:
-    """Why ``actor`` could read what the reader reads, or why the reader could act.  A report is
+    """Why ``actor`` could read what the reader reads or do more than the handoff's ``actions``,
+    or why the reader could act.  A report is
     read through a grant (a context or lake read), a memory scope or linked knowledge, so the
     actor holds none; a context manifest's input sections are refused to an actor already
     (:func:`~homelabnext.agent.access.session_problems`)."""
@@ -54,6 +58,16 @@ def split_problems(
             "handoff's output (ADR-0035 decision 1)"
             for x in sorted(map(str, extra))
         ]
+    granted = {
+        str(a)
+        for g in broker_manifest.get("grants") or ()
+        if g.get("profile") == actor.get("id")
+        for a in g.get("actions") or ()
+    }
+    out += [
+        f"actor {who} is granted {a}, which the handoff does not declare"
+        for a in sorted(granted - set(actions))
+    ]
     out += [
         f"reader {reader_id} holds a broker grant: the coordinator's reader acts on nothing"
         for g in broker_manifest.get("grants") or ()

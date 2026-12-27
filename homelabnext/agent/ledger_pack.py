@@ -58,6 +58,8 @@ class Rendered:
     exceeded: bool
     #: values naming a profile that is not known
     unknown_profiles: int
+    #: the cycle's time, the ``now`` it was rendered at
+    at: str
 
 
 def _when(t: datetime, name: str) -> str:
@@ -219,4 +221,5 @@ def render(
         digests=tuple(sorted(digests)),
         exceeded=len(text) > budget_chars,
         unknown_profiles=unknown,
+        at=present,
     )

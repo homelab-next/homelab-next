@@ -26,6 +26,7 @@ the broker actions the actor may take, each with its parameters bound to literal
 3. **Actions pass the allowlist.**  :func:`act` refuses an action the handoff does not declare,
    and sends every declared one through :func:`homelabnext.broker.decide`, so the broker
    manifest's grants, tiers and bound approvals still apply (default deny).
+   :func:`requests_of` gives one accepted report the same requests every time, and files nothing.
 4. **The output keeps its label** (ADR-0033 decisions 4 and 6).  The reader's output is derived
    from everything the reader could hold, so it carries the strictest of the reader's
    :func:`~homelabnext.agent.readers.held_label` (its receive ceiling: its context may hold
@@ -431,6 +432,17 @@ def declaration_problems(
         handoff = Handoff.from_mapping(doc)
     except HandoffError as exc:
         return [str(exc)]
+    coordinator = owns_ledger(reader_profile)
+    return _join_problems(handoff, reader_profile, actor_profile, broker_manifest, coordinator)
+
+
+def _join_problems(
+    handoff: Handoff,
+    reader_profile: Mapping[str, Any],
+    actor_profile: Mapping[str, Any],
+    broker_manifest: Mapping[str, Any],
+    coordinator: bool,
+) -> list[str]:
     out: list[str] = []
     if reader_profile.get("id") != handoff.reader:
         out.append(f"reader profile is {reader_profile.get('id')!r}, not {handoff.reader!r}")
@@ -444,8 +456,9 @@ def declaration_problems(
         )
     out += tlp_ceiling_problems(actor_profile, str(actor_profile.get("id", "profile")))
     out += _ceiling_problems(handoff, reader_profile, actor_profile)
-    if owns_ledger(reader_profile):  # the coordinator's split (ADR-0035 decision 1)
-        out += split_problems(actor_profile, broker_manifest, handoff.reader)
+    if coordinator:  # the coordinator's split (ADR-0035 decision 1)
+        declared = [a["action"] for a in handoff.actions]
+        out += split_problems(actor_profile, broker_manifest, handoff.reader, declared)
         if not is_constrained(handoff.output_schema):
             out.append(_FREE_TEXT)
     for act in handoff.actions:
@@ -505,14 +518,19 @@ def accept(
     reader_profile: Mapping[str, Any],
     actor_profile: Mapping[str, Any],
     manifest: Mapping[str, Any] | None = None,
+    broker_manifest: Mapping[str, Any] | None = None,
 ) -> Accepted:
     """The reader's ``report_result`` as an :class:`Accepted`, or :class:`HandoffRefused`.
 
     ``reader_profile`` and ``actor_profile`` are the handoff's two profiles (their ids must be
     the handoff's): the output is labelled from the reader's and refused above the actor's
-    receive ceiling (rule 4).  For a reader that holds the fleet ledger, the whole output schema
-    must be constrained and every ledger key and report digest in the output must be one the
-    pack rendered (:func:`~homelabnext.agent.coordinator.citation_problems`).
+    receive ceiling (rule 4).
+
+    For the coordinator (the reader holds the fleet ledger, or ``pack`` has a ``ledger`` block),
+    ``broker_manifest`` is required and every problem of :func:`declaration_problems` refuses;
+    every ledger key and report digest in the output must be one the pack rendered
+    (:func:`~homelabnext.agent.coordinator.citation_problems`); and the :class:`Accepted` holds
+    only the output fields an action uses.  The message keeps the rest, for the record.
     """
     if isinstance(message, (str, bytes, bytearray)):
         raise HandoffRefused(
@@ -520,6 +538,7 @@ def accept(
         )
     if not isinstance(message, Mapping):
         raise HandoffRefused([f"expected a report_result object, got {type(message).__name__}"])
+    coordinator = owns_ledger(reader_profile) or "ledger" in pack
     problems = validate_report(message, pack, pack_hash, manifest)
     if problems:
         raise HandoffRefused([f"report: {p}" for p in problems])
@@ -533,9 +552,7 @@ def accept(
         problems += _output_problems(handoff.output_schema, message["output"])
         if not problems:
             problems += _control_chars(handoff, message["output"])
-        if not problems and owns_ledger(reader_profile):
-            if not is_constrained(handoff.output_schema):  # the actor would be handed text
-                problems.append(_FREE_TEXT)
+        if not problems and coordinator:
             problems += citation_problems(message["output"], pack, pack_hash, handoff.reader)
     for role, want, prof in (
         ("reader", handoff.reader, reader_profile),
@@ -546,6 +563,13 @@ def accept(
             problems.append(f"{role} profile is {got!r}, not {want!r}")
         else:  # a ceiling that is not a canonical label agreeing with its tier is refused
             problems += tlp_ceiling_problems(prof, f"{role} {want}")
+    if coordinator and not problems:
+        if broker_manifest is None:
+            problems.append("the coordinator's handoff is accepted only with the broker manifest")
+        else:
+            problems += _join_problems(
+                handoff, reader_profile, actor_profile, broker_manifest, True
+            )
     if problems:
         raise HandoffRefused(problems)
     output = copy.deepcopy(message["output"])
@@ -560,7 +584,28 @@ def accept(
                 "(ADR-0033 decision 6)"
             ]
         )
+    if coordinator:  # the actor has no use for what the reader cites
+        output = _used(handoff, output)
     return Accepted(handoff, output, digest_of(message), label, _SEAL)
+
+
+def _used(handoff: Handoff, output: Mapping[str, Any]) -> dict[str, Any]:
+    """``output`` cut to the fields an action's params name (an array is taken whole)."""
+    kept: dict[str, Any] = {}
+    for decl in handoff.actions:
+        for ref in _output_refs(decl["params"]):
+            path = _path(ref) or []
+            src: Any = output
+            dst = kept
+            for n, part in enumerate(path):
+                if not isinstance(src, Mapping) or part not in src:
+                    break
+                src = src[part]
+                if n == len(path) - 1 or not isinstance(src, Mapping):
+                    dst[part] = copy.deepcopy(src)
+                    break
+                dst = dst.setdefault(part, {})
+    return kept
 
 
 _FREE_TEXT = (
@@ -673,32 +718,15 @@ def request_id_of(accepted: Accepted, action: str) -> str:
     return "ho-" + digest_of(seed).split(":", 1)[1][:40]
 
 
-def file_once(
-    accepted: Accepted, broker_manifest: Mapping[str, Any], state: Any, *, now: str
-) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """Every declared action whose output fields are present, filed in ``state`` (a broker's
-    :class:`~homelabnext.broker.state.StateDir`) under :func:`request_id_of`; an id ``state``
-    holds is not filed again, so a handoff replayed after a crash files nothing new.
-
-    Returns ``(request, decision)`` of what was filed now, and of what the broker denied (which
-    is not filed).  As with :func:`act`, the caller runs a handler only for an enforced
-    ``allow``.
-    """
-    from homelabnext.broker import request_digest  # broker imports agent.digest: import it late
-
-    done = []
+def requests_of(accepted: Accepted) -> list[dict[str, Any]]:
+    """The request of every declared action whose output fields are present, each under
+    :func:`request_id_of`: the same accepted report gives the same requests (ADR-0035 decision
+    1), so ``$request_id`` as an idempotency key makes a replay one job.  Nothing is written:
+    filing a request is the broker front's work."""
+    out = []
     for decl in accepted.handoff.actions:
-        refs = _output_refs(decl["params"])
-        if any(_resolve(r, accepted.output) is None for r in refs):
+        if any(_resolve(r, accepted.output) is None for r in _output_refs(decl["params"])):
             continue  # the reader asked for nothing here
         rid = request_id_of(accepted, decl["action"])
-        if state.get_request(rid) is not None:
-            continue
-        request, decision = act(accepted, decl["action"], broker_manifest, request_id=rid, now=now)
-        if decision["verdict"] != "deny":
-            request["created"] = now
-            request["digest"] = request_digest(request)
-            if not state.put_request(rid, request):
-                continue  # filed by another delivery since the look above
-        done.append((request, decision))
-    return done
+        out.append(build_request(accepted, decl["action"], request_id=rid))
+    return out

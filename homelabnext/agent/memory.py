@@ -213,6 +213,7 @@ from .deny import RESERVED_PREFIX, DenySet, deny_set, mem_ref, parse_mem_ref
 from .digest import digest_of
 from .errors import AgentError
 from .pack import (
+    LEDGER_SCOPE,
     MAX_RENDERED,
     knowledge_names,
     memory_refs,
@@ -260,8 +261,6 @@ _PLACEHOLDER_HASH = "sha256:" + "0" * 64
 _PACK_ID = re.compile(r"sha256:[0-9a-f]{64}")
 log = logging.getLogger("homelabnext.agent.memory")
 
-#: the coordinator's fleet ledger (ADR-0035): the fold writes it, never a report
-LEDGER_SCOPE = "fleet-ledger"
 #: record caps of a profile without ``memory_limits.records`` for the scope (ADR-0037 decision 6)
 DEFAULT_RECORDS = 10_000
 DEFAULT_PLATFORM_RECORDS = 100_000

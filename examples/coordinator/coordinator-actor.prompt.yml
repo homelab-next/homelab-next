@@ -18,4 +18,4 @@ slots:
     trust: untrusted
     description: The accepted output, constrained fields only.
     max_chars: 2000
-    example: '{"ledger_keys":[],"report_digests":[]}'
+    example: '{"dispatch":{"agent_key":"core-staff-scorecard"}}'

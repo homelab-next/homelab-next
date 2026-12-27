@@ -146,6 +146,8 @@ DEFAULT_DELIMITER = "====="
 PREGATE_PREFIX = "pregate-"
 #: the input section the rendered fleet ledger fills (ADR-0035)
 LEDGER_SECTION = "fleet-ledger"
+#: the coordinator's memory scope of that ledger: only its owner's pack carries it
+LEDGER_SCOPE = "fleet-ledger"
 KNOWLEDGE_PREFIX = "knowledge-"
 ESCAPE_PREFIX = "[escaped] "
 
@@ -537,7 +539,8 @@ def assemble_pack(
     its text fills the manifest's ``fleet-ledger`` input section, and the pack gains a
     ``ledger`` block, the keys and report digests left in that section after every cut, as
     identifiers only: what the report of this pack may cite
-    (:func:`~homelabnext.agent.coordinator.citation_problems`).  Needs ``profile``.
+    (:func:`~homelabnext.agent.coordinator.citation_problems`), and the cycle's time, so that two
+    cycles never give one pack.  Needs a ``profile`` that holds the ``fleet-ledger`` scope.
     """
     if now is not None and not callable(now):
         raise SpecError("now must be a callable returning a timezone-aware datetime")
@@ -595,8 +598,8 @@ def assemble_pack(
         raise SpecError(str(exc)) from None
     supplied = dict(inputs.get("sections", {}))
     if ledger is not None:
-        if bound is None:
-            raise SpecError("ledger= needs profile=")
+        if bound is None or LEDGER_SCOPE not in (profile.get("memory_scopes") or ()):
+            raise SpecError(f"ledger= needs a profile= that holds the {LEDGER_SCOPE} scope")
         if LEDGER_SECTION in supplied or not any(
             s["name"] == LEDGER_SECTION and s["source"] == "input" for s in manifest["sections"]
         ):
@@ -792,6 +795,7 @@ def assemble_pack(
     if ledger is not None:
         shown = next((s["text"] for s in sections if s["name"] == LEDGER_SECTION), "")
         pack["ledger"] = {
+            "at": ledger.at,
             "keys": sorted(k for k in ledger.keys if f"- {k} " in shown),
             "digests": sorted(d for d in ledger.digests if d in shown),
         }

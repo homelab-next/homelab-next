@@ -371,7 +371,7 @@ timer and no new right.
 | 2 A draft schema for a ledger value | Built (`schemas/agent/ledger_value`, draft; `homelabnext/agent/ledger_values.py`). The fold writes only values that pass it, and names a stored one that does not |
 | 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Built in part (`homelabnext/agent/ledger_tiers.py`): the caps are arguments of the fold with defaults, not profile fields; nothing reads `coordinator-notes`, the caller passes the nominated keys; no source says that an item is linked to an incident or an approval, so no class follows from it |
 | 4 The pack renderer (decisions 6 and 7) | Built (`homelabnext/agent/ledger_pack.py`). Its share is an argument, not yet a field of the context manifest |
-| 5 The reader and actor profiles and their handoff (decision 1) | Built as example profiles (`examples/coordinator`): the handoff refuses an actor that could read, a free-text output field and a cited key or digest the pack did not render, and files each action once under an id from the report's digest (`homelabnext/agent/coordinator.py`, `handoff.py`). Not live: no shipped broker manifest grants the actor |
+| 5 The reader and actor profiles and their handoff (decision 1) | Built as example profiles (`examples/coordinator`): `accept` refuses an actor that could read or is granted more than the handoff's actions, a free-text output field and a cited key or digest the pack did not render, and hands the actor only the fields an action uses. `requests_of` gives a replayed report the same requests, and the controller takes one job for their `idempotency_key`. Nothing files them. Open: the broker front gives its own request ids, so the broker holds two records for a replay until it takes a derived id; and nothing holds a model session of the actor to the request code builds (below). Not live: no shipped broker manifest grants the actor |
 | 6 Patterns and lesson proposals (decision 9) | Not built |
 | 7 The `coordinator-notes` scope and the refusal of decision 10 | Built: the reader example holds the scope, and `MemoryStore` refuses a report that names `fleet-ledger` whatever the profile lists. The store and not the policy: a ceiling policy says nothing about memory scopes, a spec can leave `platform_scopes` out, and the store is the one path a report's update takes |
 | 8 The journal note (decision 11) | Not built |
@@ -380,9 +380,16 @@ Where the build differs from the text above:
 
 - The handoff's one action is the dispatch (`agent.job.submit`), with a fixed task text: the item is
   not passed to the job. The proposal and the journal note are steps 6 and 8.
-- The broker's front gives each request its own id. The derived `request_id` is used by
-  `file_once`, which files in the broker's state directory in process, and as the job's
-  `idempotency_key`. Filing over the front under that id needs a broker change.
+- The library files nothing: a request is filed by the broker's front, which gives it its own id.
+  So "the actor files nothing for a `request_id` the broker has" does not hold yet: a replay is two
+  broker records and one job. It needs a broker change.
+- Decision 1 binds the actor's params by code (`build_request`). The actor example is a profile with
+  a model role and the broker front, and nothing compares what such a session sends with what code
+  builds: it could send other params of a granted action, another task text among them. It reads no
+  report, so no report's words can be in them.
+- Two cycles can render the same ledger text, so the pack's `ledger` block also holds the cycle's
+  time. A report names its pack's hash, so equal answers of two cycles give two ids, and a replay,
+  which uses the stored pack, gives the same one.
 - No source fills a value's last report yet (step 1), so a report digest the reader cites is in
   practice that of a report rendered as an input item of its pack.
 - The pack's ledger list holds the keys with a line of their own: a `count` entry and a rollup are

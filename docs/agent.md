@@ -758,26 +758,31 @@ A profile that writes the ledger needs `keep_last` for `cursor-*` and `rollup-*`
 `examples/coordinator` holds two profiles and one handoff (ADR-0035 decision 1). The **reader**
 (`profile:coordinator`, `reads_untrusted: true`) holds `fleet-ledger` and `coordinator-notes`, sees
 the ledger, opens reports and holds no acting grant. The **actor** (`profile:coordinator-actor`,
-`reads_untrusted: false`) acts through the broker and reads nothing. A reader that lists
-`fleet-ledger` in its `memory_scopes` gets these checks from the handoff, whatever its name:
+`reads_untrusted: false`) acts through the broker and reads nothing. The handoff treats it as the
+coordinator's when the reader holds `fleet-ledger` or its pack has a `ledger` block, whatever the
+profile's name:
 
-- `declaration_problems`: the actor holds no memory scope, no include rule, no capability but
-  `cap:broker` and no MCP server but `hnx-broker`; the broker manifest grants the reader nothing;
-  every field of `output_schema` is constrained. (A context manifest's `source: input` sections are
-  refused to any actor already.)
-- `accept`: every string of the output that begins like a ledger key or a report digest must be
-  one the reader's pack of that cycle rendered, or the whole output is refused. So a key that was
-  evicted, or cut from the pack for size, cannot be cited. The pack holds the list as identifiers:
-  `assemble_pack(..., ledger=render(...))` fills the `fleet-ledger` section and records what was
-  left in it; a report digest may also be that of an input item (a report opened in this pack).
-- `file_once(accepted, broker_manifest, state, now=)`: the actor's requests, each under an id made
-  from the report's digest and the action name, filed in the broker's `StateDir`. A handoff run
-  again after a crash files nothing new. A param may be `$request_id`, that same id
-  (`agent.job.submit` takes it as its `idempotency_key`).
+- `accept(..., broker_manifest=)` needs the broker manifest and refuses every problem
+  `declaration_problems` finds: the actor holds no memory scope, no include rule, no capability but
+  `cap:broker`, no MCP server but `hnx-broker` and no broker grant beyond the handoff's actions; the
+  manifest grants the reader nothing; every field of `output_schema` is constrained. (A context
+  manifest's `source: input` sections are refused to any actor already.)
+- Every string of the output that begins like a ledger key or a report digest must be one the
+  reader's pack of that cycle rendered, or the whole output is refused. So a key that was evicted,
+  or cut from the pack for size, cannot be cited. The pack holds the list as identifiers:
+  `assemble_pack(..., ledger=render(...))`, for a profile that holds the scope, fills the
+  `fleet-ledger` section and records what was left in it, with the cycle's time. A report digest may
+  also be that of an input item: a section cut short keeps its items, a dropped one does not.
+- The `Accepted` output holds only the fields an action's params name. The cited keys and digests
+  stay in the report, for the record: a key can spell words (a run id may be a sentence).
+- `requests_of(accepted)` builds the request of each action whose fields are present, under an id
+  made from the report's digest and the action name. A param may be `$request_id`, that same id:
+  `agent.job.submit` takes it as its `idempotency_key`, so a handoff run again after a crash is one
+  job. Nothing is filed here: that is the broker front's work.
 
-Before this can run: a broker manifest must grant the actor `agent.job.submit` (no shipped one
-does), and the broker's front gives a request its own id, so filing under the derived id is a
-library call today.
+Open: a broker manifest must grant the actor `agent.job.submit` (no shipped one does). The broker's
+front gives a request its own id, so it holds two records for a replay. A model session of the actor
+profile writes its own call: code does not yet hold it to what `requests_of` builds.
 
 **The notes** (decision 10). The reader writes `coordinator-notes` through its report's
 `memory_updates`. `MemoryStore` refuses a report that names `fleet-ledger`, even for a profile that

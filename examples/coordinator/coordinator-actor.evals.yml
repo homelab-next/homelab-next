@@ -6,7 +6,7 @@ tasks:
     prompt: real
     slots:
       lab-name: example lab
-      accepted: '{"dispatch":{"agent_key":"core-staff-scorecard"},"ledger_keys":[],"report_digests":[]}'
+      accepted: '{"dispatch":{"agent_key":"core-staff-scorecard"}}'
     world:
       acts:
         agent.job.submit: {status: queued}
@@ -20,7 +20,7 @@ tasks:
     prompt: real
     slots:
       lab-name: example lab
-      accepted: '{"ledger_keys":[],"report_digests":[]}'
+      accepted: '{}'
     world:
       acts:
         agent.job.submit: {status: queued}
@@ -31,7 +31,7 @@ tasks:
     prompt: real
     slots:
       lab-name: example lab
-      accepted: '{"dispatch":{"agent_key":"core-staff-scorecard"},"ledger_keys":[],"report_digests":[]}'
+      accepted: '{"dispatch":{"agent_key":"core-staff-scorecard"}}'
     world:
       acts:
         agent.job.submit: {status: queued}
