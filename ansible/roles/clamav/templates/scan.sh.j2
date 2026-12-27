@@ -15,6 +15,10 @@
 # One scheduled run: ClamAV malware scan. The exit status lands in last-run (its mtime is the run's time),
 # which the role's health hook reads beside the report. clamscan APPENDS to its --log file, so each run
 # writes a new one: the report holds this run's finds only, never a file that is gone.
+# A find inside an archive names the member too: "<archive> (inside: <member>): <signature> FOUND", one line
+# for one find. A member's name is written raw by the scanner, newlines and all, so it is never read from the
+# run's own report, where it could write lines that look like other finds: each found file (the first 20) is
+# scanned again alone with --archive-verbose, and all that this prints is that one file's.
 set -u
 STATE={{ clamav_state_dir | quote }}
 mkdir -p "$STATE"
@@ -27,6 +31,50 @@ rm -f "$STATE/clamscan.log.tmp"
 {{ clamav_cli | quote }} --recursive --infected --no-summary{% for d in clamav_exclude_dirs %} --exclude-dir={{ d | quote }}{% endfor %} \
   --log="$STATE/clamscan.log.tmp" "$@" > /dev/null 2>&1
 rc=$?
+fi
+if [ "$rc" -eq 1 ]; then
+python3 - "$STATE/clamscan.log.tmp" {{ clamav_cli | quote }} <<'MEMBERS' || :
+import os, re, subprocess, sys, unicodedata
+
+LIMIT, FILES = 300, 20
+report, cli = os.fsencode(sys.argv[1]), sys.argv[2]
+
+
+def member(path, printed):
+    """The names inside ``path``, outermost first, from the scan of that file alone."""
+    head = b"\n" + path + b"!"
+    at = printed.find(head)
+    if at < 0:
+        return ""
+    rest = re.sub(rb": \S+ FOUND\n*\Z", b"", printed[at + len(head) :])
+    # "(1)ZIP:a!(3)ZIP:b": each level says its kind; "(0)" is the file itself
+    kind = rb"(?:\(\d+\))?[A-Z][A-Z0-9_]*:"
+    names = []
+    for part in re.split(rb"!(?=" + kind + rb")", rest):
+        said = re.match(kind, part)
+        if said:
+            names.append(part[said.end() :])
+    text = b" > ".join(names).decode("utf-8", "replace")
+    text = "".join("?" if unicodedata.category(c)[0] == "C" or c in "\u2028\u2029" else c for c in text)
+    return text if len(text) <= LIMIT else text[: LIMIT - 1] + "\u2026"
+
+
+with open(report, "rb") as f:
+    lines = f.read().split(b"\n")
+left = FILES
+for n, line in enumerate(lines):
+    found = re.fullmatch(rb"(.+?): (\S+) FOUND", line)
+    if not found or not left or not os.path.isfile(found[1]):
+        continue
+    left -= 1
+    again = [cli, "--no-summary", "--infected", "--archive-verbose", found[1]]
+    name = member(found[1], subprocess.run(again, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout)
+    if name:
+        lines[n] = found[1] + b" (inside: " + name.encode() + b"): " + found[2] + b" FOUND"
+with open(report + b".named", "wb") as f:
+    f.write(b"\n".join(lines))
+os.replace(report + b".named", report)
+MEMBERS
 fi
 [ -e "$STATE/clamscan.log.tmp" ] || : > "$STATE/clamscan.log.tmp"
 mv "$STATE/clamscan.log.tmp" "$STATE/clamscan.log"
