@@ -20,6 +20,7 @@ ran every test exactly once, and fails unless every shard passed.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import shlex
@@ -1221,6 +1222,9 @@ def _recovery_steps():
         ("ansible/roles/store/defaults/main.yml", "true"),
         ("ansible/roles/store/tasks/main.yml", "true"),
         ("tests/roles/test_secret_store_recovery.py", "true"),
+        ("tests/roles/test_secret_store_restore.py", "true"),
+        ("tests/roles/secret_store_support.py", "true"),
+        ("docs/recovery.md", "true"),
         ("tests/suite_policy.py", "true"),
         (".github/workflows/ci.yml", "true"),
         ("ansible/roles/other/defaults/main.yml", "false"),
@@ -1273,6 +1277,75 @@ def test_the_recovery_rehearsal_runs_when_the_role_the_test_or_the_job_changes(
         ["bash", "-c", decide["run"]], cwd=repo, env=env, check=True, capture_output=True
     )
     assert out.read_text() == f"affected={affected}\n"
+
+
+def test_the_nightly_runs_the_recovery_rehearsals_and_none_may_skip():
+    """ADR-0042 step 5: the pull request job's steps, without the decision, every night; every
+    rehearsal file is named, so a new one cannot be left out."""
+    nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = nightly["jobs"]["secret-store-recovery"]
+    assert "if" not in job and "needs" not in job
+    steps = _recovery_steps()
+    after = steps.index(next(s for s in steps if s.get("id") == "decide")) + 1
+    assert job["steps"][1:] == [{k: v for k, v in s.items() if k != "if"} for s in steps[after:]]
+    run = job["steps"][-1]
+    assert run["env"]["HNX_REQUIRE_TOOLS"] == "bao" and 'skipped="0"' in run["run"]
+    rehearsals = sorted(
+        f"tests/roles/{name}"
+        for name in os.listdir(ROOT / "tests/roles")
+        if name.startswith("test_secret_store_")
+    )
+    assert sorted(run["env"]["RECOVERY_TESTS"].split()) == rehearsals
+
+
+@pytest.mark.requires_tool("jq")
+@pytest.mark.parametrize(
+    ("result", "nodes", "want"),
+    [
+        ("failure", [], [["create"]]),
+        ("cancelled", [("github-actions", "Bot")], [["comment", "4"]]),
+        ("failure", [("someone", "User")], [["create"]]),
+        ("success", [("github-actions", "Bot")], [["close", "4"]]),
+        ("success", [], []),
+    ],
+)
+def test_a_red_recovery_night_keeps_one_issue(tmp_path, result, nodes, want):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+    report = jobs["secret-store-recovery-report"]
+    assert report["permissions"] == {"issues": "write"}
+    assert report["needs"] == ["secret-store-recovery"] and "always()" in report["if"]
+    (step,) = report["steps"]
+    assert step["env"]["RESULT"] == "${{ needs.secret-store-recovery.result }}"
+    body = "<!-- hnx:secret-store-recovery -->\nold"
+    # first another workflow's issue, which has not the marker and must never be touched
+    bot = {"login": "github-actions", "__typename": "Bot"}
+    listed = [{"number": 3, "body": "<!-- hnx:other -->", "author": bot}]
+    listed += [{"number": 4, "body": body, "author": {"login": who, "__typename": kind}}
+               for who, kind in nodes]  # fmt: skip
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        'open(os.environ["CALLS"], "a").write(json.dumps(args) + "\\n")\n'
+        'if args[:2] == ["api", "graphql"]:\n'
+        '    page = {"data": {"repository": {"issues": {"nodes": json.loads(os.environ["NODES"])}}}}\n'
+        '    jq = ["jq", "-rc", args[args.index("--jq") + 1]]\n'
+        "    sys.exit(subprocess.run(jq, input=json.dumps(page), text=True).returncode)\n"
+    )
+    gh.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "REPO": "o/r",
+        "RESULT": result,
+        "RUN": "https://example.com/run/1",
+        "CALLS": str(calls),
+        "NODES": json.dumps(listed),
+    }
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
+    made = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert [["create"] if c[1] == "create" else c[1:3] for c in made if c[0] == "issue"] == want
 
 
 def test_the_recovery_rehearsal_fetches_the_roles_pin_and_gates_every_step_on_the_decision():

@@ -111,6 +111,8 @@ PAGE_PANELS = {
     # malware sandbox's submissions (.file_results_page), with ``--file-results DIR``
     "work": "/work",
     "file-results": "/file-results",
+    # the agent board (homelabnext.status.agents.board), with an activity store
+    "board": "/board",
 }
 STRATEGY_PANELS = frozenset({"strategy", "requirements", "objectives", "rfis"})
 MAP_PANELS = frozenset({"topology", "dataflow", "architecture", "roadmap"})
@@ -122,6 +124,7 @@ BRIEF_PANELS = frozenset({"brief"})
 CHANGES_PANELS = frozenset({"changes"})
 APPROVED_PANELS = frozenset({"approved"})
 DELIVERED_PANELS = frozenset({"work", "file-results"})
+BOARD_PANELS = frozenset({"board"})
 PRIVATE_PANELS = frozenset({"agent-detail", "agent-access-log", "approvals"})
 PRIVATE_GROUP = "private"
 #: the TLP ceiling of each tier (ADR-0033 decision 8): anonymous readers of the public view and
@@ -147,6 +150,7 @@ WITHHELD_PANELS = (
     | CHANGES_PANELS
     | APPROVED_PANELS
     | DELIVERED_PANELS
+    | BOARD_PANELS
 )
 #: the eight sections of the HUD's top row, in display order (``hud.sections`` keys)
 HUD_SECTIONS = (
@@ -157,6 +161,8 @@ HUD_SECTIONS = (
 HUD_ROUTES = ("/hud",)
 #: the signed-in pages as data for the phone app (:mod:`homelabnext.status.app`)
 APP_ROUTES = ("/app",)
+#: the agent board and its data (:mod:`homelabnext.status.agents.board`, ADR-0067)
+BOARD_ROUTES = ("/board",)
 #: the routes of the withheld pages, the maps' shared script and the web app's files: a route
 #: that is one of them or below one (``/orchestration/job``) is served only through the trusted
 #: front door
@@ -164,6 +170,7 @@ WITHHELD_ROUTES = (
     *sorted(PAGE_PANELS[p] for p in WITHHELD_PANELS),
     *HUD_ROUTES,
     *APP_ROUTES,
+    *BOARD_ROUTES,
     "/static/maps.js",
     # the web app's manifest and icons (homelabnext.status.webapp)
     *webapp.ROUTES,

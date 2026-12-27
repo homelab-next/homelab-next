@@ -348,15 +348,20 @@ API_PORT = 8088
 
 def _is_controller(name, svc):
     """The controller service, by any of its marks, so a renamed copy is judged too: its name, its
-    image (hnx-lab-orchestrator) or its entrypoint (/app/entrypoint.sh), or a published port that
-    is the controller's API port in the container."""
+    image (hnx-lab-orchestrator), the Dockerfile it is built from, its entrypoint
+    (/app/entrypoint.sh), or a published port that is the controller's API port in the container."""
     image = str(svc.get("image") or "").rsplit("/", 1)[-1]
     image = image.split("@", 1)[0].split(":", 1)[0]
+    build = svc.get("build") if isinstance(svc.get("build"), dict) else {"context": svc.get("build")}
+    # the folder the build names, from either half: context ../.. with orchestrator/Dockerfile, or
+    # context ./orchestrator with the default file name
+    recipe = f"{build.get('context') or ''}/{build.get('dockerfile') or 'Dockerfile'}"
     argv = [str(a) for k in ("entrypoint", "command") for a in (svc.get(k) or [])]
     ports = [p.get("target") for p in svc.get("ports") or [] if isinstance(p, dict)]
     return (
         name == "orchestrator"
         or image == "hnx-lab-orchestrator"
+        or recipe.endswith("/orchestrator/Dockerfile")
         or "/app/entrypoint.sh" in argv
         or API_PORT in ports
         or str(API_PORT) in [str(p) for p in ports]

@@ -339,7 +339,9 @@ def test_the_test_fake_starts_only_with_the_test_flag():
         make_executor("gvisor", test_only_fake=True)
     ex = make_executor("test-fake", test_only_fake=True)
     ex.close()
-    assert [name for name, (_f, test_only) in service.EXECUTORS.items() if not test_only] == []
+    assert [name for name, (_f, test_only) in service.EXECUTORS.items() if not test_only] == [
+        "bubblewrap"
+    ]
 
 
 @pytest.mark.parametrize("mode", [0o770, 0o750, 0o701, 0o755])

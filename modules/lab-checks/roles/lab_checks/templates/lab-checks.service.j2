@@ -25,6 +25,10 @@ TimeoutStartSec={{ lab_checks_max_runtime_s }}
 Nice=10
 # the criteria's observables run under bash and name the probes by their short names
 Environment=PATH={{ lab_checks_bin_dir }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+{% if lab_checks_catalog_client_id != '' %}
+# the lake-table probes sign in to the catalog with these settings (no secret here)
+Environment=HNX_LAB_CATALOG_SIGNIN={{ lab_checks_signin_config }}
+{% endif %}
 {% if hnx_module_slice | default('') %}
 Slice={{ hnx_module_slice }}
 {% endif %}

@@ -183,20 +183,22 @@ type Reservation struct {
 }
 
 type hold struct {
-	b      *budget
-	sec    int64
-	tokens float64
-	cost   float64
+	b        *budget
+	requests int
+	sec      int64
+	tokens   float64
+	cost     float64
 }
 
 // add counts one request and reserves tokens (and cost) on b in now's bucket.
 func (r *Reservation) add(b *budget, now time.Time, tokens, cost float64) {
 	e := b.current(now)
+	h := hold{b: b, sec: e.sec}
 	if b.maxRequests != nil {
 		e.requests++
 		b.requests++
+		h.requests = 1
 	}
-	h := hold{b: b, sec: e.sec}
 	if b.maxTokens != nil {
 		h.tokens = tokens
 	}
@@ -207,7 +209,7 @@ func (r *Reservation) add(b *budget, now time.Time, tokens, cost float64) {
 	e.cost += h.cost
 	b.tokens += h.tokens
 	b.cost += h.cost
-	if h.tokens != 0 || h.cost != 0 {
+	if h.requests != 0 || h.tokens != 0 || h.cost != 0 {
 		r.holds = append(r.holds, h)
 	}
 }
@@ -241,6 +243,27 @@ func (l *Limiter) Admit(key, role string, tokens int) (*Reservation, string, tim
 		res.add(rb, now, t, c)
 	}
 	return res, "", 0, true
+}
+
+// Cancel takes back a reservation whose call was not sent after all: the request and what it
+// reserved.
+func (l *Limiter) Cancel(res *Reservation) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if res == nil {
+		return
+	}
+	for _, h := range res.holds {
+		if e := h.b.find(h.sec); e != nil {
+			e.requests -= h.requests
+			e.tokens -= h.tokens
+			e.cost -= h.cost
+			h.b.requests -= h.requests
+			h.b.tokens -= h.tokens
+			h.b.cost -= h.cost
+		}
+	}
+	res.holds = nil
 }
 
 // AdmitRole checks and counts one request reserving tokens on a fallback role's own window, and

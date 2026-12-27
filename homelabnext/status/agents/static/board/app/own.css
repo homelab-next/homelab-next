@@ -1,0 +1,10 @@
+/* What this preview adds to wave-viewer's own style sheets. */
+.engine { display: inline-block; border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; font-size: 10.5px; line-height: 15px; font-weight: 700; }
+#panel .agent .nm .engine { margin-left: 7px; }
+#legend .engines .engine { margin: 0 3px; }
+canvas#board { touch-action: none; }
+/* fonts */
+/* The letters of the pictures in the original's README, so that they are the same on every device. */
+@font-face { font-family: "Board Sans"; font-weight: 400; font-display: swap; src: url("fonts/DejaVuSans.woff2") format("woff2"); }
+@font-face { font-family: "Board Sans"; font-weight: 600 900; font-display: swap; src: url("fonts/DejaVuSans-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Board Mono"; font-weight: 400; font-display: swap; src: url("fonts/DejaVuSansMono.woff2") format("woff2"); }

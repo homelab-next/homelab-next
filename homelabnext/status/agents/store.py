@@ -28,6 +28,7 @@ serve`` and ``hnx status ingest`` start so an idle store is purged on disk too
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -147,6 +148,10 @@ class Redactor:
         for k in _SUMMARY_NAMES:
             if isinstance(out.get(k), str) and screener.find(out[k]):
                 out[k] = "redacted"
+        if isinstance(out.get("workflow"), Mapping):
+            out["workflow"] = {
+                k: "redacted" if screener.find(v) else v for k, v in out["workflow"].items()
+            }
         return out
 
 
@@ -383,6 +388,27 @@ class ActivityStore:
             sql += f" LIMIT {int(limit)}"
         with self._reading() as db:
             return [json.loads(r[0]) for r in db.execute(sql, args)]
+
+    def state_token(self, bucket_s: float = 60.0) -> tuple:
+        """Changes when the stored events may have: a write here or by another process, or a new
+        clock bucket (a purge runs on reading).  A reader's memo key."""
+        files = []
+        for suffix in ("", "-wal"):
+            try:
+                st = os.stat(f"{self.path}{suffix}")
+                files.append((st.st_ino, st.st_mtime_ns, st.st_size))
+            except OSError:
+                files.append(None)
+        return (int(self.clock() // bucket_s), self.writes, *files)
+
+    def numbered_events(self, *, limit: int) -> list[tuple[int, dict[str, Any]]]:
+        """The newest ``limit`` summary events by arrival, oldest first, each with its arrival
+        number: a reader's cursor.  An event's time is the sender's and a batch may arrive late,
+        so "everything after time t" would skip it; its number is the store's."""
+        sql = "SELECT rowid, doc FROM summary ORDER BY rowid DESC LIMIT ?"
+        with self._reading() as db:
+            rows = db.execute(sql, (int(limit),)).fetchall()
+        return [(n, json.loads(doc)) for n, doc in reversed(rows)]
 
     def event(self, event_id: str) -> dict[str, Any] | None:
         with self._reading() as db:

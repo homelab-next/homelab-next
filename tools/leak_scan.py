@@ -9,6 +9,7 @@
 #   invariant: [F-05, F-18, Q-06]
 #   inputs: paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json
 #   outputs: one line per hit
+#   input_args: [--stdin, --exemptions]
 #   exit:
 #     "0": clean
 #     "1": at least one hit or an unscannable file

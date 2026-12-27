@@ -3,7 +3,9 @@
 safety (the required safety specs pass their cases), questions (the decision-question registry:
 check it, evaluate a question against an endpoint, have a teacher label a set, or make, freeze and
 check its gold set; ADR-0055), audit (silent: a gate that answered nothing; agreement: the stored
-sample agreement with the main reasoner)."""
+sample agreement with the main reasoner), ask (one question, one answer at run time: the fast role,
+then the fallback role; exit 0 answered, 10 a person decides, 11 not answered and let through
+(fail-open), 2 could not ask)."""
 
 from __future__ import annotations
 
@@ -86,7 +88,23 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     )
     au.add_argument("--min-asked", type=int, default=10, help="agreement: fewer: not measured")
     au.add_argument("--days", type=float, default=7.0, help="agreement: the records summed")
+    one = sub.add_parser("ask", help="ask one registered question now (ADR-0055 decision 7)")
+    one.add_argument("question", help="question id")
+    one.add_argument("--input", type=Path, required=True, help="the state: text, or a JSON object")
+    one.add_argument("--base-url", required=True, help="gateway base URL, without /v1")
+    one.add_argument("--metrics", type=Path, required=True, help="the .prom file of the counts")
+    one.add_argument("--usable", action="append", help="a label you can act on; default: all")
+    one.add_argument("--report", type=Path, help="an eval report; a failed one bars the fast role")
+    one.add_argument(
+        "--fallback-timeout-ms", type=int, help="default: the question's own, else 60000"
+    )
+    one.add_argument("--dir", type=Path, default=None, help="registry directory")
+    one.add_argument("--key-env", default="HNX_DECIDE_KEY", help="env var holding the caller key")
+    one.add_argument("--key-file", type=Path, help="file whose first line is the caller key")
+    one.add_argument("--allow-plaintext", action="store_true", help="send the key over plain http")
     args = ap.parse_args(argv)
+    if args.cmd == "ask":
+        return _ask(args)
     if args.cmd == "audit":
         return _audit(args, now)
     if args.cmd == "questions":
@@ -105,6 +123,48 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     g = gate(rep)
     print(json.dumps({"report": rep.to_dict(), "gate": g.to_dict()}, indent=2, sort_keys=True))
     return 0 if g.passed else 1
+
+
+def _caller_key(args: argparse.Namespace) -> str | None:
+    import os
+
+    key = os.environ.get(args.key_env, "").strip() or None
+    if key is None and args.key_file:
+        key = args.key_file.read_text(encoding="utf-8").splitlines()[0].strip() or None
+    return key
+
+
+def _ask(args: argparse.Namespace) -> int:
+    """One JSON answer.  No message here quotes the input, the key or a file's content, and
+    every fault is exit 2 with one line."""
+    from .ask import CouldNotAsk, ask_question
+    from .questions import QUESTIONS_DIR, QuestionError, load_registry
+
+    try:
+        q = load_registry(args.dir or QUESTIONS_DIR).get(args.question)
+        if q is None:
+            raise CouldNotAsk("no such question")
+        text = args.input.read_text(encoding="utf-8")
+        outcome = ask_question(
+            q,
+            text if q.input["state"] == "string" else json.loads(text),
+            base_url=args.base_url,
+            metrics=args.metrics,
+            api_key=_caller_key(args),
+            allow_plaintext=args.allow_plaintext,
+            usable=args.usable,
+            report=json.loads(args.report.read_text(encoding="utf-8")) if args.report else None,
+            fallback_timeout_ms=args.fallback_timeout_ms,
+        )
+        if not outcome.counted:
+            print(f"decide ask: the counts could not be written to {args.metrics}", file=sys.stderr)
+        print(json.dumps(outcome.to_dict(), sort_keys=True))
+        return {"answered": 0, "person": 10, "let_through": 11}[outcome.result]
+    except (CouldNotAsk, QuestionError) as exc:
+        print("decide ask: " + " ".join(str(exc).split()), file=sys.stderr)
+    except Exception as exc:  # never a traceback: its text could quote the input
+        print(f"decide ask: could not ask: {type(exc).__name__}", file=sys.stderr)
+    return 2
 
 
 def _audit(args: argparse.Namespace, now: datetime | None) -> int:
@@ -169,8 +229,6 @@ def _lint(paths: list[Path], root: Path | None) -> int:
 
 
 def _questions(args: argparse.Namespace) -> int:
-    import os
-
     from .goldset import GoldError, gold_path, overlap, verify
     from .question_eval import evaluate, label_items, load_items, make_asker
     from .questions import QUESTIONS_DIR, QuestionError, load_registry
@@ -202,9 +260,7 @@ def _questions(args: argparse.Namespace) -> int:
     if args.action == "label" and not args.out:
         print("decide questions: label needs --out", file=sys.stderr)
         return 2
-    key = os.environ.get(args.key_env, "").strip() or None
-    if key is None and args.key_file:
-        key = args.key_file.read_text(encoding="utf-8").splitlines()[0].strip() or None
+    key = _caller_key(args)
     q = reg[args.question]
     ask = make_asker(
         q,

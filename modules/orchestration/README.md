@@ -553,10 +553,10 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
 
 `conformance/target.yml` binds the shared adapter; CI runs the whole suite strict, with process
 fault injection, against this module's binary (`make orchestration-conformance`,
-`tools/orchestration_conformance.py`). The adapter sends no token, so a run needs an
-authentication-off controller on loopback: it cannot be pointed at a deployed instance, whose API is
-authenticated and whose runner is the site's. `hnx modules check` holds the target to the slot's
-adapter.
+`tools/orchestration_conformance.py`). The adapter sends the token in `HNX_ORCHESTRATION_TOKEN`
+(scopes `jobs` and `admin`), which that harness makes for its run. A run needs the conformance
+session as the controller's runner, so it cannot be pointed at a deployed instance, whose runner is
+the site's. `hnx modules check` holds the target to the slot's adapter.
 
 ## The TLS front for the broker (decided: the caddy edge)
 

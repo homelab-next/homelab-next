@@ -54,6 +54,38 @@ class Answer:
     confidence: float = 0.0
     latency_ms: float = 0.0
     error: str = ""
+    #: the reply itself gave the confidence: a finite number in [0, 1], not a default
+    stated: bool = False
+    #: the reply is the structured answer and nothing else (chat: one flat JSON object)
+    whole: bool = False
+
+
+def _stated(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+
+
+_FENCE = re.compile(r"```(?:json)?[ \t]*\n(.*)\n[ \t]*```", re.S)
+
+
+def _no_twice(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("a key is given twice")
+    return obj
+
+
+def _whole_object(text: str, label: str) -> bool:
+    text = text.strip()
+    fenced = _FENCE.fullmatch(text)
+    try:
+        obj = json.loads(fenced.group(1) if fenced else text, object_pairs_hook=_no_twice)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(obj, dict)
+        and obj.get("label") == label
+        and not any(isinstance(v, (dict, list)) for v in obj.values())
+    )
 
 
 def load_items(path: str | Path) -> list[dict]:
@@ -86,21 +118,22 @@ def reference(item: dict, *, allow_silver: bool, tier: str = "gold") -> tuple[st
 
 
 # ------------------------------------------------------------------ backends
-def _parse_systemone(q: Question, doc: Any) -> tuple[str, float]:
+def _parse_systemone(q: Question, doc: Any) -> tuple[str, float, bool, bool]:
+    """``(label, confidence, stated, whole)``."""
     ans = doc["answers"][q.id]
     if q.answer_type == "noul":
         p = float(ans["noul"])
         if not 0.0 <= p <= 1.0 or math.isnan(p):
             raise ValueError("noul out of range")
         yes, no = q.label_ids
-        return (yes if p >= 0.5 else no), max(p, 1.0 - p)
+        return (yes if p >= 0.5 else no), max(p, 1.0 - p), _stated(ans["noul"]), True
     choice = str(ans["choice"])
     if choice not in q.label_ids:
         raise ValueError(f"choice {choice!r} is not a label")
     conf = ans.get("confidence")
     if conf is None and isinstance(ans.get("probabilities"), dict):
         conf = ans["probabilities"].get(choice)
-    return choice, float(conf) if conf is not None else 1.0
+    return choice, float(conf) if conf is not None else 1.0, _stated(conf), True
 
 
 def teacher_messages(q: Question, state: Any) -> list[dict]:
@@ -122,7 +155,7 @@ def teacher_messages(q: Question, state: Any) -> list[dict]:
 _JSON_OBJ = re.compile(r"\{[^{}]*\}", re.S)
 
 
-def _parse_chat(q: Question, doc: Any) -> tuple[str, float]:
+def _parse_chat(q: Question, doc: Any) -> tuple[str, float, bool, bool]:
     text = doc["choices"][0]["message"]["content"] or ""
     for m in reversed(_JSON_OBJ.findall(text)):  # the last object: a reasoner thinks first
         try:
@@ -130,9 +163,10 @@ def _parse_chat(q: Question, doc: Any) -> tuple[str, float]:
         except ValueError:
             continue
         if isinstance(obj, dict) and obj.get("label") in q.label_ids:
-            conf = obj.get("confidence", 1.0)
-            conf = float(conf) if isinstance(conf, (int, float)) else 1.0
-            return obj["label"], min(max(conf, 0.0), 1.0)
+            raw = obj.get("confidence")
+            conf = float(raw) if isinstance(raw, (int, float)) else 1.0
+            label = obj["label"]
+            return label, min(max(conf, 0.0), 1.0), _stated(raw), _whole_object(text, label)
     raise ValueError("no JSON answer naming a label")
 
 
@@ -185,10 +219,10 @@ def make_asker(
         if status != 200:
             return Answer(None, latency_ms=ms, error=f"http-{status}")
         try:
-            label, conf = parse(q, doc)
+            label, conf, stated, whole = parse(q, doc)
         except (KeyError, IndexError, TypeError, ValueError):
             return Answer(None, latency_ms=ms, error="malformed")
-        return Answer(label, conf, ms)
+        return Answer(label, conf, ms, stated=stated, whole=whole)
 
     return ask
 

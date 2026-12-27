@@ -96,6 +96,15 @@ argument_specs:
         elements: str
         description: "secret: references the spec does not spell out (a key the generator names), so the role can place each environment variable the config names."
         default: []
+      gateway_prompt_check: &prompt
+        type: dict
+        description: "Settings of the prompt check on roles that leave the lab (mode, max_bytes, raw_log_*, denylist, allow, hold_max_items). Empty: the gateway's built-in settings (enforce)."
+        default: {}
+      gateway_prompt_check_operator_uids: &promptops
+        type: list
+        elements: int
+        description: "Who on the guest may release a held prompt: [] or [0] (root); not empty, refused prompts are held under <data root>/prompts and can be released once."
+        default: []
       gateway_max_inflight: &inflight
         type: int
         description: "Model calls in flight at once, in all (-max-inflight)."
@@ -196,6 +205,8 @@ argument_specs:
       gateway_data_root: *root
       gateway_uid: *uid
       gateway_gid: *gid
+      gateway_prompt_check: *prompt
+      gateway_prompt_check_operator_uids: *promptops
   restore:
     short_description: Check an export (listing, size, sha256, every line a record) and restore the usage records from it, the gateway stopped meanwhile.
     options:

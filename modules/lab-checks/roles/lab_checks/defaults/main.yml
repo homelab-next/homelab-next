@@ -13,6 +13,15 @@ lab_checks_notify_publisher_ref: secret:lab-checks/notify-token
 # (empty: no file; a probe of an internal TLS service then names no --ca and uses the system roots)
 lab_checks_ca_ref: ''
 lab_checks_notify_ceiling: red
+# The lake-table probes' own client at an OpenID provider, for a catalog with a sign-in (client credentials): OFF while the
+# client id is empty. The token address (https; plain http only to this machine), the client id and the secret reference go
+# together. With it on, the catalog's address in a criterion must be https too (or this machine). README, "Probes".
+lab_checks_catalog_token_url: ''
+lab_checks_catalog_client_id: ''
+lab_checks_catalog_client_secret_ref: ''
+# optional: what the provider needs to put the catalog's audience in the token
+lab_checks_catalog_client_scope: ''
+lab_checks_catalog_client_audience: ''
 lab_checks_notify_allow_plain_http: false
 # An upper limit (1 to 5) for the priority of every message, never a raise: 2 shows them without a sound.
 # Empty (the default): 4 for a newly broken check, 2 for a recovery, 3 for the daily "still red"

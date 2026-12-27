@@ -182,6 +182,8 @@ def explain(
     name = state.entity if state else (next(iter(snaps)) if snaps else None)
     if name is None:
         raise NotScored(f"{plain(entity)}: no such entity in the ledger")
+    if state is not None and state.sight is Sight.EXERCISE_TARGET:  # not even at a past time
+        raise NotScored(f"{plain(name)}: no score. State exercise-target: {plain(state.reason)}.")
     if state is not None and not state.scored and at is None:
         raise NotScored(
             f"{plain(name)}: no score. State {state.sight.value}: {plain(state.reason)}. "
@@ -325,7 +327,7 @@ def top(ledger: Ledger, settings: Settings, *, window_hours: int = 24) -> dict[s
         "cannot_be_scored": [
             {"entity": c.entity, "state": c.sight.value, "reason": c.reason}
             for c in rows
-            if c.sight is Sight.NO_SENSOR
+            if c.sight in (Sight.NO_SENSOR, Sight.EXERCISE_TARGET)
         ],
         "scores": scores,
     }
@@ -350,7 +352,7 @@ def render_top(view: Mapping[str, Any]) -> str:
             lines.append(f"  {plain(b['entity'])}  {b['state']}  {plain(b['reason'])}")
     if view["cannot_be_scored"]:
         lines.append("")
-        lines.append("cannot be scored (declared without a sensor)")
+        lines.append("cannot be scored (declared without a sensor, or a range target)")
         for b in view["cannot_be_scored"]:
             lines.append(f"  {plain(b['entity'])}  {plain(b['reason'])}")
     lines.append("")

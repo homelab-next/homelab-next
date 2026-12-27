@@ -9,6 +9,7 @@
 #   invariant: [F-23]
 #   inputs: the tracked tree (Caddyfiles, templates, markdown caddyfile blocks, Caddy JSON/YAML, registries, Dockerfiles, other pins), the caddy generator, tools/caddy_lint.allow.yml and a caddy binary when one is available (required in CI)
 #   outputs: one line per unprotected forward_auth or site, identity header set outside copy_headers, construct the lint cannot read, unread config, path Caddy's own JSON shows reaching an upstream unstripped, vulnerable Caddy pin or stale allowlist rule
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": a finding (strip, reset, dial, parse, coverage, generate, semantic, pin or allowlist)

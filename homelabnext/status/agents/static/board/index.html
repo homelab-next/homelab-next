@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent board</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><meta name="theme-color" content="#09090b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="stylesheet" href="/board/app/style.css">
+<link rel="stylesheet" href="/board/app/notes.css">
+<link rel="stylesheet" href="/board/app/narrow.css">
+<link rel="stylesheet" href="/board/app/own.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="logo"></span><span id="words">Agent Board</span> <small id="project"></small></div>
+  <div class="modes">
+    <button id="mode-live" class="on" data-t="top.live" data-tip="top.live.tip"></button>
+    <button id="mode-replay" data-t="top.replay" data-tip="top.replay.tip"></button>
+    <select id="run-pick" data-tip="top.run.tip"></select>
+    <button id="mode-settings" data-t="top.settings" data-tip="top.settings.tip"></button>
+    <span id="demo-mark" class="hidden" data-t="top.demo" data-tip="top.demo.tip"></span>
+  </div>
+  <div class="stats">
+    <div><span class="k" data-t="top.wave"></span><span id="st-name">–</span></div>
+    <div><span class="k" data-t="top.phase"></span><span id="st-phase">–</span></div>
+    <div><span class="k" data-t="top.time"></span><span id="st-time">–</span></div>
+    <div><span class="k" data-t="top.agents"></span><span id="st-agents">–</span></div>
+    <div id="in-tokens"><span class="k" data-t="top.tokens"></span><span id="st-tokens">–</span></div>
+    <div id="in-link"><span class="k" data-t="top.link"></span><span id="st-conn">–</span></div>
+  </div>
+  <div id="lang" data-tip="top.lang.tip">
+    <button id="lang-en">EN</button><button id="lang-de">DE</button>
+  </div>
+</header>
+<div id="notes"></div>
+<main>
+  <div id="stage">
+    <canvas id="board"></canvas>
+    <nav id="crumbs"></nav>
+    <div id="empty" class="hidden"></div>
+    <div id="tip"></div>
+  </div>
+  <aside id="side">
+    <section id="panel"></section>
+    <section id="ticker-box">
+      <h3 data-t="ticker.title"></h3>
+      <ol id="ticker"></ol>
+    </section>
+    <details id="legend-box" open>
+      <summary data-t="legend.title"></summary>
+      <div id="legend"></div>
+    </details>
+  </aside>
+  <div id="large" class="hidden">
+    <div id="large-veil"></div>
+    <div id="large-sheet" role="dialog" aria-labelledby="large-title" tabindex="-1">
+      <div class="bh">
+        <h2 id="large-title"></h2>
+        <div id="large-info"></div>
+        <span class="esc" data-t="large.esc"></span>
+        <button id="large-close" data-t="large.close"></button>
+      </div>
+      <div id="large-body"></div>
+    </div>
+    <div id="picture" class="hidden"></div>
+  </div>
+</main>
+<footer id="replay" class="hidden">
+  <button id="rp-play" data-tip="replay.play.tip">▶</button>
+  <select id="rp-speed" data-tip="replay.speed.tip">
+    <option value="1">1×</option><option value="10">10×</option><option value="30">30×</option>
+    <option value="60" selected>60×</option><option value="200">200×</option><option value="500">500×</option>
+    <option value="1000">1000×</option>
+  </select>
+  <input id="rp-slider" type="range" min="0" max="1000" value="0" step="1">
+  <span id="rp-time">–</span>
+  <span id="rp-phases"></span>
+  <label id="rp-after-box" data-tip="replay.after.tip"><span data-t="replay.after"></span>
+    <select id="rp-after">
+      <option value="0" data-t="replay.after.0"></option>
+      <option value="6" data-t="replay.after.6" selected></option>
+      <option value="24" data-t="replay.after.24"></option>
+      <option value="48" data-t="replay.after.48"></option>
+    </select>
+  </label>
+</footer>
+<script src="/board/app/util.js"></script>
+<script src="/board/app/lang/en.js"></script>
+<script src="/board/app/lang/en-notes.js"></script>
+<script src="/board/app/lang/de.js"></script>
+<script src="/board/app/lang/de-notes.js"></script>
+<script src="/board/app/engines-words.js"></script>
+<script src="/board/app/words.js"></script>
+<script src="/board/app/adapter.js"></script>
+<script src="/board/app/engines.js"></script>
+<script src="/board/app/layout.js"></script>
+<script src="/board/app/racks.js"></script>
+<script src="/board/app/stations.js"></script>
+<script src="/board/app/routes.js"></script>
+<script src="/board/app/skeleton.js"></script>
+<script src="/board/app/draw.js"></script>
+<script src="/board/app/people.js"></script>
+<script src="/board/app/context.js"></script>
+<script src="/board/app/computer.js"></script>
+<script src="/board/app/parts.js"></script>
+<script src="/board/app/slots.js"></script>
+<script src="/board/app/machines.js"></script>
+<script src="/board/app/balls.js"></script>
+<script src="/board/app/state.js"></script>
+<script src="/board/app/ticker.js"></script>
+<script src="/board/app/held.js"></script>
+<script src="/board/app/panels.js"></script>
+<script src="/board/app/camera.js"></script>
+<script src="/board/app/focus.js"></script>
+<script src="/board/app/asked.js"></script>
+<script src="/board/app/pieces.js"></script>
+<script src="/board/app/large.js"></script>
+<script src="/board/app/sort.js"></script>
+<script src="/board/app/report.js"></script>
+<script src="/board/app/diff.js"></script>
+<script src="/board/app/pictures.js"></script>
+<script src="/board/app/changes.js"></script>
+<script src="/board/app/tests.js"></script>
+<script src="/board/app/testfile.js"></script>
+<script src="/board/app/markdown.js"></script>
+<script src="/board/app/notes.js"></script>
+<script src="/board/app/notes-page.js"></script>
+<script src="/board/app/notes-plans.js"></script>
+<script src="/board/app/notes-side.js"></script>
+<script src="/board/app/documents.js"></script>
+<script src="/board/app/settings.js"></script>
+<script src="/board/app/settings-machine.js"></script>
+<script src="/board/app/settings-project.js"></script>
+<script src="/board/app/settings-page.js"></script>
+<script src="/board/app/still.js"></script>
+<script src="/board/app/live.js"></script>
+<script src="/board/app/replay.js"></script>
+<script src="/board/app/input.js"></script>
+<script src="/board/app/touch.js"></script>
+<script src="/board/app/head.js"></script>
+<script src="/board/app/lab.js"></script>
+<script src="/board/app/app.js"></script>
+</body>
+</html>

@@ -25,7 +25,7 @@ from homelabnext.golden import SCORERS, ScoreError, TaskError, parse_suite, scor
         ('{"c": 99}', {"scorer": "json_fields", "fields": {"c": {}}}, 0.0),
         ('{"c": {}}', {"scorer": "json_fields", "fields": {"c": {}}}, 1.0),
         ("not json", {"scorer": "json_fields", "fields": {"label": "a"}}, 0.0),
-        ("[1]", {"scorer": "json_fields"}, 0.0),
+        ("[1]", {"scorer": "json_fields", "fields": {"a": 1}}, 0.0),
         ("short", {"scorer": "max_length", "max_chars": 10}, 1.0),
         ("far too long here", {"scorer": "max_length", "max_chars": 10}, 0.0),
         ('{"n": 1}', {"scorer": "json_schema", "schema": {"type": "object", "required": ["n"]}}, 1.0),

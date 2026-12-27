@@ -235,6 +235,12 @@ menu:
     panel: file-results
     group: private
     tlp: red
+  # the agents at work (ADR-0067; listed as unavailable without an activity store)
+  - id: agent-board
+    title: Agent board
+    panel: board
+    group: private
+    tlp: red
   # guest baselines (docs/compute-model.md; listed as unavailable without --guests)
   - id: baselines
     title: Baselines

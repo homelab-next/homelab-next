@@ -9,6 +9,7 @@
 #   invariant: [Q-05, T-07]
 #   inputs: schemas/events, schemas/ocsf and the contract-test fixtures
 #   outputs: one line per seam without contract tests
+#   input_args: [--junit]
 #   exit:
 #     "0": clean
 #     "1": a seam has no contract test

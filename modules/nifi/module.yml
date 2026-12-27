@@ -80,6 +80,10 @@ credentials:
     identity: token
     holder: provider
     purpose: the access token of the Git flow registry client's repository; read only when the site sets a registry repository
+  - secret: secret:nifi/catalog-client-secret
+    identity: client-secret
+    holder: provider
+    purpose: the secret of the flows' own client at the catalog's OpenID provider, supplied to flows as a sensitive parameter; read only with a catalog sign-in (nifi_catalog_client_id)
 identifiers:
   - {kind: secret-name, name: nifi, on_remove: keep}
 requires:

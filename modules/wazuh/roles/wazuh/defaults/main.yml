@@ -86,8 +86,11 @@ wazuh_syslog_port: 5514
 # the manager's shared agent.conf is left as it is (the module's own one goes back to empty).
 wazuh_windows_event_channels: []
 # folders every Windows agent of the group `default` watches in real time in addition (README, "Windows watched
-# folders"), e.g. ['D:\Shared\Archive']. Both lists empty: as above.
+# folders"), e.g. ['D:\Shared\Archive']. Empty: as above.
 wazuh_windows_watched_folders: []
+# the event buffer of every Windows agent of the group `default` (README, "Windows agent event buffer"), e.g.
+# {queue_size: 50000, events_per_second: 1000}; a key left out is not written. All three empty: as above.
+wazuh_windows_agent_buffer: {}
 # the rules (README, "Native rules"): a directory on the controller holding rules/*.xml and
 # decoders/*.xml, loaded into the manager as hnx-<name>.xml after the manager's own configuration
 # test passes; the previous set is put back when the test or the restart fails. Empty: none.

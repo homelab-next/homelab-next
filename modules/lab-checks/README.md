@@ -100,6 +100,25 @@ that an unprivileged account owns), a read-only system, no new privileges and wr
 The runner exits 1 when a criterion is red and 100 when one could not be measured; the unit accepts both
 (`SuccessExitStatus=1 100`), because the page is the signal.
 
+**A catalog with a sign-in (off by default).** The lake-table probes (`lake-table-fresh`,
+`lake-table-stats`) can carry a token of their own client:
+
+```yaml
+lab_checks_catalog_token_url: https://idp.example.com/realms/lab/protocol/openid-connect/token
+lab_checks_catalog_client_id: lake-catalog-checks
+lab_checks_catalog_client_secret_ref: secret:lab-checks/catalog-client-secret
+lab_checks_catalog_client_scope: lake-catalog   # only if the provider needs one
+lab_checks_catalog_client_audience: ''          # only if the provider needs one
+```
+
+The first three go together. The secret is written 0400, the other settings to
+`<config dir>/catalog-signin.json`, and the runner's unit names that file for the probes
+(`HNX_LAB_CATALOG_SIGNIN`; by hand, or over `hnx lab gate --ssh`, pass `--sign-in FILE`). Each probe
+asks for one token, keeps it in memory and ends with it. Token address and catalog address must be
+https (plain http only to this machine); otherwise the probe cannot measure. The CA of
+`lab_checks_ca_ref` is trusted for the token address, beside the system's; the catalog's still comes
+from `--ca`.
+
 **A first run at install (opt-in).** With `lab_checks_run_on_install: true` an install that changed the units or the
 register starts one run at once and waits for it (up to `lab_checks_max_runtime_s`). The install fails when the run
 ends outside the unit's `SuccessExitStatus`, so a red or unmeasured criterion does not fail it; a unit still failed

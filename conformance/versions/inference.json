@@ -1094,6 +1094,25 @@
           ],
           "date": "2026-12-25",
           "retroactive": []
+        },
+        {
+          "patch": 2,
+          "suite_digest": "c3b9ee058a48aa09fb377c6c94f76c4db6af3b0aa451fea3b18492c6d852a5ff",
+          "closure": [
+            "conformance.fakes.inference_target",
+            "conformance.fakes.openai_server",
+            "conformance.protocols",
+            "conformance.protocols.inference",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.inference",
+            "homelabnext",
+            "homelabnext.status",
+            "homelabnext.status.model",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
         }
       ]
     }

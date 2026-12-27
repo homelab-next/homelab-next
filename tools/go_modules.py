@@ -8,6 +8,7 @@
 #   trigger: [ci:ci/go-modules, script:component-tests]
 #   inputs: the tracked files (git ls-files) of the repository, or of --repo
 #   outputs: the modules as JSON on stdout; with --github-output, its `modules` and `present` lines; one line per problem
+#   input_args: [--repo]
 #   exit:
 #     "0": the modules are listed
 #     "1": Go outside every module or inside a linters' module, a go.work, a go.mod that is not a regular file, or a linters' module without its go.mod

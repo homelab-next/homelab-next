@@ -1,6 +1,6 @@
 ---
 summary: 'Detection checks and chains: harmless steps on listed or tagged test guests; caught or missed, and what a chain run refuses.'
-summary_of: outline:sha256:6799507ec414db58
+summary_of: outline:sha256:2c2692de347ea7d0
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Detection checks
@@ -114,7 +114,7 @@ detection engineering; a later catch closes it. A person can overrule by reading
 
 `hnx exercise run` runs a short, reviewed list of harmless local steps on practice machines through
 the emulation server (module `caldera`; [ADR-0064](adr/0064-run-emulation-chains-only-on-tagged-range-guests.md)).
-It does not ask the SIEM anything: scoring a run is not built yet.
+It does not ask the SIEM anything: the run record is scored afterwards, from the lake (below).
 
 ```yaml
 schema: hnx-exercise-chain/v1
@@ -177,10 +177,107 @@ with a warning that the API key crosses the network unencrypted.
 Each `NEEDS A HAND` line names the machine or machines, and either the step and the command to run
 there, or the operation to look at.
 
+`--notify notify.yml` (`domain`, `topic`, `token_file`, `ceiling`) posts a notice when the run
+starts and when it ends. If the start notice cannot be sent, nothing is run. Without the option
+nothing is posted.
+
 One run at a time on the host running the command. No option skips a check. A killed process
 (`kill -9`, power loss) cleans nothing: look at the operation on the server.
 
-## Limits
+## Scoring a run
+
+These commands read the run record and the lake, never the emulation server or the SIEM. Nothing
+schedules them.
+
+```sh
+hnx exercise score --config exercise.yml --record ~/runs/RUN_ID.json
+```
+
+```yaml
+lake:                     # purple tables are written through catalog, events read through read_catalog
+  domain: example.com
+  warehouse: lake
+  catalog: lake
+  credential_file: /etc/hnx-exercise/lake-password   # owner-only
+grace_minutes: 10         # how long after a step a finding still counts
+clock_slack_s: 5          # how long before a step it counts, for clocks that differ (0 to 60)
+settle_minutes: 30        # how long after the window before a step is judged
+```
+
+```
+run 20260301T120000Z-ab12cd34, chain range-basics, scorer 3
+step technique  target          verdict    basis   detections
+1    T1033      range-a         caught     exact   det:example-current-user
+2    T1057      range-a         missed
+3    T1083      range-a         blind
+1 caught, 0 seen_other, 1 missed, 1 blind, 0 not_run, 0 not_yet
+```
+
+| Verdict | Meaning |
+|---|---|
+| `caught` | a finding named the technique (`exact`, or `related`: the same parent technique) |
+| `seen_other` | the host alerted, but nothing named the technique |
+| `missed` | the host was sending, also after the window, and nothing alerted |
+| `blind` | not measured, with the reason: the host sent nothing in the window or after it (a person can rule it, for example when the machine was switched off), the step did not finish, only another form of the host's name has a finding or events, or a finding cannot be told apart from a later step's |
+| `not_yet` | `settle_minutes` have not passed since the window's end: score again later |
+| `not_run` | the step did not run |
+
+Only `caught`, `seen_other` and `missed` are measurements. Every finding counts for one step: of
+the steps whose window covers it, the one naming its technique (exactly, else the same parent),
+else any; of several, the latest started. An earlier step that lost a finding it matched as well,
+and has none of its own, is `blind`, not `missed`.
+
+Make the guest's name and the sensor's name the same (case aside): `range-a` and
+`range-a.example.com` are not. A finding under the exact name stands, and the other form is only
+noted. Without one, a finding under the other form makes the step `blind`, and so do raw events
+under the other form when the exact name sent none. An IP address has no other forms.
+
+The rows go to `purple.exercise_run` and `purple.exercise_step` (`kind: exercise`, TLP red), apart
+from the live tables. Scoring a run again replaces its rows, but never turns `caught`,
+`seen_other` or `missed` into `blind` or `not_yet` (raw events age out of the lake) without
+`--replace-measured`. A lake that cannot be read gives no verdict (exit 100). A second scorer of the same run
+on the same host exits 1; do not score one run from two hosts at once. A run whose scoring broke
+off is reported as incomplete until it is scored again.
+
+A person can overrule, any time; the scorer's verdict stays beside the ruling:
+
+```sh
+hnx exercise rule --config exercise.yml --run RUN_ID --step 2 --verdict caught --reason "seen in the SIEM"
+```
+
+```
+run 20260301T120000Z-ab12cd34 step 2: ruled caught by alice
+```
+
+After a run is scored, for each `missed` or `blind` step (the ruling decides, when there is one):
+
+```sh
+hnx exercise propose --config exercise.yml --record ~/runs/RUN_ID.json --out ~/proposals
+```
+
+```
+step 3 T1083 not measured, blind: the host sent no raw event in the step's window
+step 2 T1057 missed: draft rule det:drill-t1057-1a2b3c4d-2, lint and fixtures passed; read the files before sharing them (~/proposals/RUN_ID-step2)
+step 3 T1083 blind: telemetry fix (~/proposals/RUN_ID-step3)
+```
+
+With no process event of the step in `soc.process_activity`, the proposal is a telemetry fix.
+Otherwise the folder holds a draft Sigma rule, must-fire fixtures (the step's events) and
+must-not-fire fixtures (the earlier events of the host that the rule also matches, secrets
+replaced by `REDACTED`; one made-up event when none does), and `proposal.md` says whether lint and the
+fixture runner passed. The draft is tested against the events as the lake holds them; if it would
+not match them (a command over 1000 characters, or with a newline, tab or control character), no
+rule is drafted and `proposal.md` says why. The draft matches only what the drill ran. It is
+loaded nowhere: a person moves it into a detection root.
+
+`proposal.md`, the rule and the must-fire fixtures hold the command as it ran, secrets included.
+The folder is owner-only (0700, files 0600). Redaction covers the must-not-fire fixtures only and
+cannot know every form of a secret: read every file before publishing any of it.
+
+The exercise's own findings are real findings in `soc.detection_finding`: counts read from that
+table still include them.
+
+## Limits of `check`
 
 One job holds the wait: if it is stopped, the run has no result; run it again. It reads the
 manager's current alert file, so it proves the manager alerted, not that the alert reached the lake

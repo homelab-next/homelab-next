@@ -1,12 +1,18 @@
 ---
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
-summary_of: outline:sha256:49cc9b22fad466de
+summary_of: outline:sha256:7a47fc64da68e619
 build: partly
+build_done: 2
+build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
-- **Status:** accepted (by the operator, 2026-12-08; step 1 and step 2's trace and run-token header
-  names are in; the rest of step 2 and steps 3 to 13 are not built yet)
+- **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
+  and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
+  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
+  the Go package `orchestrator/internal/trace` with its fuzz targets; and step 10. Not in: the
+  broker's `request` and `audit` minors, the gateway's use of the package (the rest of step 3),
+  steps 4 to 9 and 11 to 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -695,6 +701,26 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
     this batch, after ADR-0044's G-14 to G-16) and their criteria in
     `examples/registers/invariants.yml`. The ADR is proposed for acceptance once steps 2 to 12 have
     merged and the lab's first live stop drill and honeytoken drill have evidence.
+
+### Status of the build (2026-12-26)
+
+Plan steps against the tree. "Built" means present in homelab-next.
+
+| Step | State |
+|---|---|
+| 1 This ADR | Built: this file and its row in the ADR index |
+| 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
+| 3 Gateway, trace and run tokens | Not built |
+| 4 Gateway, run budgets | Not built in the gateway; the Go runner already classes a `run_budget_exhausted` answer (ADR-0051) |
+| 5 Broker | Not built |
+| 6 Controller | Not built |
+| 7 Runner contract | Not built |
+| 8 The `agent-ops` module | Not built |
+| 9 Fleet stop | Not built |
+| 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
+| 11 Honeytokens | Not built |
+| 12 The recall wake | Not built |
+| 13 Checklist and acceptance | Not built |
 
 ## Alternatives
 

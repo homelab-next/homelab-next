@@ -5,7 +5,8 @@ build: partly
 ---
 # ADR-0031: Agents may compose broker actions as sandboxed programs (Code Mode)
 
-- **Status:** accepted (by the operator, 2026-12-25; unfrozen 2026-12-19; CM-7 is done, the build resumes at CM-8b (docs/codemode.md))
+- **Status:** accepted (by the operator, 2026-12-25; unfrozen 2026-12-19; CM-7 and the executor of CM-8b are
+  done, the build resumes at CM-8c (docs/codemode.md))
 - **Date:** 2026-10-25
 - **Frozen:** 2026-10-31, operator decision (v0 cuts): Code Mode stayed at CM-6 with phase 2's
   CM-10 to CM-12; CM-7 and CM-8 (the sandbox spike and the real executor) were not built until the

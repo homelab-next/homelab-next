@@ -51,7 +51,7 @@ from typing import Any
 from homelabnext._http import DEFAULT_MAX_BYTES, check_plaintext, read_bounded, safe_urlopen
 from homelabnext.notify import LEVELS, Message, NtfySender, SendError
 
-from ._env import env_secret, resolve
+from ._env import header_secret, resolve
 
 __all__ = ["NtfyTarget", "make"]
 
@@ -213,7 +213,7 @@ def make(
     so the target never holds the token."""
     auth = None
     if token_env is not None:
-        token = env_secret(token_env)
+        token = header_secret(token_env)
 
         def auth() -> str:
             return "Bearer " + token()

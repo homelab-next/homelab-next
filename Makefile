@@ -155,6 +155,8 @@ hermetic-lint:
 schemas:
 	$(PY) $(SCHEMA_CHECK) --strict $(if $(BASE),--base $(BASE))
 	$(PY) -m homelabnext.schemas --check
+	$(PY) tools/in_house_check.py $(if $(BASE),--base $(BASE))
+	$(PY) tools/fuzz_coverage.py
 
 # endpoints come from the registry; role and playbook rules come from the role interface;
 # `custom check` fails on an unowned or expired customization; the system and capability pages
@@ -183,6 +185,7 @@ gates:
 	$(PY) -m homelabnext.cli docs facts check
 	$(PY) -m homelabnext.cli codemode gen --check
 	$(PY) -m homelabnext.cli golden codemode --check $(CODEMODE_GOLDEN)
+	$(PY) -m homelabnext.cli evals check
 	$(PY) -m homelabnext.cli status catalog check
 	$(PY) -m homelabnext.cli status views check
 	$(PY) -m homelabnext.cli graph check
@@ -403,6 +406,14 @@ models-eval:
 	@test -n "$(REGISTRY)" || { echo "usage: make models-eval REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>]"; exit 2; }
 	$(PY) -m homelabnext.cli golden pins report --roles $(MODEL_ROLES) --registry $(REGISTRY) --report build/models/eval.json
 
+# ADR-0047 decision 9: after changing an agent, its prompt, suite or a pin, regenerate the fake
+# report `gates` checks (`hnx evals run`).  This target is LIVE, never in CI: the harness mode
+# against the real models through the gateway; the runner mode is not built yet.
+.PHONY: agent-evals
+agent-evals:
+	@test -n "$(REGISTRY)" || { echo "usage: make agent-evals REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>] [KEY_ENV=<var>] [PROMPT_CHECK=<settings.json>]"; exit 2; }
+	$(PY) -m homelabnext.cli evals run --registry $(REGISTRY) --roles $(MODEL_ROLES) $(if $(KEY_ENV),--key-env $(KEY_ENV)) $(if $(PROMPT_CHECK),--prompt-check $(PROMPT_CHECK)) --report build/evals/report.json
+
 # LIVE, never in CI: the egress canary against one real role (docs/compute-model.md, "The egress
 # canary"); CI runs it against the fake inside models-check and in tests
 models-canary:
@@ -546,10 +557,10 @@ spdx:
 # to also check run-time terms that must never be published (the file itself is never committed;
 # see CONTRIBUTING.md "The leak scan").
 leak-scan:
-	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+	$(PY) tools/leak_scan.py --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip homelabnext/status/agents/static/board/app/fonts/DejaVuSans-Bold.woff2 --allow-skip homelabnext/status/agents/static/board/app/fonts/DejaVuSans.woff2 --allow-skip homelabnext/status/agents/static/board/app/fonts/DejaVuSansMono.woff2 --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 secret-scan:
-	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
+	$(PY) tools/leak_scan.py --groups secret --allow-skip docs/brand/apple-touch-icon.png --allow-skip docs/brand/org-avatar.png --allow-skip docs/brand/favicon.ico --allow-skip docs/brand/social-preview-dark.png --allow-skip docs/brand/social-preview-light.png --allow-skip homelabnext/status/static/apple-touch-icon.png --allow-skip homelabnext/status/static/icon-192.png --allow-skip homelabnext/status/static/icon-512.png --allow-skip homelabnext/status/static/icon-maskable-512.png --allow-skip homelabnext/status/agents/static/board/app/fonts/DejaVuSans-Bold.woff2 --allow-skip homelabnext/status/agents/static/board/app/fonts/DejaVuSans.woff2 --allow-skip homelabnext/status/agents/static/board/app/fonts/DejaVuSansMono.woff2 --allow-skip tools/brand/fonts/Inter-Medium.ttf --allow-skip tools/brand/fonts/InterDisplay-SemiBold.ttf --allow-skip tools/brand/fonts/LiberationMono-Regular.ttf .
 
 # the reverse guard of the public/private split (ADR-0021): nothing of a private overlay (its
 # marker, its layout paths, a .sops.yaml, SOPS ciphertext, a decryption key) is committed here.

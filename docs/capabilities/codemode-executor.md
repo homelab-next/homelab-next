@@ -325,6 +325,14 @@ Each is a deliberately broken fake (`hnx conform run codemode-executor --target 
 
 None yet in this repository. See [Integrating a new product](#integrating-a-new-product).
 
+### Other targets in the repository
+
+Stand-ins wired through target files (fakes or adapters over a local test double).
+
+| Target file | Adapter | What it is |
+|---|---|---|
+| [`conformance/targets/codemode-executor-bubblewrap.yml`](../../conformance/targets/codemode-executor-bubblewrap.yml) | [`homelabnext.codemode.bwrap_executor:BwrapExecutor`](../../homelabnext/codemode/bwrap_executor.py) | `codemode-executor` with bubblewrap inside a systemd scope (ADR-0031 CM-8b). |
+
 ### Registry services
 
 No service in `examples/services.yml` declares `capability: codemode-executor`.

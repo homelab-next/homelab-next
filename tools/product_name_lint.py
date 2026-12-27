@@ -9,6 +9,7 @@
 #   invariant: [X-11]
 #   inputs: the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json
 #   outputs: one line per violation (with --identifiers, a product in a consumer-facing name or a stale reviewed entry); --update rewrites the baseline when no product's total rises
+#   input_args: [--baseline, --roles, --vocab-root, --identifier-allow]
 #   exit:
 #     "0": clean
 #     "1": violations (a new name, a baseline entry above what is there, or a baseline that grew since the base)

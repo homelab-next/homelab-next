@@ -40,13 +40,14 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from . import blue_planner as bp
 from .defence_cli import CREDENTIAL_REF, _Engine
 from .defence_cli import _settings as _lake_settings
-from .defence_graph import LIVE, DefenceGraphError, _cell, _q, freshness, literal
+from .defence_graph import LIVE, DefenceGraphError, _q, freshness, literal
 from .errors import LakeError
+from .table_store import TableStore
 
 __all__ = ["CREDENTIAL_REF", "TABLES", "PlannerStore", "run"]
 
@@ -72,10 +73,13 @@ TABLES: dict[str, tuple[tuple[str, str], ...]] = {
 _NAME = re.compile(r"\d{4}-\d{2}-\d{2}-[a-z][a-z0-9-]{1,30}-[0-9a-f]{8,16}-[a-z0-9-]{1,48}\.md\Z")
 
 
-class PlannerStore:
+class PlannerStore(TableStore):
     """The planner's reads of the lake and its two tables.  ``run(sql)`` executes one statement
     and returns its rows; ``write`` is the engine catalog the ``blue`` namespace is written through
     and ``read`` the one everything is read through."""
+
+    tables = TABLES
+    defaults: ClassVar[Mapping[str, str]] = {"source": "planner", "tlp": "amber"}
 
     def __init__(
         self,
@@ -85,41 +89,12 @@ class PlannerStore:
         read: str | None = None,
         namespace: str = "blue",
     ):
-        self._run = run
-        self.write_name, self.read_name, self.ns_name = write, read or write, namespace
-        self.write, self.read, self.namespace = _q(write), _q(read or write), _q(namespace)
-
-    def table(self, name: str) -> str:
-        if name not in TABLES:
-            raise DefenceGraphError(f"not a planner table: {name!r}")
-        return f"{self.write}.{self.namespace}.{_q(name)}"
+        super().__init__(run, write=write, namespace=namespace)
+        self.read_name = read or write
+        self.read = _q(self.read_name)
 
     def _graph(self, name: str) -> str:
         return f"{self.read}.{self.namespace}.{_q(name)}"
-
-    def ddl(self) -> list[str]:
-        out = []
-        for name, cols in TABLES.items():
-            body = ", ".join(f"{_q(c)} {t}" for c, t in cols)
-            out.append(
-                f"CREATE TABLE IF NOT EXISTS {self.table(name)} ({body}) WITH (format = 'PARQUET')"
-            )
-        return out
-
-    def ensure(self) -> None:
-        for sql in self.ddl():
-            self._run(sql)
-
-    def insert(self, name: str, row: Mapping[str, Any]) -> None:
-        cols = TABLES[name]
-        full = {"source": "planner", "tlp": "amber", **row}
-        unknown = sorted(set(full) - {c for c, _ in cols})
-        if unknown:
-            raise DefenceGraphError(f"{name}: not a column: {', '.join(unknown)}")
-        values = ", ".join(_cell(full.get(c), t) for c, t in cols)
-        self._run(
-            f"INSERT INTO {self.table(name)} ({', '.join(_q(c) for c, _ in cols)}) VALUES ({values})"
-        )
 
     # -- reads
     def filed_leads(self) -> dict[str, str]:

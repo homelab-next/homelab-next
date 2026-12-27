@@ -89,6 +89,7 @@ class Sight(StrEnum):
     NO_SENSOR = "no-sensor"
     UNLISTED = "unlisted"
     UNKNOWN = "unknown"  # the source itself is stale, so nothing can be said about any entity
+    EXERCISE_TARGET = "exercise-target"  # a range guest the drills attack: never scored
 
 
 @dataclass(frozen=True)

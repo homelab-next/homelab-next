@@ -1,0 +1,11 @@
+{
+  "event_id": "cc-workflow-0001",
+  "session_id": "6b1f0c2e:builder-1",
+  "parent_session_id": "6b1f0c2e",
+  "runtime": "claude-code",
+  "time": "2026-10-20T08:00:05Z",
+  "kind": "tool_start",
+  "tool": "Edit",
+  "engine": "local",
+  "workflow": {"run": "wave-12", "lane": "a", "role": "check", "lens": "safety", "phase": "check"}
+}

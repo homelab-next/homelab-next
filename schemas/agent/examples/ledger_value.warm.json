@@ -1,0 +1,13 @@
+{
+  "blocked_on": null,
+  "id": "0190a000-0000-7000-8000-000000000001",
+  "profile": null,
+  "reopened": 0,
+  "report_digest": null,
+  "report_pack_id": null,
+  "status": "done",
+  "tlp": "red",
+  "updated_at": "2027-01-15T08:00:00Z",
+  "class": "count",
+  "closed_at": "2027-01-15T08:00:00Z"
+}

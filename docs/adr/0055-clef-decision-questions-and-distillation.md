@@ -1,15 +1,16 @@
 ---
 summary: Each fast-tier decision is a registered question with a frozen operator-checked gold set; teachers label, gold grades, failures fall through to a larger model.
-summary_of: outline:sha256:96e129d617366236
+summary_of: outline:sha256:62def5b79e6b9949
 build: partly
-build_done: 4
+build_done: 5
 build_total: 11
 ---
 # ADR-0055: Clef decision questions and distillation
 
 - **Status:** accepted (by the operator, 2026-12-19; the registry, the grading harness,
-  teacher labelling and the public-benchmark tier are built; training, the audit, the runtime
-  fall-through and the small-lora serving path are not built yet: see "Status of the build")
+  gold-set freezing, teacher labelling, the public-benchmark tier and the runtime fall-through are
+  built, the audit in part; training and the small-lora serving path are not built yet: see
+  "Status of the build")
 - **Date:** 2026-12-06
 - **Related:** ADR-0007 (model role aliases), ADR-0038 (the LLM gateway), ADR-0047 (agent runs are
   evaluated), [gateway](../gateway.md) (`POST /v1/systemone`), [llama.cpp decision mode](../../modules/llamacpp/README.md#decision-mode-llamacpp_mode-decision),
@@ -167,7 +168,7 @@ cards.
   trained on the workstation GPU. Results: [dga-domain results](../decide/dga-domain-results.md).
   Its lab gold set (resolver names, operator-checked) is still owed before `eval`.
 
-### Status of the build (2026-12-19)
+### Status of the build (2026-12-26)
 
 | # | Decision | State | Note |
 |---|---|---|---|
@@ -175,9 +176,9 @@ cards.
 | 2 | One registry file per question | Built, with gaps | Parsing, loading, `hnx decide questions check` and seven files are in place. "A wording change is a new version and a new gold run" is not enforced; only `vault-overlap` has a wording test |
 | 3 | Status lifecycle | Built, with gaps | The statuses exist and `eval` and `live` must record sources. Nothing yet requires a frozen gold set for `eval` or a passing report for `live` |
 | 4 | Teacher labels, training, gate, audit | Built, with gaps | Teacher labelling and the gate on gold are built. QLoRA training is not built (no training code in the repository). The audit of live answers is built in part (`hnx decide audit`: silent gates from the usage log, and sample agreement from a caller that hands its answers in); the share per question and the operator queue are not built |
-| 5 | Teacher labels never grade; gold frozen by hash and kept apart from training data | Built, with gaps | Teacher labels never grade (built). Freezing gold by hash, the hash in every report and the disjoint check are not built; the gold-set integrity work is PR B (branch `feat/adr0055-gold-integrity`), in review, not merged |
+| 5 | Teacher labels never grade; gold frozen by hash and kept apart from training data | Built | Teacher labels never grade. `goldset.freeze`/`verify` freeze a set by hash, `eval` refuses an unfrozen or changed one and puts the hash in the report, and `--train-pool` refuses any source that is in both sets. The disjoint check runs only when the pool is named |
 | 6 | Headline metric and pass bar | Built | Scoring and the bar keys are in place |
-| 7 | A failing answer falls through to the large role | Not built | The harness only counts fall-throughs. No runtime asks a question, applies the confidence floor, then asks the fallback role; no counter, no alert. The live caller of the duplicate check is outside this repository |
+| 7 | A failing answer falls through to the large role | Built, with gaps | `hnx decide ask` (`homelabnext/decide/ask.py`): the fast role, then the fallback role; a person or a counted let-through; fall-through counters and two alert rules in module `prometheus`. Nothing in this repository calls it yet, and the live caller of the duplicate check is outside it |
 | 8 | Latency budget per question, through the gateway | Built | The bar has a p95 latency key and `eval` takes the gateway URL |
 | 9 | Data sources and licences | Built | Source checks run when a question file loads |
 | 10 | `small-lora` serving path | Not built (schema only) | No `lora-classifier` role, no adapter setting in the llama.cpp module, no contention baseline. One proof exists: the DGA adapter ran on llama-server with `--lora` on CPU |

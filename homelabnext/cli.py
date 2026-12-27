@@ -190,7 +190,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _ids,
     ),
     "decide": (
-        "decision specs and cascade: eval|scan|lint|safety|questions|audit",
+        "decision specs and cascade: eval|scan|lint|safety|questions|ask|audit",
         lambda a: importlib.import_module("homelabnext.decide.cli").main(a),
     ),
     "models": (
@@ -203,6 +203,10 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         "codemode (Code Mode against classic MCP mode, both against the fakes; CM-6)|"
         "canary (the egress canary)",
         lambda a: importlib.import_module("homelabnext.golden.cli").main(a),
+    ),
+    "evals": (
+        "task evals for agents: run|check (ADR-0047 decision 9)",
+        lambda a: importlib.import_module("homelabnext.golden.evals_cli").main(a),
     ),
     "site": (
         "the site/network model: validate|plan|render|ir|adapters|review-tier|query (the "
@@ -485,7 +489,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard), run (one "
         "reviewed chain on range guests), check (one harmless technique on a listed test guest), "
-        "report",
+        "report, score (each step of a run, from the lake), rule (a person's verdict), propose "
+        "(a telemetry fix or a draft rule for each miss)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
     "governance": (

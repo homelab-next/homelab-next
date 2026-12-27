@@ -16,6 +16,15 @@
       - lab_checks_ring_topic == '' or lab_checks_ring_topic is match('^[A-Za-z0-9_-]{1,64}\Z')
       - lab_checks_ring_priority | string is match('^[3-5]\Z')
       - lab_checks_notify_ceiling in ['clear', 'green', 'amber', 'red']
+      # the catalog sign-in: the token address, the client id and the secret reference together
+      - >-
+        [lab_checks_catalog_token_url, lab_checks_catalog_client_id, lab_checks_catalog_client_secret_ref]
+        | select('equalto', '') | list | length in [0, 3]
+      - lab_checks_catalog_token_url == '' or lab_checks_catalog_token_url is match(lab_checks_private_url_pattern)
+      - lab_checks_catalog_client_id == '' or lab_checks_catalog_client_id is match('^[A-Za-z0-9._@-]{1,128}\Z')
+      - lab_checks_catalog_client_secret_ref == '' or lab_checks_catalog_client_secret_ref is match('^secret:[A-Za-z0-9._/-]+\Z')
+      - lab_checks_catalog_client_scope is match('^([A-Za-z0-9._:/-]+( [A-Za-z0-9._:/-]+)*)?\Z')
+      - lab_checks_catalog_client_audience is match('^[A-Za-z0-9._:/-]*\Z')
       - lab_checks_oncalendar is match('^[A-Za-z0-9 *:/,.-]{3,80} UTC\Z')
       - lab_checks_valid_for is match('^(hourly|daily|weekly|monthly|every-[0-9]{1,4}[mh])\Z')
       - lab_checks_max_runtime_s | int >= 60
@@ -34,7 +43,8 @@
       - lab_checks_reader_home is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
     fail_msg: >-
       lab-checks: an input is invalid (the instance id, the register's path, the notify id, topic and
-      secret reference, the priorities (1 to 5; 3 to 5 for the checks that ring) and those checks' ids, the ceiling, a calendar with an explicit UTC, the caps, the reader keys, addresses and
+      secret reference, the catalog sign-in (a token address over https, a client id and a secret
+      reference, all or none), the priorities (1 to 5; 3 to 5 for the checks that ring) and those checks' ids, the ceiling, a calendar with an explicit UTC, the caps, the reader keys, addresses and
       account, absolute paths of at least two components and the optional results reader group, never root or
       the owner's, are all checked)
   tags: [readiness, health, upgrade]

@@ -89,7 +89,7 @@ def controller_binary(tmp_path_factory) -> Path:
 @contextlib.contextmanager
 def live_controller(binary: Path, work: Path, **kw: Any) -> Iterator[adapter.Controller]:
     """A :class:`Controller` subject on a freshly started controller in ``work`` (the harness's
-    configuration: loopback, authentication off, concurrency 1, the runner body as each session),
+    configuration: loopback, a token per run, concurrency 1, the runner body as each session),
     stopped with its sessions at the end."""
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     harness.write_config(work, harness.free_port())
@@ -97,7 +97,10 @@ def live_controller(binary: Path, work: Path, **kw: Any) -> Iterator[adapter.Con
     harness.start(work)
     url = (work / "endpoint").read_text(encoding="ascii").strip()
     subject = adapter.Controller(
-        url, profiles_dir=work / "profiles", **{"poll": 0.05, "wait_floor": 0, **kw}
+        url,
+        profiles_dir=work / "profiles",
+        token=lambda: harness.caller_token(work),
+        **{"poll": 0.05, "wait_floor": 0, **kw},
     )
     try:
         yield subject

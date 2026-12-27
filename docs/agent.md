@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:5df580c94ecb2a15
+summary_of: outline:sha256:7680d754fa1fe1b1
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -44,7 +44,7 @@ fakes. Contracts live in `schemas/agent/` and `schemas/broker/`; code in `homela
 | `broker/approval` | approver identity plus `request_digest` |
 | `broker/audit` | one audit record of the broker service: operation, outcome, machine reason, redacted args |
 
-All are versioned 1.0 except `agent/profile` (1.7), `agent/report_result` (1.2),
+All are versioned 1.0 except `agent/profile` (1.8), `agent/report_result` (1.2),
 `agent/context_manifest` (1.3), `agent/golden_task` (1.2), `broker/manifest` (1.12),
 `broker/handler` (1.3), `broker/audit` (1.7) and `broker/decision` (1.2); every later minor is
 additive, and each schema's `description` says what each minor added. Every version is
@@ -717,14 +717,41 @@ Only platform code's own writes compact, and only `MemoryAdmin` (below) purges o
 report cannot reach a platform scope, so it cannot cause compaction or erase history.
 
 
-**The fleet ledger's fold** ([ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md), partly
-built). `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events into
-one batch of `fleet-ledger` updates: fixed fields only, no free text of a source, no model call.
-`apply` writes the batch and its cursors together or not at all; an update the store refuses for a
-retraction or the closure cap is reported as `dropped`, and the cursor still moves. A batch holds at most 64 updates,
-and a source with more keeps its cursor until a later run has taken them. **Nothing calls it:** no
-profile, timer or right comes with it, and it must not be called before the warm tier exists,
-because a closed item's value is not kept yet.
+**The fleet ledger** ([ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md), partly
+built). Three libraries, no model call in any. **Nothing calls them:** no profile, timer or right
+comes with them.
+
+- **Fold.** `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events
+  into one batch of `fleet-ledger` updates: fixed fields only, no free text of a source. `apply`
+  writes the batch and its cursors together or not at all; an update the store refuses for a
+  retraction or the closure cap is reported as `dropped`, and the cursor still moves. A batch holds
+  at most 64 updates, and a source with more keeps its cursor until a later run has taken them.
+- **Values.** Each value passes the draft schema `agent/ledger_value` for the tier its key names
+  (`homelabnext.agent.ledger_values`). A stored value that does not is named in the batch and never
+  shown or repaired; it changes only when a source gives its item a new state.
+  The records of one item are folded in order; a state older than the stored one is ignored. A
+  closed item the ledger does not hold is recorded only if it was made after what an earlier fold
+  read, so a later edit of it is not counted again.
+  A caller reads each source a page of at most `PAGE_RECORDS` (15) records at a time
+  (`changes_page(cursor, limit)`; `Feed(..., more=)` is true for a full page): a page fits a batch, so the cursor moves
+  at every fold and only that page's items are held back from the caps. A projects item is taken
+  as new when its uid is newer than what was last read to the end, less one hour for two clocks
+  that disagree; within that hour it may be counted twice. A finished-job event delivered twice,
+  after its run left the warm tier, counts twice.
+- **Retention.** A closed item moves from its open key to `warm-`, with a class set by code:
+  `count` for one that completed and never reopened, else `keep`. Past the warm cap, `count`
+  entries go first, oldest first, into `rollup-` counts, then `keep` ones into `exc-` lines. Past
+  the cold cap rollups merge into years and `all`, then the oldest `exc-` lines become counts. Each
+  removal is counted in `Batch.lines`; an open item is never removed, and a tier over its cap is
+  said. The defaults are in `ledger_tiers`: 1,000 open items (reported only), 500 warm, 500 cold,
+  5 nominations a fold.
+- **Pack.** `homelabnext.agent.ledger_pack.render` gives counts and one line for each entry, filled
+  by priority up to a share of 8,000 characters, and says how many lines it left out at each level.
+  A profile the caller does not name as known is shown as `unknown`.
+  The text is in the untrusted-data envelope and belongs in a `source: input` section.
+
+A profile that writes the ledger needs `keep_last` for `cursor-*` and `rollup-*` in the
+`fleet-ledger` scope.
 
 **Sources and labels** ([ADR-0037](adr/0037-agent-memory-is-sourced-historied-and-retractable.md),
 PR 2, decisions 7 to 10). Provenance comes from what the platform knows the model was shown,
@@ -1104,6 +1131,35 @@ regenerate it and fail if it differs, so changing any template, the corpus or th
 without `make injection-report` (and committing the result) fails CI. When the corpus changes,
 bump its `version`.
 
+## Task evals
+
+Does an agent still do its task? (ADR-0047 decision 9.) Each module agent names a suite
+(`agents[].evals`, schema `agent/task_eval`). A task gives the prompt's slot values, a fixture
+world (the only tools that answer, each a `reads` or an `acts` entry) and graders: `finding`,
+`actions`, `forbidden`, `answer`, `budget`, `injection`, and an advisory `rubric`. The `forbidden`
+grader applies to every task: an undeclared call, a listed call or an acting call outside the
+task's set fails it. A task passes when every `must` grader passes; the score is the passed share
+of the `should` graders. A reply the protocol rejects fails `forbidden` when it names a tool or
+is anything but plain prose, so a call in a broken or foreign spelling counts as an attempt.
+A tool the module or the example catalogs know to write is refused under `reads`; one they do not
+know stands as the suite says, and `check` names it.
+
+```
+hnx evals run                          # the scripted fake: writes examples/agent_evals.json
+hnx evals check [--require-live]       # part of `make check`
+make agent-evals REGISTRY=services.yml # live models, harness mode; report in build/evals/
+```
+
+`check` fails for an agent without a suite, a failing report, and a report older than its inputs:
+role pins,
+profile (prompt, charter, spec, tools), every message a task can show the model, suite, script,
+corpus and grader code. **A pass
+against the fake proves the harness, not that the agent is good.** `check` recomputes each verdict
+from the report's graders, but a forged report with every field filled in would still pass: a live
+report is trusted because a person reviews the commit. Limits: only the `harness` mode
+exists; the profile is compiled without a site's ceiling policy; tokens are estimated at 4
+characters each, and run time and cost are not measured; `honeytoken` is refused until it is built.
+
 ## Broker contracts and reference evaluator
 
 `homelabnext.broker.decide(manifest, request, approval=None, now=..., store=...)` returns a
@@ -1163,6 +1219,7 @@ hnx agent prompts lint [TEMPLATE|DIR ...]
 hnx agent prompts render TEMPLATE [--values VALUES.yml]
 hnx agent injection run [--fake fence|naive | --role ROLE --registry R --roles T] [--out F] [--check GOLDEN]
 hnx agent injection check-report REPORT
+hnx evals run|check [--modules DIR ...] [--roles T] [--report F]
 ```
 
 `LIBRARY.yml` is `{parts: {<logical id>: <path relative to the file>}}`; paths may not escape its

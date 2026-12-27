@@ -6,7 +6,11 @@
 - block:
     - name: Name the parameters the provider supplies
       ansible.builtin.set_fact:
-        nifi_parameter_names: "{{ (nifi_plain_parameters.keys() | list + nifi_sensitive_parameter_refs.keys() | list) | sort }}"
+        nifi_parameter_names: "{{ (nifi_plain_parameters.keys() | list + nifi_sensitive_names) | sort }}"
+      vars: &sensitive
+        nifi_sensitive_names: >-
+          {{ nifi_sensitive_parameter_refs.keys() | list
+             + (['HNX_LAKE_CATALOG_CLIENT_ID'] if nifi_catalog_client_id != '' else []) }}
 
     - name: Build the script's settings
       ansible.builtin.set_fact:
@@ -20,7 +24,7 @@
               'timeout': nifi_health_timeout | int,
               'expect_version': nifi_product_version,
               'provider': {'name': nifi_parameter_provider, 'group': nifi_parameter_group, 'context': nifi_parameter_context,
-                           'env_names': nifi_parameter_names, 'sensitive': nifi_sensitive_parameter_refs.keys() | list | sort},
+                           'env_names': nifi_parameter_names, 'sensitive': nifi_sensitive_names | sort},
               'registry_name': nifi_registry_name,
               'registry': ({'url': nifi_registry_url, 'owner': nifi_registry_owner, 'repo': nifi_registry_repo,
                             'branch': nifi_registry_branch, 'path': nifi_registry_path,
@@ -29,6 +33,7 @@
               'smoke': {'enabled': nifi_smoke_enabled | bool,
                         'definition': (lookup('ansible.builtin.file', 'hnx-smoke.json') if nifi_api_command == 'converge' else '')}}
              | combine(nifi_api_extra | default({})) | to_json }}
+      vars: *sensitive
       no_log: true
 
     - name: Run the API script

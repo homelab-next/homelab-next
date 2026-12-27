@@ -117,6 +117,12 @@ homelabnext = [
   "status/static/app/*.html",
   "status/static/app/*.js",
   "status/static/app/*.css",
+  "status/agents/static/board/*.html",
+  "status/agents/static/board/*.txt",
+  "status/agents/static/board/app/*.js",
+  "status/agents/static/board/app/*.css",
+  "status/agents/static/board/app/lang/*.js",
+  "status/agents/static/board/app/fonts/*",
 ]
 
 [tool.ruff]

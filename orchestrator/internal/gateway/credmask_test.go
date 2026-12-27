@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
 
 // fakeAWSID is built from pieces so no credential-shaped literal sits in the repository.
@@ -17,7 +19,12 @@ const fakeAWSID = "AKIA" + "FAKEFAKEFAKE0000"
 // holds the count only.
 func TestGatewayMasksCredentialsOnEveryRoute(t *testing.T) {
 	var logs syncBuffer
-	f := newFixtureOpts(t, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+	f := newFixtureOpts(t, func(o *Options) {
+		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		// the prompt check would refuse the cloud calls; observing, they are sent, masked
+		o.PromptCheck = promptegress.Default()
+		o.PromptCheck.Mode = promptegress.ModeObserve
+	})
 	secret := "hunter2-fake-pw"
 	leaky := "env: DB_PASSWORD=" + secret + " id " + fakeAWSID + " url https://alice:" + secret + "@git.example.test/r"
 	clean := func(raw []byte) {

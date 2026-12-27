@@ -64,6 +64,11 @@ config:
     description: the lab CA certificate (PEM, public) the probes verify internal TLS services with, written to a world-readable file (lab_checks_ca_ref)
     default: secret:lab-checks/ca
     overlay: optional
+  catalog_client:
+    type: secret
+    description: the secret of the lake-table probes' own client at the catalog's OpenID provider, written to an owner-only file; read only with a catalog sign-in (lab_checks_catalog_client_secret_ref)
+    default: secret:lab-checks/catalog-client-secret
+    overlay: optional
 lifecycle:
   install: {playbook: playbooks/install.yml, note: "the register is validated on the host before it replaces the live one; the first run pages each criterion that is red then (state absent counts as not red before)"}
   upgrade: {playbook: playbooks/upgrade.yml, note: "no pinned artefact: a validated re-converge"}

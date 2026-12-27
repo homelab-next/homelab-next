@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import test_lake_catalog_caller_sign_in as signin
 import yaml
 
 from homelabnext.conform.adapters import dataflow as adapter
@@ -161,7 +162,9 @@ def test_every_secret_is_in_the_modules_own_namespace_and_the_role_reads_exactly
     d = defaults()
     default_refs = {v for k, v in d.items() if k.endswith("_ref") and v}
     # an optional reference (the registry's token) defaults to empty and is declared all the same
-    assert default_refs == set(refs) - {f"secret:{MID}/registry-token"}
+    assert default_refs == set(refs) - {
+        f"secret:{MID}/{n}" for n in ("registry-token", "catalog-client-secret")
+    }
     assert d[f"{P}_registry_auth_ref"] == ""
     # the defaults name every secret by reference and carry no value
     for k, v in d.items():
@@ -551,3 +554,122 @@ def test_role_lint_passes_the_role_and_the_lifecycle_playbooks():
         [*lint, "--playbook", *books, "--inventory", inv], capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------------- the catalog sign-in
+@pytest.mark.static
+@pytest.mark.parametrize(("values", "ok"), signin.SETTINGS, ids=signin.IDS)
+def test_the_role_takes_all_three_catalog_settings_or_none_and_https(tmp_path, values, ok):
+    r = signin.role_refusals(tmp_path, ROLE, "Validate the settings", P, values)
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
+
+
+@pytest.mark.static
+@pytest.mark.parametrize("client", ["", "flows"], ids=["off", "on"])
+def test_flows_get_the_catalog_client_only_when_there_is_one(tmp_path, client):
+    app = signin._named(signin._yaml(ROLE / "tasks" / "app.yml"),
+                 "Name the parameters the service supplies to flows (an environment variable each)",
+                 "A token is not sent to the catalog over plain http (only with a catalog sign-in)",
+                 "Add the catalog client's parameters (only with a catalog sign-in)")  # fmt: skip
+    values = signin._named(signin._yaml(ROLE / "tasks" / "main.yml"), "Start the sensitive parameter values empty",
+                    "Read the sensitive parameters' values",
+                    "Add the catalog client's id to the sensitive values (only with a catalog sign-in)")  # fmt: skip
+    [names] = signin._named(
+        signin._yaml(ROLE / "tasks" / "api.yml"), "Name the parameters the provider supplies"
+    )
+    variables = signin._yaml(ROLE / "defaults" / "main.yml") | signin._yaml(ROLE / "vars" / "main.yml") | {
+        f"{P}_s3_endpoint": "https://s3.example.com", f"{P}_region": "r", f"{P}_warehouse": "w",
+        f"{P}_catalog_endpoint": "https://catalog.example.com", f"{P}_query_endpoint": "https://q.example.com",
+        f"{P}_events_endpoint": "https://e.example.com"}  # fmt: skip
+    if client:
+        variables |= {f"{P}_catalog_client_id": client, f"{P}_catalog_token_url": "https://idp.example.com/token",
+                      f"{P}_catalog_client_secret_ref": f"secret:{P}/catalog-client-secret"}  # fmt: skip
+    refs = [variables[k] for k in variables if k.endswith("_ref")]
+    refs += [
+        f"secret:{P}/s3-access-key",
+        f"secret:{P}/s3-secret-key",
+        f"secret:{P}/events-token",
+        f"secret:{P}/store-password",
+    ]
+    secrets = {
+        "HNX_SECRET_"
+        + "".join(c if c.isalnum() else "_" for c in r[7:]).upper(): signin.CLIENT_VALUE
+        for r in refs
+        if r
+    }
+    dump = signin._dump(tmp_path, f"{{{{ {{'plain': {P}_plain_parameters, 'values': {P}_sensitive_values, "
+                 f"'names': {P}_parameter_names}} | to_json }}}}")  # fmt: skip
+    r = signin._play(tmp_path, [*app, *values, names, dump], variables, env=secrets)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr
+    got = json.loads((tmp_path / "out.json").read_text())
+    mine = sorted(n for n in got["names"] if n.startswith("HNX_LAKE_CATALOG_"))
+    if not client:
+        assert mine == ["HNX_LAKE_CATALOG_URI"]
+        return
+    assert mine == sorted(["HNX_LAKE_CATALOG_URI", *variables[f"{P}_catalog_parameter_names"]])
+    assert got["plain"]["HNX_LAKE_CATALOG_SCOPE"] == "catalog"
+    assert got["values"]["HNX_LAKE_CATALOG_CLIENT_ID"] == client
+    assert got["values"]["HNX_LAKE_CATALOG_CLIENT_SECRET"] == signin.CLIENT_VALUE
+    assert (
+        "HNX_LAKE_CATALOG_CLIENT_SECRET" not in got["plain"]
+        and signin.CLIENT_VALUE not in r.stdout + r.stderr
+    )
+
+
+@pytest.mark.static
+@pytest.mark.parametrize("client", ["", "flows"], ids=["off", "on"])
+def test_readiness_asks_the_catalog_with_a_token_of_its_own(server, tmp_path, client):
+    tasks = signin._named(signin._yaml(ROLE / "tasks" / "readiness.yml"),
+                   "Sign in to the catalog's OpenID provider (only with a catalog sign-in)",
+                   "The catalog answers its config")  # fmt: skip
+    variables = signin._yaml(ROLE / "defaults" / "main.yml") | {
+        f"{P}_catalog_endpoint": server, f"{P}_catalog_path": "/catalog", f"{P}_warehouse": "w",
+        f"{P}_health_timeout": 10}  # fmt: skip
+    if client:
+        variables |= {f"{P}_catalog_client_id": client, f"{P}_catalog_token_url": server + "/token",
+                      f"{P}_catalog_client_secret_ref": f"secret:{P}/catalog-client-secret"}  # fmt: skip
+    r = signin._play(
+        tmp_path,
+        tasks,
+        variables,
+        env={f"HNX_SECRET_{P.upper()}_CATALOG_CLIENT_SECRET": signin.CLIENT_VALUE},
+    )
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr
+    assert (
+        signin.CLIENT_VALUE not in r.stdout + r.stderr and signin.TOKEN not in r.stdout + r.stderr
+    )
+    asked = [(p.split("?")[0], h.get("Authorization")) for _, p, h, _ in signin._Handler.log]
+    if not client:
+        assert asked == [("/catalog/v1/config", None)]
+    else:
+        assert asked == [("/token", None), ("/catalog/v1/config", "Bearer " + signin.TOKEN)]
+
+
+@pytest.mark.static
+@pytest.mark.parametrize(
+    ("token_url", "catalog", "goes"),
+    [
+        ("https://idp.example.com/token", "https://catalog.example.com", True),
+        ("http://idp.example.com/token", "https://catalog.example.com", False),
+        ("https://idp.example.com/token", "http://catalog.example.com", False),
+        ("http://localhost.example.com/token", "https://catalog.example.com", False),
+    ],
+)
+def test_readiness_sends_the_secret_nowhere_over_plain_http(tmp_path, token_url, catalog, goes):
+    """Readiness runs before the role's own validation (playbooks/install.yml)."""
+    tasks = signin._yaml(ROLE / "tasks" / "readiness.yml")[0]["block"]
+    names = [t["name"] for t in tasks]
+    guard = "The client secret and its token go over https, or to this host, and nowhere else"
+    first = "Sign in to the catalog's OpenID provider (only with a catalog sign-in)"
+    assert names.index(guard) < names.index(first)
+    variables = (
+        signin._yaml(ROLE / "defaults" / "main.yml")
+        | signin._yaml(ROLE / "vars" / "main.yml")
+        | {f"{P}_catalog_client_id": "flows", f"{P}_catalog_token_url": token_url}
+        | {f"{P}_catalog_endpoint": catalog}
+    )
+    r = signin._play(tmp_path, [tasks[names.index(guard)]], variables)
+    assert (r.returncode == 0) is goes, r.stdout[-2000:] + r.stderr
+
+
+server = signin.server  # the loopback provider and catalog

@@ -28,6 +28,15 @@ Two rules apply to every procedure here:
 
 These all sit in the same custody. The overlay says who holds which and where.
 
+Every `bao` command below needs to know which server to speak to and how to trust it:
+
+```sh
+export BAO_ADDR=https://<secret store>:8200 BAO_CACERT=ca.pem   # with an ACME certificate, leave BAO_CACERT unset
+```
+
+`ca.pem` is the authority that signed the server's certificate. In procedure 4 the address is the
+new instance's.
+
 ## 1. Unseal after a cold start
 
 The secret store starts sealed. It does not unseal itself, by design.
@@ -101,32 +110,49 @@ only say `refuses-until-ready`. Declare what the service does today, not what wo
 ## 2. A root token for a repair, and its revocation
 
 Use this only when no normal policy can do the repair. The initial root token was revoked
-after bootstrap, so a new one is made from the shares.
+after bootstrap, so a new one is made from the shares. `bao operator generate-root` cannot do
+this: without a token the server answers `permission denied`. The way is the admin socket.
 
-1. Start a generation: `bao operator generate-root -init`. Note the nonce and the one-time
-   password it prints.
-2. Each of `T` holders runs `bao operator generate-root` with the nonce and enters a share.
-3. The last holder gets an encoded token. Decode it with the one-time password:
-   `bao operator generate-root -decode=ENCODED -otp=OTP`.
-4. Do the repair, nothing more. Use the token from the console only.
-5. Revoke it at once: `bao token revoke -self`. Then confirm: a call with the token fails
-   with `permission denied`.
-6. If you must abandon a generation, cancel it: `bao operator generate-root -cancel`.
+1. Follow [A new root token (the admin socket)](../ansible/roles/openbao/README.md#a-new-root-token-the-admin-socket):
+   switch the socket on, restart and unseal (procedure 1).
+2. Start a generation over the socket. Note the nonce and the one-time password.
+3. Each of `T` holders enters a share with the nonce. The last answer holds an encoded token.
+   Decode it on the console with the one-time password, as that section shows.
+4. Set the token on the console: `read -rs BAO_TOKEN; export BAO_TOKEN`. Then check that it is
+   the one in use: `bao token lookup` must show `policies [root]`. Without a token set, every
+   call says `permission denied`, a revocation too, and the root token stays live.
+5. Do the repair, nothing more.
+6. Revoke it at once: `bao token revoke -self` must answer `Success`. Then, with the token still
+   set, `bao token lookup` must fail with `permission denied`. Now `unset BAO_TOKEN`, and switch
+   the socket off again.
+7. If you must abandon a generation, on the host:
+   `sudo curl -s --unix-socket /run/openbao/admin.sock -X DELETE http://local/v1/sys/generate-root/attempt`.
 
 Never leave a root token in a file, a variable or shell history.
 
 ## 3. Rekey
 
 Rekey when a holder leaves or loses a share, and at least once a year (the shares have a
-`max_age` of 365 days, ADR-0045 decision 11).
+`max_age` of 365 days, ADR-0045 decision 11). It needs a token: a root token (procedure 2), or
+one whose policy grants `read` and `update` on `sys/rotate/root/*`. The older operator command,
+`rekey`, does not work: the server answers `unsupported operation`.
 
-1. Start: `bao operator rekey -init -key-shares=N -key-threshold=T`. Note the nonce.
-2. `T` holders each enter a current share: `bao operator rekey -nonce=NONCE`.
-3. The new shares print once. Hand each to its holder at the console; do not copy them anywhere
-   else.
-4. Test the new set: seal and unseal once with `T` of the new shares (procedure 1).
-5. Destroy the old shares, paper and password-manager entries. The old shares no longer work.
-6. Update the overlay's record of who holds which share, and record the exercise.
+1. Set the token on the console: `read -rs BAO_TOKEN; export BAO_TOKEN`.
+2. Start: `bao operator rotate-keys -init -key-shares=N -key-threshold=T`. Note the nonce. If it
+   answers `rotation already in progress`, an earlier one was left unfinished: end it with
+   `bao operator rotate-keys -cancel`, then start again.
+3. `T` holders each run `bao operator rotate-keys -nonce=NONCE`, with the token set, and enter a
+   current share at the hidden prompt.
+4. The new shares print once, after the last one. Hand each to its holder at the console; do not
+   copy them anywhere else.
+5. Test the new set: `bao operator seal`, then `bao operator unseal` once per holder with `T` of
+   the new shares (procedure 1). The old shares no longer open this store.
+6. Revoke the token: `bao token revoke -self` must answer `Success`. It outlives the rotation, so
+   it is live until you do. Then `unset BAO_TOKEN`.
+7. **Keep the old shares** until a snapshot newer than the rotation exists and was checked
+   (procedure 4, with the new shares): an older snapshot opens only with the old ones. Then
+   destroy them, paper and password-manager entries.
+8. Update the overlay's record of who holds which share, and record the exercise.
 
 ## 4. Restore a snapshot
 
@@ -135,14 +161,26 @@ principal can read the snapshot path only.
 
 1. Restore into a new instance in the restore zone, never over the running store, unless the
    running store is lost.
-2. Start the instance and initialise nothing. Run `bao operator raft snapshot restore -force
-   FILE`.
-3. Unseal with the shares that were current when the snapshot was taken (procedure 1). A
-   snapshot taken before a rekey needs the old shares; keep them until the newest snapshot is
-   newer than the rekey.
-4. Read back a few secrets you know. If they read, the restore worked.
-5. When this is only an exercise: destroy the instance, and revoke any root token made during
-   it, before teardown.
+2. Check the file against the `sha256` in its manifest (`FILE.json`): `sha256sum FILE`. Do not
+   leave this to the server: it accepts a file that has lost its last few bytes. (The role's
+   `restore` hook checks it itself.)
+3. Start the instance. A server that was never initialised takes no restore (it answers
+   `Vault is sealed`). Initialise it with one share
+   (`bao operator init -key-shares=1 -key-threshold=1`) and unseal it (`bao operator unseal`).
+   This share and root token are throw-away ones: keep them nowhere.
+4. With that root token (`read -rs BAO_TOKEN; export BAO_TOKEN`), run
+   `bao operator raft snapshot restore -force FILE`.
+5. The instance now seals itself, a moment after the command returns. Wait until `bao status`
+   shows `Sealed true`. The throw-away share and token no longer work.
+6. **Restart the server** (`systemctl restart openbao` on a host the role set up). Until then it
+   keeps the throw-away's share numbers and refuses your shares. `bao status` must show your `N`
+   as `Total Shares` and your `T` as `Threshold` before anyone enters a share.
+7. Unseal with the shares that were current when the snapshot was taken (procedure 1). For a
+   snapshot older than the last rekey that is the old set (procedure 3, step 7).
+8. Read back a few secrets you know, with a login the snapshot holds or a root token from those
+   shares (procedure 2). If they read, the restore worked.
+9. When this is only an exercise: revoke any root token made during it, then destroy the
+   instance.
 
 ## 5. The break-glass SSH key
 
@@ -197,8 +235,13 @@ The overlay keeps the record; this repository holds the criterion only.
 The exercise on the real lab includes a restored snapshot unsealed in the restore zone with
 the real shares (procedure 4). That instance is destroyed afterwards.
 
-A rehearsal runs nightly in CI with throw-away shares. It proves the steps work, not that the
-people can do them; it does not replace the exercise.
+Every night CI rehearses, on throw-away servers of the pinned release, with throw-away shares:
+a root token from the shares (procedure 2, the role README's commands); new shares (procedure 3,
+the commands above); and the snapshot-only principal's snapshot restored
+into a rebuilt server, which then answers to the old shares only and holds the same data
+(procedure 4, over the API the role's tasks use). It does not try your own host's snapshot, your
+shares in your holders' hands, the role's run on a host or the `bao` commands of procedures 1
+and 4, and it does not replace the exercise.
 
 ## Checking the dumps and the drills
 
@@ -252,6 +295,12 @@ with `--require`.
 The drill records are kept by application name. Where rows on different hosts name the same
 `app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
 that green except giving each its own application name.
+
+**Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs these
+daily as criteria: restores proven (F-10), recovery targets met (F-14), export hooks exercised
+(X-07) and dumps current (the recovery half of X-02). Its role `core_recovery` installs them on the
+backup host, opt-in. A file that is missing or cannot be read is exit 100 (could not measure), never
+a pass.
 
 ## What this page does not say
 

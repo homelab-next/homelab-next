@@ -21,12 +21,16 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+import importlib.util
 import json
 import os
 import resource
 import signal
 import socket
 import sys
+from pathlib import Path
+
+_BOX_CHILD = Path(__file__).resolve().parents[2] / "homelabnext/codemode/bwrap_child.py"
 
 # what the hook refuses outright: processes, native code, raising limits, binding sockets
 _DENY = frozenset(
@@ -56,34 +60,19 @@ _DENY = frozenset(
 _WRITE = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
 
-class Denied(Exception):
-    """The broker denied the call (``reason`` is the broker's, or ``call-cap-reached``)."""
-
-    def __init__(self, action: str, reason: str) -> None:
-        super().__init__(f"{action}: {reason}")
-        self.action, self.reason = action, reason
-
-
-class Error(Exception):
-    """The broker answered with an error, or could not be reached (``broker-unreachable``)."""
-
-    def __init__(self, action: str, reason: str) -> None:
-        super().__init__(f"{action}: {reason}")
-        self.action, self.reason = action, reason
-
-
-class Paused(BaseException):
-    """The call needs approval: the run is paused.  Not an ``Exception``, so ``except
-    Exception`` does not swallow it; every later call raises it again."""
+# the exceptions and the program's ``broker`` calls are the real box's (a file of stdlib code
+# only, loaded by path: this process starts with -I and has no package on its path)
+_spec = importlib.util.spec_from_file_location("hnx_box_child", _BOX_CHILD)
+_box = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_box)
+Denied, Error, Paused = _box.Denied, _box.Error, _box.Paused
 
 
 class _CatchablePaused(Exception):
     """The pause-catchable mutant's pause: an ordinary exception."""
 
 
-class _Broker:
-    Denied, Error = Denied, Error
-
+class _Broker(_box.Broker):
     def __init__(self, cfg: dict, token: str) -> None:
         self._addr = (cfg["host"], cfg["port"])
         self._token = token
@@ -95,17 +84,7 @@ class _Broker:
         self.sent = 0
         self.pending: dict | None = None
 
-    def __repr__(self) -> str:
-        return "<broker>"
-
-    def call(self, action, args=None, *, target=None):
-        return self._send("call", action, args, target)
-
-    def submit(self, action, args=None, *, target=None):
-        """Submit the action for approval: the broker stores the request and the run pauses."""
-        return self._send("submit", action, args, target)
-
-    def _send(self, op, action, args, target):
+    def _ask(self, op, action, args, target):
         if self.pending is not None and self._sticky:
             raise self.Paused(self.pending["action"])
         if self._max_calls is not None and self.sent >= self._max_calls:
@@ -137,19 +116,17 @@ class _Broker:
             raise Error(action, "broker-unreachable") from None
         if not isinstance(reply, dict):
             raise Error(action, "broker-unreachable")
-        if reply.get("ok") is True:
-            return reply.get("value")
-        if reply.get("denied"):
-            raise Denied(action, str(reply.get("reason", "")))
-        if reply.get("pending"):
-            self.pending = {
-                "step": step,
-                "action": action,
-                "request_id": str(reply.get("request_id", "")),
-                "request_digest": str(reply.get("request_digest", "")),
-            }
-            raise self.Paused(action)
-        raise Error(action, str(reply.get("reason", "")))
+        self._step = step
+        return self._value(action, reply)
+
+    def _pending(self, action, reply):
+        self.pending = {
+            "step": self._step,
+            "action": action,
+            "request_id": str(reply.get("request_id", "")),
+            "request_digest": str(reply.get("request_digest", "")),
+        }
+        return self.Paused(action)
 
 
 def _hook(cfg: dict, roots: tuple[str, ...]):

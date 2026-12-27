@@ -8,6 +8,7 @@
 #   trigger: [make:gates]
 #   inputs: schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml
 #   outputs: one line per file above or below its reviewed count
+#   input_args: [--allowlist]
 #   exit:
 #     "0": every file at its count
 #     "1": a file with more hand-written table names than its count (or one not listed), or fewer (lower the count)

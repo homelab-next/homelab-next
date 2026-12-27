@@ -1,6 +1,6 @@
 ---
-summary: 'Orchestration telemetry: the job finished event contract, privacy rule, data flow, turn sources, hub page, export, fleet record, sent agents, paging, advice.'
-summary_of: outline:sha256:81b98842b8434a5a
+summary: 'Orchestration telemetry: job finished event, trace and budget formats, privacy, data flow, turn sources, hub page, export, fleet record, paging, advice.'
+summary_of: outline:sha256:6d103d8b4f749c0b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Orchestration telemetry
@@ -66,6 +66,27 @@ failures; `finished` is the usage record of every outcome.
 | `gateway_tag` | string | an optional prefix (at most 64 of `A-Za-z0-9._:/-`, never a comma) followed by the run id |
 
 Every field but `tools` is always present (null when unknown). Evolution is additive.
+
+## Trace ids, run tokens and budgets (ADR-0047)
+
+These are formats only so far: no component mints, checks or enforces them yet.
+
+- **Trace.** One run has one trace id, carried as a W3C `traceparent`. Parsing is strict: version
+  `00`, lower-case hex, no all-zero id.
+- **Run token.** `hnxrun1.<claims>.<HMAC-SHA256>` binds a trace and a budget to a run, one per
+  verifier. The code is `homelabnext/orchestration/trace.py`; the Go package
+  `orchestrator/internal/trace` and any other implementation are held to
+  `conformance/fixtures/run_token_vectors.json` and `trace_context_vectors.json`, whose test keys
+  are public. Their `description`s state the claims, their limits, the order of the checks and the
+  refusal codes. A token may be 60 seconds "from the future" (`iat`); it is refused from `exp` on,
+  which already holds the 60-second grace after the run's deadline.
+- **Records.** `agent.job.finished` 1.3 may carry `trace_id`, `parent_trace_id` and `budget` (the
+  budget that was spent). A turn record may carry `trace_id`, `span_id`, `parent_span_id`,
+  `trace_verified` and `tool_calls`, all five or none. A span row is
+  `schemas/telemetry/agent_span.schema.json` (a draft). All hold names and numbers only.
+- **Budgets.** A profile may state `max_cost_usd`, `wrap_up_tools` and `wrap_up_calls`. The
+  compiler refuses one above the ceiling policy, and refuses a profile that leaves out one the
+  policy caps.
 
 ## The privacy rule: names and numbers, never text
 

@@ -37,6 +37,9 @@ nifi_mem_limit_gb: "{{ (nifi_mem_limit[:-1] | int) / (1 if nifi_mem_limit.endswi
 nifi_fixed_parameter_names: [HNX_LAKE_S3_ENDPOINT, HNX_LAKE_S3_REGION, HNX_LAKE_WAREHOUSE, HNX_LAKE_CATALOG_URI, HNX_LAKE_QUERY_URL, HNX_EVENTS_URL, HNX_TRUSTSTORE_PATH, HNX_LAKE_S3_ACCESS_KEY, HNX_LAKE_S3_SECRET_KEY, HNX_EVENTS_TOKEN, HNX_TRUSTSTORE_PASSWORD]
 # the sensitive ones among them (their values come from secret references)
 nifi_sensitive_fixed_names: [HNX_LAKE_S3_ACCESS_KEY, HNX_LAKE_S3_SECRET_KEY, HNX_EVENTS_TOKEN, HNX_TRUSTSTORE_PASSWORD]
+# added only with a catalog sign-in (nifi_catalog_client_id); NiFi's service takes the id and the secret as sensitive
+nifi_catalog_parameter_names: [HNX_LAKE_CATALOG_TOKEN_URL, HNX_LAKE_CATALOG_SCOPE, HNX_LAKE_CATALOG_CLIENT_ID, HNX_LAKE_CATALOG_CLIENT_SECRET]
+nifi_private_url_pattern: '^(https://|http://(localhost|127[.]0[.]0[.]1)(?=[:/]|\Z))[A-Za-z0-9._~:/-]+\Z'
 # the configuration files the seed step takes from the image (the others, flow.json.gz, users.xml and
 # authorizations.xml, are the service's state and are never overwritten)
 nifi_seed_files: [nifi.properties, bootstrap.conf, logback.xml, state-management.xml, zookeeper.properties, authorizers.xml, login-identity-providers.xml]

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import grp
 import importlib.util
 import json
@@ -472,6 +473,180 @@ def test_a_tree_that_is_empty_or_missing_fails(env):
     for path in (env / "empty", env / "absent"):
         mf, _ = manifest(env, [{"service": "state", "engine": "tree", "path": str(path)}])
         assert mod.main(["--manifest", str(mf)]) == 1
+
+
+def state_job(env, **extra):
+    src = env / "state"
+    src.mkdir()
+    return src, {"service": "state", "engine": "tree", "path": str(src), **extra}
+
+
+def entry_of(export):
+    return json.loads((export / "manifest.json").read_text())["jobs"]["state"]
+
+
+def test_keep_empty_exports_an_empty_folder_as_an_empty_one(env):
+    import tarfile
+
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    (src / "sub").mkdir()
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    got = entry_of(export)
+    assert got["count"] == 0 and got["files"] == ["state.tar.gz"]
+    assert "stale" not in got and "had" not in got and "EMPTIED" not in got.get("note", "")
+    with tarfile.open(export / "state" / "state.tar.gz") as tar:
+        assert sorted(m.name for m in tar) == ["tree", "tree/sub"]
+    assert "state/state.tar.gz" in (export / "listing.sha256").read_text()
+    (src / "a").write_text("x")
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert entry_of(export)["count"] == 1
+
+
+def test_keep_empty_still_fails_on_a_missing_folder(env):
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    mf, export = manifest(env, [job])
+    src.rmdir()
+    assert mod.main(["--manifest", str(mf)]) == 1
+    assert not (export / "state").exists()
+
+
+def test_a_folder_that_was_filled_and_is_empty_now_is_said_for_as_long_as_it_is_empty(env, capsys):
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    (src / "a").write_text("x")
+    (src / "b").write_text("y")
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    (src / "a").unlink()
+    (src / "b").unlink()
+    for _ in range(2):
+        capsys.readouterr()
+        assert mod.main(["--manifest", str(mf)]) == 0
+        got = entry_of(export)
+        assert got["count"] == 0 and got["had"] is True
+        assert "EMPTIED: the folder holds no file now" in got["note"]
+        assert "EMPTIED" in capsys.readouterr().out
+    # a night with the folder gone fails and forgets nothing
+    src.rmdir()
+    other = {"service": "other", "engine": "tree", "path": str(env / "other"), "keep_empty": True}
+    (env / "other").mkdir()
+    mf, export = manifest(env, [job, other])
+    assert mod.main(["--manifest", str(mf)]) == 1
+    assert entry_of(export)["stale"] is True and entry_of(export)["files"] == ["state.tar.gz"]
+    src.mkdir()
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert entry_of(export)["had"] is True
+    (src / "c").write_text("z")
+    assert mod.main(["--manifest", str(mf)]) == 0
+    got = entry_of(export)
+    assert got["count"] == 1 and "had" not in got and "note" not in got
+
+
+def test_the_last_copy_that_held_something_outlives_every_empty_one(env):
+    import tarfile
+
+    def held(folder):
+        with tarfile.open(export / folder / "state.tar.gz") as tar:
+            return sorted(m.name for m in tar if m.isfile())
+
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    (src / "a").write_text("x")
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    (src / "a").unlink()
+    for _ in range(3):
+        assert mod.main(["--manifest", str(mf)]) == 0
+        assert (held("state"), held("state.prev")) == ([], ["tree/a"])
+    # filled again: the old copy is still there for one more run, then the ordinary turn
+    (src / "b").write_text("y")
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert (held("state"), held("state.prev")) == (["tree/b"], ["tree/a"])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert (held("state"), held("state.prev")) == (["tree/b"], ["tree/b"])
+
+
+def test_a_night_that_died_before_the_manifest_loses_no_filled_copy(env, monkeypatch):
+    import tarfile
+
+    def night(filled, dies=False):
+        with contextlib.suppress(FileNotFoundError):
+            (src / "a").unlink()
+        if filled:
+            (src / "a").write_text(filled)
+        with monkeypatch.context() as m:
+            if dies:
+                m.setattr(mod, "record", lambda *_: sys.exit(1))
+            with contextlib.suppress(SystemExit):
+                mod.main(["--manifest", str(mf)])
+
+    def last_held():
+        for folder in ("state", "state.prev"):
+            with tarfile.open(export / folder / "state.tar.gz") as tar:
+                for m in tar:
+                    if m.isfile():
+                        return tar.extractfile(m).read().decode()
+
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    mf, export = manifest(env, [job])
+    night("")
+    night("one", dies=True)
+    night("")
+    assert last_held() == "one" and entry_of(export)["had"] is True
+    night("two")
+    night("", dies=True)
+    night("")
+    (export / "manifest.json").unlink()
+    night("")
+    assert last_held() == "two"
+    # killed between the two renames: the filled copy is the .prev, and nothing is in its place
+    (src / "a").write_text("three")
+    assert mod.main(["--manifest", str(mf)]) == 0
+    mod.shutil.rmtree(export / "state.prev")
+    (export / "state").rename(export / "state.prev")
+    night("")
+    assert last_held() == "three" and entry_of(export)["had"] is True
+
+
+def test_keep_empty_takes_no_link_and_no_folder_of_links_for_an_empty_folder(env):
+    mod = load()
+    src, job = state_job(env, keep_empty=True)
+    mf, _ = manifest(env, [job])
+    (src / "to").symlink_to("/nowhere")
+    assert mod.main(["--manifest", str(mf)]) == 1
+    (src / "to").unlink()
+    real = env / "real"
+    real.mkdir()
+    src.rmdir()
+    src.symlink_to(real)
+    assert mod.main(["--manifest", str(mf)]) == 1
+
+
+def test_a_folder_copied_before_it_said_keep_empty_is_seen_as_emptied(env):
+    mod = load()
+    src, job = state_job(env)
+    (src / "a").write_text("x")
+    mf, export = manifest(env, [job])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    (src / "a").unlink()
+    mf, export = manifest(env, [{**job, "keep_empty": True}])
+    assert mod.main(["--manifest", str(mf)]) == 0
+    assert (
+        entry_of(export)["note"].startswith("EMPTIED")
+        and (export / "state.prev" / "state.tar.gz").exists()
+    )
+
+
+def test_keep_empty_is_a_bool_and_not_together_with_may_be_empty(env):
+    mod = load()
+    _, job = state_job(env)
+    for bad in ({"keep_empty": "yes"}, {"keep_empty": True, "may_be_empty": True}):
+        mf, _ = manifest(env, [{**job, **bad}])
+        assert mod.main(["--manifest", str(mf)]) == 2
 
 
 def test_file_jobs_need_no_compose_file_and_refuse_a_bad_source(env):
@@ -1135,6 +1310,7 @@ def test_files_beside_a_database_keep_the_database_jobs_and_the_compose_file(tmp
             }
         ],
         [{"name": "x", "kind": "sqlite", "glob": "/a/b/*.db", "stop_service": True}],
+        [{"name": "x", "kind": "tree", "path": "/a/b/c", "may_be_empty": True, "keep_empty": True}],
     ],
 )
 def test_a_file_job_the_script_would_not_run_is_refused_by_the_role(tmp_path, bad):
@@ -1142,6 +1318,19 @@ def test_a_file_job_the_script_would_not_run_is_refused_by_the_role(tmp_path, ba
         tmp_path, "compose_app", "export_timer", role_vars(tmp_path, compose_app_export_files=bad)
     )
     assert r.returncode != 0 and "compose_app_export_files" in r.stdout + r.stderr
+
+
+def test_the_role_writes_keep_empty_into_the_job_list(tmp_path):
+    files = [{"name": "state", "kind": "tree", "path": "/srv/app/state", "keep_empty": True}]
+    r = run_role(
+        tmp_path,
+        "compose_app",
+        "export_timer",
+        role_vars(tmp_path, spec={"services": {}}, compose_app_export_files=files),
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    (job,) = json.loads((tmp_path / "opt" / "export-manifest.json").read_text())["jobs"]
+    assert job["keep_empty"] is True and "may_be_empty" not in job
 
 
 def test_a_tree_pre_exec_or_stop_service_puts_the_compose_file_in_the_manifest(tmp_path):

@@ -69,6 +69,16 @@ gateway_max_inflight_per_key: 32
 gateway_upstream_timeout: 120s
 gateway_reserve_output: 4096
 gateway_mem_limit: 512m
+# the prompt check on roles that leave the lab (docs/llm-gateway.md, ADR-0061). Both empty (the
+# default): the gateway's built-in settings, which enforce and hold nothing.
+# gateway_prompt_check: settings for the check, from this list: mode (enforce, or observe to record
+# and send), max_bytes, raw_log_max_lines, raw_log_max_share, raw_log_share_min_lines, denylist,
+# allow, hold_max_items. The folders are the role's, not settings.
+gateway_prompt_check: {}
+# gateway_prompt_check_operator_uids: who on the guest may release a held prompt: [] (nobody) or [0]
+# (root, so with sudo); the folders' modes allow no other account. Not empty: refused prompts are kept under <data root>/prompts/held, in clear, and a release written to
+# <data root>/prompts/release lets one through once.
+gateway_prompt_check_operator_uids: []
 # the memory bounds, sized to gateway_mem_limit (validate.yml refuses a set that cannot fit): the
 # bytes all request bodies in flight may hold (a body counts 3 times over) and the bytes all
 # non-streamed replies being read may hold, each refused with 503 over its budget, and the Go

@@ -1,7 +1,7 @@
 ---
 summary: The hub gains four guarded writes (dismiss, undo, send an agent, notification settings) behind the Approvals door; all else stays read-only.
 summary_of: outline:sha256:cd9d49a3dad71622
-build: none
+build: partly
 ---
 # ADR-0065: The hub gains four guarded writes: dismiss, undo, send an agent, notification settings
 
@@ -188,7 +188,8 @@ dismissed item stays red. An agent's word never turns an item green. Three alarm
 settings say. Every limit and end date here is yours to change, and none blocks you.
 
 *Your answers (2026-12-24).* All six questions were answered as advised, and you accepted the
-record the same day. Accepted does not mean built: none of the four buttons exists yet.
+record the same day. The four writes are built. Not built: the ignore of a security alert
+(decision 5) and the rule how long old dismissals are kept.
 
 | Question | Answer |
 |---|---|

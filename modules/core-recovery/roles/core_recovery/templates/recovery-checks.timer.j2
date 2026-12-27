@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role core_recovery); local changes are overwritten.
+[Unit]
+Description=Recovery criteria, daily (ADR-0042)
+
+[Timer]
+OnCalendar={{ core_recovery_cadence }}
+Persistent=true
+RandomizedDelaySec=300
+Unit={{ core_recovery_unit }}
+
+[Install]
+WantedBy=timers.target

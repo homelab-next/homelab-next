@@ -29,6 +29,17 @@
     mode: "0640"
   register: gateway_config_written
 
+- name: Install the prompt check's settings
+  ansible.builtin.copy:
+    dest: "{{ gateway_data_root }}/config/{{ gateway_prompt_check_file }}"
+    content: "{{ gateway_prompt_check_settings | to_nice_json }}\n"
+    owner: "{{ gateway_owner }}"
+    group: "{{ gateway_group }}"
+    mode: "0640"
+  register: gateway_prompt_check_written
+  when: gateway_prompt_check_on | bool
+  no_log: true  # the deny-list names what must never be shown
+
 - name: Render and start the gateway
   ansible.builtin.include_role:
     name: compose_app
@@ -55,7 +66,7 @@
   changed_when: true
   when: >-
     gateway_start | bool and not ansible_check_mode and
-    (gateway_config_written is changed or compose_app_secrets_written is changed)
+    (gateway_config_written is changed or gateway_prompt_check_written is changed or compose_app_secrets_written is changed)
 
 - name: Wait until the gateway answers
   ansible.builtin.uri:

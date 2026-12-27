@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/status/agent_activity/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/status/agent_activity/1.1",
   "title": "Agent activity event (summary tier)",
-  "description": "One normalized event of an agent session, from any runtime (a coding CLI on a workstation or in the cloud, an orchestrator, a generic pusher): the public summary tier of the status hub's agent activity (ADR-0013 stage 1b, docs/status.md). It names things and counts things; it never carries a prompt, a command, a tool input or output or an approval payload -- those live only in the private detail tier (agent_activity_detail.schema.json), which never goes on the shared bus. It is also the data of the homelabnext.agent.activity event. Evolve additively.",
+  "description": "One normalized event of an agent session, from any runtime (a coding CLI on a workstation or in the cloud, an orchestrator, a generic pusher): the public summary tier of the status hub's agent activity (ADR-0013 stage 1b, docs/status.md). It names things and counts things; it never carries a prompt, a command, a tool input or output or an approval payload -- those live only in the private detail tier (agent_activity_detail.schema.json), which never goes on the shared bus. It is also the data of the homelabnext.agent.activity event. 1.1 adds engine and workflow, both optional. Evolve additively.",
   "type": "object",
   "additionalProperties": false,
   "required": ["event_id", "session_id", "runtime", "time", "kind"],
@@ -16,6 +16,20 @@
     "project": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._@-]{0,62}$(?!\\n)", "description": "The project or repository name (never a path)."},
     "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$(?!\\n)"},
     "agent": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?!\\n)", "description": "The agent or profile name."},
+    "engine": {"enum": ["claude", "local", "codex"], "description": "Whose model does the thinking, said by the sender that knows it (ADR-0067). Never derived from runtime or model: a local model driven by claude-code reports runtime claude-code. Absent: not reported."},
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run"],
+      "description": "Where the session stands in a workflow run (ADR-0067): short identifiers only, never a prompt, a path or a finding's text.",
+      "properties": {
+        "run": {"$ref": "#/$defs/label"},
+        "lane": {"$ref": "#/$defs/label"},
+        "role": {"$ref": "#/$defs/label"},
+        "lens": {"$ref": "#/$defs/label"},
+        "phase": {"$ref": "#/$defs/label"}
+      }
+    },
     "time": {"$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"},
     "kind": {
       "enum": ["session_start", "session_end", "prompt", "tool_start", "tool_end", "approval_request", "approval_response", "notification", "stop", "subagent_stop", "error", "heartbeat", "usage"],
@@ -29,6 +43,7 @@
     "has_detail": {"type": "boolean", "description": "A private detail record exists for this event."}
   },
   "$defs": {
+    "label": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$(?!\\n)"},
     "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$(?!\\n)"}
   }
 }

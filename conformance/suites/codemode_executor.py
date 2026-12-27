@@ -66,7 +66,7 @@ SUITE = Suite(
     "codemode-executor",
     "the sandbox for one Code Mode program: broker-only egress, no credentials, caps, disposable",
     "conformance.protocols.codemode_executor:CodeExecutor",
-    version="1.0.1",
+    version="1.0.2",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)

@@ -21,6 +21,25 @@
               | zip([nifi_s3_access_key_ref, nifi_s3_signing_ref, nifi_events_auth_ref, nifi_store_pw_ref]))
          | combine(nifi_extra_parameters) }}
 
+- name: A token is not sent to the catalog over plain http (only with a catalog sign-in)
+  ansible.builtin.assert:
+    that: nifi_catalog_endpoint is match(nifi_private_url_pattern)
+    fail_msg: "nifi: with a catalog sign-in the catalog's address must be https (plain http only to this machine)"
+  when: nifi_catalog_client_id != ''
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Add the catalog client's parameters (only with a catalog sign-in)
+  ansible.builtin.set_fact:
+    nifi_plain_parameters: >-
+      {{ nifi_plain_parameters | combine({
+           'HNX_LAKE_CATALOG_TOKEN_URL': nifi_catalog_token_url,
+           'HNX_LAKE_CATALOG_SCOPE': nifi_catalog_client_scope if nifi_catalog_client_scope != '' else 'catalog'}) }}
+    nifi_sensitive_parameter_refs: >-
+      {{ nifi_sensitive_parameter_refs | combine({'HNX_LAKE_CATALOG_CLIENT_SECRET': nifi_catalog_client_secret_ref}) }}
+  when: nifi_catalog_client_id != ''
+  no_log: true
+  tags: [health, backup, restore, export, upgrade]
+
 - name: Name the sign-in's settings
   ansible.builtin.set_fact:
     nifi_auth_env: >-

@@ -75,6 +75,7 @@ contributes:
       profile: profile:example-sandbox-analyst
       charter: agents/example-sandbox-analyst.md
       spec: agents/example-sandbox-analyst.spec.yml
+      evals: agents/example-sandbox-analyst.evals.yml
       needs:
         - {cap: cap:records, access: write, scope: [findings/example-sandbox/]}
       tools: [records.write_note]

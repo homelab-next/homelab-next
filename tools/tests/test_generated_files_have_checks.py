@@ -43,6 +43,7 @@ _FROM_KEY = re.compile(r'^\s*"generated_from"\s*:')
 #: "test:<path of a CI-run test module>", or "experimental:<text of a gate>" of a component in
 #: tools/experimental.yml, which CI's non-blocking experimental job runs)
 DERIVED: tuple[tuple[str, str], ...] = (
+    ("docs/in-house.md", "test:tools/tests/test_in_house_check.py"),
     ("docs/capabilities/*.md", "ci:docs capabilities check"),
     ("docs/scripts/catalog.md", "ci:scripts catalog --check"),
     ("docs/status/sources.md", "test:tests/status/test_status_views.py"),
