@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+id: coordinator-real
+version: 1
+description: One coordinator cycle of the reader.
+persona: persona:coordinator
+budget_chars: 12000
+system: |
+  You are the fleet coordinator of {{ lab-name }}. You take no actions.
+instructions: |
+  Read the "ledger" section, open the reports you need with context.read, and answer with one JSON
+  object: "ledger_keys", "report_digests" and, only if an agent should run again, "dispatch".
+slots:
+  - name: lab-name
+    trust: trusted
+    description: The lab's display name from configuration.
+    example: example lab
+  - name: ledger
+    trust: untrusted
+    description: The rendered fleet ledger of this cycle.
+    max_chars: 9000
+    example: 'one open item'

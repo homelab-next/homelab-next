@@ -260,6 +260,8 @@ _PLACEHOLDER_HASH = "sha256:" + "0" * 64
 _PACK_ID = re.compile(r"sha256:[0-9a-f]{64}")
 log = logging.getLogger("homelabnext.agent.memory")
 
+#: the coordinator's fleet ledger (ADR-0035): the fold writes it, never a report
+LEDGER_SCOPE = "fleet-ledger"
 #: record caps of a profile without ``memory_limits.records`` for the scope (ADR-0037 decision 6)
 DEFAULT_RECORDS = 10_000
 DEFAULT_PLATFORM_RECORDS = 100_000
@@ -972,6 +974,12 @@ def _identity(profile: VerifiedProfile) -> tuple[str, frozenset[str]]:
     require_verified(profile, "agent memory")
     scopes = profile.get("memory_scopes") or []
     return profile["id"], frozenset(scopes)
+
+
+def _no_report_writes(profile: VerifiedProfile) -> frozenset[str]:
+    """The scopes a report may not write: the profile's platform scopes, and the fleet ledger
+    whatever the profile says (ADR-0035 decision 10)."""
+    return _platform_scopes(profile) | {LEDGER_SCOPE}
 
 
 def _platform_scopes(profile: VerifiedProfile) -> frozenset[str]:
@@ -2156,7 +2164,7 @@ class MemoryStore:
             f"memory_updates/{n}: scope {u['scope']!r} is a platform scope; only an unchecked "
             "platform write writes it"
             for n, u in enumerate(updates)
-            if u["scope"] in platform
+            if u["scope"] in _no_report_writes(profile)
         ]
         if reserved:
             raise MemoryUpdateError(reserved)
@@ -2235,7 +2243,7 @@ class MemoryStore:
             )
         if report["status"] == "deferred" and report["memory_updates"]:
             raise MemoryUpdateError(["a deferred report did no work and may not update memory"])
-        platform = _platform_scopes(profile)
+        platform = _no_report_writes(profile)
         reserved = [
             f"memory_updates/{n}: scope {u['scope']!r} is a platform scope; only the platform "
             "writes it"

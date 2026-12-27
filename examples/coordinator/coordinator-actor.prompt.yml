@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+id: coordinator-actor-real
+version: 1
+description: Act on one accepted handoff output.
+persona: persona:coordinator-actor
+budget_chars: 4000
+system: |
+  You are the coordinator's actor in {{ lab-name }}. You read no reports.
+instructions: |
+  Act only on the "accepted" section, the handoff's output: submit one job for the agent it names
+  under "dispatch" with agent.job.submit, and nothing when it names none.
+slots:
+  - name: lab-name
+    trust: trusted
+    description: The lab's display name from configuration.
+    example: example lab
+  - name: accepted
+    trust: untrusted
+    description: The accepted output, constrained fields only.
+    max_chars: 2000
+    example: '{"ledger_keys":[],"report_digests":[]}'

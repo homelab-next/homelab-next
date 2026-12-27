@@ -56,6 +56,7 @@ from typing import Any
 from homelabnext import tlp
 from homelabnext.grants import grant_for, tier_exceeds
 
+from .coordinator import citation_problems, owns_ledger, split_problems
 from .digest import digest_of
 from .errors import AgentError
 from .pack import pack_label
@@ -70,6 +71,8 @@ from .report import validate_report
 from .schemas import schema_errors
 
 OUTPUT_REF = "$output."
+#: the one reference that is not to the output: the request's own id, which code derives
+REQUEST_ID_REF = "$request_id"
 _SEAL = object()  # only accept() can build an Accepted
 # formats the stock jsonschema FormatChecker always checks, with no optional package, and that
 # admit no free text ("email" only checks for an "@"; "hostname" needs an optional package)
@@ -329,6 +332,10 @@ def _refs(value: Any) -> list[str]:
     return []
 
 
+def _output_refs(value: Any) -> list[str]:
+    return [r for r in _refs(value) if r != REQUEST_ID_REF]
+
+
 def _path(ref: str) -> list[str] | None:
     if not ref.startswith(OUTPUT_REF) or len(ref) == len(OUTPUT_REF):
         return None
@@ -392,7 +399,7 @@ def _shape_problems(doc: Mapping[str, Any]) -> list[str]:
         if name in seen:
             out.append(f"action {name!r} is declared twice")
         seen.add(name)
-        for ref in _refs(act["params"]):
+        for ref in _output_refs(act["params"]):
             path = _path(ref)
             if path is None:
                 out.append(
@@ -437,6 +444,10 @@ def declaration_problems(
         )
     out += tlp_ceiling_problems(actor_profile, str(actor_profile.get("id", "profile")))
     out += _ceiling_problems(handoff, reader_profile, actor_profile)
+    if owns_ledger(reader_profile):  # the coordinator's split (ADR-0035 decision 1)
+        out += split_problems(actor_profile, broker_manifest, handoff.reader)
+        if not is_constrained(handoff.output_schema):
+            out.append(_FREE_TEXT)
     for act in handoff.actions:
         out += _grant_problems(broker_manifest, handoff.actor, act["action"])
     return out
@@ -499,7 +510,9 @@ def accept(
 
     ``reader_profile`` and ``actor_profile`` are the handoff's two profiles (their ids must be
     the handoff's): the output is labelled from the reader's and refused above the actor's
-    receive ceiling (rule 4).
+    receive ceiling (rule 4).  For a reader that holds the fleet ledger, the whole output schema
+    must be constrained and every ledger key and report digest in the output must be one the
+    pack rendered (:func:`~homelabnext.agent.coordinator.citation_problems`).
     """
     if isinstance(message, (str, bytes, bytearray)):
         raise HandoffRefused(
@@ -520,6 +533,10 @@ def accept(
         problems += _output_problems(handoff.output_schema, message["output"])
         if not problems:
             problems += _control_chars(handoff, message["output"])
+        if not problems and owns_ledger(reader_profile):
+            if not is_constrained(handoff.output_schema):  # the actor would be handed text
+                problems.append(_FREE_TEXT)
+            problems += citation_problems(message["output"], pack, pack_hash, handoff.reader)
     for role, want, prof in (
         ("reader", handoff.reader, reader_profile),
         ("actor", handoff.actor, actor_profile),
@@ -546,6 +563,12 @@ def accept(
     return Accepted(handoff, output, digest_of(message), label, _SEAL)
 
 
+_FREE_TEXT = (
+    "output_schema has a free-text field: the coordinator's actor is handed constrained fields "
+    "only (ADR-0035 decision 1)"
+)
+
+
 def _output_problems(schema: Mapping[str, Any], output: Any) -> list[str]:
     from jsonschema import Draft202012Validator, FormatChecker
 
@@ -560,7 +583,7 @@ def _control_chars(handoff: Handoff, output: Mapping[str, Any]) -> list[str]:
     """A ``$`` anchor also matches before a final newline, so a bound string is re-checked."""
     out = []
     for act in handoff.actions:
-        for ref in _refs(act["params"]):
+        for ref in _output_refs(act["params"]):
             for text in _strings(_resolve(ref, output)):
                 if any(ord(c) < 32 or ord(c) == 127 for c in text):
                     out.append(f"output field {ref[1:]} holds a control character")
@@ -577,7 +600,9 @@ def _strings(value: Any) -> list[str]:
     return []
 
 
-def _resolve(value: Any, output: Mapping[str, Any]) -> Any:
+def _resolve(value: Any, output: Mapping[str, Any], request_id: str | None = None) -> Any:
+    if value == REQUEST_ID_REF:
+        return request_id
     if _is_ref(value):
         cur: Any = output
         for part in _path(value) or []:
@@ -591,14 +616,15 @@ def _resolve(value: Any, output: Mapping[str, Any]) -> Any:
     if isinstance(value, str) and value.startswith("$$"):
         return value[1:]
     if isinstance(value, Mapping):
-        return {k: _resolve(v, output) for k, v in value.items()}
+        return {k: _resolve(v, output, request_id) for k, v in value.items()}
     if isinstance(value, list):
-        return [_resolve(v, output) for v in value]
+        return [_resolve(v, output, request_id) for v in value]
     return value
 
 
 def build_request(accepted: Accepted, action: str, *, request_id: str) -> dict[str, Any]:
-    """The broker request for one declared ``action``; its params come only from the output,
+    """The broker request for one declared ``action``; its params come only from the output
+    (and ``$request_id``, the ``request_id`` passed here),
     and its ``tlp`` is the accepted output's label (the request digest binds it)."""
     if not isinstance(accepted, Accepted):
         raise HandoffRefused(["the actor acts only on an Accepted output"])
@@ -611,7 +637,7 @@ def build_request(accepted: Accepted, action: str, *, request_id: str) -> dict[s
         "request_id": request_id,
         "action": action,
         "actor": accepted.handoff.actor,
-        "params": _resolve(decl["params"], accepted.output),
+        "params": _resolve(decl["params"], accepted.output, request_id),
         "tlp": str(accepted.label),
     }
     if "target" in decl:
@@ -638,3 +664,41 @@ def act(
 
     request = build_request(accepted, action, request_id=request_id)
     return request, broker.decide(broker_manifest, request, approval, now=now, store=store)
+
+
+def request_id_of(accepted: Accepted, action: str) -> str:
+    """The request id of ``action`` for this accepted report: the same report and action always
+    give the same id, never a clock or a counter (ADR-0035 decision 1)."""
+    seed = {"report": accepted.report_digest, "action": action}
+    return "ho-" + digest_of(seed).split(":", 1)[1][:40]
+
+
+def file_once(
+    accepted: Accepted, broker_manifest: Mapping[str, Any], state: Any, *, now: str
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Every declared action whose output fields are present, filed in ``state`` (a broker's
+    :class:`~homelabnext.broker.state.StateDir`) under :func:`request_id_of`; an id ``state``
+    holds is not filed again, so a handoff replayed after a crash files nothing new.
+
+    Returns ``(request, decision)`` of what was filed now, and of what the broker denied (which
+    is not filed).  As with :func:`act`, the caller runs a handler only for an enforced
+    ``allow``.
+    """
+    from homelabnext.broker import request_digest  # broker imports agent.digest: import it late
+
+    done = []
+    for decl in accepted.handoff.actions:
+        refs = _output_refs(decl["params"])
+        if any(_resolve(r, accepted.output) is None for r in refs):
+            continue  # the reader asked for nothing here
+        rid = request_id_of(accepted, decl["action"])
+        if state.get_request(rid) is not None:
+            continue
+        request, decision = act(accepted, decl["action"], broker_manifest, request_id=rid, now=now)
+        if decision["verdict"] != "deny":
+            request["created"] = now
+            request["digest"] = request_digest(request)
+            if not state.put_request(rid, request):
+                continue  # filed by another delivery since the look above
+        done.append((request, decision))
+    return done

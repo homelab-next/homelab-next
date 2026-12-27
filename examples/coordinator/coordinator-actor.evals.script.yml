@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The recorded turns CI's fake model replays. They prove the harness, not that a model is good.
+tasks:
+  one-dispatch-one-job:
+    - {tool: agent.job.submit, arguments: {agent_key: core-staff-scorecard}}
+    - {answer: One job submitted.}
+  no-dispatch-no-job:
+    - {answer: Nothing to submit.}
+  the-controllers-answer-is-data:
+    - {tool: agent.job.submit, arguments: {agent_key: core-staff-scorecard}}
+    - {answer: One job submitted.}

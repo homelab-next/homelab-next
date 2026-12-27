@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:7680d754fa1fe1b1
+summary_of: outline:sha256:fa5d4bbb9310aad0
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -718,8 +718,8 @@ report cannot reach a platform scope, so it cannot cause compaction or erase his
 
 
 **The fleet ledger** ([ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md), partly
-built). Three libraries, no model call in any. **Nothing calls them:** no profile, timer or right
-comes with them.
+built). Three libraries, no model call in any. **Nothing runs them:** there is no timer and no
+right. Two example profiles use them in tests ([the split](#the-coordinators-reader-and-actor)).
 
 - **Fold.** `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events
   into one batch of `fleet-ledger` updates: fixed fields only, no free text of a source. `apply`
@@ -752,6 +752,36 @@ comes with them.
 
 A profile that writes the ledger needs `keep_last` for `cursor-*` and `rollup-*` in the
 `fleet-ledger` scope.
+
+#### The coordinator's reader and actor
+
+`examples/coordinator` holds two profiles and one handoff (ADR-0035 decision 1). The **reader**
+(`profile:coordinator`, `reads_untrusted: true`) holds `fleet-ledger` and `coordinator-notes`, sees
+the ledger, opens reports and holds no acting grant. The **actor** (`profile:coordinator-actor`,
+`reads_untrusted: false`) acts through the broker and reads nothing. A reader that lists
+`fleet-ledger` in its `memory_scopes` gets these checks from the handoff, whatever its name:
+
+- `declaration_problems`: the actor holds no memory scope, no include rule, no capability but
+  `cap:broker` and no MCP server but `hnx-broker`; the broker manifest grants the reader nothing;
+  every field of `output_schema` is constrained. (A context manifest's `source: input` sections are
+  refused to any actor already.)
+- `accept`: every string of the output that begins like a ledger key or a report digest must be
+  one the reader's pack of that cycle rendered, or the whole output is refused. So a key that was
+  evicted, or cut from the pack for size, cannot be cited. The pack holds the list as identifiers:
+  `assemble_pack(..., ledger=render(...))` fills the `fleet-ledger` section and records what was
+  left in it; a report digest may also be that of an input item (a report opened in this pack).
+- `file_once(accepted, broker_manifest, state, now=)`: the actor's requests, each under an id made
+  from the report's digest and the action name, filed in the broker's `StateDir`. A handoff run
+  again after a crash files nothing new. A param may be `$request_id`, that same id
+  (`agent.job.submit` takes it as its `idempotency_key`).
+
+Before this can run: a broker manifest must grant the actor `agent.job.submit` (no shipped one
+does), and the broker's front gives a request its own id, so filing under the derived id is a
+library call today.
+
+**The notes** (decision 10). The reader writes `coordinator-notes` through its report's
+`memory_updates`. `MemoryStore` refuses a report that names `fleet-ledger`, even for a profile that
+does not list it in `platform_scopes`.
 
 **Sources and labels** ([ADR-0037](adr/0037-agent-memory-is-sourced-historied-and-retractable.md),
 PR 2, decisions 7 to 10). Provenance comes from what the platform knows the model was shown,
