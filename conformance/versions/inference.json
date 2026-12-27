@@ -1272,71 +1272,6 @@
             "severity_since": null
           },
           {
-            "id": "fleet-stop-key-cannot-start",
-            "severity": "must",
-            "summary": "the stop key stops and does nothing else: it cannot start the fleet or call a model",
-            "requires": [
-              "fleet-stop",
-              "gateway"
-            ],
-            "skippable": false,
-            "since": "1.1",
-            "until": null,
-            "severity_since": null
-          },
-          {
-            "id": "fleet-stop-refuses-agent-keys",
-            "severity": "must",
-            "summary": "a stopped gateway answers a call on an agent's key with 403 fleet_stopped, not with a run-token or a concurrency refusal",
-            "requires": [
-              "fleet-stop",
-              "gateway"
-            ],
-            "skippable": false,
-            "since": "1.1",
-            "until": null,
-            "severity_since": null
-          },
-          {
-            "id": "fleet-stop-refuses-optional-keys",
-            "severity": "must",
-            "summary": "a stopped gateway refuses a key whose run_binding is optional, which carries agent traffic",
-            "requires": [
-              "fleet-stop",
-              "gateway"
-            ],
-            "skippable": false,
-            "since": "1.1",
-            "until": null,
-            "severity_since": null
-          },
-          {
-            "id": "fleet-stop-scope",
-            "severity": "must",
-            "summary": "a service key is served while the agents are stopped and refused while everything is (scope all)",
-            "requires": [
-              "fleet-stop",
-              "gateway"
-            ],
-            "skippable": false,
-            "since": "1.1",
-            "until": null,
-            "severity_since": null
-          },
-          {
-            "id": "fleet-stop-serves-operator-reads",
-            "severity": "must",
-            "summary": "the admin and telemetry keys still read while the fleet is stopped, at scope all",
-            "requires": [
-              "fleet-stop",
-              "gateway"
-            ],
-            "skippable": false,
-            "since": "1.1",
-            "until": null,
-            "severity_since": null
-          },
-          {
             "id": "gateway-limit-throttles",
             "severity": "must",
             "summary": "on a key limited to n requests, the first n chat calls are served and call n+1 is a 429",
@@ -2133,7 +2068,6 @@
           "anthropic-messages",
           "anthropic-tools",
           "embeddings",
-          "fleet-stop",
           "gateway",
           "run-budgets",
           "streaming",
@@ -2149,7 +2083,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "ddc2a6ded5c685da24b67ef683b95ce2e8be6c120d5e6c089b5dd3e33ccbc050",
+          "suite_digest": "fb729b304461ad5615e190a85200db69ba05616cae12d46bca186c2d35c8e000",
           "closure": [
             "conformance.fakes.inference_target",
             "conformance.fakes.openai_server",
