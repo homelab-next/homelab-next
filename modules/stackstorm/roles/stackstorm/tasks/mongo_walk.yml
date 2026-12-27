@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: Apache-2.0
+# The walk itself (mongo_lines.yml checks the inputs and includes this on an installed stack). Where the
+# data is comes from the compose file and from mongod, never from a marker, so a run that broke goes on
+# when started again. The last FCV is raised only after the service passed health.
+- name: Read the compose file the stack runs from
+  ansible.builtin.slurp:
+    src: "{{ stackstorm_dir }}/docker-compose.yml"
+  register: stackstorm_walk_file
+
+- name: Name the recorded line and the target line
+  vars:
+    _image: "{{ (stackstorm_walk_file.content | b64decode | from_yaml).services.mongo.image }}"
+  ansible.builtin.set_fact:
+    stackstorm_mongo_record_image: "{{ _image }}"
+    stackstorm_mongo_from: "{{ _image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.') }}"
+    stackstorm_mongo_to: "{{ stackstorm_up_image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.') }}"
+
+- name: The target is this database's repository, not older, and the containers stay in their slice
+  vars:
+    _mongo: "{{ (stackstorm_walk_file.content | b64decode | from_yaml).services.mongo }}"
+  ansible.builtin.assert:
+    that:
+      - stackstorm_up_image.split('@')[0].rsplit(':', 1)[0] == _mongo.image.split('@')[0].rsplit(':', 1)[0]
+      - >-
+        stackstorm_mongo_from == stackstorm_mongo_to or (stackstorm_mongo_from in stackstorm_mongo_line_order
+        and stackstorm_mongo_to in stackstorm_mongo_line_order and stackstorm_mongo_from is version(stackstorm_mongo_to, '<'))
+      - (_mongo.cgroup_parent | default('')) in ['', compose_app_cgroup_parent | default(hnx_module_slice | default(''))]
+    fail_msg: >-
+      stackstorm: the walk moves {{ _mongo.image.split('@')[0] }} up through {{ stackstorm_mongo_line_order | join(', ') }}
+      and keeps it in its slice: not to {{ stackstorm_up_image.split('@')[0] }}
+      {{ ('(run with -e hnx_module_slice=' ~ _mongo.cgroup_parent ~ ')') if _mongo.cgroup_parent | default('') else '' }}
+
+- name: Start MongoDB on the line that holds the data
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --no-deps, --wait,
+           --wait-timeout, "300", mongo]
+  changed_when: false
+
+- name: Ask mongod where the data is
+  ansible.builtin.include_tasks: mongo_probe.yml
+
+# another line to go to, or the target's binary with the FCV still one line behind (a run that broke).
+# Decided once: a block's `when` is read again on each task, and the walk changes the FCV.
+- name: Say whether there is a line to walk
+  ansible.builtin.set_fact:
+    stackstorm_mongo_walk: >-
+      {{ stackstorm_mongo_from != stackstorm_mongo_to
+         or (stackstorm_mongo_to in stackstorm_mongo_line_order[1:]
+             and stackstorm_mongo_fcv == stackstorm_mongo_line_order[stackstorm_mongo_line_order.index(stackstorm_mongo_to) - 1]) }}
+
+- name: Walk the lines
+  when: stackstorm_mongo_walk | bool
+  block:
+    - name: The site's pin is the target and the stack is meant to run
+      ansible.builtin.assert:
+        that:
+          - stackstorm_mongo_image == stackstorm_up_image
+          - stackstorm_start | bool
+        fail_msg: >-
+          stackstorm: the walk ends with an install on stackstorm_mongo_image: set it to
+          {{ stackstorm_up_image }} in the site's variables first (and leave stackstorm_start on)
+
+    - name: The running version and featureCompatibilityVersion are where a step can start
+      ansible.builtin.assert:
+        that:
+          - stackstorm_mongo_running == stackstorm_mongo_from
+          - >-
+            stackstorm_mongo_fcv == stackstorm_mongo_running or (stackstorm_mongo_running in stackstorm_mongo_line_order[1:]
+            and stackstorm_mongo_fcv == stackstorm_mongo_line_order[stackstorm_mongo_line_order.index(stackstorm_mongo_running) - 1])
+          - stackstorm_mongo_fcv_target in ['', stackstorm_mongo_running]
+        fail_msg: >-
+          stackstorm: mongod runs {{ stackstorm_mongo_running }} with featureCompatibilityVersion
+          {{ stackstorm_mongo_fcv }}{{ (' (changing to ' ~ stackstorm_mongo_fcv_target ~ ')') if stackstorm_mongo_fcv_target else '' }}
+          and the compose file says {{ stackstorm_mongo_from }}: the featureCompatibilityVersion must be the running
+          line before a newer binary starts. Nothing was stopped.
+
+    - name: Read the machine's architecture
+      ansible.builtin.command:
+        argv: [uname, -m]
+      register: stackstorm_machine
+      changed_when: false
+      check_mode: false
+
+    - name: Look for AVX (MongoDB 5.0 and newer die at start without it)
+      ansible.builtin.command:
+        argv: [grep, -m, "1", -w, avx, "{{ stackstorm_cpuinfo_path }}"]
+      register: stackstorm_avx
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      when: stackstorm_machine.stdout == 'x86_64'
+
+    - name: The processor has AVX
+      ansible.builtin.assert:
+        that: stackstorm_avx.rc | default(0) == 0
+        fail_msg: >-
+          stackstorm: this guest's processor has no avx flag, and MongoDB 5.0 and newer do not start without it
+          (give the guest a processor type that passes AVX through). Nothing was stopped.
+
+    - name: Measure the database's folder
+      ansible.builtin.command:
+        argv: [du, -sk, "{{ stackstorm_data_root }}/mongo"]
+      register: stackstorm_mongo_du
+      changed_when: false
+      check_mode: false
+
+    - name: Measure the free space
+      ansible.builtin.command:
+        argv: [df, -Pk, "{{ stackstorm_data_root }}"]
+      register: stackstorm_mongo_df
+      changed_when: false
+      check_mode: false
+
+    - name: There is room for the copy and the upgrade
+      vars:
+        _used: "{{ stackstorm_mongo_du.stdout.split()[0] | int }}"
+        _free: "{{ stackstorm_mongo_df.stdout_lines[-1].split()[3] | int }}"
+      ansible.builtin.assert:
+        that: _free | int * 2 >= _used | int * 5
+        fail_msg: >-
+          stackstorm: {{ _free }} KiB are free under {{ stackstorm_data_root }} and the database's folder takes
+          {{ _used }} KiB: free at least 2.5 times that first. Nothing was stopped.
+
+    - name: Look for a copy that was never finished
+      ansible.builtin.find:
+        paths: "{{ stackstorm_data_root }}/export"
+        patterns: "mongo-before-*.partial"
+        file_type: any
+      register: stackstorm_mongo_left
+
+    - name: No unfinished copy is left
+      ansible.builtin.assert:
+        that: stackstorm_mongo_left.files | length == 0
+        fail_msg: >-
+          stackstorm: {{ stackstorm_mongo_left.files | map(attribute='path') | join(', ') }} is a copy that was cut off
+          and is not complete: look at it, remove it and run again. Nothing was stopped.
+
+    - name: Name the lines to go through and their images
+      vars:
+        _order: "{{ stackstorm_mongo_line_order }}"
+        _repo: "{{ stackstorm_up_image.split('@')[0].rsplit(':', 1)[0] }}"
+      ansible.builtin.set_fact:
+        stackstorm_mongo_path: "{{ _order[_order.index(stackstorm_mongo_from):_order.index(stackstorm_mongo_to) + 1] }}"
+        stackstorm_mongo_images: >-
+          {%- set out = {} -%}
+          {%- for l, t in stackstorm_mongo_passing_images.items() -%}{%- set _ = out.update({l: _repo ~ ':' ~ t.split('/')[-1].split(':', 1)[1]}) -%}{%- endfor -%}
+          {%- set _ = out.update({stackstorm_mongo_to: stackstorm_up_image}) -%}
+          {%- set _ = out.update({stackstorm_mongo_from: stackstorm_mongo_record_image}) -%}
+          {{ out }}
+        stackstorm_mongo_on: "{{ stackstorm_mongo_from }}"
+        stackstorm_mongo_ran: "{{ stackstorm_mongo_from }}"
+
+    - name: Pull every image before anything is stopped
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ stackstorm_mongo_images[item] }}"]
+      loop: "{{ stackstorm_mongo_path[1:] }}"
+      changed_when: true
+
+    - name: Stop and copy (no newer binary has run yet)
+      block:
+        - name: Stop the st2 services
+          ansible.builtin.command:
+            argv: &stop_st2 [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", stop, st2web,
+              st2garbagecollector, st2timersengine, st2rulesengine, st2actionrunner, st2workflowengine,
+              st2scheduler, st2stream, st2auth, st2api]
+          changed_when: true
+
+        - name: Stop MongoDB cleanly
+          ansible.builtin.include_tasks: mongo_stop.yml
+
+        - name: Take the cold copy
+          ansible.builtin.include_tasks: mongo_copy.yml
+      rescue:
+        - name: Start the stack as it was
+          ansible.builtin.command:
+            argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --remove-orphans]
+          changed_when: true
+
+        - name: Say that nothing was upgraded
+          ansible.builtin.fail:
+            msg: >-
+              stackstorm: MongoDB was not upgraded: {{ ansible_failed_result.msg | default('a step failed') }}
+              {{ ansible_failed_result.stderr | default('') }}
+              No newer binary ran in this run; the stack was started again on MongoDB {{ stackstorm_mongo_from }}.
+
+    - name: Move the data
+      block:
+        - name: Go through each line
+          ansible.builtin.include_tasks: mongo_step.yml
+          loop: "{{ stackstorm_mongo_path }}"
+          loop_control:
+            loop_var: stackstorm_mongo_line
+
+        - name: Install on the new pin
+          ansible.builtin.include_tasks: main.yml
+
+        - name: Wait until every container is healthy
+          ansible.builtin.command:
+            argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --wait, --wait-timeout,
+                   "{{ stackstorm_ready_timeout | int }}", --remove-orphans]
+          changed_when: true
+
+        - name: Prove the service before the last step that cannot be undone
+          ansible.builtin.include_tasks: health.yml
+          vars:
+            stackstorm_health_mongo_fcv: "{{ stackstorm_mongo_line_order[stackstorm_mongo_line_order.index(stackstorm_mongo_to) - 1] }}"
+
+        - name: Raise the last featureCompatibilityVersion
+          ansible.builtin.include_tasks: mongo_fcv.yml
+          vars:
+            stackstorm_mongo_raise_to: "{{ stackstorm_mongo_to }}"
+      rescue:
+        - name: Keep the failure's reason
+          ansible.builtin.set_fact:
+            stackstorm_mongo_why: "{{ ansible_failed_result.msg | default('a step failed') }} {{ ansible_failed_result.stderr | default('') }}"
+
+        # the recorded line is still the one it started from: no newer binary was started, so the stack goes back up
+        - name: Start the stack again when no newer MongoDB was started
+          when: stackstorm_mongo_on == stackstorm_mongo_from and stackstorm_mongo_from != stackstorm_mongo_to
+          block:
+            - name: Start it as it was
+              ansible.builtin.command:
+                argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --remove-orphans]
+              changed_when: true
+
+            - name: Say that no newer MongoDB ran
+              ansible.builtin.fail:
+                msg: >-
+                  stackstorm: MongoDB was not upgraded: {{ stackstorm_mongo_why }}
+                  No newer binary was started; the stack was started again on MongoDB {{ stackstorm_mongo_from }}.
+
+        - name: Leave the st2 services stopped
+          ansible.builtin.command:
+            argv: *stop_st2
+          changed_when: true
+
+        - name: Say where the data is and how to go back
+          ansible.builtin.fail:
+            msg: >-
+              stackstorm: the MongoDB upgrade stopped: {{ stackstorm_mongo_why }}
+              {% if stackstorm_mongo_on == stackstorm_mongo_ran %}The data is on MongoDB {{ stackstorm_mongo_on }}
+              {%- else %}The compose file now names MongoDB {{ stackstorm_mongo_on }}, which was not seen to come up
+              (MongoDB {{ stackstorm_mongo_ran }} ran last){% endif %} and the st2 services are stopped; never start an
+              older binary than {{ stackstorm_mongo_on }} on this folder. To go on: fix the cause and run the same upgrade
+              again. To go back: stop the stack (docker compose -f {{ stackstorm_dir }}/docker-compose.yml stop), move
+              {{ stackstorm_data_root }}/mongo aside, unpack mongo.tar (tar -C {{ stackstorm_data_root }} --numeric-owner
+              -xpf ...), put the docker-compose.yml beside it back into {{ stackstorm_dir }}, set stackstorm_mongo_image to
+              the image in its listing.jsonl and run install.yml. This run's copy is
+              {{ stackstorm_data_root }}/export/{{ stackstorm_mongo_copy_name }} (MongoDB {{ stackstorm_mongo_from }});
+              to choose one, read each listing.jsonl and take the newest export/mongo-before-{{ stackstorm_mongo_to }}*
+              folder whose image is a {{ stackstorm_mongo_line_order[0] }} one.
+
+    # the export the playbook took first is of the old line, which MongoDB does not restore into the new
+    # one. Outside the rescue: a failure here leaves a healthy, upgraded service running.
+    - name: Export the database again, from the new line
+      ansible.builtin.include_tasks: dump.yml

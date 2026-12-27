@@ -195,6 +195,9 @@ class Backend:
     context_tokens: int = 0  # the window it serves, 0: not declared
     #: its engine reads ``thinking_budget_tokens`` (llama-server does); local backends only
     thinking_budget: bool = False
+    #: a reply must name the deployment's model (llama-server writes its ``--alias``); local
+    #: backends of chat roles only
+    check_reply_model: bool = False
 
     @property
     def base_url(self) -> str:
@@ -690,6 +693,16 @@ def spec_from_dict(
                 "field it does not know"
             )
             continue
+        checked = b.get("check_reply_model", False)
+        if not isinstance(checked, bool):
+            problems.append(f"{where}: check_reply_model must be true or false")
+            continue
+        if checked and loc == "cloud":
+            problems.append(
+                f"{where}: check_reply_model is for a local backend: a provider may name a "
+                "model other than the one asked for"
+            )
+            continue
         if loc == "cloud":
             prov = b.get("provider")
             if prov not in CLOUD_PROVIDERS:
@@ -778,6 +791,7 @@ def spec_from_dict(
             api_key=key,
             context_tokens=window,
             thinking_budget=budgeted,
+            check_reply_model=checked,
         )
 
     for rname, role in sorted(table.roles.items()):
@@ -1321,6 +1335,11 @@ def neutral_refusals(spec: Spec) -> list[str]:
                     f"{where}: a decision role on an anthropic deployment (the Messages API "
                     "has no decision endpoint)"
                 )
+            if be.check_reply_model and role.kind != "chat":
+                problems.append(
+                    f"{where}: check_reply_model is for chat roles only, not a {role.kind} role "
+                    "(a decision reply names no model, an embedding reply repeats the request's)"
+                )
         lim = role.limits
         if lim.get("max_cost") and lim.get("cost_per_1k_tokens") is None:
             problems.append(
@@ -1384,6 +1403,8 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
                 dep["max_context_tokens"] = be.context_tokens
             if be.thinking_budget:  # likewise
                 dep["thinking_budget"] = True
+            if be.check_reply_model:  # likewise
+                dep["check_reply_model"] = True
             deployments.append(dep)
         lim = role.limits
         roles[rname] = {
@@ -1810,7 +1831,8 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             )
         for i, (d, wd) in enumerate(zip(deps, w["deployments"], strict=False)):
             d = d if isinstance(d, Mapping) else {}
-            for name in (*NEUTRAL_DEPLOYMENT, "max_context_tokens", "thinking_budget"):
+            optional = ("max_context_tokens", "thinking_budget", "check_reply_model")
+            for name in (*NEUTRAL_DEPLOYMENT, *optional):
                 if not _same(d.get(name), wd.get(name)):
                     problems.append(
                         f"role {role} deployments[{i}]: {name} must be {json.dumps(wd.get(name))}, "

@@ -63,15 +63,32 @@ engines:
     source: https://hub.docker.com/r/cccs/minio
     looked_up: "2026-12-27"
   - product: mongodb
-    line: "4.4"
+    line: "5.0"
     images: [docker.io/library/mongo]
-    end_of_support: "2024-02-29"
+    end_of_support: "2024-10-31"
     source: https://endoflife.date/mongodb
     looked_up: "2026-12-27"
     accepted:
-      until: "2027-06-30"
-      reason: StackStorm 3.9 supports no newer one, and the database answers only inside its compose network
+      until: "2027-03-31"
+      reason: only passed through on the way from 4.4 to 7.0, while the services that use the database are stopped
       decided_in: modules/stackstorm/README.md
+  - product: mongodb
+    line: "6.0"
+    images: [docker.io/library/mongo]
+    end_of_support: "2025-07-31"
+    source: https://endoflife.date/mongodb
+    looked_up: "2026-12-27"
+    accepted:
+      until: "2027-03-31"
+      reason: only passed through on the way from 4.4 to 7.0, while the services that use the database are stopped
+      decided_in: modules/stackstorm/README.md
+  - product: mongodb
+    line: "7.0"
+    images: [docker.io/library/mongo]
+    end_of_support: "2027-08-31"
+    source: https://endoflife.date/mongodb
+    looked_up: "2026-12-27"
+    note: The newest line StackStorm 3.9 names (its release notes say 4.x to 7.x).
   - product: nats
     line: "2.15"
     images: [docker.io/library/nats]

@@ -14,7 +14,7 @@ this module **deploys** it, it does not define it.
 
 | | |
 |---|---|
-| Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 4.4.30, RabbitMQ 3.13.7, Redis 7.2.17 |
+| Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 7.0.50, RabbitMQ 3.13.7, Redis 7.2.17 |
 | Why containers | StackStorm 3.9 packages target Ubuntu 22.04 and Rocky 9; the lab's base is Debian 13 |
 | Runs as | `compose_app`, every container in the module's role slice (`cgroup_parent`), no capability but `st2web`'s four (nginx starts as root), `no-new-privileges`, every image pinned by tag **and** digest |
 | Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
@@ -234,8 +234,9 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   one-shot local command run, without exposing a shell action); the status key lists executions
   and is refused starting one; the bridge's key is refused reading; the bridge runs, the broker link's
   socket is active, and one read-only `actions` round trip through it, from inside the action runner,
-  returns a list that holds every action a live pin calls.
-* **Backup / export**: `mongodump` of the `st2` database inside its container (password via a 0600
+  returns a list that holds every action a live pin calls. MongoDB must run the pin's line with a
+  featureCompatibilityVersion of the same line.
+* **Backup / export** (both start the database if it is stopped): `mongodump` of the `st2` database inside its container (password via a 0600
   config in the container, never an argument), renamed into `export/mongo/st2.archive.gz` when
   complete, with `listing.jsonl` (size, sha256). The previous archive is kept as
   `st2.archive.gz.prev` (one generation; the VM backup is the history) and an empty new one is refused
@@ -259,10 +260,8 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
   `stackstorm_target_release_digests`); a minor or major bump reads StackStorm's release notes first
   (the pack's `stackstorm_version` is `>=3.8.0`). MongoDB, RabbitMQ and Redis move one at a time within
   their `major.minor` (a data format change is a dump and a restore); RabbitMQ alone may also go 3.12 to
-  3.13 ("Upgrading the broker", below). **MongoDB 4.4 is end of life
-  upstream** but is what StackStorm 3.9 supports; the stack is reachable only inside its compose
-  network, the database user is limited to its own database and the lab's isolation is the control
-  until a StackStorm release supports a newer one.
+  3.13 ("Upgrading the broker") and MongoDB alone to a newer line ("Moving MongoDB from 4.4").
+  StackStorm 3.9 supports MongoDB 4.x to 7.x; MongoDB 7.0's support ends on 2027-08-31.
 * **Remove**: exports first, stops the bridge and the forward, removes their units, key and secrets
   file and brings the containers down; the data root is kept.
 
@@ -341,6 +340,62 @@ a node the new container will not open, so the broker starts empty. It was drain
 
 **Next step, 4.x.** It needs a product release that supports RabbitMQ 4. Run `rabbitmqctl enable_feature_flag
 all` first, on 3.13. Never enable `khepri_db` on 3.13: such a node cannot be upgraded to 4.x.
+
+## Moving MongoDB from 4.4
+
+A new install is on 7.0. A site installed on 4.4 is moved by one command, with `stackstorm_mongo_image`
+on the 7.0 pin (the default):
+
+```
+ansible-playbook -i <inventory> modules/stackstorm/playbooks/upgrade.yml \
+  -e stackstorm_target_service=mongo -e stackstorm_target_image=<the 7.0 pin>
+```
+
+(add `-e hnx_module_slice=...` as the refusal says, when the containers run in a slice). Until it has
+run, a normal install **stops** before it writes anything. A site that wants to wait keeps the 4.4 pin in
+its own variables.
+
+**By hand, before:** check the pin in your variables if you override it; free disk space (at least 2.5
+times `<data root>/mongo`); on x86_64 a processor with AVX (`grep -w avx /proc/cpuinfo`; a generic
+virtual processor type may lack it, and MongoDB 5.0 and newer then die at start). The run checks both
+and pulls every image before it stops anything.
+
+**What it does:** exports the database; stops the st2 services and MongoDB; copies the stopped folder to
+`<data root>/export/mongo-before-7.0/` (`mongo.tar`, compared with the folder, its sha256 and image in
+`listing.jsonl`, and the compose file it belongs to); then runs 5.0, 6.0 and 7.0 in turn, raising the
+featureCompatibilityVersion after each. The raise to 7.0 comes last, after the install and health
+passed. 5.0 and 6.0 are out of support and are only passed through, with the st2 services stopped.
+**The service is down from the stop to the end.** How long depends mostly on the size of the data.
+It ends with a fresh export: `export/mongo/st2.archive.gz` is then from 7.0. Every start of the playbook
+also exports first, and only one older archive is kept (`.prev`), so do not count on `.prev` being the one
+from 4.4. MongoDB does not support restoring an export or nightly copy from before the move into 7.0. The
+way back is the cold copy.
+
+**If it breaks:** a copy is made as `mongo-before-7.0.partial` and renamed only when it is complete; a
+failed one is removed, and one left by a run that was cut off must be looked at and removed by hand
+before a run goes on. When no newer MongoDB was started, the old stack is started again. After that the
+st2 services stay stopped and the message says which line the data is on, or which line the compose file
+now names. Fix the cause and run the same command again: it goes on from what MongoDB itself reports (a
+later run adds `mongo-before-7.0.2/`, and so on). The playbook exports first, which starts the database on
+the line the compose file names: if that binary cannot start at all, the run fails there, and the way out
+is to go back. The health hook fails while a move is half finished.
+
+**A site whose broker is still on 3.12** moves both in this one run: the broker's step ("Upgrading the
+broker") comes after the data has reached 7.0 and before the last raise. If a queue does not drain there,
+start the services on the old broker (`sudo docker compose up -d --no-recreate`), let it drain and run the
+same command again. To keep the two apart, pin MongoDB 4.4 in your variables, run `install.yml` (the broker
+moves), then take the pin out and run this.
+
+**Going back** (the only way: an older MongoDB does not open newer data, and a 4.4 dump restored into
+7.0 is not supported by MongoDB). Stop the stack (`docker compose stop` in `stackstorm_dir`), move
+`<data root>/mongo` aside, choose the copy by its `listing.jsonl` (the newest `mongo-before-7.0*` folder
+whose image is a 4.4 one), unpack it (`tar -C <data root> --numeric-owner -xpf <that folder>/mongo.tar`),
+put the `docker-compose.yml` beside it back into `stackstorm_dir`, set `stackstorm_mongo_image` to the
+image in its `listing.jsonl` and run `install.yml`.
+What was written after the upgrade is not in the copy. The copies take room in the data root and in its
+backups; delete them by hand once you are satisfied.
+
+A rebuilt guest with a data folder and no compose file needs `stackstorm_mongo_data_line` (e.g. `"4.4"`).
 
 ## Moving invariant R-09 out of experimental
 

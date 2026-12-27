@@ -10,6 +10,9 @@
     path: "{{ stackstorm_dir }}/docker-compose.yml"
   register: stackstorm_compose_before
 
+- name: Refuse data of another MongoDB line than the pin's (nothing is written yet)
+  ansible.builtin.include_tasks: mongo_guard.yml
+
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 

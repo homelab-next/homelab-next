@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# What mongod itself says: the version line it runs and its featureCompatibilityVersion (FCV).
+- name: Ask mongod its version and featureCompatibilityVersion
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ stackstorm_dir }}/docker-compose.yml"
+      - exec
+      - -T
+      - mongo
+      - sh
+      - -c
+      - "{{ stackstorm_mongo_shell_run }}"
+      - sh
+      - >-
+        {{ stackstorm_mongo_auth_js }}
+        var f = admin.runCommand({getParameter: 1, featureCompatibilityVersion: 1}).featureCompatibilityVersion;
+        print(JSON.stringify({version: admin.runCommand({buildInfo: 1}).version, fcv: f.version, target: f.targetVersion || ""}));
+  register: stackstorm_mongo_answer
+  changed_when: false
+  check_mode: false
+
+- name: Read the answer
+  vars:
+    _said: "{{ stackstorm_mongo_answer.stdout_lines | last | from_json }}"
+  ansible.builtin.set_fact:
+    stackstorm_mongo_running: "{{ _said.version.split('.')[:2] | join('.') }}"
+    stackstorm_mongo_fcv: "{{ _said.fcv }}"
+    stackstorm_mongo_fcv_target: "{{ _said.target }}"

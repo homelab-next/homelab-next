@@ -58,9 +58,9 @@ argument_specs:
         default: docker.io/stackstorm
       stackstorm_mongo_image: &id010
         type: str
-        description: repository:tag@sha256:<digest> of the MongoDB image (the 4.4 line StackStorm 3.9
-          supports).
-        default: docker.io/library/mongo:4.4.30@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef
+        description: repository:tag@sha256:<digest> of the MongoDB image (7.0 line). An installed
+          site moves to a newer line with upgrade.yml, never with an install (README).
+        default: docker.io/library/mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
       stackstorm_rabbitmq_image: &id011
         type: str
         description: repository:tag@sha256:<digest> of the RabbitMQ image.
@@ -69,6 +69,11 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the Redis image (coordination locks only).
         default: docker.io/library/redis:7.2.17@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5
+      stackstorm_mongo_data_line: &idmongoline
+        type: str
+        description: Only for MongoDB data with no rendered compose file beside it, the line that wrote
+          it (e.g. "4.4"). Empty otherwise.
+        default: ''
       stackstorm_python_provisioner_image: &id013
         type: str
         description: repository:tag@sha256:<digest> of the one-shot image that downloads the interpreter
@@ -422,6 +427,7 @@ argument_specs:
       stackstorm_mongo_image: *id010
       stackstorm_rabbitmq_image: *id011
       stackstorm_redis_image: *id012
+      stackstorm_mongo_data_line: *idmongoline
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
@@ -529,6 +535,7 @@ argument_specs:
       stackstorm_mongo_image: *id010
       stackstorm_rabbitmq_image: *id011
       stackstorm_redis_image: *id012
+      stackstorm_mongo_data_line: *idmongoline
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
@@ -635,6 +642,7 @@ argument_specs:
       stackstorm_mongo_image: *id010
       stackstorm_rabbitmq_image: *id011
       stackstorm_redis_image: *id012
+      stackstorm_mongo_data_line: *idmongoline
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
@@ -741,6 +749,7 @@ argument_specs:
       stackstorm_mongo_image: *id010
       stackstorm_rabbitmq_image: *id011
       stackstorm_redis_image: *id012
+      stackstorm_mongo_data_line: *idmongoline
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
@@ -847,6 +856,7 @@ argument_specs:
       stackstorm_mongo_image: *id010
       stackstorm_rabbitmq_image: *id011
       stackstorm_redis_image: *id012
+      stackstorm_mongo_data_line: *idmongoline
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
@@ -957,6 +967,7 @@ argument_specs:
       stackstorm_mongo_image: *id010
       stackstorm_rabbitmq_image: *id011
       stackstorm_redis_image: *id012
+      stackstorm_mongo_data_line: *idmongoline
       stackstorm_python_provisioner_image: *id013
       stackstorm_python_version: *id014
       stackstorm_bind: *id015
@@ -1042,7 +1053,8 @@ argument_specs:
         default: ''
       stackstorm_target_image:
         type: str
-        description: repository:tag@sha256:<digest> of the data store target (same repository, same major.minor).
+        description: repository:tag@sha256:<digest> of the data store target (same repository, same major.minor; mongo may also name a newer
+          line).
         default: ''
       stackstorm_status_packs:
         type: list

@@ -92,6 +92,10 @@ type Deployment struct {
 	// ThinkingBudget says this backend's engine reads thinking_budget_tokens (llama-server does).
 	// Absent (false): it is never sent the field by the gateway (budget.go).
 	ThinkingBudget bool `json:"thinking_budget,omitempty"`
+	// CheckReplyModel says a reply must name Model as its model, else the attempt fails
+	// (replymodel.go). Absent (false): the reply's model is replaced and never read. A local
+	// openai deployment of a chat role only.
+	CheckReplyModel bool `json:"check_reply_model,omitempty"`
 
 	inflight  atomic.Int64 // requests being attempted on it now (least-in-flight balancing)
 	restUntil atomic.Int64 // until when (unix ns) it rests for an empty stream (stream.go)
