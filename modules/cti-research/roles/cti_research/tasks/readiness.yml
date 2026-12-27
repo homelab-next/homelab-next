@@ -44,7 +44,8 @@
       when: cti_research_pages_enabled | bool and hnx_module_slice | default('') != ''
     - name: Host role reader is placed on the same host as the worker
       ansible.builtin.assert:
-        that: cti_research_pages_slice_stat.stat.exists
+        # a dry run of the first install cannot see the slice that the same run's limits play creates
+        that: cti_research_pages_slice_stat.stat.exists or ansible_check_mode
         fail_msg: "cti-research: {{ cti_research_pages_slice }} is not on this host: place host role `reader` on the worker's host"
       when: cti_research_pages_enabled | bool and hnx_module_slice | default('') != ''
     - name: The research service accepts a connection
