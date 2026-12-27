@@ -970,3 +970,13 @@ def test_a_profile_that_only_warns_is_noted_when_the_controller_enforces():
 def test_wrap_up_tools_compare_as_a_set():
     same = {"wrap_up_tools": ["b", "a"]}
     assert clients.budget_differences(same, {"wrap_up_tools": ["a", "b"]}) == []
+    assert clients.budget_differences({"wrap_up_tools": ["a", "a"]}, {"wrap_up_tools": ["a"]}) == []
+
+
+def test_a_null_budget_is_not_set_and_true_is_not_one():
+    assert clients.budget_differences({"wrap_up_calls": None}, {}) == []
+    assert clients.budget_differences({"wrap_up_calls": 1.0}, {"wrap_up_calls": 1}) == []
+    assert clients.budget_differences({"wrap_up_calls": True}, {"wrap_up_calls": 1}) == [
+        "wrap_up_calls"
+    ]
+    assert clients.budget_differences({}, {"wrap_up_tools": []}) == ["wrap_up_tools"]

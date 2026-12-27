@@ -11,10 +11,11 @@ import (
 )
 
 // The wrap-up rule of ADR-0047 decision 7, as one sentence: with reporting tools, and for a
-// profile whose wrap_up_tools is empty, without any.
+// profile whose wrap_up_tools is empty, without any. "At most": a run without a gateway token has
+// only the controller's backstop, which ends it with no wrap-up.
 const (
-	wrapUpRule   = "When a tool-call, token or cost budget is spent you get at most a short wrap-up with only your reporting tools before the run ends, so record your result before then."
-	noWrapUpRule = "When a tool-call, token or cost budget is spent you get at most a short wrap-up without tools before the run ends, so record your result before then."
+	wrapUpRule   = "When a tool-call, token or cost budget is spent the run ends, at most after a short wrap-up with only your reporting tools, so record your result before then."
+	noWrapUpRule = "When a tool-call, token or cost budget is spent the run ends, at most after a short wrap-up without tools, so record your result before then."
 )
 
 // runBudgets is the [run-budgets] block (ADR-0047 decision 7): the budgets the profile sets, by

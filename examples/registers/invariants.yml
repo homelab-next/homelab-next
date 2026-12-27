@@ -1388,7 +1388,8 @@ criteria:
   observable: >-
     python3 -c 'import pytest, yaml, jsonschema' 2>/dev/null || exit 100;
     command -v go >/dev/null 2>&1 || exit 100;
-    (cd orchestrator && go test -count=1 -run '^TestRunBudget' ./internal/gateway/) &&
+    (cd orchestrator && go test -list '^TestRunBudget' ./internal/gateway/ | grep -q '^TestRunBudget' &&
+    go test -count=1 -run '^TestRunBudget' ./internal/gateway/) &&
     python3 -m pytest -q -p no:cacheprovider tests/conform/test_run_token_end_to_end.py
   expected: >-
     exit 0: the gateway's run-budget tests pass, and a real controller, launcher and gateway end a

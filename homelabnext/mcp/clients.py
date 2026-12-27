@@ -826,17 +826,17 @@ def splice_grants(existing: str, block: str, what: str = "profile") -> str:
 
 def budget_differences(controller: Any, compiled: Mapping[str, Any]) -> list[str]:
     """The budget keys on which a controller profile's ``budgets`` differ from its compiled
-    profile's (ADR-0047 decision 6): a key only one of the two sets, or another value.
-    ``wrap_up_tools`` is a set of names."""
+    profile's (ADR-0047 decision 6): a key only one of the two sets, or another value. A null
+    is a key not set, ``true`` is not 1, and ``wrap_up_tools`` is a set of names."""
     if not isinstance(controller, Mapping):
         return ["budgets"]
 
     def norm(key: str, value: Any) -> Any:
         if key == "wrap_up_tools" and isinstance(value, list):
-            return sorted(map(str, value))
-        return value
+            return set(map(str, value))
+        return (isinstance(value, bool), value)
 
-    missing = object()
+    missing = None
     return sorted(
         str(k)
         for k in {*controller, *compiled}
