@@ -527,6 +527,22 @@ def test_an_item_of_a_later_page_is_not_taken_for_one_read_before():
     assert batch.unrecorded == 0 and f"warm-task-{early}" in [u["key"] for u in batch.updates]
 
 
+def test_an_empty_last_page_ends_the_feed_too():
+    """A feed of exactly one page ends with an empty one: what the full page read counts then."""
+    ledger_ = Ledger()
+    ledger_.run(projects=[_change(9)])
+    entries = ledger_.entries()
+    before = entries["cursor-seen-projects"]
+    late = "2027-03-15T08:00:00.000000Z"
+    page = [Change(_uid(1), "task", 1, "created", "todo", at=late)]
+    _apply(entries, fold(entries, now=NOW, projects=Feed(page, "1", more=True)))
+    assert entries["cursor-seen-projects"] == before
+    assert entries["cursor-pending-projects"] == late
+    _apply(entries, fold(entries, now=NOW, projects=Feed([], "1")))
+    assert entries["cursor-seen-projects"] == late
+    assert fold(entries, now=NOW, projects=Feed([], "1")).updates == ()
+
+
 # ---------------------------------------------------------------- two clocks
 def _read_then_close(stamped, made, then):
     """A fold at NOW reads a record stamped ``stamped``; an item made at ``made`` is then closed

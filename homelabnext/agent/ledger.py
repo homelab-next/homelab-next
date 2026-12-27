@@ -91,6 +91,9 @@ PAGE_RECORDS = 15
 SEEN_SKEW = timedelta(hours=1)
 #: the newest record time read from the projects feed; a cursor key, so it is never shown
 SEEN = "cursor-seen-projects"
+#: the same while the feed is not read to its end yet: it becomes ``SEEN`` there, also when the
+#: last page is empty
+PENDING = "cursor-pending-projects"
 _STAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z")
 #: the whole of an open item's value; a field no source gives is null
 FIELDS = (
@@ -327,8 +330,10 @@ def fold(
     latest = (utc + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     present = f"{stamp[:-1]}.000000Z"
     seen = entries.get(SEEN)
-    if seen is not None and _instant(seen) is None:
-        raise LedgerError(f"{SEEN} is not a time; nothing was folded")
+    pending = entries.get(PENDING)
+    for name, mark in ((SEEN, seen), (PENDING, pending)):
+        if mark is not None and _instant(mark) is None:
+            raise LedgerError(f"{name} is not a time; nothing was folded")
     feeds = [
         (name, feed, read)
         for name, feed, read in (("jobs", jobs, _job_item), ("projects", projects, _project_item))
@@ -338,7 +343,7 @@ def fold(
     items: dict[str, list[_Item]] = {}
     cursors: dict[str, str] = {}
     read_sources: set[str] = set()
-    newest = seen
+    newest = before = max((m for m in (seen, pending) if m), default=None)
     caught_up = True
     refused = 0
     for name, feed, read in feeds:
@@ -361,8 +366,12 @@ def fold(
             if at and item.at and (newest is None or at > newest):
                 newest = min(at, present)
 
-    if not caught_up:  # part of the feed is unread: what is older than its end is not yet known
-        newest = seen
+    # while part of the feed is unread, what is older than its end is not yet known
+    marks: dict[str, str] = {}
+    if newest and caught_up and "projects" in read_sources and newest != seen:
+        marks[SEEN] = newest
+    elif newest and not caught_up and newest != before:
+        marks[PENDING] = newest
 
     def may_leave(key: str) -> bool:
         return source_of(key) in read_sources and key.split("-", 1)[1] not in items
@@ -373,7 +382,7 @@ def fold(
     )
     wanted = {k for k in nominated if isinstance(k, str)}
     # the cursors take their places first: a full batch still moves every source it finishes
-    room = MAX_UPDATES - len(cursors) - (newest != seen)
+    room = MAX_UPDATES - len(cursors) - len(marks)
     held: set[str] = set()
     deferred = unrecorded = ignored = honoured = nominations_over = 0
     ordered = {key: sorted(found, key=lambda i: i.order) for key, found in items.items()}
@@ -447,8 +456,8 @@ def fold(
         adds.append({**base, "op": op, "value": value})
     updates += adds
     positions = {f"cursor-{n}": c for n, c in cursors.items() if n not in held}
-    if newest != seen and "projects" not in held:
-        positions[SEEN] = newest
+    if "projects" not in held:
+        positions |= marks
     for key, position in sorted(positions.items()):
         op = "replace" if key in entries else "add"
         # a cursor is a position, not provenance: no sources (ADR-0037 decision 17)

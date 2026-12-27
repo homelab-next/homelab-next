@@ -292,9 +292,11 @@ class OpenProjectBackend:
         docs = self.load() if wps else {}
         out, taken = [], []
         for wp in sorted(wps, key=lambda w: str(w.get("updatedAt") or "")):
-            # a page ends between two times: packages updated at one time go together
+            # a page ends between two times: packages updated at one time go together, and one
+            # without a time ends none, since no cursor could be after it
             full = limit is not None and len(out) >= limit
-            if full and wp.get("updatedAt") != taken[-1].get("updatedAt"):
+            last = taken[-1].get("updatedAt") if taken else None
+            if full and last and wp.get("updatedAt") != last:
                 break
             taken.append(wp)
             if not wp.get(self._ext) or self._kinds.get(_link_id(wp, "type") or -1) is None:

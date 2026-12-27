@@ -625,3 +625,21 @@ def test_the_feed_is_read_in_pages_that_end_between_two_times(op):
         if len(got.changes) < 2:
             break
     assert sorted(seen) == sorted(made) and pages > 1
+
+
+def test_packages_without_a_time_do_not_hold_the_feed_at_one_page(op, monkeypatch):
+    seed_records(op)
+    s = store_for(op)
+    names = [s.create("task", f"page {n}").uid for n in range(4)]
+    read = s.backend._work_packages
+
+    def timeless(*a, **kw):
+        found = read(*a, **kw)
+        for wp in found[:3]:
+            wp.pop("updatedAt", None)
+        return found
+
+    monkeypatch.setattr(s.backend, "_work_packages", timeless)
+    got = s.changes_page("|", 1)
+    assert not got.cursor.startswith("|"), "the cursor did not move"
+    assert set(names) & {c.uid for c in got.changes}
