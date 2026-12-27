@@ -173,7 +173,9 @@ The prompt goes in on stdin, never argv. The gateway key and the run token are n
 the home: the config names environment variables that only the runtime's processes get, and names
 both to the runtime as credentials (`key_env`, `run_token_env`), so it leaves them out of the
 environment of what its tools start. That is no boundary against a tool that runs as the same user
-and reads the runtime's `/proc` entry or the run's credential files.
+and reads the runtime's `/proc` entry or the run's credential files. A new pin: read
+`local_env_policy.py` again, the runtime decides there by the field's name; a shell hook would get
+both (none is configured).
 
 ## What the run may reach
 

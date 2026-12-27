@@ -75,9 +75,12 @@ class Model(FakeOpenAIServer):
         self.runs = runs
         self.tokens: dict[str, str] = {}  # trace id -> the run's token
         self.calls: dict[str, int] = {}
+        self.sent_on: list[str] = []  # the runs whose token the gateway let through to here
 
     def account(self, headers: Any, path: str, req: dict) -> tuple[tuple[int, dict] | None, dict]:
         trace = (headers.get("traceparent") or "--").split("-")[1]
+        if any("hnxrun1." in value for value in headers.values()):
+            self.sent_on.append(trace)
         for f in self.runs.glob("*/in/run-token-gateway"):
             self.tokens[trace] = f.read_text(encoding="ascii")
         n = self.calls[trace] = self.calls.get(trace, 0) + 1
@@ -416,7 +419,7 @@ def test_a_runs_token_reaches_the_gateway_and_its_budget_holds(rig):
     with contextlib.closing(sqlite3.connect(rig.work / "state" / "controller.db")) as db:
         (retries,) = db.execute("SELECT COUNT(*) FROM jobs WHERE retry_of_run_id != ''").fetchone()
     assert retries == 0
-    # the backstop read the records all along
+    # no read of the gateway's records failed (what the backstop does with them: internal/queue)
     assert "cannot be read" not in (rig.work / "controller.log").read_text(encoding="utf-8")
 
     # a rotated signing key: the controller signs with the new one, the old token still works
@@ -439,6 +442,7 @@ def test_a_runs_token_reaches_the_gateway_and_its_budget_holds(rig):
     harness.stop(rig.work)
     rig.stop_gateway()
     assert list((rig.work / "runs").iterdir()) == []
+    assert rig.model.sent_on == []  # the gateway keeps the token from the model server
     tokens = set(rig.model.tokens.values())
     assert len(tokens) == 3
     written = {p: p.read_bytes() for p in rig.work.rglob("*") if p.is_file()}
