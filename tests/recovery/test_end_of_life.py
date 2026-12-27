@@ -85,6 +85,20 @@ def test_pins_reads_digest_pins_and_tag_only_image_variables(tmp_path):
     }
 
 
+def test_an_archive_beside_an_image_is_no_image(tmp_path):
+    folder = tmp_path / "ansible" / "roles" / "x"
+    for sub, text in (
+        ("defaults", f'x_image: "{DB}:17.4{DIGEST}"\nx_archive: ""\nx_tag: "9"\n'),
+        ("vars", 'x_own_images:\n  - {image: "{{ x_image }}", archive: "{{ x_archive }}"}\n'),
+    ):
+        (folder / sub).mkdir(parents=True)
+        (folder / sub / "main.yml").write_text(text)
+    read = eol.pins(tmp_path)
+    assert read.images == {DB: {"17.4"}} and not read.unread
+    (folder / "vars" / "main.yml").write_text('x_own_images: ["r.example.com/db:{{ x_tag }}"]\n')
+    assert [why for _, why in eol.pins(tmp_path).unread]
+
+
 def test_every_pinned_image_of_this_tree_is_in_the_table_and_no_row_is_unused():
     pinned = eol.pins(ROOT)
     rows = eol.judge(TABLE, pinned, TODAY, ROOT)
