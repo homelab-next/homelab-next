@@ -120,7 +120,7 @@
               - "{{ stackstorm_data_root }}/mongo-init:/docker-entrypoint-initdb.d:ro"
               - "{{ stackstorm_data_root }}/export:{{ stackstorm_c_export }}"
             healthcheck:
-              test: [CMD, mongo, --quiet, --eval, "db.adminCommand('ping').ok"]
+              test: [CMD, sh, -c, "{{ stackstorm_mongo_healthcheck }}"]
               interval: 15s
               timeout: 10s
               retries: 5

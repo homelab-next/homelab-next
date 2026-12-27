@@ -238,6 +238,18 @@ def test_installed_custom_check_and_ocsf_schemas(installed, tmp_path):
     assert int(run.stdout) >= 5
 
 
+def test_installed_modules_check_passes_over_a_checkout_and_a_site_overlay(installed, tmp_path):
+    """What a site's CI and its deploys run: the installed ``hnx`` over this repository's modules
+    and an overlay.  From the source tree the same check can pass and hide a list or file the code
+    looks for beside itself (2026-12-27: five criteria of our own modules refused)."""
+    py, _ = installed
+    overlay = ROOT / "examples" / "private-overlay"
+    for more in ([], ["--overlay", str(overlay), "--deploy"]):
+        check = _run(py, ["modules", "check", "--root", str(ROOT), *more], tmp_path)
+        assert check.returncode == 0, check.stdout + check.stderr
+        assert ", 0 problem(s)" in check.stdout + check.stderr
+
+
 def test_installed_wheel_runs_conform_list_and_swap_plan_on_a_minimal_example(installed, tmp_path):
     """Wave-3 coherence: the swap and conformance CLIs work from the wheel, without a checkout."""
     py, _ = installed

@@ -63,6 +63,10 @@ type UsageRecord struct {
 	// ended the reasoning: the engine's reply does not tell.
 	ThinkingBudgetTokens *int       `json:"thinking_budget_tokens,omitempty"`
 	TLP                  *TLPRecord `json:"tlp"`
+	// WrongModelDeployment is the deployment whose reply was refused because it named another
+	// model than configured (check_reply_model; the last one, when several were), also on a call
+	// another deployment then served. Absent from every other record. Never a model's name.
+	WrongModelDeployment string `json:"wrong_model_deployment,omitempty"`
 	// BudgetPhase is "wrap-up" on a call of a run served in wrap-up, and WrapUpViolation says
 	// that its reply broke wrap-up's bounds (ADR-0047 decision 7). Absent from every other record.
 	BudgetPhase     string `json:"budget_phase,omitempty"`

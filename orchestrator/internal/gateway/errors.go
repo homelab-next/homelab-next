@@ -126,6 +126,17 @@ func upstreamExhausted(credsRefused bool) *apiError {
 		typ: "upstream_error", code: "upstream_unavailable"}
 }
 
+// codeWrongModel is the error code of a call every attempt of which failed because the reply
+// named another model than its deployment's (replymodel.go).
+const codeWrongModel = "upstream_wrong_model"
+
+// upstreamWrongModel names the requested role only, never a model.
+func upstreamWrongModel(role string) *apiError {
+	return &apiError{status: 502, message: "no reply for role " + role +
+		" named the model its deployment is configured with",
+		typ: "upstream_error", code: codeWrongModel}
+}
+
 // upstreamRejected is an upstream 4xx (not 401, 403 or 429): its status with the gateway's own
 // envelope, never the upstream body (ADR-0038 d4). detail is the upstream's error identifiers
 // (type, code, param), each only when a short token (upstream_error.go): the caller learns which

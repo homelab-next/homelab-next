@@ -13,6 +13,7 @@
         [stackstorm_mongo_image, stackstorm_rabbitmq_image, stackstorm_redis_image,
          stackstorm_python_provisioner_image] | reject('match', stackstorm_pinned_pattern) | list | length == 0
       - stackstorm_python_version is match('^3\.11\.[0-9]{1,2}\Z')
+      - stackstorm_mongo_data_line is string and stackstorm_mongo_data_line is match('^([0-9]+\.[0-9]+)?\Z')
       # loopback, or an address named in the edge link addresses: never a plain LAN address
       - stackstorm_bind | hnx_edge_bind_problem(stackstorm_edge_link_addresses) == ''
       - stackstorm_port | int >= 1 and stackstorm_port | int <= 65535

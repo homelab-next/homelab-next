@@ -96,7 +96,7 @@ func TestGatewayReplyRewriteDoesNotCopyTheReply(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	res := relayOpenAIReply(&discardWriter{h: http.Header{}}, data, cl)
+	res := relayOpenAIReply(&discardWriter{h: http.Header{}}, data, cl, &Deployment{})
 	runtime.ReadMemStats(&after)
 	if !res.answered || *res.usage.output != 2 || res.lengthStop != LengthStopPartial {
 		t.Fatalf("result %+v", res)
@@ -118,7 +118,7 @@ func TestGatewayReplyRewriteCases(t *testing.T) {
 		{"string with brackets", `{"s":"[{\"","model":null}`, `{"s":"[{\"","model":"a"}`},
 	} {
 		w := &recordWriter{h: http.Header{}}
-		res := relayOpenAIReply(w, []byte(c.in), &call{alias: "a"})
+		res := relayOpenAIReply(w, []byte(c.in), &call{alias: "a"}, &Deployment{})
 		if !res.answered || w.body.String() != c.want {
 			t.Errorf("%s: %q", c.name, w.body.String())
 		}
@@ -127,7 +127,7 @@ func TestGatewayReplyRewriteCases(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{`[]`, `{"a":}`, `"x"`, `{"a":1}x`} {
-		if res := relayOpenAIReply(&discardWriter{h: http.Header{}}, []byte(bad), &call{alias: "a"}); res.answered {
+		if res := relayOpenAIReply(&discardWriter{h: http.Header{}}, []byte(bad), &call{alias: "a"}, &Deployment{}); res.answered {
 			t.Errorf("%q answered", bad)
 		}
 	}

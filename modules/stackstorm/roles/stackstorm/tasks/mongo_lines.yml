@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Move MongoDB's data to the target's line, one major at a time, in place. The upgrade playbook runs this
+# as its own step for a mongo bump, between the upgrade hook (which only checks and records) and the
+# converge. Safe on its own: it checks what it is given.
+- name: Name the target
+  ansible.builtin.set_fact:
+    stackstorm_up_image: "{{ stackstorm_target_image | default('') }}"
+
+- name: Only a pinned MongoDB target moves data
+  ansible.builtin.assert:
+    that:
+      - stackstorm_target_service | default('') == 'mongo'
+      - stackstorm_up_image is match(stackstorm_pinned_pattern)
+    fail_msg: "stackstorm: mongo_lines moves MongoDB only: stackstorm_target_service=mongo and a pinned stackstorm_target_image"
+
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Look for the compose file of an installed stack
+  ansible.builtin.stat:
+    path: "{{ stackstorm_dir }}/docker-compose.yml"
+  register: stackstorm_walk_compose
+
+- name: Without one there is nothing to walk, and data of another line is refused
+  ansible.builtin.include_tasks: mongo_guard.yml
+  vars:
+    stackstorm_mongo_asked: "{{ stackstorm_up_image }}"
+  when: not stackstorm_walk_compose.stat.exists
+
+- name: Walk an installed stack
+  ansible.builtin.include_tasks: mongo_walk.yml
+  when: stackstorm_walk_compose.stat.exists and not ansible_check_mode

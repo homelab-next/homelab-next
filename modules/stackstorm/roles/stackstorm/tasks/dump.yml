@@ -6,6 +6,13 @@
 # --oplog, which needs a replica set, so collections are not consistent with each other; with the
 # rules disabled nothing writes across them, and the VM backup is the cross-collection history).
 # The previous archive is kept as st2.archive.gz.prev (one generation) instead of being overwritten.
+# export and backup both come here: an upgrade that broke may have left the database stopped, and the
+# compose file names the line that holds the data
+- name: Make sure the database is up
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --no-deps, --wait, mongo]
+  changed_when: false
+
 - name: Dump the database inside its container
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", exec, -T, mongo, sh, -c,

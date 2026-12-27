@@ -5,6 +5,7 @@ in-tree criteria ``tools/criterion_observable.allow.yml`` lists with their exact
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -118,6 +119,31 @@ def test_the_loader_refuses_and_only_the_public_tree_is_excused(tmp_path):
 
     assert refused(src, (ROOT / "modules",)) == []
     assert len(refused(src, (tmp_path,))) == 2
+
+
+def test_an_installed_hnx_reads_the_list_of_the_tree_the_modules_are_in(tmp_path, monkeypatch):
+    """A site's CI and its deploys run an installed ``hnx`` over a checkout's modules: this code is
+    then in no checkout, and the listed criteria must pass all the same (2026-12-27: they did not,
+    and every site check of this repository's own modules failed)."""
+    monkeypatch.setenv("HNX_DATA_DIR", str(ROOT))  # an installed copy carries its own schemas
+    monkeypatch.setattr(mr.paths, "checkout_root", lambda: None)
+
+    def load(path):
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+    def refused(tree, mid):
+        mod_dir = tree / "modules" / mid
+        found = mr.module_problems(
+            load(mod_dir / "module.yml"), mod_dir, {}, load, (tree / "modules",)
+        )
+        return [p for p in found if "may not run this observable" in p]
+
+    listed = sorted({e["id"].split("/")[0] for e in ALLOW})
+    assert listed
+    assert [p for mid in listed for p in refused(ROOT, mid)] == []
+    # the list is that tree's own: a copy of the modules without it gets no exception
+    shutil.copytree(ROOT / "modules" / listed[0], tmp_path / "modules" / listed[0])
+    assert refused(tmp_path, listed[0])
 
 
 def test_every_entry_of_the_allow_file_is_still_needed_and_has_a_reason():
