@@ -11,11 +11,11 @@
 - name: Look for the marker of an unfinished first install
   ansible.builtin.stat:
     path: "{{ misp_data_root }}/admin-password.pending"
-  register: misp_password_pending
+  register: misp_unfinished_marker
 
 - name: Decide whether the port is held back
   ansible.builtin.set_fact:
-    misp_hold_port: "{{ misp_password_pending.stat.exists or not misp_users_table.stat.exists }}"
+    misp_hold_port: "{{ misp_unfinished_marker.stat.exists or not misp_users_table.stat.exists }}"
 
 - name: Mark the first install as unfinished (before anything starts)
   ansible.builtin.copy:
