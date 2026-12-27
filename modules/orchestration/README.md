@@ -456,6 +456,7 @@ Both off by default ([what they do](../../docs/orchestration-controller.md)); a 
 | Setting | Meaning |
 |---|---|
 | `orchestration_run_token_keys` | `[{kid, secret}]`, one or two (rotation); the first signs. The kids and keys are the gateway's `run_tokens`. Kind `profile` only |
+| `orchestration_broker_run_token_keys` | the same for the broker: the kids and keys of its manifest's `run_token_keys`; never a gateway key |
 | `orchestration_run_usage_gateway_url` | the gateway the backstop reads spend from (https, by name) |
 | `orchestration_run_usage_key_ref` | `secret:` reference of that gateway's telemetry reader key |
 

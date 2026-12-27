@@ -52,6 +52,8 @@ EXIT_CLASSES = {
     EXIT_REPORTED: "TurnFailed",
 }
 CALL_TIMEOUT_S = 60.0
+#: the catalog kinds of the broker's own stdio servers, which present the run's broker token
+BROKER_CLIENTS = ("hnx-broker", "hnx-codemode")
 #: homelabnext.orchestration.trace.RUN_TOKEN_HEADER (this body imports nothing of the repository:
 #: tests/conform/test_agent_runner_parts.py holds the two equal)
 RUN_TOKEN_HEADER = "X-HNX-Run-Token"
@@ -90,8 +92,10 @@ class Stream:
 class Stdio:
     """A started stdio MCP server, one JSON-RPC object per line."""
 
-    def __init__(self, server: dict[str, Any]) -> None:
+    def __init__(self, server: dict[str, Any], broker_inputs: str | None = None) -> None:
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(server.get("env") or {})}
+        if broker_inputs and server.get("kind") in BROKER_CLIENTS:
+            env["CREDENTIALS_DIRECTORY"] = broker_inputs
         self.p = subprocess.Popen(
             [server["command"], *(server.get("args") or [])],
             stdin=subprocess.PIPE,
@@ -156,7 +160,15 @@ def main(argv: list[str]) -> int:
             if isinstance(s, dict) and s.get("command"):
                 subprocess.run([s["command"], *(s.get("args") or [])], check=False)
         wanted = [s for s in wanted if isinstance(s, str) and s in grants]
-    stdio = {s: Stdio(grants[s]) for s in wanted if grants[s]["transport"] == "stdio"}
+    if any("CREDENTIALS_DIRECTORY" in (grants[s].get("env") or {}) for s in wanted):
+        print("agent_runner_body: a grant sets CREDENTIALS_DIRECTORY", file=sys.stderr)
+        return EXIT_REFUSED
+    broker_inputs = None
+    if (spec.get("credentials") or {}).get("run_tokens", {}).get("broker"):
+        broker_inputs = os.environ["CREDENTIALS_DIRECTORY"]
+    stdio = {
+        s: Stdio(grants[s], broker_inputs) for s in wanted if grants[s]["transport"] == "stdio"
+    }
 
     stream = Stream(os.path.join(out, "usage.jsonl"))
     trace_id = spec["trace"].split("-")[1]

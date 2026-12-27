@@ -285,6 +285,9 @@ orchestration_gateway_usage_key_ref: ""
 # Run tokens (ADR-0047 step 6; kind profile only, off by default): [{kid, secret}], one entry, or two while a key rotates. kid is the
 # id the gateway's run_tokens names the same key by, secret its secret: reference (32 to 256 characters). The first entry signs.
 orchestration_run_token_keys: []
+# The same for the broker's run token (ADR-0047 step 7): kid and secret are those of the broker manifest's run_token_keys. Keys of its
+# own: one the gateway holds is refused.
+orchestration_broker_run_token_keys: []
 # The budget backstop (ADR-0047 decision 8; off by default): the gateway's https base URL, by name, and the secret: reference of a key
 # with its telemetry role. The controller reads the running runs' spend there and cancels one past its budget.
 orchestration_run_usage_gateway_url: ""

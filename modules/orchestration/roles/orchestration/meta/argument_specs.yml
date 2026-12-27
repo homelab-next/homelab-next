@@ -453,6 +453,13 @@ argument_specs:
           Run token signing keys, a list of {kid, secret}: one, or two while a key rotates; kid is the id the gateway's run_tokens names
           the key by, secret its secret: reference. The first signs. Kind profile only. Empty: no run tokens.
         default: []
+      orchestration_broker_run_token_keys:
+        type: list
+        elements: dict
+        description: >-
+          The broker's run token signing keys, as orchestration_run_token_keys: kid is the id the broker manifest's run_token_keys names
+          the key by. Never a key of the gateway's. Kind profile only. Empty: no run token for the broker.
+        default: []
       orchestration_run_usage_gateway_url:
         type: str
         description: 'The budget backstop''s gateway, its https base URL by name. Empty: no backstop.'

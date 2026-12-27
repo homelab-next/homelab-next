@@ -58,7 +58,12 @@ def arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument(
         "--monitor", action="append", default=[], help="UPS=HOST that runs its monitor (repeat)"
     )
-    ap.add_argument("--stop-point", action="append", default=[], help="MACHINE=PATH (repeat)")
+    ap.add_argument(
+        "--stop-point",
+        action="append",
+        default=[],
+        help="MACHINE=PATH of a stop file, over the registry's (repeat)",
+    )
 
 
 def main(argv: list[str]) -> int:

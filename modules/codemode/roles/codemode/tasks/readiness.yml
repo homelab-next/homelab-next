@@ -4,6 +4,8 @@
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
+    - name: The search index is on the controller
+      ansible.builtin.include_tasks: index_src.yml
     - name: Look for systemd on the host
       ansible.builtin.stat:
         path: /run/systemd/system

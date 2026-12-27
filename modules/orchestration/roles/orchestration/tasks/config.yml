@@ -112,6 +112,20 @@
   no_log: true
   diff: false
 
+- name: Write the broker's run token signing keys (root's, the unit takes them as credentials)
+  ansible.builtin.copy:
+    dest: "{{ orchestration_config_dir }}/broker-run-token-{{ item.kid }}.key"
+    content: "{{ lookup('hnx_secret', item.secret) }}\n"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0600"
+  loop: "{{ orchestration_broker_run_token_keys }}"
+  loop_control:
+    label: "{{ item.kid }}"
+  register: orchestration_broker_run_token_files
+  no_log: true
+  diff: false
+
 - name: Write the backstop's telemetry reader key (root's)
   ansible.builtin.copy:
     dest: "{{ orchestration_config_dir }}/run-usage.key"

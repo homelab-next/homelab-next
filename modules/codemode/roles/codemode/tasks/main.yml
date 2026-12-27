@@ -4,6 +4,9 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: The search index is on the controller
+  ansible.builtin.include_tasks: index_src.yml
+
 - name: bubblewrap, socat and the rest
   ansible.builtin.apt:
     name: "{{ codemode_packages }}"

@@ -1432,6 +1432,24 @@ criteria:
   remediation: >-
     Fix the gateway's honeytoken detector where the failing test names; a decoy that can be moved
     unnoticed detects nothing.
+- id: G-20
+  statement: The fleet can be stopped.
+  evidence: server
+  deferred: true
+  why: >-
+    The drill needs root, two user ids and the built binaries, and what a lab must know is that
+    its own release passes on its own host. CI's `fleet-stop-drill` job runs it on every change;
+    the runner never runs a `server` criterion, so a lab runs the commands below.
+  observable: >-
+    on a Linux host with the release's checkout and binaries, as root:
+    `python3 tools/fleet_stop_drill.py run --controller BIN --gateway BIN --work EMPTY-DIR
+    --service-uid UID --agent-uid OTHER-UID --out DRILLS.json` exits 0 (every check PASS; 3 means
+    one was not measured), then `hnx recovery drills check --records DRILLS.json --max-age 90d`
+    prints `OK    service:fleet-stop` (a records file with no guest drill fails on that line, so
+    keep the record in the lab's own drill records file)
+  remediation: >-
+    The drill names the requirement that failed; fix that point before relying on the stop, and
+    meanwhile stop the fleet by each point's stop file and check its health route.
 - id: G-21
   statement: No agent run overspends its budget.
   evidence: server

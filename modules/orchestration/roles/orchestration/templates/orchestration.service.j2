@@ -27,6 +27,9 @@ LoadCredential=events-token:{{ orchestration_events_token_file }}
 {% for k in orchestration_run_token_keys %}
 LoadCredential=run-token-{{ k.kid }}:{{ orchestration_config_dir }}/run-token-{{ k.kid }}.key
 {% endfor %}
+{% for k in orchestration_broker_run_token_keys %}
+LoadCredential=broker-run-token-{{ k.kid }}:{{ orchestration_config_dir }}/broker-run-token-{{ k.kid }}.key
+{% endfor %}
 {% if orchestration_run_usage_gateway_url != '' %}
 LoadCredential=run-usage-key:{{ orchestration_config_dir }}/run-usage.key
 {% endif %}

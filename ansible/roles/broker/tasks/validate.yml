@@ -59,6 +59,53 @@
       absolute path outside the broker's state root, or empty, its schedule a systemd calendar, and
       the last-run directory and group plain names
 
+- name: Validate the fleet stop's directory
+  ansible.builtin.assert:
+    that:
+      - >-
+        broker_fleet_stop_dir == ''
+        or (broker_fleet_stop_dir is match('^/(etc|var/lib)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\Z')
+        and [broker_state_root, broker_data_root, broker_config_dir, broker_relay_state_dir,
+             broker_backup_dir, broker_export_dir, broker_remote_home, '/etc/hnx']
+        | map('regex_replace', '$', '/')
+        | select('in', broker_fleet_stop_dir ~ '/') | list | length == 0)
+    fail_msg: >-
+      broker: broker_fleet_stop_dir is a plain absolute path under /etc or /var/lib (/run is emptied
+      at boot), inside none of the broker's own directories nor /etc/hnx (backups make it root's
+      alone), or empty
+
+# the UPS plan creates the stop file where the registry row says (ADR-0047, docs/recovery.md)
+- name: The registry's broker rows of this host and the setting name the same stop directory
+  vars:
+    broker_stop_rows: >-
+      {{ (lookup('ansible.builtin.file', hnx_registry_file) | from_yaml).services.values()
+         | selectattr('capability', 'defined') | selectattr('capability', 'eq', 'broker')
+         | selectattr('host', 'eq', inventory_hostname.split('.')[0])
+         | selectattr('fleet_stop_dir', 'defined') | map(attribute='fleet_stop_dir') | list }}
+  ansible.builtin.assert:
+    that: broker_stop_rows | reject('eq', broker_fleet_stop_dir) | list | length == 0
+    fail_msg: >-
+      broker: this host's broker row has fleet_stop_dir {{ broker_stop_rows | join(', ') }} and
+      broker_fleet_stop_dir is '{{ broker_fleet_stop_dir }}': the UPS plan would create the stop
+      file where nothing reads it. Set the row and the setting to the same directory.
+  when: hnx_registry_file is defined
+
+- name: Say it when the registry has broker rows and none for this host
+  vars:
+    broker_row_hosts: >-
+      {{ (lookup('ansible.builtin.file', hnx_registry_file) | from_yaml).services.values()
+         | selectattr('capability', 'defined') | selectattr('capability', 'eq', 'broker')
+         | map(attribute='host') | unique | list }}
+  ansible.builtin.debug:
+    msg: >-
+      broker: no broker row of the registry names this host ({{ inventory_hostname.split('.')[0] }});
+      they name {{ broker_row_hosts | join(', ') }}. If one of them is this host under another name,
+      the UPS plan would create the stop file in the wrong place.
+  when:
+    - broker_fleet_stop_dir != ''
+    - hnx_registry_file is defined
+    - broker_row_hosts | length > 0 and inventory_hostname.split('.')[0] not in broker_row_hosts
+
 # The notifier: what serve would refuse at start is refused here, before anything is written.
 - name: Validate the notifier's settings
   ansible.builtin.assert:
@@ -358,6 +405,30 @@
 - name: Read the manifest and its handler documents (on the controller)
   ansible.builtin.set_fact:
     broker_manifest_doc: "{{ lookup('ansible.builtin.file', broker_manifest) | from_yaml }}"
+
+# the manifest names the run token keys (ADR-0047 decision 5): the broker would refuse to start
+# on a name that no reference delivers
+- name: Refuse a run token key that no secret reference delivers
+  ansible.builtin.assert:
+    that:
+      - >-
+        (broker_manifest_doc.run_token_keys | default({})).values()
+        | difference(broker_secret_refs.keys() | list) | length == 0
+    fail_msg: >-
+      broker: every secret the manifest's run_token_keys names needs a reference in
+      broker_secret_refs
+
+# the broker does not start with a detector it cannot load, so neither half comes alone
+- name: Refuse a digest set without a honeytokens block, or a block without its set and key
+  ansible.builtin.assert:
+    that:
+      - (broker_honeytoken_digests | length > 0) == ('honeytokens' in broker_manifest_doc)
+      - >-
+        'honeytokens' not in broker_manifest_doc
+        or broker_manifest_doc.honeytokens.digest_key in broker_secret_refs
+    fail_msg: >-
+      broker: broker_honeytoken_digests and the manifest's honeytokens block come together, and
+      the block's digest_key needs a reference in broker_secret_refs
 
 - name: Find the manifest's exec actions
   ansible.builtin.set_fact:
