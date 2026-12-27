@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nothing but a walk (tasks/mongo_lines.yml, one major at a time) moves MongoDB to another line: mongod
+# of a newer major does not open the data of an older one in place, and never a jump. main includes this
+# for the pin, upgrade.yml and mongo_lines.yml for what was asked (stackstorm_mongo_asked), before anything
+# is written. The line of the data is the one the rendered compose file runs (the walk keeps it true).
+- name: Look for the rendered compose file
+  ansible.builtin.stat:
+    path: "{{ stackstorm_dir }}/docker-compose.yml"
+  register: stackstorm_guard_compose
+
+- name: Read it
+  ansible.builtin.slurp:
+    src: "{{ stackstorm_dir }}/docker-compose.yml"
+  register: stackstorm_guard_file
+  when: stackstorm_guard_compose.stat.exists
+
+- name: Look for MongoDB data with no compose file to name its line
+  ansible.builtin.stat:
+    path: "{{ stackstorm_data_root }}/mongo/WiredTiger"
+  register: stackstorm_guard_data
+  when: not stackstorm_guard_compose.stat.exists
+
+- name: Refuse data whose line is unknown or is not the one asked for
+  when: stackstorm_guard_compose.stat.exists or stackstorm_guard_data.stat.exists
+  vars:
+    _asked: "{{ stackstorm_mongo_asked | default(stackstorm_mongo_image) }}"
+    _mongo: >-
+      {{ (stackstorm_guard_file.content | b64decode | from_yaml).services.mongo
+         if stackstorm_guard_compose.stat.exists else {} }}
+    _have: >-
+      {{ _mongo.image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.')
+         if stackstorm_guard_compose.stat.exists else stackstorm_mongo_data_line }}
+    _want: "{{ _asked.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.') }}"
+    _slice: "{{ _mongo.cgroup_parent | default('') }}"
+    _order: "{{ stackstorm_mongo_line_order }}"
+    _next: "{{ _order[_order.index(_have) + 1] if _have in _order[:-1] else '' }}"
+  ansible.builtin.assert:
+    that: _have == _want
+    fail_msg: >-
+      {% if not _have %}stackstorm: {{ stackstorm_data_root }}/mongo holds a database and there is no
+      {{ stackstorm_dir }}/docker-compose.yml to say which MongoDB line wrote it: set stackstorm_mongo_data_line
+      (e.g. "4.4"), with stackstorm_mongo_image on that line.
+      {% elif _have is version(_want, '>') %}stackstorm: the data is on MongoDB {{ _have }} and {{ _want }} was asked
+      for: an older binary is never started on newer data. Set stackstorm_mongo_image to a {{ _have }} pin, or go
+      back with the copy taken before the upgrade (README, "Moving MongoDB from 4.4").
+      {% elif not _next %}stackstorm: the data is on MongoDB {{ _have }} and {{ _want }} was asked for. The role
+      moves data from {{ _order | join(', ') }} only: bring it to {{ _order[0] }} by hand first.
+      {% else %}stackstorm: the data is on MongoDB {{ _have }} and {{ _want }} was asked for. MongoDB moves one line
+      at a time: the next step is {{ _next }}. Nothing was touched.
+      {{ '' if stackstorm_guard_compose.stat.exists else
+         'First install with stackstorm_mongo_image on ' ~ _have ~ ' (that writes the compose file). Then: ' }}
+      This command takes it to {{ _next }}{{ '' if _next == _want else ' and on through every line to ' ~ _want }}:
+      ansible-playbook -i <inventory> modules/stackstorm/playbooks/upgrade.yml
+      -e stackstorm_target_service=mongo -e stackstorm_target_image={{ _asked }}
+      {{ ('-e hnx_module_slice=' ~ _slice) if _slice else '' }}
+      (with stackstorm_mongo_image set to the same pin; or keep it on {{ _have }} until then).{% endif %}

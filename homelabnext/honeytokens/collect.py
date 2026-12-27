@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Turn the gateway's trip records into ``agent.honeytoken.seen`` events and pages.
+"""Turn the gateway's and the broker's trip records into ``agent.honeytoken.seen`` events and pages.
 
-The gateway opens no new network path: a trip is a field of the usage record it already writes,
-read here over ``GET /v1/usage`` with the telemetry reader's key (ADR-0047 decision 10).  An event's
+Neither opens a new network path: a trip is a field of the record it already writes (ADR-0047
+decision 10).  The gateway's usage records are read over ``GET /v1/usage`` with the telemetry
+reader's key, the broker's audit records from its audit trail, on its host.  An event's
 id comes from the record, so reading a window twice publishes nothing twice.  A token pages once,
 until a placements file says it is retired.
 
@@ -14,6 +15,7 @@ the file.  Everything else (unreachable, misconfigured) holds the read at that r
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
@@ -23,6 +25,9 @@ from homelabnext.notify import Message, Notifier
 from homelabnext.notify.core_pairs import HONEYTOKEN_MOVED
 
 SOURCE = "svc:llm-gateway"
+BROKER_SOURCE = "svc:broker"
+#: what an event takes as an action (the event's schema)
+_ACTION = re.compile(r"[a-z0-9._-]{1,64}")
 EVENT = "homelabnext.agent.honeytoken.seen"
 PROBLEM, RECOVERY = HONEYTOKEN_MOVED
 #: each read starts this long before the last one ended: a record is written after its reply, and
@@ -31,13 +36,17 @@ OVERLAP_S = 600
 
 
 def events_of(record: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The events of one usage record: none unless it carries ``trip``."""
+    """The events of one record, the gateway's usage record or the broker's audit record: none
+    unless it carries ``trip``."""
+    if "audit_id" in record:
+        record = _as_usage(record)
+    source = record.get("source", SOURCE)
     reason, turn = record.get("trip"), record.get("turn_id")
     if reason not in ("honeytoken", "lab-credential") or not isinstance(turn, str):
         return []
     out = []
     for token in record.get("trip_tokens") or []:
-        data: dict[str, Any] = {"reason": reason, "kind": token.get("kind"), "component": SOURCE}
+        data: dict[str, Any] = {"reason": reason, "kind": token.get("kind"), "component": source}
         if reason == "honeytoken":
             data["decoy_id"] = token.get("id")
         if record.get("trace_id"):
@@ -52,7 +61,7 @@ def events_of(record: Mapping[str, Any]) -> list[dict[str, Any]]:
         out.append(
             build_event(
                 EVENT,
-                SOURCE,
+                source,
                 data,
                 dedupe_key=f"{turn}:{token.get('id') or token.get('kind')}",
                 time=record.get("ts"),
@@ -60,6 +69,22 @@ def events_of(record: Mapping[str, Any]) -> list[dict[str, Any]]:
             )
         )
     return out
+
+
+def _as_usage(audit: Mapping[str, Any]) -> dict[str, Any]:
+    """The broker's record of a trip under the usage record's names.  One request is one trip,
+    however many records it left."""
+    action = str(audit.get("action") or "")
+    return {
+        "source": BROKER_SOURCE,
+        "turn_id": audit.get("request_id") or audit["audit_id"],
+        "ts": audit.get("at"),
+        "trip": audit.get("trip"),
+        "trip_tokens": audit.get("trip_tokens"),
+        "trace_id": audit.get("trace_id"),
+        "owner": audit.get("caller"),
+        "call_type": action if _ACTION.fullmatch(action) else str(audit.get("operation")),
+    }
 
 
 def page_key(event: Mapping[str, Any]) -> str:

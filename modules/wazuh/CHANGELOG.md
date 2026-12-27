@@ -18,3 +18,4 @@
 - `wazuh_windows_event_channels` (default none): extra event channels for the Windows agents of the group `default`, through the manager's shared `agent.conf`.
 - `wazuh_windows_watched_folders` (default none): folders the Windows agents of the group `default` watch in real time in addition, through the same shared `agent.conf`.
 - `wazuh_windows_agent_buffer` (default `{}`): the event buffer (`queue_size`, `events_per_second`) of the Windows agents of the group `default`, through the same shared `agent.conf`.
+- `wazuh_index_reader_enabled` (default false): for a version 5 manager, a service writes `alerts.json` and `archives.json` again from the indexer (README, "The index reader").

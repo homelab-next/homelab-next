@@ -3,6 +3,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -564,6 +565,32 @@ func TestParse_FindingsCheck(t *testing.T) {
 	for _, v := range []string{"off", "Record", "shadow"} {
 		if _, err := Parse([]byte(scopeYAML + "findings_check: " + v + "\n")); err == nil {
 			t.Errorf("findings_check %q loaded", v)
+		}
+	}
+}
+
+func TestTheBrokersRunKeysAreChecked(t *testing.T) {
+	gateway := &TokenKeys{SigningKid: "g1", Keys: map[string]SecretRef{"g1": {Env: "EXAMPLE_G"}}}
+	broker := func(signing string, envs ...string) *TokenKeys {
+		k := &TokenKeys{SigningKid: signing, Keys: map[string]SecretRef{}}
+		for i, env := range envs {
+			k.Keys[fmt.Sprintf("b%d", i+1)] = SecretRef{Env: env}
+		}
+		return k
+	}
+	ok := Config{RunTokens: &RunTokens{Gateway: gateway, Broker: broker("b1", "EXAMPLE_B")}}
+	if err := ok.checkRunBlocks(); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]*TokenKeys{
+		"three keys":      broker("b1", "EXAMPLE_B", "EXAMPLE_C", "EXAMPLE_D"),
+		"no signing key":  broker("b9", "EXAMPLE_B"),
+		"two sources":     {SigningKid: "b1", Keys: map[string]SecretRef{"b1": {Env: "EXAMPLE_B", File: "/x"}}},
+		"a gateway's key": broker("b1", "EXAMPLE_G"),
+	} {
+		c := Config{RunTokens: &RunTokens{Gateway: gateway, Broker: b}}
+		if err := c.checkRunBlocks(); err == nil || !strings.Contains(err.Error(), "run_tokens.broker") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

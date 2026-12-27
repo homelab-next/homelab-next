@@ -17,9 +17,9 @@
     hnx orchestration fleet-record jobs --db FILE --out FILE [--days N]
     hnx orchestration fleet-record fold --sources FILE --out FILE
     hnx orchestration agent-answers runs --db FILE --agent KEY --out FILE [--days N]
-    hnx orchestration agent-answers record --runs FILE --findings DIR --out FILE
+    hnx orchestration agent-answers record --runs FILE --findings [AGENT=]DIR --out FILE
 
-``agent-answers`` is what one agent found in the runs the status hub sent it on (:mod:`.agent_answers`).
+``agent-answers`` is what agents found in the runs the status hub sent them on (:mod:`.agent_answers`).
 ``fleet-record`` is who works on what, what is blocked and what was handed over, as one bounded file
 (:mod:`.fleet_record`; it reads the controller's own database, not the store).  ``mcp`` is the read-only orchestrator-status MCP server (:mod:`homelabnext.orchestration_mcp`:
 it reads the controller's job API, not the store).  ``consume`` drains ``homelabnext.agent.job.finished`` from the bus (``HNX_ENDPOINT_EVENTS``) into

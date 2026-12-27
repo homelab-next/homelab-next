@@ -60,11 +60,3 @@
       codemode: codemode_inbound_keys holds bare public keys (type, base64, comment), and codemode_inbound_from
       (required with a key) the addresses they come from: a host, or at the widest a /24 or /64
   tags: [readiness, health, backup, export, restore, upgrade]
-
-- name: The search index is a directory on the controller
-  ansible.builtin.assert:
-    that: codemode_index_src is directory
-    fail_msg: >-
-      codemode: codemode_index_src is not a directory on the controller; write it with
-      `hnx codemode gen --manifest <the broker's manifest> --out <dir>`
-  tags: [readiness]

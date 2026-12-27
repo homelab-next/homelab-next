@@ -186,6 +186,13 @@ servers are the spec's, each read from the grants file after its pin is checked;
 locality is `local` gets the run's `traceparent` as `_meta` on every `tools/call`, and no other
 server does.
 
+A run with a broker token names its inputs directory (`CREDENTIALS_DIRECTORY`) to the broker's own
+stdio servers (catalog kinds `hnx-broker` and `hnx-codemode`), which read the token and the trace
+there. No other server, and nothing else the runtime starts, gets the variable. A granted server
+whose own `env` sets it is refused before the run starts (exit 70), the broker's included. The files still
+belong to the run's one user: a tool command that guesses the path can read them, as it can the
+gateway key's.
+
 Switched off by config in every rendered home (`OFF` in the runner body):
 
 | Off | Setting |
@@ -247,8 +254,9 @@ cancelled long reasoner turns (49 runs, 2026-12-13).
 
 A turn that does not complete says why. The body writes a bounded diagnostic (the runtime's exit
 status, the gateway's last typed error with the upstream's `type`, `code` and `param` the gateway
-names, and the last 2048 bytes of the runtime's stdout and of its stderr, with the gateway key and
-the run token removed and control characters dropped) to its own stderr and to `$HNX_RUN_DIR/body.log`.
+names, and the end of the runtime's stdout and of its stderr, with the gateway key and the run token
+removed and control characters dropped; 1792 bytes in all, because the controller keeps the last
+2048 and would cut the reason off a longer one) to its own stderr and to `$HNX_RUN_DIR/body.log`.
 Under the unit launcher the unit's stderr is only in the journal, which the controller does not
 read, so the launcher reads `body.log` (bounded, without following a link) into the failed run's
 error text: the run record then names the cause instead of "exit status 1". The diagnostic is

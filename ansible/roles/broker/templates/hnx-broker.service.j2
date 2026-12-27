@@ -39,6 +39,12 @@ Environment=HNX_BROKER_NOTIFY_TOKEN={{ broker_notify_token_ref }}
 Environment=HNX_NOTIFY_PAIRS_DIR={{ broker_notify_pairs_dir }}
 {% endif %}
 {% endif %}
+{% if broker_fleet_stop_dir != '' %}
+# the fleet stop's switch: root's to set and clear, read on every request
+Environment=HNX_BROKER_FLEET_STOP_FILE={{ broker_fleet_stop_dir }}/stop
+# "-": a missing directory reads as stopped, it does not fail the start
+ReadOnlyPaths=-{{ broker_fleet_stop_dir }}
+{% endif %}
 {% if broker_risk_mode != 'off' %}
 # the risk gate (ADR-0054): the policy and the emergency switch's file are read on every request
 Environment=HNX_BROKER_RISK_MODE={{ broker_risk_mode }}

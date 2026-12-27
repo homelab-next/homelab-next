@@ -2,11 +2,11 @@
 """What the agent found that a person sent to an item: the part under "an agent is on it"
 (docs/status.md, "Send an agent").
 
-The hub reads one record, delivered into a folder of this host: the answers of one agent to the
-runs the hub asked for (``homelabnext.agent_answers/1``, written by
+The hub reads one record, delivered into a folder of this host: the answers of one agent, or of
+several, to the runs the hub asked for (``homelabnext.agent_answers/1``, written by
 :mod:`homelabnext.orchestration.agent_answers`). It has no way to the agent's notes themselves. An
-answer is shown for the run the sender's ledger names and for no other. Why there is none is said in
-the hub's own words, and never as if nothing had been found.
+answer is shown for the run and the agent that the sender's ledger names and for no other. Why there
+is none is said in the hub's own words, and never as if nothing had been found.
 
 The title and the text are an agent's: words on a page, cut at the schema's length, with no link
 made of them; whoever draws them escapes them. Nothing reads them to act.
@@ -52,6 +52,8 @@ WHY = {
     "cannot be said, so it is not shown here.",
     "unreadable": "It wrote an answer that cannot be read here, so it is not shown.",
 }
+#: "unreadable" without a time: no note was seen, so it is not said that one was written
+NO_FOLDER = f"{CANNOT}: what it wrote could not be read on its host."
 
 
 @dataclass(frozen=True)
@@ -124,9 +126,11 @@ class Answers:
             # its type only: the text of an error may quote the record
             print(f"hnx status serve: agent answers: {type(exc).__name__}", file=sys.stderr)
             return why(f"{CANNOT}: the record of its answers cannot be read.")
-        if doc["agent"] != agent:
+        one = doc.get("agent")  # a record of one agent; of several, each answer names its own
+        if agent not in doc.get("agents", [one]):
             return why(f"{CANNOT}: this hub does not get the answers of {agent}.")
-        answer = next((a for a in doc["answers"] if a["run_id"] == run_id), None)
+        rows = (a for a in doc["answers"] if a.get("agent", one) == agent)
+        answer = next((a for a in rows if a["run_id"] == run_id), None)
         if answer is not None and answer["state"] == "here":
             words = {k: mdsafe.as_words(answer[k]) for k in ("title", "text")}
             said = f"{OWN_WORDS} {CUT}" if answer["cut"] else OWN_WORDS
@@ -136,6 +140,8 @@ class Answers:
             last = W.stamp_text(now, iso(read_at))
             return why(f"{CANNOT}: the record of its answers has not been renewed since {last}.")
         if answer is not None:
+            if answer["state"] == "unreadable" and "written_at" not in answer:
+                return why(NO_FOLDER)
             return why(WHY[answer["state"]])
         # sent after the runs were read (the two hosts' clocks may differ a little)
         if sent_at > read_at - SKEW_S:

@@ -1777,6 +1777,65 @@ def test_a_decision_role_cannot_fall_back_to_a_chat_role(tmp_path):
         rich(tmp_path, roles=roles)
 
 
+# --- a backend's reply model is checked -----------------------------------------------------------
+def _checking(switch=True, backends=("svc:infer-a",)):
+    doc = copy.deepcopy(spec_doc())
+    for b in backends:
+        doc["backends"][b]["check_reply_model"] = switch
+    return {"backends": doc["backends"]}
+
+
+def test_the_reply_model_check_is_rendered_on_its_backend_only_and_audited(tmp_path):
+    spec = rich(tmp_path, **_checking())
+    doc = neutral(spec)
+    assert list(SCHEMA.iter_errors(doc)) == []
+    checked = {
+        d["backend"]: d.get("check_reply_model")
+        for r in doc["roles"].values()
+        for d in r["deployments"]
+    }
+    assert checked["infer-a"] is True
+    assert all(v is None for k, v in checked.items() if k != "infer-a")
+    assert not gw._neutral_spec_problems(doc, spec)
+    for d in [d for r in doc["roles"].values() for d in r["deployments"]]:
+        d.pop("check_reply_model", None)
+    assert "check_reply_model must be true" in "\n".join(gw._neutral_spec_problems(doc, spec))
+
+
+def test_a_spec_without_the_reply_model_check_renders_as_before(tmp_path):
+    plain = gw.render_file(make_spec(tmp_path))["gateway/gateway.json"]
+    assert "check_reply_model" not in plain
+    off = gw.render_file(make_spec(tmp_path, **_checking(switch=False)))
+    assert off["gateway/gateway.json"] == plain
+
+
+@pytest.mark.parametrize(
+    "over, want",
+    [
+        (_checking(switch="yes"), "check_reply_model must be true or false"),
+        (_checking(switch=None), "check_reply_model must be true or false"),
+        (_checking(backends=("svc:cloud",)), "check_reply_model is for a local backend"),
+    ],
+)
+def test_a_reply_model_check_that_cannot_work_is_refused(tmp_path, over, want):
+    with pytest.raises(gw.GatewaySpecError) as e:
+        gw.render_file(make_spec(tmp_path, **over))
+    assert want in "\n".join(e.value.problems)
+
+
+@pytest.mark.parametrize("kind, role", [("embedding", "embedder"), ("decision", "decider")])
+def test_the_reply_model_check_is_for_chat_roles_only(tmp_path, kind, role):
+    roles = _with_decider()
+    if kind == "embedding":
+        del roles["roles"]["decider"]
+    (p,) = [
+        p
+        for p in _refused(tmp_path, roles=roles, **_checking(backends=("svc:infer-b",)))
+        if f"mdl:{role} " in p
+    ]
+    assert f"check_reply_model is for chat roles only, not a {kind} role" in p
+
+
 # --- run tokens (ADR-0047 decision 5) -----------------------------------------------------------
 
 RUN_TOKENS = {

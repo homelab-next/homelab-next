@@ -2625,3 +2625,30 @@ def test_a_restore_does_not_start_a_fleet_stopped_by_its_flag(tmp_path, binary):
     r = restore(tmp_path, v, var / "export")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "the stop file alone holds the fleet now" in r.stdout and stop.is_file()
+
+
+@pytest.mark.parametrize(
+    ("declared", "setting", "refused"),
+    [
+        (None, "/etc/hnx-fleet-stop", False),
+        (None, "/etc/other-stop", True),  # the UPS plan would take the default
+        (None, "", False),  # the stop is off, and nothing says otherwise
+        ("/etc/hnx-fleet-stop", "", True),  # the row counts on a stop that is off
+        ("/etc/other-stop", "/etc/other-stop", False),
+        ("/etc/other-stop", "/etc/hnx-fleet-stop", True),
+        ("", "", False),
+    ],
+)
+def test_the_registry_row_names_the_same_stop_directory(
+    tmp_path, binary, declared, setting, refused
+):
+    row = {"capability": "orchestration", "host": "runtime-core"}
+    if declared is not None:
+        row["fleet_stop_dir"] = declared
+    registry = tmp_path / "stop-registry.yml"
+    registry.write_text(yaml.safe_dump({"services": {"orchestrator": row}}))
+    v = {**vars_for(tmp_path, binary), "orchestration_fleet_stop_dir": setting}
+    v["hnx_registry_file"] = str(registry)
+    r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
+    assert (r.returncode != 0) is refused, r.stdout + r.stderr
+    assert ("do not name the same stop directory" in " ".join(r.stdout.split())) is refused

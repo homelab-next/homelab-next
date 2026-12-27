@@ -328,6 +328,11 @@
         "found": {
           "$ref": "#/$defs/found"
         },
+        "send_why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why there is no Send an agent here, for a person who may send; absent: nothing to say."
+        },
         "send": {
           "$ref": "#/$defs/send"
         },

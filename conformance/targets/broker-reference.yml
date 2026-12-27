@@ -8,7 +8,7 @@
 name: broker-reference
 capabilities:
   broker:
-    versions: ["1.0"]
+    versions: ["1.1"]
     adapter: homelabnext.broker.service:make
   broker-tokens:
     versions: ["1.0"]

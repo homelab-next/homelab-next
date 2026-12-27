@@ -1422,6 +1422,52 @@ jobs:
               --regid="$2" --clear-groups -- tools/gateway_conformance.sh run' \
             sh "$(id -u)" "$(id -g)"
 
+  # The fleet stop drill (ADR-0047 decision 11, "A drill proves it"; tools/fleet_stop_drill.py):
+  # the in-repository controller, gateway and broker on loopback in a network namespace with runs
+  # in flight, one named check for every requirement.  As root, so that the agents' side has a uid
+  # of its own; the three services run as the runner user.  A check that fails or could not be
+  # measured fails the job.
+  fleet-stop-drill:
+    needs: lane
+    if: needs.lane.outputs.docs_only != 'true' && needs.lane.outputs.proven != 'true'
+    runs-on: ubuntu-latest  # it needs root for its network namespace and a second user id: never the pool
+    timeout-minutes: 20
+    env:
+      GOFLAGS: -mod=readonly
+      GOTOOLCHAIN: local
+      GOWORK: "off"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: orchestrator/go.mod
+          cache-dependency-path: orchestrator/go.sum
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: test,ansible,core
+      - name: build orchestrator/cmd/controller and cmd/gateway
+        working-directory: orchestrator
+        run: |
+          go build -o "$RUNNER_TEMP/hnx-controller" ./cmd/controller
+          go build -o "$RUNNER_TEMP/llm-gateway" ./cmd/gateway
+      - name: the fleet stop drill (fake runtime, fake upstream, loopback only, every check a pass)
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/hnx-fsd.XXXXXX)
+          trap '/usr/bin/sudo rm -rf -- "$work"' EXIT
+          /usr/bin/sudo env "PATH=$PATH" "HOME=$HOME" PYTHONDONTWRITEBYTECODE=1 \
+            unshare --net -- sh -c 'ip link set lo up && exec python -u tools/fleet_stop_drill.py run \
+              --controller "$1/hnx-controller" --gateway "$1/llm-gateway" --work "$2" \
+              --out "$1/fleet-stop-drill.json" --service-uid "$3" --agent-uid 65534' \
+            sh "$RUNNER_TEMP" "$work" "$(id -u)"
+          cat "$RUNNER_TEMP/fleet-stop-drill.json"
+
   # The controller against its contract (ADR-0026 decision 14, PR 2.7c): build
   # orchestrator/cmd/controller, check the fictional example configuration with it (decision 17),
   # and run the orchestration suite strict against the binary on loopback, with process-level
@@ -1633,11 +1679,12 @@ jobs:
         run: tools/agent_runtime_hermes_install.sh down || true
 
   # One stable check name for branch protection, whatever the modules are called: the discovery
-  # passed, every module's go job passed (or there was none to run), and the gateway and the
-  # controller passed their conformance suites (always run: both are modules here, ADR-0026).
+  # passed, every module's go job passed (or there was none to run), the gateway and the
+  # controller passed their conformance suites (always run: both are modules here, ADR-0026), and
+  # the fleet stop drill passed (ADR-0047 decision 11).
   # precheck must have passed too: the Go jobs no longer wait for it, so its result is asked here.
   go-ok:
-    needs: [precheck, lane, go-modules, go, gateway-conformance, orchestration-conformance]
+    needs: [precheck, lane, go-modules, go, gateway-conformance, orchestration-conformance, fleet-stop-drill]
     if: always() && needs.lane.outputs.proven != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1650,14 +1697,15 @@ jobs:
           GO: ${{ needs.go.result }}
           GATEWAY: ${{ needs.gateway-conformance.result }}
           ORCHESTRATION: ${{ needs.orchestration-conformance.result }}
+          FLEET_STOP: ${{ needs.fleet-stop-drill.result }}
         run: |
-          echo "precheck: $PRECHECK, docs_only: $DOCS_ONLY, go-modules: $MODULES, go: $GO, gateway-conformance: $GATEWAY, orchestration-conformance: $ORCHESTRATION"
+          echo "precheck: $PRECHECK, docs_only: $DOCS_ONLY, go-modules: $MODULES, go: $GO, gateway-conformance: $GATEWAY, orchestration-conformance: $ORCHESTRATION, fleet-stop-drill: $FLEET_STOP"
           if [ "$DOCS_ONLY" = true ]; then
             [ "$PRECHECK" = success ] && [ "$MODULES" = skipped ] && [ "$GO" = skipped ] \
-              && [ "$GATEWAY" = skipped ] && [ "$ORCHESTRATION" = skipped ]
+              && [ "$GATEWAY" = skipped ] && [ "$ORCHESTRATION" = skipped ] && [ "$FLEET_STOP" = skipped ]
           else
             [ "$PRECHECK" = success ] && [ "$MODULES" = success ] && { [ "$GO" = success ] || [ "$GO" = skipped ]; } \
-              && [ "$GATEWAY" = success ] && [ "$ORCHESTRATION" = success ]
+              && [ "$GATEWAY" = success ] && [ "$ORCHESTRATION" = success ] && [ "$FLEET_STOP" = success ]
           fi
 
   # The lab-in-a-box: the real stack, brought up by the nightly's smoke, on every change that can

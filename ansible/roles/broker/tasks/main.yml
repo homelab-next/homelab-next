@@ -2,6 +2,9 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Refuse a change that would leave a stop file behind
+  ansible.builtin.include_tasks: fleet_stop_kept.yml
+
 # ---- accounts: the broker, the socket's clients, the relay, and the peers the manifest maps
 - name: Create the groups
   ansible.builtin.group:
@@ -83,6 +86,35 @@
        ] if broker_relay | bool else []) }}
   loop_control:
     label: "{{ item.path }}"
+
+# root's, and never the broker's to write: only root sets and clears the file in it
+- name: Create the fleet stop's directory
+  ansible.builtin.file:
+    path: "{{ broker_fleet_stop_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: broker_fleet_stop_dir != ''
+
+# a parent the broker's user cannot enter reads as stopped for ever, and no start clears it
+- name: Prove the broker's user reaches the fleet stop's directory
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ broker_user }}", --, test, -x, "{{ broker_fleet_stop_dir }}"]
+  register: broker_fleet_stop_reach
+  changed_when: false
+  failed_when: false
+  when: broker_fleet_stop_dir != ''
+
+- name: Refuse a fleet stop directory the broker cannot reach
+  ansible.builtin.assert:
+    that: broker_fleet_stop_reach.rc | default(0) == 0
+    quiet: true
+    fail_msg: >-
+      broker: {{ broker_user }} cannot reach {{ broker_fleet_stop_dir }} (a parent directory it
+      may not enter): the broker would read this as stopped, and no start would clear it. Choose
+      another broker_fleet_stop_dir, for example /etc/hnx-fleet-stop.
+  when: broker_fleet_stop_dir != ''
 
 # the socket's directory: the broker's, in the clients' group, 2750: setgid, so the socket the
 # broker binds in it is born in that group and serve needs no chown (no --socket-group; the unit
@@ -238,7 +270,8 @@
     state: >-
       {{ 'restarted' if (broker_unit is changed or broker_manifest_file is changed
          or broker_handler_files is changed or broker_handler_env is changed
-         or broker_notify_file is changed) else 'started' }}
+         or broker_notify_file is changed or broker_digest_file | default({}) is changed)
+         else 'started' }}
   when: broker_start | bool
 
 # Pruned only now: until the restart above, the running broker still serves the PREVIOUS

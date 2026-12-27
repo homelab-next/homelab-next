@@ -253,6 +253,32 @@ def test_a_stop_while_the_supervisor_starts_keeps_the_record():
     assert out.cls == "KilledByController", (out.cls, out.detail)
 
 
+def test_the_reference_body_refuses_a_grant_that_names_an_inputs_directory(tmp_path):
+    env = {"CREDENTIALS_DIRECTORY": "/run/credentials/x"}
+    grant = {"kind": "other", "transport": "stdio", "command": "/bin/true", "env": env}
+    grants = json.dumps({"servers": {"other": grant}}).encode()
+    spec = {"servers": ["other"], "target": {"gateway_url": "http://gateway.example.internal"}}
+    (tmp_path / "grants.json").write_bytes(grants)
+    (tmp_path / "spec").write_text(json.dumps(spec), encoding="utf-8")
+    for name in ("prompt", "gateway-key"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    p = subprocess.run(
+        [sys.executable, "-I", str(body.__file__)],
+        env={
+            "CREDENTIALS_DIRECTORY": str(tmp_path),
+            "HNX_RUN_DIR": str(tmp_path),
+            "HNX_GRANTS_FILE": str(tmp_path / "grants.json"),
+            "HNX_GRANTS_SHA256": "sha256:" + hashlib.sha256(grants).hexdigest(),
+            "HNX_GATEWAY_URL": "http://gateway.example.internal",
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert p.returncode == body.EXIT_REFUSED and "CREDENTIALS_DIRECTORY" in p.stderr, p.stderr
+
+
 _BUDGET_LEFT = "input_tokens=900, output_tokens=64, tool_calls=3, cost_usd=1.25"
 
 

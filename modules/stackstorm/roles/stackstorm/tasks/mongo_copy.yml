@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# The way back: a tar of the stopped database folder, compared with the folder, beside the compose file
+# it belongs to. Owner-only; made under a .partial name and renamed only when complete, so a folder
+# under the final name is a whole copy; an older copy is never overwritten.
+- name: Look for earlier copies
+  ansible.builtin.find:
+    paths: "{{ stackstorm_data_root }}/export"
+    patterns: "mongo-before-*"
+    file_type: any
+  register: stackstorm_mongo_copies
+
+# the name alone is a fact: the module check reads the folder before it (<data root>/export)
+- name: Name this copy's folder
+  vars:
+    _base: "mongo-before-{{ stackstorm_mongo_to }}"
+    _names: "{{ [_base] + (range(2, 100) | map('string') | map('regex_replace', '^', _base ~ '.') | list) }}"
+    _taken: "{{ stackstorm_mongo_copies.files | map(attribute='path') | map('basename') | list }}"
+  ansible.builtin.set_fact:
+    stackstorm_mongo_copy_name: "{{ _names | reject('in', _taken) | first }}"
+
+- name: Create it
+  ansible.builtin.file:
+    path: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial"
+    state: directory
+    owner: "{{ stackstorm_owner }}"
+    group: "{{ stackstorm_group }}"
+    mode: "0700"
+
+- name: Fill it, then give it its name
+  block:
+    - name: Copy the stopped database folder
+      ansible.builtin.command:
+        argv: [tar, -C, "{{ stackstorm_data_root }}", --numeric-owner, -cf, "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial/mongo.tar", mongo]
+      changed_when: true
+
+    - name: Compare the copy with the folder
+      ansible.builtin.command:
+        argv: [tar, -C, "{{ stackstorm_data_root }}", --numeric-owner, --compare, -f, "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial/mongo.tar"]
+      changed_when: false
+
+    - name: Keep the copy owner-only
+      ansible.builtin.file:
+        path: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial/mongo.tar"
+        owner: "{{ stackstorm_owner }}"
+        group: "{{ stackstorm_group }}"
+        mode: "0600"
+
+    - name: Keep the compose file it belongs to
+      ansible.builtin.copy:
+        src: "{{ stackstorm_dir }}/docker-compose.yml"
+        dest: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial/docker-compose.yml"
+        remote_src: true
+        owner: "{{ stackstorm_owner }}"
+        group: "{{ stackstorm_group }}"
+        mode: "0600"
+
+    - name: Hash it
+      ansible.builtin.stat:
+        path: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial/mongo.tar"
+        checksum_algorithm: sha256
+      register: stackstorm_mongo_tar
+
+    - name: Write the listing
+      ansible.builtin.copy:
+        dest: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial/listing.jsonl"
+        content: >
+          {{ {'key': 'mongo.tar', 'size': stackstorm_mongo_tar.stat.size, 'sha256': stackstorm_mongo_tar.stat.checksum,
+              'image': stackstorm_mongo_record_image} | to_json }}
+        owner: "{{ stackstorm_owner }}"
+        group: "{{ stackstorm_group }}"
+        mode: "0600"
+
+    # tar --compare reads what may still be only in memory, and the step that cannot be undone comes next
+    - name: Write the copy to disk
+      ansible.builtin.command:
+        argv: [sync, -f, "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial"]
+      changed_when: false
+
+    - name: Give the finished copy its name
+      ansible.builtin.command:
+        argv: [mv, -T, -n, "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial",
+               "{{ stackstorm_data_root }}/export/{{ stackstorm_mongo_copy_name }}"]
+      changed_when: true
+
+    - name: Look that it has it
+      ansible.builtin.stat:
+        path: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial"
+      register: stackstorm_mongo_unnamed
+
+    - name: The copy is under its final name
+      ansible.builtin.assert:
+        that: not stackstorm_mongo_unnamed.stat.exists
+        fail_msg: "stackstorm: the finished copy could not be renamed to {{ stackstorm_mongo_copy_name }}"
+
+    - name: Write the new name to disk
+      ansible.builtin.command:
+        argv: [sync, -f, "{{ stackstorm_data_root }}/export"]
+      changed_when: false
+  rescue:
+    # only the folder this run made: a left-over one is refused before anything is stopped
+    - name: Remove the unfinished copy
+      ansible.builtin.file:
+        path: "{{ stackstorm_data_root }}/export/mongo-before-{{ stackstorm_mongo_to }}.partial"
+        state: absent
+
+    - name: Say why
+      ansible.builtin.fail:
+        msg: "the cold copy failed: {{ ansible_failed_result.msg | default('') }} {{ ansible_failed_result.stderr | default('') }}"

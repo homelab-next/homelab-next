@@ -588,7 +588,7 @@ def test_more_than_five_items_of_one_source_become_one_card(lab):
     assert mine[0].sentence.count(";") == 5 and "and 2 more" in mine[0].sentence
     title = lab.ctx().source_title("dataflow-status")
     assert mine[0].title == f"{title}: 7 need attention"
-    assert 'href="/hud/list?source=dataflow-status">see all 7</a>' in lab.root()
+    assert f'href="/hud/list?card={mine[0].id}">see all 7</a>' in lab.root()
     lab.rec("dataflow-status", *[d(f"flow-{n}", "fail", "down", value=n) for n in range(5)])
     assert len([i for i in H.items(lab.ctx()) if "dataflow-status" in i.key]) == 5
 

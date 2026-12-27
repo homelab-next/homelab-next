@@ -43,9 +43,13 @@ type call struct {
 	unsupported *apiError       // the first deployment that could not take the request said why
 	urlParts    *string         // urlPart, computed once
 	discarded   []spent         // attempts whose 2xx reply the gateway threw away
-	masked      int             // credential values masked in the request body (never the values)
-	run         *runTrace       // the call\'s trace on a key bound to run tokens, else nil
-	toolCalls   int             // the tool calls the reply emitted
+	// wrongModel is the deployment whose reply named another model (the last such), and
+	// otherFailure says an attempt failed for another reason (replymodel.go)
+	wrongModel   string
+	otherFailure bool
+	masked       int       // credential values masked in the request body (never the values)
+	run          *runTrace // the call\'s trace on a key bound to run tokens, else nil
+	toolCalls    int       // the tool calls the reply emitted
 
 	// the run budget of a verified trace (runbudget.go): all zero for any other call
 	runs      *runBudgets
@@ -810,6 +814,7 @@ func (s *Server) record(cl *call) {
 		DurationMS: s.now().Sub(cl.start).Milliseconds(), Fallbacks: cl.fallbacks,
 		MaskedCredentials: cl.masked, UsageEstimated: cl.usage.estimated, LengthStop: cl.lengthStop,
 		ThinkingBudgetTokens: cl.budget, TLP: cl.tlp, Count: 1, TripFields: cl.trip,
+		WrongModelDeployment: cl.wrongModel,
 	}
 	if t := cl.run; t != nil {
 		rec.TraceFields = &TraceFields{TraceID: optional(t.TraceID), SpanID: optional(t.SpanID),

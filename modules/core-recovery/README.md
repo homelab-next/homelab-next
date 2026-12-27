@@ -103,5 +103,5 @@ every Monday through `hnx invariants run`. A failure fails the run and is put in
 **No role runs it on a site, so a site's own selection does not turn red by itself:** run the check
 with `--site`, or schedule the register from a checkout.
 
-Read 2026-12-27, the check fails on no row. It warns on Elasticsearch 8.10 and RabbitMQ 3.13 (both accepted until
-2027-03-31), MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12 and Prometheus 3.17.
+Read 2026-12-27, the check fails on no row. It warns on Elasticsearch 8.10, RabbitMQ 3.13, MongoDB 5.0 and 6.0 (all
+accepted until 2027-03-31; an upgrade from 4.4 only passes through the two MongoDB lines), NiFi 2.12 and Prometheus 3.17.

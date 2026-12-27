@@ -7,15 +7,37 @@
 #   * MongoDB, RabbitMQ or Redis alone: stackstorm_target_service and stackstorm_target_image, the
 #     same repository and the same major.minor line (a data format change is a dump and a restore);
 #     RabbitMQ alone may also go 3.12 -> 3.13 (tasks/rabbitmq_step.yml steps the running broker).
+#     MongoDB alone may also move to a newer line: the playbook then runs tasks/mongo_lines.yml.
 - block:
     - name: Name what is being bumped
       ansible.builtin.set_fact:
         stackstorm_up_release: "{{ stackstorm_target_release_tag | default('') }}"
         stackstorm_up_service: "{{ stackstorm_target_service | default('') }}"
         stackstorm_up_image: "{{ stackstorm_target_image | default('') }}"
+    - name: Look for the compose file that says which MongoDB line holds the data
+      ansible.builtin.stat:
+        path: "{{ stackstorm_dir }}/docker-compose.yml"
+      register: stackstorm_up_compose
+    - name: Read it
+      ansible.builtin.slurp:
+        src: "{{ stackstorm_dir }}/docker-compose.yml"
+      register: stackstorm_up_compose_file
+      when: stackstorm_up_compose.stat.exists
+    # A bump of anything else converges on the MongoDB pin, and a mongo target with no compose file cannot
+    # be walked: both are refused here, before a file is written, when the data is on another line.
+    - name: Refuse data that is not on the line asked for
+      ansible.builtin.include_tasks: mongo_guard.yml
+      vars:
+        stackstorm_mongo_asked: "{{ stackstorm_up_image if stackstorm_up_service == 'mongo' else stackstorm_mongo_image }}"
+      when: not (stackstorm_up_service == 'mongo' and stackstorm_up_compose.stat.exists)
     - name: Refuse a target that is not pinned, mixes releases, or changes a data format
       vars:
-        _cur: "{{ {'mongo': stackstorm_mongo_image, 'rabbitmq': stackstorm_rabbitmq_image, 'redis': stackstorm_redis_image} }}"
+        _mongo: >-
+          {{ (stackstorm_up_compose_file.content | b64decode | from_yaml).services.mongo.image
+             if stackstorm_up_compose.stat.exists else stackstorm_mongo_image }}
+        _from: "{{ _mongo.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.') }}"
+        _to: "{{ stackstorm_up_image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.') }}"
+        _cur: "{{ {'mongo': _mongo, 'rabbitmq': stackstorm_rabbitmq_image, 'redis': stackstorm_redis_image} }}"
       ansible.builtin.assert:
         that:
           - (stackstorm_up_release | length > 0) != (stackstorm_up_service | length > 0)
@@ -39,12 +61,17 @@
               and (stackstorm_up_image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] == _cur[stackstorm_up_service].split('@')[0].rsplit(':', 1)[1].split('.')[:2]
                    or (stackstorm_up_service == 'rabbitmq'
                        and _cur.rabbitmq.split('@')[0].rsplit(':', 1)[1].split('.')[:2] == ['3', '12']
-                       and stackstorm_up_image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] == ['3', '13'])))
+                       and stackstorm_up_image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] == ['3', '13'])
+                   or (stackstorm_up_service == 'mongo' and stackstorm_up_compose.stat.exists
+                       and _from in stackstorm_mongo_line_order and _to in stackstorm_mongo_line_order and _from is version(_to, '<')
+                       and stackstorm_mongo_image == stackstorm_up_image)))
         fail_msg: >-
           stackstorm: name one bump: the st2 services' next patch of {{ stackstorm_release_tag.split('.')[:2] | join('.') }}.x
           (stackstorm_target_release_tag with stackstorm_target_release_digests for every service), or one of mongo, rabbitmq
           and redis (stackstorm_target_service with stackstorm_target_image: the same repository and the same
-          major.minor (rabbitmq: or 3.13 from 3.12, never older), pinned by tag and digest)
+          major.minor, pinned by tag and digest; rabbitmq may also go from 3.12 to 3.13 and is never older; mongo
+          may also name a newer line of {{ stackstorm_mongo_line_order | join(', ') }} on an installed stack, with
+          stackstorm_mongo_image set to that same pin)
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml
     - name: Build the application spec

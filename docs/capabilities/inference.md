@@ -896,7 +896,6 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 | Schema | Loaded by |
 |---|---|
-| [`schemas/platform/gateway_config.schema.json`](../../schemas/platform/gateway_config.schema.json) | `homelabnext.orchestration.trace` |
 | [`schemas/platform/model_roles.json`](../../schemas/platform/model_roles.json) | `homelabnext.registry.models` |
 | [`schemas/platform/service.json`](../../schemas/platform/service.json) | `homelabnext.registry.model` |
 | [`schemas/status/observation.schema.json`](../../schemas/status/observation.schema.json) | `homelabnext.status.model` |

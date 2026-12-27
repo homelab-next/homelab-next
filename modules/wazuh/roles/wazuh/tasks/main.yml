@@ -8,6 +8,11 @@
 - name: Build the application spec
   ansible.builtin.include_tasks: app.yml
 
+# before the stack changes: a manager that writes its files itself again must find them its own, and no second writer
+- name: Stop an index reader that is switched off
+  ansible.builtin.include_tasks: index_reader_off.yml
+  when: not (wazuh_index_reader_enabled | bool)
+
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
@@ -187,6 +192,10 @@
 - name: Write the liveness metrics timer (which daemons are live, how old the alert stream is)
   ansible.builtin.include_tasks: liveness.yml
   when: wazuh_textfile_dir | length > 0
+
+# before the alert sender, which reads what this writes
+- name: The index reader (off by default)
+  ansible.builtin.include_tasks: index_reader.yml
 
 - name: The alert sender (off by default)
   ansible.builtin.include_tasks: alert_sender.yml

@@ -32,7 +32,7 @@
   const BRIEF = "/app/brief.json";
   const PROJECTS = "/app/projects.json";
   const PLACES = {
-    "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/lab": "lab",
+    "/app": "now", "/app/requests": "requests", "/app/reading": "reading", "/app/group": "group", "/app/lab": "lab",
     "/app/more": "more", "/app/brief": "brief",
     "/app/projects": "projects", "/app/hubs": "hubs",
   };
@@ -317,6 +317,7 @@
     if (name === "projects" && query.has("project")) return { name: "project", id: one("project") };
     if (name === "projects" && query.has("decision")) return { name: "decision", id: one("decision") };
     if (name === "reading") return { name, source: one("source"), item: one("item") };
+    if (name === "group") return { name, id: one("card") };
     return { name };
   }
 
@@ -1275,9 +1276,14 @@
   const unmeasured = (...said) => full(question(), NOT_MEASURED, said, again());
   const waitForIt = () => el("p", "m calm", "Asking the lab\u2026");
 
-  /** Where a card or row of the home page leads: its reading in the app, else the website. */
+  /** The page of the app a card of the home page has: its reading, or what it stands for. */
+  const inApp = (item) => (item.reading ? address("/app/reading", item.reading)
+    : item.members ? address("/app/group", { card: item.id }) : null);
+
+  /** Where a card or row of the home page leads: its page in the app, else the website. */
   function onward(item) {
-    if (item.reading) return way(address("/app/reading", item.reading));
+    const to = inApp(item);
+    if (to) return way(to);
     return item.links.length ? out(item.links[0].href) : null;
   }
 
@@ -1287,16 +1293,26 @@
   let asked = null; // the confirm step: { url, note, fresh, shown }; a GET never opens it, only a press
   const dispatched = new Map(); // address of a reading's data -> { phase, said, lost }: one press
 
-  /** Open the confirm step of a reading, from its card or its own page. */
-  function askAgent(reading) {
-    asked = { url: readingData(reading.source, reading.item), note: "", fresh: false };
+  /** The name of one press on a card: what its form names, a card or a source. */
+  const cardKey = (ask) => "card " + ask;
+
+  /** Open the confirm step, from a card or a page.  `key`: the address of a reading's data, or
+   *  cardKey() of what the form names. */
+  function askAgent(key) {
+    asked = { url: key, note: "", fresh: false };
   }
 
-  const askButton = (reading) => button("btn", () => {
-    askAgent(reading);
-    asked.fresh = true;
-    go(address("/app/reading", reading));
-  }, "Send an agent");
+  /** The button of a card: the confirm step opens on the card's own page. */
+  function askButton(item) {
+    const key = item.reading ? readingData(item.reading.source, item.reading.item) : cardKey(item.send.ask.item);
+    return button("btn", () => {
+      askAgent(key);
+      asked.fresh = true;
+      go(inApp(item));
+    }, "Send an agent");
+  }
+
+  const whyNone = (why) => (why ? el("p", "m", why) : null);
 
   const readRequest = (send, cls) => (send.request
     ? way(address("/app/requests", { request: send.request }), cls, "Read its request") : null);
@@ -1325,6 +1341,11 @@
         }
         if (status === 200 && doc && typeof doc.said === "string") {
           sent.said = doc.ok === true ? "" : doc.said; // a send that worked is said by the reading
+          // who is on it makes another card of it: stay with what was sent
+          const here = place();
+          if (doc.card && here.name === "group" && doc.card !== here.id) {
+            history.replaceState(history.state, "", address("/app/group", { card: doc.card }));
+          }
         } else if (status === 405) { // the sender is gone, or the hub sends no agent any more
           sent.said = "The service that sends agents did not answer, nothing was sent.";
         } else if (status >= 400 && status < 500) {
@@ -1387,7 +1408,7 @@
     const sendIt = button("btn pri", () => sendAgent(url, one.send), "Send " + one.send.agent);
     return {
       title: "Send an agent", tab: back, back,
-      main: [el("h2", "t top", one.name), el("h2", "", "Who goes"),
+      main: [el("h2", "t top", one.name), whyNone(one.all), el("h2", "", "Who goes"),
         el("div", "card", el("b", "", one.send.agent), el("p", "m", "The hub picks the agent that knows this part.")),
         el("h2", "", "What it may do"), el("p", "", one.send.ask.confirm),
         set(el("label", "", "Anything it should know? You can leave it empty."), { for: "agentnote" }),
@@ -1406,19 +1427,21 @@
       item.do && el("p", "do", el("b", "", "What to do: "), item.do),
       item.who && el("p", "do", el("b", "", "Who: "), item.who),
       send && send.said && el("p", "do", el("b", "", oneLine(send.said))),
+      whyNone(item.send_why),
       item.trend_said && el("p", "m", "Trend: ", item.trend_said, "."),
       el("p", "m", joined(item.when, lastRead(item.last_read, now))),
     ];
     const acts = [
       item.dismiss && tapButton("btn", "Dismiss",
         () => press(DISMISS, { ...item.dismiss, how: "worse", back: "home" }, HOME, goneFrom(item.id))),
-      item.reading && send && send.ask && askButton(item.reading),
-      item.reading && send && readRequest(send, "btn"),
+      send && send.ask && askButton(item),
+      send && readRequest(send, "btn"),
     ].filter(Boolean);
     const buttons = acts.length ? el("div", "btns", acts) : null; // a link holds no button: they stand beside it
-    if (!item.reading) return keyed(item.id, el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said)), buttons));
-    if (!buttons) return keyed(item.id, add(way(address("/app/reading", item.reading), "card"), kids));
-    return keyed(item.id, el("div", "card", add(way(address("/app/reading", item.reading), "tap"), kids), buttons));
+    const to = inApp(item);
+    if (!to) return keyed(item.id, el("div", "card", kids, item.links.map((l) => out(l.href, "lnk", l.said)), buttons));
+    if (!buttons) return keyed(item.id, add(way(to, "card"), kids));
+    return keyed(item.id, el("div", "card", add(way(to, "tap"), kids), buttons));
   }
 
   // ---------------------------------------------------------------- dismiss and undo
@@ -1547,8 +1570,9 @@
       const send = i.send;
       const line = row(onward(i), i.title, joined(send && send.said ? send.said : i.who ? "Who: " + i.who : i.sentence, i.when),
         tag(i.tag, i.state));
-      const may = id === "lab" && i.reading && send && send.ask; // a link holds no button: it stands below it
-      return keyed(i.id, may ? el("div", "rowed", line, el("div", "btns", askButton(i.reading))) : line);
+      // a link holds no button: it stands below the line, and so does why there is none
+      const below = send && send.ask ? el("div", "btns", askButton(i)) : whyNone(i.send_why);
+      return keyed(i.id, below ? el("div", "rowed", line, below) : line);
     }));
     return [heading(title, count), count ? list : el("div", "card", el("p", "", calm)),
       more > 0 ? out("/", "lnk", more + " more on the website") : null];
@@ -1931,6 +1955,55 @@
       };
     },
 
+    /** A card that stands for several readings, or for sources that cannot be read. */
+    group(here) {
+      const from = (history.state && history.state.from) || "";
+      const back = from === "/app/lab" ? "/app/lab" : "/app";
+      const page = { title: "Card", tab: back, back };
+      const entry = held.get(HOME);
+      if (!entry) return { ...page, wait: true, main: waitForIt() };
+      const { doc, now } = entry;
+      if (!doc.lanes) return { ...page, main: unmeasured(doc.why) };
+      const found = doc.lanes.flatMap((l) => l.items).find((i) => i.id === here.id);
+      // one reading was left of what was sent to: its own card, which leads to its page
+      if (found && !found.members) return { ...page, main: [pressed(cardKey(here.id), found.send), card(found, now)] };
+      if (!found) {
+        const sent = dispatched.get(cardKey(here.id));
+        const said = sent && sent.phase === "done" && (sent.lost ? "The answer was lost. What the lab has recorded is under Now." : sent.said);
+        return { ...page, main: [said ? set(el("div", "say", said), { role: "status" }) : null,
+          el("div", "card", el("p", "", "This card is not on the list any more.")), way("/app", "btn", "Go to Now")] };
+      }
+      const busy = (key) => (dispatched.get(key) || {}).phase === "sending";
+      const choices = [{ name: found.title, send: found.send, all: found.kind === "group" ? "One agent for all " + found.stands_for + " readings." : "" },
+        ...found.members.filter((m) => m.send).map((m) => ({ name: m.name, send: m.send }))];
+      const picked = asked && choices.find((c) => c.send && c.send.ask && cardKey(c.send.ask.item) === asked.url);
+      if (picked && !busy(asked.url)) return confirmPage(back, asked.url, picked);
+      const open = (send) => () => {
+        askAgent(cardKey(send.ask.item));
+        show();
+      };
+      const asking = () => set(el("p", "hint busy", "Asking the lab\u2026"), { role: "status" });
+      const send = found.send;
+      const key = send && send.ask ? cardKey(send.ask.item) : cardKey(found.id);
+      const bar = busy(key) ? asking() : send && send.ask ? button("btn pri wide", open(send), "Send an agent") : null;
+      const members = found.members.map((m) => {
+        if (m.reading) return keyed(m.reading.source + " " + m.reading.item,
+          row(way(address("/app/reading", m.reading)), m.name, m.sentence, tag(m.tag, m.state)));
+        const own = m.send && m.send.ask ? cardKey(m.send.ask.item) : null;
+        return found.members.length < 2 ? null : keyed("source " + m.name, el("div", "card", tag(m.tag, m.state),
+          el("div", "t", m.name), el("p", "", m.sentence), own ? pressed(own, m.send) : null, sentBox(m.send), foundBox(m.found, now), whyNone(m.send_why),
+          own ? el("div", "btns", busy(own) ? asking() : button("btn", open(m.send), "Send an agent")) : null));
+      });
+      const listed = found.members.filter((m) => m.reading);
+      const more = found.kind === "group" ? found.stands_for - found.members.length : 0;
+      return { ...page, bar, main: [pressed(key, send), tag(found.tag, found.state), el("h2", "t top", found.title),
+        el("p", "", found.sentence), el("p", "m", joined(found.when, lastRead(found.last_read, now))),
+        found.do && el("p", "do", el("b", "", "What to do: "), found.do), found.who && el("p", "do", el("b", "", "Who: "), found.who),
+        sentBox(send), send ? readRequest(send, "btn wide") : null, foundBox(found.found, now), whyNone(found.send_why),
+        listed.length ? rows(members.filter(Boolean)) : members,
+        more > 0 ? el("p", "m", more + " more on the website") : null] };
+    },
+
     reading(here) {
       const back = (history.state && history.state.from) === "/app/lab" ? "/app/lab" : "/app";
       const page = { title: "Reading", tab: back, back };
@@ -1953,12 +2026,13 @@
           : button("btn wide", () => pin(here.source, here.item), label);
       const bar = busy ? set(el("p", "hint busy", "Asking the lab\u2026"), { role: "status" })
         : send && send.ask ? button("btn pri wide", () => {
-          askAgent(here);
+          askAgent(url);
           show();
         }, "Send an agent") : null;
       const data = readingData(here.source, here.item);
       return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
-        sentBox(send), send ? readRequest(send, "btn wide") : null, foundBox(one && one.found, now),
+        sentBox(send), send ? readRequest(send, "btn wide") : null, list.map((r) => whyNone(r.send_why)),
+        foundBox(one && one.found, now),
         doc.sent_said ? el("div", "say g", el("b", "", doc.sent_said)) : null,
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null,
         list.map((one) => [reading(one, now), dismissPart(one, data)]), pinning] };

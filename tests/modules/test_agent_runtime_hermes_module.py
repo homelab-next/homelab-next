@@ -326,6 +326,14 @@ def test_backend_absent_is_the_gateways_typed_answer_and_nothing_else():
     assert not list(validator("runner", "usage_record.schema.json").iter_errors(signal))
 
 
+def test_a_wrong_model_is_a_failed_turn_and_no_absent_backend():
+    """Waiting does not cure a wrong setting: neither the signal nor the outage's exit status."""
+    events = [_err(502), _code("upstream_wrong_model", 502), _turn("error", False)]
+    assert not body.backend_absent(events)
+    assert body.conclude(2, events, 1, "local-abc", False)[1] == body.EXIT_REPORTED
+    assert body.EXIT_CLASSES[body.EXIT_REPORTED] == "TurnFailed"
+
+
 # ------------------------------------------------------------------------------ the refusals
 def _run_body(
     tmp_path,
@@ -337,6 +345,7 @@ def _run_body(
     key="key",
     extra_argv=(),
     extra_creds=None,
+    granted=None,
 ):
     creds, out = tmp_path / "creds", tmp_path / "out"
     creds.mkdir()
@@ -346,7 +355,7 @@ def _run_body(
     (creds / "gateway-key").write_text(key)
     for name, value in (extra_creds or {}).items():
         (creds / name).write_text(value)
-    grants = json.dumps({"servers": GRANTS}).encode()
+    grants = json.dumps({"servers": granted or GRANTS}).encode()
     (tmp_path / "grants.json").write_bytes(grants)
     env = {
         "PATH": os.environ["PATH"],
@@ -439,6 +448,47 @@ def test_the_run_token_is_in_no_argv_or_file_and_is_withheld_from_the_runtimes_t
     ]
 
 
+def test_only_the_brokers_own_servers_are_named_the_runs_inputs():
+    stdio = {"transport": "stdio", "command": "/opt/x/bin/hnx", "args": [], "locality": "non-local"}
+    for kind in body.BROKER_CLIENTS:
+        cfg = body.server_config({**stdio, "kind": kind}, "tp", "/run/credentials/u")
+        assert cfg["env"] == {"CREDENTIALS_DIRECTORY": "/run/credentials/u"}
+        assert "env" not in body.server_config({**stdio, "kind": kind}, "tp")
+    other = {**stdio, "kind": "lake", "env": {"A": "1"}}
+    assert body.server_config(other, "tp", "/run/credentials/u")["env"] == {"A": "1"}
+
+
+STDIO = {"transport": "stdio", "command": "/opt/x/bin/hnx", "args": [], "locality": "non-local"}
+BROKER_GRANTS = {"broker": {**STDIO, "kind": "hnx-broker"}, "other": {**STDIO, "kind": "other"}}
+
+
+@pytest.mark.parametrize("tokens", [{"broker": "run-token-broker"}, {}], ids=["token", "none"])
+def test_a_run_names_its_inputs_to_the_brokers_server_and_not_to_the_runtime(tmp_path, tokens):
+    runtime = 'cp "$HERMES_HOME/config.yaml" {ran}.config; env > {ran}.env\nexit 1\n'
+    given = spec(["broker", "other"])
+    given["credentials"]["run_tokens"] = tokens
+    _run_body(
+        tmp_path,
+        servers=["broker", "other"],
+        runtime=runtime,
+        granted=BROKER_GRANTS,
+        extra_creds={"spec": json.dumps(given)},
+    )
+    servers = json.loads((tmp_path / "ran.config").read_text())["mcp_servers"]
+    want = {"CREDENTIALS_DIRECTORY": str(tmp_path / "creds")} if tokens else None
+    assert servers["broker"].get("env") == want
+    assert "env" not in servers["other"]
+    assert "CREDENTIALS_DIRECTORY" not in (tmp_path / "ran.env").read_text()
+
+
+@pytest.mark.parametrize("server", ["broker", "other"])
+def test_a_grant_that_names_an_inputs_directory_itself_is_refused(tmp_path, server):
+    grant = {**BROKER_GRANTS[server], "env": {"CREDENTIALS_DIRECTORY": "/run/credentials/x"}}
+    p, ran, _ = _run_body(tmp_path, servers=[server], granted={server: grant})
+    assert p.returncode == body.EXIT_REFUSED and "CREDENTIALS_DIRECTORY" in p.stderr, p.stderr
+    assert not ran.exists()
+
+
 def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_path):
     """LL-703: the runtime's output used to be dropped, so a run failed as 'exit status 70' with
     no message. The tails come out bounded and scrubbed, to the body's stderr and to body.log."""
@@ -511,6 +561,36 @@ def test_the_diagnostic_keeps_the_end_of_each_stream_and_drops_control_character
     text = body.diagnostics(2, [], True, out, b"err\x1b[0m", [])
     assert "tail-of-stdout" in text and "\x00" not in text and "\x07" not in text
     assert text.count("A") <= body.DIAG_TAIL
+
+
+@pytest.mark.parametrize("code", ["upstream_auth_failed", "upstream_unavailable"])
+@pytest.mark.parametrize("out, err", [(5000, 0), (0, 5000), (5000, 5000), (10, 5000), (0, 0)])
+def test_the_reason_survives_the_controllers_cut_however_much_the_runtime_wrote(code, out, err):
+    """The controller keeps the last maxErrorExcerpt bytes of the log; the reason is at its start."""
+    go = (ROOT / "orchestrator/internal/runner/agent/agent.go").read_text()
+    n, shift = re.search(r"maxErrorExcerpt\s*=\s*(\d+) << (\d+)", go).groups()
+    kept = int(n) << int(shift)
+    text = body.diagnostics(
+        1, [_err(502), _code(code, 502)], False, ("é" * out).encode(), ("ß" * err).encode(), []
+    )
+    assert len(text.encode()) <= body.DIAG_MAX < kept
+    assert f"status 502, code {code}" in text.encode()[-kept:].decode()
+    assert ("runtime stdout" in text, "runtime stderr" in text) == (out > 0, err > 0)
+    assert text.count("é") >= min(out, 300) and text.count("ß") >= min(err, 300)
+
+
+def test_a_key_the_read_limit_cuts_in_two_leaves_no_end_behind():
+    raw = (FAKE_CREDENTIAL[5:] + "\r" * 1600).encode()
+    raw += b"t" * (body.DIAG_TAIL - len(raw))
+    assert len(raw) == body.DIAG_TAIL
+    text = body.diagnostics(1, [], False, b"", raw, ["another-secret", FAKE_CREDENTIAL])
+    assert text.endswith("ttt") and FAKE_CREDENTIAL[-6:] not in text
+
+
+def test_an_error_code_that_is_no_text_does_not_hide_the_failure():
+    text = body.diagnostics(1, [_err(502), _code("\ud800", 502)], False, b"out", b"", [])
+    assert "the turn did not complete" in text and "status 502, code ?" in text
+    assert text.encode().endswith(b"out")
 
 
 # ------------------------------------------------------------------------------ the plugin

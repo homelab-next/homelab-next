@@ -11,13 +11,20 @@ The points come from a YAML file (``--config`` or ``HNX_FLEET_CONFIG``)::
         token_env: HNX_FLEET_STOP_TOKEN           # or token_file; scope stop (or admin)
         start_token_file: /path/to/admin-token    # or start_token_env; scope admin
         ca_file: /path/to/ca.pem                  # optional
+      broker:
+        socket: /run/hnx-broker/broker.sock       # run as one of its approval relays
+        approver: sso:operator-one                # the manifest approver: issuer:subject
+        stop_file: /etc/hnx-fleet-stop/stop
 
-The controller and the gateway have a stop.  The gateway's ``token_*`` is its fleet stop key and
-its ``start_token_*`` its admin key.  ``broker`` may be listed; it is always reported as not
-covered, and nothing here ever says that the fleet as a whole is stopped.
+The controller, the gateway and the broker each have a stop.  The gateway's ``token_*`` is its
+fleet stop key and its ``start_token_*`` its admin key.  The broker is reached on its socket, so
+its line works on the broker's host, as a user the manifest lists in ``approval_relays``;
+``approver`` is the person stopping or starting.  What is said of the fleet is what the points
+answered: a point that is not listed is named, and nothing is known about it.
 
 Exit codes: 0 every listed point reports what was asked; 1 one does not (or ``--scope all`` with no
-gateway listed, the one point with that scope); 2 usage or configuration.
+gateway listed, the one point with that scope; the controller and the broker are stopped as ever);
+2 usage or configuration.
 """
 
 from __future__ import annotations
@@ -38,22 +45,31 @@ from typing import Any
 
 import yaml
 
+from conformance.protocols.broker import BrokerError
 from homelabnext import _yaml
 from homelabnext._http import check_plaintext, credential_opener, read_bounded
+from homelabnext.broker.client import BrokerClient
 
 __all__ = ["main"]
 
 CONFIG_ENV = "HNX_FLEET_CONFIG"
+#: the closing line when all three points are listed and each answered what was asked
+_ALL = {
+    "stop": "Every point reports stopped. Calls already sent and handlers already running finish "
+    "by themselves.",
+    "start": "Every point reports running.",
+    "status": "Every point answered.",
+}
 STOP_FILE = "/etc/hnx-fleet-stop/stop"
-COVERED = ("controller", "gateway")
-NOT_COVERED = ("broker",)
+COVERED = ("controller", "gateway", "broker")
 _HEALTH = {"gateway": "/healthz"}  # else /health
 #: fleetstop's reasons of a stop its flag has not taken
 _UNSTORED = ("the stop could not be stored", "a stop is being stored")
-_KEYS = frozenset(
+_HTTP_KEYS = frozenset(
     {"url", "stop_file", "ca_file", "token_env", "token_file", "start_token_env",
      "start_token_file"}
 )  # fmt: skip
+_BROKER_KEYS = frozenset({"socket", "approver", "stop_file"})
 _TIMEOUT = 15.0
 _LIMIT = 1 << 16
 
@@ -74,6 +90,8 @@ class Point:
 
     @property
     def where(self) -> str:
+        if self.name == "broker":
+            return "the broker's host"
         return urllib.parse.urlsplit(self.url).hostname or "?"
 
     @property
@@ -91,19 +109,30 @@ def load_points(path: str) -> list[Point]:
         raise ConfigError(f"{path}: needs exactly one key, points, a mapping")
     out: list[Point] = []
     for name, cfg in points.items():
-        if name not in (*COVERED, *NOT_COVERED):
+        if name not in COVERED:
             raise ConfigError(f"{path}: unknown point {name!r}")
-        if not isinstance(cfg, dict) or not set(cfg) <= _KEYS:
-            raise ConfigError(f"{path}: {name}: the keys are {', '.join(sorted(_KEYS))}")
+        keys = _BROKER_KEYS if name == "broker" else _HTTP_KEYS
+        if not isinstance(cfg, dict) or not set(cfg) <= keys:
+            raise ConfigError(f"{path}: {name}: the keys are {', '.join(sorted(keys))}")
         if not all(isinstance(v, str) and v for v in cfg.values()):
             raise ConfigError(f"{path}: {name}: every value is a non-empty string")
+        if name == "broker":
+            if not cfg.get("socket", "").startswith("/"):
+                raise ConfigError(f"{path}: broker: socket is an absolute path")
+            issuer, sep, subject = cfg.get("approver", ":").rpartition(":")
+            bad = not (sep and issuer and subject) or ":" in issuer or "/" in issuer
+            if "approver" in cfg and bad:
+                raise ConfigError(
+                    f"{path}: broker: approver is issuer:subject, the issuer the slug the "
+                    "manifest names (no ':' or '/')"
+                )
+            out.append(Point(name, "", cfg))
+            continue
         url = str(cfg.get("url", "")).rstrip("/")
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
             raise ConfigError(f"{path}: {name}: url must be http(s)://host[:port], no user")
         out.append(Point(name, url, cfg))
-    if not any(p.name in COVERED for p in out):
-        raise ConfigError(f"{path}: lists no point that can be stopped ({', '.join(COVERED)})")
     return out
 
 
@@ -175,10 +204,48 @@ def _describe(doc: Mapping[str, Any]) -> str:
     return (f"stopped ({held})" if held else "stopped") + scope
 
 
+def _broker(point: Point, op: str) -> dict[str, Any]:
+    """The broker's answer to ``op`` (``health``, ``fleet-stop``, ``fleet-start``) on its socket;
+    ValueError says what happened instead."""
+    client = BrokerClient(point.cfg["socket"], timeout_s=_TIMEOUT)
+    fields = {}
+    if op != "health":
+        issuer, _, subject = point.cfg.get("approver", "").partition(":")
+        if not issuer:
+            raise ValueError("no approver is configured")
+        fields["approver"] = {"issuer": issuer, "subject": subject}
+    try:
+        doc = client.request(op, **fields)
+    except BrokerError as exc:
+        reason = getattr(exc, "reason", "") or type(exc).__name__
+        if reason == "transport-error":
+            raise ValueError("not reached (broker socket)") from None
+        raise ValueError(f"{op} refused: {_clean(reason)}") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("fleet_stopped"), bool):
+        raise ValueError(f"{op}: the answer has no fleet_stopped")
+    return doc
+
+
+def _change(point: Point, action: str, scope: str = "agents") -> None:
+    """Ask ``point`` to ``stop`` or ``start``; ``scope`` ``all`` means something to the gateway
+    alone."""
+    if point.name == "broker":
+        _broker(point, f"fleet-{action}")
+        return
+    prefixes = ("", "start_") if action == "stop" else ("start_", "")
+    every_key = action == "stop" and scope == "all" and point.name == "gateway"
+    query = "?scope=all" if every_key else ""
+    _call(point, "POST", f"/admin/fleet/{action}{query}", _token(point, prefixes))
+
+
 def _health(point: Point) -> tuple[dict[str, Any] | None, str]:
     """The health document and its description; NoFleetStop is the caller's to handle."""
     try:
-        doc = _call(point, "GET", _HEALTH.get(point.name, "/health"), None)
+        doc = (
+            _broker(point, "health")
+            if point.name == "broker"
+            else _call(point, "GET", _HEALTH.get(point.name, "/health"), None)
+        )
     except NoFleetStop:
         raise
     except ValueError as exc:
@@ -192,9 +259,8 @@ def _say(line: str) -> None:
 
 def _stop(point: Point, scope: str) -> bool:
     every_key = scope == "all" and point.name == "gateway"
-    path = "/admin/fleet/stop" + ("?scope=all" if every_key else "")
     try:
-        _call(point, "POST", path, _token(point, ("", "start_")))
+        _change(point, "stop", scope)
         problem = ""
     except ValueError as exc:
         problem = str(exc)
@@ -219,6 +285,11 @@ def _stop(point: Point, scope: str) -> bool:
     else:
         _say(f"{point.name}: NOT STOPPED: {problem or state}")
     _say(f"  stop it by hand on {point.where}:  sudo touch {shlex.quote(point.stop_file)}")
+    if point.name == "broker":
+        _say(
+            "  the broker reads that file only where broker_fleet_stop_dir is set; without it:  "
+            "sudo systemctl stop hnx-broker"
+        )
     if every_key:
         _say("  (the stop file stops the agents' keys only: other services' keys are served)")
     return False
@@ -233,7 +304,7 @@ def _no_stop(point: Point, why: str) -> bool:
 
 def _start(point: Point) -> bool:
     try:
-        _call(point, "POST", "/admin/fleet/start", _token(point, ("start_", "")))
+        _change(point, "start")
         problem = ""
     except ValueError as exc:
         problem = str(exc)
@@ -294,16 +365,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         return 2
     act = {"stop": lambda p: _stop(p, args.scope), "start": _start, "status": _status}[args.cmd]
-    results = [act(p) for p in points if p.name in COVERED]  # every point, whatever fails
+    results = [act(p) for p in points]  # every point, whatever fails
     listed = {p.name for p in points}
-    for name in NOT_COVERED:
-        _say(f"{name}: not covered yet: it has no stop" + (" (listed)" if name in listed else ""))
     unasked = [name for name in COVERED if name not in listed]
     for name in unasked:
         _say(f"{name}: not listed, so nothing was asked of it")
-    missing = " and the ".join([*unasked, *NOT_COVERED])
-    _say(f"This says nothing about the {missing}: the fleet as a whole is not covered.")
-    ok = all(results) and not listed & set(NOT_COVERED)
+    ok = all(results)
+    if unasked:
+        _say(f"Nothing is known about the {' and the '.join(unasked)}.")
+    elif ok:
+        _say(_ALL[args.cmd])
     if args.cmd == "stop" and args.scope == "all" and "gateway" not in listed:
         _say("--scope all NOT DONE: only the gateway can refuse other services' keys.")
         ok = False
