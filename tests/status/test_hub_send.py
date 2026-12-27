@@ -323,6 +323,20 @@ def test_a_source_with_no_agent_and_an_ok_item_have_no_button(rig):
     assert "Send an agent" not in rig.page()
 
 
+def test_no_page_and_no_app_document_shows_the_sites_text_for_sent_agents(rig):
+    rig.lab.views["words"]["sent_agents"] = {"all": "SITE-ONLY", "agents": {AGENT: "AGENT-ONLY"}}
+    item = f"source={SOURCE}&item={ITEM_ID}"
+    paths = ("/", "/status.json", f"/hud/list?{item}", f"/hud/list?{item}&send=1",
+             "/app/home.json", f"/app/reading.json?{item}")  # fmt: skip
+    for sent in (False, True):
+        if sent:
+            rig.send()
+        for path in paths:
+            code, _head, body = rig.get(path, APPROVER)
+            assert code == 200, path
+            assert "SITE-ONLY" not in body and "AGENT-ONLY" not in body, path
+
+
 # ---------------------------------------------------------------- the door (ADR decision 10)
 def test_a_foreign_origin_and_a_missing_or_foreign_token_send_nothing(rig):
     form = rig.form()
