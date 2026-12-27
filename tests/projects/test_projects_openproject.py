@@ -607,3 +607,21 @@ def test_verify_signature_is_exact():
     assert verify_signature(b"fake-k", body, sig) and verify_signature(b"fake-k", body, sig.upper().replace("SHA1=", "sha1="))  # fmt: skip
     assert not verify_signature(b"fake-k", body, sig.replace("sha1=", "sha256="))
     assert not verify_signature(b"", body, sig) and not verify_signature(b"fake-k", body, None)
+
+
+def test_the_feed_is_read_in_pages_that_end_between_two_times(op):
+    seed_records(op)
+    s = store_for(op)
+    cursor = s.changes_since(None).cursor
+    made = {s.create("task", f"page {n}").uid for n in range(5)}
+    seen, pages = [], 0
+    while True:
+        got = s.changes_page(cursor, 2)
+        times = {c.at for c in got.changes}
+        rest = s.changes_since(got.cursor).changes
+        assert not times & {c.at for c in rest}, "one time was cut in two"
+        seen += [c.uid for c in got.changes]
+        cursor, pages = got.cursor, pages + 1
+        if len(got.changes) < 2:
+            break
+    assert sorted(seen) == sorted(made) and pages > 1

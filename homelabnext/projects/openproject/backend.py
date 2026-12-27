@@ -277,7 +277,7 @@ class OpenProjectBackend:
             self.client.post(f"{wp_href(wid)}/relations", body)
 
     # ------------------------------------------------------------------ change feed
-    def changes(self, cursor: str | None) -> tuple[list[Change], str]:
+    def changes(self, cursor: str | None, *, limit: int | None = None) -> tuple[list[Change], str]:
         if cursor is None:
             wps = [w for w in self._work_packages(self.setup.work_project) if w.get(self._ext)]
             return [], _cursor(wps, "", set())
@@ -290,14 +290,19 @@ class OpenProjectBackend:
         where = {"updatedAt": ("<>d", [since, ""])} if since else {}
         wps = self._work_packages(self.setup.work_project, where, **params)
         docs = self.load() if wps else {}
-        out = []
-        for wp in wps:
+        out, taken = [], []
+        for wp in sorted(wps, key=lambda w: str(w.get("updatedAt") or "")):
+            # a page ends between two times: packages updated at one time go together
+            full = limit is not None and len(out) >= limit
+            if full and wp.get("updatedAt") != taken[-1].get("updatedAt"):
+                break
+            taken.append(wp)
             if not wp.get(self._ext) or self._kinds.get(_link_id(wp, "type") or -1) is None:
                 continue
             if f"wp:{wp['id']}:v{wp.get('lockVersion', 0)}" in seen:
                 continue
             out.append(self.change_of(wp, docs.get(str(wp[self._ext]))))
-        return out, _cursor(wps, since, seen)
+        return out, _cursor(taken, since, seen)
 
     def change_of(self, wp: Mapping[str, Any], doc: Mapping[str, Any] | None = None) -> Change:
         """The contract change a work package's current state is (``op`` from what it shows);

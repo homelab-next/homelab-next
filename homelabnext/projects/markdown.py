@@ -230,7 +230,7 @@ class MarkdownBackend:
             stamp = max(stamp, prev + dt.timedelta(microseconds=1))
         return f"{stamp.strftime(fmt)}-{ch.uid}-v{ch.version:06d}.json"
 
-    def changes(self, cursor):
+    def changes(self, cursor, *, limit=None):
         self._recover()
         names = self._entries()
         if cursor is None:
@@ -238,17 +238,21 @@ class MarkdownBackend:
         if cursor and not cursor.endswith(".json"):
             raise InvalidField(f"not a cursor of this store: {cursor!r}")
         out = []
+        last = cursor
         self.journal_problems = []
         for n in names:
             if n <= cursor:
                 continue
+            if limit is not None and len(out) >= limit:
+                break
+            last = n
             try:
                 out.append(Change(**json.loads((self.journal / n).read_text(encoding="utf-8"))))
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 self.journal_problems.append(
                     f"{CHANGES}/{n}: not a journal entry ({type(exc).__name__})"
                 )
-        return out, names[-1] if names else cursor
+        return out, last
 
 
 PENDING = ".pending"  # a journal entry written ahead of its item, not yet published

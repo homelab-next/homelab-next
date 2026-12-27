@@ -732,6 +732,12 @@ comes with them.
   The records of one item are folded in order; a state older than the stored one is ignored. A
   closed item the ledger does not hold is recorded only if it was made after what an earlier fold
   read, so a later edit of it is not counted again.
+  A caller reads each source a page of at most `PAGE_RECORDS` (15) records at a time
+  (`changes_page(cursor, limit)`; `Feed(..., more=)` is true for a full page): a page fits a batch, so the cursor moves
+  at every fold and only that page's items are held back from the caps. A projects item is taken
+  as new when its uid is newer than what was last read to the end, less one hour for two clocks
+  that disagree; within that hour it may be counted twice. A finished-job event delivered twice,
+  after its run left the warm tier, counts twice.
 - **Retention.** A closed item moves from its open key to `warm-`, with a class set by code:
   `count` for one that completed and never reopened, else `keep`. Past the warm cap, `count`
   entries go first, oldest first, into `rollup-` counts, then `keep` ones into `exc-` lines. Past

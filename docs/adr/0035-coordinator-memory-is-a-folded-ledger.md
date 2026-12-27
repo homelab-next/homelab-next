@@ -385,12 +385,14 @@ Where the build differs from the text above:
 - The closed items among a fold's own records, and those of a source that was not read, stay in
   the warm tier: a later fold may read them again and would count them twice. The tier can be over
   its cap by that much, and the fold says so.
-  While a tier is over its cap, the records get 40% of a batch, so that removals have room.
+  A caller therefore reads a source a page at a time (`ProjectStore.changes_page`,
+  which the projects capability contract does not require), so that this is at most one page.
 - A backend may report "closed" for any later edit of a closed item. A closed item the ledger does
-  not hold is therefore recorded only if its uid is newer than the newest record an earlier fold
-  read (the `cursor-seen-projects` key). This takes the clock that makes uids and the source's clock
-  to agree. A run has no such time: a finished-job event delivered twice, after its run has left the
-  warm tier, is counted twice.
+  not hold is therefore recorded only if its uid is newer than the newest record time an earlier
+  fold had read to the end of the feed (`cursor-seen-projects`, never later than that fold's
+  clock), less one hour for two clocks that disagree. Within that hour it can be counted twice. A
+  run has no such time: a finished-job event delivered twice, after its run has left the warm
+  tier, is counted twice.
 - A closed item read again with another end, and no open state between, replaces the warm value
   as `keep`.
 

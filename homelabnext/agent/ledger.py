@@ -11,7 +11,10 @@ the store reports as ``dropped`` (decisions 10 and 14) is not written, and the c
 
 **Sources read here:** the projects change feed (``changes_since``) and the data of finished-job
 events (``homelabnext.agent.job.finished``, as the telemetry store keeps it). The caller reads them
-and hands over each one's records with the cursor that follows them.
+and hands over each one's records with the cursor that follows them, **a page at a time**: at most
+:data:`PAGE_RECORDS` records of a source (``changes_page(cursor, PAGE_RECORDS)``), so that
+a page fits a batch, the cursor moves at every fold and only that page's items stay protected from
+the caps.
 
 **Not read yet:** the profiles' ``report_result``\\ s and the broker's audit trail. So a value's
 assigned profile (for a work item), last report and ``blocked_on`` are null.
@@ -33,8 +36,11 @@ older than the stored one is ignored and counted.
 
 **One close, counted once.** A record says an item is closed, not always that it closed now (an
 edit of a closed item looks the same). A closed item the ledger does not hold is recorded only if
-its uid was made after the newest record of an earlier fold, ``cursor-seen-projects``: everything
-older was read then, and was either open (and so still held) or counted. A first fold records all.
+its uid was made after ``cursor-seen-projects`` less :data:`SEEN_SKEW`: the newest record time of
+an earlier fold that had read the feed to its end, never later than that fold's ``now``.
+Everything older was read then, and was either open (and so still held) or counted. A first fold
+records all. Within the allowance for two clocks that disagree an item is recorded, since counting
+one twice does less harm than losing one.
 
 **What a batch cannot hold is counted.** A batch has at most :data:`~homelabnext.agent.memory.
 MAX_UPDATES` updates. A source with items left over keeps its old cursor (:attr:`Batch.held`), so
@@ -66,6 +72,7 @@ from .memory import MAX_UPDATES, MemoryStore
 
 __all__ = [
     "FIELDS",
+    "PAGE_RECORDS",
     "SCOPE",
     "Batch",
     "Caps",
@@ -77,8 +84,11 @@ __all__ = [
 ]
 
 SCOPE = "fleet-ledger"
-#: the part of a batch the records get while a tier is over its cap
-ITEM_SHARE_PERCENT = 40
+#: the most records of one source a fold should be given: two such pages fit a batch when each
+#: item takes two updates, as a close does
+PAGE_RECORDS = 15
+#: how far the clock that makes uids and the source's clock may disagree
+SEEN_SKEW = timedelta(hours=1)
 #: the newest record time read from the projects feed; a cursor key, so it is never shown
 SEEN = "cursor-seen-projects"
 _STAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z")
@@ -116,6 +126,8 @@ class Feed:
 
     records: Sequence[Any]
     cursor: str
+    #: this page is full and the source may have more
+    more: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,6 +156,12 @@ class Batch:
     def lines(self) -> tuple[str, ...]:
         """One line for each kind of removal, each tier over its cap and what was not taken."""
         out = [_REMOVALS[kind].format(n=n) for kind, n in sorted(self.removed.items()) if n]
+        if self.unrecorded:
+            out.append(f"{self.unrecorded} closed items were read before and not recorded again")
+        if self.deferred:
+            out.append(f"{self.deferred} items did not fit and will be read again")
+        if self.refused:
+            out.append(f"{self.refused} records have no id of the exact form and were refused")
         for tier, held, cap in self.over:
             why = " (open items are never removed)" if tier == "hot" else ""
             out.append(f"{tier} tier: {held} entries, over its cap of {cap}{why}")
@@ -307,6 +325,7 @@ def fold(
     utc = now.astimezone(UTC)
     stamp = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     latest = (utc + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    present = f"{stamp[:-1]}.000000Z"
     seen = entries.get(SEEN)
     if seen is not None and _instant(seen) is None:
         raise LedgerError(f"{SEEN} is not a time; nothing was folded")
@@ -315,10 +334,12 @@ def fold(
         for name, feed, read in (("jobs", jobs, _job_item), ("projects", projects, _project_item))
         if feed is not None
     ]
+    since = datetime.fromisoformat(_instant(min(seen, present))) - SEEN_SKEW if seen else None
     items: dict[str, list[_Item]] = {}
     cursors: dict[str, str] = {}
     read_sources: set[str] = set()
     newest = seen
+    caught_up = True
     refused = 0
     for name, feed, read in feeds:
         if feed.cursor == "" and not feed.records:
@@ -326,6 +347,8 @@ def fold(
         if not (isinstance(feed.cursor, str) and _CURSOR.fullmatch(feed.cursor)):
             raise LedgerError(f"the cursor of {name} is not a position; nothing was folded")
         read_sources.add(name)
+        if name == "projects":
+            caught_up = not feed.more
         if entries.get(f"cursor-{name}") != feed.cursor:
             cursors[name] = feed.cursor
         for record in feed.records:
@@ -336,7 +359,10 @@ def fold(
             items.setdefault(item.key, []).append(item)
             at = _instant(record.at) if name == "projects" else None
             if at and item.at and (newest is None or at > newest):
-                newest = at
+                newest = min(at, present)
+
+    if not caught_up:  # part of the feed is unread: what is older than its end is not yet known
+        newest = seen
 
     def may_leave(key: str) -> bool:
         return source_of(key) in read_sources and key.split("-", 1)[1] not in items
@@ -348,11 +374,6 @@ def fold(
     wanted = {k for k in nominated if isinstance(k, str)}
     # the cursors take their places first: a full batch still moves every source it finishes
     room = MAX_UPDATES - len(cursors) - (newest != seen)
-    # over a cap with something that may leave, the records get the smaller part, so that a
-    # source that is never finished cannot fill every batch and leave no room for a removal
-    over_cap = len(plan.keys("warm-")) > caps.warm or len(plan.keys("exc-", "rollup-")) > caps.cold
-    may = over_cap and any(may_leave(k) for k in plan.keys("warm-", "exc-"))
-    share = room * ITEM_SHARE_PERCENT // 100 if may else room
     held: set[str] = set()
     deferred = unrecorded = ignored = honoured = nominations_over = 0
     ordered = {key: sorted(found, key=lambda i: i.order) for key, found in items.items()}
@@ -374,8 +395,8 @@ def fold(
             if now_held and _older(item.value["updated_at"], now_held["updated_at"]):
                 ignored += 1
                 continue
-            new = item.source != "projects" or seen is None
-            new = new or uid_time(item.value["id"]) > datetime.fromisoformat(_instant(seen))
+            new = item.source != "projects" or since is None
+            new = new or uid_time(item.value["id"]) > since
             allowed = honoured < caps.nominations
             moved = _moves(trial, item, stamp, allowed and key in wanted, new)
             if moved is None:
@@ -392,7 +413,7 @@ def fold(
         changes = {k: trial.get(k) for k in touched}
         if not any(plan.cost(k, v) for k, v in changes.items()):
             continue
-        if held or plan.size(changes) > share:
+        if held or plan.size(changes) > room:
             deferred += 1
             held.add(states[0].source)
             continue
