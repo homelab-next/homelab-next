@@ -10,6 +10,7 @@ sidecar and the lake writer's row check.
 from __future__ import annotations
 
 import contextlib
+import errno
 import http.client
 import importlib.machinery
 import importlib.util
@@ -153,10 +154,10 @@ class StubIndexer:
 
     def add(self, index, *docs, uuid="u1"):
         s = self.shard.setdefault(
-            index, {"uuid": uuid, "docs": [], "visible": 0, "next": 0, "unsynced": 0}
+            index, {"uuid": uuid, "kept": [], "visible": 0, "next": 0, "unsynced": 0}
         )
         for d in docs:
-            s["docs"].append(
+            s["kept"].append(
                 {
                     "_index": index,
                     "_id": f"{index[-6:]}-{s['next']}",
@@ -168,7 +169,7 @@ class StubIndexer:
 
     def lose(self, index, last):
         s = self.shard[index]
-        s["docs"], s["next"] = s["docs"][:-last], s["next"] - last
+        s["kept"], s["next"] = s["kept"][:-last], s["next"] - last
 
     def addresses(self):
         return {"001": (DOC1 + ".10")}
@@ -198,7 +199,7 @@ class StubIndexer:
             raise feed.Unavailable("a partial answer")
         s = self.shard[index]
         return [
-            d for d in s["docs"] if after < d["_seq_no"] <= upto and d["_seq_no"] < s["visible"]
+            d for d in s["kept"] if after < d["_seq_no"] <= upto and d["_seq_no"] < s["visible"]
         ][:size]
 
 
@@ -608,6 +609,13 @@ class TestHttp(unittest.TestCase):
             self.answer = (200, odd)
             with pytest.raises(feed.Unavailable):  # counted and said, and the reader goes on
                 self.ix.alerts(0)
+
+    def test_an_answer_past_the_page_limit_is_not_taken(self):
+        self.answer = (200, b'{"hits":{"hits":[]}}' + b" " * 100)
+        with mock.patch.object(feed, "PAGE_BYTES", 50):
+            with pytest.raises(feed.TooLarge):
+                self.ix.page("i", "0", -1, 5, 10)
+            assert self.ix.page("i", "0", -1, 5, 1) == []  # one event is read whatever its size
 
     def test_deleted_is_404_only(self):
         self.answer = (404, b"{}")
@@ -1276,6 +1284,171 @@ class TestRows(unittest.TestCase):
         assert SECRET not in json.dumps(self.rows(hit, "vector/siem-alerts"), default=str)
 
 
+class FullDisk:
+    """An output file whose next write takes a part of the line and then fails, as a full disk does."""
+
+    def __init__(self, real, after: int):
+        self.real, self.after = real, after
+
+    def write(self, data):
+        if self.after:
+            self.after -= 1
+            return self.real.write(data)
+        self.real.write(bytes(data[: len(data) // 2]))
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+class TestDiskFull(Case):
+    """Nothing is moved past, nothing stays half, nothing is there twice."""
+
+    def lines(self, name="archives"):
+        data = (self.dir / f"out/{name}/{name}.json").read_bytes()
+        assert data.endswith(b"\n") or not data
+        return [json.loads(x)["id"] for x in data.splitlines()]
+
+    def test_a_write_that_fails_inside_a_page_leaves_no_half_line_and_no_repeat(self):
+        self.ix.add(EV, *(event(n) for n in range(7)))
+        r = self.reader(page=3)
+        out = r.files["wazuh-events-v5-"]
+        real = out.f
+        out.f = FullDisk(real, after=4)  # the second line of the second page
+        with pytest.raises(OSError, match="No space"):
+            r.poll()
+        assert self.lines() == ["ev-0", "ev-1", "ev-2"]
+        assert (r.position[f"{EV}/0"]["seq"], r.counts["archives.json"]) == (2, 3)
+        out.f = real
+        r.poll()
+        assert self.lines() == [f"ev-{n}" for n in range(7)]
+        assert r.counts["archives.json"] == 7
+
+    def test_a_position_that_cannot_be_saved_takes_the_page_back_also_over_a_restart(self):
+        self.ix.add(EV, *(event(n) for n in range(5)))
+        r = self.reader(page=2)
+        real, calls = feed.save, []
+
+        def full(path, doc):
+            calls.append(1)
+            if len(calls) == 3:  # the look, the first page, then this
+                raise OSError(errno.ENOSPC, "No space left on device")
+            real(path, doc)
+
+        with mock.patch.object(feed, "save", full), pytest.raises(OSError, match="No space"):
+            r.poll()
+        assert self.lines() == ["ev-0", "ev-1"]
+        self.reader(page=2).poll()
+        assert self.lines() == [f"ev-{n}" for n in range(5)]
+
+    def test_a_save_that_failed_after_the_file_was_replaced_keeps_its_lines(self):
+        self.ix.add(EV, *(event(n) for n in range(4)))
+        r = self.reader(page=2)
+        real, calls = feed.save, []
+
+        def late(path, doc):
+            real(path, doc)
+            calls.append(1)
+            if len(calls) == 2:  # the first page's: on disk, then the directory's fsync fails
+                raise OSError(errno.EIO, "I/O error")
+
+        with mock.patch.object(feed, "save", late), pytest.raises(OSError, match="I/O"):
+            r.poll()
+        self.reader(page=2).poll()
+        assert self.lines() == [f"ev-{n}" for n in range(4)]
+
+    def test_a_monitors_alert_is_written_once_when_its_save_failed(self):
+        self.ix.add(EV)
+        self.ix.monitors = [monitor(1), monitor(2, state="ERROR")]
+        r = self.reader()
+        full = OSError(errno.ENOSPC, "No space left on device")
+        real = feed.save
+        with (
+            mock.patch.object(
+                feed,
+                "save",
+                lambda p, d: real(p, d) if not d["alerts"]["seen"] else (_ for _ in ()).throw(full),
+            ),
+            pytest.raises(OSError, match="No space"),
+        ):
+            r.poll()
+        assert (self.lines("alerts"), r.counts["monitor_alerts"], r.counts["monitor_errors"]) == (
+            [],
+            0,
+            0,
+        )
+        with redirect_stderr(io.StringIO()):
+            r.poll()
+        assert self.lines("alerts") == ["al-1"]
+        assert r.counts["monitor_errors"] == 1
+
+    def test_the_loop_waits_longer_each_time_counts_it_and_recovers(self):
+        self.ix.add(EV, *(event(n) for n in range(4)))
+        r = self.reader(page=2)
+        out, metrics_file = r.files["wazuh-events-v5-"], self.dir / "r.prom"
+        real = out.f
+        out.f = FullDisk(real, after=0)
+        waits, seen = [], []
+
+        def wait(seconds):
+            waits.append(seconds)
+            seen.append(metrics(metrics_file))
+            if len(waits) < 10:
+                out.f = FullDisk(real, after=0)
+            else:
+                out.f = real
+            if len(waits) == 11:
+                r.stop.set()
+
+        r.stop.wait = wait
+        with redirect_stderr(io.StringIO()) as said:
+            r.run(2.0, metrics_file)
+        assert waits == [4, 8, 16, 32, 64, 128, 256, 300, 300, 300, 2.0]
+        assert seen[-1]["siem_index_reader_write_errors_total"] == 10
+        assert seen[0]["siem_index_reader_checked_timestamp_seconds"] == 0
+        assert "errno 28" in said.getvalue()
+        assert self.lines() == [f"ev-{n}" for n in range(4)]
+
+
+class TestLongPass(Case):
+    def test_the_metrics_are_written_while_a_pass_runs(self):
+        self.ix.add(EV, *(event(n) for n in range(6)))
+        r = self.reader(page=2)
+        r.metrics_path, seen = self.dir / "r.prom", []
+        real = r.publish
+        r.publish = lambda path: (real(path), seen.append(metrics(path)))
+        with mock.patch.object(feed, "PUBLISH", 0):
+            r.poll()
+        assert len(seen) == 3
+        assert seen[0]["siem_index_reader_checked_timestamp_seconds"] > 0
+        assert seen[0]["siem_index_reader_complete_pass_timestamp_seconds"] == 0
+        assert r.complete > 0
+
+    def test_they_are_written_at_most_every_fifteen_seconds(self):
+        self.ix.add(EV, *(event(n) for n in range(6)))
+        r = self.reader(page=1)
+        r.metrics_path, seen = self.dir / "r.prom", []
+        r.publish = lambda path: (seen.append(1), setattr(r, "_published", time.monotonic()))
+        r.poll()
+        assert len(seen) == 1
+
+    def test_a_page_too_large_to_hold_is_asked_for_smaller_and_nothing_is_skipped(self):
+        self.ix.add(EV, *(event(n) for n in range(9)))
+        real, asked = self.ix.page, []
+
+        def page(index, shard, after, upto, size):
+            asked.append(size)
+            if size > 2:
+                raise feed.TooLarge
+            return real(index, shard, after, upto, size)
+
+        self.ix.page = page
+        r = self.reader(page=8)
+        assert r.poll() == 9
+        assert self.ids() == [f"ev-{n}" for n in range(9)]
+        assert asked == [8, 4, 2, 2, 2, 2, 2]
+
+
 def _openssl(folder: Path, *args: str) -> None:
     subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True)
 
@@ -1357,6 +1530,7 @@ def test_the_certificates_the_role_makes_are_accepted_and_the_name_is_still_chec
 
     server = HTTPServer((LOOPBACK, 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
     server.socket = context.wrap_socket(server.socket, server_side=True)
     server.handle_error = lambda *a: None

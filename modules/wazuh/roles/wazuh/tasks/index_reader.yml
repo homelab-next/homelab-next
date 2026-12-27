@@ -12,6 +12,37 @@
       changed_when: false
       when: not ansible_check_mode
 
+    # root changes owner and mode below in places the reader's and the manager's accounts write in: a link there
+    # would hand them any file of the host
+    - name: Look for links where another account can write
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+        follow: false
+      loop:
+        - {path: "{{ wazuh_index_reader_state_dir }}"}
+        - {path: "{{ wazuh_index_reader_out }}/alerts"}
+        - {path: "{{ wazuh_index_reader_out }}/archives"}
+        - {path: "{{ wazuh_index_reader_out }}/alerts/alerts.json"}
+        - {path: "{{ wazuh_index_reader_out }}/archives/archives.json"}
+        - {path: "{{ wazuh_index_reader_metrics_dir }}"}
+        - {path: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"}
+        # this one is a link of ours, to one place only
+        - path: "{{ wazuh_textfile_dir }}/siem_index_reader.prom"
+          to: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"
+      loop_control:
+        label: "{{ item.path }}"
+      register: wazuh_index_reader_paths
+
+    - name: Refuse a link that root would follow
+      ansible.builtin.assert:
+        that: not (item.stat.islnk | default(false)) or item.stat.lnk_target == item.item.to | default('')
+        fail_msg: >-
+          siem: {{ item.item.path }} is a link to {{ item.stat.lnk_target | default('') }}, where the index
+          reader's role expects a file or folder of its own. Find out who made it, remove it, converge again
+      loop: "{{ wazuh_index_reader_paths.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
     - name: Create the reader's group
       ansible.builtin.group:
         name: "{{ wazuh_index_reader_user }}"
@@ -36,6 +67,7 @@
         owner: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed and item.owner != 'root' else item.owner }}"
         group: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed and item.group != 'root' else item.group }}"
         mode: "{{ item.mode }}"
+        follow: false
       loop:
         - {path: "{{ wazuh_index_reader_libexec }}", owner: root, group: root, mode: "0755"}
         - {path: "{{ wazuh_index_reader_dir }}", owner: root, group: root, mode: "0700"}
@@ -54,6 +86,7 @@
         owner: "{{ wazuh_index_reader_user }}"
         group: "{{ wazuh_index_reader_user }}"
         recurse: true
+        follow: false
       when: not ansible_check_mode
 
     - name: Look for the two files of an earlier run or an earlier manager
@@ -68,6 +101,7 @@
         owner: "{{ wazuh_index_reader_user }}"
         group: "{{ wazuh_manager_gid }}"
         mode: "0640"
+        follow: false
       loop: "{{ wazuh_index_reader_old.results }}"
       loop_control:
         label: "{{ item.item }}"
@@ -156,6 +190,7 @@
         group: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed else wazuh_index_reader_user }}"
         mode: "0644"
         force: false
+        follow: false
 
     # the reader replaces its file in one move, which it may do in a folder of its own only; the exporter follows the link
     - name: Show the metrics file to the node exporter
@@ -163,6 +198,7 @@
         src: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"
         dest: "{{ wazuh_textfile_dir }}/siem_index_reader.prom"
         state: link
+        follow: false
         force: "{{ ansible_check_mode }}"
 
     - name: Write the reader's unit

@@ -289,10 +289,15 @@ earlier form).
   that CA carries no key usage extension, and it is never made again.
 - **Position.** It keeps the indexer's write number (`_seq_no`) per shard, saved after the lines are on disk: a
   crash repeats lines and drops none. Events the indexer deletes before they were read are counted as lost.
+- **Full disk.** A write of lines or position that fails takes its page out of the file again; the reader waits,
+  longer each time up to five minutes, and reads it again. It counts them in `..._write_errors_total`.
+- **Memory.** A page is 2000 events; an answer over 32 MiB is asked for again with half as many.
+- **Links.** The role refuses a link where it would change an owner in a folder another account writes in.
 - **Delay.** Up to five seconds (the indexer's disk sync) plus the two-second interval. Indices that sync every five
   seconds can lose acknowledged events when the indexer is killed; that is the product's setting, not the reader's.
 - **Size.** A stream takes at most (keep + 1) times the limit plus one page of lines. The alert sender follows the
-  renamed files. For the log pipeline set `vector_siem_alerts_file: alerts/alerts*.json` and
+  renamed files. A catch-up larger than keep x limit deletes renamed files the log pipeline may not have read, so before
+  switching on with a large backlog raise `wazuh_index_reader_keep`. For the log pipeline set `vector_siem_alerts_file: alerts/alerts*.json` and
   `vector_siem_archives_file: archives/archives*.json` ([vector](../vector/README.md#the-manager-renames-its-files)).
 - **Counting rules** are monitors in version 5. Name each monitor with the 4.x number first
   (`900101 many failed logins`) and turn `plugins.alerting.alert_history_enabled` on.
@@ -304,7 +309,7 @@ earlier form).
 - **Alerts.** It writes `siem_index_reader_*`; `prometheus_alert_siem_index_reader` turns the six rules on
   ([prometheus](../prometheus/README.md#siem-index-reader-alerts)). The liveness check and the health hook still call
   an `alerts.json` not written for `wazuh_alerts_max_age_seconds` stale.
-- **Order at an upgrade.** The reader first, until its first pass is through (`..._checked_timestamp_seconds` above
+- **Order at an upgrade.** The reader first, until its first pass is through (`..._complete_pass_timestamp_seconds` above
   0, no `..._alerts_unavailable_total`), then the alert sender with `wazuh_alert_sender_from_end: true`, so that
   what the first pass read is not sent.
 - **Switched off**, the reader stops before the stack changes; its unit, programs, password, indexer account and Linux

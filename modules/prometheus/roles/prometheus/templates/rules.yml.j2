@@ -305,13 +305,13 @@ groups:
   - name: hnx-siem-index-reader
     rules:
       - alert: SiemIndexReaderStopped
-        expr: time() - siem_index_reader_checked_timestamp_seconds > 600
+        expr: time() - siem_index_reader_checked_timestamp_seconds > 600 or absent(siem_index_reader_checked_timestamp_seconds)
         for: 5m
         labels:
           severity: critical
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} the SIEM's index reader has not looked at the indexer for over 10 minutes: nothing reaches the alert sender or the log pipeline; look at the journal of its service"
+          summary: "{{ $labels.instance }} the SIEM's index reader has not looked at the indexer for over 10 minutes, or reports nothing at all: nothing reaches the alert sender or the log pipeline; look at the journal of its service"
 {% endraw %}
       - alert: SiemIndexReaderNoNewEvent
         expr: time() - siem_index_reader_last_event_timestamp_seconds > 900
@@ -349,12 +349,14 @@ groups:
           summary: "{{ $labels.instance }} the indexer keeps failing to answer the SIEM's index reader: one index may stand still while the rest is read; its journal says which"
 {% endraw %}
       - alert: SiemIndexReaderOddData
-        expr: increase(siem_index_reader_not_converted_total[1d]) > 0 or increase(siem_index_reader_read_again_total[1d]) > 0 or increase(siem_index_reader_monitor_errors_total[1d]) > 0
+        # the second half catches a counter that is above 0 when first seen, which increase() does not
+        expr: >-
+          increase(siem_index_reader_not_converted_total[1h]) > 0 or (siem_index_reader_not_converted_total > 0 unless siem_index_reader_not_converted_total offset 1h) or increase(siem_index_reader_read_again_total[1h]) > 0 or (siem_index_reader_read_again_total > 0 unless siem_index_reader_read_again_total offset 1h) or increase(siem_index_reader_monitor_errors_total[1h]) > 0 or (siem_index_reader_monitor_errors_total > 0 unless siem_index_reader_monitor_errors_total offset 1h) or increase(siem_index_reader_write_errors_total[1h]) > 0 or (siem_index_reader_write_errors_total > 0 unless siem_index_reader_write_errors_total offset 1h)
         labels:
           severity: warning
         annotations:
 {% raw %}
-          summary: "{{ $labels.instance }} the SIEM's index reader wrote a document without its text, read an index again, or met a monitor in error; its journal says which"
+          summary: "{{ $labels.instance }} the SIEM's index reader wrote a document without its text, read an index again, met a monitor in error or could not write to disk; its journal says which"
 {% endraw %}
 {% endif %}
   # Retro hunt (module retro-hunt, textfile metrics hnx_retro_*): a value that became known late was found in what

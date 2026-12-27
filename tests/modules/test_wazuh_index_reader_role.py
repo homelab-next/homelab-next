@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -131,6 +132,7 @@ def test_the_alert_rules_name_only_metrics_the_reader_writes(tmp_path):
     read.discard("siem_index_reader_")  # the comment's `siem_index_reader_*`
     assert read and read <= written, read - written
     assert written - read == {
+        "siem_index_reader_complete_pass_timestamp_seconds",  # the README's order at an upgrade
         "siem_index_reader_lines_total",
         "siem_index_reader_monitor_alerts_total",
     }
@@ -278,3 +280,124 @@ def test_an_account_that_cannot_be_removed_fails_the_run_and_keeps_the_means(tmp
     assert r.returncode != 0
     assert "HTTP 503" in r.stdout and ADMIN not in r.stdout + r.stderr
     assert helper.exists() and (tmp_path / "etc").exists()
+
+
+#: a group this account can give a file to without root (none: the real change of owner cannot be made here)
+OTHER_GROUPS = [g for g in os.getgroups() if g != os.getgid()]
+
+
+def _victim(tmp: Path) -> Path:
+    """A file only its owner may read, of the kind a link would be aimed at."""
+    victim = tmp / "victim"
+    victim.write_text("secret\n")
+    victim.chmod(0o600)
+    return victim
+
+
+def _seen(path: Path) -> tuple[int, int, int]:
+    s = path.stat()
+    return s.st_uid, s.st_gid, s.st_mode & 0o7777
+
+
+def _planted(tmp: Path, where: str, target: Path) -> None:
+    (tmp / where).parent.mkdir(parents=True, exist_ok=True)
+    (tmp / where).symlink_to(target)
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.parametrize(
+    "where",
+    [
+        "data/manager/logs/alerts/alerts.json",
+        "data/manager/logs/archives",
+        "state",
+        "metrics",
+        "metrics/siem_index_reader.prom",
+        "textfile/siem_index_reader.prom",
+    ],
+)
+def test_a_link_where_another_account_writes_is_refused(tmp_path, where):
+    # a place for a folder is aimed at a folder
+    if where.endswith(("archives", "state", "metrics")):
+        victim = tmp_path / "victim.d"
+        victim.mkdir(mode=0o700)
+    else:
+        victim = _victim(tmp_path)
+    before = _seen(victim)
+    _planted(tmp_path, where, victim)
+    r = run_role(
+        tmp_path, "wazuh", "index_reader", _vars(tmp_path, **{P + "enabled": True}), ENV,
+        check=True,
+    )  # fmt: skip
+    assert r.returncode != 0 and "is a link to" in r.stdout, r.stdout + r.stderr
+    assert _seen(victim) == before
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.skipif(os.getuid() == 0, reason="root's state directory reads as already handed over")
+def test_switching_off_refuses_a_link_before_it_hands_anything_on(tmp_path):
+    _installed(tmp_path)
+    (tmp_path / "units" / UNIT).unlink()  # nothing for systemctl to do
+    victim = _victim(tmp_path)
+    (tmp_path / "data/manager/logs/alerts/alerts.json").unlink()
+    _planted(tmp_path, "data/manager/logs/alerts/alerts.json", victim)
+    before = _seen(victim)
+    r = run_role(tmp_path, "wazuh", "index_reader_off", _vars(tmp_path), ENV)
+    assert r.returncode != 0 and "is a link to" in r.stdout, r.stdout + r.stderr
+    assert "Hand the two streams" not in r.stdout
+    assert _seen(victim) == before
+
+
+def _role_task(file: str, name: str) -> dict:
+    return next(t for top in _yaml("tasks", file) for t in _flat(top) if t["name"].startswith(name))
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+@pytest.mark.skipif(not OTHER_GROUPS, reason="needs a second group to give files to")
+@pytest.mark.parametrize("follow", [False, True])
+def test_the_hand_overs_change_a_link_and_never_what_it_points_to(tmp_path, follow):
+    """The role's own tasks, for real, with a group of this account in place of the other accounts.
+    With ``follow`` put back to true the victim changes: the run does reach the links."""
+    group = OTHER_GROUPS[0]
+    victim = _victim(tmp_path)
+    for where in ("state/entry", "logs/alerts/entry", "logs/alerts/alerts.json"):
+        _planted(tmp_path, where, victim)
+    (tmp_path / "logs/archives").mkdir()
+    before = _seen(victim)
+    names = [
+        ("index_reader.yml", "Give the state directory"),
+        ("index_reader.yml", "Give the two files"),
+        ("index_reader_off.yml", "Hand the two streams"),
+        ("index_reader_off.yml", "Hand the position"),
+    ]
+    tasks = []
+    for file, name in names:
+        task = _role_task(file, name)
+        args = task["ansible.builtin.file"]
+        assert args["follow"] is False, name
+        args |= {"owner": os.getuid(), "group": group, "follow": follow}
+        tasks.append(task | {"when": "item.stat.exists" if "two files" in name else True})
+    play = [{
+        "hosts": "localhost",
+        "gather_facts": False,
+        "vars": _vars(tmp_path)
+        | {
+            P + "out": str(tmp_path / "logs"),
+            P + "old": {"results": [{"item": "alerts", "stat": {"exists": True}}]},
+            P + "streams": {"results": [{"item": "alerts", "stat": {"exists": True}}]},
+        },
+        "tasks": tasks,
+    }]  # fmt: skip
+    (tmp_path / "play.yml").write_text(yaml.safe_dump(play))
+    r = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", "-c", "local", "play.yml"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    if follow:
+        # the single-file task refuses nothing and reaches through; the victim has the group now
+        assert _seen(victim)[1] == group, r.stdout + r.stderr
+    else:
+        assert _seen(victim) == before, r.stdout + r.stderr
+        assert (tmp_path / "state").stat().st_gid == group  # the tasks did run

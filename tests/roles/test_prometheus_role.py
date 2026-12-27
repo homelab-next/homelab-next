@@ -2519,13 +2519,16 @@ tests:
       - {series: 'siem_index_reader_lost_total{instance="s"}', values: '0x20 1x30'}
       - {series: 'siem_index_reader_lost_total{instance="q"}', values: '3x50'}
       - {series: 'siem_index_reader_alerts_unavailable_total{instance="q"}', values: '2x50'}
+      # above 0 from its first sample, and one that stays 0
+      - {series: 'siem_index_reader_write_errors_total{instance="s"}', values: '_x20 3x200'}
+      - {series: 'siem_index_reader_write_errors_total{instance="q"}', values: '0x200'}
     alert_rule_test:
       - {eval_time: 24m, alertname: SiemIndexReaderStopped, exp_alerts: []}
       - eval_time: 27m
         alertname: SiemIndexReaderStopped
         exp_alerts:
           - exp_labels: {severity: critical, instance: s}
-            exp_annotations: {summary: "s the SIEM's index reader has not looked at the indexer for over 10 minutes: nothing reaches the alert sender or the log pipeline; look at the journal of its service"}
+            exp_annotations: {summary: "s the SIEM's index reader has not looked at the indexer for over 10 minutes, or reports nothing at all: nothing reaches the alert sender or the log pipeline; look at the journal of its service"}
       - {eval_time: 20m, alertname: SiemIndexReaderLost, exp_alerts: []}
       - eval_time: 22m
         alertname: SiemIndexReaderLost
@@ -2534,6 +2537,24 @@ tests:
             exp_annotations: {summary: "s the indexer deleted events before the SIEM's index reader had read them, or it cannot tell: they do not come back; its journal says which index"}
       - {eval_time: 40m, alertname: SiemIndexReaderCountingRulesSilent, exp_alerts: []}
       - {eval_time: 40m, alertname: SiemIndexReaderNoNewEvent, exp_alerts: []}
+      - {eval_time: 19m, alertname: SiemIndexReaderOddData, exp_alerts: []}
+      - eval_time: 22m
+        alertname: SiemIndexReaderOddData
+        exp_alerts: &odd
+          - exp_labels: {severity: warning, instance: s}
+            exp_annotations: {summary: "s the SIEM's index reader wrote a document without its text, read an index again, met a monitor in error or could not write to disk; its journal says which"}
+      - {eval_time: 100m, alertname: SiemIndexReaderOddData, exp_alerts: []}
+  - name: no reader reports at all
+    interval: 1m
+    input_series:
+      - {series: 'up{instance="s"}', values: '1x20'}
+    alert_rule_test:
+      - {eval_time: 4m, alertname: SiemIndexReaderStopped, exp_alerts: []}
+      - eval_time: 10m
+        alertname: SiemIndexReaderStopped
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: " the SIEM's index reader has not looked at the indexer for over 10 minutes, or reports nothing at all: nothing reaches the alert sender or the log pipeline; look at the journal of its service"}
 """
 
 
@@ -2552,6 +2573,15 @@ def test_the_index_reader_rules_are_there_only_where_a_site_asks(tmp_path):
         ("SiemIndexReaderIndexerUnanswered", "30m", "warning"),
         ("SiemIndexReaderOddData", None, "warning"),
     ]
+    by = {r["alert"]: r["expr"] for r in group["rules"]}
+    stopped = by["SiemIndexReaderStopped"]
+    assert "or absent(siem_index_reader_checked_timestamp_seconds)" in stopped
+    for name in ("not_converted", "read_again", "monitor_errors", "write_errors"):
+        m = f"siem_index_reader_{name}_total"
+        assert (
+            f"increase({m}[1h]) > 0 or ({m} > 0 unless {m} offset 1h)"
+            in by["SiemIndexReaderOddData"]
+        )
     assert [g["name"] for g in yaml.safe_load(off)["groups"]] == [
         g["name"] for g in doc["groups"] if g is not group
     ]

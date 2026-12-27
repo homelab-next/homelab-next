@@ -37,6 +37,29 @@
       when: wazuh_index_reader_removed is changed and not ansible_check_mode
       changed_when: true
 
+    # root hands owner and mode on below, in places the reader's and the manager's accounts write in
+    - name: Look for links before anything is handed on
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - "{{ wazuh_index_reader_state_dir }}"
+        - "{{ wazuh_index_reader_out }}/alerts"
+        - "{{ wazuh_index_reader_out }}/archives"
+        - "{{ wazuh_index_reader_out }}/alerts/alerts.json"
+        - "{{ wazuh_index_reader_out }}/archives/archives.json"
+      register: wazuh_index_reader_paths
+
+    - name: Refuse a link that root would follow (the reader is stopped already)
+      ansible.builtin.assert:
+        that: not (item.stat.islnk | default(false))
+        fail_msg: >-
+          siem: {{ item.item }} is a link to {{ item.stat.lnk_target | default('') }}, where the index
+          reader's role expects a file or folder of its own. Find out who made it, remove it, converge again
+      loop: "{{ wazuh_index_reader_paths.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
     - name: Look for the two directories
       ansible.builtin.stat:
         path: "{{ wazuh_index_reader_out }}/{{ item }}"
@@ -51,6 +74,7 @@
         owner: "{{ wazuh_manager_service_uid }}"
         group: "{{ wazuh_manager_gid }}"
         recurse: true
+        follow: false
       loop: "{{ wazuh_index_reader_streams.results }}"
       loop_control:
         label: "{{ item.item }}"
@@ -61,6 +85,7 @@
         path: "{{ wazuh_index_reader_out }}/{{ item.item }}"
         state: directory
         mode: "0750"
+        follow: false
       loop: "{{ wazuh_index_reader_streams.results }}"
       loop_control:
         label: "{{ item.item }}"
@@ -74,6 +99,7 @@
         owner: root
         group: root
         recurse: true
+        follow: false
       when: wazuh_index_reader_there.results[1].stat.exists
 
     - name: Remove the reader's user

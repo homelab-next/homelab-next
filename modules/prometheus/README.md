@@ -541,14 +541,15 @@ The rules do not prove that the SIEM calls the webhook at all, and a webhook tha
 
 | Alert | When | For | Severity |
 |---|---|---|---|
-| `SiemIndexReaderStopped` | no look at the indexer for over 10 minutes, also a reader that never came up | 5m | critical |
+| `SiemIndexReaderStopped` | no look at the indexer for over 10 minutes, also a reader that never came up, or no series of it at all | 5m | critical |
 | `SiemIndexReaderNoNewEvent` | it looks, but has written no new line for over 15 minutes. A SIEM with no agents will fire this | 5m | critical |
 | `SiemIndexReaderCountingRulesSilent` | the monitors' alerts cannot be read, so every counting rule is silent | 15m | critical |
 | `SiemIndexReaderLost` | in the last day events were deleted unread, or it is not known whether they were | 0 | warning |
 | `SiemIndexReaderIndexerUnanswered` | answers of the indexer keep being missing or partial | 30m | warning |
-| `SiemIndexReaderOddData` | in the last day a row without its text, a repeated read, or a monitor in error | 0 | warning |
+| `SiemIndexReaderOddData` | a row without its text, a repeated read, a monitor in error or a failed write, in the last hour or in a new series | 0 | warning |
 
-The rules see a reader that wrote its metrics file and then stopped; they do not see a guest whose file is gone.
+`SiemIndexReaderStopped` also fires when no reader reports at all: turning the flag on says that one is expected.
+With two readers, one whose file is gone while the other reports is not seen.
 
 ## Container alerts
 

@@ -53,6 +53,7 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -70,11 +71,20 @@ TRIGGER = {"1": 15, "2": 12, "3": 8, "4": 5, "5": 3}
 ALERT_AGE = 15  # seconds between two looks at the monitors' alerts; a monitor runs once a minute
 ALERT_LATE = 3_600_000  # ms: how much later than its own start time an alert may become readable
 ALERT_PAGE, ALERT_MOST = 1000, 10_000  # the indexer's result window ends there
+PAGE_BYTES = (
+    32 << 20
+)  # an answer past this is asked for again with fewer events: a page is held in memory about five times
+PUBLISH = 15  # seconds between two writes of the metrics file while one pass runs
+RETRY_MOST = 300  # seconds: the longest pause after a write that failed
 NO_RULES: dict[str, dict[str, Any]] = {"levels": {}, "numbers": {}}
 
 
 class Unavailable(Exception):
     """The indexer did not give a complete answer: nothing is concluded from it, the position stays."""
+
+
+class TooLarge(Exception):
+    """A page's answer is over PAGE_BYTES: nothing of it is used, it is asked for again smaller."""
 
 
 # ---- one 5.0 document -> one 4.x record ---------------------------------------------------------------------------------------
@@ -606,14 +616,18 @@ class Indexer:
         )
         self._conn: _Connection | None = None
 
-    def call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+    def call(self, method: str, path: str, body: Any = None, most: int = 0) -> dict[str, Any]:
         try:
             self._conn = self._conn or self._make()
             self._conn.request(
                 method, path, json.dumps(body) if body is not None else None, self._headers
             )
             answer = self._conn.getresponse()
-            raw = answer.read()
+            raw = answer.read(most + 1) if most else answer.read()
+            if most and len(raw) > most:
+                self._conn.close()  # the rest of the answer is not read
+                self._conn = None
+                raise TooLarge
             doc = json.loads(raw)
         except (OSError, http.client.HTTPException, ValueError) as exc:
             if self._conn:
@@ -681,9 +695,10 @@ class Indexer:
             "seq_no_primary_term": True,
             "track_total_hits": False,
         }
-        return self.call("POST", f"/{index}/_search?preference=_shards:{shard}", body)["hits"][
+        most = PAGE_BYTES if size > 1 else 0  # one event is read whatever its size
+        return self.call("POST", f"/{index}/_search?preference=_shards:{shard}", body, most)[
             "hits"
-        ]
+        ]["hits"]
 
     def addresses(self) -> dict[str, str]:
         body = {
@@ -743,34 +758,55 @@ def save(path: Path, doc: Any) -> None:
 
 
 class Lines:
-    """One output file. Past `limit` bytes it is renamed to `<name>-<UTC time>.json` and a new one starts; the newest `keep` renamed ones stay."""
+    """One output file. Past `limit` bytes it is renamed to `<name>-<UTC time>.json` and a new one starts; the newest `keep` renamed ones stay.
+    Written unbuffered: after a write that failed, `cut` takes the file back and nothing of it is written later."""
 
     def __init__(self, path: Path, limit: int, keep: int):
         self.path, self.limit, self.keep = path, limit, keep
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.f: Any = None
         self._open()
 
     def _open(self) -> None:
-        self.f = open(self.path, "ab+")  # noqa: SIM115
-        size = self.f.seek(0, os.SEEK_END)
-        if size:
-            self.f.seek(size - 1)
-            if (
-                self.f.read(1) != b"\n"
-            ):  # killed inside a line: close it, or the next event is glued to it and both are lost
-                self.f.write(b"\n")
+        f = open(self.path, "ab+", buffering=0)  # noqa: SIM115
+        try:
+            size = f.seek(0, os.SEEK_END)
+            if size:
+                f.seek(size - 1)
+                if (
+                    f.read(1) != b"\n"
+                ):  # killed inside a line: close it, or the next event is glued to it and both are lost
+                    f.write(b"\n")
+        except OSError:
+            f.close()
+            raise
+        self.f = f
+
+    def size(self) -> int:
+        if self.f is None:
+            self._open()
+        return self.f.seek(0, os.SEEK_END)
 
     def write(self, lines: list[bytes]) -> None:
         if not lines:
             return
-        self.f.write(b"".join(lines))
-        self.f.flush()
+        if self.f is None:
+            self._open()
+        for line in lines:
+            rest = memoryview(line)
+            while rest:  # a full disk takes a part, then raises
+                rest = rest[self.f.write(rest) :]
         os.fsync(self.f.fileno())
 
+    def cut(self, size: int) -> None:
+        """Back to the length before a page: no half line, and the page is not there twice when it is written again."""
+        os.ftruncate(self.f.fileno(), size)
+
     def rotate(self) -> None:
-        if self.f.tell() < self.limit:
+        if self.size() < self.limit:
             return
         self.f.close()
+        self.f = None
         now = time.time_ns()  # one reading: with two, a file renamed across a full second sorts before older ones, and `keep` drops the wrong one
         os.rename(
             self.path,
@@ -811,6 +847,9 @@ class Feed:
             0.0,
         )  # when the indexer was last looked at whole; when a line was last written
         self._metrics_said = False
+        self.metrics_path: Path | None = None
+        self._published = 0.0
+        self.complete = 0.0  # when the last whole pass ended
         self.files = {stream: Lines(out / name, limit, keep) for stream, name in STREAMS.items()}
         self.position: dict[str, Any] = {}
         if state.exists():  # a position that does not read stops the start: beginning anew by itself would repeat everything unasked
@@ -822,18 +861,56 @@ class Feed:
             self.last_event = float(doc.get("last_event") or 0)
 
     def _save(self) -> None:
-        save(
-            self.state,
-            {
-                "schema": SCHEMA,
-                "shards": self.position,
-                "alerts": self.alerts,
-                "counts": self.counts,
-                "last_event": self.last_event,
-                "time": time.time(),
-            },
-        )
+        try:
+            save(
+                self.state,
+                {
+                    "schema": SCHEMA,
+                    "shards": self.position,
+                    "alerts": self.alerts,
+                    "counts": self.counts,
+                    "last_event": self.last_event,
+                    "time": time.time(),
+                },
+            )
+        except OSError:
+            self._saved = 0.0  # tried again at the next look
+            raise
         self._saved = time.time()
+
+    @contextlib.contextmanager
+    def _page(self, lines: Lines, key: str = "") -> Iterator[None]:
+        """Lines and position go to disk together: when either fails, the file is cut back and the memory is what it was."""
+        length = lines.size()
+        at = dict(self.position[key]) if key else {}
+        alerts = {"seen": dict(self.alerts["seen"]), "upto": self.alerts["upto"]}
+        counts, last = Counter(self.counts), self.last_event
+        try:
+            yield
+        except OSError:
+            # a save that failed after it replaced the file has moved the position: its lines stay, or they are lost
+            if not self._on_disk(key, at, alerts):
+                lines.cut(length)
+                if key:
+                    self.position[key] = at
+                self.alerts, self.counts, self.last_event = alerts, counts, last
+            raise
+
+    def _on_disk(self, key: str, at: dict[str, Any], alerts: dict[str, Any]) -> bool:
+        """Whether the position file already holds more than before this page."""
+        try:
+            doc = json.loads(self.state.read_text(encoding="utf-8"))
+            if key:
+                return doc["shards"][key]["seq"] == self.position[key]["seq"] != at["seq"]
+            return doc["alerts"] == self.alerts != alerts
+        except (OSError, ValueError, KeyError):
+            return False
+
+    def _progress(self) -> None:
+        """A page is through: the reader is looking, however long the pass gets."""
+        self.checked = time.time()
+        if self.metrics_path and time.monotonic() - self._published >= PUBLISH:
+            self.publish(self.metrics_path)
 
     def _lines(self, hits: list[dict[str, Any]]) -> list[bytes]:
         out = []
@@ -903,20 +980,28 @@ class Feed:
                 file=sys.stderr,
             )
             at["seq"] = -1
+        size = self.page
         while at["seq"] < upto and not self.stop.is_set():
-            hits = self.ix.page(s["index"], s["shard"], at["seq"], upto, self.page)
-            lines.write(self._lines(hits))
-            done = hits[-1]["_seq_no"] if len(hits) == self.page else upto
-            self.counts["holes"] += (
-                done - at["seq"] - len(hits)
-            )  # numbers with no document: a finding edited later (it comes again under its new number)
-            self.counts[lines.path.name] += len(hits)
+            try:
+                hits = self.ix.page(s["index"], s["shard"], at["seq"], upto, size)
+            except TooLarge:
+                size = max(1, size // 2)  # for the rest of this shard's turn
+                continue
+            out = self._lines(hits)
+            with self._page(lines, key):
+                lines.write(out)
+                done = hits[-1]["_seq_no"] if len(hits) == size else upto
+                self.counts["holes"] += (
+                    done - at["seq"] - len(hits)
+                )  # numbers with no document: a finding edited later (it comes again under its new number)
+                self.counts[lines.path.name] += len(hits)
+                if hits:
+                    self.last_event = time.time()
+                at["seq"] = done
+                self._save()
             sent += len(hits)
-            if hits:
-                self.last_event = time.time()
-            at["seq"] = done
-            self._save()
             lines.rotate()
+            self._progress()
         return sent
 
     def poll(self) -> int:
@@ -945,6 +1030,8 @@ class Feed:
         self._deleted({f"{s['index']}/{s['shard']}" for s in shards})
         sent += self._monitors()
         self.checked = time.time()
+        if not self.stop.is_set():
+            self.complete = self.checked
         return sent
 
     def _monitors(self) -> int:
@@ -962,18 +1049,19 @@ class Feed:
             return 0
         self._alerts_why = ""
         self.counts["lost_unknown"] += len(found) >= ALERT_MOST
-        seen, lines = self.alerts["seen"], []
+        seen, lines = dict(self.alerts["seen"]), []
         new = [
             (a, f"{a['id']} {a['state']}" if a.get("state") == "ERROR" else a["id"])
             for a in reversed(found)
         ]
         new = [(a, key) for a, key in new if key not in seen]
+        errors = 0
         for a, key in new:
             seen[key] = a["start_time"]
             if (
                 a.get("state") == "ERROR"
             ):  # the monitor itself failed: while it does, what it counts goes unseen
-                self.counts["monitor_errors"] += 1
+                errors += 1
                 print(f"monitor {a.get('monitor_name')}: in error", file=sys.stderr)
             elif not a.get(
                 "finding_ids"
@@ -986,18 +1074,25 @@ class Feed:
                 )
         if new:
             out = self.files["wazuh-findings-v5-"]
-            out.write(lines)
-            self.counts["monitor_alerts"] += len(lines)
-            if lines:
-                self.last_event = time.time()
-            upto = self.alerts["upto"] = max(
-                self.alerts["upto"], *(a["start_time"] for a, _ in new)
-            )
-            here = {a["id"] for a in found if a.get("state") == "ACTIVE"}
-            self.alerts["seen"] = {
-                k: t for k, t in seen.items() if t >= upto - ALERT_LATE or k in here
-            }
-            self._save()
+            try:
+                with self._page(out):
+                    out.write(lines)
+                    self.counts["monitor_alerts"] += len(lines)
+                    self.counts["monitor_errors"] += errors
+                    if lines:
+                        self.last_event = time.time()
+                    upto = max(self.alerts["upto"], *(a["start_time"] for a, _ in new))
+                    here = {a["id"] for a in found if a.get("state") == "ACTIVE"}
+                    self.alerts = {
+                        "seen": {
+                            k: t for k, t in seen.items() if t >= upto - ALERT_LATE or k in here
+                        },
+                        "upto": upto,
+                    }
+                    self._save()
+            except OSError:
+                self._alerts_at = -ALERT_AGE  # asked again with the next try
+                raise
             out.rotate()
         return len(lines)
 
@@ -1028,8 +1123,14 @@ class Feed:
         add(
             "checked_timestamp_seconds",
             "gauge",
-            "the last pass that saw all shards of the indexer (0: none since the start)",
+            "when a pass or a page of one was last through (0: none since the start)",
             {"": int(self.checked)},
+        )
+        add(
+            "complete_pass_timestamp_seconds",
+            "gauge",
+            "when a pass last got through everything there was (0: none since the start)",
+            {"": int(self.complete)},
         )
         add(
             "last_event_timestamp_seconds",
@@ -1055,12 +1156,14 @@ class Feed:
             ("not_converted", "documents written as a pointer only"),
             ("read_again", "shards read again from the start"),
             ("unavailable", "answers of the indexer that were missing or partial"),
+            ("write_errors", "writes of lines or position that failed"),
         ):
             add(f"{name}_total", "counter", about, {"": self.counts[name]})
         return "".join(out)
 
     def publish(self, path: Path) -> None:
         """Replace the metrics file in one move, readable for the exporter. A failure ends nothing: the old time in the file says it."""
+        self._published = time.monotonic()
         try:
             atomic_write_text(
                 path, self.metrics(), mode=0o644
@@ -1072,7 +1175,7 @@ class Feed:
             self._metrics_said = True
 
     def run(self, interval: float, metrics: Path | None = None) -> None:
-        wait = interval
+        wait, self.metrics_path = interval, metrics
         while not self.stop.is_set():
             try:
                 self.poll()
@@ -1081,6 +1184,15 @@ class Feed:
                 self.counts["unavailable"] += 1
                 print(f"indexer: {exc}", file=sys.stderr)
                 wait = min(wait * 2, 30)
+            except (
+                OSError
+            ) as exc:  # a full disk, most of all: nothing was moved past, so wait and go again
+                self.counts["write_errors"] += 1
+                wait = min(max(wait, interval) * 2, RETRY_MOST)
+                print(
+                    f"not written: {type(exc).__name__} errno {exc.errno}; next try in {wait:.0f} s",
+                    file=sys.stderr,
+                )
             if metrics:
                 self.publish(metrics)
             self.stop.wait(wait)
@@ -1145,10 +1257,16 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sig, lambda *_: feed.stop.set())
     if a.once:
         began = time.monotonic()
+        feed.metrics_path = a.metrics_file
         try:
             sent = feed.poll()
-        except Unavailable as exc:
-            print(f"indexer: {exc}", file=sys.stderr)
+        except (Unavailable, OSError) as exc:
+            print(
+                f"indexer: {exc}"
+                if isinstance(exc, Unavailable)
+                else f"not written: {type(exc).__name__} errno {exc.errno}",
+                file=sys.stderr,
+            )
             if a.metrics_file:
                 feed.publish(a.metrics_file)
             return 1
