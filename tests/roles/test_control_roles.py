@@ -2599,7 +2599,8 @@ def _first(tmp_path):
     (etc / ".gitignore").write_text("*.dpkg-old\n")
     (etc / "app" / "app.conf.dpkg-old").write_text("old = 1\n" + PEM)
     (etc / ".git" / "description").write_text(PEM)  # .git itself is never scanned
-    v = leak_vars(etc, tmp_path)
+    v = leak_vars(etc, tmp_path, config_leak_scan_unscanned_accepted=[f"{etc}/.git"])
+    (etc / "vendor" / ".git").mkdir(parents=True)  # not accepted: it is reported
     return {
         "role": "config_leak_scan",
         "tasks_from": "main",
@@ -2617,7 +2618,10 @@ def test_config_leak_scan_walks_the_files_a_git_work_tree_ignores(first):
     assert report["hits"] == [
         {"path": f"{etc}/app/app.conf.dpkg-old", "line": 2, "pattern": "private-key-block"}
     ]
-    assert report["unscanned"] == []  # the binary is skipped, not a gap
+    # the binary is skipped, not a gap; a .git nothing accepts is one
+    assert report["unscanned"] == [
+        {"path": f"{etc}/vendor/.git", "reason": "named .git, never scanned"}
+    ]
     # Documents the argv; the asserts above already fail when --walk is dropped or --allow-skip
     # comes back, so rewrap this check freely if the argv line is reformatted.
     scan = (ROOT / "ansible/roles/config_leak_scan/tasks/scan.yml").read_text()

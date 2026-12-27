@@ -30,7 +30,8 @@ files that are not ignored); elsewhere, a directory walk that skips ``build``, `
 environments only at the top of the scanned directory, and caches and ``node_modules`` at any
 depth.  ``--walk`` always walks, even inside a work tree, and prunes nothing but ``.git``, so
 git-ignored files are scanned too (a guest's ``/etc`` under etckeeper is a work tree whose
-``.gitignore`` hides ``*.dpkg-old`` and friends).  A file or directory that cannot be scanned
+``.gitignore`` hides ``*.dpkg-old`` and friends); each ``.git`` and each link to a folder outside
+the scanned ones is then reported as not scanned.  A file or directory that cannot be scanned
 (binary, larger than 5 MB, unreadable, or a socket, FIFO or device) is reported and fails the run
 unless ``--allow-skip GLOB`` names it.  A symbolic link is never followed: its target path is
 scanned as text.  A control character in a printed path is escaped (``\\n``, ``\\x01``), so one
@@ -1160,6 +1161,20 @@ def _is_published(f: Path, root: Path, prefixes: tuple[str, ...]) -> bool:
     return published_media.is_published(rel.as_posix(), prefixes)
 
 
+NOT_SCANNED_GIT = "named .git, never scanned"
+NOT_SCANNED_LINK = "symbolic link to a folder outside what is scanned, not followed"
+NOT_SCANNED_DANGLING = "symbolic link to nothing"
+
+
+def _link_is_scanned(link: Path, roots: list[Path]) -> bool:
+    """Whether the folder ``link`` points at is walked anyway: below a scanned folder, and not
+    in a ``.git``."""
+    target = Path(os.path.realpath(link))
+    return any(
+        target.is_relative_to(r) and ".git" not in target.relative_to(r).parts for r in roots
+    )
+
+
 def iter_files(
     paths: Iterable[str], walk: bool = False, published: bool = False
 ) -> Iterator[Path | Skipped]:
@@ -1170,13 +1185,22 @@ def iter_files(
     ``published`` it is all that is yielded (the second pass, which holds it to the secret group
     less PUBLISHED_PROSE_RULES and the deny-list).  ``walk`` is for folders that are not: it
     ignores git (and so its ignore rules), prunes nothing but ``.git`` and reads no list from them.
+    What it leaves out under them is yielded as :class:`Skipped`: each ``.git``, and each link to a
+    folder that is not scanned anyway.  A link the caller names is resolved, not read as text.
     """
     cwd_media: tuple[str, ...] | None = None
+    paths = list(paths)
+    roots = [Path(os.path.realpath(p)) for p in paths if Path(p).is_dir()]
     for raw in paths:
         p = Path(raw)
         if not p.exists() and not p.is_symlink():
             raise ConfigError(f"path does not exist: {raw}")
-        if not p.is_dir() or p.is_symlink():
+        if p.is_symlink() and not p.exists():
+            yield Skipped(str(p), NOT_SCANNED_DANGLING)
+            continue
+        if not p.is_dir():
+            if p.is_symlink():
+                p = p.resolve()
             if cwd_media is None:
                 cwd_media = () if walk else published_prefixes(Path.cwd())
             if _is_published(p, Path.cwd(), cwd_media) == published:
@@ -1201,6 +1225,13 @@ def iter_files(
             yield from unlisted
             unlisted.clear()
             at_root = Path(root) == p
+            if walk:
+                for name in sorted([*dirs, *files]):
+                    entry = Path(root) / name
+                    if name == ".git":
+                        yield Skipped(str(entry), NOT_SCANNED_GIT)
+                    elif name in dirs and entry.is_symlink() and not _link_is_scanned(entry, roots):
+                        yield Skipped(str(entry), NOT_SCANNED_LINK)
             dirs[:] = sorted(
                 d
                 for d in dirs

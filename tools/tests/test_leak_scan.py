@@ -451,6 +451,7 @@ def test_walk_scans_git_ignored_files_but_never_dot_git(tmp_path: Path):
     r = run_scan("--groups", "secret", "--walk", str(tmp_path))
     assert r.returncode == 1 and "app.conf.dpkg-old:1: [aws-access-key]" in r.stdout
     assert ".git" + "/" not in r.stdout  # .git stays excluded
+    assert f"{tmp_path}/.git: [not-scanned] named .git" in r.stdout
 
 
 def test_walk_applies_to_path_scans_only():
@@ -575,6 +576,37 @@ def test_symlink_is_not_followed(tmp_path: Path):
     tree.mkdir()
     (tree / "link.txt").symlink_to(outside)
     assert run_scan(str(tree)).returncode == 0
+
+
+def test_a_walk_says_what_it_does_not_scan(tmp_path: Path):
+    outside, tree = tmp_path / "outside", tmp_path / "tree"
+    for folder in (outside, tree / "real", tree / "sub" / ".git"):
+        folder.mkdir(parents=True)
+    (outside / "creds").write_text(PLANTED["aws-access-key"] + "\n")
+    (tree / "sub" / ".git" / "creds").write_text(PLANTED["aws-access-key"] + "\n")
+    (tree / "away").symlink_to(outside)
+    (tree / "near").symlink_to(tree / "real")  # walked anyway: nothing to say
+    (tree / "into-git").symlink_to(tree / "sub" / ".git")
+    r = run_scan("--groups", "secret", "--walk", str(tree))
+    said = sorted(x.split(": [not-scanned]")[0] for x in r.stdout.splitlines() if "[not-" in x)
+    assert said == [f"{tree}/away", f"{tree}/into-git", f"{tree}/sub/.git"], r.stdout
+    assert r.returncode == 1 and "0 hit(s), 3 unscanned" in r.stderr
+    allow = [a for x in said for a in ("--allow-skip", x)]
+    assert run_scan("--groups", "secret", "--walk", *allow, str(tree)).returncode == 0
+
+
+@pytest.mark.parametrize("walk", [["--walk"], []], ids=["walk", "checkout"])
+def test_a_link_the_caller_names_is_scanned_not_read_as_text(tmp_path: Path, walk):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "creds").write_text(PLANTED["aws-access-key"] + "\n")
+    (tmp_path / "folder").symlink_to(tmp_path / "real")
+    (tmp_path / "file").symlink_to(tmp_path / "real" / "creds")
+    for named in ("folder", "file"):
+        r = run_scan("--groups", "secret", *walk, str(tmp_path / named))
+        assert r.returncode == 1 and "[aws-access-key]" in r.stdout, (named, r.stdout)
+    (tmp_path / "nothing").symlink_to(tmp_path / "gone")
+    r = run_scan(*walk, str(tmp_path / "nothing"))
+    assert r.returncode == 1 and "symbolic link to nothing" in r.stdout, r.stdout
 
 
 def test_unscannable_files_fail_unless_allowed(tmp_path: Path):
