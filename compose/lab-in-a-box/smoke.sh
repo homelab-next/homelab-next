@@ -6,12 +6,15 @@
 # write a report, tear down.
 #
 #   compose/lab-in-a-box/smoke.sh [--keep] [--no-build] [--require-conformance] [--report-dir DIR]
-#                                 [--cold-start | --power-cut]
+#                                 [--cold-start | --power-cut] [--service-drill]
 #
 # --cold-start and --power-cut (cold_start.py, ADR-0042 decision 8) change how the stack comes up:
 # tier by tier in the order of the recovery graph, then a clean stop (--cold-start) or a kill
 # (--power-cut), the same tiered start again, and a row written before must read back.  The checks
 # after that are the same.  A tier may take LAB_COLD_WAIT_S seconds (default 420).
+#
+# --service-drill (drill_service.py, ADR-0042 decision 3), after the other checks: the catalog's
+# database is dumped, restored into a throw-away instance of its own and checked there.
 #
 # Exit codes: 0 all good; 1 a service or check failed; 2 usage; 3 docker or compose missing, or the
 # bind guard could not resolve the compose configuration (nothing was run); 4 refused a
@@ -28,8 +31,8 @@
 #   kind: tool
 #   purpose: Bring the lab-in-a-box up, check every service, run conformance where present, tear down.
 #   owner: lab-in-a-box
-#   trigger: [ci:nightly/lab-in-a-box, ci:nightly/lab-cold-start, ci:ci/lab-in-a-box, make:lab-smoke]
-#   inputs: compose/lab-in-a-box settings (.env.example, .env, environment); --cold-start or --power-cut
+#   trigger: [ci:nightly/lab-in-a-box, ci:nightly/lab-cold-start, ci:nightly/lab-service-drill, ci:ci/lab-in-a-box, make:lab-smoke]
+#   inputs: compose/lab-in-a-box settings (.env.example, .env, environment); --cold-start or --power-cut, --service-drill
 #   outputs: build/lab-smoke/report.json (or --report-dir)
 #   exit:
 #     "0": all good
@@ -45,6 +48,7 @@ repo="$(cd "$here/../.." && pwd)"
 keep=0
 build=1
 mode=""
+service_drill=0
 require_conformance=0
 report_dir="$repo/build/lab-smoke"
 while [ $# -gt 0 ]; do
@@ -55,8 +59,9 @@ while [ $# -gt 0 ]; do
     --cold-start|--power-cut)
       [ -z "$mode" ] || { echo "smoke.sh: give one of --cold-start and --power-cut" >&2; exit 2; }
       mode="${1#--}" ;;
+    --service-drill) service_drill=1 ;;
     --report-dir) shift; report_dir="${1:?--report-dir needs a path}" ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "smoke.sh: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -79,7 +84,7 @@ fi
 lab_port_preflight || exit $?
 
 mkdir -p "$report_dir"
-rm -f "$report_dir/cold-start.json" "$report_dir/checks.json"
+rm -f "$report_dir/cold-start.json" "$report_dir/checks.json" "$report_dir/drills.json"
 env_args=(--env-file "$here/.env.example")
 [ -f "$here/.env" ] && env_args+=(--env-file "$here/.env")
 dc() { docker compose "${env_args[@]}" -f "$here/docker-compose.yml" "$@"; }
@@ -208,6 +213,9 @@ report = {
 cold = d / "cold-start.json"
 if cold.exists():
     report["cold_start"] = json.loads(cold.read_text())
+drills = d / "drills.json"
+if drills.exists():
+    report["service_drill"] = json.loads(drills.read_text())["services"]
 (d / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 print(f"smoke.sh: report written to {d / 'report.json'}")
 PY
@@ -324,6 +332,12 @@ if ${conform_cmd%% run*} --help >/dev/null 2>&1; then
 else
   conform_note="hnx conform is not available in this environment; direct checks only"
   echo "smoke.sh: $conform_note"
+fi
+
+if [ "$service_drill" -eq 1 ]; then
+  echo "smoke.sh: service restore drill"
+  python3 "$here/drill_service.py" --report-dir "$report_dir" -- \
+    docker compose "${env_args[@]}" || status=1
 fi
 
 exit "$status"

@@ -934,3 +934,39 @@ def test_main_accepts_only_root_as_the_releasing_user(tmp_path, uids):
     r, _ = main(tmp_path, gateway_prompt_check_operator_uids=uids)
     assert r.returncode != 0
     assert not (tmp_path / "data" / "config" / "prompt-check.json").exists()
+
+
+# --- run tokens (ADR-0047 decision 5) -----------------------------------------------------------
+
+RUN_REF = "HNX_SECRET_GATEWAY_RUN_TOKEN_1"
+RUN_VALUE = "rt-" + "t" * 64
+
+
+def _run_token_spec(tmp_path: Path) -> Path:
+    block = (
+        "\nrun_tokens:\n"
+        "  keys: {k1: secret:gateway/run-token-1}\n"
+        "  required_from: 2099-12-31\n"
+        "  profile_keys: optional\n"
+    )
+    return spec_dir(tmp_path, (FIXTURES / "gateway.yml").read_text() + block)
+
+
+def test_main_delivers_a_run_token_key_only_through_the_env_file(tmp_path):
+    r, _ = main(tmp_path, env={RUN_REF: RUN_VALUE}, gateway_spec=_run_token_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = (tmp_path / "app" / "secrets" / "gateway.env").read_text()
+    assert f"{RUN_REF}='{RUN_VALUE}'" in env
+    config = (tmp_path / "data" / "config" / "gateway.json").read_text()
+    assert json.loads(config)["run_token_keys"] == {"k1": RUN_REF}
+    assert (
+        RUN_VALUE not in r.stdout + config + (tmp_path / "app" / "docker-compose.yml").read_text()
+    )
+
+
+@pytest.mark.parametrize("value", ["", "rt-short", CONTROLLER, UPSTREAM])
+def test_main_refuses_a_run_token_key_the_gateway_would_refuse(tmp_path, value):
+    r, _ = main(tmp_path, env={RUN_REF: value}, gateway_spec=_run_token_spec(tmp_path))
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+    assert not value or value not in r.stdout

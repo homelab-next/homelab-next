@@ -32,6 +32,13 @@ admin key, plus the three methods of feature ``gateway``
   ``anthropic-tools``, ADR-0058) - a :class:`~.anthropic_messages.MessagesClient` on the gateway's
   own key, and on the ``tlp_sender_key`` key with the two roles of ``tlp_admit()``;
 
+* ``trace_call()`` and ``mint_token()`` (feature ``trace-context``, ADR-0047) - a call on a key
+  whose ``run_binding`` is ``required`` or ``optional`` (``run_required_key``,
+  ``run_optional_key`` and their aliases) to ``turn_model``, or to ``tlp_model``, and what it
+  left: its turn records (``telemetry_key``) and the ``traceparent`` of each request the fake
+  inference server received for it, read from that server
+  (``HNX_ENDPOINT_<UPSTREAM_CAPABILITY>``).  Tokens are signed with ``run_key``.
+
 ``embed_model`` names the embedding role the embeddings checks call (default: ``model``).
 
 Keys are ``secret:`` references, read from ``HNX_SECRET_<NAME>`` at every call (never held).
@@ -41,19 +48,64 @@ swap (ADR-0022 names the documented exit) is a target file plus this suite (docs
 
 from __future__ import annotations
 
+import json
 import math
+import secrets
 import time
-from collections.abc import Callable, Sequence
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+from conformance.protocols.inference import (
+    TWO_TOOL_CALLS,
+    BudgetedCall,
+    TracedCall,
+    budget_request,
+)
+from homelabnext._http import safe_urlopen
+from homelabnext.orchestration.trace import AUDIENCE_GATEWAY, mint_run_token
 from homelabnext.registry.model import secret_env_name
 from homelabnext.registry.models import RoleTable
 
-from ._env import AdapterConfigError, header_secret, resolve, run_token
+from ._env import AdapterConfigError, env_secret, header_secret, resolve, run_token
 from .anthropic_messages import MessagesClient
 from .openai_compat import InferenceError, OpenAICompat
 
-__all__ = ["GatewayTarget", "make"]
+__all__ = ["GatewayTarget", "RunKeys", "make"]
+
+
+@dataclass(frozen=True)
+class RunKeys:
+    """Feature ``trace-context``: the variables of the run token key and of the two bound callers'
+    keys, their aliases, and the fake inference server's base URL."""
+
+    signing_env: str
+    kid: str
+    callers: dict[str, tuple[str, str]]  # binding -> (key variable, alias)
+    upstream_url: str
+
+
+#: the budgets of the run tokens the trace-context checks mint: nothing they do reaches one
+TRACE_BUDGETS = {
+    "max_input_tokens": 100_000,
+    "max_output_tokens": 100_000,
+    "max_runtime_s": 60,
+    "max_tool_calls": 50,
+}
+
+
+def error_object(status: int, raw: bytes) -> dict[str, Any]:
+    """The error object of a refusal's body, empty for a served reply or one without."""
+    if status < 300:
+        return {}
+    try:
+        error = json.loads(raw)["error"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return error if isinstance(error, dict) else {}
 
 
 class GatewayTarget(OpenAICompat):
@@ -76,6 +128,7 @@ class GatewayTarget(OpenAICompat):
         telemetry_key: str | None = None,
         turn_model: str | None = None,
         clock: Callable[[], float] = time.time,
+        run_keys: RunKeys | None = None,
     ):
         read = header_secret(key_env)
         super().__init__(
@@ -99,6 +152,7 @@ class GatewayTarget(OpenAICompat):
         self._turn_model = turn_model or model
         self._turns: tuple | None = None
         self._clock = clock
+        self._run = run_keys
         if model:
             self.model = model
         if embed_model:
@@ -207,6 +261,95 @@ class GatewayTarget(OpenAICompat):
             self._turns = _SENT[sent] = (source, float(start), float(end), tags)
         return self._turns
 
+    def _runs(self) -> RunKeys:
+        if self._run is None or self._telemetry is None or not self._turn_model:
+            raise AdapterConfigError(
+                "feature trace-context needs run_key and the run_* keys, telemetry_key and "
+                "turn_model"
+            )
+        return self._run
+
+    def mint_budget_token(self, trace_id: str, budgets: Mapping[str, Any]) -> str:
+        return self._mint("required", trace_id, budgets, self._clock())
+
+    def _mint(self, binding, trace_id, budgets, now: float) -> str:
+        run = self._runs()
+        return mint_run_token(
+            key=env_secret(run.signing_env)().encode(),
+            kid=run.kid,
+            aud=AUDIENCE_GATEWAY,
+            trace_id=trace_id,
+            run_id=f"conform-{run_token()}-{secrets.token_hex(4)}",
+            profile="profile:conformance",
+            budgets=dict(budgets),
+            deadline=now + 60,
+            now=now,
+            key_alias=run.callers[binding][1],
+        )
+
+    def mint_token(self, binding: str, trace_id: str, *, expired: bool = False) -> str:
+        now = self._clock() - (3600 if expired else 0)
+        return self._mint(binding, trace_id, TRACE_BUDGETS, now)
+
+    def budget_call(self, fields, *, binding: str = "required", **request: Any) -> BudgetedCall:
+        run = self._runs()
+        tag = f"hnx-conform-{secrets.token_hex(8)}"
+        source, start = self._usage_source(), math.floor(self._clock())
+        status, headers, raw = self._keyed(run.callers[binding][0]).post_fields(
+            "/v1/chat/completions",
+            budget_request(self._turn_model, tag, **request),
+            [*fields, ("X-HNX-Tag", tag)],
+        )
+        turns = source.turns(float(start), float(math.ceil(self._clock()) + 1), [tag])
+        return BudgetedCall(
+            status,
+            error_object(status, raw),
+            headers.get("X-HNX-Budget-Remaining"),
+            tuple(self._upstream(tag, "requests")),
+            tuple(turns),
+        )
+
+    def _usage_source(self):
+        from .gateway_usage import UsageReader, UsageTurnSource
+
+        return UsageTurnSource(
+            UsageReader(
+                self._url,
+                self._telemetry,
+                timeout=self._timeout,
+                allow_plaintext=self._plaintext,
+            )
+        )
+
+    def _upstream(self, marker: str, what: str) -> list:
+        """What the fake inference server behind the gateway saw of the call with ``marker``."""
+        query = urllib.parse.urlencode({"marker": marker})
+        with safe_urlopen(
+            urllib.request.Request(f"{self._runs().upstream_url}/_fake/{what}?{query}"),
+            timeout=self._timeout,
+        ) as resp:
+            return json.loads(resp.read(1 << 20))["requests"]
+
+    def trace_call(
+        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
+    ) -> TracedCall:
+        run = self._runs()
+        if leaving and self._tlp is None:
+            raise AdapterConfigError("feature trace-context needs tlp_model")
+        model = self._tlp[1] if leaving else self._turn_model
+        source = self._usage_source()
+        mark = secrets.token_hex(8)
+        tag = f"hnx-conform-{mark}"
+        ask = f"Look up two things. {TWO_TOOL_CALLS}" if two_tool_calls else "Say hello."
+        prompt = [{"role": "user", "content": f"{ask} {tag}"}]
+        start = math.floor(self._clock())
+        self._keyed(run.callers[binding][0]).chat_fields(
+            model, prompt, [*fields, ("X-HNX-Tag", tag)]
+        )
+        turns = source.turns(float(start), float(math.ceil(self._clock()) + 1), [tag])
+        seen = self._upstream(tag, "traceparents")
+        return TracedCall(tuple(tuple(v) for v in seen), tuple(turns))
+
     def _keyed(self, env: str) -> OpenAICompat:
         """A client on the key held in ``env``, read at every call."""
         read = header_secret(env)
@@ -254,6 +397,13 @@ def make(
     failover_served: str | None = None,
     telemetry_key: str | None = None,
     turn_model: str | None = None,
+    run_key: str | None = None,
+    run_kid: str | None = None,
+    run_required_key: str | None = None,
+    run_required_alias: str | None = None,
+    run_optional_key: str | None = None,
+    run_optional_alias: str | None = None,
+    upstream_capability: str | None = None,
 ) -> GatewayTarget:
     """A gateway target.  ``roles`` is the role table the gateway config was generated from."""
     from homelabnext.conform.registry import find_root
@@ -291,6 +441,26 @@ def make(
         if name and name not in declared:
             raise AdapterConfigError(f"{opt}: {name!r} is not a role of {roles}")
     ep = resolve(capability, env_only=True, schemes=("http", "https"))
+    run_keys = None
+    names = (
+        "run_key", "run_kid", "run_required_key", "run_required_alias", "run_optional_key",
+        "run_optional_alias", "upstream_capability",
+    )  # fmt: skip
+    values = (
+        run_key, run_kid, run_required_key, run_required_alias, run_optional_key,
+        run_optional_alias, upstream_capability,
+    )  # fmt: skip
+    if _together(names, values):
+        upstream = resolve(str(upstream_capability), env_only=True, schemes=("http", "https"))
+        run_keys = RunKeys(
+            secret_env_name(str(run_key)),
+            str(run_kid),
+            {
+                "required": (secret_env_name(str(run_required_key)), str(run_required_alias)),
+                "optional": (secret_env_name(str(run_optional_key)), str(run_optional_alias)),
+            },
+            upstream.url.rstrip("/"),
+        )
     return GatewayTarget(
         ep.url,
         key_env=secret_env_name(key),
@@ -306,4 +476,5 @@ def make(
         failover_served=failover_served,
         telemetry_key=telemetry_key,
         turn_model=turn_model,
+        run_keys=run_keys,
     )

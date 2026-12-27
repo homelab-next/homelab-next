@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -25,6 +26,7 @@ var (
 	modelRE   = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
 	// a base URL's host is lower-case letters, digits, dots and hyphens, starting and ending
 	// with a letter or digit, and its port at most five digits
+	kidRE     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	baseURLRE = regexp.MustCompile(`^https?://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$`)
 )
 
@@ -35,6 +37,10 @@ const (
 	maxModel   = 128 // model
 	maxOwner   = 128 // owner
 	maxBaseURL = 256 // base_url
+	maxRunKeys = 2   // run_token_keys: two during a rotation
+
+	maxWrapUpTurns         = 16
+	maxWrapUpReserveTokens = 1 << 20
 )
 
 // matches reports whether s matches re and is at most max characters long.
@@ -76,6 +82,7 @@ func (c *Config) validate() []string {
 		}
 	}
 	c.validateKeys(&p)
+	c.validateRunTokens(&p)
 	return p
 }
 
@@ -285,6 +292,75 @@ func (c *Config) validateKeys(p *problems) {
 			}
 		}
 		c.validateKey(p, w, k)
+	}
+}
+
+// minRequiredFrom is the earliest run_binding_required_from taken.
+var minRequiredFrom = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// validateRunTokens is the run token part of the contract (ADR-0047 decision 5).
+func (c *Config) validateRunTokens(p *problems) {
+	envs := map[string]string{c.AdminKeyEnv: "admin_key_env"}
+	if c.TelemetryReader != nil {
+		envs[c.TelemetryReader.KeyEnv] = "telemetry_reader"
+	}
+	for _, k := range c.Keys {
+		if k != nil {
+			envs[k.KeyEnv] = "key " + k.Alias
+		}
+	}
+	for alias, r := range c.Roles {
+		for _, d := range nonNil(r) {
+			if d.APIKeyEnv != nil {
+				envs[*d.APIKeyEnv] = "role " + alias
+			}
+		}
+	}
+	if c.RunTokenKeys != nil && (len(c.RunTokenKeys) == 0 || len(c.RunTokenKeys) > maxRunKeys) {
+		p.add("run_token_keys: one key, or two during a rotation")
+	}
+	for _, kid := range sortedKeys(c.RunTokenKeys) {
+		w := "run_token_keys." + kid
+		if !matches(kidRE, kid, maxSlug) {
+			p.add("run_token_keys: %q is not a kid", kid)
+		}
+		checkEnv(p, w, c.RunTokenKeys[kid])
+		claimEnv(p, envs, c.RunTokenKeys[kid], w)
+	}
+	for _, f := range []struct {
+		name string
+		v    *int
+		max  int
+	}{{"run_wrap_up_turns", c.RunWrapUpTurns, maxWrapUpTurns},
+		{"run_wrap_up_reserve_tokens", c.RunWrapUpReserveTokens, maxWrapUpReserveTokens}} {
+		if f.v != nil && (*f.v < 0 || *f.v > f.max) {
+			p.add("%s: from 0 to %d", f.name, f.max)
+		}
+	}
+	if c.RunBindingRequiredFrom != nil {
+		day, err := time.Parse("2006-01-02", *c.RunBindingRequiredFrom)
+		if err != nil {
+			p.add("run_binding_required_from %q is not a date (YYYY-MM-DD)", *c.RunBindingRequiredFrom)
+		} else if day.Before(minRequiredFrom) {
+			// Go's zero time means "no date": nothing near it is taken for one
+			p.add("run_binding_required_from %q is before %s", *c.RunBindingRequiredFrom,
+				minRequiredFrom.Format("2006-01-02"))
+		}
+		c.requiredFrom = day
+	}
+	for _, k := range c.Keys {
+		if k == nil || k.RunBinding == nil {
+			continue
+		}
+		switch *k.RunBinding {
+		case bindingNone:
+		case bindingRequired, bindingOptional:
+			if len(c.RunTokenKeys) == 0 {
+				p.add("key %s: run_binding %s needs run_token_keys", k.Alias, *k.RunBinding)
+			}
+		default:
+			p.add("key %s: run_binding %q is not required, optional or none", k.Alias, *k.RunBinding)
+		}
 	}
 }
 

@@ -69,7 +69,8 @@ Every field but `tools` is always present (null when unknown). Evolution is addi
 
 ## Trace ids, run tokens and budgets (ADR-0047)
 
-These are formats only so far: no component mints, checks or enforces them yet.
+The LLM gateway verifies run tokens for the keys that are bound to them and records the trace
+([llm-gateway.md](llm-gateway.md#run-tokens)). Nothing mints tokens yet, and no budget is enforced.
 
 - **Trace.** One run has one trace id, carried as a W3C `traceparent`. Parsing is strict: version
   `00`, lower-case hex, no all-zero id.

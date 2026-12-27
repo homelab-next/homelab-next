@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
 // Caller kinds.
@@ -66,6 +68,8 @@ func (c *caller) sender() Label {
 type Secrets struct {
 	callers  []*caller
 	upstream map[string]string
+	// runKeys are the run token keys by kid
+	runKeys map[string]trace.Key
 }
 
 // LoadSecrets reads every *_env the config names through lookup (os.LookupEnv in production). A
@@ -110,6 +114,33 @@ func LoadSecrets(c *Config, lookup func(string) (string, bool)) (*Secrets, error
 				s.upstream[*d.APIKeyEnv] = v
 			}
 		}
+	}
+	s.runKeys = map[string]trace.Key{}
+	others := map[[sha256.Size]byte]string{}
+	for _, v := range s.upstream {
+		others[sha256.Sum256([]byte(v))] = "a provider key"
+	}
+	for _, c := range s.callers {
+		others[c.digest] = "environment variable " + c.env
+	}
+	for _, kid := range sortedKeys(c.RunTokenKeys) {
+		env := c.RunTokenKeys[kid]
+		v, ok := read(env)
+		if !ok {
+			continue
+		}
+		// a key that is also a credential would let its holder mint run tokens
+		digest := sha256.Sum256([]byte(v))
+		if who, used := others[digest]; used {
+			p.add("environment variable %s holds the same key as %s", env, who)
+		}
+		others[digest] = "environment variable " + env
+		key, err := trace.NewKey([]byte(v))
+		if err != nil {
+			p.add("environment variable %s holds a key shorter than %d bytes", env, trace.MinKeyBytes)
+			continue
+		}
+		s.runKeys[kid] = key
 	}
 	for i, a := range s.callers {
 		for _, b := range s.callers[i+1:] {

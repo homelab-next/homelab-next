@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Ordered UPS shutdown (docs/modules.md; README.md beside this file; ADR-0042 decision 9, ADR-0047
+# decision 13). It has no guest, service or data: a role on each host a UPS feeds, and the criteria.
+manifest_version: "1.0"
+id: ups
+kind: feature
+title: Ordered UPS shutdown
+description: Runs each host's part of the UPS shutdown plan (fleet stop files first, then the guests, then
+  the host), a dry run unless the site says to act, and contributes the criteria that say every machine
+  names what powers it and the installed plan is the one the site's files give.
+owner: platform-team
+author: agent:claude
+status: draft
+state: git
+version: 0.1.0
+origin: {kind: in-tree}
+identifiers:
+  - {kind: secret-name, name: ups, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: each host's upsd password is read by name at deploy time
+  hosts:
+    - role: ups-host
+      kind: any
+      footprint: {cpu: 0.1, memory_mb: 64, disk_gb: 1}
+      roles: [role:ups_shutdown]
+      purpose: a hypervisor or physical host a UPS feeds, or a guest holding a fleet-stop point; it reads upsd
+egress: none
+contributes:
+  roles:
+    - file: roles/ups_shutdown
+  preflight:
+    - {role: role:ups_shutdown, hook: readiness}
+  invariants:
+    - file: criteria/criteria.yml
+  docs:
+    - file: README.md
+config:
+  ups_password:
+    type: secret
+    description: one host's upsd password, one reference per host; no reference by default
+    default: secret:ups/host
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the runner ships with hnx; an upgrade is a validated re-converge"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the plan and the settings are written again from the site's files; stop files stay
+    audit: [inventory, playbooks, live-refs, monitoring, secret-names, contributions]

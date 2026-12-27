@@ -120,7 +120,15 @@ def test_the_lab_targets_pass_every_check_against_a_conforming_gateway(monkeypat
         assert skipped == {
             s.id
             for s in SUITE.specs
-            if {"turn-records", "tlp-ceiling", "tlp-admit", "anthropic-messages"} & set(s.requires)
+            if {
+                "turn-records",
+                "tlp-ceiling",
+                "tlp-admit",
+                "anthropic-messages",
+                "trace-context",
+                "run-budgets",
+            }
+            & set(s.requires)
         }
     finally:
         srv.stop()
@@ -444,6 +452,8 @@ def test_the_own_gateway_target_agrees_with_the_conformance_gateway_config():
         "turn-records",
         "anthropic-messages",
         "anthropic-tools",
+        "trace-context",
+        "run-budgets",
     }  # fmt: skip  (ADR-0038 decision 7's acceptance run, and ADR-0058's Messages route)
     cfg = t.config
     doc = json.loads((CONFORMANCE / "gateway" / "gateway.json").read_text())

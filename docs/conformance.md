@@ -135,7 +135,7 @@ contract version.  A version above `Suite.version`, not `MAJOR.MINOR`, or that n
 (`versions.minors`), that the lock lacks or marks `removed`, is misconfiguration, exit `2`.
 Each run in the JSON result and each capability in the report carries `contract_version`,
 `suite_version` and `suite_digest` (the suite's import closure; `suite_sha256` stays the file's hash), all optional
-fields of `homelabnext.conform.report/1`, so an older report still reads.  The first tags are `1.1`: the fleet stop of `orchestration` (`FleetStop` and four `orchestration-features` checks); every other check is `1.0`.
+fields of `homelabnext.conform.report/1`, so an older report still reads.  The first tags are `1.1`: the `trace-context` and `run-budgets` checks of `inference`, and the fleet stop of `orchestration` (`FleetStop` and four `orchestration-features` checks); every other check is `1.0`.
 
 ### The CI matrix
 

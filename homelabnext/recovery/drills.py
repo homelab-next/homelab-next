@@ -10,6 +10,9 @@ last verified drill (``last_verified``, ``snapshot``) and its last failure (``la
 * **warn** when it is older than ``--interval`` but within ``--max-age`` (overdue, not yet stale);
 * **ok** otherwise.
 
+A service drill (kind ``service``, :mod:`homelabnext.recovery.service_drill`) is kept at
+``services.<row>.service`` and judged as ``service:<row>``; it counts as no export restore.
+
 ``--require`` lists guest ids that must have a record (a guest never drilled is a fail, not an
 absence), and ``--require-export N`` asks for at least N applications whose export restore
 verified within ``--max-age`` (X-07: an export hook was exercised, not only an image).  Records
@@ -168,6 +171,18 @@ def against_registry(
     return out
 
 
+def never_drilled(doc: dict, registry: Any) -> list[str]:
+    """The rows with a ``recovery`` block that hold no service drill record."""
+    from .dumps import entries
+
+    services = doc.get("services") if isinstance(doc.get("services"), dict) else {}
+    return [
+        name
+        for name in sorted({row.name for row, _, _ in entries(registry)})
+        if not (isinstance(services.get(name), dict) and "service" in services[name])
+    ]
+
+
 def check(
     doc: Any,
     now: datetime.datetime,
@@ -192,6 +207,12 @@ def check(
     services = doc.get("services") if isinstance(doc.get("services"), dict) else {}
     fresh = 0
     for app in sorted(services):
+        rec = services[app]
+        if isinstance(rec, dict) and "service" in rec:
+            state, why = judge(rec["service"], now, interval, max_age)
+            out.append((f"service:{app}", state, why + " (service drill)"))
+            if set(rec) == {"service"}:
+                continue  # no export of this name was ever drilled
         state, why = judge(services[app], now, interval, max_age)
         fresh += state in ("ok", "warn")
         # a stale export is a warning here; a record whose times cannot be believed is not
@@ -235,8 +256,16 @@ def main(
     )
     c.add_argument("--strict", action="store_true", help="an overdue row fails too")
     c.add_argument("--now", help="the evaluation time (YYYY-MM-DDTHH:MM:SSZ), for a replay")
+    # here: drill_target reads the registry model, which itself imports this module
+    from . import drill_target
+
+    drill_target.add_arguments(
+        sub.add_parser("target", help="render a service drill's conformance target, or refuse")
+    )
     args = ap.parse_args(argv)
-    from ..registry import model  # here: the registry model itself imports this module
+    if args.cmd == "target":
+        return drill_target.command(args)
+    from ..registry import model
 
     try:
         interval, max_age = parse_duration(args.interval), parse_duration(args.max_age)
@@ -252,14 +281,21 @@ def main(
             [g for g in args.require.split(",") if g],
             args.require_export,
         )
+        undrilled: list[str] = []
         for kind, path in (("rto", args.rto), ("export", args.exports)):
             if path:
-                rows += against_registry(doc, model.load(path), kind, now, interval, max_age)
+                registry = model.load(path)
+                rows += against_registry(doc, registry, kind, now, interval, max_age)
+                if kind == "rto":
+                    undrilled = never_drilled(doc, registry)
     except (OSError, ValueError, model.RegistryError) as exc:
         print(f"hnx recovery drills: {exc}", file=sys.stderr)
         return 2
     for item, state, why in rows:
         print(f"{state.upper():4}  {item}: {why}")
+    # no last drill, so no rto it missed: shown, and in neither the count nor the exit code
+    for name in undrilled:
+        print(f"WARN  service:{name}: never drilled as a service (not judged)")
     failed = [r for r in rows if r[1] == "fail" or (args.strict and r[1] == "warn")]
     print(
         f"recovery drills: {'FAIL' if failed else 'ok'} ({len(rows)} rows, {len(failed)} failing)"

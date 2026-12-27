@@ -115,7 +115,7 @@ def test_start_names_the_stop_file_that_still_holds(tmp_path, capsys):
     stub.flag = stub.stop_file = True
     with serve(stub) as url:
         code, text = run(capsys, "start", "--config", config(tmp_path, url))
-    assert code == 1 and "sudo rm /etc/hnx/fleet-stop/stop" in text
+    assert code == 1 and "sudo rm /etc/hnx-fleet-stop/stop" in text
 
 
 @pytest.mark.parametrize("break_it", ["refused", "wrong-token", "unreachable", "no-token"])
@@ -135,7 +135,7 @@ def test_a_stop_that_did_not_happen_exits_non_zero_with_the_hand_way(
     if break_it == "unreachable":  # the server is closed now
         code, text = run(capsys, "stop", "--config", config(tmp_path, url))
     assert code == 1 and "NOT STOPPED" in text
-    assert "sudo touch /etc/hnx/fleet-stop/stop" in text
+    assert "sudo touch /etc/hnx-fleet-stop/stop" in text
 
 
 def test_a_listed_point_with_no_stop_is_never_reported_stopped(tmp_path, capsys):
@@ -186,7 +186,7 @@ def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path,
         assert code == 0 and "stop-file: set" in text
     else:
         assert code == 1 and "NOT STORED" in text
-        assert "sudo touch /etc/hnx/fleet-stop/stop" in text
+        assert "sudo touch /etc/hnx-fleet-stop/stop" in text
 
 
 # -- the broker, on its socket ------------------------------------------------------------------

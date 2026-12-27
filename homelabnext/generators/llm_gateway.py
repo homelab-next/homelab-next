@@ -15,6 +15,13 @@ which secret holds each key, and any extra non-agent keys.  From those three thi
 A spec's ``database_url`` is accepted and not used (the gateway has no database).  A spec with a
 key the generator does not know is refused.
 
+**Run tokens** (ADR-0047 decision 5) are off unless the spec has a ``run_tokens:`` block:
+``keys`` (kid -> ``secret:`` reference, two during a rotation), ``required_from`` (a date) and
+``profile_keys`` (``required`` or ``optional``, the binding of every agent profile's key).  There
+is no default: ``required`` refuses a profile's calls at once, so it is for a site whose
+controller mints tokens.  A key under ``keys:`` may set ``run_binding`` (a backend-level key:
+``optional``).  Without the block nothing about run tokens is rendered.
+
 Rules enforced at render time (a violation raises :class:`GatewaySpecError`, nothing is written):
 
 * **No cross-provider fallback on an agent role, and no cloud anywhere behind a local-only one.**
@@ -59,6 +66,7 @@ audit refuses it.
 from __future__ import annotations
 
 import argparse
+import datetime
 import glob
 import hashlib
 import ipaddress
@@ -203,6 +211,8 @@ class Key:
     #: the key's sending TLP ceiling (ADR-0033 decision 11): its profile's ``tlp_ceiling``, a
     #: spec key's own, or what its ``data_tier`` allows (``cloud-allowed``: clear, else red)
     tlp_ceiling: tlp.Label = tlp.Label.RED
+    #: ``required``, ``optional`` or ``none`` (ADR-0047 decision 5), "" when not rendered
+    run_binding: str = ""
 
 
 @dataclass
@@ -232,6 +242,12 @@ class Spec:
     raw_roles: dict[str, Any] = field(default_factory=dict)
     #: the test-only render's options (``--conformance``), or None for a lab render
     conformance: Conformance | None = None
+    #: ``run_tokens.keys``: kid -> the secret reference of a run token key; empty: off
+    run_token_keys: dict[str, str] = field(default_factory=dict)
+    #: ``run_tokens.required_from`` as YYYY-MM-DD, "" when off
+    run_binding_required_from: str = ""
+    #: the ``run_tokens`` block's wrap-up settings it sets, as ``gateway.json`` names them
+    run_wrap_up: dict[str, int] = field(default_factory=dict)
 
 
 def internal_host(spec: Spec, host: str) -> bool:
@@ -266,6 +282,78 @@ def _secret(where: str, value: Any, problems: list[str]) -> str:
         problems.append(f"{where}: must be a secret:<name> reference, never a literal value")
         return "secret:invalid"
     return value
+
+
+#: what a key's ``run_binding`` may be (ADR-0047 decision 5)
+RUN_BINDINGS = ("required", "optional", "none")
+KID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+
+
+#: the block's optional settings of wrap-up (ADR-0047 decision 7) and the largest of each; in
+#: ``gateway.json`` as ``run_<name>``, and only when the spec sets it
+WRAP_UP_SETTINGS = {"wrap_up_turns": 16, "wrap_up_reserve_tokens": 1 << 20}
+
+
+def _wrap_up(raw: Any, problems: list[str]) -> dict[str, int]:
+    """The ``run_tokens`` block's wrap-up settings, as ``gateway.json`` names them."""
+    out: dict[str, int] = {}
+    for name, most in WRAP_UP_SETTINGS.items():
+        if not isinstance(raw, Mapping) or name not in raw:
+            continue
+        v = raw[name]
+        if type(v) is not int or not 0 <= v <= most:
+            problems.append(f"run_tokens.{name} must be an integer from 0 to {most}")
+            continue
+        out[f"run_{name}"] = v
+    return out
+
+
+#: the earliest ``required_from`` taken (the gateway refuses an earlier one too)
+MIN_REQUIRED_FROM = datetime.date(2020, 1, 1)
+
+
+def _run_tokens(doc: Mapping[str, Any], problems: list[str]) -> tuple[dict[str, str], str, str]:
+    """The ``run_tokens`` block as ``(kid -> secret reference, required_from, profile_keys)``;
+    all empty without one.  A block that is there and empty is refused, never read as off."""
+    off: tuple[dict[str, str], str, str] = ({}, "", "")
+    if "run_tokens" not in doc:
+        return off
+    raw = doc["run_tokens"]
+    wanted = {"keys", "required_from", "profile_keys"}
+    if not isinstance(raw, Mapping) or not wanted <= set(raw) <= wanted | set(WRAP_UP_SETTINGS):
+        problems.append(
+            "run_tokens takes keys, required_from and profile_keys, all three, and may set "
+            + " and ".join(WRAP_UP_SETTINGS)
+        )
+        return off
+    keys: dict[str, str] = {}
+    declared = raw["keys"]
+    if not isinstance(declared, Mapping) or not 1 <= len(declared) <= 2:
+        problems.append("run_tokens.keys: one kid, or two during a rotation")
+        declared = {}
+    for kid, ref in declared.items():
+        if not isinstance(kid, str) or not KID_RE.match(kid):
+            problems.append(f"run_tokens.keys: {kid!r} is not a kid")
+            continue
+        keys[kid] = _secret(f"run_tokens.keys.{kid}", ref, problems)
+    day = raw["required_from"]
+    day = day.isoformat() if type(day) is datetime.date else day
+    try:
+        if not isinstance(day, str) or datetime.date.fromisoformat(day).isoformat() != day:
+            raise ValueError
+    except ValueError:
+        problems.append("run_tokens.required_from must be a date, YYYY-MM-DD")
+        day = ""
+    if day and datetime.date.fromisoformat(day) < MIN_REQUIRED_FROM:
+        problems.append(f"run_tokens.required_from must be {MIN_REQUIRED_FROM} or later")
+    profile = raw["profile_keys"]
+    if profile not in ("required", "optional"):
+        problems.append(
+            "run_tokens.profile_keys must be required or optional (required refuses every "
+            "profile's call without a token: only for a controller that mints them)"
+        )
+        profile = ""
+    return keys, day, profile
 
 
 def _old_admin_name(ref: str) -> bool:
@@ -482,7 +570,7 @@ def spec_from_dict(
     known = {
         "roles", "profiles", "registry", "domain", "svc_label", "admin_key", "database_url",
         "backends", "local_only", "keys", "serving", "name", "controller",
-        "telemetry_reader", "conformance",
+        "telemetry_reader", "conformance", "run_tokens",
     }  # fmt: skip
     spec_name = doc.get("name", "")
     if spec_name != "" and not (isinstance(spec_name, str) and SLUG_RE.match(spec_name)):
@@ -667,6 +755,9 @@ def spec_from_dict(
 
     problems += leaves_lab_problems(raw_roles, backends, roles_path)
 
+    run_keys, required_from, profile_binding = _run_tokens(doc, problems)
+    wrap_up = _wrap_up(doc.get("run_tokens"), problems)
+
     local_only: dict[str, str] = {}
     agent_roles: dict[str, str] = {}
     keys: list[Key] = []
@@ -701,6 +792,7 @@ def spec_from_dict(
                     data_tier=str(tier),
                     owner=pid,
                     tlp_ceiling=ceiling,
+                    run_binding=profile_binding,
                 )
             )
 
@@ -724,6 +816,12 @@ def spec_from_dict(
         if not rs:
             problems.append(f"{where}: needs at least one role")
         lim = _limits(where, k.get("limits"), problems)
+        binding = k.get("run_binding", "")
+        if "run_binding" in k and binding not in RUN_BINDINGS:
+            problems.append(f"{where}: run_binding must be one of {RUN_BINDINGS}")
+            binding = ""
+        if binding and "run_tokens" not in doc:
+            problems.append(f"{where}: run_binding needs the run_tokens block")
         for rn in rs:
             if tier == "local-only":
                 local_only.setdefault(rn, f"key {k['name']} is data_tier local-only")
@@ -737,6 +835,7 @@ def spec_from_dict(
                 max_requests=lim.get("max_requests"),
                 max_tokens=lim.get("max_tokens"),
                 thinking_budget_tokens=k.get("thinking_budget_tokens"),
+                run_binding=binding,
                 tlp_ceiling=ceiling,
             )
         )
@@ -773,6 +872,7 @@ def spec_from_dict(
     others: dict[str, str] = {}
     if reader is not None:
         others["telemetry_reader.key"] = reader
+    others |= {f"run_tokens.keys.{kid}": ref for kid, ref in run_keys.items()}
     problems += _secret_collisions(keys, admin_key, backends, others)
     test_only = _conformance(
         doc.get("conformance"), conformance, conformance_host, service_domain, problems
@@ -800,6 +900,9 @@ def spec_from_dict(
         telemetry_reader=reader,
         raw_roles=dict(raw_roles) if isinstance(raw_roles, Mapping) else {},
         conformance=test_only,
+        run_token_keys=run_keys,
+        run_binding_required_from=required_from,
+        run_wrap_up=wrap_up,
     )
     if not problems:
         problems += thinking_budget_problems(spec, doc.get("keys") or [])
@@ -1251,6 +1354,7 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
                 if k.thinking_budget_tokens is not None
                 else {}
             ),
+            **({"run_binding": k.run_binding} if k.run_binding else {}),
             "owner": k.owner or k.name,
             "data_tier": k.data_tier,
             "tlp_ceiling": str(k.tlp_ceiling),
@@ -1275,7 +1379,13 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
         if spec.telemetry_reader is not None
         else None,
     }
-    if spec.conformance is not None:  # contract R14: the one optional key
+    if spec.run_token_keys:  # only a spec with run_tokens: else unchanged
+        doc["run_token_keys"] = {
+            kid: secret_env_name(ref) for kid, ref in spec.run_token_keys.items()
+        }
+        doc["run_binding_required_from"] = spec.run_binding_required_from
+        doc |= spec.run_wrap_up
+    if spec.conformance is not None:  # contract R14
         doc["conformance_only"] = True
     return doc
 
@@ -1549,6 +1659,11 @@ def _audit_neutral(text: str, hosts: set[str], strict: Mapping[str, str], spec: 
             if isinstance(doc.get("telemetry_reader"), Mapping)
             else []
         ),
+        *(
+            [(f"run_token_keys.{kid}", env) for kid, env in doc["run_token_keys"].items()]
+            if isinstance(doc.get("run_token_keys"), Mapping)
+            else []
+        ),
     ]:
         client.setdefault(str(env), []).append(who)
     for env, whos in sorted(client.items()):
@@ -1590,9 +1705,12 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
         return [f"the spec has no gateway config, so this file is not its: {p}" for p in refused]
     want = _neutral_doc(spec)
     problems: list[str] = []
-    for name in ("version", "name", "admin_key_env", "telemetry_reader"):
-        if not _same(doc.get(name), want[name]):
-            problems.append(f"{name} must be {json.dumps(want[name])}, the spec's")
+    for name in (
+        "version", "name", "admin_key_env", "telemetry_reader", "run_token_keys",
+        "run_binding_required_from", "run_wrap_up_turns", "run_wrap_up_reserve_tokens",
+    ):  # fmt: skip
+        if not _same(doc.get(name), want.get(name)):
+            problems.append(f"{name} must be {json.dumps(want.get(name))}, the spec's")
     have_roles = doc.get("roles") if isinstance(doc.get("roles"), Mapping) else {}
     want_roles: dict[str, Any] = want["roles"]
     for role in sorted(set(want_roles) - set(have_roles)):
@@ -1629,11 +1747,10 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
             have, w = have_keys[alias].get(name), want_keys[alias][name]
             if not _same(have, w):
                 problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
-        have, w = (k[alias].get("thinking_budget_tokens") for k in (have_keys, want_keys))
-        if not _same(have, w):
-            problems.append(
-                f"key {alias}: thinking_budget_tokens must be {json.dumps(w)}, the spec's"
-            )
+        for name in ("thinking_budget_tokens", "run_binding"):
+            have, w = (k[alias].get(name) for k in (have_keys, want_keys))
+            if not _same(have, w):
+                problems.append(f"key {alias}: {name} must be {json.dumps(w)}, the spec's")
     return problems
 
 

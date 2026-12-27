@@ -76,6 +76,9 @@ type Options struct {
 	PromptCheck        *promptegress.Settings
 	PromptCheckTimeout time.Duration
 	Logger             *slog.Logger
+	// MaxRunBudgets is how many runs' budgets are held at once (DefaultMaxRunBudgets when
+	// zero); over it a new run's call gets 503 run_budget_unavailable.
+	MaxRunBudgets int
 }
 
 // Server is the gateway's HTTP handler.
@@ -101,6 +104,9 @@ type Server struct {
 	bodies        *replyBudget
 	counters      *counters
 	open          openCalls // calls whose record is not yet queued (watermark.go)
+	runRefusals   refusalLog
+	runs          *runBudgets
+	runsFull      refusalLog
 }
 
 // New builds a Server.
@@ -155,6 +161,7 @@ func New(o Options) *Server {
 		s.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s.limits = NewLimiter(o.Config, s.now)
+	s.runs = newRunBudgets(o.Config, o.MaxRunBudgets, s.now)
 	m, err := credmask.Default()
 	if err != nil { // the embedded list is held valid by credmask's tests
 		panic(err)
@@ -188,6 +195,10 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		case "GET /metrics":
 			s.metricsPage(w, c)
 		default:
+			run, ok := s.admitRunOrRefuse(w, r, c)
+			if !ok {
+				return
+			}
 			release, ok := s.inflight.acquire(c.alias())
 			if !ok {
 				if n := s.inflight.refusals(time.Now()); n > 0 {
@@ -204,7 +215,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			case "POST /v1/systemone":
 				kind = "decision"
 			}
-			s.modelCall(w, r, c, kind)
+			s.modelCall(w, r, c, kind, run)
 		}
 	default:
 		errNotFound.write(w)

@@ -83,6 +83,13 @@
          | unique | list }}
   tags: [readiness]
 
+# variable names only; no_log because the config's key is named like a credential (RL011)
+- name: List the run token keys' variables (a spec with run_tokens), none otherwise
+  ansible.builtin.set_fact:
+    gateway_run_envs: "{{ (gateway_config.run_token_keys | default({})).values() | unique | list }}"
+  no_log: true
+  tags: [readiness]
+
 - name: List the cloud hosts, every host, and the provider keys
   ansible.builtin.set_fact:
     gateway_cloud_urls: "{{ gateway_deployments | selectattr('locality', 'equalto', 'cloud') | map(attribute='base_url') | list }}"
@@ -128,7 +135,7 @@
   ansible.builtin.set_fact:
     gateway_env_refs: >-
       {{ gateway_env_refs | combine({item: gateway_ref_pairs | selectattr('1', 'equalto', item) | map(attribute='0') | list}) }}
-  loop: "{{ gateway_caller_envs + gateway_upstream_envs }}"
+  loop: "{{ gateway_caller_envs + gateway_upstream_envs + gateway_run_envs }}"
   tags: [readiness]
 
 - name: Name the variables that are not placed on exactly one reference

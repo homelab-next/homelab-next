@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Install the runner of the UPS plan
+  hosts: mod_ups_ups_host
+  become: true
+  tasks:
+    - name: Preflight (readiness)
+      ansible.builtin.include_role:
+        name: ups_shutdown
+        tasks_from: readiness
+    - name: Install the runner (nothing unless ups_shutdown_enabled)
+      ansible.builtin.include_role:
+        name: ups_shutdown

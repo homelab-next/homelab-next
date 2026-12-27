@@ -33,6 +33,11 @@ backends:
     api_key: secret:llm-gateway/conformance-cloud-key
 conformance:
   cloud_base_url: http://inference-small.svc.example.internal:8000
+# trace-context (ADR-0047): run tokens on the two conformance-run keys below
+run_tokens:
+  keys: {k1: secret:llm-gateway/conformance-run-token}
+  required_from: 2099-01-01
+  profile_keys: optional  # this spec has no profiles
 telemetry_reader:
   key: secret:llm-gateway/key-telemetry-reader
 keys:
@@ -54,3 +59,15 @@ keys:
     roles: [mdl:fast-classifier]
     data_tier: local-only
     tlp_ceiling: red
+  # trace-context: a key that must send a run token, and one that may
+  - name: conformance-run
+    key: secret:llm-gateway/key-conformance-run
+    roles: [mdl:cloud-reasoner, mdl:fast-classifier]
+    data_tier: cloud-allowed
+    tlp_ceiling: clear
+    run_binding: required
+  - name: conformance-run-optional
+    key: secret:llm-gateway/key-conformance-run-optional
+    roles: [mdl:fast-classifier]
+    data_tier: local-only
+    run_binding: optional

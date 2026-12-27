@@ -122,14 +122,16 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 	if o.proxy != "" {
 		proxy, _ = url.Parse(o.proxy) // checked in checkServing
 	}
+	handler := gateway.New(gateway.Options{Config: cfg, Secrets: secrets, Usage: usage,
+		UpstreamTimeout: o.upstreamTimeout, ReserveTokens: o.reserveTokens,
+		WriteTimeout: o.writeTimeout, MaxInFlight: o.maxInFlight, MaxInFlightPerKey: o.maxPerKey,
+		MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey,
+		MaxBodyBytesInFlight: o.maxBodyBytes, MaxBodyBytesInFlightPerKey: o.maxBodyBytesPerKey, LocalClient: gateway.NewUpstreamClient(nil),
+		CloudClient: gateway.NewUpstreamClient(proxy), PromptCheck: prompt, Logger: log})
+	defer handler.LogPendingRefusals()
 	srv := &http.Server{
-		Addr: o.listen,
-		Handler: gateway.New(gateway.Options{Config: cfg, Secrets: secrets, Usage: usage,
-			UpstreamTimeout: o.upstreamTimeout, ReserveTokens: o.reserveTokens,
-			WriteTimeout: o.writeTimeout, MaxInFlight: o.maxInFlight, MaxInFlightPerKey: o.maxPerKey,
-			MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey,
-			MaxBodyBytesInFlight: o.maxBodyBytes, MaxBodyBytesInFlightPerKey: o.maxBodyBytesPerKey, LocalClient: gateway.NewUpstreamClient(nil),
-			CloudClient: gateway.NewUpstreamClient(proxy), PromptCheck: prompt, Logger: log}),
+		Addr:              o.listen,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,
 		IdleTimeout:       2 * time.Minute,

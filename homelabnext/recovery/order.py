@@ -178,22 +178,33 @@ def _cycle_text(cycles: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog="hnx recovery order", description=__doc__.split("\n")[0])
+def input_arguments(ap: argparse.ArgumentParser, *, required: bool = False) -> None:
+    """The files a start order is made from; ``required``: the guests and the site too."""
     ap.add_argument("--registry", required=True, help="services.yml")
-    ap.add_argument("--guests", help="the guest directory")
-    ap.add_argument("--site", help="site.yml")
+    ap.add_argument("--guests", required=required, help="the guest directory")
+    ap.add_argument("--site", required=required, help="site.yml")
     ap.add_argument("--selection", help="the site's module selection (modules.yml)")
     ap.add_argument("--modules", action="append", default=[], help="a module directory (repeat)")
-    ap.add_argument("--json", action="store_true", help="print boot-order.json")
-    ap.add_argument("--out", type=Path, help="write boot-order.json here")
+
+
+def parse(ap: argparse.ArgumentParser, argv: list[str], document: str) -> argparse.Namespace:
+    """Add the output options and parse; SystemExit for a usage error."""
+    ap.add_argument("--json", action="store_true", help=f"print {document}")
+    ap.add_argument("--out", type=Path, help=f"write {document} here")
     ap.add_argument("--check", action="store_true", help="exit 1 if --out differs; write nothing")
+    a = ap.parse_args(argv)
+    if a.check and not a.out:
+        ap.error("--check needs --out")
+    if bool(a.selection) != bool(a.modules):
+        ap.error("--selection and --modules go together")
+    return a
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="hnx recovery order", description=__doc__.split("\n")[0])
+    input_arguments(ap)
     try:
-        a = ap.parse_args(argv)
-        if a.check and not a.out:
-            ap.error("--check needs --out")
-        if bool(a.selection) != bool(a.modules):
-            ap.error("--selection and --modules go together")
+        a = parse(ap, argv, "boot-order.json")
     except SystemExit as exc:
         return int(exc.code or 0)
 

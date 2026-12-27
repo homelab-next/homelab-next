@@ -144,10 +144,15 @@ func (s *Switch) Stop() error {
 	return nil
 }
 
-// Start clears the flag. The stop file stays: only root on the host removes it.
+// Start clears the flag. The stop file stays: only root on the host removes it. A flag whose
+// removal fails half-way may be gone while the caller is told that the fleet stays stopped: this
+// process then holds the stop itself, until a Start succeeds.
 func (s *Switch) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if set, err := s.flag.IsSet(); set || err != nil {
+		s.unstored.Store(true)
+	}
 	if err := s.flag.Clear(); err != nil {
 		return err
 	}

@@ -1,0 +1,27 @@
+# DERIVED, not recorded: from tests/status/fixtures/nut/on-battery.txt with battery.runtime
+# changed to 180 and ups.load and input.voltage removed, as a UPS that reports a fixed nominal
+# runtime (and little else) would answer.
+C: LIST VAR ups-a
+S: BEGIN LIST VAR ups-a
+S: VAR ups-a battery.charge "87"
+S: VAR ups-a battery.charge.low "20"
+S: VAR ups-a battery.runtime "180"
+S: VAR ups-a battery.runtime.low "300"
+S: VAR ups-a device.mfr "Dummy Manufacturer"
+S: VAR ups-a device.model "Dummy UPS"
+S: VAR ups-a device.type "ups"
+S: VAR ups-a driver.debug "0"
+S: VAR ups-a driver.flag.allow_killpower "0"
+S: VAR ups-a driver.name "dummy-ups"
+S: VAR ups-a driver.parameter.mode "dummy-once"
+S: VAR ups-a driver.parameter.pollinterval "2"
+S: VAR ups-a driver.parameter.port "/etc/nut/ups-a.dev"
+S: VAR ups-a driver.parameter.synchronous "auto"
+S: VAR ups-a driver.state "updateinfo"
+S: VAR ups-a driver.version "2.8.1"
+S: VAR ups-a ups.mfr "Dummy Manufacturer"
+S: VAR ups-a ups.model "Dummy UPS"
+S: VAR ups-a ups.status "OB DISCHRG"
+S: END LIST VAR ups-a
+C: LOGOUT
+S: OK Goodbye
