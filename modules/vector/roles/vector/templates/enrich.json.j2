@@ -8,5 +8,6 @@
     vector_route_siem_alerts: {'kind': 'siem', 'observe': 'agent', 'only': ['detection_finding']},
     vector_route_siem_archives: {'kind': 'siem', 'observe': 'agent', 'except': ['detection_finding']}
   },
-  'detection_ids': vector_detection_ids
+  'detection_ids': vector_detection_ids,
+  'raw_only_sources': vector_raw_only_sources
 } | to_nice_json(sort_keys=True) }}
