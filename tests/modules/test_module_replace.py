@@ -418,7 +418,9 @@ def test_conformance_is_held_to_to_and_the_base(tmp_path, capsys, edit, said):
     assert "swap.export.yml" not in lab.playbooks()
 
 
-def test_every_version_a_dependant_requires_is_run(tmp_path, capsys):
+def test_a_version_the_new_provider_does_not_claim_stops_before_anything_is_deployed(
+    tmp_path, capsys
+):
     def asks(doc):
         for ask in doc["requires"]["capabilities"]:
             if ask["cap"] == "cap:object-store":
@@ -426,7 +428,20 @@ def test_every_version_a_dependant_requires_is_run(tmp_path, capsys):
 
     lab = Lab(tmp_path, change=lambda x: x.module("external-collector", asks))
     assert lab.go("--report", lab.report()) == 1
-    assert "object-store 1.7 is required" in capsys.readouterr().err
+    assert "cannot meet external-collector: nothing was deployed" in capsys.readouterr().err
+    assert lab.playbooks() == []
+
+
+def test_every_version_a_dependant_requires_is_in_the_bases_lock(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    report = lab.report()
+    path = lab.root / "conformance/versions/object-store.json"
+    lock = json.loads(path.read_text())
+    del lock["versions"]["1.0"]
+    path.write_text(json.dumps(lock))
+    lab.commit("the lock loses the version")
+    assert lab.go("--report", report) == 1
+    assert "object-store 1.0 is required" in capsys.readouterr().err
 
 
 def test_a_slot_without_an_import_stops_before_any_export(tmp_path, capsys):
