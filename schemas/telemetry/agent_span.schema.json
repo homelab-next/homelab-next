@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/telemetry/agent_span/1.0",
+  "title": "Agent span (one row of table:agent_ops.spans)",
+  "description": "One span of a run's trace (ADR-0047 decision 4): names and numbers only, never a prompt, a task, tool input or output, or model text. The object is closed. Every key is present; null means unknown, which is not 0. Lab telemetry: its label is never clear and it is never released to a public view.",
+  "x-draft": "ADR-0047 step 2: no runtime code reads it yet (step 8 adds the table and the collector); may change until a reviewed change freezes it",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "trace_id": {
+      "type": "string",
+      "pattern": "^(?!0{32})[0-9a-f]{32}$(?!\\n)"
+    },
+    "parent_trace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^(?!0{32})[0-9a-f]{32}$(?!\\n)",
+      "description": "the root span of a resubmitted run: the trace of the run it retries (decision 1)"
+    },
+    "span_id": {
+      "type": "string",
+      "pattern": "^(?!0{16})[0-9a-f]{16}$(?!\\n)"
+    },
+    "parent_span_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^(?!0{16})[0-9a-f]{16}$(?!\\n)"
+    },
+    "kind": {
+      "enum": [
+        "run",
+        "attempt",
+        "model-call",
+        "tool-call",
+        "broker-request"
+      ]
+    },
+    "component": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/svc_id"
+    },
+    "profile": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/profile_id"
+    },
+    "run_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$(?!\\n)",
+      "description": "null for a call whose trace no run has (an orphan)"
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$(?!\\n)",
+      "description": "a role alias, tool name or action name only"
+    },
+    "started_at": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+    },
+    "duration_ms": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "refused",
+        "error",
+        "cancelled"
+      ]
+    },
+    "code": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)",
+      "description": "a refusal or error code, never its text"
+    },
+    "input_tokens": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "output_tokens": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "cost_usd": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "tool_calls": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "the component bound the trace to the run by its token; false is asserted only"
+    },
+    "tlp": {
+      "enum": [
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ]
+    }
+  },
+  "required": [
+    "trace_id",
+    "span_id",
+    "parent_span_id",
+    "kind",
+    "component",
+    "profile",
+    "run_id",
+    "name",
+    "started_at",
+    "duration_ms",
+    "status",
+    "code",
+    "input_tokens",
+    "output_tokens",
+    "cost_usd",
+    "tool_calls",
+    "verified",
+    "tlp"
+  ]
+}

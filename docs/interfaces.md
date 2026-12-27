@@ -492,7 +492,7 @@ schemas/<dir>/examples/<name>.<n>.json     at least one valid example per schema
 schemas/<dir>/negative/<name>.<n>.json     at least one example that MUST be rejected
 ```
 
-Directories: <!-- hnx:gen:fact:schema-dirs -->`agent`, `broker`, `codemode`, `conform`, `events`, `exercise`, `ids`, `ocsf`, `platform`, `records`, `registers`, `runner`, `status`, `strategy`, `workflows`<!-- /hnx:gen -->. A schema may also be named
+Directories: <!-- hnx:gen:fact:schema-dirs -->`agent`, `broker`, `codemode`, `conform`, `events`, `exercise`, `ids`, `ocsf`, `platform`, `records`, `registers`, `runner`, `status`, `strategy`, `telemetry`, `workflows`<!-- /hnx:gen -->. A schema may also be named
 `<name>.json` (`model_roles`, `decision_spec`, `service`) or `<class>.v1.json` (the OCSF subsets);
 `tests/schemas/test_schema_contracts.py` pins the exact set.
 JSON Schema draft 2020-12. Each schema file declares `title`, `description` and `$id`. Registers
@@ -511,7 +511,7 @@ change until its ADR is accepted):
 | `agent/injection_corpus` | 1.0 | `schemas/agent/injection_corpus.schema.json` | stable |
 | `agent/ledger_value` | 1.0 | `schemas/agent/ledger_value.schema.json` | draft |
 | `agent/pregate_output` | 1.0 | `schemas/agent/pregate_output.schema.json` | stable |
-| `agent/profile` | 1.7 | `schemas/agent/profile.schema.json` | stable |
+| `agent/profile` | 1.8 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
@@ -534,7 +534,7 @@ change until its ADR is accepted):
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
 | `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
-| `events/agent.job.finished` | 1.2 | `schemas/events/agent.job.finished.schema.json` | stable |
+| `events/agent.job.finished` | 1.3 | `schemas/events/agent.job.finished.schema.json` | stable |
 | `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
 | `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
 | `events/alert.created` | 1.4 | `schemas/events/alert.created.schema.json` | stable |
@@ -561,7 +561,7 @@ change until its ADR is accepted):
 | `ocsf/network_activity` | 1.1 | `schemas/ocsf/network_activity.v1.json` | stable |
 | `ocsf/novelty_finding` | 1.0 | `schemas/ocsf/novelty_finding.v1.json` | draft |
 | `ocsf/vulnerability_finding` | 1.2 | `schemas/ocsf/vulnerability_finding.v1.json` | stable |
-| `platform/agent_profile` | 1.2 | `schemas/platform/agent_profile.schema.json` | stable |
+| `platform/agent_profile` | 1.3 | `schemas/platform/agent_profile.schema.json` | stable |
 | `platform/ai_answer` | 1.0 | `schemas/platform/ai_answer.schema.json` | draft |
 | `platform/baseline_set` | 1.2 | `schemas/platform/baseline_set.schema.json` | stable |
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
@@ -621,7 +621,7 @@ change until its ADR is accepted):
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
-| `status/orchestration_export` | 1.2 | `schemas/status/orchestration_export.schema.json` | stable |
+| `status/orchestration_export` | 1.3 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
 | `status/views` | 1.28 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |
@@ -630,6 +630,7 @@ change until its ADR is accepted):
 | `strategy/requirement` | 2.0 | `schemas/strategy/requirement.schema.json` | stable |
 | `strategy/rfi` | 2.0 | `schemas/strategy/rfi.schema.json` | stable |
 | `strategy/strategy` | 2.0 | `schemas/strategy/strategy.schema.json` | stable |
+| `telemetry/agent_span` | 1.0 | `schemas/telemetry/agent_span.schema.json` | draft |
 | `workflows/deploy` | 1.0 | `schemas/workflows/deploy.schema.json` | stable |
 | `workflows/pack` | 1.2 | `schemas/workflows/pack.schema.json` | stable |
 | `workflows/stackstorm` | 1.4 | `schemas/workflows/stackstorm.schema.json` | stable |

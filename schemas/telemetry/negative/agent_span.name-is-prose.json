@@ -1,0 +1,20 @@
+{
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "00f067aa0ba902b7",
+  "parent_span_id": null,
+  "kind": "run",
+  "component": "svc:orchestrator",
+  "profile": "profile:example-analyst",
+  "run_id": "run-0001",
+  "name": "look up the host",
+  "started_at": "2026-01-02T03:04:05Z",
+  "duration_ms": null,
+  "status": "ok",
+  "code": null,
+  "input_tokens": null,
+  "output_tokens": null,
+  "cost_usd": null,
+  "tool_calls": null,
+  "verified": true,
+  "tlp": "amber"
+}
