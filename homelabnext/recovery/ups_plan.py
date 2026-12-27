@@ -15,11 +15,11 @@ The rules, where the inputs could be read two ways:
   other; a host with no row stops first.  Hosts with the same place form one wave.
 * The host that runs a UPS's monitor is named by the operator (``--monitor UPS=HOST``); the site
   does not say where the cable is.  It is last, in its own wave.
-* A fleet-stop point is a registry row of capability ``orchestration`` (a gateway's or a
-  broker's stop file is there only where the site sets its directory, which the registry does not
-  say), or one named with ``--stop-point MACHINE=PATH``.  An inference or broker row on a
-  machine in the plan that no ``--stop-point`` names is named in a note.  A point inside a VM or container
-  gets a stop-only member: its runner creates the file and shuts nothing down.
+* A fleet-stop point is a registry row's: ``fleet_stop_dir`` says where (empty: no stop), and an
+  ``orchestration`` row without it has the default.  An inference, llm-gateway or broker row
+  without it is named in a note.  ``--stop-point MACHINE=PATH`` replaces what the registry places
+  on that machine.  A point inside a VM or container gets a stop-only member: its runner creates
+  the file and shuts nothing down.
 * A missing ``power`` section, a power problem, an unknown machine, a UPS with hosts and no
   monitor, and a cycle in the start graph are refused.
 """
@@ -39,7 +39,7 @@ from . import graph
 VERSION = 1
 STOP_CAPABILITY = "orchestration"
 #: the capabilities whose rows may have a fleet stop the plan cannot find: a gateway's, a broker's
-MAY_STOP = ("inference", "broker")
+MAY_STOP = ("inference", "llm-gateway", "broker")
 BY_HAND = (
     "After power returns the operator removes each stop file by hand, as root on that machine, and "
     "starts the fleet. Nothing in this plan removes a stop file or starts anything."
@@ -73,15 +73,44 @@ def _ranks(g: graph.Graph, tiers: list[list[str]], nodes_of: Mapping[str, str]) 
     return out
 
 
-def _unnamed_stops(registry: Any, named: set[str]) -> list[tuple[str, str, str]]:
-    """``(machine, capability, row)`` of every gateway and broker row on a machine no
-    ``--stop-point`` names.  The registry says neither whether an inference row is a gateway nor
-    whether one, or a broker, has a stop directory."""
-    return sorted(
-        (row.host, row.capability, row.name)
-        for row in registry.rows(*STANDINGS)
-        if row.capability in MAY_STOP and row.host not in named
-    )
+def _registry_stops(
+    registry: Any, given: Mapping[str, set[str]]
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """``(points, notes)`` of the registry's rows with a fleet stop: ``points`` as ``(machine,
+    stop file)``, ``notes`` as ``(machine, text)``.  A row's ``fleet_stop_dir`` places its stop
+    file; without it the controller's is at the default, and a gateway or broker is not placed
+    (the registry does not say it is one).  ``given``: what ``--stop-point`` names, which replaces
+    all that is found on its machine."""
+    points, notes = [], []
+    capabilities = (STOP_CAPABILITY, *MAY_STOP)
+    rows = [r for r in registry.rows(*STANDINGS) if r.capability in capabilities]
+    for row in sorted(rows, key=lambda r: (r.host, r.capability, r.name)):
+        who = f"the {row.capability} service {row.name} on {row.host}"
+        folder = row.fleet_stop_dir
+        if folder is None and row.capability == STOP_CAPABILITY:
+            folder = posixpath.dirname(STOP_FILE)
+        path = f"{folder}/stop" if folder else ""
+        if row.host in given:
+            if path and path not in given[row.host]:
+                text = (
+                    f"{who}: the registry places its stop file at {path}, and --stop-point "
+                    "replaces what is found on a machine; add that path too to keep it"
+                )
+                notes.append((row.host, text))
+        elif path:
+            points.append((row.host, path))
+        elif folder == "":
+            text = f"{who}: no stop file, its registry row says fleet_stop_dir is empty"
+            notes.append((row.host, text))
+        else:
+            text = (
+                f"{who}: its fleet stop is not in this plan (its registry row has no "
+                "fleet_stop_dir); if it is a gateway or broker with a stop, set fleet_stop_dir on "
+                "the row to the directory the role's setting names, or add --stop-point "
+                f"{row.host}={STOP_FILE}"
+            )
+            notes.append((row.host, text))
+    return points, notes
 
 
 def build(
@@ -141,14 +170,12 @@ def build(
     for device in sorted(facts["devices"]):
         left_out[device] = "a network device: no runner can run on it"
 
+    given: dict[str, set[str]] = {}
+    for machine, path in stop_points:
+        given.setdefault(machine, set()).add(path)
+    found, stop_notes = _registry_stops(registry, given)
     points: dict[str, set[str]] = {}
-    stop_points = list(stop_points)
-    named = list(stop_points)
-    named += [
-        (row.host, STOP_FILE)
-        for row in registry.rows(*STANDINGS)
-        if row.capability == STOP_CAPABILITY
-    ]
+    named = [(machine, path) for machine, paths in given.items() for path in paths] + found
     known = set(hosts) | set(virtual)
     for machine, path in named:
         if machine not in known:
@@ -166,13 +193,7 @@ def build(
 
     ranks = _ranks(start, tiers, virtual)
     notes = []
-    for machine, capability, row in _unnamed_stops(registry, {m for m, _ in stop_points}):
-        if virtual.get(machine, machine) in fed:
-            notes.append(
-                f"the {capability} service {row} on {machine}: its fleet stop is not in this plan "
-                "(the registry does not say whether it is a gateway or broker with a stop "
-                f"directory); if it is, add --stop-point {machine}={STOP_FILE}"
-            )
+    notes += [text for machine, text in stop_notes if virtual.get(machine, machine) in fed]
     if not points:
         notes.append("no fleet-stop point is declared (no orchestration row, no --stop-point)")
     plans = []

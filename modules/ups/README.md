@@ -10,7 +10,8 @@ What it does, the triggers and what the operator does afterwards:
 
 ## Switching it on
 
-1. Give the site a `power` section, then write the plan:
+1. Give the site a `power` section, set `fleet_stop_dir` on the gateway's and the broker's
+   registry rows ([stop files](../../docs/recovery.md#when-the-power-fails-the-ups-plan)), then write the plan:
    `hnx recovery ups plan --registry services.yml --guests guests --site site.yml --monitor ups-a=host-a --out plan.json`
 2. On the monitoring host, role `nut_ups` with `nut_ups_listen_addresses`, a certificate
    (`nut_ups_tls_certfile`, or `_certpath` with `_certident_name` and `_certident_ref`) and one
@@ -39,7 +40,7 @@ earlier.
 | `ups/shutdown-plan-current` | the installed plan is what the site's files give, and each host's dry run creates the stop files first |
 
 They read `site.yml`, `guests/`, `services.yml`, `plan.json` (the file the runner reads) and,
-where `--stop-point` was used, `stop-points` (one `MACHINE=PATH` a line) in
+where `--stop-point` was used (it replaces what the registry places on that machine), `stop-points` (one `MACHINE=PATH` a line) in
 `/etc/hnx-modules/ups`; the role writes `plan.json`, the site places the others. Without the files they could not measure. No role schedules them:
 run them with the criteria runner or from a checkout. The second one makes the plan again
 without `--selection`; a plan made with a module selection reads as out of date there.

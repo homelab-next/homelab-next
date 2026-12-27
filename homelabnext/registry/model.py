@@ -117,6 +117,8 @@ class Service:
     recovery: dict | None = None
     #: 2.17: the edges the row declares it can start without (ADR-0042 decision 7)
     start_without: tuple[dict, ...] = ()
+    #: 2.22: the directory of the row's fleet-stop file (ADR-0047), "" when its stop is off, or None
+    fleet_stop_dir: str | None = None
 
     @property
     def is_primary(self) -> bool:
@@ -153,6 +155,8 @@ class Service:
 #: the capabilities whose row may declare a ``tlp_ceiling`` (2.8): a service data leaves the lab's
 #: stores to, so what it receives has a ceiling (ADR-0033 decisions 6 and 13)
 EGRESS_CAPABILITIES = frozenset({"notify", "events", "backup", "webhook"})
+#: 2.22: the capabilities a row with a fleet stop may have (ADR-0047 decision 11)
+FLEET_STOP_CAPABILITIES = frozenset({"orchestration", "llm-gateway", "inference", "broker"})
 
 
 #: 2.9: a row's standing (ADR-0039 decision 1); absent ``standing`` means ``primary``
@@ -403,6 +407,11 @@ def semantic_problems(doc: dict) -> list[str]:
                 f"service {sname}: front_door needs auth: idp and a public_hostname (the edge adds it)"
             )
         problems += edge_tls_problems(sname, s)
+        if "fleet_stop_dir" in s and s["capability"] not in FLEET_STOP_CAPABILITIES:
+            problems.append(
+                f"service {sname}: fleet_stop_dir is for a service with a fleet stop "
+                f"({', '.join(sorted(FLEET_STOP_CAPABILITIES))})"
+            )
         problems += oidc_problems(sname, s, doc["lab"])
         problems += recovery_problems(sname, s)
     problems += upstream_problems(services)
@@ -1041,6 +1050,7 @@ def build_registry(doc: dict) -> Registry:
             oidc_pkce=(s.get("oidc") or {}).get("pkce", True) is not False,
             oidc_why=(s.get("oidc") or {}).get("why", ""),
             recovery=s.get("recovery"),
+            fleet_stop_dir=s.get("fleet_stop_dir"),
             start_without=tuple(s.get("start_without", ())),
         )
     return Registry(
