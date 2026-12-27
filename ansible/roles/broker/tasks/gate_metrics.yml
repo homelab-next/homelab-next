@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# The gate's two verdicts for the host exporter (docs/broker.md "The test actions"), opt-in with
+# broker_gate_metrics_dir.  After the broker started: its audit directory exists by then.
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the exporter's textfile directory
+  ansible.builtin.stat:
+    path: "{{ broker_gate_metrics_dir }}"
+  register: broker_gate_metrics_stat
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ broker_gate_metrics_dir }}"
+    state: directory
+    owner: "{{ broker_config_owner }}"
+    mode: "0755"
+  when: not broker_gate_metrics_stat.stat.exists
+
+- name: The metrics file in it is the broker's (it writes it in place; the directory stays root's)
+  ansible.builtin.file:
+    path: "{{ broker_gate_metrics_dir }}/hnx_broker_gate.prom"
+    state: touch
+    owner: "{{ broker_user }}"
+    group: "{{ broker_group }}"
+    mode: "0644"
+    follow: false
+    access_time: preserve
+    modification_time: preserve
+  when: not ansible_check_mode
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ broker_last_run_dir }}"
+    last_run_group: "{{ broker_last_run_group }}"
+    last_run_writer: "{{ broker_last_run_writer }}"
+
+- name: Look for an earlier metrics service
+  ansible.builtin.stat:
+    path: "{{ broker_systemd_dir }}/hnx-broker-gate-metrics.service"
+  register: broker_gate_metrics_earlier
+
+- name: Read which page it writes
+  ansible.builtin.slurp:
+    src: "{{ broker_systemd_dir }}/hnx-broker-gate-metrics.service"
+  register: broker_gate_metrics_old
+  when: broker_gate_metrics_earlier.stat.exists
+
+- name: Write the metrics service and timer
+  ansible.builtin.template:
+    src: "hnx-broker-gate-metrics.{{ item }}.j2"
+    dest: "{{ broker_systemd_dir }}/hnx-broker-gate-metrics.{{ item }}"
+    owner: "{{ broker_config_owner }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: broker_gate_metrics_units
+
+- name: Remove the page of an earlier directory (nothing writes it any more)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ broker_gate_metrics_old.content | default('') | b64decode | regex_findall(broker_gate_metrics_page_line, multiline=True)
+       | difference([broker_gate_metrics_dir ~ '/hnx_broker_gate.prom']) }}
+
+- name: Enable the metrics timer
+  ansible.builtin.systemd_service:
+    name: hnx-broker-gate-metrics.timer
+    enabled: true
+    state: "{{ 'restarted' if broker_gate_metrics_units is changed else 'started' }}"
+    daemon_reload: "{{ broker_gate_metrics_units is changed }}"
+  when: broker_start | bool and not ansible_check_mode

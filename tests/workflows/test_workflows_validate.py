@@ -28,6 +28,8 @@ ALL = (
     "security-alert-diagnose",
     "actor-update-detect",
     "patch-report-followup",
+    "alert-case",
+    "alert-case-follow-up",
     "agent-accepted-page",
     "agent-rejected-escalate",
     "decision-waits-notify",
@@ -268,6 +270,8 @@ RUNNABLE = (
     "actor-update-detect",
     "patch-report-followup",
     "decision-waits-notify",
+    "alert-case",
+    "alert-case-follow-up",
     *(_cti.pack_name(t[0]) for t in _cti.TIMERS),
     "watch-cti-freshness",
     "watch-honeypot-lake",
@@ -275,6 +279,7 @@ RUNNABLE = (
     "approved-dispatch",
     "approved-sweep",
     "executor-digest",
+    "gate-canary",
 )
 #: deployable (notify.page's handler is in the tree, a schedule pins the producer) and deliberately
 #: not pinned: nothing writes their table (table:cti.watch) yet, so they stay reference packs

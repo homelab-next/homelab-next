@@ -61,6 +61,13 @@
       "risk": {"reversibility": 0, "blast_radius": 0, "sensitivity": 1, "reach": 0}
     },
     {
+      "action": "container.restart",
+      "tier": "execute",
+      "handler": "handlers/container-restart.sh",
+      "requires_approval": true,
+      "risk": {"reversibility": 1, "blast_radius": 0, "sensitivity": 1, "reach": 0}
+    },
+    {
       "action": "checks.run",
       "tier": "read",
       "handler": "handlers/checks-run.sh",
@@ -112,8 +119,10 @@
   ],
   "handler_docs": [
     "handlers/agent-job-submit.handler.json",
+    "handlers/case-open.handler.json",
     "handlers/checks-probe.handler.json",
     "handlers/checks-run.handler.json",
+    "handlers/container-restart.handler.json",
     "handlers/container-triage.handler.json",
     "handlers/notify-page.handler.json"
   ],
@@ -137,9 +146,11 @@
         "notify.page",
         "gate.canary-run",
         "gate.canary-hold",
-        "gate.canary-never"
+        "gate.canary-never",
+        "case.open",
+        "container.restart"
       ],
-      "max_tier": "write"
+      "max_tier": "execute"
     }
   ],
   "approvers": [
