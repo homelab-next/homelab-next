@@ -53,8 +53,8 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `CaseStore.get_case` | 1.0 |  |
 | `CaseStore.add_note` | 1.0 |  |
 | `CaseStore.set_status` | 1.0 |  |
-| `CasePortability.export` | 1.1 |  |
 | `CasePortability.import_` | 1.1 |  |
+| `CasePortability.export` | 1.1 |  |
 
 ### `CaseStore` (Protocol)
 
@@ -193,6 +193,32 @@ one from the same factory: they import, which replaces all a store holds.  They 
 into a store whose adapter has `disposable = True`, set from the target's settings and never
 by default, and that shows nothing through this contract; else they fail as not proved.
 
+The shape is `conformance.protocols.migration.Migratable`, written out here: a module may ship
+this file alone to a machine that holds neither that one nor what it imports.
+
+Attributes the subject must expose:
+
+| Attribute | Type | Since | Until | Notes |
+|---|---|---|---|---|
+| `slot` | `str` | 1.1 |  |  |
+| `export_formats` | `tuple[str, ...]` | 1.1 |  |  |
+
+#### `CasePortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+
 #### `CasePortability.export`
 
 ```python
@@ -208,26 +234,6 @@ def export(dest: Path, fmt: str) -> dict[str, Any]
 
 Write everything the store holds into the empty directory `dest` in `fmt` (one of
 `export_formats`) and return its manifest.
-
-#### `CasePortability.import_`
-
-```python
-def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
-```
-
-Inherited from `Migratable`.
-
-| Parameter | Type | Default | Passing |
-|---|---|---|---|
-| `src` | `Path` | required | positional or keyword |
-| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
-| `limits` | `Limits \| None` | `None` | positional or keyword |
-
-**Returns:** `int`
-
-Import the tree at `src` against `manifest` and return the number of files read.
-`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
-nothing.
 
 ## Data shapes in and out
 

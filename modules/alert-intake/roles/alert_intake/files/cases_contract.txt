@@ -127,9 +127,9 @@ class CasePortability(Protocol):
     slot: str
     export_formats: tuple[str, ...]
 
+    def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
+        """Import the tree at ``src`` against ``manifest`` and return the number of files read."""
+
     def export(self, dest: Path, fmt: str) -> dict[str, Any]:
         """Write everything the store holds into the empty directory ``dest`` in ``fmt`` (one of
         ``export_formats``) and return its manifest."""
-
-    def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
-        """Import the tree at ``src`` against ``manifest`` and return the number of files read."""
