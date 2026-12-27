@@ -38,6 +38,8 @@ WHEEL_ALLOW = re.compile(
     r"|homelabnext/range/(?:manifest|templates)\.schema\.json"
     # the credential shapes the prompt masker reads (PRJ-083, homelabnext/credential_patterns.json)
     r"|homelabnext/credential_patterns\.json"
+    # the value forms of the decoy credentials (homelabnext/honeytokens)
+    r"|homelabnext/honeytokens/formats\.json"
     r"|homelabnext/_data/(?:schemas|profiles|examples)/(?!.*/\.)[\w/.-]+\.(?:json|ya?ml|md|txt|j2)"
     # the contract version locks, which a claim and a report are judged against (ADR-0041)
     r"|homelabnext/_data/conformance/versions/[a-z0-9-]+\.json"

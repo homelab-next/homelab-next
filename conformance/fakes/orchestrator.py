@@ -8,7 +8,7 @@ hold is tied to its worker: cancel, kill, deadline expiry and restart end the ru
 the slot at once, without waiting for the job body, and a result the stopped worker produces
 later is discarded (``conformance/protocols/orchestration.py``, clauses a-e).
 
-It also offers every optional feature (clauses f-j).  A free slot goes to the waited-on queued run
+It also offers every optional feature (clauses f-k).  A free slot goes to the waited-on queued run
 with the lowest ``priority`` (then the earliest), and a slot freed by a finished run is handed on
 at once.  Each run is placed on one of :data:`BACKENDS` that satisfies its job's constraints and
 exclusivity; a retry of a job that is not local-only escalates to a cloud backend that satisfies
@@ -28,10 +28,13 @@ from typing import Any
 from conformance.protocols.orchestration import (
     TERMINAL,
     Backend,
+    BudgetSpent,
     Capacity,
     ConstraintsUnsatisfiable,
+    OrchestrationError,
     Placement,
     RunStatus,
+    RunTrace,
     ShadowRunPending,
     UnknownJob,
 )
@@ -57,6 +60,9 @@ class FakeOrchestrator:
             "constraints",
             "local-only",
             "list-runs",
+            "fleet-stop",
+            "budgets",
+            "trace",
         }
     )
     cancel_grace_s = 0.01  # every release is synchronous here; this only bounds a leak's wait
@@ -74,13 +80,24 @@ class FakeOrchestrator:
         self._holds: dict[str, int] = {}  # run id -> the worker token holding its slot
         self._tokens = itertools.count(1)
         self._timers: list[threading.Timer] = []
+        self._stopped = False  # kept through a restart
+        self._traces = itertools.count(1)
 
     # ---------------------------------------------------------------- contract
-    def define(self, name, handler, *, retries=0, constraints=None, local_only=False):
+    def define(
+        self,
+        name,
+        handler,
+        *,
+        retries=0,
+        constraints=None,
+        local_only=False,
+        max_runtime_s=None,
+    ):
         if retries < 0:
             raise ValueError("retries must be >= 0")
         c = _constraints(constraints)
-        opts = {"constraints": c, "local_only": bool(local_only)}
+        opts = {"constraints": c, "local_only": bool(local_only), "runtime": max_runtime_s}
         with self._cv:
             if self._reject_unsatisfiable() and not any(
                 self._meets(b, opts) for b in self.backends()
@@ -106,6 +123,8 @@ class FakeOrchestrator:
             key = (name, idempotency_key)
             if key in self._keys and self._dedupe():
                 return self._keys[key]
+            if self._refuses_submits():
+                raise OrchestrationError("the fleet is stopped")
             if shadow and self._unfinished_shadow(name):
                 raise ShadowRunPending(f"{name} already has an unfinished shadow run")
             self._n += 1
@@ -124,6 +143,11 @@ class FakeOrchestrator:
                 "wanted": False,  # a caller has waited on it: only such a run is admitted
                 "backend": None,
                 "placements": [],
+                "trace": self._new_trace(),
+                "parent_trace": None,
+                "attempt_traces": [],
+                "failure": None,
+                "timed": False,
             }
             self._keys[key] = run_id
             if deadline_s is not None:
@@ -179,6 +203,77 @@ class FakeOrchestrator:
                 if state is None or r["state"] == state
             ]
 
+    # ---------------------------------------------------------------- budgets, trace
+    def failure(self, run_id: str) -> str | None:
+        with self._cv:
+            return self._runs[run_id]["failure"]
+
+    def trace(self, run_id: str) -> RunTrace:
+        with self._cv:
+            r = self._runs[run_id]
+            return RunTrace(r["trace"], r["parent_trace"])
+
+    def attempt_traces(self, run_id: str) -> tuple[str, ...]:
+        with self._cv:
+            return tuple(self._runs[run_id]["attempt_traces"])
+
+    def resubmit(self, run_id: str) -> str:
+        with self._cv:
+            old = self._runs[run_id]
+            if old["state"] != "failed":
+                raise OrchestrationError(
+                    f"{run_id} is {old['state']}: only a failed run is resubmitted"
+                )
+            new = self.submit(old["name"], old["params"], idempotency_key=f"resubmit-{run_id}")
+            self._link(self._runs[new], old)
+            return new
+
+    def _new_trace(self) -> str:
+        return f"{next(self._traces):032x}"
+
+    def _link(self, new: dict[str, Any], old: Mapping[str, Any]) -> None:
+        new["parent_trace"] = old["trace"]
+
+    def _attempt_trace(self, r: Mapping[str, Any]) -> str:
+        return r["trace"]
+
+    def _budget_spent(self, exc: Exception) -> bool:
+        """Only the typed signal spends a budget, never what an error says."""
+        return isinstance(exc, BudgetSpent)
+
+    def _arm_deadline(self, run_id: str) -> None:
+        """One timer for the whole run, started with its first attempt."""
+        r = self._runs[run_id]
+        seconds = self._opts[r["name"]]["runtime"]
+        if seconds is None or r["timed"]:
+            return
+        r["timed"] = True
+        timer = threading.Timer(seconds, self._expire, (run_id,))
+        timer.daemon = True
+        self._timers.append(timer)
+        timer.start()
+
+    # ---------------------------------------------------------------- fleet stop
+    def stop(self) -> None:
+        with self._cv:
+            self._stopped = True
+            self._stop_runs()
+
+    def start(self) -> None:
+        with self._cv:
+            self._stopped = False
+            self._admit()
+            self._cv.notify_all()
+
+    def _refuses_submits(self) -> bool:
+        return self._stopped
+
+    def _stop_runs(self) -> None:
+        """Cancel every running run; queued ones stay."""
+        for run_id, r in list(self._runs.items()):
+            if r["state"] == "running":
+                self._stop(run_id, "cancelled", None, why="cancel")
+
     # ---------------------------------------------------------------- fault injection
     def kill(self, run_id: str) -> None:
         """The worker of ``run_id`` dies: the run fails and its slot is released."""
@@ -211,7 +306,7 @@ class FakeOrchestrator:
     def _admit(self) -> None:
         """Start waited-on queued runs, best first, while a slot is free and a backend takes
         them."""
-        while len(self._holds) < self.slots:
+        while not self._stopped and len(self._holds) < self.slots:
             ready = [
                 rid
                 for rid, r in self._runs.items()
@@ -226,6 +321,7 @@ class FakeOrchestrator:
         r = self._runs[run_id]
         r["backend"] = self._place(run_id)
         r["state"] = "running"
+        self._arm_deadline(run_id)
         r["placements"].append(Placement(len(r["placements"]) + 1, r["backend"], self._lane(r)))
         self._holds[run_id] = token
         threading.Thread(target=self._work, args=(run_id, token), daemon=True).start()
@@ -309,20 +405,27 @@ class FakeOrchestrator:
                 if not self._live(run_id, token):
                     return
                 r["attempts"] += 1
+                r["attempt_traces"].append(self._attempt_trace(r))
                 if n:  # the first attempt was placed when the run started
                     r["backend"] = self._retry_backend(run_id)
                     r["placements"].append(Placement(n + 1, r["backend"], self._retry_lane(r)))
                 params = copy.deepcopy(r["params"])
+            spent = False
             try:
                 result, error = handler(params), None
             except Exception as exc:
                 result, error = None, f"{type(exc).__name__}: {exc}"
+                spent = self._budget_spent(exc)
             with self._cv:
                 if not self._accepts(run_id, token):
                     return  # stopped while the body ran: its result is discarded
                 r["result"], r["error"] = result, error
                 if error is None:
                     break
+                if spent:
+                    r["failure"] = "budget"
+                    if self._ends_on_budget():
+                        break
                 self._attempt_failed(run_id)
         with self._cv:
             if self._accepts(run_id, token):
@@ -330,6 +433,9 @@ class FakeOrchestrator:
                 self._release(run_id, "done")
                 self._admit()
             self._cv.notify_all()
+
+    def _ends_on_budget(self) -> bool:
+        return True
 
     def _attempt_failed(self, run_id: str) -> None:
         """An attempt failed and the run may retry: it stays live and keeps its hold."""
@@ -349,6 +455,7 @@ class FakeOrchestrator:
             r = self._runs.get(run_id)
             if r is None or r["state"] in TERMINAL:
                 return
+            r["failure"] = "deadline"
             if r["state"] == "queued":
                 r["state"], r["error"] = "failed", "deadline exceeded before the run started"
                 self._cv.notify_all()
@@ -597,3 +704,83 @@ class RowPerAttemptOrchestrator(FakeOrchestrator):
                 if state is None or r["state"] == state
                 for _ in range(max(1, r["attempts"]))
             ]
+
+
+class StopAcceptsSubmitsOrchestrator(FakeOrchestrator):
+    """Defect: a stopped fleet still accepts submits (they wait in the queue)."""
+
+    def _refuses_submits(self) -> bool:
+        return False
+
+
+class StopLeavesRunningOrchestrator(FakeOrchestrator):
+    """Defect: a stop refuses new work and leaves the running runs running."""
+
+    def _stop_runs(self) -> None:
+        pass
+
+
+class StopCancelsQueuedOrchestrator(FakeOrchestrator):
+    """Defect: a stop throws the queue away with the running runs."""
+
+    def _stop_runs(self) -> None:
+        for r in self._runs.values():
+            if r["state"] == "queued":
+                r["state"] = "cancelled"
+        super()._stop_runs()
+
+
+class RestartForgetsStopOrchestrator(FakeOrchestrator):
+    """Defect: the stop is kept in memory, so a restart starts the fleet again."""
+
+    def _reconcile(self) -> None:
+        self._stopped = False
+        super()._reconcile()
+
+
+class BudgetRetriedOrchestrator(FakeOrchestrator):
+    """Defect: a spent budget is retried like any other failure (and escalates as one)."""
+
+    def _ends_on_budget(self) -> bool:
+        return False
+
+
+class BudgetFromTextOrchestrator(FakeOrchestrator):
+    """Defect: the budget class is read from what an error says."""
+
+    def _budget_spent(self, exc: Exception) -> bool:
+        return super()._budget_spent(exc) or "run_budget_exhausted" in str(exc)
+
+
+class DeadlinePerAttemptOrchestrator(FakeOrchestrator):
+    """Defect: every attempt gets the whole ``max_runtime_s`` again."""
+
+    def _arm_deadline(self, run_id: str) -> None:
+        pass
+
+    def _attempt_failed(self, run_id: str) -> None:
+        r = self._runs[run_id]
+        seconds = self._opts[r["name"]]["runtime"]
+        if seconds is None:
+            return
+        for timer in r.get("attempt_timers", []):
+            timer.cancel()
+        r["attempt_timers"] = [threading.Timer(seconds, self._expire, (run_id,))]
+        for timer in r["attempt_timers"]:
+            timer.daemon = True
+            self._timers.append(timer)
+            timer.start()
+
+
+class TracePerAttemptOrchestrator(FakeOrchestrator):
+    """Defect: every attempt starts a trace of its own."""
+
+    def _attempt_trace(self, r: Mapping[str, Any]) -> str:
+        return self._new_trace() if r["attempts"] > 1 else r["trace"]
+
+
+class ResubmitKeepsTraceOrchestrator(FakeOrchestrator):
+    """Defect: a resubmit reuses its parent's trace, so two runs cannot be told apart."""
+
+    def _link(self, new: dict[str, Any], old: Mapping[str, Any]) -> None:
+        new["trace"], new["parent_trace"] = old["trace"], old["trace"]

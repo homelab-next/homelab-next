@@ -324,8 +324,10 @@ container is left, the step is skipped; with containers left, the run is refused
 **Removed containers.** After `docker compose down` the step still runs. Before the fixed hostname, though,
 the `rabbitmq` it creates is a new, empty node: what the removed one held is only in the old folder and the copy.
 
-**Old data.** The role keeps the old node's folders, `rabbitmq/mnesia/rabbit@<old container id>*`. When health
-passes and you no longer want to go back, you may delete them and the copies. Never delete
+**Old data.** The role keeps the old node's folders, `rabbitmq/mnesia/rabbit@<old container id>*`, for good. An emptied
+one is small (about 250 KB in a trial). But every container ever created left one, and one with messages in it is as
+large as they are: `sudo du -sh <stackstorm_data_root>/rabbitmq/mnesia/*`. When health passes and you no
+longer want to go back, you may delete them and the copies. Never delete
 `rabbit@rabbitmq*`.
 
 **Staying on 3.12.** Set `stackstorm_rabbitmq_image` to the 3.12 pin before the first run. The step then does

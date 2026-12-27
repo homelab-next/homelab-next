@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Remove the runner of the UPS plan
+  hosts: mod_ups_ups_host
+  become: true
+  tasks:
+    - name: Take the runner away (stop files stay)
+      ansible.builtin.include_role:
+        name: ups_shutdown
+        tasks_from: remove

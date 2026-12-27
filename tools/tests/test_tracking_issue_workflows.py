@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The two workflows that keep one tracking issue find it in the repository's own issue list, never
+"""The workflows that keep one tracking issue find it in the repository's own issue list, never
 through ``gh issue list`` filters (which answered "none" for issues that exist), and open no second
 one."""
 
@@ -16,7 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.requires_tool("jq")
-WORKFLOWS = ["pin-freshness", "image-pin-liveness"]
+WORKFLOWS = ["pin-freshness", "image-pin-liveness", "end-of-life"]
 
 # a gh whose search knows nothing and whose own list holds the issues of NODES
 FAKE = """#!{python}
@@ -85,7 +85,8 @@ def test_a_list_that_cannot_be_read_fails_and_opens_nothing(tmp_path, name):
     assert rc != 0 and made == []
 
 
-def test_live_pins_close_every_one_of_our_issues(tmp_path):
-    nodes = [node("image-pin-liveness", 4), node("image-pin-liveness", 6)]
-    rc, made = update(tmp_path, "image-pin-liveness", nodes, code="0")
+@pytest.mark.parametrize("name", ["image-pin-liveness", "end-of-life"])
+def test_a_pass_closes_every_one_of_our_issues(tmp_path, name):
+    nodes = [node(name, 4), node(name, 6)]
+    rc, made = update(tmp_path, name, nodes, code="0")
     assert rc == 0 and sorted(made) == [["close", "4"], ["close", "6"]]

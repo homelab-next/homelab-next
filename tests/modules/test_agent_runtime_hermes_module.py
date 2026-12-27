@@ -12,6 +12,7 @@ import http.server
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -254,6 +255,13 @@ def _err(status):
             {"class": "ConcurrencyLimited"},
             75,
         ),
+        (  # the fleet stop: never another backend or the cloud (ADR-0047 decision 11)
+            2,
+            [_err(403), _code("fleet_stopped", 403), _turn("error", False)],
+            False,
+            {"class": "ConcurrencyLimited"},
+            75,
+        ),
         (2, [_err(None), _turn("error", False)], False, None, 69),
         (  # the runtime's no-chunk timer cut the call: a stall, however it surfaced
             2,
@@ -404,6 +412,31 @@ def test_a_runtime_that_never_ran_a_turn_is_no_class_and_the_home_is_removed(tmp
 
 
 FAKE_CREDENTIAL = "dummy-" + "z" * 16  # obviously not a key
+
+
+def test_the_run_token_is_in_no_argv_or_file_and_is_withheld_from_the_runtimes_tools(tmp_path):
+    token = "dummy-run-" + "t" * 24
+    runtime = (
+        'echo "$*" > {ran}; cp "$HERMES_HOME/config.yaml" {ran}.config; env > {ran}.env\nexit 1\n'
+    )
+    with_token = spec(["lake"])
+    with_token["credentials"]["run_tokens"] = {"gateway": "run-token-gateway"}
+    creds = {"spec": json.dumps(with_token), "run-token-gateway": token}
+    _, ran, _ = _run_body(tmp_path, servers=["lake"], runtime=runtime, extra_creds=creds)
+    assert f"HNX_RUN_TOKEN={token}" in (tmp_path / "ran.env").read_text().splitlines()
+    assert token not in ran.read_text()  # the runtime's argv
+    text = (tmp_path / "ran.config").read_text()
+    assert token not in text
+    model = json.loads(text)["model"]
+    assert model["extra_headers"][body.RUN_TOKEN_HEADER] == "${HNX_RUN_TOKEN}"
+    # The pinned runtime gives its terminal tool the whole environment but for the names its config
+    # points a credential at, by a field of this shape (terminal_backends/local_env_policy.py):
+    # a header's own name is not one, so without this the token reaches every command it runs.
+    declared = re.compile(r"(?:^|_)(?:key|token|secret|password)_env$", re.IGNORECASE)
+    assert [v for k, v in model.items() if declared.search(k)] == [
+        "HNX_GATEWAY_KEY",
+        "HNX_RUN_TOKEN",
+    ]
 
 
 def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_path):

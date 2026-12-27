@@ -157,8 +157,16 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
             (work / "profiles" / f"{key_}.yaml").write_text(
                 json.dumps(profile, indent=2) + "\n", encoding="utf-8"
             )
+    # the controller's usage reader (run_usage) reads the adapter, which plays the gateway's
+    # usage records: the address is chosen here and the suite's adapter binds it
+    usage_key = work / "usage.key"
+    usage_key.write_text("key-conformance-usage\n", encoding="ascii")
+    usage_key.chmod(0o600)
+    usage_addr = f"{LOOPBACK}:{free_port()}"
+    (work / "usage.addr").write_text(usage_addr + "\n", encoding="ascii")
     cfg = {
         "db_path": str(work / "state" / "controller.db"),
+        "run_usage": {"gateway_url": f"http://{usage_addr}", "key": {"file": str(usage_key)}},
         "http_addr": f"{LOOPBACK}:{port}",
         "concurrency": 1,
         "runner": runner,
@@ -182,6 +190,19 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
     path.write_text(text + "\n", encoding="utf-8")
     (work / "endpoint").write_text(f"http://{LOOPBACK}:{port}\n", encoding="ascii")
     return path
+
+
+def usage_listen(work: Path) -> str:
+    """Where the configuration of ``work`` reads usage records from, ``""`` when it names none."""
+    try:
+        return (work / "usage.addr").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def traced_session(runner_kind: str, default: str) -> bool:
+    """Whether the suite's own jobs run under the agent runner."""
+    return runner_kind == "agent" or (runner_kind == "profile" and default == "agent")
 
 
 def caller_token(work: Path) -> str:
@@ -482,6 +503,9 @@ def cmd_run(
             HNX_ORCHESTRATION_RESTART=json.dumps(
                 [sys.executable, str(Path(__file__).resolve()), "restart", "--work", str(work)]
             ),
+            HNX_ORCHESTRATION_USAGE_LISTEN=usage_listen(work),
+            # only the agent runner's session is told its trace (its spec carries it)
+            HNX_ORCHESTRATION_SESSION_TRACE="1" if traced_session(runner_kind, default) else "",
             NO_PROXY=LOOPBACK,
             no_proxy=LOOPBACK,
         )

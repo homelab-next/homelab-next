@@ -257,6 +257,13 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 		}
 		waits := 0
 		for retry := 0; retry <= sameBackendRetries; retry++ {
+			if halted(ctx) {
+				if !counted {
+					p.giveSlot(backend)
+				}
+				setLocalFailure(out, ErrStopped)
+				return out, ErrStopped
+			}
 			if ctx.Err() != nil {
 				if !counted {
 					p.giveSlot(backend)
@@ -265,6 +272,13 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 			}
 			out.LocalAttempts++
 			res, err = p.callLocal(ctx, backend, s, nextUsagePath())
+			if errors.Is(err, ErrStopped) { // set while it waited for the interlock
+				if !counted {
+					p.giveSlot(backend)
+				}
+				setLocalFailure(out, err)
+				return out, err
+			}
 			if errors.Is(err, runner.ConcurrencyLimited) && !errors.Is(err, runner.TurnCap) && !runLimit(err) {
 				// A limit, not a fault: no health probe, no move to another backend.
 				out.Attempts = append(out.Attempts, Attempt{Backend: backend.Name, Failed: true, Class: runner.ClassOf(err)})
@@ -364,13 +378,24 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 	cs.Target = runner.Target{Cloud: true, Home: p.CloudHome}
 	cs.Limits = p.Limits
 	cs.UsagePath = nextUsagePath()
+	if halted(ctx) {
+		setLocalFailure(out, lastErr)
+		return out, ErrStopped
+	}
+	starting(ctx)
 	rr, err := p.Runner.Run(ctx, cs)
 	for waits := 0; errors.Is(err, runner.ConcurrencyLimited) && waits < p.cloudConcurrencyWaits() && p.pause(ctx); waits++ {
 		out.Attempts = append(out.Attempts, Attempt{Cloud: true, Failed: true, Class: runner.ClassOf(err)})
 		p.logf("backends: run=%s the cloud leg was refused at the gateway's concurrency cap: asking again (%d of %d)", rid, waits+1, p.cloudConcurrencyWaits())
 		cs.UsagePath = nextUsagePath()
+		if halted(ctx) {
+			rr, err = nil, ErrStopped
+			break
+		}
+		starting(ctx)
 		rr, err = p.Runner.Run(ctx, cs)
 	}
+	err = spentRefusal(ctx, err)
 	out.UsedCloud = true
 	out.Result = runner.Result{}
 	if rr != nil {
@@ -433,7 +458,12 @@ func (p *Policy) callLocal(ctx context.Context, backend Backend, s runner.Sessio
 	}
 	s.Limits = p.Limits
 	s.UsagePath = usagePath
+	if halted(ctx) {
+		return &Result{}, ErrStopped
+	}
+	starting(ctx)
 	rr, err := p.Runner.Run(ctx, s)
+	err = spentRefusal(ctx, err)
 	if rr == nil {
 		return &Result{}, err
 	}
@@ -498,4 +528,50 @@ func jobDeadlineReason(ctx context.Context, lastErr error) string {
 		r += "; last attempt: " + lastErr.Error()
 	}
 	return r
+}
+
+// ErrStopped says the caller's halt check (WithHalt) held, and no further session was started.
+var ErrStopped = errors.New("backends: the fleet is stopped: no session was started")
+
+type haltKey struct{}
+
+// WithHalt is ctx with a check Call makes before every session it starts (the fleet stop).
+func WithHalt(ctx context.Context, halt func() bool) context.Context {
+	return context.WithValue(ctx, haltKey{}, halt)
+}
+
+type startedKey struct{}
+
+// WithStarted is ctx with a func Call calls as it hands each session to the runner.
+func WithStarted(ctx context.Context, started func()) context.Context {
+	return context.WithValue(ctx, startedKey{}, started)
+}
+
+func starting(ctx context.Context) {
+	if f, ok := ctx.Value(startedKey{}).(func()); ok {
+		f()
+	}
+}
+
+type spentKey struct{}
+
+// WithSpent is ctx with a check Call makes after a session that failed: true says a record other
+// than the session's own shows the run's budget spent (ADR-0047 decision 7), and the failure is
+// then runner.BudgetExhausted, which stops the chain.
+func WithSpent(ctx context.Context, spent func(context.Context) bool) context.Context {
+	return context.WithValue(ctx, spentKey{}, spent)
+}
+
+func spentRefusal(ctx context.Context, err error) error {
+	spent, ok := ctx.Value(spentKey{}).(func(context.Context) bool)
+	// a session the job's own end stopped, or one never started, is judged as before
+	if err == nil || !ok || ctx.Err() != nil || errors.Is(err, ErrStopped) || errors.Is(err, runner.BudgetExhausted) || !spent(ctx) {
+		return err
+	}
+	return runner.Wrap(runner.BudgetExhausted, err)
+}
+
+func halted(ctx context.Context) bool {
+	halt, ok := ctx.Value(haltKey{}).(func() bool)
+	return ok && halt()
 }

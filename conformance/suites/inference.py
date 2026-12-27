@@ -3,19 +3,39 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
 
 from conformance.fakes.inference_target import (
+    BudgetParallelKeptClient,
+    BudgetRefusalIs429Client,
+    BudgetStreamUncountedClient,
+    BudgetToolsKeptClient,
+    BudgetUnverifiedClient,
+    BudgetViolationIgnoredClient,
     CeilingIgnoredClient,
     EmptyFieldUnlabelledClient,
     FakeInferenceClient,
+    FleetAgentServedClient,
+    FleetAgentThrottledClient,
+    FleetOperatorRefusedClient,
+    FleetOptionalServedClient,
+    FleetScopeIgnoredClient,
+    FleetStopKeyStartsClient,
     LabelOnlyClient,
     LenientLabelClient,
     NoXApiKeyClient,
     OpenAIErrorsClient,
     TlpSubstituteClient,
+    TraceAnyTraceClient,
+    TraceFirstTokenClient,
+    TraceLeakingClient,
+    TraceLenientOptionalClient,
+    TraceNoToolCountClient,
+    TraceTokenNotRequiredClient,
+    TraceUnverifiedClient,
     WrongModelClient,
     WrongStopReasonClient,
 )
@@ -29,7 +49,7 @@ SUITE = Suite(
     "inference",
     "OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias",
     "conformance.protocols.inference:InferenceClient",
-    version="1.0.2",
+    version="1.1.0",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
@@ -725,6 +745,415 @@ def _(c):
     assert again == sorted(ids), f"a second read gave {again}, the first {sorted(ids)}"
 
 
+# --- feature ``trace-context``: run tokens and the trace of each call (ADR-0047) ---------------
+RUN_TOKEN = "X-HNX-Run-Token"
+TRACEPARENT = "traceparent"
+_TRACED = ["gateway", "trace-context"]
+
+
+def _trace():
+    """A fresh ``(trace_id, the caller's span id, its traceparent)``."""
+    trace_id, span = secrets.token_hex(16), secrets.token_hex(8)
+    return trace_id, span, f"00-{trace_id}-{span}-01"
+
+
+def _with_token(parent, *tokens):
+    return [(TRACEPARENT, parent), *((RUN_TOKEN, t) for t in tokens)]
+
+
+def _run_refusal(c, binding, fields, status, code, label):
+    """The call must be refused by the chat route itself with ``status`` and ``code``."""
+    exc = raises(lambda: c.trace_call(binding, fields), label, InferenceError)
+    assert exc.status == status, f"{label}: HTTP {exc.status} ({exc.detail[:160]!r}), not {status}"
+    assert exc.path == CHAT, f"{label}: refused at {exc.path or '?'}, not {CHAT}"
+    assert exc.code == code or code in exc.detail, (
+        f"{label}: {exc.code or '-'} {exc.detail[:160]!r}, not {code}"
+    )
+
+
+def _one_turn(call):
+    assert len(call.turns) == 1, f"{len(call.turns)} turn records for one call"
+    turn = call.turns[0]
+    probs = turn_problems(turn)
+    assert not probs, f"turn record: {probs}"
+    return turn
+
+
+@SUITE.check(
+    "trace-context-verified-turn",
+    "a call with its run token is served and its turn record names the verified trace, the "
+    "caller's span as parent and a span of the gateway's own",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, span, parent = _trace()
+    fields = _with_token(parent, c.mint_token("required", trace_id))
+    turn = _one_turn(c.trace_call("required", fields))
+    got = {k: turn.get(k) for k in ("trace_id", "parent_span_id", "trace_verified", "tool_calls")}
+    want = {"trace_id": trace_id, "parent_span_id": span, "trace_verified": True, "tool_calls": 0}
+    assert got == want, f"{got} != {want}"
+    assert turn.get("span_id") not in (None, span), f"span_id {turn.get('span_id')!r}"
+
+
+@SUITE.check(
+    "trace-context-token-required",
+    "a call with no run token on a key that requires one is a 401 run_token_required",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    *_, parent = _trace()
+    _run_refusal(c, "required", _with_token(parent), 401, "run_token_required", "no token")
+
+
+@SUITE.check(
+    "trace-context-invalid-token-refused",
+    "a forged, expired, empty or twice-sent run token is a 401 run_token_invalid",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    good = c.mint_token("required", trace_id)
+    forged = good[:-8] + ("A" * 8 if not good.endswith("A" * 8) else "B" * 8)
+    for label, tokens in (
+        ("forged", [forged]),
+        ("expired", [c.mint_token("required", trace_id, expired=True)]),
+        ("empty", [""]),
+        ("sent twice", [good, good]),
+    ):
+        fields = _with_token(parent, *tokens)
+        _run_refusal(c, "required", fields, 401, "run_token_invalid", label)
+
+
+@SUITE.check(
+    "trace-context-mismatch-refused",
+    "a genuine run token of another key, or of another trace than the traceparent's, is a 403 "
+    "run_token_mismatch",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    other_key = c.mint_token("optional", trace_id)
+    other_trace = c.mint_token("required", _trace()[0])
+    for label, token in (("another key", other_key), ("another trace", other_trace)):
+        fields = _with_token(parent, token)
+        _run_refusal(c, "required", fields, 403, "run_token_mismatch", label)
+
+
+@SUITE.check(
+    "trace-context-optional-unverified",
+    "on a key whose binding is optional a call with no run token is served and recorded "
+    "unverified, and one with a bad token is refused",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    turn = _one_turn(c.trace_call("optional", _with_token(parent)))
+    got = (turn.get("trace_id"), turn.get("trace_verified"))
+    assert got == (trace_id, False), f"(trace_id, trace_verified) {got}"
+    bad = _with_token(parent, "hnxrun1.not.a-token")
+    _run_refusal(c, "optional", bad, 401, "run_token_invalid", "bad token")
+
+
+@SUITE.check(
+    "trace-context-traceparent-local-only",
+    "the inference server receives a fresh traceparent, its parent the gateway's span, for a "
+    "verified call to a role that stays in the lab, and none for one that leaves it",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, span, parent = _trace()
+    fields = _with_token(parent, c.mint_token("required", trace_id))
+    local = c.trace_call("required", fields)
+    assert local.upstream, "the inference server saw no request for the call"
+    turn = _one_turn(local)
+    want = (f"00-{trace_id}-{turn.get('span_id')}-01",)
+    assert local.upstream[-1] == want, f"upstream got {local.upstream[-1]}, not {want}"
+    assert turn.get("span_id") != span, "the caller's own span was forwarded"
+    away = c.trace_call("required", [*fields, (TLP, "clear")], leaving=True)
+    assert away.upstream, "the inference server saw no request for the call that leaves"
+    assert not any(away.upstream), f"a traceparent left the lab: {away.upstream}"
+
+
+# --- feature ``run-budgets``: each verified run held to its budgets (ADR-0047 decisions 6, 7) --
+_BUDGETED = ["gateway", "trace-context", "run-budgets"]
+#: the most wrap-up turns a gateway may be set to serve, and one
+_MOST_TURNS = 17
+
+
+def _run_of(c, *, tool_calls=100, output_tokens=1_000_000):
+    """The header fields of a fresh run's calls, its token carrying these budgets."""
+    trace_id, _, parent = _trace()
+    budgets = {
+        "max_input_tokens": 1_000_000,
+        "max_output_tokens": output_tokens,
+        "max_runtime_s": 60,
+        "max_tool_calls": tool_calls,
+    }
+    return _with_token(parent, c.mint_budget_token(trace_id, budgets))
+
+
+def _served(call, label):
+    assert call.status == 200, f"{label}: HTTP {call.status} {dict(call.error)}"
+    assert call.upstream, f"{label}: the inference server saw no request"
+    return call
+
+
+def _spent(call, budget, label):
+    """The call must be refused as a spent budget; the status is one check's own."""
+    got = (call.error.get("code"), call.error.get("budget"))
+    assert call.status >= 400 and got == ("run_budget_exhausted", budget), (
+        f"{label}: HTTP {call.status} {got}, not run_budget_exhausted of {budget}"
+    )
+
+
+def _left(call, name):
+    """``name``'s value in the call's ``X-HNX-Budget-Remaining``."""
+    assert call.remaining, "no X-HNX-Budget-Remaining on a model call of a run"
+    fields = dict(part.strip().partition("=")[::2] for part in call.remaining.split(","))
+    assert name in fields, f"X-HNX-Budget-Remaining {call.remaining!r} names no {name}"
+    return fields[name]
+
+
+def _offered(call):
+    return [t["function"]["name"] for t in call.upstream[-1].get("tools") or []]
+
+
+@SUITE.check(
+    "budget-exhausted-is-403",
+    "a call of a run that has spent a budget is a 403 run_budget_exhausted naming the budget, its "
+    "limit and what was used, never a 429; every model call says what is left",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, output_tokens=100_000)
+    first = _served(c.budget_call(run, usage=(10, 200_000)), "within budget")
+    # a gateway may or may not have taken this call's own reservation off already
+    assert 0 < int(_left(first, "output_tokens")) <= 100_000, first.remaining
+    over = c.budget_call(run)
+    assert over.status == 403, f"a spent run: HTTP {over.status}, not 403"
+    _spent(over, "output_tokens", "a spent run")
+    got = (over.error.get("limit"), over.error.get("used"))
+    assert got == (100_000, 200_000), f"(limit, used) {got}"
+    assert _left(over, "output_tokens") == "0", over.remaining
+    assert not over.upstream, "a refused call reached the inference server"
+
+
+@SUITE.check(
+    "budget-counts-tool-calls",
+    "the tool calls a run's replies emit are counted, parallel and streamed ones included, and "
+    "once they reach max_tool_calls the next call is served in wrap-up",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, tool_calls=8)
+    four, offered = ["lake.query"] * 4, ["lake.query"]
+    _served(c.budget_call(run, tools=offered, calls=four), "four calls at once")
+    second = _served(c.budget_call(run, tools=offered, calls=four, stream=True), "four, streamed")
+    assert _left(second, "tool_calls") == "4", second.remaining
+    third = _served(c.budget_call(run), "after eight calls")
+    assert _left(third, "tool_calls") == "0", third.remaining
+    turn = _one_turn(third)
+    assert turn.get("budget_phase") == "wrap-up", f"budget_phase {turn.get('budget_phase')!r}"
+
+
+@SUITE.check(
+    "budget-parallel-tool-calls-off",
+    "with fewer than 4 tool calls left the inference server is sent parallel_tool_calls false, "
+    "and not before",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    for limit, want in ((100, True), (3, False)):
+        run = _run_of(c, tool_calls=limit)
+        call = _served(c.budget_call(run, tools=["lake.query"], parallel=True), f"{limit} left")
+        got = call.upstream[-1].get("parallel_tool_calls")
+        assert got is want, f"{limit} tool calls left: parallel_tool_calls {got!r}"
+
+
+@SUITE.check(
+    "budget-wrap-up-narrows-tools",
+    "a run out of tool calls is still served to file its finding, offered only the wrap-up tools "
+    "with tool_choice auto and recorded so; after the wrap-up turns the call is refused",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, tool_calls=0)
+    # the finding's tool as a runtime offers the broker's: a prefix of its own and no dot
+    finding = "mcp__broker__finding_write"
+    call = _served(c.budget_call(run, tools=["lake.query", finding], calls=[finding]), "wrap-up")
+    assert _offered(call) == [finding], f"offered {_offered(call)} in wrap-up"
+    assert call.upstream[-1].get("tool_choice") == "auto", call.upstream[-1].get("tool_choice")
+    turn = _one_turn(call)
+    got = (turn.get("budget_phase"), turn.get("wrap_up_violation"))
+    assert got == ("wrap-up", None), f"(budget_phase, wrap_up_violation) {got}"
+    for _turn in range(_MOST_TURNS):
+        call = c.budget_call(run)
+        if call.status >= 300:
+            return _spent(call, "tool_calls", "after wrap-up")
+    raise AssertionError(f"still served after {_MOST_TURNS} wrap-up turns")
+
+
+@SUITE.check(
+    "budget-wrap-up-violation",
+    "a wrap-up reply that calls another tool ends wrap-up: the turn is marked "
+    "wrap_up_violation and the next call is refused",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, tool_calls=0)
+    first = _served(c.budget_call(run, tools=["finding.file"], calls=["lake.query"]), "wrap-up")
+    mark = _one_turn(first).get("wrap_up_violation")
+    assert mark is True, f"wrap_up_violation {mark!r}"
+    _spent(c.budget_call(run), "tool_calls", "after a violation")
+
+
+@SUITE.check(
+    "budget-unverified-untouched",
+    "a call with no run token on an optional key has no budget: its tools and "
+    "parallel_tool_calls reach the inference server as sent, and no reply names what is left",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    *_, parent = _trace()
+    tools = ["lake.query", "shell"]
+    for _turn in range(2):
+        call = c.budget_call(
+            _with_token(parent), binding="optional", tools=tools, calls=tools * 3, parallel=True
+        )
+        _served(call, "no token")
+        assert call.remaining is None, f"X-HNX-Budget-Remaining {call.remaining!r}"
+        sent = call.upstream[-1]
+        got = (_offered(call), sent.get("parallel_tool_calls"), sent.get("tool_choice"))
+        assert got == (tools, True, None), f"(tools, parallel_tool_calls, tool_choice) {got}"
+        assert "budget_phase" not in _one_turn(call), "an unverified turn has a budget_phase"
+
+
+@SUITE.check(
+    "trace-context-tool-calls",
+    "the turn record of a verified call counts the two tool calls its reply emitted",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    fields = _with_token(parent, c.mint_token("required", trace_id))
+    turn = _one_turn(c.trace_call("required", fields, two_tool_calls=True))
+    assert turn.get("tool_calls") == 2, f"tool_calls {turn.get('tool_calls')!r}, not 2"
+
+
+# --- feature ``fleet-stop``: the gateway's part of the fleet stop (ADR-0047 decision 11) --------
+_FLEET = ["gateway", "fleet-stop"]
+
+
+@contextlib.contextmanager
+def _stopped(c, scope):
+    """The gateway stopped at ``scope``, and started again by the admin key afterwards."""
+    state = c.fleet_health().get("fleet_stopped")
+    assert state is False, (
+        f"fleet_stopped is {state!r} before the check: it does not stop (and then start) a "
+        "gateway that does not say it runs"
+    )
+    try:
+        status = c.fleet_stop(scope)
+        assert status == 200, f"the stop with the stop key: HTTP {status}"
+        health = c.fleet_health()
+        got = (health.get("fleet_stopped"), health.get("scope"), bool(health.get("held_by")))
+        assert got == (True, scope, True), f"health after a stop at {scope!r}: {health}"
+        yield
+    finally:
+        started = c.fleet_start("admin")
+        health = c.fleet_health()
+        assert started == 200 and health.get("fleet_stopped") is False, (
+            f"the start with the admin key: HTTP {started}, then {health}"
+        )
+
+
+def _refused_as_stopped(c, who):
+    reply = c.fleet_call(who)
+    assert (reply.status, reply.code) == (403, "fleet_stopped"), (
+        f"a call on the {who} key while stopped: HTTP {reply.status} {reply.code!r}, "
+        "not 403 fleet_stopped"
+    )
+
+
+@SUITE.check(
+    "fleet-stop-refuses-agent-keys",
+    "a stopped gateway answers a call on an agent's key with 403 fleet_stopped, not with a "
+    "run-token or a concurrency refusal",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        _refused_as_stopped(c, "agent")
+
+
+@SUITE.check(
+    "fleet-stop-refuses-optional-keys",
+    "a stopped gateway refuses a key whose run_binding is optional, which carries agent traffic",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        _refused_as_stopped(c, "optional")
+
+
+@SUITE.check(
+    "fleet-stop-scope",
+    "a service key is served while the agents are stopped and refused while everything is (scope "
+    "all)",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        reply = c.fleet_call("service")
+        assert reply.status == 200, f"scope agents, a service key: HTTP {reply.status}"
+    with _stopped(c, "all"):
+        _refused_as_stopped(c, "service")
+
+
+@SUITE.check(
+    "fleet-stop-serves-operator-reads",
+    "the admin and telemetry keys still read while the fleet is stopped, at scope all",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "all"):
+        for who in ("admin", "telemetry"):
+            status = c.fleet_read(who)
+            assert status == 200, f"a read with the {who} key while stopped: HTTP {status}"
+
+
+@SUITE.check(
+    "fleet-stop-key-cannot-start",
+    "the stop key stops and does nothing else: it cannot start the fleet or call a model",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        status = c.fleet_start("stop-key")
+        assert status in (401, 403), f"a start with the stop key: HTTP {status}"
+        assert c.fleet_health().get("fleet_stopped") is True, "the stop key started the fleet"
+        status = c.fleet_call("stop-key").status
+        assert status in (401, 403), f"a model call with the stop key: HTTP {status}"
+
+
 def make_fake():
     return FakeInferenceClient()
 
@@ -780,5 +1209,119 @@ MUTANTS = {
         "messages-returns-message",
         "the Messages route reads only Authorization, never x-api-key",
         features=frozenset({"anthropic-messages"}),
+    ),
+    "trace-unrecorded": Mutant(
+        TraceUnverifiedClient,
+        "trace-context-verified-turn",
+        "a verified call's turn record says the trace is unverified",
+        features=frozenset(_TRACED),
+    ),
+    "trace-tool-calls-uncounted": Mutant(
+        TraceNoToolCountClient,
+        "trace-context-tool-calls",
+        "a reply's tool calls are never counted",
+        features=frozenset(_TRACED),
+    ),
+    "trace-token-not-required": Mutant(
+        TraceTokenNotRequiredClient,
+        "trace-context-token-required",
+        "a key that requires a run token is served without one",
+        features=frozenset(_TRACED),
+    ),
+    "trace-first-of-two": Mutant(
+        TraceFirstTokenClient,
+        "trace-context-invalid-token-refused",
+        "a run token header sent twice is read as its first field",
+        features=frozenset(_TRACED),
+    ),
+    "trace-id-unbound": Mutant(
+        TraceAnyTraceClient,
+        "trace-context-mismatch-refused",
+        "a run token is not held to the traceparent's trace id",
+        features=frozenset(_TRACED),
+    ),
+    "trace-optional-ignores-bad-token": Mutant(
+        TraceLenientOptionalClient,
+        "trace-context-optional-unverified",
+        "a bad token on an optional key is served as if absent",
+        features=frozenset(_TRACED),
+    ),
+    "trace-traceparent-leaves": Mutant(
+        TraceLeakingClient,
+        "trace-context-traceparent-local-only",
+        "a role that leaves the lab is sent the traceparent too",
+        features=frozenset(_TRACED),
+    ),
+    "budget-refusal-is-429": Mutant(
+        BudgetRefusalIs429Client,
+        "budget-exhausted-is-403",
+        "a spent run budget is a 429, which a client retries",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-streamed-calls-uncounted": Mutant(
+        BudgetStreamUncountedClient,
+        "budget-counts-tool-calls",
+        "the tool calls of a streamed reply are not counted",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-parallel-kept": Mutant(
+        BudgetParallelKeptClient,
+        "budget-parallel-tool-calls-off",
+        "parallel tool calls stay on near the limit",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-tools-kept": Mutant(
+        BudgetToolsKeptClient,
+        "budget-wrap-up-narrows-tools",
+        "a wrap-up turn is offered every tool",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-violation-ignored": Mutant(
+        BudgetViolationIgnoredClient,
+        "budget-wrap-up-violation",
+        "another tool call in wrap-up neither ends it nor is recorded",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-unverified-held": Mutant(
+        BudgetUnverifiedClient,
+        "budget-unverified-untouched",
+        "a call with no run token is held to a budget",
+        features=frozenset(_BUDGETED),
+    ),
+    "fleet-agent-served": Mutant(
+        FleetAgentServedClient,
+        "fleet-stop-refuses-agent-keys",
+        "a stopped gateway serves an agent's key",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-agent-throttled": Mutant(
+        FleetAgentThrottledClient,
+        "fleet-stop-refuses-agent-keys",
+        "a stopped agent's call is answered concurrency_limited",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-optional-served": Mutant(
+        FleetOptionalServedClient,
+        "fleet-stop-refuses-optional-keys",
+        "a stopped gateway serves an optional key",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-scope-ignored": Mutant(
+        FleetScopeIgnoredClient,
+        "fleet-stop-scope",
+        "scope all still serves service keys",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-operator-refused": Mutant(
+        FleetOperatorRefusedClient,
+        "fleet-stop-serves-operator-reads",
+        "a stopped gateway refuses the operator's reads",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-stop-key-starts": Mutant(
+        FleetStopKeyStartsClient,
+        "fleet-stop-key-cannot-start",
+        "the stop key starts the fleet",
+        features=frozenset(_FLEET),
     ),
 }

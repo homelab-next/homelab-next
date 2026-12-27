@@ -72,6 +72,12 @@ i. *Local-only jobs* (product feature ``local-only``): ``define(..., local_only=
 j. *Listing runs* (product feature ``list-runs``): ``runs(state=None)`` returns every submitted
    run exactly once (a repeated idempotency key adds none, a retry adds none), each in its
    current state; with ``state`` only the runs in that state.
+k. *Fleet stop* (product feature ``fleet-stop``, ADR-0047 decision 11):
+   :meth:`FleetStop.stop` stops every run at once.  While stopped a submit raises an
+   :class:`OrchestrationError` (the controller's 503 ``fleet_stopped``), nothing is admitted from the queue, and every running run ends
+   ``cancelled`` within ``cancel_grace_s`` with its holds released; queued runs stay queued.
+   A second ``stop`` is no error, and a restart while stopped stays stopped.
+   :meth:`FleetStop.start` ends the stop: queued runs run and submits are accepted again.
 
 ``shadow``, ``constraints`` and ``local-only`` are observed through
 :meth:`OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
@@ -97,6 +103,7 @@ __all__ = [
     "Deadlines",
     "DefineOptions",
     "FaultInjection",
+    "FleetStop",
     "OrchestrationError",
     "OrchestrationFeatures",
     "Orchestrator",
@@ -117,6 +124,9 @@ MAX_CANCEL_GRACE_S = 10.0
 LANES = ("real", "shadow")
 #: where a backend runs (features ``constraints`` and ``local-only``)
 LOCALITIES = ("local", "cloud")
+
+#: members newer than contract 1.0 (ADR-0041)
+SINCE = {"FleetStop.start": "1.1", "FleetStop.stop": "1.1"}
 
 
 class OrchestrationError(Exception):
@@ -267,3 +277,69 @@ class OrchestrationFeatures(Protocol):
 
     def runs(self, state: str | None = None) -> list[RunStatus]:
         """Every submitted run once, in its current state; with ``state``, only those in it."""
+
+
+@runtime_checkable
+class FleetStop(Protocol):
+    """Product feature ``fleet-stop``: every run stopped at once, until ``start``."""
+
+    def stop(self) -> None: ...
+
+    def start(self) -> None: ...
+
+
+class BudgetSpent(Exception):
+    """A job body raises it for a run whose budget is spent, as the product's enforcement point
+    records it: the typed signal of feature ``budgets``.  A body that only *says* so (the text of
+    a refusal) raises an ordinary error."""
+
+    def __init__(self, budget: str = "tool_calls") -> None:
+        super().__init__(f"the run's {budget} budget is spent")
+        self.budget = budget
+
+
+class Unavailable(Exception):
+    """A job body raises it for an attempt the product could not serve for lack of capacity: a run
+    that ends so is one the product lets a caller resubmit."""
+
+
+@dataclass(frozen=True)
+class RunTrace:
+    """Feature ``trace``: a run's trace id (32 lowercase hex), and the trace of the run it is a
+    resubmit of."""
+
+    trace_id: str
+    parent_trace_id: str | None = None
+
+
+@runtime_checkable
+class Budgets(Protocol):
+    """Product feature ``budgets``: a spent budget (:class:`BudgetSpent`) ends the run ``failed``
+    with no further attempt anywhere; ``max_runtime_s`` is the whole run's deadline, one for all
+    its attempts."""
+
+    def define(
+        self,
+        name: str,
+        handler: Callable[[Mapping[str, Any]], Any],
+        *,
+        retries: int = 0,
+        max_runtime_s: int | None = None,
+    ) -> None: ...
+
+    def failure(self, run_id: str) -> str | None:
+        """``"budget"`` or ``"deadline"`` for a run that ended on one, else ``None``."""
+
+
+@runtime_checkable
+class Tracing(Protocol):
+    """Product feature ``trace``: every attempt of a run carries the run's one trace id; a
+    resubmit of a failed run is a new run with a new trace that names its parent's."""
+
+    def trace(self, run_id: str) -> RunTrace: ...
+
+    def attempt_traces(self, run_id: str) -> tuple[str, ...]:
+        """The trace id each started attempt of ``run_id`` carried, in attempt order."""
+
+    def resubmit(self, run_id: str) -> str:
+        """A new run of failed ``run_id``'s job with its parameters."""

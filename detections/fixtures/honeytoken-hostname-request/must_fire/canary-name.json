@@ -1,0 +1,11 @@
+{
+  "schema": "homelabnext.detections.fixture/v1",
+  "spdx": "Apache-2.0",
+  "name": "canary-name",
+  "description": "a label under the canary zone",
+  "event": {
+    "url": {
+      "domain": "h3k9q2m7x4.canary.example.com"
+    }
+  }
+}

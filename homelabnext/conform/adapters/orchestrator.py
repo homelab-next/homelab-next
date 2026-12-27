@@ -41,11 +41,22 @@ mapping (docs/orchestration-controller.md has the whole table):
 * ``submit(..., priority=p)`` (feature ``priority``) -> the job's ``priority`` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with ``ValueError``
   before it is sent, and without one the adapter's own ``priority`` (default 50) is sent.
-  ``priority`` is the only optional feature (``orchestration-features``) declared: the job API
-  reports neither the backend nor the lane an attempt ran on (``shadow``, ``constraints``,
+  ``priority`` and ``fleet-stop`` are the only optional features (``orchestration-features``)
+  declared: the job API reports neither the backend nor the lane an attempt ran on (``shadow``, ``constraints``,
   ``local-only``) and has no list route (``list-runs``).  Its check needs a reported limit, which
   ``capacity()`` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* ``stop`` / ``start`` (feature ``fleet-stop``) -> ``POST /admin/fleet/stop`` and ``start``,
+  declared when ``GET /admin/fleet`` answers; a submit's ``503 fleet_stopped`` is
+  :class:`OrchestrationError`.  The token needs the ``admin`` scope.
+* ``budgets`` (only with ``usage_listen``, the loopback address the controller's ``run_usage``
+  reads): the adapter plays the gateway's usage records.  A job body that raises
+  :class:`BudgetSpent` gets a ``run_budget_exhausted`` record of its run's trace there, which is
+  the controller's typed signal; ``define(..., max_runtime_s=n)`` writes the profile's
+  ``budgets``, and ``failure`` is the job's ``failure_class``.
+* ``trace`` (only with ``session_trace``, for a runner whose session spec carries the trace):
+  ``trace`` is the job's ``trace_id`` and ``parent_trace_id``, ``attempt_traces`` what each
+  session told the handler host, ``resubmit`` a ``POST /jobs`` with ``retry_of_run_id``.
 * ``deadline`` is not declared, so ``deadline-expiry-frees-capacity`` skips: the job API takes no
   per-run deadline.  The controller does end a job at its deadline (``failed``, failure class
   ``deadline``), but that deadline is the pool's ``runner.job_timeout_seconds`` from the
@@ -80,6 +91,7 @@ from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from homelabnext._http import read_bounded, safe_opener, send_json
 
@@ -95,6 +107,11 @@ PROFILES_ENV = "HNX_ORCHESTRATION_PROFILES_DIR"
 #: body records each session's pid in (``<dir>/<run id>.pid``), and the JSON argv that restarts
 #: the controller in place (tools/orchestration_conformance.py restart)
 PID_DIR_ENV = "HNX_ORCHESTRATION_PID_DIR"
+#: feature ``budgets``: ``host:port`` on loopback where the controller reads usage records
+USAGE_LISTEN_ENV = "HNX_ORCHESTRATION_USAGE_LISTEN"
+#: feature ``trace``: non-empty when the runner's session is told its run's trace
+SESSION_TRACE_ENV = "HNX_ORCHESTRATION_SESSION_TRACE"
+_TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
 RESTART_ENV = "HNX_ORCHESTRATION_RESTART"
 _RUN_ID = re.compile(r"^[0-9a-f]{32}$")
 _LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the handler host is local by design
@@ -141,6 +158,8 @@ class _HandlerHost:
         self.handlers: dict[str, Callable[[Mapping[str, Any]], Any]] = {}
         self.executions: dict[str, int] = {}
         self.issued: dict[str, tuple[str, str]] = {}  # token -> (job, canonical params)
+        self.traces: dict[str, list[str]] = {}  # token -> the trace of each execution
+        self.spent: set[str] = set()  # tokens whose job body spent its run's budget
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer((_LOOPBACK, 0), self._handler())
         self._server.daemon_threads = True
@@ -191,10 +210,19 @@ class _HandlerHost:
         with self._lock:
             token = str(body.get("token"))
             self.executions[token] = self.executions.get(token, 0) + 1
+            parent = _TRACEPARENT.match(str(body.get("traceparent") or ""))
+            self.traces.setdefault(token, []).append(parent.group(1) if parent else "")
         try:
             result = handler(body.get("params") or {})
             json.dumps(result)
         except Exception as exc:  # the job body's own failure is the run's error
+            from conformance.protocols.orchestration import BudgetSpent, Unavailable
+
+            if isinstance(exc, Unavailable):
+                return 200, {"ok": False, "busy": True, "error": f"Unavailable: {exc}"}
+            if isinstance(exc, BudgetSpent):
+                with self._lock:
+                    self.spent.add(token)
             return 200, {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return 200, {"ok": True, "result": result}
 
@@ -227,6 +255,37 @@ class _HandlerHost:
         self._server.shutdown()
         self._server.server_close()
         self._thread.join(timeout=5)
+
+
+class _UsageHost:
+    """``GET /v1/usage`` as the gateway serves it (ADR-0038 decision 6), with the records
+    ``records(tag)`` gives."""
+
+    def __init__(self, listen: str, records: Callable[[str], list[dict[str, Any]]]) -> None:
+        host, _, port = listen.rpartition(":")
+        if host != _LOOPBACK or not port.isdigit():
+            raise AdapterConfigError(f"usage_listen must be {_LOOPBACK}:<port>, not {listen!r}")
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                url = urlsplit(self.path)
+                if url.path != "/v1/usage":
+                    return send_json(self, 404, {"error": "not found"})
+                tag = parse_qs(url.query).get("tag", [""])[0]
+                send_json(self, 200, {"records": records(tag), "truncated": False})
+
+        self._server = ThreadingHTTPServer((_LOOPBACK, int(port)), Handler)
+        self._server.daemon_threads = True
+        threading.Thread(
+            target=self._server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        ).start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
 
 
 def _is_session(pid: int, run_id: str) -> bool:
@@ -340,6 +399,8 @@ class Controller:
         faults: Any = None,
         cancel_grace_s: float = 10.0,
         token: Callable[[], str] | None = None,
+        usage_listen: str | None = None,
+        session_trace: bool = False,
     ):
         self._token = token
         self._url = base_url.rstrip("/")
@@ -354,10 +415,38 @@ class Controller:
         self._opener = safe_opener()
         self._written: list[Path] = []
         self._tokens: dict[str, str] = {}
+        #: a run and its resubmit share a token: which of its attempt traces are whose
+        self._shared: dict[str, list] = {}
         #: a cancel is a process kill plus a poll: generous for a live controller under load
         self.cancel_grace_s = cancel_grace_s
         self._faults = faults  # an object with kill(run_id) and restart(): ProcessFaults
         self._features: frozenset[str] | None = None
+        self._session_trace = session_trace
+        self._runs: dict[str, tuple[str, dict[str, Any]]] = {}  # run id -> (job name, params)
+        self._usage = None if usage_listen is None else _UsageHost(usage_listen, self._records)
+
+    def _records(self, tag: str) -> list[dict[str, Any]]:
+        """The usage records of the run whose gateway tag is ``tag`` (it ends in the run id): the
+        refusal of a run whose job body spent its budget."""
+        run_id = tag[-32:]
+        if self._tokens.get(run_id) not in self._host.spent:
+            return []
+        orch_error, _, _ = _protocol()
+        try:
+            trace_id = self._get(run_id).get("trace_id")
+        except orch_error:
+            return []
+        return [
+            {
+                "ts": "1970-01-01T00:00:00Z",
+                "turn_id": f"refusal-{run_id}",
+                "gateway_tag": tag,
+                "status": 403,
+                "error_code": "run_budget_exhausted",
+                "trace_id": trace_id,
+                "trace_verified": True,
+            }
+        ]
 
     def __repr__(self) -> str:
         return "Controller(<endpoint>)"
@@ -416,12 +505,19 @@ class Controller:
         quietly skipping the capacity checks."""
         if self._features is None:
             feats = {"priority"} | ({"fault-injection"} if self._faults is not None else set())
+            feats |= {"budgets"} if self._usage is not None else set()
+            feats |= {"trace"} if self._session_trace else set()
             status, raw = self._request("GET", "/admin/backend-inflight")
             if status == 200:
                 self._parse_inflight(status, raw)
                 feats.add("admission")
             elif status != 404:
                 raise self._fail("backend in-flight (feature probe)", status, raw)
+            status, raw = self._request("GET", "/admin/fleet")
+            if status == 200:
+                feats.add("fleet-stop")
+            elif status != 404:
+                raise self._fail("fleet state (feature probe)", status, raw)
             self._features = frozenset(feats)
         return self._features
 
@@ -442,7 +538,7 @@ class Controller:
         return backends
 
     # ---------------------------------------------------------------- contract
-    def define(self, name, handler, *, retries=0):
+    def define(self, name, handler, *, retries=0, max_runtime_s=None):
         if retries < 0:
             raise ValueError("retries must be >= 0")
         key = self._agent_key(name)
@@ -454,6 +550,14 @@ class Controller:
             "max_attempts": retries + 1,
             "default_task_description": "hnx orchestration conformance job",
         }
+        if max_runtime_s is not None:
+            # the other budgets are required beside it, and far from what a conformance job spends
+            profile["budgets"] = {
+                "max_input_tokens": 1_000_000,
+                "max_output_tokens": 1_000_000,
+                "max_runtime_s": max_runtime_s,
+                "max_tool_calls": 1000,
+            }
         path = self._profiles / f"{key}.yaml"
         header = "# written by homelabnext.conform.adapters.orchestrator; removed on close\n"
         path.write_text(header + json.dumps(profile, indent=2) + "\n", encoding="utf-8")
@@ -462,7 +566,7 @@ class Controller:
         self._host.handlers[key] = handler
         self._reload()
 
-    def submit(self, name, params, *, idempotency_key, priority=None):
+    def submit(self, name, params, *, idempotency_key, priority=None, retry_of=None):
         _, _, unknown_job = _protocol()
         if not idempotency_key:
             raise ValueError("idempotency_key is required")
@@ -488,15 +592,27 @@ class Controller:
             "idempotency_key": f"hnxconf-{run_token()}-{idempotency_key}",
             "task_description": encode_job(job),
         }
+        if retry_of is not None:
+            # a resubmit replays the parent's task, so its session reports under the parent's token
+            del body["task_description"]
+            body["retry_of_run_id"] = retry_of
+            token = self._tokens.get(retry_of, token)
+        seen = len(self._host.traces.get(token, ()))  # a failed parent's attempts, all made
         status, raw = self._request("POST", "/jobs", body)
         if status == 404:
             raise unknown_job(name)
+        if status == 503 and b'"fleet_stopped"' in raw:
+            raise _protocol()[0]("the fleet is stopped")
         if status not in (200, 201):
             raise self._fail("submit", status, raw)
         run_id = json.loads(raw).get("run_id")
         if not isinstance(run_id, str) or not run_id:
             raise self._fail("submit (no run_id)", status, raw)
         self._tokens.setdefault(run_id, token)  # a repeated key keeps the first submit's token
+        if retry_of is not None:
+            self._shared.setdefault(run_id, [seen, None])
+            self._shared.setdefault(retry_of, [0, None])[1] = seen
+        self._runs.setdefault(run_id, (name, dict(params)))
         return run_id
 
     def _get(self, run_id: str) -> dict[str, Any]:
@@ -532,6 +648,24 @@ class Controller:
             doc = self._get(run_id)
         return self._status(run_id, doc)
 
+    def failure(self, run_id: str) -> str | None:
+        found = self._get(run_id).get("failure_class")
+        return found if found in ("budget", "deadline") else None
+
+    def trace(self, run_id: str):
+        from conformance.protocols.orchestration import RunTrace
+
+        doc = self._get(run_id)
+        return RunTrace(doc.get("trace_id") or "", doc.get("parent_trace_id") or None)
+
+    def attempt_traces(self, run_id: str) -> tuple[str, ...]:
+        first, end = self._shared.get(run_id, (0, None))
+        return tuple(self._host.traces.get(self._tokens.get(run_id, ""), ())[first:end])
+
+    def resubmit(self, run_id: str) -> str:
+        name, params = self._runs[run_id]
+        return self.submit(name, params, idempotency_key=f"resubmit-{run_id}", retry_of=run_id)
+
     def cancel(self, run_id):
         status, raw = self._request("POST", f"/jobs/{run_id}/cancel")
         if status not in (200, 409):  # 409: no longer cancellable; read it back unchanged
@@ -548,6 +682,17 @@ class Controller:
                 in_flight += int(entry.get("in_flight") or 0)
                 holders.update(str(r) for r in entry.get("reserved_runs") or ())
         return Capacity(None, in_flight, frozenset(holders))
+
+    def stop(self) -> None:
+        status, raw = self._request("POST", "/admin/fleet/stop")
+        if status != 200:
+            raise self._fail("fleet stop", status, raw)
+
+    def start(self) -> None:
+        """A stop file on the controller's host keeps it stopped: that is an error here."""
+        status, raw = self._request("POST", "/admin/fleet/start")
+        if status != 200 or json.loads(raw).get("fleet_stopped") is not False:
+            raise self._fail("fleet start", status, raw)
 
     def kill(self, run_id: str) -> None:
         if self._faults is None:
@@ -574,6 +719,8 @@ class Controller:
                     self._reload()
         finally:
             self._host.close()
+            if self._usage is not None:
+                self._usage.close()
             if self._on_close is not None:
                 self._on_close()
 
@@ -601,6 +748,8 @@ def make(
     subject = Controller(
         ep.url, profiles_dir=directory, priority=priority, poll=poll, wait_floor=wait_floor,
         token=None if token_env is None else header_secret(token_env),
+        usage_listen=os.environ.get(USAGE_LISTEN_ENV) or None,
+        session_trace=bool(os.environ.get(SESSION_TRACE_ENV)),
     )  # fmt: skip
     if fault_injection:
         pid_dir, raw = os.environ.get(PID_DIR_ENV), os.environ.get(RESTART_ENV)

@@ -855,3 +855,34 @@ func TestCall_ReleasesReservationBeforeCloudFallback(t *testing.T) {
 		t.Fatalf("Call = %v", err)
 	}
 }
+
+// Once the halt check holds, no further session starts: not a local retry, not the next backend,
+// not the cloud leg.
+func TestCall_AHaltStartsNoFurtherSession(t *testing.T) {
+	for name, tc := range map[string]struct {
+		backends []Backend
+		class    runner.Class
+		after    int // the sessions that end before the check holds
+	}{
+		"before the first":        {[]Backend{{Name: "a"}}, runner.BackendFault, 0},
+		"before the cloud leg":    {[]Backend{{Name: "a"}}, runner.BackendFault, 1},
+		"before the next backend": {[]Backend{{Name: "a"}, {Name: "b"}}, runner.BackendFault, 1},
+		"before a parser retry":   {[]Backend{{Name: "a"}}, runner.ToolCallParse, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runnertest.New(cloudAnswers(runnertest.Fail(tc.class, "x")))
+			p, _ := newPool(r, tc.backends...)
+			p.PrimaryFirst = true
+			ctx := WithHalt(context.Background(), func() bool { return len(r.Sessions()) >= tc.after })
+			res, err := p.Call(ctx, session("run-1"), CloudFallback, noAffinity, "")
+			if !errors.Is(err, ErrStopped) || res.UsedCloud || len(r.Sessions()) != tc.after {
+				t.Fatalf("res = %+v, err = %v, %d sessions", res, err, len(r.Sessions()))
+			}
+			for _, b := range tc.backends {
+				if n := p.InFlight(b.Name); n != 0 {
+					t.Errorf("%s keeps %d slots", b.Name, n)
+				}
+			}
+		})
+	}
+}

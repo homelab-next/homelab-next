@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from homelabnext.invariants.modules import cadence_name, load_module_criteria
 from homelabnext.recovery import eol
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -107,7 +108,75 @@ def test_every_pinned_image_of_this_tree_is_in_the_table_and_no_row_is_unused():
         assert any(f"{row['product']} {row['line']}" == item for item, _, _ in rows), row
     named = {i for r in TABLE["engines"] for i in r["images"]} | set(TABLE["not_engines"])
     assert not pinned.unread, pinned.unread
-    assert named == set(pinned.images), "a row or not_engines names an image nothing pins"
+    held = set(pinned.images) | (named & set(pinned.releases))
+    assert named == held, "a row or not_engines names an image or a release nothing pins"
+
+
+def test_the_secret_stores_release_is_held_to_the_roles_pin():
+    """By address only (the names are the table's data): the one row that names a release."""
+    [(row, release)] = [
+        (r, i) for r in TABLE["engines"] for i in r["images"] if i.split("/", 1)[0] == "github.com"
+    ]
+    name = release.rsplit("/", 1)[1]
+    role_defaults = ROOT / "ansible" / "roles" / name / "defaults" / "main.yml"
+    version = yaml.safe_load(role_defaults.read_text())[f"{name}_version"]
+    pinned = eol.pins(ROOT)
+    assert pinned.releases[release] == {version}
+    assert row["product"] == name
+    pinned.releases[release] = {"99.0.0"}  # the role moved, the table did not
+    rows = eol.judge(TABLE, pinned, TODAY, ROOT)
+    assert [s for item, s, _ in rows if item == f"{release}:99.0.0"] == ["fail"]
+
+
+def test_a_release_is_read_and_judged_only_when_a_row_names_it(tmp_path):
+    role(
+        tmp_path,
+        'x_version: "17.4"\nx_release_repository: "https://example.com/db/releases/download"\n'
+        'y_version: "1"\ny_release_repository: https://example.com/tool/releases/download\n'
+        'z_release_repository: docker.io/suite\nz_version: "3"\n',
+    )
+    found = eol.pins(tmp_path)
+    assert found.releases == {"example.com/db": {"17.4"}, "example.com/tool": {"1"}}
+    assert not found.images
+    doc = table()
+    doc["engines"][0]["images"] = ["example.com/db"]
+    [(item, state, _)] = eol.judge(doc, found, datetime.date(2027, 1, 1), ROOT)
+    assert (item, state) == ("example-db 17", "ok")
+
+
+def test_the_workflow_runs_the_criterion_at_its_cadence(tmp_path):
+    [crit] = [
+        c
+        for c in load_module_criteria(ROOT / "modules", "core-recovery")
+        if c["id"] == "core-recovery/engines-supported"
+    ]
+    assert crit["cadence"].startswith("Mon ") and cadence_name(crit["cadence"]) == "weekly"
+    hour, minute = crit["cadence"].split()[2].split(":")[:2]
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "end-of-life.yml").read_text())
+    assert workflow[True]["schedule"] == [{"cron": f"{int(minute)} {int(hour)} * * 1"}]
+    [step] = [s for s in workflow["jobs"]["check"]["steps"] if s.get("id") == "check"]
+    assert "--module core-recovery --cadence weekly" in step["run"]
+    # the step as written, with hnx from this tree where the workflow links the installed one
+    fake = tmp_path / "hnx"
+    fake.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m homelabnext.cli "$@"\n')
+    fake.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(ROOT),
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "REPORT": str(tmp_path / "eol.md"),
+    }
+    point = f"sed -i 's#/opt/hnx/bin/hnx#{fake}#' \"$RUNNER_TEMP/register.yml\"\n"
+    script = step["run"].replace("hnx invariants run", point + "hnx invariants run")
+    done = subprocess.run(
+        ["bash", "-e", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    report = (tmp_path / "eol.md").read_text()
+    assert report.startswith("<!-- hnx:end-of-life -->") and "end of life: " in report, report
+    assert (tmp_path / "output").read_text().strip() in ("code=0", "code=1", "code=100")
 
 
 def test_every_answer_of_this_tree_was_looked_up():
@@ -139,8 +208,8 @@ def test_the_rows_that_fail_and_warn_today():
         for state in ("fail", "warn", "unknown")
     }
     assert states == {
-        "fail": {"8.10"},
-        "warn": {"4.4", "3.13", "2.12", "3.17"},
+        "fail": set(),
+        "warn": {"8.10", "4.4", "3.13", "2.12", "3.17"},
         "unknown": set(),
     }
 

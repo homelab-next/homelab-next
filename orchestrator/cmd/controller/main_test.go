@@ -9,10 +9,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -585,7 +587,7 @@ func TestRunner_TheForwarderTokenNeverReachesASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Runner.Exec.Argv = []string{"/usr/bin/env"}
-	r, err := newRunner(c)
+	r, err := newRunner(c, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,5 +958,77 @@ func TestCheck_AcceptanceDir(t *testing.T) {
 	cfg, _ := siteConfig(t, func(s string) string { return s + "acceptance_dir: /nonexistent-acceptance\n" })
 	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitUsage || !strings.Contains(out+errs, "acceptance_dir") {
 		t.Fatalf("a missing directory = %d\n%s%s", code, out, errs)
+	}
+}
+
+// The served controller has the fleet stop wired: the routes, the scheduler's switch with the
+// configured stop file, and the refusal of a submit.
+func TestServe_TheFleetStopIsWired(t *testing.T) {
+	var stop string
+	cfg, _ := siteConfig(t, func(body string) string {
+		stop = filepath.Join(t.TempDir(), "stop")
+		return body + "fleet_stop_file: " + stop + "\n"
+	})
+	base, _, _, _, _ := serveSite(t, cfg)
+	if code := get(t, base+"/admin/fleet", "token-one"); code != http.StatusOK {
+		t.Fatalf("GET /admin/fleet: %d", code)
+	}
+	health := func() string {
+		t.Helper()
+		resp, err := http.Get(base + "/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	if got := health(); !strings.Contains(got, `"fleet_stopped":false`) {
+		t.Fatalf("health at the start: %s", got)
+	}
+	writeFile(t, stop, "", 0o600)
+	if got := health(); !strings.Contains(got, `"stop-file"`) {
+		t.Fatalf("health with the stop file: %s", got)
+	}
+}
+
+// A run-token or usage key file is checked as the other secrets are, and its variable is
+// given to no session or facts command.
+func TestCheck_TheRunKeysAreSecrets(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "run.key")
+	block := "run_tokens: {gateway: {signing_kid: k1, keys: {k1: {file: " + key + "}}}}\n"
+	cfg, _ := siteConfig(t, func(s string) string { return s + block })
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code == exitOK || !strings.Contains(out+errs, "key file") {
+		t.Errorf("a missing key file: %d\n%s%s", code, out, errs)
+	}
+	if err := os.WriteFile(key, []byte("an example run token key, 32 bytes or more\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitOK {
+		t.Errorf("a key file: %d\n%s%s", code, out, errs)
+	}
+	if err := os.WriteFile(key, []byte("too-short-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code == exitOK || !strings.Contains(out+errs, "keys.k1") || strings.Contains(out+errs, "too-short-value") {
+		t.Errorf("a short key: %d\n%s%s", code, out, errs)
+	}
+	unset, _ := siteConfig(t, func(s string) string {
+		return s + "run_tokens: {gateway: {signing_kid: k1, keys: {k1: {env: EXAMPLE_UNSET_RUN_KEY}}}}\n"
+	})
+	if code, out, errs := runCmd(t, "check", "--config", unset); code == exitOK || !strings.Contains(out+errs, "EXAMPLE_UNSET_RUN_KEY") {
+		t.Errorf("an unset variable: %d\n%s%s", code, out, errs)
+	}
+	c, err := config.Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.RunUsage = &config.RunUsage{Key: config.SecretRef{Env: "EXAMPLE_TELEMETRY"}}
+	if !slices.Contains(secretEnv(c), "EXAMPLE_TELEMETRY") {
+		t.Errorf("secretEnv = %v", secretEnv(c))
 	}
 }

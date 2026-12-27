@@ -13,11 +13,15 @@ rows:
       - orchestrator/internal/gateway/counters.go
       - orchestrator/internal/gateway/errors.go
       - orchestrator/internal/gateway/fit.go
+      - orchestrator/internal/gateway/fleet.go
+      - orchestrator/internal/gateway/honeytoken.go
       - orchestrator/internal/gateway/inflight.go
       - orchestrator/internal/gateway/limits.go
       - orchestrator/internal/gateway/messages.go
       - orchestrator/internal/gateway/replyread.go
       - orchestrator/internal/gateway/route.go
+      - orchestrator/internal/gateway/runbudget.go
+      - orchestrator/internal/gateway/runtoken.go
       - orchestrator/internal/gateway/secrets.go
       - orchestrator/internal/gateway/server.go
       - orchestrator/internal/gateway/stream.go
@@ -46,7 +50,13 @@ rows:
       - orchestrator/internal/gateway/stream_openai.go:openAIStream.chunk
       - orchestrator/internal/gatewaytag/gatewaytag.go:Valid
       - orchestrator/internal/gatewaytag/gatewaytag.go:ValidRunID
-    fuzz: []
+      - orchestrator/internal/gateway/honeytoken.go:scanCandidates
+      - orchestrator/internal/gateway/honeytoken.go:unescape
+    fuzz:
+      - target: orchestrator/internal/gateway:FuzzHoneytokenScan
+        covers:
+          - orchestrator/internal/gateway/honeytoken.go:scanCandidates
+          - orchestrator/internal/gateway/honeytoken.go:unescape
     waived:
       - entrypoint: orchestrator/internal/gateway/messages.go:chatToMessages
         reason: no fuzz target yet; reached by the example tests in orchestrator/internal/gateway/messages_test.go
@@ -95,7 +105,10 @@ rows:
     paths:
       - orchestrator/internal/gateway/jsonscan.go
       - orchestrator/internal/gateway/sse.go
-    does: Finds top-level keys of a JSON body without decoding it, and reads upstream event streams.
+      - orchestrator/internal/gateway/toolcalls.go
+      - orchestrator/internal/gateway/toolnames.go
+    does: Finds top-level keys of a JSON body without decoding it, reads upstream event streams, and
+      counts and names the tool calls of a reply.
     owner: '@PeteSampras'
     why: A request body is forwarded with a few values replaced, and a stream is relayed with a bound
       on each line.
@@ -105,6 +118,8 @@ rows:
     entrypoints:
       - orchestrator/internal/gateway/jsonscan.go:topLevel
       - orchestrator/internal/gateway/sse.go:newSSEReaderSize
+      - orchestrator/internal/gateway/toolcalls.go:replyToolCalls
+      - orchestrator/internal/gateway/toolnames.go:replyToolNames
     fuzz:
       - target: orchestrator/internal/gateway:FuzzJSONScan
         covers:
@@ -112,6 +127,10 @@ rows:
       - target: orchestrator/internal/gateway:FuzzSSE
         covers:
           - orchestrator/internal/gateway/sse.go:newSSEReaderSize
+      - target: orchestrator/internal/gateway:FuzzReplyToolCalls
+        covers:
+          - orchestrator/internal/gateway/toolcalls.go:replyToolCalls
+          - orchestrator/internal/gateway/toolnames.go:replyToolNames
     waived: []
     vectors: []
     adr:
@@ -320,6 +339,30 @@ rows:
     vectors:
       - conformance/fixtures/run_token_vectors.json
       - conformance/fixtures/trace_context_vectors.json
+    adr:
+      - '0047'
+    revisit: '2027-12-20'
+  - id: fleet-stop
+    paths:
+      - orchestrator/internal/fleetstop
+      - homelabnext/fleet_stop.py
+    does: Reads the two switches that stop the agents, a file on the host and a flag, and says which one holds.
+    owner: '@PeteSampras'
+    why: A switch that cannot be read has to read as stopped, in every service in the same way.
+    alternative:
+      name: A kill switch by revoking keys
+      lacks: it is a config change and a restart, it leaves the controller admitting work, and a redeploy from the
+        same config undoes it (ADR-0047's alternatives)
+    entrypoints:
+      - orchestrator/internal/fleetstop/fleetstop.go:New
+      - homelabnext/fleet_stop.py:main
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/fleetstop/fleetstop.go:New
+        reason: reads no input, only whether a file and a flag are there; its cases are listed in orchestrator/internal/fleetstop/fleetstop_test.go
+      - entrypoint: homelabnext/fleet_stop.py:main
+        reason: a person runs it; answers it does not understand are cases of tests/orchestration/test_fleet_stop_cli.py
+    vectors: []
     adr:
       - '0047'
     revisit: '2027-12-20'
@@ -673,6 +716,29 @@ rows:
     vectors: []
     adr:
       - '0026'
+    revisit: '2027-12-20'
+  - id: run-tokens
+    paths:
+      - orchestrator/internal/runauth
+      - orchestrator/internal/runspend
+    does: Signs each run's gateway token, and reads the gateway's usage records to cancel a run far past its budget.
+    owner: '@PeteSampras'
+    why: The controller decides which run gets which token and budget; no product knows its runs.
+    alternative:
+      name: none-known
+      looked_at: ADR-0047, which names the gateway and the controller's backstop and no product for either
+    entrypoints:
+      - orchestrator/internal/runauth/runauth.go:Read
+      - orchestrator/internal/runspend/runspend.go:Client.Records
+    fuzz: []
+    waived:
+      - entrypoint: orchestrator/internal/runauth/runauth.go:Read
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runauth/runauth_test.go
+      - entrypoint: orchestrator/internal/runspend/runspend.go:Client.Records
+        reason: no fuzz target yet; reached by the example tests in orchestrator/internal/runspend/runspend_test.go
+    vectors: []
+    adr:
+      - '0047'
     revisit: '2027-12-20'
   - id: go-test-helpers
     paths:

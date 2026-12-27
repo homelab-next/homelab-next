@@ -385,7 +385,7 @@ def make_handler(shim: Shim):
                 with e:
                     data = e.read()
                     code = e.code
-                if code in (401, 403):
+                if code in (401, 403) and not (code == 403 and fleet_stopped(data)):
                     # the shim's own gateway key is wrong: not the caller's fault, and not a message to pass on
                     sys.stderr.write(f"gateway refused the shim's key ({code})\n")
                     raise ShimError(
@@ -426,6 +426,14 @@ def make_handler(shim: Shim):
                     pass  # the client went away; the upstream response closes with the `with`
 
     return Handler
+
+
+def fleet_stopped(data: bytes) -> bool:
+    """A refusal by the gateway's fleet stop (ADR-0047 decision 11): no fault of the shim's key."""
+    try:
+        return json.loads(data)["error"]["code"] == "fleet_stopped"
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def rewrite_sse_model(line: bytes, model_id: str) -> bytes:

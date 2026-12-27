@@ -167,7 +167,9 @@ import sys
 def walk(node):
     if isinstance(node, dict):
         for key, value in node.items():
-            if key.endswith("_env") and isinstance(value, str):
+            if key == "run_token_keys":  # kid -> variable name
+                yield from value.values()
+            elif key.endswith("_env") and isinstance(value, str):
                 yield value
             else:
                 yield from walk(value)
@@ -206,6 +208,7 @@ PY
   wait_for "http://$lo:$gw_port/healthz" "${pids[-1]}" "the gateway"
 
   export HNX_ENDPOINT_LLM_GATEWAY="http://$lo:$gw_port"
+  export HNX_ENDPOINT_INFERENCE_UPSTREAM="http://$lo:$fake_port"  # trace-context reads the fake
   local rc=0
   "$py" -m homelabnext.cli conform run inference --target "$target" --claimed --strict -v \
     --out "$WORK_DIR/conform-inference.json" || rc=$?

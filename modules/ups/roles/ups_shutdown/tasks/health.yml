@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Ask systemd about the runner
+      ansible.builtin.command:
+        argv: ["{{ ups_shutdown_systemctl_cli }}", is-active, "{{ ups_shutdown_unit }}"]
+      changed_when: false
+      check_mode: false
+    - name: upsd answers this host, and the plan names it
+      ansible.builtin.command:
+        argv: ["{{ ups_shutdown_hnx_bin }}", recovery, ups, run, --config, "{{ ups_shutdown_config_file }}", --check]
+      changed_when: false
+      check_mode: false
+  when: ups_shutdown_enabled | bool
+  tags: [health]

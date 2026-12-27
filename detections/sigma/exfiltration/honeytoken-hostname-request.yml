@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+title: A canary hostname was requested
+det: det:honeytoken-hostname-request
+description: >
+  A name under the canary zone was requested through the lab's egress. Nothing but a planted honeytoken (ADR-0047 decision 10,
+  docs/honeytokens.md) is named there, so whatever asked read a decoy and acted on it.
+  canary.example.com is a fictional zone: a site's own zone belongs in its private rules
+  (ADR-0006, ADR-0049), this rule with the zone replaced.
+status: experimental
+logsource: {category: proxy}
+detection:
+  selection_zone:
+    UrlDomain|endswith:
+        - .canary.example.com
+        - .canary.example.com.
+  condition: selection_zone
+level: critical
+tags: [attack.exfiltration, attack.t1567]
+falsepositives: [The honeytoken drill or a resolver health check of the zone]

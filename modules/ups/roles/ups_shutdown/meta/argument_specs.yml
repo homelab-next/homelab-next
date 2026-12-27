@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: "Install the runner of the UPS plan (opt-in)."
+    options: &all
+      ups_shutdown_logical_id:
+        type: str
+        description: "The instance's id."
+        required: true
+      ups_shutdown_enabled:
+        type: bool
+        description: "Install the runner. Off by default."
+        default: false
+      ups_shutdown_act:
+        type: bool
+        description: "Let the runner create stop files and shut this host down. Off: it only says what it would do."
+        default: false
+      ups_shutdown_plan_src:
+        type: str
+        description: "The plan, a file on the controller."
+        default: ''
+      ups_shutdown_host:
+        type: str
+        description: "This host's name in the plan."
+        default: "{{ inventory_hostname }}"
+      ups_shutdown_upsd:
+        type: str
+        description: "upsd as host or host:port."
+        default: ''
+      ups_shutdown_user:
+        type: str
+        description: "This host's own upsd user."
+        default: ''
+      ups_shutdown_password_ref:
+        type: str
+        description: "secret: reference to that user's password."
+        default: ''
+      ups_shutdown_ca_src:
+        type: str
+        description: "upsd's certificate authority, a file on the controller."
+        default: ''
+      ups_shutdown_on_battery_s:
+        type: int
+        description: "Seconds on battery that trigger."
+        default: 600
+      ups_shutdown_runtime_below_s:
+        type: int
+        description: "A live battery.runtime under this triggers."
+        default: 300
+      ups_shutdown_stale_polls:
+        type: int
+        description: "Polls without a change after which battery.runtime is not evidence."
+        default: 24
+      ups_shutdown_poll_s:
+        type: int
+        description: "Seconds between polls."
+        default: 5
+      ups_shutdown_wave_wait_s:
+        type: int
+        description: "Seconds each earlier wave is given."
+        default: 60
+      ups_shutdown_guest_stop_wait_s:
+        type: int
+        description: "Seconds a guest's runner is given to write its stop file."
+        default: 30
+      ups_shutdown_monitor_wait_s:
+        type: int
+        description: "Longest the monitoring host waits for the others."
+        default: 300
+      ups_shutdown_halt_command:
+        type: list
+        elements: str
+        description: "The command that shuts this host down, as arguments."
+        default: []
+      ups_shutdown_guests_command:
+        type: list
+        elements: str
+        description: "A command that stops the guests first, as arguments."
+        default: []
+      ups_shutdown_config_dir:
+        type: path
+        description: "Where the runner's files are."
+        default: /etc/hnx-modules/ups
+      ups_shutdown_owner:
+        type: str
+        description: "Owner of the installed files."
+        default: root
+      ups_shutdown_owner_group:
+        type: str
+        description: "Group of the installed files."
+        default: root
+      ups_shutdown_unit_dir:
+        type: path
+        description: "Where the unit is installed."
+        default: /etc/systemd/system
+      ups_shutdown_systemctl_cli:
+        type: str
+        description: "The systemctl command."
+        default: systemctl
+      ups_shutdown_hnx_bin:
+        type: path
+        description: "The hnx command (role hnx_runtime)."
+        default: /opt/hnx/bin/hnx
+  health:
+    short_description: "The unit runs and upsd answers this host."
+    options: *all
+  readiness:
+    short_description: "The inputs hold and hnx is there."
+    options: *all
+  backup:
+    short_description: "Nothing to keep."
+    options: *all
+  restore:
+    short_description: "Nothing to restore."
+    options: *all
+  upgrade:
+    short_description: "Nothing pinned."
+    options: *all
+  export:
+    short_description: "Nothing to export."
+    options: *all
+  remove:
+    short_description: "Take the runner away."
+    options: *all

@@ -6,6 +6,9 @@ entries:
   det:cloud-api-key-new-asn: 900001
   det:cloud-metadata-probe: 900007
   det:cloud-metadata-refused: 900008
+  det:derp-relay-from-unknown-lab-guest: 900012
+  det:honeytoken-hostname-lookup: 900013
+  det:honeytoken-hostname-request: 900014
   det:mass-file-rename-ransom-extension: 900002
   det:model-runtime-egress-drop: 900009
   det:model-runtime-object-store-lookup: 900010
@@ -13,6 +16,5 @@ entries:
   det:new-service-creation: 900003
   det:ssh-authorized-key-added: 900004
   det:suspicious-encoded-powershell: 900005
-  det:derp-relay-from-unknown-lab-guest: 900012
   det:web-shell-write: 900006
 retired: []

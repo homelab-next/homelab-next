@@ -1,0 +1,11 @@
+{
+  "schema": "homelabnext.detections.fixture/v1",
+  "spdx": "Apache-2.0",
+  "name": "canary-name-trailing-dot",
+  "description": "fully qualified, in another case",
+  "event": {
+    "url": {
+      "domain": "H3K9Q2M7X4.Canary.Example.COM."
+    }
+  }
+}

@@ -9,6 +9,9 @@
 # `accepted`: an ended line kept on purpose, a warning until that day; `decided_in` is the file
 # of this tree that states the decision.
 # Every other pinned image is under not_engines; a new one must be put in one of the two.
+# A name without a registry's image, like github.com/openbao/openbao, is the release archive a
+# role downloads (`<p>_release_repository` without its scheme and `/releases/download`, at
+# `<p>_version`): it is judged only when a row names it.
 # An application that keeps its own embedded store is under not_engines too: the table follows
 # engines, not applications.
 version: 1
@@ -23,6 +26,12 @@ engines:
       The latest it can be, the end of 8.16: neither page names 8.10. Elastic keeps fixes only for the
       two newest minors and the last of the previous major (https://www.elastic.co/support/eol); its
       paid support term covers every 8.x minor to 2027-07-15.
+    accepted:
+      until: "2027-03-31"
+      reason: >-
+        AssemblyLine's current stable release pins it in its compose appliance, and the datastore
+        publishes no port: it answers only inside its compose network
+      decided_in: modules/assemblyline/README.md
   - product: garage
     line: "2"
     images: [docker.io/dxflrs/garage]
@@ -79,7 +88,7 @@ engines:
     rolling: true
   - product: openbao
     line: "2.7"
-    images: [docker.io/openbao/openbao]
+    images: [docker.io/openbao/openbao, github.com/openbao/openbao]  # the image and the release
     end_of_support: none-published
     source: https://endoflife.date/openbao
     looked_up: "2026-12-27"

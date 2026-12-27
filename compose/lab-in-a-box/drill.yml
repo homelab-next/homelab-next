@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The throw-away instance of the service restore drill (ADR-0042 decision 3), started by
+# drill_service.py under its own project name, never by `docker compose up` of the lab.
+#
+# Its one network is internal: no published port, no route out, and docker keeps bridge networks
+# apart, so it cannot reach the running stack.  Inside it, the lab's aliases name the drill's own
+# services: the restored catalog stores the object store by that alias.  The credentials are the
+# lab's throw-away values, because the restored database was written with them.
+x-hardened: &hardened
+  restart: "no"
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+networks:
+  drill:
+    internal: true
+
+volumes:
+  drill-db-data:
+  drill-store-meta:
+  drill-store-data:
+  drill-query-data:
+
+services:
+  # the empty database the dump is restored into; its image is the digest that wrote the dump
+  drill-db:
+    <<: *hardened
+    image: ${LAB_DRILL_DB_IMAGE:?set by drill_service.py from the dump's manifest}
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: ${LAB_POSTGRES_PASSWORD:?see .env.example}
+      POSTGRES_DB: catalog
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40", "-c", "fsync=off"]
+    volumes:
+      - drill-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lab -d catalog"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+    memswap_limit: 256m
+    networks: [drill]
+
+  drill-catalog-migrate:
+    <<: *hardened
+    image: quay.io/lakekeeper/catalog:v0.15.3@sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628
+    command: ["migrate"]
+    environment: &catalog-env
+      LAKEKEEPER__PG_DATABASE_URL_READ: postgresql://lab:${LAB_POSTGRES_PASSWORD}@drill-db:5432/catalog
+      LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lab:${LAB_POSTGRES_PASSWORD}@drill-db:5432/catalog
+      LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAB_CATALOG_ENCRYPTION_KEY:?see .env.example}
+      RUST_LOG: warn
+    depends_on:
+      drill-db:
+        condition: service_healthy
+    mem_limit: 128m
+    memswap_limit: 128m
+    networks: [drill]
+
+  drill-catalog:
+    <<: *hardened
+    image: quay.io/lakekeeper/catalog:v0.15.3@sha256:44c71546537d905e6b0a4c4e0b754998e0f8c65b6eab0b7b3c40849082dfb628
+    command: ["serve"]
+    environment: *catalog-env
+    depends_on:
+      drill-catalog-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/home/nonroot/lakekeeper", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    mem_limit: 256m
+    memswap_limit: 256m
+    networks:
+      drill:
+        aliases: [lake-catalog.svc.example.internal]
+
+  drill-object-store:
+    <<: *hardened
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
+    command: ["/garage", "server"]
+    environment:
+      GARAGE_RPC_SECRET: ${LAB_OBJECT_STORE_RPC_SECRET:?see .env.example}
+      GARAGE_ADMIN_TOKEN: ${LAB_OBJECT_STORE_ADMIN_TOKEN:?see .env.example}
+    volumes:
+      - ./config/garage.toml:/etc/garage.toml:ro
+      - drill-store-meta:/var/lib/garage/meta
+      - drill-store-data:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    mem_limit: 192m
+    memswap_limit: 192m
+    networks:
+      drill:
+        aliases: [garage, object-store.svc.example.internal]
+
+  drill-init:
+    <<: *hardened
+    image: hnx-lab-fakes:local
+    pull_policy: never
+    command: ["python", "/app/lab_init.py"]
+    environment:
+      LAB_S3_ACCESS_KEY: ${LAB_S3_ACCESS_KEY:?see .env.example}
+      LAB_S3_SECRET_KEY: ${LAB_S3_SECRET_KEY:?see .env.example}
+      LAB_S3_BUCKET: ${LAB_S3_BUCKET:?see .env.example}
+      LAB_S3_REGION: ${LAB_S3_REGION:?see .env.example}
+      LAB_WAREHOUSE: ${LAB_WAREHOUSE:?see .env.example}
+      LAB_OBJECT_STORE_ADMIN_TOKEN: ${LAB_OBJECT_STORE_ADMIN_TOKEN:?see .env.example}
+      LAB_OBJECT_STORE_ADMIN_URL: http://object-store.svc.example.internal:3903
+      LAB_S3_URL: http://object-store.svc.example.internal:3900
+      LAB_CATALOG_URL: http://lake-catalog.svc.example.internal:8181
+    depends_on:
+      drill-object-store:
+        condition: service_healthy
+      drill-catalog:
+        condition: service_healthy
+    mem_limit: 64m
+    memswap_limit: 64m
+    networks: [drill]
+
+  drill-query:
+    <<: *hardened
+    image: trinodb/trino:484@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+    environment:
+      LAB_WAREHOUSE: ${LAB_WAREHOUSE:?see .env.example}
+      LAB_S3_REGION: ${LAB_S3_REGION:?see .env.example}
+      LAB_S3_ACCESS_KEY: ${LAB_S3_ACCESS_KEY:?see .env.example}
+      LAB_S3_SECRET_KEY: ${LAB_S3_SECRET_KEY:?see .env.example}
+    volumes:
+      - ./config/trino:/etc/trino:ro
+      # its own port: the drill's loopback is never one the lab publishes
+      - ./config/drill-query.properties:/etc/trino/config.properties:ro
+      - drill-query-data:/data/trino
+    depends_on:
+      drill-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/lib/trino/bin/health-check"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    mem_limit: 1232m
+    memswap_limit: 1232m
+    networks: [drill]
+
+  # runs the capability's suite from inside the drill's network.  It shares the query engine's
+  # network namespace: the lake adapter reads a lake without sign-in over loopback only
+  drill-runner:
+    <<: *hardened
+    image: hnx-lab-broker:local
+    pull_policy: never
+    command: ["sleep", "infinity"]
+    environment:
+      LAB_WAREHOUSE: ${LAB_WAREHOUSE:?see .env.example}
+    volumes:
+      - ${LAB_DRILL_DIR:?set by drill_service.py}:/drill:ro
+    network_mode: "service:drill-query"
+    depends_on:
+      drill-query:
+        condition: service_healthy
+    mem_limit: 128m
+    memswap_limit: 128m
