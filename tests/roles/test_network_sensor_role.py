@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, host_writes_into_mounts, run_role
 
 from tests.modules.network_sensor_module import MID, ROLE_DIR, P
 
@@ -401,3 +401,14 @@ def test_check_mode_goes_through_on_an_install_without_the_criteria(tmp_path):
     shutil.rmtree(wanted[P + "criteria_config_dir"])
     r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path), check=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_no_unit_has_the_host_write_where_a_container_can_plant_a_link(tmp_path):
+    prepare(tmp_path)
+    wanted = sv(tmp_path, rules_update=True, textfile_dir=str(tmp_path / "textfile"))
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    units = list((tmp_path / "units").glob("*.service"))
+    assert len(units) == 2
+    for unit in units:
+        assert host_writes_into_mounts(unit.read_text(), "docker")[1] == [], unit

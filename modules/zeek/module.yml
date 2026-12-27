@@ -55,6 +55,8 @@ contributes:
     - file: criteria/criteria.yml
   docs:
     - file: README.md
+not_state:
+  - {id: starts, path: /var/lib/hnx-zeek, reason: "when each capture last started, for the restart-loop criterion: a lost one only delays that verdict by one window"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned base-image bump (tag and digest): the role's upgrade hook validates it, then it converges (rebuild, then each capture unit restarts)"}

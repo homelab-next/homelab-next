@@ -37,9 +37,9 @@
 # a heartbeat written before the directory had the group keeps its own: the capture truncates, never recreates
 - name: Find the heartbeats already written
   ansible.builtin.find:
-    paths: "{{ zeek_log_root }}"
+    # the capture's own folder and nothing below it: a container can swap a folder it made for a link
+    paths: "{{ [zeek_log_root] | product(zeek_capture_interfaces | map(attribute='slug')) | map('join', '/') | list }}"
     patterns: ["stats.log", "stats.log.1"]
-    recurse: true
   register: zeek_old_heartbeats
   check_mode: false
 
@@ -47,6 +47,7 @@
   ansible.builtin.file:
     path: "{{ item }}"
     group: "{{ omit if zeek_criteria_group_to_come | bool else zeek_criteria_user }}"
+    follow: false  # the running container can put a link there after the find: never give away what it points at
   loop: "{{ zeek_old_heartbeats.files | default([]) | map(attribute='path') | list }}"
 
 - name: Render the build context

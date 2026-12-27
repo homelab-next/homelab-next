@@ -35,6 +35,7 @@
     content: |
       {
       "log_root": {{ zeek_log_root | to_json }},
+      "state_root": "/var/lib/hnx-zeek",
       "captures": {{ zeek_capture_interfaces | map(attribute='slug') | list | to_json }},
       "stopped_minutes": {{ zeek_criteria_stopped_minutes | int }},
       "drop_minutes": {{ zeek_criteria_drop_minutes | int }},

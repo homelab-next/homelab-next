@@ -30,7 +30,9 @@ is written yet: never a pass. One red capture makes the criterion red.
 | `zeek/capture-drops`, hourly | drops over the window above the share | `zeek_criteria_drop_minutes` (60), `zeek_max_drop_ratio` (0.05), `zeek_criteria_min_packets` (1000) |
 
 A quiet night is not a stopped capture: the heartbeat is written whether or not packets arrive, and a mirrored home
-network still carries ARP, DNS and time sync. Each start appends a line to the capture's `starts` file (the unit), which is how a restart loop is seen. A last
+network still carries ARP, DNS and time sync. Each start appends a line to
+`/var/lib/hnx-zeek/<slug>.starts` (the units' state directory, which the container does not mount), which is how a restart loop
+is seen. A last
 heartbeat stamped more than five minutes ahead of the clock is not judged.
 
 Not covered: a mirror that still shows only a few switch frames, whether the logs reach the pipeline, and the fingerprint

@@ -196,7 +196,12 @@ def _mon(tmp_path, criterion, captures):
                     for m, p, d in rows
                 )
             )
-    cfg = {**SETTINGS, "log_root": str(tmp_path), "captures": list(captures)}
+    cfg = {
+        **SETTINGS,
+        "log_root": str(tmp_path),
+        "state_root": str(tmp_path / "state"),
+        "captures": list(captures),
+    }
     (tmp_path / "criteria.json").write_text(json.dumps(cfg))
     args = ["--criterion", criterion, "--config", str(tmp_path / "criteria.json")]
     return MON.main([*args, "--now", str(NOW)])
@@ -377,8 +382,10 @@ def test_an_engine_that_still_writes_the_rotated_file(tmp_path, behind, code, ca
 
 
 def _starts(tmp_path, minutes_ago):
-    (tmp_path / "a").mkdir(exist_ok=True)
-    (tmp_path / "a" / "starts").write_text("".join(f"{int(NOW - m * 60)}\n" for m in minutes_ago))
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "a.starts").write_text(
+        "".join(f"{int(NOW - m * 60)}\n" for m in minutes_ago)
+    )
 
 
 def test_a_monitor_restarting_for_stopped_minutes_fails(tmp_path, capsys):
@@ -417,3 +424,11 @@ def test_an_older_installed_package_cannot_measure_and_is_not_red(module, tmp_pa
     )
     assert r.returncode == 100, r.stderr
     assert "could not measure" in r.stderr
+
+
+def test_a_starts_file_in_the_log_folder_the_container_writes_is_not_read(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "a.starts").write_text(
+        "".join(f"{int(NOW - m * 60)}\n" for m in range(40, 0, -2))
+    )
+    assert _mon(tmp_path, "capture", {"a": None}) == 100

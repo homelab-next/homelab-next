@@ -44,6 +44,8 @@ except ImportError as exc:  # an older hnx on the host: exit 1 would read as a r
     sys.exit(100)
 
 CONFIG = "/etc/hnx-modules/zeek/criteria.json"
+#: the capture units' own state directories: root writes them, no container mounts them
+STATE_ROOT = "/var/lib/hnx-zeek"
 
 
 def heartbeats(directory: Path, now: float) -> list[tuple[float, int, int]]:
@@ -67,10 +69,9 @@ def heartbeats(directory: Path, now: float) -> list[tuple[float, int, int]]:
     return [row for row in out if row[0] <= now + AHEAD]
 
 
-def restarting_since(directory: Path, now: float, window: float) -> float | None:
-    """The first of the unbroken run of starts that reaches to now, from the unit's ``starts`` file:
+def restarting_since(path: Path, now: float, window: float) -> float | None:
+    """The first of the unbroken run of starts that reaches to now, from the capture's ``starts`` file in the units' state directory:
     starts less than half the window apart.  A monitor that keeps restarting empties its log each time."""
-    path = directory / "starts"
     if not path.exists():
         return None
     first, last = None, now
@@ -84,13 +85,13 @@ def restarting_since(directory: Path, now: float, window: float) -> float | None
     return first
 
 
-def capture(cfg: dict, directory: Path, now: float) -> tuple[int, str]:
+def capture(cfg: dict, directory: Path, state: Path, now: float) -> tuple[int, str]:
     minutes = cfg["stopped_minutes"]
     window = minutes * 60
     rows = heartbeats(directory, now)
     packets = sum(p + d for at, p, d in rows if at >= now - window)
     if not packets:
-        first = restarting_since(directory, now, window)
+        first = restarting_since(state, now, window)
         if first is not None and now - first >= window:
             return 1, f"restarting for {(now - first) / 60:.0f} minutes and not one packet counted"
     if not rows:
@@ -108,7 +109,7 @@ def capture(cfg: dict, directory: Path, now: float) -> tuple[int, str]:
     return 1, f"no packet was counted in the last {minutes} minutes: the capture stopped"
 
 
-def drops(cfg: dict, directory: Path, now: float) -> tuple[int, str]:
+def drops(cfg: dict, directory: Path, state: Path, now: float) -> tuple[int, str]:
     minutes = cfg["drop_minutes"]
     window = minutes * 60
     rows = heartbeats(directory, now)
@@ -135,8 +136,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg, now = settings(a)
         root = Path(cfg["log_root"])
+        starts = Path(cfg.get("state_root", STATE_ROOT))
         if a.fixture:
-            root = a.fixture / root
+            root, starts = a.fixture / root, a.fixture / starts
         if not cfg["captures"]:
             raise Unmeasured("the settings name no capture")
     except Exception as exc:  # a crash would exit 1 and read as the check's verdict
@@ -145,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     codes = []
     for slug in cfg["captures"]:  # one blind capture is red, whatever another one could not say
         try:
-            code, said = CRITERIA[a.criterion](cfg, root / slug, now)
+            code, said = CRITERIA[a.criterion](cfg, root / slug, starts / f"{slug}.starts", now)
         except Exception as exc:
             code, said = COULD_NOT_MEASURE, f"could not measure: {exc}"
         codes.append(code)
