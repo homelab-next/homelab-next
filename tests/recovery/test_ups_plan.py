@@ -94,9 +94,81 @@ def test_a_gateway_or_broker_no_stop_point_names_is_named_with_the_option(tmp_pa
         f"the inference service inference on {machine}",
     ]
     assert all(n.endswith(f"add --stop-point {machine}={STOP}") for n in said)
-    assert all("does not say whether it is a gateway or broker with a stop" in n for n in said)
+    assert all("its registry row has no fleet_stop_dir" in n for n in said)
     named = make_plan(d, *EVERY, "--stop-point", f"{machine}={STOP}")["notes"]
     assert not [n for n in named if "fleet stop is not" in n]
+
+
+def _rows(d, **rows):
+    """Add rows to the lab's registry: name -> (capability, machine, fleet_stop_dir or None)."""
+    reg = yaml.safe_load((d / "services.yml").read_text())
+    like = next(s for s in reg["services"].values() if s["capability"] == "password-manager")
+    for i, (name, (capability, machine, folder)) in enumerate(rows.items()):
+        row = {**copy.deepcopy(like), "capability": capability, "port": 4100 + i}
+        row["host"] = machine
+        if folder is not None:
+            row["fleet_stop_dir"] = folder
+        reg["services"][name.replace("_", "-")] = row
+    # a row's machine is one of the registry's hosts
+    for i, (_, machine, _) in enumerate(rows.values()):
+        reg["hosts"].setdefault(machine, {"address": f"192.0.2.{200 + i}", "zone": like_zone(reg)})
+    (d / "services.yml").write_text(yaml.safe_dump(reg, sort_keys=False))
+
+
+def like_zone(reg):
+    return next(iter(reg["zones"]))
+
+
+def stop_paths(plan, host):
+    first = entry(plan, host)["steps"][0]
+    return first["paths"] if first["do"] == "stop-files" else []
+
+
+def test_the_controller_s_gateway_s_and_broker_s_stop_files_are_found(tmp_path):
+    d = lab(tmp_path)
+    _rows(
+        d,
+        controller=("orchestration", "main-1", None),
+        gateway=("inference", "dns-2", "/etc/gw-stop"),
+        broker=("broker", "vault-1", "/var/lib/broker-stop"),  # inside a VM
+    )
+    plan = make_plan(d, *EVERY)
+    assert stop_paths(plan, "main-1") == [STOP]
+    assert stop_paths(plan, "dns-2") == ["/etc/gw-stop/stop"]
+    assert stop_paths(plan, "vault-1") == ["/var/lib/broker-stop/stop"]
+    assert entry(plan, "vault-1")["role"] == "stop-only"
+    assert not [n for n in plan["notes"] if "stop" in n and "service" in n]
+
+
+def test_a_stop_that_is_off_is_said_and_gets_no_file(tmp_path):
+    d = lab(tmp_path)
+    _rows(d, controller=("orchestration", "main-1", ""), gateway=("llm-gateway", "dns-2", ""))
+    plan = make_plan(d, *EVERY)
+    assert not stop_paths(plan, "main-1") and not stop_paths(plan, "dns-2")
+    said = [n for n in plan["notes"] if "fleet_stop_dir is empty" in n]
+    assert [n.split(":")[0] for n in said] == [
+        "the llm-gateway service gateway on dns-2",
+        "the orchestration service controller on main-1",
+    ]
+
+
+@pytest.mark.parametrize("folder", ["relative/dir", "/etc/../x"])
+def test_a_wrong_directory_is_refused(tmp_path, folder):
+    d = lab(tmp_path)
+    _rows(d, gateway=("inference", "dns-2", folder))
+    with pytest.raises(order.Refused, match="fleet_stop_dir"):
+        make_plan(d, *EVERY)
+
+
+def test_a_stop_point_wins_over_what_the_registry_places(tmp_path):
+    d = lab(tmp_path)
+    _rows(d, gateway=("inference", "dns-2", "/etc/gw-stop"))
+    plan = make_plan(d, *EVERY, "--stop-point", "dns-2=/etc/other/stop")
+    assert stop_paths(plan, "dns-2") == ["/etc/other/stop"]
+    [said] = [n for n in plan["notes"] if "--stop-point replaces" in n]
+    assert "gateway on dns-2" in said and "/etc/gw-stop/stop" in said
+    same = make_plan(d, *EVERY, "--stop-point", "dns-2=/etc/gw-stop/stop")
+    assert not [n for n in same["notes"] if "--stop-point replaces" in n]
 
 
 def test_no_step_uses_a_credential_or_reaches_another_host(tmp_path):

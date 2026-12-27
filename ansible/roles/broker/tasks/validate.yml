@@ -67,6 +67,22 @@
       at boot), inside none of the broker's own directories nor /etc/hnx (backups make it root's
       alone), or empty
 
+# the UPS plan creates the stop file where the registry row says (ADR-0047, docs/recovery.md)
+- name: The registry's broker rows of this host and the setting name the same stop directory
+  vars:
+    broker_stop_rows: >-
+      {{ (lookup('ansible.builtin.file', hnx_registry_file) | from_yaml).services.values()
+         | selectattr('capability', 'defined') | selectattr('capability', 'eq', 'broker')
+         | selectattr('host', 'eq', inventory_hostname.split('.')[0])
+         | selectattr('fleet_stop_dir', 'defined') | map(attribute='fleet_stop_dir') | list }}
+  ansible.builtin.assert:
+    that: broker_stop_rows | reject('eq', broker_fleet_stop_dir) | list | length == 0
+    fail_msg: >-
+      broker: this host's broker row has fleet_stop_dir {{ broker_stop_rows | join(', ') }} and
+      broker_fleet_stop_dir is '{{ broker_fleet_stop_dir }}': the UPS plan would create the stop
+      file where nothing reads it. Set the row and the setting to the same directory.
+  when: hnx_registry_file is defined
+
 # The notifier: what serve would refuse at start is refused here, before anything is written.
 - name: Validate the notifier's settings
   ansible.builtin.assert:

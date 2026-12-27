@@ -5,6 +5,7 @@ unit reads the stop file, the role keeps the directory root's and never drops a 
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -123,3 +124,21 @@ def test_the_role_looks_for_a_set_stop_first_and_proves_the_broker_reaches_the_d
     assert tasks[made + 2]["ansible.builtin.assert"]["that"] == (
         "broker_fleet_stop_reach.rc | default(0) == 0"
     )
+
+
+def test_the_role_refuses_a_directory_the_registry_row_does_not_name(tmp_path):
+    # the UPS plan creates the stop file where this host's broker row says
+    registry = Path(_here_registry(tmp_path))
+    doc = yaml.safe_load(registry.read_text())
+    doc["services"]["agent-broker"] = {
+        "capability": "broker",
+        "host": "localhost",
+        "fleet_stop_dir": "/etc/hnx-fleet-stop",
+    }
+    registry.write_text(yaml.safe_dump(doc))
+    good = {**SET, "broker_manifest": _manifest(tmp_path, "lab-broker-proof"),
+            "hnx_registry_file": str(registry)}  # fmt: skip
+    _refusals(tmp_path, "broker", good, [
+        {"broker_fleet_stop_dir": "/etc/other-stop"},
+        {"broker_fleet_stop_dir": ""},
+    ])  # fmt: skip

@@ -69,6 +69,20 @@
       and /etc/hnx (other roles close that to all but root)
   tags: [health, backup, restore, export, upgrade, readiness]
 
+# the UPS plan creates the stop file where the registry row says (ADR-0047, docs/recovery.md)
+- name: The registry row and the setting name the same stop directory
+  vars:
+    gateway_stop_row: >-
+      {{ (lookup('ansible.builtin.file', hnx_registry_file) | from_yaml).services.get(gateway_logical_id, {}) }}
+  ansible.builtin.assert:
+    that: gateway_stop_row.fleet_stop_dir is not defined or gateway_stop_row.fleet_stop_dir == gateway_fleet_stop_dir
+    fail_msg: >-
+      gateway: the registry row {{ gateway_logical_id }} and gateway_fleet_stop_dir do not name the same stop
+      directory, so the UPS plan would create the stop file where nothing reads it. Set the row's
+      fleet_stop_dir to the setting ('{{ gateway_fleet_stop_dir }}'), or the setting to the row's.
+  when: hnx_registry_file is defined
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 - name: Judge the pinned network subnet with compose_app's rules
   ansible.builtin.include_role:
     name: compose_app
