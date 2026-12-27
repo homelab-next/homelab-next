@@ -12,7 +12,7 @@ It began as the old lab's `misp-cortex-ingest`; how it reads is new (below).
 
 | | |
 |---|---|
-| Needs | `cap:threat-intel` and `cap:graph-store` (both provisional slots), `cap:secrets` |
+| Needs | `cap:threat-intel` and `cap:graph-store` (the second provisional), `cap:secrets` |
 | Host role | `job`: kind `vm`, baseline `base`, 1 vCPU, 2 GB. Place it where both services answer (the guest that holds them is the natural one) |
 | Role | `intel_ingest`: a stdlib script, a oneshot unit and a daily timer. No container, no runtime release |
 | Config secrets | the dedicated platform key, the graph account's password, the lab CA (names in `module.yml`) |

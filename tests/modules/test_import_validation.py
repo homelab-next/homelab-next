@@ -254,6 +254,8 @@ MIGRATION_PROOF = {
     "cases": "adapter: PortableCaseStore (conformance.fakes.portable) — IRIS-aligned JSONL",
     "chat": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "case-management": "reference: the slot is provisional (no contract), so nothing can add export/import_",
+    "cti-graph": "reference: the contract only reads (STIX export of a query), so it has no import_; "
+    "the store moves with the same module's graph-store slot",
     "dataflow": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "detections": "reference: the detections protocol has no export/import_ yet",
     "dns": "reference: the dns protocol has no export/import_ yet",
@@ -265,8 +267,11 @@ MIGRATION_PROOF = {
     "documents": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "graph-store": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "enrichment": "reference: the slot is provisional (no contract), so nothing can add export/import_",
+    "ioc-enrichment": "reference: the contract only asks and exports finished jobs, so it has no "
+    "import_; the store moves with the same module's enrichment slot",
     "feed-reader": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "threat-intel": "reference: the slot is provisional (no contract), so nothing can add export/import_",
+    "threat-intel": "reference: the contract only reads (STIX export of indicators), so it has no "
+    "import_; the instance itself moves as an object-tree",
     "exposure-management": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "endpoint-forensics": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "media": "reference: the slot is provisional (no contract), so nothing can add export/import_",

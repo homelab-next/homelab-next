@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fail unless the collector can run here, before anything is written.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The service manager is new enough for the unit
+      ansible.builtin.include_tasks: systemd.yml
+    - name: The broker's audit folder and the runtime release's hnx command
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: ["{{ agent_ops_audit_dir }}", "{{ agent_ops_hnx_bin }}"]
+      register: agent_ops_needed
+    - name: They are here
+      ansible.builtin.assert:
+        that: item.stat.exists
+        fail_msg: >-
+          agent-ops: {{ item.item }} is missing. The collector runs on the broker's own guest: apply the
+          hnx_runtime and broker roles there first
+      loop: "{{ agent_ops_needed.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+    - name: The audit records belong to the user the collector runs as
+      ansible.builtin.assert:
+        that: agent_ops_needed.results[0].stat.pw_name == agent_ops_user
+        fail_msg: >-
+          agent-ops: {{ agent_ops_audit_dir }} belongs to {{ agent_ops_needed.results[0].stat.pw_name }},
+          not to agent_ops_user ({{ agent_ops_user }}); name the broker's user, and open nothing
+    - name: The runtime has the command
+      ansible.builtin.include_tasks: upgrade.yml
+  tags: [readiness]

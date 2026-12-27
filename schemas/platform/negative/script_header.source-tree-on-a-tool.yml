@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# only a check is run by a criterion
+id: example-check
+kind: tool
+purpose: Check the example page.
+owner: maintainers
+trigger: [manual]
+inputs: the registry
+outputs: a line
+exit: {"0": ok, "1": red}
+source_tree: true

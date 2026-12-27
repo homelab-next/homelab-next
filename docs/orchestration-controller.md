@@ -165,8 +165,9 @@ Its attempts and its cloud leg share it, each session with a span of its own, an
 return to the queue keeps it. A retry is a new run with a new trace that names its parent
 (`parent_trace_id`). A run from before the column has none and runs as before.
 
-**Budgets** come from the dispatch profile, copied from the compiled agent profile (nothing
-renders them into it yet):
+**Budgets** come from the dispatch profile, copied from the compiled agent profile. Nothing
+writes them there; `hnx mcp catalog render --client orchestrator` refuses a copy that differs
+([MCP catalog](mcp-catalog.md)). The run's prompt names them (`[run-budgets]`):
 
 ```yaml
 budgets: {max_input_tokens: 200000, max_output_tokens: 20000, max_runtime_s: 1800,
@@ -182,6 +183,8 @@ gateway_key_alias: watcher   # the alias of the gateway key the profile's sessio
   gateway's refusal (the agent runner's check), a `run_budget_exhausted` record of the run's trace
   in the gateway's usage records (`run_usage`), or the backstop. The text of a refusal is never
   read. `agent.job.finished` 1.3 carries `trace_id`, `parent_trace_id` and, when known, `budget`.
+  `GET /jobs` rows carry `trace_id` and `api_calls` too, and `profile_file_revision` (the first
+  12 hex of the sha256 of the profile's file) while the run's profile is the loaded one.
 
 **Run tokens** (`run_tokens` in the configuration):
 
@@ -1115,7 +1118,8 @@ controller's configuration" above).
 `prompt.Build` composes, in order and separated by blank lines: the task (the profile's `default_task_description`, the standing charter, always first; a job's supplied task is added under it after a `## Task for this run` heading, and stands alone when the profile has no charter); the `[key-ring]` block
 (only when `keyring_dir` is set); the register context (`lessons.ResolveContextQuery`, with the
 paths the job names and the profile's systems); the `[reference-facts]` block (only when
-`reference_facts_file` is set); the site's contracts; then, each only
+`reference_facts_file` is set); the site's contracts; the `[run-budgets]` block (only when the
+profile has `budgets`: the ones it sets, by name, and the wrap-up rule in one sentence); then, each only
 when the profile's `prompt_context` turns it on, `[known-incidents]`, `[deterministic-facts]`,
 `[own-state]` and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
 It returns the uids of the records it quoted (and which of them rendered in full, and which scored

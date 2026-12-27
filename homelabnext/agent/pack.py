@@ -144,6 +144,10 @@ TIERS = ("stable", "session", "volatile")
 _RANK = {t: i for i, t in enumerate(TIERS)}
 DEFAULT_DELIMITER = "====="
 PREGATE_PREFIX = "pregate-"
+#: the input section the rendered fleet ledger fills (ADR-0035)
+LEDGER_SECTION = "fleet-ledger"
+#: the coordinator's memory scope of that ledger: only its owner's pack carries it
+LEDGER_SCOPE = "fleet-ledger"
 KNOWLEDGE_PREFIX = "knowledge-"
 ESCAPE_PREFIX = "[escaped] "
 
@@ -503,6 +507,7 @@ def assemble_pack(
     memory: Any = None,
     retracted: DenySet | None = None,
     now: Any = None,
+    ledger: Any = None,
 ) -> tuple[dict, str]:
     """Return ``(pack, hash)``.  Does no I/O and does not mutate its arguments; the only clock
     is ``now`` (below).
@@ -530,6 +535,12 @@ def assemble_pack(
     the clock a pre-gate's ``max_age_s`` is checked against (default: the current UTC time).  It
     is called only when a gate with ``max_age_s`` has an output; a value that is not an aware
     datetime raises :class:`SpecError`.
+    ``ledger``: the :class:`~homelabnext.agent.ledger_pack.Rendered` fleet ledger (ADR-0035);
+    its text fills the manifest's ``fleet-ledger`` input section, and the pack gains a
+    ``ledger`` block, the keys, patterns and report digests left in that section after every cut, as
+    identifiers only: what the report of this pack may cite
+    (:func:`~homelabnext.agent.coordinator.citation_problems`), and the cycle's time, so that two
+    cycles never give one pack.  Needs a ``profile`` that holds the ``fleet-ledger`` scope.
     """
     if now is not None and not callable(now):
         raise SpecError("now must be a callable returning a timezone-aware datetime")
@@ -586,6 +597,17 @@ def assemble_pack(
     except ValueError as exc:
         raise SpecError(str(exc)) from None
     supplied = dict(inputs.get("sections", {}))
+    if ledger is not None:
+        if bound is None or LEDGER_SCOPE not in (profile.get("memory_scopes") or ()):
+            raise SpecError(f"ledger= needs a profile= that holds the {LEDGER_SCOPE} scope")
+        if LEDGER_SECTION in supplied or not any(
+            s["name"] == LEDGER_SECTION and s["source"] == "input" for s in manifest["sections"]
+        ):
+            raise SpecError(
+                f"ledger= fills the manifest's {LEDGER_SECTION!r} input section, which the "
+                "manifest must declare and inputs must not give"
+            )
+        supplied[LEDGER_SECTION] = ledger.text
     gates_in = dict(inputs.get("pregates", {}))
     deferred: list[str] = []
     omitted: list[str] = []
@@ -770,6 +792,17 @@ def assemble_pack(
         pack["knowledge"] = record
     if block is not None:
         pack["memory"] = block
+    if ledger is not None:
+        shown = next((s["text"] for s in sections if s["name"] == LEDGER_SECTION), "")
+        patterns = [dict(p) for p, line in ledger.patterns if f"{line}\n" in shown]
+        keys = {k for k in ledger.keys if f"- {k} " in shown}
+        pack["ledger"] = {
+            "at": ledger.at,
+            "keys": sorted(keys.union(*(p["keys"] for p in patterns))),
+            "patterns": patterns,
+            "patterns_unshown": [dict(p) for p in ledger.patterns_due if p not in patterns],
+            "digests": sorted(d for d in ledger.digests if d in shown),
+        }
     if denied_inputs or denied_knowledge or memory_left_out:
         pack["retracted"] = {
             "inputs": denied_inputs,

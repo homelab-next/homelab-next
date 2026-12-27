@@ -17,3 +17,12 @@
     fail_msg: >-
       criteria_runner: needs the assembled register and the rendered units directory, plain account and
       group names, absolute data paths, and reader keys of the form "<type> <base64> [comment]"
+
+# before anything is written: a render of an older hnx has no checks beside its units
+- name: The render holds the checks its units run
+  ansible.builtin.assert:
+    that:
+      - (criteria_runner_checks_src ~ '/files.manifest') is file
+    fail_msg: >-
+      criteria_runner: {{ criteria_runner_checks_src }}/files.manifest is not there. Render the units again with
+      this version (hnx invariants units), which writes it beside them

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criteria of the agent-ops module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0047 decisions 4 and 8). Exit 0 is a
+# pass, 1 red, 100 could not measure. A run is judged once it has been finished for the settle time (one hour by default), so a
+# run still going, or one whose records are still being written, is never red. They page only when newly red, as every
+# module's criteria do.
+criteria:
+  - id: agent-ops/trace-complete
+    cadence: "*-*-* *:25:00 UTC"
+    runs_on: collector
+    statement: Every finished run has a run span, a run with model calls has a model-call span, every agent's gateway call and broker request names a trace a run has, and from run_binding_required_from on none lacks a trace.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion trace-complete
+    positive_control: {fixture: modules/agent-ops/fixtures/no-run-span.json}
+    expected: exit 0
+    timeout: 900
+    remediation: >-
+      The evidence names the run or the call. A run with no run span: its finished record did not reach the collector (the
+      controller's event forwarder, the bus durable, the collector's unit). A run with api calls and no model-call span: its
+      sessions reached a model past the gateway, or the collector could not read the usage log. A call with a trace no run
+      has, or with none: an agent's key or client is used outside a run; find who holds it.
+  - id: agent-ops/within-budget
+    cadence: "*-*-* *:25:00 UTC"
+    runs_on: collector
+    statement: No finished run's recorded usage is past its profile's budgets by more than the controller's allowance for the replies in flight.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion within-budget
+    positive_control: {fixture: modules/agent-ops/fixtures/overrun.json}
+    expected: exit 0
+    timeout: 900
+    remediation: >-
+      The evidence names the run and the budget. The gateway should have refused it and the controller cancelled it: check
+      that the profile's key is bound to run tokens (run_binding in the gateway spec), that the gateway did not restart
+      during the run, and that the controller reads the usage log with its telemetry key.

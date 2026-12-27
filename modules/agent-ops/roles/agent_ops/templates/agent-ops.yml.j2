@@ -1,0 +1,44 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module agent-ops, role agent_ops); local changes are overwritten.
+# No secret here: secrets.env holds them.
+lake:
+  domain: {{ agent_ops_lake_domain | to_json }}
+  warehouse: {{ agent_ops_lake_warehouse | to_json }}
+  catalog: {{ agent_ops_lake_catalog | to_json }}
+  user: {{ agent_ops_lake_user | to_json }}
+  password_secret: {{ agent_ops_lake_cred | to_json }}
+{% if agent_ops_lake_ca_file %}
+  ca_file: {{ agent_ops_lake_ca_file | to_json }}
+{% endif %}
+gateway:
+  url: {{ agent_ops_gateway_url | to_json }}
+  key: {{ agent_ops_telemetry_cred | to_json }}
+{% if agent_ops_gateway_ca_file %}
+  ca_file: {{ agent_ops_gateway_ca_file | to_json }}
+{% endif %}
+controller:
+  url: {{ agent_ops_controller_url | to_json }}
+  token: {{ agent_ops_read_cred | to_json }}
+{% if agent_ops_controller_ca_file %}
+  ca_file: {{ agent_ops_controller_ca_file | to_json }}
+{% endif %}
+events:
+  stream: {{ agent_ops_events_stream | to_json }}
+  subject_prefix: {{ agent_ops_events_subject_prefix | to_json }}
+  user: {{ agent_ops_events_user | to_json }}
+  password_secret: {{ agent_ops_events_cred | to_json }}
+{% if agent_ops_events_ca_file %}
+  ca_file: {{ agent_ops_events_ca_file | to_json }}
+{% endif %}
+broker_audit: {{ agent_ops_audit_dir | to_json }}
+profiles_dir: {{ agent_ops_profiles_dir | to_json }}
+schema_dir: {{ agent_ops_schema_dir | to_json }}
+env_file: {{ agent_ops_env_file | to_json }}
+measure_from: {{ agent_ops_measure_from | string | to_json }}
+{% if agent_ops_run_binding_required_from %}
+run_binding_required_from: {{ agent_ops_run_binding_required_from | string | to_json }}
+{% endif %}
+gateway_tag_prefix: {{ agent_ops_gateway_tag_prefix | to_json }}
+settle_s: {{ agent_ops_settle_s | int }}
+window_s: {{ agent_ops_window_s | int }}
+tlp: {{ agent_ops_tlp | to_json }}

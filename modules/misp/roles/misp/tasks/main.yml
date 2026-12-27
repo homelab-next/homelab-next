@@ -195,3 +195,6 @@
 
 - name: The audit-log export (a timer that appends the audit table's new rows to a file; off by default)
   ansible.builtin.include_tasks: audit_export.yml
+
+- name: The indicator job (a timer that appends changed indicators to threat_intel.indicators; off by default)
+  ansible.builtin.include_tasks: indicators.yml

@@ -63,7 +63,7 @@ DRAFTS = {
     "status/fleet_record.schema.json",  # ADR-0035, its first step
     "status/file_results.schema.json",  # the file behind the page "Files handed in"
     "agent/ledger_value.schema.json",  # ADR-0035 step 2: nothing calls the ledger yet
-    "telemetry/agent_span.schema.json",  # ADR-0047 step 2: nothing writes a span yet
+    "telemetry/agent_span.schema.json",  # ADR-0047 step 8: draft until the collector has run for real
 }
 
 

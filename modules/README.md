@@ -40,6 +40,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [github-audit](github-audit/README.md) | the organization's GitHub audit log into the lake (ships switched off) |
 | [vulnerability-intake](vulnerability-intake/README.md) | host vulnerability scans (Trivy) into the lake's vulnerability_finding table |
 | [source-census](source-census/README.md) | flags log sources that went silent |
+| [agent-ops](agent-ops/README.md) | each agent run's trace in one lake table, red when a finished run's trace has a gap or a run spent more than its budget; off until a site selects it |
 | [agent-watch](agent-watch/README.md) | tells once a day which agent asked the broker for something outside its grant; off until a site selects it |
 | [identity-roster](identity-roster/README.md) | daily counts of local accounts and standing sudo grants across listed hosts; off until a site sets the hosts and key |
 | [risk-score](risk-score/README.md) | scores each visible host from its findings; a host it cannot see has no score |

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The module's capture-health criteria (ADR-0049 decision 8), in the invariant register's shape:
-# ids are velociraptor/<slug>. Each runs the check script the server role installs, which reads the
+# ids are velociraptor/<slug>. Each runs the module's check script (installed with the units), which reads the
 # status file the hunt cycle writes; the runner must therefore run on the server's guest (or be
 # given a copy of the status file by the path argument). Exit 100 (the cycle stopped, so the file
 # is older than three missed runs) is "could not measure", never a pass.
@@ -9,7 +9,7 @@ criteria:
     cadence: "*-*-* *:17:00 UTC"
     runs_on: server
     statement: The endpoint-forensics server answers its API and every listed artifact is within the hunt principal's rights on the running server.
-    observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check service-up
+    observable: /opt/hnx/bin/hnx scripts run velociraptor/velociraptor-check service-up
     positive_control: {fixture: modules/velociraptor/fixtures/service-down.json}
     expected: exit 0 while the last cycle reached the server and found no listed artifact that needs more than collect rights
     evidence: auto
@@ -23,7 +23,7 @@ criteria:
     cadence: "*-*-* *:17:00 UTC"
     runs_on: server
     statement: At least the configured number of endpoints are enrolled with the endpoint-forensics server.
-    observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-enrolled
+    observable: /opt/hnx/bin/hnx scripts run velociraptor/velociraptor-check clients-enrolled
     positive_control: {fixture: modules/velociraptor/fixtures/no-clients.json}
     expected: exit 0 while the server lists at least velociraptor_server_min_clients clients
     evidence: auto
@@ -35,7 +35,7 @@ criteria:
     cadence: "*-*-* *:17:00 UTC"
     runs_on: server
     statement: The endpoint-forensics server has heard from an enrolled endpoint within the freshness bound.
-    observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-fresh
+    observable: /opt/hnx/bin/hnx scripts run velociraptor/velociraptor-check clients-fresh
     positive_control: {fixture: modules/velociraptor/fixtures/stale-clients.json}
     expected: exit 0 while the newest client was heard within velociraptor_server_stale_after_minutes
     evidence: auto

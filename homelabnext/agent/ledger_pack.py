@@ -10,7 +10,9 @@ then one line for each entry, filled by priority until the ledger's share of the
 4. closed entries kept as exceptions;
 5. routine work, as counts per profile and period.
 
-Within a level newer entries go first. What does not fit is counted by level in the text. Only
+Above the lines stand the patterns that are due (:mod:`~homelabnext.agent.coordinator_notes`),
+each with the keys it rests on. Within a level newer entries go first. What does not fit is
+counted by level in the text. Only
 live entries that pass their schema are shown; the rest are counted, never shown, and make the
 label ``red``. A profile is named only when the caller says it knows it; another is shown as
 ``unknown`` and counted. "Changed" goes by the fold's own time, so late news counts.
@@ -32,6 +34,7 @@ from typing import Any
 from homelabnext import tlp
 
 from . import ledger_values as values
+from .coordinator_notes import PATTERN_MAX, PATTERN_THRESHOLD, due_patterns
 from .envelope import wrap_untrusted
 
 __all__ = ["LEDGER_CHARS", "LEVELS", "Rendered", "render"]
@@ -58,6 +61,12 @@ class Rendered:
     exceeded: bool
     #: values naming a profile that is not known
     unknown_profiles: int
+    #: the cycle's time, the ``now`` it was rendered at
+    at: str
+    #: each due pattern and the line that shows it
+    patterns: tuple[tuple[Mapping[str, Any], str], ...] = ()
+    #: every due pattern, those past the most a cycle shows included
+    patterns_due: tuple[Mapping[str, Any], ...] = ()
 
 
 def _when(t: datetime, name: str) -> str:
@@ -115,10 +124,12 @@ def render(
     since: datetime | None,
     profiles: Collection[str],
     budget_chars: int = LEDGER_CHARS,
+    pattern_threshold: int = PATTERN_THRESHOLD,
 ) -> Rendered:
     """The ledger's text for the cycle at ``now``; ``since`` is the last cycle's time, None for
     the first. ``entries`` are the live entries (:func:`~homelabnext.agent.ledger.entries`),
-    ``profiles`` the ids of the profiles that exist (``profile:<name>``)."""
+    ``profiles`` the ids of the profiles that exist (``profile:<name>``). A kind of exception that
+    reached ``pattern_threshold`` since ``since`` is shown as a pattern."""
     present = _when(now, "now")
     last = "" if since is None else _when(since, "since")
     behind = last > present
@@ -134,6 +145,7 @@ def render(
             invalid.append(key)
         else:
             docs[key] = value
+    due = due_patterns(docs, last=last, threshold=pattern_threshold)
     unknown = 0
     for key, value in docs.items():
         if value["profile"] is not None and value["profile"] not in profiles:
@@ -174,6 +186,15 @@ def render(
     ]
     if behind:
         head.append("the clock is behind the last cycle's time: everything counts as changed")
+    known = {"-", *profiles}
+    due = [{**p, "profile": p["profile"] if p["profile"] in known else "unknown"} for p in due]
+    patterns = []
+    for p in due[:PATTERN_MAX]:
+        line = f"pattern kind={p['kind']} profile={p['profile']} count={p['count']} keys: "
+        patterns.append((p, line + " ".join(p["keys"]) + " ."))
+    head += [line for _, line in patterns]
+    if len(due) > PATTERN_MAX:
+        head.append(f"patterns left out: {len(due) - PATTERN_MAX}")
 
     def foot(left: Mapping[int, int]) -> list[str]:
         cut = ", ".join(f"level {n} ({LEVELS[n - 1]}): {c}" for n, c in sorted(left.items()))
@@ -219,4 +240,7 @@ def render(
         digests=tuple(sorted(digests)),
         exceeded=len(text) > budget_chars,
         unknown_profiles=unknown,
+        at=present,
+        patterns=tuple(patterns),
+        patterns_due=tuple(due),
     )

@@ -223,6 +223,7 @@ func MigrateDir(dir string, opts LoadOptions) ([]string, error) {
 	}
 	for i := range b {
 		b[i].Revision, c[i].Revision = "", ""
+		b[i].FileRevision, c[i].FileRevision = "", ""
 		if !reflect.DeepEqual(b[i], c[i]) {
 			return nil, fmt.Errorf("profile %s reads differently after the migration (nothing written)", b[i].AgentKey)
 		}

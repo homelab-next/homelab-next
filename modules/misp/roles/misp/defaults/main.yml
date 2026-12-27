@@ -125,3 +125,42 @@ misp_audit_export_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 # how the database is recovered: one entry per datastore, the entries of the registry row's recovery block (ADR-0042)
 misp_recovery:
   db: {engine: sql, method: mysql-dump, schedule: 24h, retain: 14, rto: 12h, rpo: 24h}
+# The indicator job (modules/misp, README "Indicators in the lake"). Off until a site turns it on.
+misp_indicators_enabled: false
+misp_indicators_manage_accounts: true
+# the platform's https address, the lake's domain and warehouse are the site's: no defaults that work
+misp_indicators_intel_url: ""
+misp_indicators_lake_domain: ""
+misp_indicators_lake_warehouse: ""
+misp_indicators_lake_user: misp-indicators
+misp_indicators_lake_query_id: lake-query
+misp_indicators_lake_catalog_id: lake-catalog
+# secrets by name: a platform key of its own (a read-only account), the lake login, and a catalog
+# token when the catalog wants one ("" none)
+misp_indicators_key_ref: secret:misp/indicator-key
+misp_indicators_lake_login_ref: secret:misp/lake-password
+misp_indicators_catalog_bearer_ref: ""
+# the CA certificates (PEM, by name) the platform and the lake are verified against ("" the system's)
+misp_indicators_ca_ref: ""
+misp_indicators_lake_ca_ref: ""
+# the label of an indicator that carries none (ADR-0049 decision 6). Honouring a looser tag of a
+# record is a person's decision (ADR-0033 decision 3).
+misp_indicators_declared_tlp: red
+misp_indicators_honour_item_labels: false
+# days between walks from the start (0 never); pages of 1000 records one run reads
+misp_indicators_full_walk_days: 7
+misp_indicators_max_second: 10000
+misp_indicators_max_pages: 200
+misp_indicators_oncalendar: "*-*-* *:20:00 UTC"
+misp_indicators_user: hnx-misp-indicators
+misp_indicators_group: hnx-misp-indicators
+misp_indicators_owner: root
+misp_indicators_root_group: root
+misp_indicators_config_dir: /etc/hnx-modules/misp-indicators
+misp_indicators_state_dir: /var/lib/hnx-modules/misp/indicators
+misp_indicators_bin_dir: /usr/local/libexec/homelabnext
+misp_indicators_python: /opt/hnx/current/bin/python
+misp_indicators_unit_dir: /etc/systemd/system
+misp_indicators_last_run_dir: /var/lib/homelabnext/last-run
+misp_indicators_last_run_group: root
+misp_indicators_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

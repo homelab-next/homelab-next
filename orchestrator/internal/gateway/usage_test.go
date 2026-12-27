@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -138,7 +139,7 @@ func TestGatewayUsageCap(t *testing.T) {
 	if !u.Flush(time.Minute) {
 		t.Fatal("the queued records were not written within a minute")
 	}
-	recs, truncated, err := u.Range(time.Unix(0, 0), time.Unix(2000, 0), "")
+	recs, truncated, _, err := u.Range(time.Unix(0, 0), time.Unix(2000, 0), "")
 	if err != nil || len(recs) != MaxUsageRecords || !truncated {
 		t.Fatalf("%d %v %v", len(recs), truncated, err)
 	}
@@ -380,7 +381,7 @@ func TestGatewayUsageRangeIsTheEarliestByTS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer u.Close()
-	recs, truncated, err := u.Range(time.Unix(0, 0), time.Unix(2000, 0), "")
+	recs, truncated, _, err := u.Range(time.Unix(0, 0), time.Unix(2000, 0), "")
 	if err != nil || !truncated || len(recs) != MaxUsageRecords {
 		t.Fatalf("%d %v %v", len(recs), truncated, err)
 	}
@@ -405,7 +406,7 @@ func TestGatewayUsageRangeSkipsBadLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer u.Close()
-	recs, _, err := u.Range(time.Unix(0, 0), time.Unix(2000, 0), "")
+	recs, _, _, err := u.Range(time.Unix(0, 0), time.Unix(2000, 0), "")
 	if err != nil || len(recs) != 3 || recs[0].TurnID != "a" || recs[1].TurnID != "b" || recs[2].TurnID != "c" {
 		t.Fatalf("%v %v", recs, err)
 	}
@@ -482,6 +483,9 @@ func TestGatewayHealthzCountsUsageLosses(t *testing.T) {
 	if h["status"] != "ok" || h["usage_records_dropped"] != 2.0 || h["usage_lines_skipped"] != 1.0 {
 		t.Fatalf("healthz %v", h)
 	}
+	if at, err := time.Parse(time.RFC3339Nano, fmt.Sprint(h["usage_last_dropped"])); err != nil || time.Since(at) > time.Minute {
+		t.Fatalf("usage_last_dropped %v: %v", h["usage_last_dropped"], err)
+	}
 }
 
 func TestGatewayRefusalOverflowFoldsVariedRefusals(t *testing.T) {
@@ -542,5 +546,42 @@ func TestGatewayRefusalFloodCannotCrowdOutServedRecords(t *testing.T) {
 	}
 	if u.Dropped() == 0 {
 		t.Fatal("the flood overflowed nothing: the test proves nothing")
+	}
+}
+
+// A bad line counts for the windows it can belong to, not for every one for ever.
+func TestUsageRangeCountsABadLineOnlyForItsWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	rec := func(at int64, ms int) string {
+		return fmt.Sprintf(`{"ts":%q,"turn_id":"t%d","duration_ms":%d}`+"\n", time.Unix(at, 0).UTC().Format(time.RFC3339Nano), at, ms)
+	}
+	long := strings.Repeat("x", maxUsageLine+1) + "\n"
+	body := "head\n" + rec(1000, 0) + "torn{\n" + long + rec(2000, 100_000) + rec(5000, 0) + "tail"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u, err := OpenUsageLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { u.Close() })
+	for _, c := range []struct {
+		start int64
+		want  int
+	}{
+		{0, 4},    // all
+		{1061, 3}, // the head's next record ended too long before
+		{2160, 3}, // the middle ones' next ended at 2100: a minute's lag still reaches it
+		{2161, 1}, // only the torn last line, which nothing follows
+		{9000, 1},
+	} {
+		_, _, got, err := u.Range(time.Unix(c.start, 0), time.Unix(10_000, 0), "")
+		if err != nil || got != c.want {
+			t.Errorf("from %d: %d bad lines, want %d (%v)", c.start, got, c.want, err)
+		}
+	}
+	// the health counter keeps its meaning: every bad line of the file, on every read
+	if got := u.Skipped(); got != 20 {
+		t.Errorf("skipped %d, want 20", got)
 	}
 }

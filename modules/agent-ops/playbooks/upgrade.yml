@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: prove that the installed runtime release answers the command, then converge.
+#   ansible-playbook -i <inventory> modules/agent-ops/playbooks/upgrade.yml
+- name: Upgrade the agent run traces
+  hosts: mod_agent_ops_collector
+  become: true
+  tasks:
+    - name: Prove the release
+      ansible.builtin.include_role:
+        name: agent_ops
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: agent_ops

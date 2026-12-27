@@ -205,7 +205,8 @@ has no budget and is served as before.
 - **Refusal.** 403 `run_budget_exhausted`, naming `budget` (`input_tokens`, `output_tokens`,
   `cost_usd` or `tool_calls`), `limit` and `used`. Never 429: waiting does not help. Every model
   call of a run carries `X-HNX-Budget-Remaining`, for example
-  `input_tokens=900, output_tokens=64, tool_calls=3, cost_usd=1.25` (cost only with a cost budget).
+  `input_tokens=900, output_tokens=64, tool_calls=3, cost_usd=1.25` (cost only with a cost budget). The agent-runner contract's reference body adds it to the
+  last tool result of the next turn; the Hermes runtime shows its plugins no reply headers, so its body does not.
 - **Overshoot.** With fewer than 4 tool calls left, `parallel_tool_calls: false` is sent, so a run
   passes its tool budget by at most one reply for each call in flight. Further from the limit a
   reply may hold several calls. Token counts can pass a limit by what one reply used beyond its

@@ -19,7 +19,7 @@ it. Read the address, never the name, before retiring or repointing either.
 
 | | |
 |---|---|
-| Slot | `graph-store` (provisional: no contract or suite yet), stateful, object-tree export |
+| Slots | `graph-store` (provisional: no contract yet; what writes to the graph) and `cti-graph` 1.0 ([contract](../../docs/capabilities/cti-graph.md): read-only queries and STIX export), one service and one registry row, stateful, object-tree export |
 | Product | Synapse Cortex 2.247.0 (the version the old lab runs), `docker.io/vertexproject/synapse-cortex` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 2 vCPU, 8 GB, 100 GB (the graph is 23 GB and two sealed backups are kept) |
 | Role | `synapse_cortex` (role interface v1), a wrapper of the core `compose_app` |
@@ -76,6 +76,33 @@ it. Read the address, never the name, before retiring or repointing either.
   least that many nodes (a graph that lost its nodes is never "healthy" empty). The calls are made
   from inside the container, trusting the service's own certificate and nothing else, with the
   certificate's name checked (verification is never turned off).
+
+## The `cti-graph` contract
+
+The adapter (`homelabnext.conform.adapters.cti_graph:make`) runs a query of the product's own
+language and exports what it returns as STIX 2.1. It was built from the product's public API
+documentation and is tested on a hand-made stand-in, **not measured on an instance**:
+
+    hnx conform run cti-graph --strict --target modules/synapse-cortex/conformance/target.yml
+
+Every query goes with the product's `readonly` option. Before it, in the same call, the adapter
+sends a delete of the nodes of a tag nobody makes, with that option, and goes on only when the
+product refuses it as read-only. Give the adapter its own account with no write rule
+(`synapse_cortex_users`) all the same: `readonly` also lets through library calls the product
+marks as safe, and what a power-up's safe command does is that power-up's.
+
+Check first on a real instance:
+
+1. the probe is refused with `IsReadOnly`, although it matches no node (a release that refuses
+   only when there is something to delete would make every query refused, never run);
+2. `POST /api/v1/storm` with `stream: jsonlines` answers one message a line, ending in `fini`;
+3. `opts.limit` and `opts.repr` do what the stand-in does (a row cut is seen, an IPv4 address
+   reads as text);
+4. how tags carry labels there: the adapter reads every tag that names TLP, and takes a tag with a `sighted`
+   or `sighting` part as a sighting. A graph that records sightings another way needs that added
+   before any source is declared looser than `red`.
+
+A label is read from the node's own tags only, not from what it is linked to.
 
 ## Data root layout
 

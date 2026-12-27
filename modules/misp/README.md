@@ -14,7 +14,7 @@ domain; those live in the private overlay.
 
 | | |
 |---|---|
-| Slot | `threat-intel` (provisional: no contract or suite yet), stateful, object-tree export |
+| Slot | `threat-intel` 1.0 ([contract](../../docs/capabilities/threat-intel.md)), read-only, stateful; the instance moves as an object-tree, indicators export as STIX 2.1 |
 | Product | MISP v2.5.54 with its modules service v3.0.9, MariaDB 10.11.19, Valkey 7.2.14: five images (the web server is its own, at the application's version), each pinned by tag **and** digest (`role:misp/misp_*_image` in `tools/pin_freshness.py`) |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 28 GiB, 120 GB |
 | Role | `misp` (role interface v1), a wrapper of the core `compose_app` |
@@ -168,6 +168,52 @@ misp_warninglists_enabled:
 
 A list that is on also shows a warning on matching values in the platform's own pages. The
 [retro job](../../docs/retro.md) does not search a value on a list of the category `false_positive`.
+
+## The `threat-intel` contract
+
+The adapter (`homelabnext.conform.adapters.threat_intel:make`) looks up an indicator, lists what
+changed since a mark and exports STIX 2.1. It only reads. It was built from the product's public API
+documentation and is tested on a hand-made stand-in, not yet on a running instance:
+
+    hnx conform run threat-intel --strict --target modules/misp/conformance/target.yml
+
+Before relying on it, check against an instance: the search takes `deleted: [0, 1]` and
+`includeSightings` for the account used, and returns soft-deleted attributes to it.
+
+What a mark cannot cover: a record that arrives with an old time (feeds and synchronisation keep the
+source's), a tag or sighting added without changing the attribute, and a record removed for good.
+The indicator job walks from the start again every `misp_indicators_full_walk_days` days, which finds
+the first two; removal is not seen. An attribute changed to a type this adapter does not read keeps
+its last row. More than `misp_indicators_max_second` records with one time fail the walk until the
+number is raised.
+
+## Indicators in the lake
+
+Off by default (`misp_indicators_enabled: true` turns it on). An hourly timer appends each new
+state of each indicator to `threat_intel.indicators`, a table this module owns. A row is never
+updated: **of the rows of an `indicator_id`, the one with the highest `seq` is its state**,
+`deleted` rows included. `changed_at` is the platform's time and does not order rows. The job reads
+the latest row before it writes, so a state read twice is stored once and a state that returns is a
+new row. The mark is saved after the commit, so a failed run reads the same page again.
+
+Each run stores the changes first and gives the pages left to the walk from the start, so a long
+walk does not hold new indicators back.
+
+It needs the role `hnx_runtime` on the guest, and these from the site:
+
+- `misp_indicators_intel_url` (https), `misp_indicators_lake_domain`,
+  `misp_indicators_lake_warehouse`, and `misp_indicators_ca_ref` / `misp_indicators_lake_ca_ref`
+  for a private CA;
+- the key of a read-only account of its own, as the secret `misp/indicator-key`;
+- as the secret `misp/lake-password`, a lake login that may create, read and insert in the namespace
+  `threat_intel` and nothing else;
+- network access from the guest to the platform, the lake query service and the catalog.
+
+Every row is labelled `red` unless the site declares another `misp_indicators_declared_tlp`. A
+looser tag on a record counts only with `misp_indicators_honour_item_labels: true`, a person's
+decision. A record with a sighting is always `red`.
+
+A refused mark stops the job (exit 1): run the script once with `--from-start`.
 
 ## Hooks
 
