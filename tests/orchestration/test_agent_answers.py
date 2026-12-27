@@ -370,3 +370,153 @@ def test_the_command_is_reached_by_its_name(site, capsys):
         with pytest.raises(SystemExit) as exc:
             cli.main([str(a) for a in [*argv, *bad]])
         assert exc.value.code == 2
+
+
+# ---------------------------------------------------------------- several agents
+OTHER = "other-agent"
+
+
+def both(site, tmp_path, *more):
+    """Both steps for two agents; the second has its own folder."""
+    theirs = tmp_path / "theirs"
+    theirs.mkdir(exist_ok=True)
+    argv = ["runs", "--db", site.db, "--agent", AGENT, "--agent", OTHER, "--out", site.runs]
+    assert site.step(*argv) == 0
+    return [
+        "record", "--runs", site.runs, "--findings", f"{AGENT}={site.notes}",
+        "--findings", f"{OTHER}={theirs}", "--out", site.out, *more,
+    ], theirs  # fmt: skip
+
+
+def read(site):
+    doc = json.loads(site.out.read_text())
+    assert schema_errors("status", "agent_answers", doc) == []
+    return doc
+
+
+def their_note(site, theirs, at, title):
+    note = site.note(at, title, agent=OTHER, name=f"{at[:2]}{at[3:5]}-o.md")
+    note.rename(theirs / note.name)
+
+
+def test_one_agent_writes_the_bytes_it_wrote_before(site):
+    site.jobs(job("own", "05:00:00", "05:01:00"), job("asked", "06:00:00", "06:05:00", key=HUB))
+    site.note("06:04:00", "It was the fan.", "Dust.")
+    runs = (
+        '{"schema": "homelabnext.agent_answers.runs/1", "agent": "example-agent", '
+        f'"read_at": "{DAY}08:00:00Z", "asked": [{{"run_id": "asked", "turns": '
+        f'[["{DAY}06:00:00Z", "{DAY}06:05:00Z"]]}}], '
+        f'"others": [["{DAY}05:00:00Z", "{DAY}05:01:00Z"]]}}\n'
+    )
+    out = (
+        '{"schema": "homelabnext.agent_answers/1", "agent": "example-agent", '
+        f'"read_at": "{DAY}08:00:00Z", "answers": [{{"run_id": "asked", '
+        f'"written_at": "{DAY}06:04:00Z", "state": "here", "title": "It was the fan.", '
+        '"text": "Dust.", "cut": false}]}\n'
+    )
+    for agents, findings in (
+        ([AGENT], str(site.notes)),
+        ([AGENT, AGENT], f"{AGENT}={site.notes}"),
+    ):
+        named = [w for a in agents for w in ("--agent", a)]
+        assert site.step("runs", "--db", site.db, *named, "--out", site.runs) == 0
+        argv = ["record", "--runs", site.runs, "--findings", findings, "--out", site.out]
+        assert site.step(*argv) == 0
+        assert (site.runs.read_text(), site.out.read_text()) == (runs, out)
+
+
+def test_runs_of_two_agents_do_not_make_each_other_unclear(site, tmp_path):
+    site.jobs(
+        job("mine", "06:00:00", "06:10:00", key=HUB),
+        job("theirs", "06:00:00", "06:10:00", key=hub_key(2), agent=OTHER),
+        job("their-own", "06:00:00", "06:10:00", agent=OTHER),
+        job("third", "06:00:00", "06:10:00", key=hub_key(3), agent="third-agent"),
+    )
+    argv, theirs = both(site, tmp_path)
+    site.note("06:07:00", "mine alone")
+    their_note(site, theirs, "06:08:00", "two of mine at work")
+    assert site.step(*argv) == 0
+    doc = read(site)
+    assert doc["agents"] == [AGENT, OTHER] and "agent" not in doc
+    got = {a["run_id"]: (a["agent"], a["state"], a.get("title")) for a in doc["answers"]}
+    assert got == {
+        "theirs": (OTHER, "unclear", None),
+        "mine": (AGENT, "here", "mine alone"),
+    }
+    assert "third" not in site.runs.read_text()
+
+
+@pytest.mark.parametrize(
+    ("findings", "said"),
+    [
+        (["{a}={d}"], "no findings folder for other-agent"),
+        (["{d}"], "give --findings AGENT=DIR for each"),
+        (["{a}={d}", "{d}"], "each is AGENT=DIR"),
+        (["{a}={d}", "{o}={d}", "third-agent={d}"], "do not have third-agent"),
+        (["{a}={d}", "{o}={d}", "{o}={d}"], "two folders for one agent"),
+        (["{a}={d}", "{o}="], "no findings folder for other-agent"),
+    ],
+)
+def test_a_folder_too_few_or_too_many_writes_nothing(site, capsys, findings, said):
+    site.jobs(job("asked", "06:00:00", "06:05:00", key=HUB))
+    argv = ["runs", "--db", site.db, "--agent", AGENT, "--agent", OTHER, "--out", site.runs]
+    assert site.step(*argv) == 0
+    given = [f.format(a=AGENT, o=OTHER, d=site.notes) for f in findings]
+    named = [w for f in given for w in ("--findings", f)]
+    assert site.step("record", "--runs", site.runs, *named, "--out", site.out) == 1
+    assert said in capsys.readouterr().err and not site.out.exists()
+
+
+@pytest.mark.parametrize("how", ["missing", "no right"])
+def test_one_folder_that_cannot_be_read_hides_no_other_agents_answer(
+    site, tmp_path, capsys, monkeypatch, how
+):
+    site.jobs(
+        job("mine", "06:00:00", "06:05:00", key=HUB),
+        job("theirs", "06:00:00", "06:05:00", key=hub_key(2), agent=OTHER),
+        job("theirs-still", "07:00:00", None, key=hub_key(3), agent=OTHER),
+    )
+    argv, theirs = both(site, tmp_path)
+    site.note("06:04:00")
+    if how == "missing":
+        theirs.rmdir()
+    else:
+        listed = os.listdir
+        refused = os.stat(theirs).st_ino
+
+        def listdir(fd):
+            if os.fstat(fd).st_ino == refused:
+                raise PermissionError(13, "no")
+            return listed(fd)
+
+        monkeypatch.setattr(os, "listdir", listdir)
+    capsys.readouterr()
+    assert site.step(*argv) == 1
+    got = {a.pop("run_id"): a for a in read(site)["answers"]}
+    assert got["mine"]["state"] == "here"
+    assert got["theirs"] == {"agent": OTHER, "state": "unreadable"}
+    assert got["theirs-still"] == {"agent": OTHER, "state": "working"}
+    said = capsys.readouterr()
+    assert f"the findings folder of {OTHER} cannot be read" in said.err
+    assert AGENT not in said.err and "agent answers record: " in said.out
+
+
+def test_the_limit_holds_across_agents_newest_first(site, tmp_path):
+    rows = [
+        job(f"r{n}", "06:00:00", "06:01:00", key=hub_key(n), agent=(AGENT, OTHER)[n % 2])
+        for n in range(50)
+    ]
+    site.jobs(*rows)
+    argv, _ = both(site, tmp_path)
+    assert site.step(*argv) == 0
+    assert [a["run_id"] for a in read(site)["answers"]] == [f"r{n}" for n in range(49, 9, -1)]
+
+
+def test_one_run_of_two_agents_is_refused(site, tmp_path):
+    site.jobs(job("asked", "06:00:00", "06:05:00", key=HUB))
+    argv, _ = both(site, tmp_path)
+    doc = json.loads(site.runs.read_text())
+    doc["agents"][OTHER] = doc["agents"][AGENT]
+    site.runs.write_text(json.dumps(doc))
+    assert site.step(*argv) == 1
+    assert not site.out.exists()

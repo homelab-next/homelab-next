@@ -478,7 +478,7 @@ tasking queue, its builder's ledger) as further *sources*; the module's docstrin
 ## What a sent agent found
 
 `hnx orchestration agent-answers` makes the record that the status hub shows an answer from
-([status.md](status.md), "Send an agent"): what ONE agent wrote in the runs that the hub asked for. It
+([status.md](status.md), "Send an agent"): what the agents wrote in the runs that the hub asked for. It
 is two steps, for two users, because each needs a right the other must not have:
 
 ```sh
@@ -486,15 +486,25 @@ hnx orchestration agent-answers runs --db controller.db --agent KEY --out runs.j
 hnx orchestration agent-answers record --runs runs.json --findings DIR --out agent-answers.json
 ```
 
-- `runs` reads the controller's `jobs` table: when each run of that agent started and ended in the last
+For several agents, give `--agent` once for each, and `--findings AGENT=DIR` once for each:
+
+```sh
+hnx orchestration agent-answers runs --db controller.db --agent KEY --agent KEY2 --out runs.json
+hnx orchestration agent-answers record --runs runs.json --findings KEY=DIR --findings KEY2=DIR2 --out agent-answers.json
+```
+
+An agent of the runs without a folder, or a folder without an agent, is an error that names it, and
+nothing is written. A plain `--findings DIR` serves runs of one agent.
+
+- `runs` reads the controller's `jobs` table: when each run of those agents started and ended in the last
   14 days, and the ids of those the hub asked for (their idempotency key has the sender's form,
   `homelabnext.status.dispatch.sent_key`). No task, no answer, no other agent; of a run that somebody
   else asked for only the times. Runs in the shadow lane are left out: they write into another folder.
-- `record` reads that and the agent's own findings folder. Give its user that folder and nothing else.
+- `record` reads that and each agent's own findings folder. Give its user those folders and nothing else.
 
 **Which run a note belongs to is not the agent's word.** A note belongs to a run when it was written
 between the start and the end of that run, by the controller's times and the file's, and while no other
-run of the agent was at work. The last note of the run is the answer; if another run was at work when it
+run of the same agent was at work (runs of another agent change nothing). The last note of the run is the answer; if another run was at work when it
 was written, there is none to show, also when an earlier one was sure. A retry of the controller's own
 answers for the run it repeats. This holds where the controller and the server that writes the notes
 share a clock. That server puts its own time into each note, and a note whose file has another one (a
@@ -504,11 +514,20 @@ run, and the earlier one has no note any more. A run that began before the 14 da
 one that was at work beside it may be missing from the list.
 
 The record (`homelabnext.agent_answers/1`, `schemas/status/agent_answers.schema.json`) holds the newest
-40 runs, each with one word: `working`, `here`, `none`, `unclear` (two runs overlapped), `unreadable`. The
+40 runs, of all its agents together, each with one word: `working`, `here`, `none`, `unclear` (two runs overlapped), `unreadable`. The
 text is screened for credentials and personal data (`homelabnext.agent.screen`), addresses are left out,
 and it is cut at 12000 characters. A name in plain words is not recognised. Its `read_at` is the time the
 runs were read, so a record that nobody renews can be told. A step that fails writes nothing, says why and
 exits 1.
+
+One case differs, with several agents: when the folder of one cannot be read, `record` still writes the
+record. That agent's ended runs are `unreadable`, without a time of writing; the command names the agent
+on stderr and exits 1 after it has written.
+
+A record of one agent names it once (`agent`). A record of several names them (`agents`) and each answer
+its own (`agent`). A hub from before this form cannot read a record of several (its schema allows no new
+field), and says so on the page: update the hub before the host that writes the record is given a second
+agent.
 
 ## What the recommendation engine will consume
 

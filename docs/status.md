@@ -1998,7 +1998,7 @@ if nothing had been found:
 | no answer was written for this run; that does not mean nothing is wrong | the run ended without a note, or was refused or cancelled before it began |
 | whose answer that is cannot be said | it wrote while another run of the same agent was at work |
 | it wrote an answer that cannot be read here | the note has another form, is too large, or is not of the time its file says |
-| it cannot be shown, and why | the record is missing, unreadable or of another agent, or does not name the run |
+| it cannot be shown, and why | the record is missing, unreadable or not of this agent, does not name the run, or its host could not read the agent's folder |
 | it cannot be shown, the record has not been renewed since | the record is older than half an hour and does not name the run, or has it still at work |
 
 An answer, and a final reason why there is none, is shown from a record of any age.
