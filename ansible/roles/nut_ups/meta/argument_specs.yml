@@ -15,6 +15,32 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_listen_addresses:
+        type: list
+        elements: str
+        description: "Extra addresses upsd listens on, for other hosts (TLS and remote users then required)."
+        default: []
+      nut_ups_tls_certfile:
+        type: str
+        description: "upsd's certificate as a PEM file (a NUT built with OpenSSL)."
+        default: ""
+      nut_ups_tls_certpath:
+        type: str
+        description: "upsd's NSS certificate database (a NUT built with NSS)."
+        default: ""
+      nut_ups_tls_certident_name:
+        type: str
+        description: "The certificate's name in that database."
+        default: ""
+      nut_ups_tls_certident_ref:
+        type: str
+        description: "secret: reference to that certificate's password."
+        default: ""
+      nut_ups_remote_users:
+        type: list
+        elements: dict
+        description: "One upsmon secondary per host: name and password_ref (a secret: reference)."
+        default: []
       nut_ups_metrics_only:
         type: bool
         description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
@@ -114,6 +140,32 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_listen_addresses:
+        type: list
+        elements: str
+        description: "Extra addresses upsd listens on, for other hosts (TLS and remote users then required)."
+        default: []
+      nut_ups_tls_certfile:
+        type: str
+        description: "upsd's certificate as a PEM file (a NUT built with OpenSSL)."
+        default: ""
+      nut_ups_tls_certpath:
+        type: str
+        description: "upsd's NSS certificate database (a NUT built with NSS)."
+        default: ""
+      nut_ups_tls_certident_name:
+        type: str
+        description: "The certificate's name in that database."
+        default: ""
+      nut_ups_tls_certident_ref:
+        type: str
+        description: "secret: reference to that certificate's password."
+        default: ""
+      nut_ups_remote_users:
+        type: list
+        elements: dict
+        description: "One upsmon secondary per host: name and password_ref (a secret: reference)."
+        default: []
       nut_ups_metrics_only:
         type: bool
         description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
@@ -205,6 +257,32 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_listen_addresses:
+        type: list
+        elements: str
+        description: "Extra addresses upsd listens on, for other hosts (TLS and remote users then required)."
+        default: []
+      nut_ups_tls_certfile:
+        type: str
+        description: "upsd's certificate as a PEM file (a NUT built with OpenSSL)."
+        default: ""
+      nut_ups_tls_certpath:
+        type: str
+        description: "upsd's NSS certificate database (a NUT built with NSS)."
+        default: ""
+      nut_ups_tls_certident_name:
+        type: str
+        description: "The certificate's name in that database."
+        default: ""
+      nut_ups_tls_certident_ref:
+        type: str
+        description: "secret: reference to that certificate's password."
+        default: ""
+      nut_ups_remote_users:
+        type: list
+        elements: dict
+        description: "One upsmon secondary per host: name and password_ref (a secret: reference)."
+        default: []
       nut_ups_metrics_only:
         type: bool
         description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
@@ -296,6 +374,32 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_listen_addresses:
+        type: list
+        elements: str
+        description: "Extra addresses upsd listens on, for other hosts (TLS and remote users then required)."
+        default: []
+      nut_ups_tls_certfile:
+        type: str
+        description: "upsd's certificate as a PEM file (a NUT built with OpenSSL)."
+        default: ""
+      nut_ups_tls_certpath:
+        type: str
+        description: "upsd's NSS certificate database (a NUT built with NSS)."
+        default: ""
+      nut_ups_tls_certident_name:
+        type: str
+        description: "The certificate's name in that database."
+        default: ""
+      nut_ups_tls_certident_ref:
+        type: str
+        description: "secret: reference to that certificate's password."
+        default: ""
+      nut_ups_remote_users:
+        type: list
+        elements: dict
+        description: "One upsmon secondary per host: name and password_ref (a secret: reference)."
+        default: []
       nut_ups_metrics_only:
         type: bool
         description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."
@@ -387,6 +491,32 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_listen_addresses:
+        type: list
+        elements: str
+        description: "Extra addresses upsd listens on, for other hosts (TLS and remote users then required)."
+        default: []
+      nut_ups_tls_certfile:
+        type: str
+        description: "upsd's certificate as a PEM file (a NUT built with OpenSSL)."
+        default: ""
+      nut_ups_tls_certpath:
+        type: str
+        description: "upsd's NSS certificate database (a NUT built with NSS)."
+        default: ""
+      nut_ups_tls_certident_name:
+        type: str
+        description: "The certificate's name in that database."
+        default: ""
+      nut_ups_tls_certident_ref:
+        type: str
+        description: "secret: reference to that certificate's password."
+        default: ""
+      nut_ups_remote_users:
+        type: list
+        elements: dict
+        description: "One upsmon secondary per host: name and password_ref (a secret: reference)."
+        default: []
       nut_ups_metrics_only:
         type: bool
         description: "Install only the checker, its units and the last-run writer (a host whose NUT is configured by hand): no package, NUT configuration, monitor or forced shutdown."

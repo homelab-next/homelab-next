@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The runner of the UPS plan (opt-in)
+  ansible.builtin.include_tasks: install.yml
+  when: ups_shutdown_enabled | bool

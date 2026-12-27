@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: Look for hnx (role hnx_runtime installs it)
+      ansible.builtin.stat:
+        path: "{{ ups_shutdown_hnx_bin }}"
+      register: ups_shutdown_hnx
+    - name: It is there
+      ansible.builtin.assert:
+        that: ups_shutdown_hnx.stat.exists
+        fail_msg: "ups_shutdown: {{ ups_shutdown_hnx_bin }} is missing: the host must carry hnx (role hnx_runtime)"
+  when: ups_shutdown_enabled | bool
+  tags: [readiness]

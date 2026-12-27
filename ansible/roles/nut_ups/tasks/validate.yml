@@ -23,3 +23,37 @@
       nut_ups: a plain UPS and user name, the UPS's four-hex-digit USB vendor and product id, a
       charge percent between 0 and 90, a plain shutdown command and plain absolute paths
   tags: [health, readiness]
+
+- name: Validate what serving other hosts needs
+  when: nut_ups_listen_addresses | length > 0 or nut_ups_remote_users | length > 0
+  ansible.builtin.assert:
+    that:
+      - not (nut_ups_metrics_only | default(false))
+      - nut_ups_listen_addresses | length > 0 and nut_ups_remote_users | length > 0
+      - nut_ups_listen_addresses | select('match', '^[A-Za-z0-9.:_-]+\Z') | list | length == nut_ups_listen_addresses | length
+      - (nut_ups_tls_certfile | length > 0) != (nut_ups_tls_certpath | length > 0)
+      - nut_ups_tls_certfile == '' or nut_ups_tls_certfile is match(nut_ups_path_pattern)
+      - nut_ups_tls_certpath == '' or nut_ups_tls_certpath is match(nut_ups_path_pattern)
+      - >-
+        nut_ups_tls_certpath == '' or (nut_ups_tls_certident_name is match('^[A-Za-z0-9 ._-]+\Z')
+        and nut_ups_tls_certident_ref is match('^secret:[A-Za-z0-9._/-]+\Z'))
+      - nut_ups_remote_users | map(attribute='name') | select('match', nut_ups_word_pattern) | list | length == nut_ups_remote_users | length
+      - nut_ups_remote_users | map(attribute='password_ref') | select('match', '^secret:[A-Za-z0-9._/-]+\Z') | list | length == nut_ups_remote_users | length
+      - nut_ups_remote_users | map(attribute='name') | unique | length == nut_ups_remote_users | length
+      - nut_ups_monitor_user not in (nut_ups_remote_users | map(attribute='name') | list)
+    fail_msg: >-
+      nut_ups: serving other hosts needs listen addresses, one user per host with a secret: reference,
+      and either a certificate file or an NSS certificate path, name and secret: reference
+  tags: [health, readiness]
+
+# a value with a space or a quote would break or add to upsd.users
+- name: Validate the remote users' passwords
+  ansible.builtin.assert:
+    that: lookup('hnx_secret', item.password_ref) is match('^[A-Za-z0-9._~+/=-]{16,256}\Z')
+    fail_msg: "nut_ups: {{ item.password_ref }} must be 16 to 256 characters from A-Z a-z 0-9 . _ ~ + / = -"
+    quiet: true
+  loop: "{{ nut_ups_remote_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  tags: [health, readiness]

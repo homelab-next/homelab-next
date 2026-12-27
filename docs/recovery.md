@@ -1,6 +1,6 @@
 ---
-summary: 'Break-glass procedures (unseal, root token, rekey, restore, SSH and off-site keys, F-13), encrypted copies, the start order, checks of dumps and drills.'
-summary_of: outline:sha256:0b409f6bbadb1dd3
+summary: 'Break-glass procedures, encrypted copies, the start order, the UPS shutdown plan, checks of dumps and drills.'
+summary_of: outline:sha256:13da0bda84cb76aa
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Recovery and break-glass procedures
@@ -50,6 +50,53 @@ The secret store starts sealed. It does not unseal itself, by design.
 6. Clear the terminal history of the session and close it.
 
 Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
+
+## When the power fails: the UPS plan
+
+Each host a UPS feeds shuts itself down, in an order made from the site's `power` section and
+the start order, and never another host (ADR-0042 decision 9). Nothing is switched on by
+default, and switched on it is a dry run ([module ups](../modules/ups/README.md)).
+
+```sh
+hnx recovery ups plan --registry services.yml --guests guests --site site.yml \
+  --monitor ups-a=host-a --out ups-plan.json
+```
+
+**Order.** Hosts stop in reverse start order: what starts first stops last. Hosts that start
+together form a wave, and each wave waits for the one before. The host that runs the UPS's
+monitor is last, and waits (at most 5 minutes) for the others to leave its upsd. On each host:
+first the stop file of every fleet-stop point on it (only the controller has one so far; a
+controller in a VM gets a runner there that writes the file and nothing else), then its guests,
+which the hypervisor stops in the reverse of their start order, then itself.
+
+**Never planned**, and named in the output: a machine no UPS feeds, a network device, a
+machine on a UPS that is not read through NUT, and a machine fed by two UPSes.
+
+**Triggers**, each on two polls, none while on line:
+
+| Trigger | Default |
+|---|---|
+| on battery this long | 600 s |
+| `battery.runtime` below this, only while the number moves | 300 s |
+| low battery (`LB`), or the monitor's forced shutdown (`FSD`) | |
+
+Some units report a fixed nominal runtime while the battery lasts much longer. A number that
+has not moved on battery within the last 24 polls, or is the one read on line, is not used:
+the log says so, and the other two triggers hold. A missing value is unknown, not zero.
+
+A poll that fails is not a trigger and changes nothing that was counted. So a host that loses
+upsd during an outage, before two polls held, does not shut down by itself: keep the network
+and the monitoring host on the UPS. A return to line power stops a shutdown under way at the
+next step and says what was done.
+
+**After power returns**, the operator removes each stop file by hand, as root (`hnx recovery
+ups plan` lists them), and starts the fleet. Nothing removes a stop file or starts the fleet
+by itself. Guests start in the start order below, behind each guest's `on_boot`.
+
+**Limits.** `nut_ups`'s own monitor on the monitoring host still shuts that host down on low
+battery, as before and without the runner's order; its guests' stop files may not be written
+first. A dry run on real hardware is the only proof that a unit's readings are what the
+triggers expect; this has not been run on one.
 
 ## The start order
 
