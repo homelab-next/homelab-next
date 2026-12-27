@@ -509,6 +509,7 @@ change until its ADR is accepted):
 | `agent/golden_task` | 1.2 | `schemas/agent/golden_task.schema.json` | stable |
 | `agent/handoff` | 1.0 | `schemas/agent/handoff.schema.json` | stable |
 | `agent/injection_corpus` | 1.0 | `schemas/agent/injection_corpus.schema.json` | stable |
+| `agent/ledger_value` | 1.0 | `schemas/agent/ledger_value.schema.json` | draft |
 | `agent/pregate_output` | 1.0 | `schemas/agent/pregate_output.schema.json` | stable |
 | `agent/profile` | 1.7 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |

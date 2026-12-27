@@ -717,14 +717,31 @@ Only platform code's own writes compact, and only `MemoryAdmin` (below) purges o
 report cannot reach a platform scope, so it cannot cause compaction or erase history.
 
 
-**The fleet ledger's fold** ([ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md), partly
-built). `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events into
-one batch of `fleet-ledger` updates: fixed fields only, no free text of a source, no model call.
-`apply` writes the batch and its cursors together or not at all; an update the store refuses for a
-retraction or the closure cap is reported as `dropped`, and the cursor still moves. A batch holds at most 64 updates,
-and a source with more keeps its cursor until a later run has taken them. **Nothing calls it:** no
-profile, timer or right comes with it, and it must not be called before the warm tier exists,
-because a closed item's value is not kept yet.
+**The fleet ledger** ([ADR-0035](adr/0035-coordinator-memory-is-a-folded-ledger.md), partly
+built). Three libraries, no model call in any. **Nothing calls them:** no profile, timer or right
+comes with them.
+
+- **Fold.** `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events
+  into one batch of `fleet-ledger` updates: fixed fields only, no free text of a source. `apply`
+  writes the batch and its cursors together or not at all; an update the store refuses for a
+  retraction or the closure cap is reported as `dropped`, and the cursor still moves. A batch holds
+  at most 64 updates, and a source with more keeps its cursor until a later run has taken them.
+- **Values.** Each value passes the draft schema `agent/ledger_value` for the tier its key names
+  (`homelabnext.agent.ledger_values`). A stored value that does not is named in the batch and never
+  shown or repaired; it changes only when a source gives its item a new state.
+- **Retention.** A closed item moves from its open key to `warm-`, with a class set by code:
+  `count` for one that completed and never reopened, else `keep`. Past the warm cap, `count`
+  entries go first, oldest first, into `rollup-` counts, then `keep` ones into `exc-` lines. Past
+  the cold cap rollups merge into years and `all`, then the oldest `exc-` lines become counts. Each
+  removal is counted in `Batch.lines`; an open item is never removed, and a tier over its cap is
+  said. The defaults are in `ledger_tiers`: 1,000 open items (reported only), 500 warm, 500 cold,
+  5 nominations a fold.
+- **Pack.** `homelabnext.agent.ledger_pack.render` gives counts and one line for each entry, filled
+  by priority up to a share of 8,000 characters, and says how many lines it left out at each level.
+  The text is in the untrusted-data envelope and belongs in a `source: input` section.
+
+A profile that writes the ledger needs `keep_last` for `cursor-*` and `rollup-*` in the
+`fleet-ledger` scope.
 
 **Sources and labels** ([ADR-0037](adr/0037-agent-memory-is-sourced-historied-and-retractable.md),
 PR 2, decisions 7 to 10). Provenance comes from what the platform knows the model was shown,
