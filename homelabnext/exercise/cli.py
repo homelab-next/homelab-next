@@ -76,6 +76,11 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--config", required=True, help="the lake settings file")
     s.add_argument("--record", required=True, help="the run record")
     s.add_argument("--json", action="store_true", help="print JSON")
+    s.add_argument(
+        "--replace-measured",
+        action="store_true",
+        help="also replace an earlier caught or missed by blind or not_yet",
+    )
     u = sub.add_parser("rule", help="a person's verdict on one scored step")
     u.add_argument("--config", required=True, help="the lake settings file")
     u.add_argument("--run", required=True, help="the run id")
@@ -148,20 +153,23 @@ def _notifier(path: str) -> Callable[[str, str], None]:
     sender = _sender(cfg, cfg.get("domain"))
 
     def notice(title: str, body: str) -> None:
+        before = sender.withheld
         sender.send(Message("exercise-run", title, body, tlp="amber"))
+        if sender.withheld > before:
+            raise ValueError("the channel's ceiling withholds an amber notice")
 
     return notice
 
 
 def _run(args: argparse.Namespace) -> int:
     notice = None
-    if args.notify:
+    if args.notify is not None:  # an empty value is a mistake, never "no notice"
         try:
             notice = _notifier(args.notify)
         except Exception as exc:  # whatever it is, no notice means no run
             print(f"hnx exercise: refused: notice settings: {exc}", file=sys.stderr)
             return 2
-    ended = "refused or nothing could be started"
+    ended = "state unknown, and steps may have run: look at the emulation server"
     said = False
     try:
         loaded = chain.load_chain(args.chain)
@@ -192,7 +200,7 @@ def _run(args: argparse.Namespace) -> int:
             except Exception as exc:
                 print(
                     f"hnx exercise: refused: the start notice was not sent "
-                    f"({type(exc).__name__}): nothing was run",
+                    f"({type(exc).__name__}: {exc}): nothing was run",
                     file=sys.stderr,
                 )
                 return 2
@@ -211,6 +219,7 @@ def _run(args: argparse.Namespace) -> int:
         if result.needs_hand:
             ended += f"; {len(result.needs_hand)} cleanup(s) need a hand"
     except (chain.ChainError, guard.TargetRefused, caldera.ServerError, run.RunRefused) as exc:
+        ended = "refused or nothing could be started"
         print(f"hnx exercise: refused: {exc}", file=sys.stderr)
         return 2
     finally:

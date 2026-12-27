@@ -14,6 +14,7 @@ from homelabnext.exercise import score as score_mod
 from homelabnext.exercise.record import RunRecord, StepRecord
 from homelabnext.exercise.score import (
     DEFAULT_GRACE,
+    DEFAULT_SETTLE,
     Finding,
     Findings,
     ReadConfig,
@@ -72,13 +73,13 @@ def finding(uid="f1", at=30, techs=("T1033",), host=HOST, det="d-1"):
     return Finding(uid=uid, detection_id=det, host=host, time=T0 + at * S, techniques=techs)
 
 
-NEWEST = T0 + 7200 * S  # the lake has caught up past every window here
+NOW = T0 + 100 * 3600 * S  # long after every window here has settled
 
 
-def verdict(rec, rows=(), events=1, newest=NEWEST, n=1):
-    findings = Findings(rows=tuple(rows), newest=newest)
-    telemetry = Telemetry({(HOST, i): events for i in range(1, 6)})
-    return score(rec, findings, telemetry).steps[n - 1]
+def verdict(rec, rows=(), events=1, later=1, now=NOW, n=1):
+    steps = range(1, 6)
+    telemetry = Telemetry({(HOST, i): events for i in steps}, {(HOST, i): later for i in steps})
+    return score(rec, Findings(tuple(rows)), telemetry, now=now).steps[n - 1]
 
 
 # ----------------------------------------------------------------------------- the verdicts
@@ -91,12 +92,17 @@ def test_not_run_is_never_a_miss():
         assert v.verdict == "not_run"
 
 
-def test_not_yet_when_the_lake_has_not_reached_the_window_end():
+def test_not_yet_until_the_window_has_settled_whatever_the_lake_holds():
     rec = run_of(step())
-    end = step_windows(rec)[1][1]
-    assert verdict(rec, newest=end - S).verdict == "not_yet"
-    assert verdict(rec, newest=None).verdict == "not_yet"
-    assert verdict(rec, newest=end).verdict == "missed"
+    due = step_windows(rec)[1][1] + DEFAULT_SETTLE
+    for rows in ((), (finding(),), (finding(at=9000, host="other"),)):
+        assert verdict(rec, rows, now=due - S).verdict == "not_yet"
+    assert verdict(rec, now=due).verdict == "missed"
+
+
+def test_a_host_silent_after_the_window_is_blind_and_not_missed():
+    v = verdict(run_of(step()), later=0)
+    assert v.verdict == "blind" and "after the window" in v.reason
 
 
 def test_blind_when_the_host_sent_nothing():
@@ -147,8 +153,9 @@ def test_window_edges_are_inside_and_one_second_beyond_is_out():
     end = 160 + int(DEFAULT_GRACE.total_seconds())
     for at in (100, end):
         assert verdict(rec, [finding(at=at)]).verdict == "caught"
-    for at in (99, end + 1):
+    for at in (94, end + 1):  # 5 s of clock tolerance before the start
         assert verdict(rec, [finding(at=at)]).verdict == "missed"
+    assert verdict(rec, [finding(at=95)]).verdict == "caught"
 
 
 def test_a_finding_on_another_host_does_not_count():
@@ -169,7 +176,7 @@ def test_steps_are_scored_by_their_own_window_and_host():
         targets=(HOST, other),
     )
     rows = [finding("a", 10, ("T1033",)), finding("b", 3010, ("T1057",), host=other)]
-    res = score(rec, Findings(rows, NEWEST), Telemetry({(HOST, 3): 9}))
+    res = score(rec, Findings(rows), Telemetry({(HOST, 3): 9}), now=NOW)
     assert [s.verdict for s in res.steps] == ["caught", "caught", "not_run"]
     assert res.counts() == {
         "caught": 2,
@@ -183,12 +190,12 @@ def test_steps_are_scored_by_their_own_window_and_host():
 
 def test_score_is_pure_and_repeatable():
     rec = run_of(step())
-    findings = Findings((finding(),), NEWEST)
-    assert score(rec, findings, Telemetry()) == score(rec, findings, Telemetry())
+    findings = Findings((finding(),))
+    assert score(rec, findings, Telemetry(), now=NOW) == score(rec, findings, Telemetry(), now=NOW)
 
 
 def test_the_scorer_names_its_version():
-    res = score(run_of(step()), Findings((), NEWEST), Telemetry(), scorer_version="9")
+    res = score(run_of(step()), Findings(), Telemetry(), now=NOW, scorer_version="9")
     assert res.scorer_version == "9"
 
 
@@ -298,9 +305,10 @@ def test_findings_and_telemetry_from_the_lake_score_end_to_end(rig):
     )
     rig.add_finding(finding("a", 30, ("T1033",)))
     rig.add_finding(finding("late", 9000, ("T1033",)))  # past every window, sets the newest
-    rig.add_event(HOST, T0 + 130 * S)  # step 2 sees events, step 3 does not
+    rig.add_event(HOST, T0 + 130 * S)  # in the windows of steps 1 and 2 ...
+    rig.add_event(HOST, T0 + 9000 * S)  # ... and after them
     findings, telemetry = read_both(rig, rec)
-    res = score(rec, findings, telemetry)
+    res = score(rec, findings, telemetry, now=NOW)
     assert [s.verdict for s in res.steps] == ["caught", "missed", "blind", "not_run"]
 
 
@@ -312,7 +320,7 @@ def test_a_finding_one_second_outside_the_window_is_left_out(rig):
     rig.add_finding(finding("far", 9000, ("T1033",)))
     findings, telemetry = read_both(rig, rec)
     assert [f.uid for f in findings.rows if f.uid != "far"] == ["edge", "past"]
-    v = score(rec, findings, telemetry).steps[0]
+    v = score(rec, findings, telemetry, now=NOW).steps[0]
     assert v.finding_uids == ("edge",)  # "past" is one second outside
 
 
@@ -321,13 +329,12 @@ def test_a_finding_on_another_host_is_not_read(rig):
     rig.add_finding(finding("x", 30, host="other.example.com"))
     findings, _ = read_both(rig, rec)
     assert findings.rows == ()
-    assert findings.newest is not None  # the newest row counts any host
 
 
 def test_telemetry_counts_each_window_edge_inclusively(rig):
     rec = run_of(step(1, start=100, end=160))
     end = 160 + int(DEFAULT_GRACE.total_seconds())
-    for at in (99, end + 1):
+    for at in (94, end + 1):
         rig.add_event(HOST, T0 + at * S)
     _, telemetry = read_both(rig, rec)
     assert telemetry.events(HOST, 1) == 0
@@ -345,15 +352,13 @@ def test_the_reads_carry_whole_days_and_the_host_list(rig):
         targets=(HOST, other),
     )
     read_both(rig, rec)
-    assert len(rig.calls) == 3  # rows and newest for the findings, one for the telemetry
+    assert len(rig.calls) == 2  # one for the findings, one for the telemetry
     for sql, params in rig.calls:
         assert params["since"] == datetime(2026, 3, 1, tzinfo=UTC)
-        assert params["until"] == datetime(
-            2026, 3, 3, tzinfo=UTC
-        )  # midnight after the last window's day
+        assert params["until"] == datetime(2026, 3, 4, tzinfo=UTC)  # a day past the last window
         assert ":since" in sql and ":until" in sql
-    for sql, params in (rig.calls[0], rig.calls[2]):
-        assert sorted(v for k, v in params.items() if k.startswith("h")) == sorted([other, HOST])
+    for sql, params in rig.calls:
+        assert sorted(v for k, v in params.items() if k[0] == "h") == sorted([other, HOST])
         assert "IN (" in sql
 
 
@@ -410,3 +415,83 @@ def test_the_scorer_only_reads():
     for sql, _ in rig.calls:
         assert sql.lstrip().upper().startswith("SELECT")
         assert not any(w in sql.upper().split() for w in ("INSERT", "UPDATE", "DELETE", "DROP"))
+
+
+# ----------------------------------------------------------------------------- one finding, one step
+def two_steps(first, second):
+    """Step 1 at 0 to 60 s, step 2 at 120 to 180 s: the windows overlap."""
+    return run_of(step(1, first, start=0, end=60), step(2, second, start=120, end=180))
+
+
+def both(rec, *rows):
+    telemetry = Telemetry({(HOST, 1): 1, (HOST, 2): 1}, {(HOST, 1): 1, (HOST, 2): 1})
+    return [s.verdict for s in score(rec, Findings(rows), telemetry, now=NOW).steps]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "at", "names", "want"),
+    [
+        ("T1083", "T1083", 150, "T1083", ["missed", "caught"]),
+        ("T1033", "T1057", 150, "T1057", ["missed", "caught"]),
+        ("T1033", "T1057", 150, "T1033", ["caught", "missed"]),  # late, after step 2 began
+        ("T1033", "T1057", 150, "T1059", ["missed", "seen_other"]),
+        ("T1552.003", "T1057", 150, "T1552.004", ["caught", "missed"]),
+        ("T1033", "T1057", 117, "T1033", ["caught", "missed"]),  # in step 2's tolerance only
+        ("T1033", "T1057", 117, "T1057", ["missed", "caught"]),
+        ("T1083", "T1083", 117, "T1083", ["caught", "missed"]),
+        ("T1033", "T1057", 117, "T1059", ["seen_other", "missed"]),
+    ],
+)
+def test_each_finding_counts_for_one_step(first, second, at, names, want):
+    assert both(two_steps(first, second), finding(at=at, techs=(names,))) == want
+
+
+def test_a_finding_before_the_start_is_at_zero_seconds():
+    assert verdict(run_of(step(start=100, end=160)), [finding(at=97)]).seconds_to_finding == 0
+
+
+def test_a_step_that_did_not_finish_is_not_measured_and_keeps_its_findings():
+    rec = run_of(
+        step(1, "T1033", start=0, end=60),
+        step(2, "T1057", start=120, end=None, status="unfinished"),
+    )
+    res = score(
+        rec,
+        Findings((finding(at=150, techs=("T1057",)),)),
+        Telemetry({(HOST, 1): 1}, {(HOST, 1): 1}),
+        now=NOW,
+    )
+    assert [s.verdict for s in res.steps] == ["missed", "blind"]
+    assert "did not finish" in res.steps[1].reason
+
+
+# ----------------------------------------------------------------------------- other forms of a name
+@pytest.mark.parametrize(
+    ("target", "sent"),
+    [("range-a", "Range-A.example.com"), ("range-a.example.com", "range-a")],
+)
+@pytest.mark.parametrize("where", ["finding", "event"])
+def test_another_form_of_the_name_is_not_measured_and_is_named(rig, target, sent, where):
+    rec = run_of(step(target=target), targets=(target,))
+    rig.add_event(target, T0 + 30 * S)
+    rig.add_event(target, T0 + 9000 * S)
+    if where == "finding":
+        rig.add_finding(finding(at=30, host=sent))
+    else:
+        rig.add_event(sent, T0 + 30 * S)
+    v = score(rec, *read_both(rig, rec), now=NOW).steps[0]
+    assert v.verdict == "blind" and sent.lower() in v.reason
+
+
+def test_a_longer_name_that_only_starts_alike_is_another_host(rig):
+    rec = run_of(step(target="range-a"), targets=("range-a",))
+    rig.add_event("range-a", T0 + 30 * S)
+    rig.add_event("range-a", T0 + 9000 * S)
+    rig.add_event("range-a2.example.com", T0 + 30 * S)
+    assert score(rec, *read_both(rig, rec), now=NOW).steps[0].verdict == "missed"
+
+
+def test_the_clock_tolerance_is_bounded():
+    for bad in (-1, 61):
+        with pytest.raises(ScoreError):
+            ReadConfig(catalog="c", slack=bad * S)

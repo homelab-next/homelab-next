@@ -16,6 +16,7 @@ import yaml
 from test_chain import defined, doc
 from test_guard import GOOD, guest_doc, site, write_inventory
 
+import homelabnext.notify
 from homelabnext.exercise import caldera, chain, guard, run
 from homelabnext.exercise import cli as xcli
 from homelabnext.exercise.record import load_record
@@ -867,3 +868,65 @@ def test_a_lost_end_notice_keeps_the_runs_exit_code(tmp_path, monkeypatch, capsy
     notices(monkeypatch, fail_on="exercise run ended")
     assert cli_run(tmp_path, monkeypatch, Fake(), "--notify", "n.yml") == 0
     assert "end notice was not sent" in capsys.readouterr().err
+
+
+def test_an_empty_notify_value_is_an_error_and_nothing_runs(tmp_path, monkeypatch, capsys):
+    fake = Fake()
+    assert cli_run(tmp_path, monkeypatch, fake, "--notify", "") == 2
+    assert not fake.calls and "notice settings" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("escaping", [OSError("disk"), KeyboardInterrupt()])
+def test_an_escaping_error_ends_with_state_unknown(tmp_path, monkeypatch, escaping):
+    sent = notices(monkeypatch)
+
+    def boom(*args, **kw):
+        raise escaping
+
+    monkeypatch.setattr(run, "run_chain", boom)
+    with pytest.raises(type(escaping)):
+        cli_run(tmp_path, monkeypatch, Fake(), "--notify", "n.yml")
+    assert "state unknown, and steps may have run" in sent[-1][1]
+
+
+def real_channel(tmp_path, monkeypatch, ceiling):
+    """The real notifier, its requests caught where they would leave."""
+    posts = []
+
+    class Answer:
+        status = 200
+
+    def opener(request, timeout):
+        posts.append((request.get_header("Title"), request.data.decode()))
+        return Answer()
+
+    real = homelabnext.notify.default_sender
+    monkeypatch.setattr(
+        homelabnext.notify,
+        "default_sender",
+        lambda **kw: real(endpoint="https://notify.example.com", opener=opener, **kw),
+    )
+    token = tmp_path / "token"
+    token.write_text("t0ken\n")
+    token.chmod(0o600)
+    settings = tmp_path / "notify.yml"
+    settings.write_text(
+        yaml.safe_dump(
+            {"domain": "example.com", "topic": "lab", "token_file": str(token), "ceiling": ceiling}
+        )
+    )
+    return str(settings), posts
+
+
+def test_the_real_notifier_posts_the_start_and_end(tmp_path, monkeypatch):
+    path, posts = real_channel(tmp_path, monkeypatch, "amber")
+    assert cli_run(tmp_path, monkeypatch, Fake(), "--notify", path) == 0
+    assert [t for t, _ in posts] == ["exercise run starting", "exercise run ended"]
+
+
+def test_a_ceiling_that_withholds_the_start_notice_refuses_the_run(tmp_path, monkeypatch, capsys):
+    path, posts = real_channel(tmp_path, monkeypatch, "green")
+    fake = Fake()
+    assert cli_run(tmp_path, monkeypatch, fake, "--notify", path) == 2
+    assert not fake.calls and "ceiling" in capsys.readouterr().err
+    assert [t for t, _ in posts] == ["Notification withheld (TLP)"]

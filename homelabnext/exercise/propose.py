@@ -7,7 +7,12 @@ one folder:
 
 ``proposal.md``                what was found, and what to do
 ``sigma/<tactic>/<slug>.yml``  a DRAFT rule, only when the lake holds process events of the step
-``fixtures/<slug>/``           must_fire: the step's events; must_not_fire: the host's earlier ones
+``fixtures/<slug>/``           must_fire: the step's events; must_not_fire: the few earlier events
+                               of the host that the rule also matches, secrets replaced by
+                               ``REDACTED`` (one made-up event when it matches none)
+
+Steps that were not measured are listed with the reason; only a host that sent nothing gets a
+telemetry fix for one.
 
 With no process event of the step, the proposal is a telemetry fix.  A draft is run through the
 repository's own lint and fixture runner and the result is written into ``proposal.md``.  The
@@ -27,21 +32,22 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping, Sequence
-from datetime import datetime
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from ..credential_mask import default as _masker
 from ..detections.lint import lint_rules
 from ..detections.runner import run_all
-from ..detections.sigma import RuleError
+from ..detections.sigma import RuleError, load_rule, rule_matches
 from ..lake.dialect import dialect_of, field_expr
 from ..lake.sqlparams import quote_table
 from . import results
 from .record import RunRecord, StepRecord
-from .score import ScoreError, score_from_lake, step_windows
+from .score import SILENT, ScoreError, score_from_lake, step_windows
 
 __all__ = ["draft_rule", "of_step", "propose_command", "write_proposal"]
 
@@ -50,6 +56,18 @@ MAX_EARLIER = 200  # the newest earlier events of the host kept as must-not-fire
 MAX_TEXT = 1000
 _SHELLS = ("sh", "bash", "dash", "zsh")
 _TACTIC = re.compile(r"[a-z]+(-[a-z]+)*\Z")
+#: after the shared credential list: password-like options, ``-u name:``, long hex and base64 words
+_HIDE = (
+    re.compile(r"(?i)(--?[\w-]*(?:pass|pwd|token|secret|auth|key)[\w-]*(?:=|\s+))[^\s'\"]+"),
+    re.compile(r"""(\s(?:-u|--user)[\s=]*[^\s:'"+%-][^\s:'"%]*:)[^\s'"]+"""),
+    re.compile(r"(://)[^/\s@'\"]*:[^/\s@'\"]*(?=@)"),
+    re.compile(r"()\b[0-9a-fA-F]{32,}\b"),
+    re.compile(
+        r"()(?<![\w+/.-])(?=[\w+/-]*\d)(?=[\w+/-]*[a-z])(?=[\w+/-]*[A-Z])[\w+][\w+/-]{23,}={0,2}"
+    ),
+)
+#: what stays silent when no earlier event of the host matches the rule
+_MADE_UP = {"process": {"executable": "/usr/bin/true", "command_line": "true"}}
 #: the fixtures' field map: the three of ``detections/mappings/generic.yml`` a draft can name
 _MAPPING = {
     "fields": {
@@ -75,6 +93,15 @@ def of_step(command_line: str, command: str) -> bool:
         return False
     head, sep, tail = got.partition(" -c ")
     return got == want or bool(sep and head in _SHELLS and _norm(tail) == want)
+
+
+def redact(text: str) -> str:
+    """``text`` with what looks like a secret replaced by ``REDACTED``."""
+    masker = _masker()
+    text = masker.text(text)[0].replace(masker.replacement, "REDACTED")
+    for pattern in _HIDE:
+        text = pattern.sub(r"\1REDACTED", text)
+    return text
 
 
 def _event(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -162,6 +189,14 @@ def _fixtures(root: Path, slug: str, kind: str, what: str, events: Sequence[Mapp
         _write(root / "fixtures" / slug / kind / f"{i:03}.json", json.dumps(doc, indent=2) + "\n")
 
 
+def _hidden(event: Mapping[str, Any]) -> dict[str, Any]:
+    process = dict(event["process"])
+    process["command_line"] = redact(process["command_line"])
+    if "parent" in process:
+        process["parent"] = {"executable": redact(process["parent"]["executable"])}
+    return {"process": process}
+
+
 def write_proposal(
     root: Path,
     record: RunRecord,
@@ -198,12 +233,18 @@ def write_proposal(
     tactic, slug, rule = draft_rule(record, step, matched)
     _write(root / "sigma" / tactic / f"{slug}.yml", rule)
     _write(root / "mappings" / "generic.yml", yaml.safe_dump(_MAPPING))
+    loaded = load_rule(Path(f"{slug}.yml"), rule)
+    noisy = [e for e in earlier if rule_matches(loaded, e, _MAPPING["fields"])]
     _fixtures(root, slug, "must_fire", "a process event of the drill step", matched)
-    _fixtures(root, slug, "must_not_fire", "an earlier process event of the host", earlier)
+    quiet = [_hidden(e) for e in noisy[:MAX_MATCHES]]
+    what = "an earlier process event of the host that the rule matches"
+    if not quiet:
+        quiet, what = [_MADE_UP], "a made-up event: no earlier one of the host matches the rule"
+    _fixtures(root, slug, "must_not_fire", what, quiet)
     problems = lint_rules(root)
     try:
         report = run_all(root)
-        passed, ran = report.ok and not problems, report.render()
+        passed, ran = report.ok and not problems and not noisy, report.render()
     except (RuleError, ValueError) as exc:
         passed, ran = False, f"the fixtures could not be run: {exc}"
     state = "passed" if passed else "FAILED"
@@ -211,7 +252,7 @@ def write_proposal(
         "## Draft rule (not loaded anywhere)",
         "",
         f"sigma/{tactic}/{slug}.yml, from {len(matched)} event(s) of the step; "
-        f"{len(earlier)} earlier event(s) of the host must stay silent.",
+        f"the rule also matches {len(noisy)} of {len(earlier)} earlier event(s) of the host.",
         "",
         f"Lint and fixtures: {state}.",
         "",
@@ -221,22 +262,36 @@ def write_proposal(
         "command reads as a wildcard in the rule.",
     ]
     _write(root / "proposal.md", "\n".join(text) + "\n")
-    return f"draft rule det:{slug}, lint and fixtures {state}"
+    return f"draft rule det:{slug}, lint and fixtures {state}; read the files before sharing them"
 
 
-def propose_command(args: argparse.Namespace) -> int:
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def propose_command(args: argparse.Namespace, *, clock: Callable[[], datetime] = _now) -> int:
     try:
         settings = results.load_settings(args.config)
         record = results.read_record(args.record)
         lake = results.open_lake(settings)
-        scored = score_from_lake(results.reader(lake), lake, settings.read, record)
-        rulings = results.open_store(settings).rulings(record.run_id)
+        scored = score_from_lake(results.reader(lake), lake, settings.read, record, now=clock())
+        store = results.open_store(settings)
+        stored = store.steps(record.run_id)
+        if stored and not store.complete(record.run_id):
+            raise ScoreError(results.INCOMPLETE.format(record.run_id))
+        scored = results.keep_earlier(scored, stored)
+        rulings = store.rulings(record.run_id)
         windows = step_windows(record, settings.read.grace)
-        work = []
+        work, unmeasured = [], []
         for v, step in zip(scored.steps, record.steps, strict=True):
             ruled = rulings.get(v.step_no)
             verdict = str(ruled["verdict"]) if ruled else v.verdict
-            if verdict not in ("missed", "blind") or v.step_no not in windows:
+            if verdict not in results.MEASURED:
+                why = f"ruled by {ruled['ruled_by']}" if ruled else v.reason
+                line = f"step {step.step_no} {step.technique} not measured, {verdict}"
+                unmeasured.append(f"{line}: {results.clean(why, 500)}".rstrip(": "))
+            silent = verdict == "blind" and (bool(ruled) or v.reason == SILENT)
+            if not (verdict == "missed" or silent) or v.step_no not in windows:
                 continue
             start, end = windows[v.step_no]
             matched, earlier = [], []
@@ -253,6 +308,8 @@ def propose_command(args: argparse.Namespace) -> int:
             work.append((step, verdict, matched, earlier))
     except results.ERRORS as exc:
         return results.failed(exc)
+    for line in unmeasured:
+        print(line)
     for step, verdict, matched, earlier in work:
         root = Path(args.out) / f"{record.run_id}-step{step.step_no}"
         try:
@@ -264,5 +321,9 @@ def propose_command(args: argparse.Namespace) -> int:
             return 2
         print(f"step {step.step_no} {step.technique} {verdict}: {line} ({root})")
     if not work:
-        print("no step is missed or blind: nothing to propose")
+        print(
+            "nothing is proposed: not every step was measured"
+            if unmeasured
+            else "every step was measured and none was missed: nothing to propose"
+        )
     return 0

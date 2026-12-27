@@ -80,7 +80,7 @@ gets a draft rule. A run naming `db-a` (tag `prod`) with `range-a` is refused wh
 | `hnx exercise run` (decisions 1, 3, 4, 5) | built; tried only against a fake server |
 | Start and end notice | built (`run --notify`, off without it) |
 | Lake tables `purple.exercise_run`, `purple.exercise_step` (decision 7) | built; tried only against a fake engine |
-| Score from the lake, propose, rule (decisions 6, 9, 10) | built; tried only against a fake lake |
+| Score from the lake, propose, rule (decisions 6, 9, 10) | built; tried only against a fake lake. A proposal is written to a folder the caller names; it is not filed anywhere |
 | Risk scorer's `exercise-target` (decision 8) | built; a site lists each range guest with that kind |
 | First real chain | not run |
 

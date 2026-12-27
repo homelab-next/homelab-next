@@ -4,6 +4,7 @@ and a SQLite stand-in for the engine the ``purple`` tables are written through."
 
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 import sqlite3
@@ -96,9 +97,14 @@ class Engine:
             return []
         sql = sql.replace('"lake"."purple".', "")
         sql = re.sub(r"CAST\(ARRAY\[(.*?)\] AS array\(varchar\)\)", r"json_array(\1)", sql)
-        sql = re.sub(r"CAST\(NULL AS [^)]*(\([^)]*\))?[^)]*\)", "NULL", sql)
+        sql = re.sub(r"CAST\(NULL AS (timestamp\(6\) with time zone|\w+)\)", "NULL", sql)
         sql = sql.replace("TIMESTAMP '", "'").replace("BIGINT '", "0+'")
         return [dict(r) for r in self.db.execute(sql).fetchall()]
+
+    def steps_of(self, run_id):
+        return {
+            r["step_no"]: r["verdict"] for r in self.rows("exercise_step") if r["run_id"] == run_id
+        }
 
     def rows(self, table):
         return [dict(r) for r in self.db.execute(f"SELECT * FROM {table}").fetchall()]
@@ -149,7 +155,7 @@ def world(tmp_path, monkeypatch):
     )  # fmt: skip
     lake.finding(10)
     lake.raw(1210)
-    lake.finding(9000, techs=("T1000",), host="other")  # the lake has caught up
+    lake.raw(9000)  # the host is still sending after the windows
     args = ["--config", str(config)]
 
     class World:
@@ -187,10 +193,14 @@ def test_scoring_twice_replaces_the_rows_and_keeps_the_rulings(world, capsys):
     assert world.score() == 0
     assert world.rule(2, "caught") == 0
     world.lake.finding(1215, techs=("T1057",))  # a late finding
+    other = results.ResultStore(world.engine, write="lake")
+    other.insert("exercise_run", {"run_id": "run-2"})
+    other.insert("exercise_step", {"run_id": "run-2", "step_no": 1, "verdict": "missed"})
     assert world.score() == 0
-    assert len(world.engine.rows("exercise_run")) == 1
-    assert len(world.engine.rows("exercise_step")) == 3
-    assert verdicts(world.engine)[2] == "caught"
+    assert [r["run_id"] for r in world.engine.rows("exercise_run")] == ["run-2", "run-1"]
+    assert [r["run_id"] for r in world.engine.rows("exercise_step")].count("run-2") == 1
+    assert len(world.engine.rows("exercise_step")) == 4
+    assert world.engine.steps_of("run-1")[2] == "caught"
     assert len(world.engine.rows("exercise_ruling")) == 1
     assert "ruled caught by" in capsys.readouterr().out
 
@@ -234,7 +244,7 @@ def test_control_characters_from_the_lake_are_not_stored(world):
     world.lake.finding(20, det="det:x\x1b[2J'quoted")
     world.score()
     (row,) = [r for r in world.engine.rows("exercise_step") if r["step_no"] == 1]
-    assert "\x1b" not in row["detection_ids"] and "'quoted" in row["detection_ids"]
+    assert "det:x[2J'quoted" in json.loads(row["detection_ids"])
 
 
 def test_tables_are_made_in_their_own_namespace():
@@ -260,12 +270,14 @@ def test_a_miss_with_events_is_a_draft_rule_that_passes_the_runner(world, capsys
     assert world.propose() == 0
     out = capsys.readouterr().out
     assert "lint and fixtures passed" in out and "step 3 T1083 blind: telemetry fix" in out
+    assert "step 3 T1083 not measured, blind" in out and "before sharing" in out
     root = world.tmp / "out" / "run-1-step2"
     assert lint_rules(root) == [] and run_all(root).ok
     (rule,) = root.glob("sigma/discovery/*.yml")
     assert yaml.safe_load(rule.read_text())["status"] == "experimental"
     assert len(list(root.glob("fixtures/*/must_fire/*.json"))) == 1
-    assert len(list(root.glob("fixtures/*/must_not_fire/*.json"))) == 1
+    (quiet,) = root.glob("fixtures/*/must_not_fire/*.json")
+    assert "systemctl" not in quiet.read_text() and "made-up" in quiet.read_text()
     assert world.propose() == 0  # a second time: nothing is overwritten
     assert "already there" in capsys.readouterr().out
 
@@ -294,7 +306,9 @@ def test_a_ruling_decides_what_is_proposed(world, capsys):
     world.rule(3, "not_run")
     capsys.readouterr()
     assert world.propose() == 0
-    assert "nothing to propose" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "not measured, not_run: ruled by alice" in out and "not every step" in out
+    assert "nothing to propose" not in out
     assert not (world.tmp / "out").exists()
 
 
@@ -303,3 +317,80 @@ def test_propose_writes_nothing_to_the_lake(world):
     before = world.engine.db.total_changes
     world.propose()
     assert world.engine.db.total_changes == before
+
+
+def test_all_measured_and_none_missed_says_nothing_to_propose(world, capsys):
+    world.lake.raw(2410, host="range-b")
+    world.lake.raw(9000, host="range-b")
+    world.score()
+    world.rule(2, "caught")
+    world.rule(3, "caught")
+    capsys.readouterr()
+    assert world.propose() == 0
+    assert "every step was measured" in capsys.readouterr().out
+
+
+def test_a_rescore_after_the_events_are_gone_keeps_the_measurement(world, capsys):
+    world.score()
+    world.lake.fake = Lake().fake  # aged out: no finding, no event
+    capsys.readouterr()
+    assert world.score() == 0
+    assert verdicts(world.engine) == {1: "caught", 2: "missed", 3: "blind"}
+    assert "raw events are gone" in capsys.readouterr().out
+    (first,) = [r for r in world.engine.rows("exercise_step") if r["step_no"] == 1]
+    assert json.loads(first["detection_ids"]) == ["det:whoami"]
+    assert world.score("--replace-measured") == 0
+    assert verdicts(world.engine) == {1: "blind", 2: "blind", 3: "blind"}
+
+
+def test_a_second_scorer_of_the_same_run_is_refused(world, capsys):
+    lock = world.tmp / ".run-1.score.lock"
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert world.score() == 1
+    assert "another scorer" in capsys.readouterr().err
+    assert world.engine.rows("exercise_step") == []
+
+
+def test_step_rows_without_the_run_row_are_incomplete(world, capsys):
+    world.score()
+    world.engine.db.execute("DELETE FROM exercise_run")
+    assert world.rule(1, "missed") == 2
+    assert world.propose() == 100
+    assert capsys.readouterr().err.count("incomplete") == 2
+    assert world.score() == 0 and len(world.engine.rows("exercise_run")) == 1
+
+
+def test_earlier_events_in_fixtures_only_when_the_rule_matches_and_redacted(world, capsys):
+    world.lake.process(1205, "ps")
+    world.lake.process(-700, "curl -u admin:hunter2 https://example.com")
+    world.lake.process(-600, "ps")
+    world.score()
+    assert world.propose() == 0
+    root = world.tmp / "out/run-1-step2"
+    text = "".join(p.read_text() for p in root.rglob("*") if p.is_file())
+    assert "hunter2" not in text and "matches 1 of 2 earlier" in text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "tool --password Hunter2xyz run",
+        "tool --api-key=Hunter2xyz",
+        "curl -u admin:Hunter2xyz host",
+        "git clone https://me:Hunter2xyz@example.com/r",
+        "env DB_PASSWORD=Hunter2xyz ps",
+        "tool " + "0123456789abcdef" * 2,
+        "tool " + "aGVsbG8gd29ybGQ" + "Zm9vYmFyMTIz",
+    ],
+)
+def test_redact(line):
+    out = propose.redact(line)
+    assert "REDACTED" in out
+    for secret in ("Hunter2xyz", "0123456789abcdef", "aGVsbG8gd29ybGQ"):
+        assert secret not in out
+
+
+def test_redact_leaves_an_ordinary_line():
+    for line in ("ps aux", "ls /usr/lib/x86_64-linux-gnu/security", "date -u +%Y-%m-%dT%H:%M:%SZ"):
+        assert propose.redact(line) == line

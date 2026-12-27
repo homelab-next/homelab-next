@@ -5,12 +5,17 @@ Three tables in the ``purple`` namespace, apart from every live table: ``exercis
 ``exercise_step`` (the scorer's) and ``exercise_ruling`` (a person's, append only).  Every row is
 ``kind: exercise`` and TLP ``red``.  Scoring a run again replaces its ``exercise_run`` and
 ``exercise_step`` rows and leaves the rulings alone.  Everything is read before anything is
-written, so a read that fails changes nothing.
+written, so a read that fails changes nothing.  A rescore never turns ``caught``, ``missed`` or
+``seen_other`` into ``blind`` or ``not_yet`` (raw events age out) without ``--replace-measured``.  The run's
+row is written last: step rows without it are an incomplete scoring.  One scorer at a time per run
+on a host, by a lock file beside the record.
 
 The settings are one YAML or JSON file::
 
     lake: {domain, warehouse, catalog, read_catalog, namespace, user, credential_file, ca_file}
     grace_minutes: 10          how long after a step a finding still counts
+    clock_slack_s: 5           how long before a step a finding still counts (0 to 60)
+    settle_minutes: 30         how long after that before a step is judged at all
     telemetry_host_column: agent_name
     max_rows: 20000            a read over this is an error, never a shorter answer
     deadline_s: 300            seconds one write may run
@@ -24,13 +29,17 @@ text: bounded, stripped of control characters, and written only as quoted litera
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
+import os
 import re
 import sys
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from getpass import getuser
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ..lake.ceiling import RedGrant, raw_query
@@ -40,7 +49,15 @@ from ..lake.errors import LakeError
 from ..lake.table_store import TableStore
 from ..risk.text import plain
 from .record import RecordError, RunRecord, load_record
-from .score import VERDICTS, ReadConfig, ScoreError, ScoreResult, StepVerdict, score_from_lake
+from .score import (
+    SILENT,
+    VERDICTS,
+    ReadConfig,
+    ScoreError,
+    ScoreResult,
+    StepVerdict,
+    score_from_lake,
+)
 
 __all__ = ["TABLES", "ResultStore", "Settings", "load_settings", "rule_command", "score_command"]
 
@@ -48,6 +65,7 @@ _TS, _STR, _INT, _LIST = "timestamp(6) with time zone", "varchar", "bigint", "ar
 KIND, TLP = "exercise", "red"
 CREDENTIAL_REF = "secret:exercise/lake-password"
 DEFAULT_USER = "analyzer:exercise"
+MEASURED = ("caught", "seen_other", "missed")
 MAX_ITEMS = 20  # detection ids and finding ids kept per step
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9T:._-]{0,63}\Z")
 _GRANT = RedGrant("exercise", "host names, times, detection ids and counts; read to score a drill")
@@ -65,7 +83,8 @@ TABLES: dict[str, tuple[tuple[str, str], ...]] = {
         ("technique", _STR), ("ability_id", _STR), ("ability_name", _STR), ("target", _STR),
         ("exec_status", _STR), ("started_at", _TS), ("finished_at", _TS), ("window_start", _TS),
         ("window_end", _TS), ("verdict", _STR), ("basis", _STR), ("detection_ids", _LIST),
-        ("finding_uids", _LIST), ("seconds_to_finding", _INT), ("scorer_version", _STR),
+        ("finding_uids", _LIST), ("seconds_to_finding", _INT), ("reason", _STR),
+        ("scorer_version", _STR),
         ("scored_at", _TS), ("tlp", _STR),
     ),
     "exercise_ruling": (
@@ -99,12 +118,16 @@ class ResultStore(TableStore):
         return [f"CREATE SCHEMA IF NOT EXISTS {self.write}.{self.namespace}", *super().ddl()]
 
     def replace_run(self, record: RunRecord, result: ScoreResult, now: datetime) -> None:
-        """This run's rows, instead of any an earlier scoring left.  The run's row goes last, so
-        a run that has one has all its steps."""
+        """This run's rows, instead of any an earlier scoring left.  The run's row goes first and
+        comes back last, so a run that has one has all its steps; each step's row is replaced on
+        its own, so a crash loses at most one."""
         where = f"WHERE run_id = {literal(record.run_id)}"
         self._run(f"DELETE FROM {self.table('exercise_run')} {where}")
-        self._run(f"DELETE FROM {self.table('exercise_step')} {where}")
         for step, v in zip(record.steps, result.steps, strict=True):
+            self._run(
+                f"DELETE FROM {self.table('exercise_step')} {where} "
+                f"AND step_no = {literal(step.step_no)}"
+            )
             self.insert(
                 "exercise_step",
                 {
@@ -119,6 +142,7 @@ class ResultStore(TableStore):
                     "finding_uids": [clean(x, 128) for x in v.finding_uids[:MAX_ITEMS]],
                     "seconds_to_finding": None if v.seconds_to_finding is None
                     else int(v.seconds_to_finding),
+                    "reason": clean(v.reason, 500),
                     "scorer_version": result.scorer_version, "scored_at": now,
                 },
             )  # fmt: skip
@@ -137,6 +161,23 @@ class ResultStore(TableStore):
             },
         )  # fmt: skip
 
+    def steps(self, run_id: str) -> dict[int, dict[str, Any]]:
+        """The step rows an earlier scoring left."""
+        rows = self._run(
+            "SELECT step_no, verdict, basis, detection_ids, finding_uids, seconds_to_finding "
+            f"FROM {self.table('exercise_step')} WHERE run_id = {literal(run_id)}"
+        )
+        return {int(r["step_no"]): dict(r) for r in rows}
+
+    def complete(self, run_id: str) -> bool:
+        """The run's own row is there: its last scoring was written to the end."""
+        return bool(
+            self._run(
+                f"SELECT run_id FROM {self.table('exercise_run')} "
+                f"WHERE run_id = {literal(run_id)} LIMIT 1"
+            )
+        )
+
     def has_step(self, run_id: str, step_no: int) -> bool:
         return bool(
             self._run(
@@ -153,6 +194,55 @@ class ResultStore(TableStore):
             "ORDER BY ruled_at"
         )
         return {int(r["step_no"]): dict(r) for r in rows}
+
+
+def _items(value: Any) -> tuple[str, ...]:
+    """A stored list, as the engine returns it (a list, or JSON text)."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    return tuple(str(x) for x in value or ())
+
+
+def keep_earlier(result: ScoreResult, earlier: Mapping[int, Mapping[str, Any]]) -> ScoreResult:
+    """A measurement is not replaced by the lack of one: ``caught``, ``seen_other`` and ``missed``
+    stay when the step would now be ``blind`` or ``not_yet``."""
+    steps = []
+    for v in result.steps:
+        old = earlier.get(v.step_no)
+        if old and old["verdict"] in MEASURED and v.verdict in ("blind", "not_yet"):
+            why = "the raw events are gone from the lake" if v.reason == SILENT else v.reason
+            v = replace(
+                v,
+                verdict=str(old["verdict"]),
+                basis=str(old["basis"] or ""),
+                detection_ids=_items(old["detection_ids"]),
+                finding_uids=_items(old["finding_uids"]),
+                seconds_to_finding=old["seconds_to_finding"],
+                reason=f"kept from an earlier scoring; now {v.verdict}: {why}",
+            )
+        steps.append(v)
+    return replace(result, steps=tuple(steps))
+
+
+class Busy(Exception):
+    """Another scorer holds the run."""
+
+
+@contextlib.contextmanager
+def _one_scorer(record_path: str, run_id: str) -> Iterator[None]:
+    path = Path(record_path).parent / f".{run_id}.score.lock"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Busy from None
+        yield
+    finally:
+        os.close(fd)
+
+
+INCOMPLETE = "the last scoring of run {} is incomplete: score it again"
 
 
 @dataclass(frozen=True)
@@ -177,10 +267,12 @@ def load_settings(path: str) -> Settings:
             telemetry_host_column=str(cfg.get("telemetry_host_column", "agent_name")),
             max_rows=int(cfg.get("max_rows", 20_000)),
             grace=timedelta(minutes=float(cfg.get("grace_minutes", 10))),
+            slack=timedelta(seconds=float(cfg.get("clock_slack_s", 5))),
+            settle=timedelta(minutes=float(cfg.get("settle_minutes", 30))),
         )
         earlier = timedelta(hours=float(cfg.get("earlier_hours", 24)))
         deadline = float(cfg.get("deadline_s", 300))
-    except (TypeError, ValueError, LakeError) as exc:
+    except (TypeError, ValueError, OverflowError, LakeError, ScoreError) as exc:
         raise ScoreError(f"settings: {exc}") from None
     if earlier <= timedelta(0):
         raise ScoreError("settings: earlier_hours is above 0")
@@ -233,6 +325,7 @@ def _row(record: RunRecord, v: StepVerdict, ruling: Mapping[str, Any] | None) ->
         "verdict": v.verdict,
         "basis": v.basis,
         "seconds_to_finding": v.seconds_to_finding,
+        "reason": clean(v.reason, 500),
         "detections": [clean(x, 128) for x in v.detection_ids[:MAX_ITEMS]],
         "ruling": None
         if ruling is None
@@ -248,12 +341,27 @@ def score_command(args: argparse.Namespace, *, clock: Callable[[], datetime] = _
     try:
         settings = load_settings(args.config)
         record = read_record(args.record)
-        lake = open_lake(settings)
-        result = score_from_lake(reader(lake), lake, settings.read, record)
-        store = open_store(settings)
-        store.ensure()
-        store.replace_run(record, result, clock())
-        rulings = store.rulings(record.run_id)
+        with _one_scorer(args.record, record.run_id):
+            lake = open_lake(settings)
+            now = clock()
+            result = score_from_lake(reader(lake), lake, settings.read, record, now=now)
+            store = open_store(settings)
+            store.ensure()
+            earlier = store.steps(record.run_id)
+            if earlier and not store.complete(record.run_id):
+                print(
+                    f"hnx exercise: {INCOMPLETE.format(record.run_id)}; doing so", file=sys.stderr
+                )
+            if not args.replace_measured:
+                result = keep_earlier(result, earlier)
+            store.replace_run(record, result, now)
+            rulings = store.rulings(record.run_id)
+    except Busy:
+        print(f"hnx exercise: another scorer is working on run {record.run_id}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"hnx exercise: refused: cannot lock beside the record: {exc}", file=sys.stderr)
+        return 2
     except ERRORS as exc:
         return failed(exc)
     rows = [_row(record, v, rulings.get(v.step_no)) for v in result.steps]
@@ -270,12 +378,12 @@ def score_command(args: argparse.Namespace, *, clock: Callable[[], datetime] = _
             f"{r['step']:<4} {r['technique']:10} {r['target']:15} {r['verdict']:10} "
             f"{r['basis']:7} {', '.join(r['detections'])}".rstrip()
         )
+        if r["reason"]:
+            print(f"     {r['reason']}")
         if r["ruling"]:
             said = r["ruling"]
             print(f"     ruled {said['verdict']} by {said['ruled_by']}: {said['reason']}")
     print(", ".join(f"{n} {v}" for v, n in counts.items()))
-    if counts["not_yet"]:
-        print("not_yet: the lake has not caught up; score this run again later")
     return 0
 
 
@@ -293,6 +401,9 @@ def rule_command(args: argparse.Namespace, *, clock: Callable[[], datetime] = _n
                 "(score the run first)",
                 file=sys.stderr,
             )
+            return 2
+        if not store.complete(args.run):
+            print(f"hnx exercise: refused: {INCOMPLETE.format(args.run)}", file=sys.stderr)
             return 2
         who = clean(getuser(), 64)
         store.insert(

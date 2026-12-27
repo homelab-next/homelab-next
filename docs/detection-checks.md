@@ -200,6 +200,8 @@ lake:                     # purple tables are written through catalog, events re
   catalog: lake
   credential_file: /etc/hnx-exercise/lake-password   # owner-only
 grace_minutes: 10         # how long after a step a finding still counts
+clock_slack_s: 5          # how long before a step it counts, for clocks that differ (0 to 60)
+settle_minutes: 30        # how long after the window before a step is judged
 ```
 
 ```
@@ -215,15 +217,22 @@ step technique  target          verdict    basis   detections
 |---|---|
 | `caught` | a finding named the technique (`exact`, or `related`: the same parent technique) |
 | `seen_other` | the host alerted, but nothing named the technique |
-| `missed` | the host was sending, and nothing alerted |
-| `blind` | the host sent nothing, so nothing can be judged |
-| `not_yet` | the findings have not reached the end of the step's window: score again later |
+| `missed` | the host was sending, also after the window, and nothing alerted |
+| `blind` | not measured, with the reason: the host sent nothing in the window or after it, the step did not finish, or the lake has the host under another form of its name |
+| `not_yet` | `settle_minutes` have not passed since the window's end: score again later |
 | `not_run` | the step did not run |
 
+Only `caught`, `seen_other` and `missed` are measurements. Every finding counts for one step: of
+the steps whose window covers it, the one naming its technique (exactly, else the same parent),
+else any; of several, the latest started. The guest's name and the sensor's name must be the same
+(case aside): `range-a` and `range-a.example.com` are not.
+
 The rows go to `purple.exercise_run` and `purple.exercise_step` (`kind: exercise`, TLP red), apart
-from the live tables. Scoring a run again replaces its rows. A lake that cannot be read gives no
-verdict (exit 100). Score a run soon: once the raw events have aged out of the lake, scoring it
-again reads an empty window. Score one run from one place at a time.
+from the live tables. Scoring a run again replaces its rows, but never turns `caught`,
+`seen_other` or `missed` into `blind` or `not_yet` (raw events age out of the lake) without
+`--replace-measured`. A lake that cannot be read gives no verdict (exit 100). A second scorer of the same run
+on the same host exits 1; do not score one run from two hosts at once. A run whose scoring broke
+off is reported as incomplete until it is scored again.
 
 A person can overrule, any time; the scorer's verdict stays beside the ruling:
 
@@ -242,13 +251,15 @@ hnx exercise propose --config exercise.yml --record ~/runs/RUN_ID.json --out ~/p
 ```
 
 ```
-step 2 T1057 missed: draft rule det:drill-t1057-1a2b3c4d-2, lint and fixtures passed (~/proposals/RUN_ID-step2)
+step 3 T1083 not measured, blind: the host sent no raw event in the step's window
+step 2 T1057 missed: draft rule det:drill-t1057-1a2b3c4d-2, lint and fixtures passed; read the files before sharing them (~/proposals/RUN_ID-step2)
 step 3 T1083 blind: telemetry fix (~/proposals/RUN_ID-step3)
 ```
 
 With no process event of the step in `soc.process_activity`, the proposal is a telemetry fix.
 Otherwise the folder holds a draft Sigma rule, must-fire fixtures (the step's events) and
-must-not-fire fixtures (the host's earlier ones), and `proposal.md` says whether lint and the
+must-not-fire fixtures (the earlier events of the host that the rule also matches, secrets
+replaced by `REDACTED`; one made-up event when none does), and `proposal.md` says whether lint and the
 fixture runner passed. The draft matches only what the drill ran. It is loaded nowhere: a person
 moves it into a detection root. The fixtures are lab data; read them before publishing anything.
 
