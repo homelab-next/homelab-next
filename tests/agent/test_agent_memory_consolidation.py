@@ -3,6 +3,7 @@
 write, expiry, the review queue and retraction through a transcript, on both backends.  A pass
 only suggests a correction, retirement, merge or demotion (the operator's answer of 2026-12-25)."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -93,10 +94,13 @@ class World:
         items = [item(n, "clear") for n in findings]
         pack, h = labelled_pack(items, profile=self.profile)
         out = self.store.apply_updates(self.profile, list(updates), pack=pack, pack_hash=h)
+        self.last_pack = h
         self.clock.tick()
         return out
 
-    def transcript(self, *, rendered=None, truncated=False, redacted=False, pairs=(), n=None):
+    def transcript(
+        self, *, rendered=None, truncated=False, redacted=False, pairs=(), n=None, pack_id=None
+    ):
         """A transcript of a run that finishes now: ``(uid number, record)``."""
         self.transcripts += 1
         n = n or self.transcripts
@@ -104,6 +108,7 @@ class World:
         return n, {
             "uid": uid(n),
             "run_id": f"run-{n}",
+            "pack_id": pack_id or digest_of_item(90_000 + n),
             "finished_at": self.clock.t.isoformat().replace("+00:00", "Z"),
             "truncated": truncated,
             "redacted": redacted,
@@ -145,7 +150,7 @@ class World:
         return self.entry(key)["rev"]
 
     def cursor(self, key=CURSOR_KEY):
-        scope = self.backend.load(self.profile["id"])["entries"].get(CONSOLIDATION, {})
+        scope = self.backend.load(self.profile["id"]).get("entries", {}).get(CONSOLIDATION, {})
         return scope.get(key, {}).get("value")
 
     def same(self, key, reason, **extra):
@@ -181,6 +186,11 @@ class World:
         row = next(r for r in self.review(tmp_path) if r["key"] == key)
         self.review(tmp_path, approve=[row])
         assert self.entry(key)["rung"] == "index"
+
+    def later(self):
+        """A write an hour and more ago: what an expiry sweep confirms against."""
+        self.run(up("add", f"later-{self.clock.t:%j%H}", "v", [uid(1)]))
+        self.clock.tick(hours=2)
 
     def shown(self):
         return {e["key"]: e["value"] for e in self.store.index_entries(self.profile)["entries"]}
@@ -525,6 +535,7 @@ def test_an_expired_hypothesis_leaves_every_block_at_once_then_is_retired(world)
     assert world.block() == {}
     assert world.store.read(world.profile, "analyst")["entries"] == {}
     assert world.entry("a")["status"] == "live"
+    world.later()
     assert world.store.expire(world.profile) == 1
     assert world.entry("a")["status"] == "retired" and world.entry("a")["expired"]
 
@@ -533,24 +544,36 @@ def test_an_expired_hypothesis_reverts_to_its_shadow(world):
     world.note("a", "A")
     world.run(up("replace", "a", "B", [uid(1)]))
     world.clock.tick(days=15)
-    world.consolidate()  # the platform expires after a pass applies
+    world.consolidate()  # its cursor write is a recorded time past the ttl
+    world.clock.tick(hours=2)
+    assert world.store.expire(world.profile) == 1
     e = world.entry("a")
     assert (e["status"], e["value"], e["rung"]) == ("live", "A", "note")
 
 
-def test_expiry_runs_in_batches_of_500_outside_the_caps(backend, monkeypatch):
-    w = World(backend, limits={"records": {"analyst": 1201}, "bytes": {"analyst": 4_000_000}})
+def test_expiry_takes_500_in_one_transaction_outside_the_caps(backend, monkeypatch):
+    w = World(backend, limits={"records": {"analyst": 1202}, "bytes": {"analyst": 4_000_000}})
     for start in range(0, 1201, 64):
         keys = range(start, min(start + 64, 1201))
         w.run(*[up("add", f"k-{i}", "v", [uid(1)]) for i in keys])
+    w.clock.tick(days=15)
+    w.later()
     calls = []
     real = backend.transact
     monkeypatch.setattr(backend, "transact", lambda *a: (calls.append(1), real(*a))[1])
-    w.clock.tick(days=15)
-    assert w.store.expire(w.profile) == 1201
-    assert len(calls) == 3
+    assert [w.store.expire(w.profile) for _ in range(4)] == [500, 500, 201, 0]
+    assert len(calls) == 4  # one for each sweep
     log = backend.load(w.profile["id"])["log"]
-    assert len(log) == 2402  # the scope is at its record cap, and expiry wrote past it
+    assert len(log) == 2403  # the scope is at its record cap, and expiry wrote past it
+
+
+def test_one_wrong_clock_retires_nothing(world):
+    world.run(up("add", "a", "A", [uid(1)]))
+    real = world.clock.t
+    world.clock.tick(days=400)  # one jump forward
+    assert world.store.expire(world.profile) == 0
+    world.clock.t = real
+    assert world.store.expire(world.profile) == 0 and set(world.block()) == {"a"}
 
 
 def test_migration_spreads_the_first_clocks_over_one_ttl(backend):
@@ -774,3 +797,143 @@ def test_the_review_commands_decision_is_scope_key_rev_and_digest(capsys):
     assert args.apply is False
     with pytest.raises(SystemExit):
         _parser().parse_args(["review", "p", "--reject", "analyst/a", "--state", "s.json"])
+
+
+def merge_into_index(w):
+    """A pass that keeps ``a`` as it is and merges ``b`` into it."""
+    return (
+        up("retire", "b", reason="merged", expect=w.rev("b")),
+        w.same("a", "merged"),
+    )
+
+
+def test_a_merge_that_adds_sources_to_an_index_entry_waits_for_review(world, tmp_path):
+    world.index(tmp_path)
+    world.index(tmp_path, "b", "B")  # equal rungs: a merge does not lower the survivor
+    before = world.entry("a")
+    closure = world.store.index_entries(world.profile)["entries"][0]["closure"]
+    world.consolidate(*merge_into_index(world))
+    e = world.entry("a")
+    assert (e["sources"], e["rung"]) == (before["sources"], "index")
+    [row] = [r for r in world.review(tmp_path) if r["key"] == "a"]
+    assert row["what"] == "merge" and row["to"] == "index" and len(row["closure"]) > len(closure)
+    world.review(tmp_path, approve=[row])
+    assert world.shown()["a"] == "A" and world.entry("a")["sources"] != before["sources"]
+
+
+def test_a_merge_of_nothing_writes_no_revision(world, tmp_path):
+    world.index(tmp_path)
+    world.note("c", "C")
+    for key in ("a", "c"):
+        rev = world.rev(key)
+        world.consolidate(world.same(key, "merged"))
+        assert world.rev(key) == rev
+
+
+def test_a_merge_cannot_take_an_index_entry_past_32_closure_identifiers(world, tmp_path):
+    world.index(tmp_path)
+    refused = None
+    for n in range(40):
+        world.index(tmp_path, f"b{n}", "B")
+        u = (up("retire", f"b{n}", reason="merged", expect=world.rev(f"b{n}")),)
+        u += (world.same("a", "merged"),)
+        try:
+            world.consolidate(*u)
+        except MemoryUpdateError as exc:
+            refused = exc.refusal
+            break
+        world.review(tmp_path, approve=world.review(tmp_path))
+    assert refused == "source"
+    closure = world.store.index_entries(world.profile)["entries"][0]["closure"]
+    assert len(closure) <= 32
+
+
+def test_a_waiting_suggestion_outlives_other_writes(world, tmp_path):
+    world.note("a", "A")
+    world.consolidate(up("retire", "a", reason="contradicted", expect=world.rev("a")))
+    [old] = world.review(tmp_path)
+    assert "changed_since" not in old
+    world.run(up("verify", "a", sources=[uid(1)]))
+    [row] = world.review(tmp_path)
+    assert row["what"] == "retirement" and row["changed_since"]["suggested_at_rev"] == old["rev"]
+    world.run(up("replace", "a", "B", [uid(1)]))
+    [row] = world.review(tmp_path)
+    assert row["current"] == "B" and row["value_digest"] == digest("B") != old["value_digest"]
+    with pytest.raises(MemoryAdminError, match="does not match"):
+        world.review(tmp_path, approve=[dict(row, value_digest=old["value_digest"])])
+    with pytest.raises(MemoryAdminError, match="does not match"):
+        world.review(tmp_path, approve=[old])
+
+
+def test_a_newer_suggestion_says_what_it_replaced(world, tmp_path):
+    world.index(tmp_path)
+    world.consolidate(up("retire", "a", reason="contradicted", expect=world.rev("a")))
+    world.consolidate(up("replace", "a", "B", reason="corrected", expect=world.rev("a")))
+    [row] = world.review(tmp_path)
+    assert row["what"] == "change" and row["replaces"]["what"] == "retirement"
+
+
+@pytest.mark.parametrize("status", ["deferred", "partial", "ok"])
+def test_only_a_completed_pass_moves_the_cursor(world, status):
+    pack, h = world.pass_pack([world.transcript()])
+    report = {
+        "pack_id": h,
+        "profile": world.profile["id"],
+        "status": status,
+        "summary": "one pass",
+        "cites": [{"source": "findings", "ref": "f1"}] if status != "deferred" else [],
+        "unknowns": [],
+        "memory_updates": [],
+    }
+    world.store.apply_report(world.profile, report, pack=pack, pack_hash=h)
+    assert (world.cursor() is not None) is (status == "ok")
+
+
+def test_the_run_that_wrote_a_hypothesis_does_not_confirm_it(world):
+    world.run(up("add", "a", "A", [uid(1)]))
+    confirm = up("verify", "a", reason="confirmed", expect=world.rev("a"))
+    world.refused("source", confirm, transcripts=[world.transcript(pack_id=world.last_pack)])
+    world.consolidate(confirm)
+
+
+def test_a_purged_proposal_cannot_be_approved(world, tmp_path):
+    world.note("a", "A")
+    world.consolidate(up("replace", "a", "PROPOSED", reason="corrected", expect=world.rev("a")))
+    world.admin().purge(world.profile["id"], digest("PROPOSED"), "leaked", by=operator(tmp_path))
+    [row] = world.review(tmp_path)
+    before = world.entry("a")
+    with pytest.raises(MemoryAdminError, match="purged"):
+        world.review(tmp_path, approve=[row])
+    assert world.entry("a") == before
+    assert world.review(tmp_path, reject=[row]) == []
+
+
+def test_review_end_to_end_through_the_command(tmp_path, monkeypatch, capsys):
+    from memory_admin_support import RUNTIME_UID, operators_file, trusted
+
+    from homelabnext.memory_admin import cli
+
+    w = World(FileBackend(tmp_path / "memory.json", deny_path=tmp_path / "memory-deny.json"))
+    w.note("a", "A")
+    w.consolidate(w.same("a", "promoted", kind="fact"))
+    monkeypatch.setattr(cli, "DEFAULT_OPERATORS", str(operators_file(tmp_path)))
+    # the state file is the agent runtime's, not the operator's: the test's uid owns both
+    monkeypatch.setattr(cli, "_owner", lambda path: RUNTIME_UID)
+    monkeypatch.setattr(cli, "check_root_owned", lambda *a, **k: [])
+    argv = ["review", w.profile["id"], "--state", str(tmp_path / "memory.json")]
+
+    def call(*extra):
+        with trusted(tmp_path):
+            code = cli.main([*argv, *extra])
+        out = capsys.readouterr()
+        return code, out
+
+    code, out = call()
+    [row] = json.loads(out.out)["pending"]
+    wanted = f"{row['scope']}/{row['key']}@{row['rev']}={row['value_digest']}"
+    code, out = call("--approve", wanted)  # without --apply it decides nothing
+    assert code == 0 and json.loads(out.out)["dry_run"] and w.shown() == {}
+    code, out = call("--approve", wanted, "--apply")
+    assert code == 0 and json.loads(out.out)["pending"] == [] and w.shown() == {"a": "A"}
+    code, out = call("--approve", wanted, "--apply")
+    assert code == 1 and "does not match" in out.err

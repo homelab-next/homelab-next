@@ -560,8 +560,9 @@ def assemble_pack(
     ``purpose``: ``"consolidate"`` for a memory-consolidation pass (ADR-0050 decision 2), recorded
     in the pack; the store takes the consolidation fields of an update only from such a pack.
     ``transcripts``: with that purpose, what platform code knows of each transcript the pack
-    renders as an input item: ``{uid, run_id, finished_at, truncated, redacted, rendered}`` and
-    optionally ``memory`` and ``pairs``, the last three being what that run's own pack rendered.
+    renders as an input item: ``{uid, run_id, pack_id, finished_at, truncated, redacted,
+    rendered}`` (``pack_id`` the hash of the pack that run ran on) and optionally ``memory`` and
+    ``pairs``, the last three being what that pack rendered.
     Recorded as the pack's ``transcripts`` block, never rendered into its text.
     """
     if now is not None and not callable(now):
@@ -847,7 +848,7 @@ def assemble_pack(
 
 
 _TRANSCRIPT_FIELDS = frozenset(
-    {"uid", "run_id", "finished_at", "truncated", "redacted", "rendered"}
+    {"uid", "run_id", "pack_id", "finished_at", "truncated", "redacted", "rendered"}
 )
 
 
@@ -871,6 +872,8 @@ def _transcripts(transcripts: Any, inputs: list[dict[str, Any]]) -> list[dict[st
         when = _parse_time(finished)
         if (
             not isinstance(t["run_id"], str)
+            or not isinstance(t["pack_id"], str)
+            or not DIGEST.fullmatch(t["pack_id"])
             or when is None
             or type(t["truncated"]) is not bool
             or type(t["redacted"]) is not bool
@@ -888,6 +891,7 @@ def _transcripts(transcripts: Any, inputs: list[dict[str, Any]]) -> list[dict[st
             "uid": t["uid"],
             "digest": held[t["uid"]],
             "run_id": t["run_id"],
+            "pack_id": t["pack_id"],
             "finished_at": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "truncated": t["truncated"],
             "redacted": t["redacted"],

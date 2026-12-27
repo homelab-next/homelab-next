@@ -1311,6 +1311,10 @@ def _step(entry: dict[str, Any] | None, rec: Mapping[str, Any]) -> dict[str, Any
         for name in cons.STATE_FIELDS:
             if rec.get(name) is not None:
                 out[name] = rec[name]
+    waiting = (entry or {}).get("suggestion")
+    decided = rec.get("by") and rec.get("reason") in ("approved", "rejected")
+    if waiting and "suggestion" not in out and not decided:  # only a person ends it
+        out["suggestion"] = waiting
     rejected = rec.get("rejected") or (entry or {}).get("rejected")
     if rejected:  # outlives a retire and a later add
         out["rejected"] = list(rejected)
@@ -1585,8 +1589,9 @@ class _Batch:
         sources: list[str],
         by_key: Mapping[tuple[str, str], list[Record]],
         deny: DenySet,
-    ) -> Record:
-        """``rec`` with its rung state, or the suggestion record it becomes."""
+    ) -> Record | None:
+        """``rec`` with its rung state, or the suggestion record it becomes; None when a pass's
+        update changes nothing."""
         check = self.check
         op = update["op"]
         value = update.get("value")
@@ -1630,6 +1635,7 @@ class _Batch:
                 t["truncated"],
                 t["redacted"],
                 frozenset({u, *check.aliases.get(u, ())}),
+                t["pack_id"],
             )
             for u in uids
             for t in (check.transcripts[u],)
@@ -1641,11 +1647,14 @@ class _Batch:
             frozenset(prior[-1]["closure"] if prior and cur is not None else ()),
             len(rec["closure"]),
             self.floor,
+            written_by=frozenset(p for r in prior for p in _pack_ids(r)),
             at=self.at,
             live_only=live_only,
             auto_promote=bool(self.block["auto_promote"])
             and self.profile.get("reads_untrusted", True) is False,
         )
+        if proposal.state is None and proposal.suggest is None:
+            return None
         self.cited.update(dict.fromkeys(uids))
         reason = update["consolidation_reason"]
         said = {"consolidation_reason": reason}
@@ -1672,7 +1681,14 @@ class _Batch:
             "tlp": rec["tlp"],
             "pack_id": check.pack_id,
             "live_only": live_only,
+            "at_rev": out["rev"],
+            "base": {"value_digest": cons.digest(cur.get("value") or ""), "rung": cons.rung(cur)},
         }
+        old = cur.get("suggestion")
+        if old:  # the newer one says what it replaced
+            out["suggestion"]["replaces"] = {
+                f: old[f] for f in ("what", "value_digest", "reason", "at_rev")
+            }
         self.suggested += 1
         self.withdrawal |= cons.is_withdrawal(_step(dict(cur), out))
         return out
@@ -1876,6 +1892,8 @@ def _apply(
                     problems.append(f"{where}: {refused.problem}")
                     kinds.append(refused.kind)
                     continue
+                if rec is None:  # it changes nothing: no revision
+                    continue
                 entry = _step(cur, rec)
             if verifier is not None and rec["op"] in REASSERTING:
                 request = VerifyRequest(
@@ -2056,7 +2074,15 @@ def _expire(
     stored: Stored, profile: VerifiedProfile, ttl: timedelta, now: str, deny: DenySet
 ) -> int:
     """Append, in place, the expiry records of up to
-    :data:`~homelabnext.agent.consolidation.EXPIRY_BATCH` expired hypotheses."""
+    :data:`~homelabnext.agent.consolidation.EXPIRY_BATCH` expired hypotheses.
+
+    A clock that jumped forward must retire nothing, so a hypothesis goes only if it had also
+    expired at the newest time the log recorded at least
+    :data:`~homelabnext.agent.consolidation.EXPIRY_CONFIRM` before ``now``."""
+    before = _stamp(_parse(now) - cons.EXPIRY_CONFIRM)
+    witness = max((r["at"] for r in stored["log"] if r["at"] <= before), default=None)
+    if witness is None:
+        return 0
     entries: Memory = stored["entries"]
     start = cons.marker(entries)
     due = [
@@ -2064,7 +2090,7 @@ def _expire(
         for scope in sorted(entries)
         if cons.consolidated(profile, scope)
         for key, e in sorted(entries[scope].items())
-        if cons.expired(e, scope, key, start, ttl, now)
+        if cons.expired(e, scope, key, start, ttl, witness)
     ][: cons.EXPIRY_BATCH]
     if not due:
         return 0
@@ -2280,15 +2306,27 @@ def pending_revisions(stored: Mapping[str, Any]) -> list[dict[str, Any]]:
             row: dict[str, Any] = {"scope": scope, "key": key, "rev": e["rev"]}
             if s:
                 proposed = None if s["op"] == "retire" else s.get("value", current)
+                base, to = s["base"], s["rung"]
+                if cons.rung(e) != base["rung"]:  # never raise an entry that fell meanwhile
+                    to = min((to, cons.rung(e)), key=("hypothesis", "note", "index").index)
                 row.update(
                     what=s["what"],
-                    value_digest=s["value_digest"],
+                    # a change binds the value it proposes; the others, the value they act on
+                    value_digest=s["value_digest"]
+                    if s["what"] == "change"
+                    else cons.digest(current or ""),
                     reason=s["reason"],
-                    to=s["rung"],
+                    to=to,
                     sources=list(s["sources"]),
-                    closure=list(s["closure"]),
+                    closure=_union(last[(scope, key)]["closure"], s["closure"]),
                     tlp=str(tlp.strictest([e["tlp"], s["tlp"]])),
                 )
+                if e["rev"] != s["at_rev"]:
+                    row["changed_since"] = {"suggested_at_rev": s["at_rev"], **base}
+                if "replaces" in s:
+                    row["replaces"] = dict(s["replaces"])
+                if s["what"] == "change" and "value" not in s:
+                    row["purged"], proposed = True, None
                 if e.get("pending"):  # a suggestion replaces what was pending
                     row["drops_pending"] = True
             else:
@@ -2354,6 +2392,9 @@ def operator_review(
         rev = max(cur["rev"], high.get(scope, 0)) + 1
         s = cur.get("suggestion")
         if approved:
+            if row.get("purged"):
+                raise ReviewError(["the proposed value was purged, so there is nothing to "
+                                   "approve: reject it"], "deny")  # fmt: skip
             closure = row["closure"]
             if deny.reaches(closure) or transcript_denied(stored["exposure"], closure, deny):
                 raise ReviewError(["a pending revision rests on a retracted source; reject it"],
@@ -2410,7 +2451,7 @@ def _approval(
     said = {"consolidation_reason": s["reason"]}
     common = {
         "sources": list(s["sources"]),
-        "closure": list(s["closure"]),
+        "closure": list(row["closure"]),
         "tlp": row["tlp"],
         "checked": True,
     }
@@ -2422,10 +2463,10 @@ def _approval(
         return rec
     value = s.get("value", cur.get("value"))
     rec = _record(at, scope, key, "replace", rev, value, s["pack_id"], keep_value=True)
-    state: dict[str, Any] = {"rung": s["rung"]}
-    if s["rung"] == "index":
+    state: dict[str, Any] = {"rung": row["to"]}
+    if row["to"] == "index":
         state["kind"] = cur.get("kind")
-    if s["rung"] == "hypothesis":
+    if row["to"] == "hypothesis":
         state["hyp_since"] = cur.get("hyp_since") if cons.rung(cur) == "hypothesis" else at
         if cons.rung(cur) == "hypothesis" and cur.get("shadow"):
             state["shadow"] = cur["shadow"]
@@ -2609,8 +2650,11 @@ class MemoryStore:
         pack_hash: str | None = None,
         pack_id: str | None = None,
         unchecked: bool = False,
+        completed: bool = True,
     ) -> dict[str, Any]:
         """Validate and apply ``updates`` for ``profile``; all or nothing (but see ``dropped``).
+        ``completed=False``, or a deferred pack, is a pass that did not finish: its cursor does
+        not move.
 
         Returns only what the batch touched, filtered by the writer's own ceiling
         (:func:`read_ceiling`), so a write result is never a way round a withheld read:
@@ -2667,7 +2711,8 @@ class MemoryStore:
             raise MemoryUpdateError([*verify, "nothing was applied"])
         check = self._check(profile, updates, pack, pack_hash, pack_id, unchecked)
         unsourced = {(u["scope"], u["key"]) for u in updates if not u.get("sources")}
-        if not updates and not passing:
+        completed = completed and (pack or {}).get("status") != "deferred"
+        if not updates and not (passing and completed):
             return {"revs": {}, "unsourced": [], "withheld": 0, "dropped": []}
         result: dict[str, Any] = {}
 
@@ -2906,7 +2951,13 @@ class MemoryStore:
         ]
         if reserved:
             raise MemoryUpdateError(reserved)
-        return self.apply_updates(profile, report["memory_updates"], pack=pack, pack_hash=pack_hash)
+        return self.apply_updates(
+            profile,
+            report["memory_updates"],
+            pack=pack,
+            pack_hash=pack_hash,
+            completed=report["status"] == "ok",
+        )
 
     def read(
         self,
@@ -3109,14 +3160,16 @@ class MemoryStore:
 
     def expire(self, profile: VerifiedProfile) -> int:
         """Platform code: retire ``profile``'s expired hypotheses, or revert each that has a
-        shadow to it, :data:`~homelabnext.agent.consolidation.EXPIRY_BATCH` to a transaction;
-        returns how many.  Nothing for a profile without ``memory_consolidation``.  These
-        writes count against no cap."""
+        shadow to it, in one transaction of at most
+        :data:`~homelabnext.agent.consolidation.EXPIRY_BATCH`; returns how many, and the next
+        call takes the rest.  An expiry must show in the store's own recorded times an hour
+        ago or more too (:func:`_expire`), so one wrong clock retires nothing.  Nothing for a
+        profile without ``memory_consolidation``.  These writes count against no cap."""
         owner, _ = _identity(profile)
         if not cons.enabled(profile):
             return 0
         ttl = cons.duration(profile["memory_consolidation"]["hypothesis_ttl"])
-        total, done = 0, [0]
+        done = [0]
 
         def fn(raw: Any, deny: Deny) -> Stored:
             now = _stamp(self._now())
@@ -3125,12 +3178,9 @@ class MemoryStore:
             done[0] = _expire(stored, profile, ttl, now, denies)
             return stored
 
-        while self._backend.load(owner):
+        if self._backend.load(owner):
             self._backend.transact(owner, fn)
-            total += done[0]
-            if done[0] < cons.EXPIRY_BATCH:
-                break
-        return total
+        return done[0]
 
     def _bookkeeping(self, profile: VerifiedProfile, owner: str) -> Mapping[str, Any]:
         if not cons.enabled(profile):

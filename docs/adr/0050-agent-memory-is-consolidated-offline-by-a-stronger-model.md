@@ -668,4 +668,11 @@ Where step 3 differs from the text above:
   first pass's time. Both are written in the batch's own transaction.
 - **Not called yet.** `agent.memory.consolidated` is emitted from step 7. The store returns the
   counts it needs.
-
+- **Suggestions wait.** Only an operator's decision or a newer suggestion ends one. A merge that
+  adds sources to an index entry is one too, so an approved entry changes only by a review.
+- **Another run confirms.** A pass's pack records each transcript's own pack hash, and a run whose
+  pack wrote the entry does not confirm it.
+- **Expiry** retires at most 500 in one transaction per sweep, not every due batch at once, and only
+  what had also expired at a time the log recorded an hour or more before. An entry therefore
+  outlives its ttl until the store is written to again, hidden from every memory block meanwhile.
+- **The cursor** moves only for a pass whose report is `ok`.

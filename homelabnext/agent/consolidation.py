@@ -28,6 +28,8 @@ CURSOR_KEY, MIGRATED_KEY = "through", "migrated"
 INDEX_MAX_CLOSURE = 32
 #: the most characters of a topic's summary line (ADR-0032's level 0)
 SUMMARY_MAX = 160
+#: how long before now the store's own record must already show a hypothesis expired
+EXPIRY_CONFIRM = timedelta(hours=1)
 #: expired hypotheses retired in one transaction
 EXPIRY_BATCH = 500
 #: what a record and an entry of consolidated memory carry beside ADR-0037's fields
@@ -129,7 +131,7 @@ def is_withdrawal(entry: Mapping[str, Any]) -> bool:
     s = entry.get("suggestion")
     if not s or entry.get("rung") != "index":
         return False
-    return s["op"] == "retire" or s.get("value_digest") == digest(entry.get("value") or "")
+    return s["what"] in ("retirement", "demotion")
 
 
 def is_pending(entry: Mapping[str, Any]) -> bool:
@@ -153,11 +155,12 @@ class Cite:
     truncated: bool
     redacted: bool
     names: frozenset[str]  # its identity and its aliases
+    pack_id: str  # the pack its run ran on: a run that wrote the key does not confirm it
 
 
 def carry(cur: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The state a value-preserving write of ``cur`` keeps.  A suggestion is dropped by any
-    write (its head moved); a pending promotion is kept."""
+    """The state a value-preserving write of ``cur`` keeps.  A waiting suggestion is not
+    listed here: the fold keeps it until an operator decides it."""
     out = {f: cur[f] for f in _KEPT if cur and cur.get(f) is not None}
     if cur and cur.get("pending"):
         out["pending"] = cur["pending"]
@@ -209,7 +212,8 @@ _RUNGS = ("hypothesis", "note", "index")
 @dataclass(frozen=True)
 class Proposal:
     """What a pass's update comes to: ``state`` of a record to append, or ``suggest``, what is
-    stored for the operator instead (``{op, value?, value_digest, rung, kind?}``)."""
+    stored for the operator instead (``{op, value?, value_digest, rung, kind?}``).  Neither:
+    the update changes nothing and writes no revision."""
 
     state: dict[str, Any] | None = None
     suggest: dict[str, Any] | None = None
@@ -228,6 +232,7 @@ def pass_write(
     closure_after: int,
     merged_floor: str | None,
     *,
+    written_by: frozenset[str],
     at: str,
     live_only: bool,
     auto_promote: bool,
@@ -311,7 +316,11 @@ def pass_write(
         if not later:
             raise Refusal("a confirmation cites a run that finished after the hypothesis was "
                           "written", "source")  # fmt: skip
-        fresh = [c for c in later if not c.names & closure_before]
+        others = [c for c in later if c.pack_id not in written_by]
+        if not others:
+            raise Refusal("a confirmation needs another run than one that wrote the entry",
+                          "source")  # fmt: skip
+        fresh = [c for c in others if not c.names & closure_before]
         if not fresh:
             raise Refusal("a confirmation may not rest on a transcript the entry already holds",
                           "source")  # fmt: skip
@@ -357,4 +366,11 @@ def pass_write(
     check_rung(result)
     if result != now_rung:
         return suggest("demotion", current, result)
+    if merged_floor is None or closure_after <= len(closure_before):
+        return Proposal()  # nothing was merged into it: no revision
+    if now_rung == "index":  # an approved entry changes only by a review, sources included
+        if closure_after > INDEX_MAX_CLOSURE:
+            raise Refusal(f"an index entry holds at most {INDEX_MAX_CLOSURE} closure "
+                          "identifiers", "source")  # fmt: skip
+        return suggest("merge", current, "index")
     return Proposal(state=carry(cur) or {"rung": now_rung})

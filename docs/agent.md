@@ -1121,20 +1121,27 @@ In an opted-in profile's own scopes:
   entry's `shadow`.
 - **The pass only suggests** (the operator's answer of 2026-12-25). It adds hypotheses, confirms
   one as a note from a later transcript, and proposes a promotion. A correction, retirement, merge
-  or demotion is stored beside the entry as a suggestion and changes nothing.
+  or demotion is stored beside the entry as a suggestion and changes nothing. So is a merge that
+  adds sources to an index entry. A merge that changes nothing writes no revision. A run that
+  wrote an entry cannot be what confirms it.
+- **A suggestion waits** until the operator decides it or a newer one replaces it, which says
+  what it replaced. Other writes keep it; the review then shows that the entry changed.
 - **Review.** `hnx agent memory review OWNER` lists promotions and suggestions.
   `--approve scope/key@rev=sha256:… --apply` decides them, `--reject` refuses them for good.
   At most `max_pending` changes of the index wait at once; past that a pass is refused and the
   operator paged.
 - **Expiry.** A hypothesis older than `hypothesis_ttl` leaves every memory block at once and is
-  retired after the next pass, or goes back to its shadow. `MemoryStore.expire` does the same.
+  retired after a later pass, or goes back to its shadow. `MemoryStore.expire` does the same, at
+  most 500 in one call. It retires only what had also expired at a time the store recorded an
+  hour or more before, so one wrong clock retires nothing.
   Entries from before the opt-in start their clocks at the first pass, spread over one ttl.
 - **What may be shown.** `MemoryStore.index_entries` returns approved index entries only.
 - **Retraction** follows the transcripts a pass cited, and undoes a retirement that rested on a
   retracted one where the old value is still held and clean.
 
 A pass report is applied with `MemoryStore.apply_report` like any other. Its pack also records,
-for each transcript, what that run had rendered (`assemble_pack(..., transcripts=)`).
+for each transcript, that run's pack hash and what it had rendered
+(`assemble_pack(..., transcripts=)`). Only a report with status `ok` moves the pass's cursor.
 
 ## Prompt templates (G-01)
 
