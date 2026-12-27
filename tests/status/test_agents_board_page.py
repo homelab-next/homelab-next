@@ -61,7 +61,9 @@ def test_every_file_is_served_with_the_boards_policy(served):
     for route, name in boardpage.ROUTES.items():
         code, headers, body = request(served, route, headers=AUTHORIZED)
         headers = {k.lower(): v for k, v in headers.items()}
-        assert code == 200 and body == (BOARD / name).read_bytes(), route
+        # the board's own style also styles the hub's way back to the phone app
+        more = webapp.BACK_CSS.encode() if name == "app/own.css" else b""
+        assert code == 200 and body == (BOARD / name).read_bytes() + more, route
         assert headers["content-type"] == boardpage.FILES[name]
         assert headers["cache-control"] == "no-store"
         assert headers["x-content-type-options"] == "nosniff"

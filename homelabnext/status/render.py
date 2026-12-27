@@ -289,6 +289,7 @@ border-bottom:1px solid var(--line)}.board{grid-auto-flow:row;grid-auto-columns:
 .hrail{grid-template-columns:repeat(2,minmax(0,1fr))}.track{flex-wrap:wrap;row-gap:.5rem}.stn{flex:1 0 24%}.lrow{grid-template-columns:1fr}
 .hudp nav{display:flex}}
 """
+_CSS += webapp.BACK_CSS
 
 
 #: logical ids that always have a page (a capability has one only when it is a conformance

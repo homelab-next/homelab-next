@@ -517,6 +517,14 @@ link none of it. Its name and the word under its icon are the hub's own (`app` i
 [the phone app](#the-phone-app)). Installing on Android makes the browser build a small package
 through its vendor, so assume the app's name, icon and address leave the device; no hub data does.
 
+An installed app has no browser bar. So on a hub with the phone app, every page a signed-in person
+reaches starts with **Back to the app** (`/app`), fixed at the top, shown only in an installed app
+(or full screen) and in a window of at most 700px; no script is involved. A bare error that a
+browser would show as its whole window (a refused form, an address that is gone) is put into the
+hub's page for such a reader, so it has the link too. The public page, written files and a hub
+without the phone app have none. Data and file addresses (`/status.json`, the exports) are as they
+were: the phone's own Back leaves them.
+
 ## 5. Events and the graph
 
 `homelabnext.status.observed` (`schemas/events/status.observed.schema.json`) carries one
