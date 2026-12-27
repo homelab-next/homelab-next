@@ -268,7 +268,7 @@ def test_the_harness_config_gives_sessions_only_the_pid_directory(tmp_path):
     assert cfg["http_addr"].startswith(harness.LOOPBACK + ":")
     # the API's authentication is on; the controller gets the digest, and no session the token
     assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(tmp_path / "api-tokens.yaml")}
-    token = harness.api_token(tmp_path)
+    token = harness.caller_token(tmp_path)
     [caller] = yaml.safe_load((tmp_path / "api-tokens.yaml").read_text())["tokens"]
     assert caller["sha256"] == hashlib.sha256(token.encode()).hexdigest() and len(token) == 64
     assert harness.TOKEN_ENV not in cfg["runner"]["env_allowlist"]
@@ -453,7 +453,7 @@ def test_a_run_whose_stop_fails_says_so_in_one_line(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(harness, "write_config", lambda work, port: None)
     monkeypatch.setattr(harness, "free_port", lambda: 0)
     monkeypatch.setattr(harness, "start", lambda work: (work / "endpoint").write_text("http://x\n"))
-    monkeypatch.setattr(harness, "api_token", lambda work: "a-token")
+    monkeypatch.setattr(harness, "caller_token", lambda work: "a-token")
     monkeypatch.setattr(harness, "open_api", lambda url: None)
 
     def stuck(work):

@@ -99,7 +99,7 @@ def live_controller(binary: Path, work: Path, **kw: Any) -> Iterator[adapter.Con
     subject = adapter.Controller(
         url,
         profiles_dir=work / "profiles",
-        token=lambda: harness.api_token(work),
+        token=lambda: harness.caller_token(work),
         **{"poll": 0.05, "wait_floor": 0, **kw},
     )
     try:

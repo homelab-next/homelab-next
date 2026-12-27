@@ -256,8 +256,9 @@ def _totals(path: Path) -> tuple[dict[str, int], dict[str, int]]:
 
 def _open_own(path: Path, flags: int) -> int:
     """``path`` opened, or OSError when it is a link or no plain file: the folder's group can put
-    a link there, and what follows would change the mode and group of the file it names."""
-    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, SHARED_MODE)
+    a link there, and what follows would change the mode and group of the file it names.  A new
+    file is its owner's alone until :func:`_share` gives it to the group."""
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
         os.close(fd)

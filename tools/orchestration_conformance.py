@@ -107,7 +107,7 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
     token = work / "api.token"
     token.write_text(secrets.token_hex(32) + "\n", encoding="ascii")
     token.chmod(0o600)
-    digest = hashlib.sha256(api_token(work).encode()).hexdigest()
+    digest = hashlib.sha256(caller_token(work).encode()).hexdigest()
     caller = {"caller": "conformance", "sha256": digest, "scopes": ["jobs", "admin"]}
     tokens = work / "api-tokens.yaml"
     tokens.write_text(json.dumps({"tokens": [caller]}) + "\n", encoding="ascii")
@@ -184,7 +184,7 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
     return path
 
 
-def api_token(work: Path) -> str:
+def caller_token(work: Path) -> str:
     return (work / "api.token").read_text(encoding="ascii").strip()
 
 
@@ -469,7 +469,7 @@ def cmd_run(
     try:
         start(work)
         url = (work / "endpoint").read_text(encoding="ascii").strip()
-        token = api_token(work)
+        token = caller_token(work)
         if (why := open_api(url)) is not None:
             print(f"orchestration-conformance: {why}", file=sys.stderr)
             return 1
