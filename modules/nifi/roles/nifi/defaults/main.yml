@@ -59,6 +59,14 @@ nifi_object_store_id: object-store
 nifi_s3_url: ""
 nifi_catalog_id: lake-catalog
 nifi_catalog_url: ""
+# For a catalog that takes an OpenID provider's tokens (client credentials): OFF while the client id is empty. The token
+# address (https; plain http only to this machine), the client id and the secret reference go together. Flows then read
+# them as parameters for their REST catalog service (README, "A catalog with a sign-in").
+nifi_catalog_token_url: ""
+nifi_catalog_client_id: ""
+nifi_catalog_client_secret_ref: ""
+# empty: "catalog", the scope NiFi's catalog service asks for by default
+nifi_catalog_client_scope: ""
 nifi_query_id: lake-query
 nifi_query_url: ""
 nifi_events_id: events

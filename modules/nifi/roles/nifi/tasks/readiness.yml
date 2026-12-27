@@ -17,12 +17,36 @@
         status_code: [200, 403]
         timeout: "{{ nifi_health_timeout | int }}"
       changed_when: false
+    - name: Sign in to the catalog's OpenID provider (only with a catalog sign-in)
+      ansible.builtin.uri:
+        url: "{{ nifi_catalog_token_url }}"
+        method: POST
+        body_format: form-urlencoded
+        body: >-
+          {{ {'grant_type': 'client_credentials', 'client_id': nifi_catalog_client_id,
+              'client_secret': lookup('hnx_secret', nifi_catalog_client_secret_ref),
+              'scope': nifi_catalog_client_scope if nifi_catalog_client_scope != '' else 'catalog'} }}
+        return_content: true
+        follow_redirects: none
+        use_proxy: false
+        timeout: "{{ nifi_health_timeout | int }}"
+      register: nifi_catalog_token
+      changed_when: false
+      check_mode: false
+      when: nifi_catalog_client_id != ''
+      no_log: true
     - name: The catalog answers its config
       ansible.builtin.uri:
+        headers: >-
+          {{ {'Authorization': 'Bearer ' ~ nifi_catalog_token.json.access_token} if nifi_catalog_client_id != '' else {} }}
         url: "{{ nifi_catalog_endpoint }}{{ nifi_catalog_path }}/v1/config?warehouse={{ nifi_warehouse | urlencode }}"
         status_code: 200
+        # with a token in the header: straight to the catalog, to no proxy and no other address
+        use_proxy: "{{ nifi_catalog_client_id == '' }}"
+        follow_redirects: "{{ 'safe' if nifi_catalog_client_id == '' else 'none' }}"
         timeout: "{{ nifi_health_timeout | int }}"
       changed_when: false
+      no_log: "{{ nifi_catalog_client_id != '' }}"
     # Events are on only when nifi_events_url names an HTTP forwarder; the bus row alone (a bus
     # that listens on its own host) is not something NiFi publishes to, so it is not waited for.
     - name: Events are off (no forwarder address), so the bus is not waited for

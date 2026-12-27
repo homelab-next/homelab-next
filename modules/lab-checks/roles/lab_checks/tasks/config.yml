@@ -64,6 +64,37 @@
   no_log: true
   when: lab_checks_ca_ref != ''
 
+- name: Write what the lake-table probes sign in with (only with a catalog client)
+  when: lab_checks_catalog_client_id != ''
+  block:
+    - name: Write the catalog client's secret (owner-only)
+      ansible.builtin.copy:
+        content: "{{ lookup('hnx_secret', lab_checks_catalog_client_secret_ref) | trim }}\n"
+        dest: "{{ lab_checks_signin_file }}"
+        owner: "{{ lab_checks_owner }}"
+        group: "{{ lab_checks_owner_group }}"
+        mode: "0400"
+      no_log: true
+    - name: Write the sign-in's settings (no secret in them)
+      ansible.builtin.copy:
+        content: >
+          {{ {'token_url': lab_checks_catalog_token_url, 'client_id': lab_checks_catalog_client_id,
+              'secret_file': lab_checks_signin_file, 'scope': lab_checks_catalog_client_scope,
+              'audience': lab_checks_catalog_client_audience,
+              'ca_file': lab_checks_ca_file if lab_checks_ca_ref != '' else ''} | to_nice_json }}
+        dest: "{{ lab_checks_signin_config }}"
+        owner: "{{ lab_checks_owner }}"
+        group: "{{ lab_checks_owner_group }}"
+        mode: "0644"
+      no_log: true
+
+- name: Remove the catalog sign-in when there is none
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ lab_checks_signin_config }}", "{{ lab_checks_signin_file }}"]
+  when: lab_checks_catalog_client_id == ''
+
 # the register is checked on the host BEFORE the unit can run it: a register that does not validate would
 # otherwise be found at the first hourly run, as a fatal exit 2 nobody is paged for
 - name: Stage the register beside its final name

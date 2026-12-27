@@ -34,6 +34,13 @@
     label: "{{ item.key }}"
   no_log: true
 
+# NiFi's catalog service takes the client id as a sensitive property, which reads a sensitive parameter only
+- name: Add the catalog client's id to the sensitive values (only with a catalog sign-in)
+  ansible.builtin.set_fact:
+    nifi_sensitive_values: "{{ nifi_sensitive_values | combine({'HNX_LAKE_CATALOG_CLIENT_ID': nifi_catalog_client_id}) }}"
+  when: nifi_catalog_client_id != ''
+  no_log: true
+
 - name: Read the credentials the service is given in its environment
   ansible.builtin.set_fact:
     nifi_secret_env:

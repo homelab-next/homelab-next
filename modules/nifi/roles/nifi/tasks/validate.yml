@@ -13,6 +13,15 @@
       - nifi_single_user_name is match(nifi_user_pattern)
       - nifi_warehouse is match(nifi_warehouse_pattern)
       - nifi_catalog_path is match(nifi_catalog_path_pattern)
+      # the catalog sign-in: the token address, the client id and the secret reference together
+      - >-
+        [nifi_catalog_token_url, nifi_catalog_client_id, nifi_catalog_client_secret_ref]
+        | select('equalto', '') | list | length in [0, 3]
+      - nifi_catalog_token_url == '' or nifi_catalog_token_url is match(nifi_private_url_pattern)
+      - nifi_catalog_client_id == '' or nifi_catalog_client_id is match('^[A-Za-z0-9._@-]{1,128}\Z')
+      - nifi_catalog_client_secret_ref == '' or nifi_catalog_client_secret_ref is match(nifi_ref_pattern)
+      - nifi_catalog_client_scope is match('^([A-Za-z0-9._:/-]+( [A-Za-z0-9._:/-]+)*)?\Z')
+      - nifi_catalog_client_id == '' or nifi_extra_parameters.keys() | intersect(nifi_catalog_parameter_names) | length == 0
       - nifi_region is match(nifi_region_pattern)
       - >-
         [nifi_object_store_id, nifi_catalog_id, nifi_query_id, nifi_events_id]
@@ -82,7 +91,8 @@
       (not all interfaces), a port, a container uid and gid of 1000 or more (the image's own is 1000), the sign-in single-user
       or oidc (oidc with its issuer https URL, client id and initial administrator), the warehouse
       s3://<bucket>/, an S3 region, eleven distinct secret: references, extra parameters named HNX_*
-      with distinct secret references, a registry repository given whole or not at all (https URL,
+      with distinct secret references, a catalog sign-in that is a token address over https, a client id
+      and a secret reference (all or none; its parameter names then not repeated), a registry repository given whole or not at all (https URL,
       owner, repository), absolute canonical directories, a heap like 2g with a container limit at
       least 1 GB above it, and a provenance age like 30 days and size like 10 GB
   tags: [health, backup, restore, export, upgrade]

@@ -88,6 +88,30 @@ The Iceberg writer in a flow uses the REST catalog service at `#{HNX_LAKE_CATALO
 settings above. The lake key may be the object store's own (the same value as its access key) or a
 key limited to the lake's writers; the secret names are this module's own either way.
 
+### A catalog with a sign-in (off by default)
+
+```yaml
+nifi_catalog_token_url: https://idp.example.com/realms/lab/protocol/openid-connect/token
+nifi_catalog_client_id: lake-catalog-nifi
+nifi_catalog_client_secret_ref: secret:nifi/catalog-client-secret
+nifi_catalog_client_scope: lake-catalog   # empty: catalog
+```
+
+The three first settings go together. The token address is https (plain http only to this machine),
+and so must the catalog's address be: a token is not sent over plain http. `readiness` then signs in
+with this client before it asks the catalog for its config. Flows get four more parameters
+(`HNX_LAKE_CATALOG_TOKEN_URL` and `HNX_LAKE_CATALOG_SCOPE`; sensitive: `HNX_LAKE_CATALOG_CLIENT_ID`
+and `HNX_LAKE_CATALOG_CLIENT_SECRET`).
+
+**The role does not change a flow.** In the flow's
+[REST catalog service](https://nifi.apache.org/components/org.apache.nifi.services.iceberg.catalog.RESTIcebergCatalog/)
+set Authentication Strategy `OAuth 2.0`, Authorization Server URI `#{HNX_LAKE_CATALOG_TOKEN_URL}`,
+Authorization Grant Type `Client Credentials`, Client ID `#{HNX_LAKE_CATALOG_CLIENT_ID}`, Client Secret
+`#{HNX_LAKE_CATALOG_CLIENT_SECRET}` and Access Token Scopes `#{HNX_LAKE_CATALOG_SCOPE}`. NiFi then asks
+for the token itself and keeps it in memory. The service has no audience setting: have the provider put
+the catalog's audience in the token (for example through the scope). The container must trust the
+certificates of the provider and of the catalog.
+
 ## Flows as code
 
 A **Git flow registry client** (`nifi_registry_name`) is created, updated or removed to match
@@ -188,7 +212,8 @@ the secret store). The one-off `export` hook above (flow definitions through the
 2. Secrets in the store, by name (how to generate each is in the pull request that added this module):
    `nifi/tls-cert`, `nifi/tls-key`, `nifi/ca`, `nifi/store-password`, `nifi/sensitive-props-key`,
    `nifi/single-user-password`, `nifi/s3-access-key`, `nifi/s3-secret-key`, `nifi/events-token`; with oidc
-   `nifi/oidc-client-secret` and `nifi/api-token`; with a registry repository `nifi/registry-token`.
+   `nifi/oidc-client-secret` and `nifi/api-token`; with a registry repository `nifi/registry-token`; with a catalog sign-in
+   `nifi/catalog-client-secret`.
 3. The certificate must be for the row's internal name (and the guest's address when hooks use it).
 4. The guest's NIC firewall: 9443 from the operator zone and the status hub; nothing else inbound.
 5. DNS record for the internal name; the status hub's `dataflow-status` source (kind `poll-nifi`,
