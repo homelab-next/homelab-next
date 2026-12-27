@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to backup (the journal is a few days of working state; the rest is rendered by main)
+  ansible.builtin.debug:
+    msg: >-
+      codemode keeps no data worth a copy: the index and units are rendered by main, the keys are in the secret
+      store, and a lost journal only means a paused execution is not resumed
+  tags: [backup]

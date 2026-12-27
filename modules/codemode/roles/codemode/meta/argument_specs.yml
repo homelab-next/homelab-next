@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the Code Mode sandbox host (the runner service, its broker links, the inbound login and the firewall by user).
+    options: &opts
+      codemode_logical_id:
+        type: str
+        description: The instance's id, e.g. codemode (it names the units, the firewall table and the links).
+        required: true
+      codemode_broker_address:
+        type: str
+        description: The broker host's IPv4 address; the firewall lets the two link users reach it and nothing else.
+        required: true
+      codemode_broker_ssh_port:
+        type: int
+        description: The broker host's SSH port.
+        default: 22
+      codemode_broker_host_key:
+        type: str
+        description: The broker host's pinned public key line, as broker_link_host_key.
+        required: true
+      codemode_index_src:
+        type: path
+        description: Controller directory holding <profile>/search.json, generated from the broker's manifest.
+        required: true
+      codemode_allow_actions:
+        type: list
+        description: Explicit allowlist of broker actions a token may list (--allow-action).
+        elements: str
+        default: []
+      codemode_read_tier_only:
+        type: bool
+        description: Tokens list read-tier actions only (--read-tier-only); with a list, an action must pass both.
+        default: false
+      codemode_broker_runner_login:
+        type: str
+        description: The broker host's login for the runner peer.
+        default: hnx-codemode
+      codemode_broker_sandbox_login:
+        type: str
+        description: The broker host's login for the sandbox peer.
+        default: hnx-sandbox
+      codemode_runner_key_ref:
+        type: str
+        description: 'secret: reference of the runner link''s private key.'
+        default: secret:codemode/runner-key
+      codemode_sandbox_key_ref:
+        type: str
+        description: 'secret: reference of the sandbox link''s private key.'
+        default: secret:codemode/sandbox-key
+      codemode_inbound_keys:
+        type: list
+        description: Public keys (type, base64, optional comment) that may reach the service's socket over SSH.
+        elements: str
+        default: []
+      codemode_inbound_from:
+        type: list
+        description: The addresses those keys are accepted from (a host, or at the widest /24 or /64); required with a key.
+        elements: str
+        default: []
+      codemode_user:
+        type: str
+        description: The runner service's account (programs run as it, in the box).
+        default: hnx-codemode
+      codemode_group:
+        type: str
+        description: Its group.
+        default: hnx-codemode
+      codemode_inbound_user:
+        type: str
+        description: The inbound login's account; its group owns the listen socket.
+        default: hnx-codemode-in
+      codemode_inbound_group:
+        type: str
+        description: The inbound login's own group.
+        default: hnx-codemode-in
+      codemode_runner_link_user:
+        type: str
+        description: The account (and group) the runner link's ssh runs as.
+        default: hnx-cm-run
+      codemode_sandbox_link_user:
+        type: str
+        description: The account (and group) the sandbox link's ssh runs as.
+        default: hnx-cm-box
+      codemode_ssh_group:
+        type: str
+        description: 'The group sshd admits, joined by the inbound login (empty: none).'
+        default: hnx-ssh
+      codemode_manage_accounts:
+        type: bool
+        description: Create the accounts and groups.
+        default: true
+      codemode_config_dir:
+        type: path
+        description: The index, the firewall table and the probe.
+        default: /etc/hnx-modules/codemode
+      codemode_data_root:
+        type: path
+        description: 'The module''s data root: state/ (the journal), the links'' keys, the inbound home.'
+        default: /var/lib/hnx-modules/codemode
+      codemode_run_dir:
+        type: path
+        description: The listen socket's directory (0750, the inbound group).
+        default: /run/hnx-codemode
+      codemode_memory_max:
+        type: str
+        description: MemoryMax of the service unit.
+        default: 1G
+      codemode_tasks_max:
+        type: int
+        description: TasksMax of the service unit.
+        default: 256
+      codemode_cpu_quota:
+        type: str
+        description: CPUQuota of the service unit.
+        default: 200%
+      codemode_box_memory_max:
+        type: str
+        description: MemoryMax of the runner user's slice (every program together).
+        default: 2G
+      codemode_box_tasks_max:
+        type: int
+        description: TasksMax of that slice (16 runs of 64 tasks, and the user manager).
+        default: 1200
+      codemode_box_cpu_quota:
+        type: str
+        description: CPUQuota of that slice.
+        default: 200%
+      codemode_probe_port:
+        type: int
+        description: A closed loopback TCP port for the firewall probe.
+        default: 1
+      codemode_packages:
+        type: list
+        description: Distribution packages the role installs.
+        elements: str
+        default:
+        - bubblewrap
+        - socat
+        - nftables
+        - openssh-client
+        - dbus
+      codemode_hnx_bin:
+        type: path
+        description: The runtime release's command (role hnx_runtime).
+        default: /opt/hnx/bin/hnx
+      codemode_runtime_python:
+        type: path
+        description: The runtime release's interpreter.
+        default: /opt/hnx/current/bin/python
+      codemode_socat_bin:
+        type: path
+        description: socat, the inbound login's one command.
+        default: /usr/bin/socat
+      codemode_nft_bin:
+        type: path
+        description: nft.
+        default: /usr/sbin/nft
+      codemode_sshd_cli:
+        type: str
+        description: sshd, to test its configuration.
+        default: sshd
+      codemode_ssh_service:
+        type: str
+        description: The SSH service to reload.
+        default: ssh
+      codemode_sshd_dropin:
+        type: path
+        description: The inbound login's sshd drop-in.
+        default: /etc/ssh/sshd_config.d/50-hnx-codemode.conf
+      codemode_unit_dir:
+        type: path
+        description: Where units are written.
+        default: /etc/systemd/system
+      codemode_tmpfiles_dir:
+        type: path
+        description: Where the socket directory's tmpfiles line is written.
+        default: /etc/tmpfiles.d
+      codemode_systemctl_cli:
+        type: str
+        description: systemctl.
+        default: systemctl
+      codemode_systemd_manage:
+        type: bool
+        description: Start units and load the table (a role test sets false).
+        default: true
+      codemode_root_owner:
+        type: str
+        description: Owner and group of what only root may write (a role test sets its own).
+        default: root
+  health:
+    short_description: The health hook.
+    options: *opts
+  readiness:
+    short_description: The readiness hook.
+    options: *opts
+  backup:
+    short_description: The backup hook.
+    options: *opts
+  export:
+    short_description: The export hook.
+    options: *opts
+  restore:
+    short_description: The restore hook.
+    options: *opts
+  upgrade:
+    short_description: The upgrade hook.
+    options: *opts

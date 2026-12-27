@@ -26,7 +26,7 @@ counts:
   in-house-waivers: 51
   in-house-ledger: 1
   scrub-allow-markers: 94
-  no-raw-endpoint-markers: 431
+  no-raw-endpoint-markers: 432
   rl009-floating-markers: 7
 digests:
   product-names-allow: sha256:9f67c1c13cfdd99b6a317a8680e5799985a7aa4dd63ce99996d726a952f1b9ac

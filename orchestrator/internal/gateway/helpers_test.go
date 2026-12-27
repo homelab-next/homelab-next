@@ -321,6 +321,10 @@ func (f *fixture) chat(key, model string, headers ...string) reply {
 	return f.do("POST", "/v1/chat/completions", key, chatBody(model), headers...)
 }
 
+// later moves the clock a little, so that records of calls made before and after it are told apart by
+// their times: a refusal's record takes another queue than a served call's, and nothing else orders them.
+func (f *fixture) later() { f.clock.Advance(time.Millisecond) }
+
 func (f *fixture) records() []map[string]any {
 	f.t.Helper()
 	f.waitIdle()
