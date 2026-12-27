@@ -791,6 +791,36 @@ tests:
             exp_annotations: {summary: "a decision question q failed open: an item went through with no answer (hnx_decide_fallthrough_total has the reason)"}
           - exp_labels: {severity: warning, instance: c, question: q, result: let_through}
             exp_annotations: {summary: "c decision question q failed open: an item went through with no answer (hnx_decide_fallthrough_total has the reason)"}
+  - name: an old fail-open count stays quiet, also after a scrape gap; a first and a later one fire
+    interval: 1m
+    input_series:
+      - {series: 'hnx_decide_asks_total{instance="old", question="q", result="let_through"}', values: '3x200'}
+      - {series: 'hnx_decide_asks_total{instance="gap", question="q", result="let_through"}', values: '3x60 _x70 3x70'}
+      - {series: 'hnx_decide_asks_total{instance="first", question="q", result="let_through"}', values: '_x130 1x70'}
+      - {series: 'hnx_decide_asks_total{instance="later", question="q", result="let_through"}', values: '0x130 1x70'}
+    alert_rule_test:
+      - eval_time: 135m
+        alertname: DecideGateFailedOpen
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: first, question: q, result: let_through}
+            exp_annotations: {summary: "first decision question q failed open: an item went through with no answer (hnx_decide_fallthrough_total has the reason)"}
+          - exp_labels: {severity: warning, instance: later, question: q, result: let_through}
+            exp_annotations: {summary: "later decision question q failed open: an item went through with no answer (hnx_decide_fallthrough_total has the reason)"}
+  - name: asks that no model answered fire; unsure models and too few asks do not
+    interval: 5m
+    input_series:
+      - {series: 'hnx_decide_asks_total{instance="a", question="q", result="person"}', values: '0+1x30'}
+      - {series: 'hnx_decide_fallthrough_total{instance="a", question="q", tier="fallback", reason="error"}', values: '0+1x30'}
+      - {series: 'hnx_decide_asks_total{instance="b", question="q", result="person"}', values: '0+1x30'}
+      - {series: 'hnx_decide_fallthrough_total{instance="b", question="q", tier="fallback", reason="low-confidence"}', values: '0+1x30'}
+      - {series: 'hnx_decide_asks_total{instance="c", question="q", result="let_through"}', values: '0x20 2x10'}
+      - {series: 'hnx_decide_fallthrough_total{instance="c", question="q", tier="fallback", reason="timeout"}', values: '0x20 2x10'}
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: DecideGateNobodyAnswers
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, question: q}
+            exp_annotations: {summary: "a decision question q: most asks of the last hour got no answer because a model failed or timed out (hnx_decide_fallthrough_total has the reason)"}
   - name: a question mostly answered by the fallback fires; one mostly answered fast does not
     interval: 5m
     input_series:

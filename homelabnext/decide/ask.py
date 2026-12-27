@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Ask a registered decision question at run time (ADR-0055 decision 7).
 
-The fast role answers first.  An answer under the question's ``min_confidence``, an error, a
-timeout or a label the caller cannot use asks ``fallback_role`` the same question with the same
-definitions.  When that gives no confident answer either, a fail-closed question goes to a person
-and a fail-open one lets the caller through; neither carries a label.
+The fast role answers first; ``fallback_role`` is asked the same question with the same
+definitions when that answer does not count: under the question's ``min_confidence``, an error, a
+timeout, a label the caller cannot use, or unusable (the reply does not itself state its
+confidence, or, from a chat model, is more than the answer).  When the fallback's does not count
+either, a fail-closed question goes to a person and a fail-open one lets the caller through;
+neither carries a label.
 
 The fast role is used only for a question whose recorded result passes its bar: status ``live``,
 a ``measured`` block within ``pass_bar`` and, when the caller hands one in, an eval report of this
@@ -18,11 +20,14 @@ and only an exact label of the question is ever an answer.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
+import re
+import threading
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +40,13 @@ from .questions import Question
 
 #: what an ask can end as; ``fallback_only``: answered, the fast role was not to be asked
 RESULTS = ("fast", "fallback", "fallback_only", "person", "let_through")
+TIERS = ("fast", "fallback")
+REASONS = ("low-confidence", "error", "timeout", "unusable-label", "unusable-answer")
+#: the fallback role's time when neither the question nor the caller sets one
+FALLBACK_TIMEOUT_MS = 60000
+#: an object nested deeper than this is not asked about
+MAX_DEPTH = 64
+SHARED_MODE = 0o660  # the lock and the totals: every user of the folder's group counts
 _TIMEOUTS = ("timeout", "TimeoutError")
 
 
@@ -44,8 +56,8 @@ class CouldNotAsk(Exception):
 
 @dataclass(frozen=True)
 class Miss:
-    """A tier whose answer did not count: ``low-confidence``, ``error``, ``timeout`` or
-    ``unusable-label``; ``detail`` is the error's kind."""
+    """A tier whose answer did not count, and why (:data:`REASONS`); ``detail`` is the error's
+    kind, or what was wrong with the reply."""
 
     tier: str  # fast | fallback
     reason: str
@@ -100,9 +112,43 @@ def _judge(q: Question, a: Answer, budget_ms: float, usable: Collection[str]) ->
         return "timeout", "over-budget"
     if a.label not in q.label_ids or a.label not in usable:
         return "unusable-label", ""
-    if not q.min_confidence <= a.confidence <= 1.0:  # also refuses NaN
+    if not a.stated:
+        return "unusable-answer", "confidence-not-stated"
+    if not a.whole:
+        return "unusable-answer", "not-only-the-answer"
+    if a.confidence < q.min_confidence:
         return "low-confidence", ""
     return "", ""
+
+
+def _within(call: Callable[[], Answer], seconds: float) -> Answer:
+    """``call()``, or a timeout once ``seconds`` have passed in all: a socket timeout is per
+    read, so a server that trickles would otherwise hold the caller.  The late call is left on a
+    daemon thread, which ends with its connection or with the process; what it gets is dropped."""
+    box: list[Answer] = []
+
+    def run() -> None:
+        try:
+            box.append(call())
+        except Exception as exc:  # any fault of a call falls through; its text is not kept
+            box.append(Answer(None, error=type(exc).__name__))
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    return box[0] if box else Answer(None, error="timeout")
+
+
+def _too_deep(state: Any) -> bool:
+    todo = [(state, 1)]
+    while todo:
+        value, depth = todo.pop()
+        if isinstance(value, (dict, list)):
+            if depth > MAX_DEPTH:
+                return True
+            items = value.values() if isinstance(value, dict) else value
+            todo.extend((v, depth + 1) for v in items)
+    return False
 
 
 def ask_question(
@@ -119,13 +165,19 @@ def ask_question(
     transport: Transport | None = None,
     clock: Clock = time.monotonic,
 ) -> Outcome:
-    """Ask ``q`` about ``state``.  Each call's timeout is the question's ``latency_p95_ms``
-    (``fallback_timeout_ms`` replaces it for the fallback role); an answer that comes later does
-    not count.  ``usable``: the labels the caller can act on (default: all).  ``metrics`` is the
+    """Ask ``q`` about ``state``.  The fast call has the question's ``latency_p95_ms`` in all,
+    the fallback call ``fallback_timeout_ms`` (the argument, else the question's, else
+    :data:`FALLBACK_TIMEOUT_MS`); an answer that comes later does not count.  ``usable``: the labels the caller can act on (default: all).  ``metrics`` is the
     ``.prom`` file the counts go to.  Raises :class:`CouldNotAsk`."""
     want = str if q.input["state"] == "string" else dict
     if not isinstance(state, want) or not state:
         raise CouldNotAsk(f"{q.id} takes a non-empty {q.input['state']} as its input")
+    if _too_deep(state):
+        raise CouldNotAsk(f"the input is nested more than {MAX_DEPTH} deep")
+    if fallback_timeout_ms is None:
+        fallback_timeout_ms = q.fallback_timeout_ms or FALLBACK_TIMEOUT_MS
+    if not fallback_timeout_ms > 0:
+        raise CouldNotAsk("the fallback timeout must be more than 0 ms")
     if not base_url.startswith(("http://", "https://")):
         raise CouldNotAsk("the base URL must start with http:// or https://")
     usable = q.label_ids if usable is None else tuple(usable)
@@ -135,7 +187,7 @@ def ask_question(
     skipped = fast_refusal(q, report)
     budget = float(q.pass_bar["latency_p95_ms"])
     tiers = [] if skipped else [("fast", "systemone", q.model_role, budget)]
-    tiers.append(("fallback", "chat", q.fallback_role, fallback_timeout_ms or budget))
+    tiers.append(("fallback", "chat", q.fallback_role, float(fallback_timeout_ms)))
     misses: list[Miss] = []
     found: dict[str, Any] = {}
     for tier, backend, role, limit in tiers:
@@ -149,10 +201,7 @@ def ask_question(
             transport=transport,
             clock=clock,
         )
-        try:
-            a = ask(state)
-        except Exception as exc:  # any fault of a call falls through; its text is not kept
-            a = Answer(None, error=type(exc).__name__)
+        a = _within(lambda ask=ask: ask(state), limit / 1000.0)
         if a.error == "misconfigured":
             raise CouldNotAsk("the call was refused before it was sent (key or plain http)")
         reason, detail = _judge(q, a, limit, usable)
@@ -183,26 +232,54 @@ def ask_question(
 
 
 # ------------------------------------------------------------------ counters
+_ASK_KEY = re.compile(rf"[a-z0-9-]+ ({'|'.join(RESULTS)})")
+_FELL_KEY = re.compile(rf"[a-z0-9-]+ ({'|'.join(TIERS)}) ({'|'.join(REASONS)})")
+
+
+def _totals(path: Path) -> tuple[dict[str, int], dict[str, int]]:
+    """The stored totals.  None yet, or a file that is not totals: they start again (a counter
+    reset, which the rules allow for).  A file that may not be read raises OSError."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        found = (doc["asks"], doc["fallthrough"])
+        for table, shape in zip(found, (_ASK_KEY, _FELL_KEY), strict=True):
+            for key, n in table.items():
+                if not shape.fullmatch(key) or type(n) is not int or n < 0:
+                    return {}, {}
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {}, {}
+    return found
+
+
+def _share(path: str | Path | int, gid: int) -> None:
+    """Give a file to the folder's group, ``0660``.  Only its owner can, and need."""
+    with contextlib.suppress(PermissionError):
+        os.chown(path, -1, gid)
+        os.chmod(path, SHARED_MODE)
+
+
 def count(metrics: str | Path, question: str, result: str, misses: Collection[Miss]) -> None:
     """Add one ask to the totals kept beside ``metrics`` and rewrite the textfile.  The totals
     outlive a run; the lock makes concurrent asks add up."""
     prom = Path(metrics)
     state_path = prom.with_name(prom.name + ".state.json")
-    fd = os.open(prom.with_name(prom.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    gid = prom.parent.stat().st_gid
+    fd = os.open(prom.with_name(prom.name + ".lock"), os.O_RDWR | os.O_CREAT, SHARED_MODE)
     try:
+        _share(fd, gid)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        try:
-            doc = json.loads(state_path.read_text(encoding="utf-8"))
-            asks, fell = dict(doc["asks"]), dict(doc["fallthrough"])
-        except (FileNotFoundError, ValueError, KeyError, TypeError):
-            asks, fell = {}, {}  # a counter that starts again is a reset, not a fault
+        asks, fell = _totals(state_path)
         for r in RESULTS:  # from 0, so that a later increase is seen
             asks.setdefault(f"{question} {r}", 0)
+        for tier in TIERS:
+            for reason in REASONS:
+                fell.setdefault(f"{question} {tier} {reason}", 0)
         asks[f"{question} {result}"] += 1
         for m in misses:
-            key = f"{question} {m.tier} {m.reason}"
-            fell[key] = fell.get(key, 0) + 1
-        atomic_write_text(state_path, json.dumps({"asks": asks, "fallthrough": fell}) + "\n")
+            fell[f"{question} {m.tier} {m.reason}"] += 1
+        totals = json.dumps({"asks": asks, "fallthrough": fell}) + "\n"
+        atomic_write_text(state_path, totals, mode=SHARED_MODE)
+        _share(state_path, gid)
         atomic_write_text(prom, _render(asks, fell), mode=0o644)  # the exporter's own user reads it
     finally:
         os.close(fd)

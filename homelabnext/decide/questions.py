@@ -44,13 +44,14 @@ _TOP = {
     "fail_direction",
     "headline",
     "min_confidence",
+    "fallback_timeout_ms",
     "eval_set",
     "pass_bar",
     "training_sources",
     "measured",
     "notes",
 }
-_REQUIRED = _TOP - {"adapter", "training_sources", "measured", "notes"}
+_REQUIRED = _TOP - {"adapter", "fallback_timeout_ms", "training_sources", "measured", "notes"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _MEASURED_KEYS = {"date", "gold_sha256", "served_by", "headline", "macro_f1"}
 
@@ -89,6 +90,8 @@ class Question:
     training_sources: tuple[dict, ...] = ()
     notes: str = ""
     measured: dict | None = None
+    #: the fallback role's time at run time, ms; None: the runtime's default
+    fallback_timeout_ms: int | None = None
     path: Path | None = field(default=None, compare=False)
 
     @property
@@ -343,6 +346,9 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
     mc = doc.get("min_confidence")
     if not _num(mc) or not 0.0 <= mc <= 1.0:
         p.append("min_confidence: a number in [0, 1]")
+    wait = doc.get("fallback_timeout_ms")
+    if "fallback_timeout_ms" in doc and (type(wait) is not int or wait <= 0):
+        p.append("fallback_timeout_ms: positive integer")
     _check_eval_set(doc.get("eval_set"), labels, p)
     _check_pass_bar(doc.get("pass_bar"), labels, p)
     status = doc.get("status")
@@ -379,6 +385,7 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
         training_sources=sources,
         notes=str(doc.get("notes") or ""),
         measured=dict(doc["measured"]) if isinstance(doc.get("measured"), dict) else None,
+        fallback_timeout_ms=wait,
     )
 
 

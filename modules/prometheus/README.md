@@ -66,6 +66,7 @@ names a real host, address, VM id or secret value; those live only in the privat
   | `RetroHuntSighting` | `hnx_retro_sightings_last_run > 0` (module `retro-hunt`: a late-known value found in old events) | 0 | warning |
   | `DecideGateFailedOpen` | a fail-open decision question let an item through unjudged in the last hour (`hnx decide ask`, `docs/decide.md`) | 0 | warning |
   | `DecideGateMostlyFallback` | over half of a question's asks of the last day (10 or more) were answered by the fallback role | 1h | warning |
+  | `DecideGateNobodyAnswers` | over half of a question's asks of the last hour (3 or more) got no answer because a model erred or timed out | 0 | warning |
 
   A host with no UPS exposes none of the `nut_*` families, so the five UPS rules never fire there.
   A host that has not set `needrestart_reboot_metric_dir` exposes no `host_reboot_required` series,

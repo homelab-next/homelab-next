@@ -312,15 +312,16 @@ groups:
           summary: "{{ $labels.instance }} retro hunt: {{ $value }} sighting(s) in the last run; read retro.sighting in the lake (found later, not caught at the time)"
 {% endraw %}
   # Decision questions (`hnx decide ask`, textfile metrics hnx_decide_*; ADR-0055 decision 7): a fail-open gate
-  # that lets items through unjudged is off, and a fast role that rarely answers is not doing its work. The
-  # `unless ... offset` half catches the first count of a series that did not exist before.
+  # that lets items through unjudged is off, a fast role that rarely answers is not doing its work, and a
+  # question no model answers is unserved. The `unless` half catches the first count of a series that had no
+  # sample in the day before the last hour (a scrape gap is not that).
   - name: hnx-decide
     rules:
       - alert: DecideGateFailedOpen
         expr: >-
           increase(hnx_decide_asks_total{result="let_through"}[1h]) > 0
           or (hnx_decide_asks_total{result="let_through"} > 0
-              unless hnx_decide_asks_total{result="let_through"} offset 1h)
+              unless last_over_time(hnx_decide_asks_total{result="let_through"}[1d] offset 1h))
         labels:
           severity: warning
         annotations:
@@ -338,6 +339,18 @@ groups:
         annotations:
 {% raw %}
           summary: "{{ $labels.instance }} decision question {{ $labels.question }}: most answers of the last day came from the fallback role (hnx_decide_fallthrough_total has the reason)"
+{% endraw %}
+      - alert: DecideGateNobodyAnswers
+        # a miss of the fallback role is the end of its ask: the question went to a person or was let through
+        expr: >-
+          sum by (instance, question) (increase(hnx_decide_fallthrough_total{tier="fallback",reason=~"error|timeout"}[1h]))
+            > 0.5 * sum by (instance, question) (increase(hnx_decide_asks_total[1h]))
+          and sum by (instance, question) (increase(hnx_decide_asks_total[1h])) >= 3
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} decision question {{ $labels.question }}: most asks of the last hour got no answer because a model failed or timed out (hnx_decide_fallthrough_total has the reason)"
 {% endraw %}
   # Threat-intel ingest (module intel-ingest, textfile metrics hnx_intel_ingest_*): the job can end green while
   # events wait, and a job that never ran says nothing at all{% if not prometheus_alert_intel_ingest_expected | bool %} (absence pages only in a site that sets

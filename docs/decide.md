@@ -38,8 +38,11 @@ rules, not that a real model classifies well: the keyword floor is real, the mod
 or a JSON object when the question's `input.state` is `object`. The key is read from
 `HNX_DECIDE_KEY` or `--key-file`.
 
-The fast role (`model_role`) answers first. An answer under `min_confidence`, an error, a timeout
-or a label outside `--usable` asks `fallback_role` the same question with the same definitions.
+The fast role (`model_role`) answers first. An answer under `min_confidence`, an error, a timeout,
+a label outside `--usable`, or an unusable answer asks `fallback_role` the same question with the
+same definitions. An answer is unusable when the reply does not itself state a confidence from 0
+to 1, or, from the fallback role, is more than one flat JSON object (a code fence around it is
+fine). `questions eval` is not this strict.
 `skipped_fast` and `misses` say why the fast role did not give the answer. The judged text is
 sent only as input, and only an exact label of the question is an answer.
 
@@ -48,22 +51,37 @@ sent only as input, and only an exact label of the question is an answer.
 | `answered` | 0 | `label`, `confidence` and the `tier` (`fast` or `fallback`) that gave it |
 | `person` | 10 | a fail-closed question has no confident answer: a person decides; no label |
 | `let_through` | 11 | a fail-open question has no confident answer: the caller goes on unjudged; no label |
-| (no JSON) | 2 | could not ask: bad input, question, settings or key |
+| (no JSON) | 2 | could not ask: bad input, question, settings or key, or any other fault; one line says which |
+
+| Flag | Effect |
+|---|---|
+| `--metrics FILE` | required: where the counts go |
+| `--usable LABEL` | repeatable: the labels the caller can act on (default: all) |
+| `--report FILE` | an eval report that must have passed for the fast role to be asked |
+| `--fallback-timeout-ms N` | the fallback role's time; more than 0 |
+| `--key-env`, `--key-file`, `--allow-plaintext`, `--dir` | the key, plain http, another registry |
 
 The fast role is used only for a `clef` question of status `live` whose `measured` result is
 within `pass_bar`. `--report FILE` (the output of `questions eval`) bars it too unless the report
 passed for this version. Every other question is asked of `fallback_role` alone.
 
-Each call's timeout is the question's `pass_bar.latency_p95_ms`, and a later answer does not
-count. `--fallback-timeout-ms` gives a slower fallback role longer.
+The fast call has the question's `pass_bar.latency_p95_ms` in all, the fallback call 60000 ms,
+or the question's `fallback_timeout_ms`, or `--fallback-timeout-ms`. It is the time of the whole
+call, not of one read; an inline caller can wait for both added together. A call past its time is
+left behind and its answer dropped.
 
 The counts go to `--metrics` for the node exporter's textfile collector, with the totals in
 `FILE.prom.state.json` beside it: `hnx_decide_asks_total{question,result}` (`fast`, `fallback`,
 `fallback_only`, `person`, `let_through`) and
 `hnx_decide_fallthrough_total{question,tier,reason}` (`low-confidence`, `error`, `timeout`,
-`unusable-label`). They hold no input text. The rules `DecideGateFailedOpen` and
-`DecideGateMostlyFallback` of module `prometheus` alert on them. If they cannot be written, the
-answer says `counted: false`.
+`unusable-label`, `unusable-answer`). They hold no input text. The rules `DecideGateFailedOpen`,
+`DecideGateMostlyFallback` and `DecideGateNobodyAnswers` of module `prometheus` alert on them. If
+they cannot be written, the answer says `counted: false`.
+
+Who may count: every user that asks must be able to write the folder of `--metrics`. For several
+users, give the folder a shared group with write access; the lock and the totals are then `0660`
+of that group. The `.prom` file is `0644` for the exporter. A totals file that is not totals
+starts again from 0; one that may not be read is left alone.
 
 ## Model roles
 

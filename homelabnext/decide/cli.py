@@ -133,7 +133,8 @@ def _caller_key(args: argparse.Namespace) -> str | None:
 
 
 def _ask(args: argparse.Namespace) -> int:
-    """One JSON answer.  No message here quotes the input, the key or a file's content."""
+    """One JSON answer.  No message here quotes the input, the key or a file's content, and
+    every fault is exit 2 with one line."""
     from .ask import CouldNotAsk, ask_question
     from .questions import QUESTIONS_DIR, QuestionError, load_registry
 
@@ -153,16 +154,15 @@ def _ask(args: argparse.Namespace) -> int:
             report=json.loads(args.report.read_text(encoding="utf-8")) if args.report else None,
             fallback_timeout_ms=args.fallback_timeout_ms,
         )
+        if not outcome.counted:
+            print(f"decide ask: the counts could not be written to {args.metrics}", file=sys.stderr)
+        print(json.dumps(outcome.to_dict(), sort_keys=True))
+        return {"answered": 0, "person": 10, "let_through": 11}[outcome.result]
     except (CouldNotAsk, QuestionError) as exc:
-        print(f"decide ask: {exc}", file=sys.stderr)
-        return 2
-    except (OSError, ValueError, IndexError) as exc:
-        print(f"decide ask: cannot read a file: {type(exc).__name__}", file=sys.stderr)
-        return 2
-    if not outcome.counted:
-        print(f"decide ask: the counts could not be written to {args.metrics}", file=sys.stderr)
-    print(json.dumps(outcome.to_dict(), sort_keys=True))
-    return {"answered": 0, "person": 10, "let_through": 11}[outcome.result]
+        print("decide ask: " + " ".join(str(exc).split()), file=sys.stderr)
+    except Exception as exc:  # never a traceback: its text could quote the input
+        print(f"decide ask: could not ask: {type(exc).__name__}", file=sys.stderr)
+    return 2
 
 
 def _audit(args: argparse.Namespace, now: datetime | None) -> int:
