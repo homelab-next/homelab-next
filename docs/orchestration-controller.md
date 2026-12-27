@@ -114,6 +114,10 @@ To stop every agent run (ADR-0047 decision 11; the controller, the
 If the network is gone, open the console of the controller's host and create the stop file as in
 step 1; the controller reads it within a second and needs nothing else.
 
+**Drill it** (ADR-0047 decision 11): build `cmd/controller` and `cmd/gateway`, then run
+`python3 tools/fleet_stop_drill.py run --controller BIN --gateway BIN --work /tmp/EMPTY-DIR`; as root
+with `--service-uid` and `--agent-uid` it can measure every check (exit 0; 3 is not measured).
+
 **While stopped** every submit is refused (503 `fleet_stopped`), nothing is admitted from the
 queue, and every running run is cancelled within its grace with its holds released. Queued runs
 are kept and start after `start`; a run that was admitted and had not started goes back to the

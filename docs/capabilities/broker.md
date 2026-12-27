@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Allowlisted command execution with argument validation, a redacted audit trail and caller-bound requests.**
 
 - Contract: [`conformance.protocols.broker`](../../conformance/protocols/broker.py) (`conformance.protocols.broker:Broker`)
-- Conformance suite: [`conformance.suites.broker`](../../conformance/suites/broker.py) (19 checks: 16 MUST, 3 SHOULD)
+- Conformance suite: [`conformance.suites.broker`](../../conformance/suites/broker.py) (23 checks: 20 MUST, 3 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/broker.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -533,10 +534,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `foreign-request-access-audited` | MUST | 1.0 |  | each refused read, run or cancel of another's request leaves one denied record with a reason |  |
 | `cancelled-request-never-runs` | MUST | 1.0 |  | the owner's cancel stops a pending request for good |  |
 | `foreign-request-looks-unknown` | SHOULD | 1.0 |  | refusing another caller's request answers exactly as for an id that does not exist |  |
+| `stopped-fleet-refuses-submits` | MUST | 1.1 |  | while stopped a call and a submit are Denied fleet-stopped and no handler runs, a second stop is no error, and after start both work again | `fleet-stop` |
+| `fleet-stop-keeps-queued-runs` | MUST | 1.1 |  | a request pending when the fleet stops can be neither run, read nor cancelled by its owner then, stays pending, and runs after start | `fleet-stop` |
+| `fleet-stop-serves-operator-reads` | MUST | 1.1 |  | the audit trail is read while the fleet is stopped, and holds the refusal with who asked | `fleet-stop` |
+| `fleet-stop-survives-a-restart` | MUST | 1.1 |  | a restart while stopped stays stopped | `fleet-stop`, `fault-injection` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `fault-injection` | test hook (a MUST check needing it is `untested` without it) | `fleet-stop-survives-a-restart` |
+| `fleet-stop` | product feature (checks skip without it) | `stopped-fleet-refuses-submits`, `fleet-stop-keeps-queued-runs`, `fleet-stop-serves-operator-reads`, `fleet-stop-survives-a-restart` |
 
 ### Defects the suite is proven to catch
 
@@ -556,8 +564,12 @@ Each is a deliberately broken fake (`hnx conform run broker --target broken:<mut
 | `refusal-echoes-unexpected-values` | `unknown-arguments-redacted` | InvalidArguments names each unexpected argument with its value |
 | `refused-submit-unaudited` | `every-submit-audited` | a denied or invalid submit leaves no audit record |
 | `requests-shared-between-callers` | `requests-bound-to-caller` | any caller may read, run or cancel a request another caller submitted |
+| `restart-forgets-stop` | `fleet-stop-survives-a-restart` | a restart starts a stopped fleet |
 | `run-audited-twice` | `run-audited-once` | running a request leaves a started record and then its outcome |
 | `run-error-passed-through` | `handler-error-contained` | run (not call) passes the handler's exception message and cause to the caller |
+| `stop-refusals-unaudited` | `fleet-stop-serves-operator-reads` | a refusal while stopped leaves no audit record |
+| `stop-runs-queued` | `fleet-stop-keeps-queued-runs` | a pending request still runs while the fleet is stopped |
+| `stop-serves-new-requests` | `stopped-fleet-refuses-submits` | a stopped broker still serves a call or a submit |
 | `submit-keeps-caller-args` | `submit-keeps-its-own-copy` | submit validates the arguments, then runs whatever the caller's mapping holds later |
 | `submit-skips-allowlist` | `caller-outside-allowlist-denied` | submit checks the arguments but not the allowlist, so anyone can queue any command |
 | `submit-skips-arg-validation` | `invalid-args-never-reach-handler` | submit checks the allowlist but not the arguments |
@@ -606,7 +618,7 @@ No service in `examples/services.yml` declares `capability: broker`.
    def make(**config) -> Broker: ...
    ```
 
-3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
+3. **Describe the target** (YAML; `features` lists only what the product really offers; the test hooks `fault-injection` are for fakes; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
    ```yaml
    name: my-target
@@ -614,6 +626,8 @@ No service in `examples/services.yml` declares `capability: broker`.
      broker:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - fleet-stop
    ```
 
 4. **Prove it:**
@@ -623,4 +637,4 @@ No service in `examples/services.yml` declares `capability: broker`.
    hnx conform run broker --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (16) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (20) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

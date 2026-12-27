@@ -568,6 +568,31 @@
           ],
           "date": "2026-12-27",
           "retroactive": []
+        },
+        {
+          "patch": 5,
+          "suite_digest": "0a0dcec21321c0383bb82b8b29c4ee1adff9e411991f5e6d091a59ab5a8a4bf2",
+          "closure": [
+            "conformance.fakes.code_executor",
+            "conformance.fakes.codemode_runner",
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.protocols.codemode_executor",
+            "conformance.protocols.codemode_runner",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.codemode_runner",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.broker.validation",
+            "homelabnext.codemode",
+            "homelabnext.codemode.executor_common",
+            "homelabnext.codemode.runner"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
         }
       ]
     }

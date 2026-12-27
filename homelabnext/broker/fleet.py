@@ -175,6 +175,25 @@ def fleet_problems(a: Mapping[str, Any]) -> list[str]:
 class _FleetMixin:
     """Mixed into :class:`~homelabnext.broker.service.BrokerService`; not used on its own."""
 
+    def fleet_conformance(self, own_manifest: bool) -> None:
+        """The conformance factory's hooks for the suite's ``fleet-stop`` feature.  On its empty
+        manifest: a person the broker takes a stop from, and ``restart``, which reads the switches
+        from disk again as a new process does (the fleet stop drill restarts the real one).  A
+        site's manifest names its own operators, so the feature is not claimed there."""
+        if own_manifest:
+            self.features = self.features - {"fleet-stop"}
+            return
+        self.manifest.setdefault("approvers", []).append(
+            {"issuer": "sso", "subject": "conformance-operator", "kind": "human"}
+        )
+        self.fleet_operator = "sso:conformance-operator"
+        self.features = self.features | {"fault-injection"}
+
+        def restart() -> None:
+            self.fleet = FleetStop(self.fleet.flag, self.fleet.stop_file)
+
+        self.restart = restart
+
     def fleet_state(self) -> dict[str, Any]:
         """``{fleet_stopped, held_by: [{switch, reason}]}``: what the health operation answers."""
         return self.fleet.state()

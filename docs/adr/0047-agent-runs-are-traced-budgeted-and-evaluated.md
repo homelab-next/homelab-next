@@ -12,8 +12,9 @@ build_total: 13
   profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
   token admission, trace fields and `traceparent`; step 4; of step 9 the controller's and the
-  gateway's and the broker's part of the fleet stop; and step 10. Not in: the broker's `request`
-  minor and its trace fields in `audit`, steps 5 to 8, the rest of step 9, and steps 11 to 13)
+  gateway's and the broker's part of the fleet stop, the broker suite's `fleet-stop` feature and
+  the drill; and step 10. Not in: the broker's `request` minor and its trace fields in `audit`,
+  steps 5 to 8, the rest of step 9, and steps 11 to 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -686,11 +687,13 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
    *In: the controller's stop file, stop flag, routes (scopes `stop` and `admin`) and `/health`,
    the gateway's stop file, stop flag, stop key and routes, the broker's stop file, stop flag,
    operator operations, `health` and `fleet.stop` request, `hnx fleet` for all three with
-   `--scope all`, the `fleet-stop` feature of `orchestration-features` and `inference`, and, in
-   ADR-0042's UPS plan, the step that creates the stop files (it finds the controller's point from
-   the registry; a gateway's or a broker's is named with `--stop-point`). Not in: the CI job
-   `fleet-stop-drill`, a `fleet-stop` feature of the broker's suite, and the UPS plan finding every
-   point itself, as decision 11 asks. A run admitted but not started goes back to the queue rather
+   `--scope all`, the `fleet-stop` feature of `orchestration-features`, `inference` and the
+   broker's suite (broker contract 1.1), the CI job `fleet-stop-drill`
+   (`tools/fleet_stop_drill.py`), and, in ADR-0042's UPS plan, the step that creates the stop files
+   (it finds the controller's point from the registry; a gateway's or a broker's is named with
+   `--stop-point`). Not in: the UPS plan finding every point itself, as decision 11 asks. In the
+   drill, "every run is `cancelled`" is every running run: a queued run is kept, unstarted, as the
+   controller's bullet says. A run admitted but not started goes back to the queue rather
    than being cancelled. A gateway call whose sending has begun counts as sent and finishes, and so
    does a broker handler already running.*
 10. **Task evals.** This step adds `hnx evals run|check`, the graders, the `harness` mode,
@@ -734,7 +737,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 6 Controller | Not built |
 | 7 Runner contract | Not built |
 | 8 The `agent-ops` module | Not built |
-| 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, the gateway (stop file, stop flag, stop key, routes, role), the broker (stop file, stop flag, operator operations, `health`, the `fleet.stop` request, role), `hnx fleet` for all three with `--scope all`, the `fleet-stop` feature of `orchestration-features` and `inference`, and the stop files in the UPS plan. Missing: the CI job `fleet-stop-drill`, the broker suite's feature, and the UPS plan finding a gateway's or a broker's point itself |
+| 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, the gateway (stop file, stop flag, stop key, routes, role), the broker (stop file, stop flag, operator operations, `health`, the `fleet.stop` request, role), `hnx fleet` for all three with `--scope all`, the `fleet-stop` feature of `orchestration-features`, `inference` and the broker's suite, the drill (CI job `fleet-stop-drill`), and the stop files in the UPS plan. Missing: the UPS plan finding a gateway's or a broker's point itself |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
 | 11 Honeytokens | Not built |
 | 12 The recall wake | Not built |

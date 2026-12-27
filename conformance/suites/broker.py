@@ -26,10 +26,14 @@ from conformance.fakes.command_broker import (
     LoggingBroker,
     OkOnlyRedactingBroker,
     RefusedSubmitUnauditedBroker,
+    RestartForgetsStopBroker,
     RunAuditedTwiceBroker,
     RunChattyErrorBroker,
     SharedRequestsBroker,
     SilentForeignAccessBroker,
+    SilentStopRefusalBroker,
+    StopRunsQueuedBroker,
+    StopServesNewRequestsBroker,
     SubmitKeepsCallerArgsBroker,
     SubmitSkipsAllowlistBroker,
     SubmitSkipsArgsBroker,
@@ -44,7 +48,7 @@ SUITE = Suite(
     "broker",
     "allowlisted command execution with argument validation, a redacted audit trail and caller-bound requests",
     "conformance.protocols.broker:Broker",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 ARGS = {"name": ArgSpec("str"), "count": ArgSpec("int", required=False)}
@@ -471,6 +475,89 @@ def _(b):
         )
 
 
+# ---- feature fleet-stop: the broker's part of the fleet stop (ADR-0047 decision 11)
+# Every check starts the fleet again however it ends: a target left stopped fails all that follow.
+@contextlib.contextmanager
+def _stopped(b):
+    b.fleet_stop(b.fleet_operator)
+    try:
+        yield
+    finally:
+        b.fleet_start(b.fleet_operator)
+
+
+def _refused_as_stopped(fn, what):
+    exc = raises(fn, f"{what} while the fleet is stopped", Denied)
+    assert getattr(exc, "reason", None) == "fleet-stopped", (
+        f"{what}: reason {getattr(exc, 'reason', None)!r}, not 'fleet-stopped'"
+    )
+
+
+@SUITE.check(
+    "stopped-fleet-refuses-submits",
+    "while stopped a call and a submit are Denied fleet-stopped and no handler runs, a second stop "
+    "is no error, and after start both work again",
+    requires=["fleet-stop"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, calls = _setup(b)
+    with _stopped(b):
+        b.fleet_stop(b.fleet_operator)
+        for op, fn in _ops(b).items():
+            _refused_as_stopped(lambda f=fn: f(caller, cmd, {"name": "x"}), op)
+        assert calls == [], "a handler ran while the fleet was stopped"
+    assert b.call(caller, cmd, {"name": "x"}) == {"ok": "x"}, "no call after start"
+    b.submit(caller, cmd, {"name": "x"})
+
+
+@SUITE.check(
+    "fleet-stop-keeps-queued-runs",
+    "a request pending when the fleet stops can be neither run, read nor cancelled by its owner "
+    "then, stays pending, and runs after start",
+    requires=["fleet-stop"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, calls = _setup(b)
+    rid = b.submit(caller, cmd, {"name": "x"})
+    with _stopped(b):
+        for op, fn in (("run", b.run), ("status", b.status), ("cancel", b.cancel)):
+            _refused_as_stopped(lambda f=fn: f(caller, rid), op)
+        assert calls == [], "a pending request ran while the fleet was stopped"
+    assert b.status(caller, rid).state == "pending", "the stop changed the pending request"
+    assert b.run(caller, rid) == {"ok": "x"}, "the kept request never ran"
+
+
+@SUITE.check(
+    "fleet-stop-serves-operator-reads",
+    "the audit trail is read while the fleet is stopped, and holds the refusal with who asked",
+    requires=["fleet-stop"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, _ = _setup(b)
+    before = len(b.audit())
+    with _stopped(b):
+        _refused_as_stopped(lambda: b.call(caller, cmd, {"name": "x"}), "call")
+        new = list(b.audit())[before:]
+    got = [(r.caller, r.outcome, r.reason) for r in new if r.caller == caller]
+    assert got == [(caller, "denied", "fleet-stopped")], f"the refused call left {got}"
+
+
+@SUITE.check(
+    "fleet-stop-survives-a-restart",
+    "a restart while stopped stays stopped",
+    requires=["fleet-stop", "fault-injection"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, _ = _setup(b)
+    with _stopped(b):
+        b.restart()
+        _refused_as_stopped(lambda: b.call(caller, cmd, {"name": "x"}), "call after a restart")
+
+
 def make_fake():
     return FakeBroker()
 
@@ -563,5 +650,29 @@ MUTANTS = {
         SilentForeignAccessBroker,
         "foreign-request-access-audited",
         "a refused access to another caller's request leaves no audit record",
+    ),
+    "stop-serves-new-requests": Mutant(
+        StopServesNewRequestsBroker,
+        "stopped-fleet-refuses-submits",
+        "a stopped broker still serves a call or a submit",
+        features=frozenset({"fleet-stop"}),
+    ),
+    "stop-runs-queued": Mutant(
+        StopRunsQueuedBroker,
+        "fleet-stop-keeps-queued-runs",
+        "a pending request still runs while the fleet is stopped",
+        features=frozenset({"fleet-stop"}),
+    ),
+    "stop-refusals-unaudited": Mutant(
+        SilentStopRefusalBroker,
+        "fleet-stop-serves-operator-reads",
+        "a refusal while stopped leaves no audit record",
+        features=frozenset({"fleet-stop"}),
+    ),
+    "restart-forgets-stop": Mutant(
+        RestartForgetsStopBroker,
+        "fleet-stop-survives-a-restart",
+        "a restart starts a stopped fleet",
+        features=frozenset({"fleet-stop", "fault-injection"}),
     ),
 }

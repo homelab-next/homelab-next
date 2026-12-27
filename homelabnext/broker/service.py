@@ -599,7 +599,7 @@ class BrokerService(
     are per process, and the lane quotas' ``flock`` is per host: deploy one broker process, on
     one host, per data root and state directory (``docs/broker.md``)."""
 
-    features = frozenset({"codemode-tokens"})
+    features = frozenset({"codemode-tokens", "fleet-stop"})
 
     def __init__(
         self,
@@ -1399,6 +1399,7 @@ def make(**config: Any) -> BrokerService:
     svc.tick = clock.tick
     svc.decide_request = svc._decide_for_test  # the approval-control hook
     svc.features = BrokerService.features | {"clock-control", "approval-control"}
+    svc.fleet_conformance(own_manifest=bool(config.get("manifest")))
     return svc
 
 

@@ -80,6 +80,7 @@ LANE_SKIPPED_JOBS = (
     "experimental",
     "go-modules",
     "gateway-conformance",
+    "fleet-stop-drill",
     "orchestration-conformance",
     "agent-runtime-hermes",
     "agent-runtime-hermes-install",
