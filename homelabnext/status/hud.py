@@ -525,9 +525,14 @@ def _found_html(found: Found | None, now: float) -> str:
     )
 
 
-def _step_link(r: Reading) -> str:
+def _send_words(sent: Any) -> str:
+    """What the button to the confirm step says."""
+    return "Send an agent again" if sent.after else "Send an agent"
+
+
+def _step_link(r: Reading, sent: Any) -> str:
     """The way to the confirm step of "Send an agent": opening it sends nothing."""
-    return f'<a class="btn" href="{esc(reading_href(r))}&amp;send=1">Send an agent</a>'
+    return f'<a class="btn" href="{esc(reading_href(r))}&amp;send=1">{_send_words(sent)}</a>'
 
 
 def pick(
@@ -852,17 +857,21 @@ def _sent_together(ctx: Ctx, rows: list[Item]) -> list[Item]:
     return out
 
 
-def group_pairs(ctx: Ctx, card: Item) -> list[tuple[str, str]]:
+def group_pairs(ctx: Ctx, card: Item) -> tuple[list[tuple[str, str]], str]:
     """``(reading key, occurrence)`` of what one press on a card of several readings sends to, in
-    the card's order; empty when one agent cannot be sent to it."""
+    the card's order, empty when one agent cannot be sent to it; and the run that a second send
+    follows, which is one for all of them."""
     agents = {ctx.agent_of(k) for k in card.of}
     if card.kind != "group" or not ctx.sent or len(agents) != 1 or agents == {""}:
-        return []
+        return [], ""
     sents = [(k, ctx.sent(k)) for k in dict.fromkeys(card.of)]
     if any(s is not None and s.state == "unreadable" for _, s in sents):
-        return []
-    pairs = [(k, s.occurrence) for k, s in sents if s is not None and s.offer]
-    return pairs if len(pairs) <= dispatch.MAX_ITEMS else []
+        return [], ""
+    offered = [(k, s) for k, s in sents if s is not None and s.offer]
+    afters = {s.after for _, s in offered}
+    if len(afters) != 1 or len(offered) > dispatch.MAX_ITEMS:
+        return [], ""
+    return [(k, s.occurrence) for k, s in offered], afters.pop()
 
 
 def card_send(ctx: Ctx, i: Item) -> tuple[Any, str]:
@@ -882,18 +891,22 @@ def card_send(ctx: Ctx, i: Item) -> tuple[Any, str]:
     why = why if ctx.can_send else ""
     if i.kind != "group":
         return i.send, why if i.send is None else ""
+    # the first reading's offer is not the card's: the card has one only for what all can share
+    held = replace(i.send, offer=False) if i.send is not None else None
     if why:
-        return i.send, why
-    if pairs := group_pairs(ctx, i):
+        return held, why
+    pairs, after = group_pairs(ctx, i)
+    if pairs:
         digest = dispatch.group_occurrence(pairs)
-        if i.send is not None:  # an unsure send of them all can be asked for again
-            return replace(i.send, occurrence=digest, offer=True), ""
+        if i.send is not None:  # an unsure send of them all, or a second one after its end
+            to = agents.pop() if after else ""
+            return replace(i.send, occurrence=digest, offer=True, after=after, to=to), ""
         return Sent("offer", agents.pop(), occurrence=digest, offer=True), ""
     sents = [s for s in map(ctx.sent, i.of) if s is not None]
     if unread := next((s for s in sents if s.state == "unreadable"), None):
         return Sent("unreadable", unread.agent, UNREADABLE), ""
     too_many = sum(s.offer for s in sents) > dispatch.MAX_ITEMS
-    return i.send, TOO_MANY if too_many and ctx.can_send else ""
+    return held, TOO_MANY if too_many and ctx.can_send else ""
 
 
 class SendCards:
@@ -907,10 +920,10 @@ class SendCards:
         ctx = self.site.context(self.document())
         return ctx, items(ctx)
 
-    def pairs(self, card: str) -> list[tuple[str, str]]:
+    def pairs(self, card: str) -> tuple[list[tuple[str, str]], str]:
         ctx, cards = self._cards()
         hit = next((c for c in cards if c.id == card), None)
-        return [] if hit is None else group_pairs(ctx, hit)
+        return ([], "") if hit is None else group_pairs(ctx, hit)
 
     def holding(self, key: str) -> str:
         return next((c.id for c in self._cards()[1] if key in c.of), "")
@@ -1688,10 +1701,10 @@ class HudSite:
         if sent is None or not sent.offer:
             return said + (f'<p class="muted">{esc(why)}</p>' if why else "")
         if i.kind == "status":
-            return f"{said}<p>{_step_link(ctx.readings[i.key])}</p>"
+            return f"{said}<p>{_step_link(ctx.readings[i.key], sent)}</p>"
         opens = i.of[0] if i.kind == "source" else "1"
         href = f"{LIST}?card={i.id}&send={_q(opens)}"
-        return f'{said}<p><a class="btn" href="{esc(href)}">Send an agent</a></p>'
+        return f'{said}<p><a class="btn" href="{esc(href)}">{_send_words(sent)}</a></p>'
 
     def _running(self, ctx: Ctx, lines: Sequence[tuple[str, str, list[Group]]]) -> str:
         rows = running(ctx.obs)
@@ -1999,18 +2012,19 @@ class HudSite:
         """The link to the confirm step at ``opens``, or (``opened``) its form.  ``item``: what
         the form names, a reading, a source that cannot be read, or a card of several."""
         if not opened:
-            return f'<p><a class="btn" href="{esc(opens)}">Send an agent</a></p>'
-        token = self.sender.token(item, sent.occurrence, sender_of)
-        hidden = "".join(
-            f'<input type="hidden" name="{n}" value="{esc(v)}">'
-            for n, v in (("token", token), ("item", item), ("occurrence", sent.occurrence))
-        )
+            return f'<p><a class="btn" href="{esc(opens)}">{_send_words(sent)}</a></p>'
+        token = self.sender.token(item, sent.occurrence, sender_of, sent.after)
+        carried = [("token", token), ("item", item), ("occurrence", sent.occurrence)]
+        carried += [("after", sent.after)] if sent.after else []
+        hidden = "".join(f'<input type="hidden" name="{n}" value="{esc(v)}">' for n, v in carried)
+        before = f"<p>{esc(sent.said)}</p>" if sent.after else ""
         return (
             f'<form method="post" action="{door.DISPATCH}" class="hcard">{hidden}'
-            f"<b>Send an agent</b><p>{esc(confirm_words(sent.agent, self.sender.max_per_hour))}</p>"
+            f"<b>{_send_words(sent)}</b>{before}"
+            f"<p>{esc(confirm_words(sent.goes, self.sender.max_per_hour))}</p>"
             "<p><label>Anything it should know? You can leave it empty.<br>"
             f'<input type="text" name="note" maxlength="{MAX_NOTE}"></label></p>'
-            f'<p><button type="submit" class="btn">Send {esc(sent.agent)}</button> '
+            f'<p><button type="submit" class="btn">Send {esc(sent.goes)}</button> '
             f'<a href="{esc(here)}">Cancel</a></p></form>'
         )
 

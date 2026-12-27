@@ -151,14 +151,16 @@ def _send(key: str, sent: Any, sending: Sending) -> dict[str, Any] | None:
         ask = {
             "item": key,
             "occurrence": sent.occurrence,
-            "token": site.token(key, sent.occurrence, user),
-            "confirm": confirm_words(sent.agent, site.max_per_hour),
+            "token": site.token(key, sent.occurrence, user, sent.after),
+            "confirm": confirm_words(sent.goes, site.max_per_hour),
+            **({"after": sent.after} if sent.after else {}),
         }
     if not (sent.said or ask):
         return None
     return {
         "state": sent.state,
-        "agent": sent.agent,
+        # who goes now where a press would send; who was sent is named in the sentence
+        "agent": sent.goes if ask else sent.agent,
         "said": _or_none(sent.said),
         "request": _or_none(sent.request),
         "ask": ask,

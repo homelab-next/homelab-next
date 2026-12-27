@@ -1180,6 +1180,11 @@
                 "confirm": {
                   "type": "string",
                   "minLength": 1
+                },
+                "after": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Of a second send, the run it follows; the form posts it. Absent on a first send."
                 }
               }
             }
