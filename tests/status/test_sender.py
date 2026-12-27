@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -22,6 +23,8 @@ from homelabnext.broker.server import BrokerServer, peer_credentials, supported
 from homelabnext.broker.service import BrokerService
 from homelabnext.registry.model import load
 from homelabnext.state import StateStore
+from homelabnext.status import dispatch
+from homelabnext.status import sender as sender_mod
 from homelabnext.status.dispatch import UNREACHABLE, UNSENT, occurrence_of, send
 from homelabnext.status.hub import StatusHub
 from homelabnext.status.hud_store import item_id
@@ -789,3 +792,225 @@ def test_occurrence_of_names_the_episode_with_a_store_and_the_time_without():
                          ({ident: ("closed", 4)}, 5)):  # fmt: skip
         assert occurrence_of(record, 60, NOW, key=ITEM, episodes=rows) == f"{ident}.{number}"
     assert occurrence_of(_record("ok"), 60, NOW, key=ITEM, episodes={}) is None
+
+
+# -- one job for several readings ---------------------------------------------------------------
+def _name(n: int) -> str:
+    return f"metrics-alerts/metrics/disk-{n}"
+
+
+def _many(tmp: Path, count: int, summary="the disk is 97 % full") -> list[tuple[str, str]]:
+    store = StateStore(tmp / "state.json")
+    for n in range(count):
+        store.put(f"status/obs/{_name(n)}", _record(item=f"disk-{n}", summary=summary))
+    return [(_name(n), SINCE) for n in range(count)]
+
+
+def _recover(tmp: Path, n: int) -> None:
+    ok = _record("ok", item=f"disk-{n}")
+    StateStore(tmp / "state.json").put(f"status/obs/{_name(n)}", ok)
+
+
+def _press(sender: Sender, pairs, person="approver-one", note="") -> dict:
+    body = {"items": [list(p) for p in pairs], "person": person, "note": note}
+    return sender.handle(json.dumps(body).encode())
+
+
+def _rows(tmp: Path) -> dict:
+    return StateStore(tmp / "sent.json", read_only=True).items()
+
+
+def test_a_group_is_one_job_that_names_every_reading_and_a_row_for_each(short, ready):
+    pairs = _many(short, 7)
+    out = _press(ready, pairs, note="one cause?")
+    assert (out["code"], out["run_id"], out["agent"]) == ("sent", "run-0", "host-health")
+    (job,) = _jobs(short)
+    assert re.fullmatch(r"hub-[0-9a-f]{64}", job["idempotency_key"])
+    task = job["task_description"]
+    assert all(f"metrics/disk-{n}: fail, not OK since {SINCE}" in task for n in range(7))
+    assert task.count("- source: metrics-alerts") == 1
+    assert task.count("Text the reading") == 0 and task.count("One line per reading.") == 1
+    assert "ONE common cause" in task and "> one cause?" in task
+    rows = list(_rows(short).values())
+    assert sorted(r["item"] for r in rows) == [_name(n) for n in range(7)]
+    assert {(r["run_id"], r["job"]) for r in rows} == {("run-0", job["idempotency_key"])}
+    again = _press(ready, pairs[::-1], person="approver-two")
+    assert (again["code"], again["sent_by"]) == ("already-sent", "approver-one")
+    assert len(_jobs(short)) == 1
+
+
+def test_the_same_group_has_the_same_key_also_without_the_ledger(short, broker, ready):
+    pairs = _many(short, 3)
+    assert _press(ready, pairs)["run_id"] == "run-0"
+    (short / "sent.json").unlink()
+    assert _press(_sender(short, broker.path), pairs[::-1])["run_id"] == "run-0"
+    assert len(_jobs(short)) == 1
+
+
+def test_what_reads_ok_or_has_an_agent_is_left_out(short, ready):
+    pairs = _many(short, 4)
+    assert _post(ready, item=_name(0))["code"] == "sent"
+    _recover(short, 1)
+    assert _press(ready, pairs)["code"] == "sent"
+    task = _jobs(short)[-1]["task_description"]
+    assert "disk-2" in task and "disk-3" in task and "disk-0" not in task and "disk-1" not in task
+    assert _press(ready, pairs)["code"] == "recent"  # an agent is on each that is not OK
+    for n in (0, 2, 3):
+        _recover(short, n)
+    assert _press(ready, pairs)["code"] == "not-needed"
+    assert len(_jobs(short)) == 2
+
+
+def test_one_reading_left_of_a_group_is_sent_as_one(short, ready):
+    pairs = _many(short, 2)
+    _recover(short, 0)
+    assert _press(ready, pairs)["code"] == "sent"
+    (job,) = _jobs(short)
+    want = "hub-" + hashlib.sha256(f"{_name(1)}\n{SINCE}".encode()).hexdigest()
+    assert job["idempotency_key"] == want and "to one item" in job["task_description"]
+    assert "job" not in _rows(short)[want]
+
+
+def test_one_stale_member_refuses_the_whole_group(short, ready):
+    pairs = _many(short, 3)
+    pairs[2] = (pairs[2][0], "2026-03-01T09:00:00Z")
+    assert _press(ready, pairs)["code"] == "changed"
+    assert _press(ready, [*pairs[:2], (_name(9), SINCE)])["code"] == "unknown-item"
+    assert _jobs(short) == [] and not (short / "sent.json").exists()
+
+
+@pytest.mark.parametrize(
+    "other, code", [({"agent": "net-health"}, "mixed-agents"), ({}, "no-agent")]
+)
+def test_all_readings_name_one_agent(short, ready, other, code):
+    pairs = _many(short, 2)
+    second = "dataflow-status/dataflow/flow-a"
+    record = _record(source="dataflow-status", module="dataflow", item="flow-a")
+    StateStore(short / "state.json").put(f"status/obs/{second}", record)
+    doc = yaml.safe_load((short / "views.yml").read_text())
+    doc["words"]["sources"]["dataflow-status"] = other
+    (short / "views.yml").write_text(yaml.safe_dump(doc))
+    assert _press(ready, [*pairs, (second, SINCE)])["code"] == code
+    assert _jobs(short) == []
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        [],
+        [[_name(0), SINCE]],
+        [[_name(0), SINCE], [_name(0), SINCE]],
+        [[_name(0), SINCE], [_name(1)]],
+        [[_name(0), SINCE], [_name(1), "yesterday"]],
+        [[_name(0), SINCE], ["metrics-alerts/_source", SINCE]],
+        [[_name(n), SINCE] for n in range(301)],
+        "all",
+    ],
+)
+def test_a_list_that_is_not_as_specified(short, ready, items):
+    body = {"items": items, "person": "approver-one", "note": ""}
+    assert ready.handle(json.dumps(body).encode())["code"] == "bad-request"
+    assert _jobs(short) == []
+
+
+def test_the_cap_counts_jobs_and_reads_an_older_ledger(short, broker, ready):
+    """A row of an older release names no job: it is one of its own."""
+    pairs = _many(short, 40)
+    old = {"item": "metrics-alerts/metrics/gone", "occurrence": SINCE, "person": "approver-one",
+           "agent": "host-health", "at": NOW - 60, "run_id": "run-old"}  # fmt: skip
+    StateStore(short / "sent.json").put("hub-" + "0" * 64, old)
+    sender = _sender(short, broker.path, max_per_hour=3)
+    assert _press(sender, pairs[:20])["code"] == "sent"
+    assert _press(sender, pairs[20:])["code"] == "sent"  # the old row, one group, one group
+    _write_state(short)
+    assert _post(sender)["code"] == "cap"
+    assert _press(_sender(short, broker.path, max_per_hour=4), pairs[:2])["code"] == "already-sent"
+    assert _post(_sender(short, broker.path, max_per_hour=4))["code"] == "sent"
+
+
+def test_an_unsure_group_keeps_its_rows_and_is_asked_again_as_the_same_job(short, ready):
+    pairs = _many(short, 3)
+    (short / "answer").write_text("fail")
+    assert _press(ready, pairs)["code"] == "unconfirmed"
+    rows = _rows(short)
+    assert len(rows) == 3 and {r["run_id"] for r in rows.values()} == {None}
+    (job,) = {r["job"] for r in rows.values()}
+    (short / "answer").unlink()
+    _recover(short, 0)  # a smaller set of the same job: still that job
+    assert _press(ready, pairs)["code"] == "sent"
+    assert [j["idempotency_key"] for j in _jobs(short)] == [job]
+    assert {r["run_id"] for r in _rows(short).values()} == {"run-0"}
+
+
+def test_a_single_tap_on_a_reading_of_an_unsure_group_asks_for_the_groups_job(short, ready):
+    pairs = _many(short, 3)
+    (short / "answer").write_text("fail")
+    _press(ready, pairs)
+    (job,) = {r["job"] for r in _rows(short).values()}
+    (short / "answer").unlink()
+    assert _post(ready, item=_name(1))["code"] == "sent"
+    assert [j["idempotency_key"] for j in _jobs(short)] == [job]
+
+
+def test_an_unsure_reading_is_not_given_to_a_second_job(short, ready):
+    pairs = _many(short, 3)
+    (short / "answer").write_text("fail")
+    assert _post(ready, item=_name(0))["code"] == "unconfirmed"
+    (short / "answer").unlink()
+    assert _press(ready, pairs)["code"] == "sent"
+    assert "disk-0" not in _jobs(short)[0]["task_description"]
+
+
+def test_a_refused_group_removes_only_what_it_wrote(short, ready):
+    pairs = _many(short, 3)
+    assert _post(ready, item=_name(0))["code"] == "sent"
+    before = _rows(short)
+    (short / "answer").write_text('{"refused": true}')
+    assert _press(ready, pairs)["code"] == "refused"
+    assert _rows(short) == before
+
+
+def test_forty_long_readings_fit_and_the_rest_are_counted(short, ready, monkeypatch):
+    pairs = _many(short, 40, summary="<a long reading> & more " * 60)
+    parsed = []
+    load = sender_mod.safe_load
+    monkeypatch.setattr(sender_mod, "safe_load", lambda text: parsed.append(1) or load(text))
+    assert _press(ready, pairs, note="<" * 500)["code"] == "sent"
+    assert len(parsed) == 1  # the site's words once for all of them: parsing them takes its time
+    (job,) = _jobs(short)
+    task = job["task_description"]
+    assert len(task) <= MAX_TASK
+    shown = len(re.findall(r"^metrics/disk-\d+: ", task, re.M))
+    assert shown >= 3 and f"and {40 - shown} more, listed on the hub" in task
+    assert len(_rows(short)) == 40  # every one of them has its agent
+
+
+def test_a_source_that_cannot_be_read_is_an_item(short, broker):
+    _views(short)
+    store = StateStore(short / "state.json")
+    src = {"last_ok": "2026-03-01T01:00:00Z", "last_attempt": iso(NOW), "error": "<no route>"}
+    store.put("status/src/metrics-alerts", src)
+    sender = _sender(short, broker.path)
+    key = "metrics-alerts/_source"
+    assert _post(sender, item=key, occurrence="never")["code"] == "changed"
+    assert _post(sender, item=key, occurrence=src["last_ok"])["code"] == "sent"
+    (job,) = _jobs(short)
+    task = job["task_description"]
+    assert "a source that the hub cannot read" in task and "error of the source:" in task
+    assert "- last good read: 2026-03-01T01:00:00Z" in task and "<no route>" not in task
+    store.put("status/src/metrics-alerts", {**src, "last_ok": iso(NOW), "error": None})
+    assert _post(sender, item=key, occurrence=src["last_ok"])["code"] == "not-needed"
+    store.delete("status/src/metrics-alerts")  # never read at all
+    assert _post(sender, item=key, occurrence="never")["code"] == "recent"  # the hold
+    later = _sender(short, broker.path, clock=lambda: NOW + 3601)
+    assert _post(later, item=key, occurrence="never")["code"] == "sent"
+    assert "- last good read: never" in _jobs(short)[-1]["task_description"]
+
+
+def test_one_pair_is_sent_in_the_shape_of_an_older_release(short, monkeypatch):
+    seen = []
+    monkeypatch.setattr(dispatch, "_ask", lambda path, body, timeout: seen.append(body) or {})
+    dispatch.send_many("s", [(ITEM, SINCE)], "approver-one", "n")
+    dispatch.send_many("s", [(ITEM, SINCE), (_name(1), SINCE)], "approver-one")
+    assert seen[0] == {"item": ITEM, "occurrence": SINCE, "person": "approver-one", "note": "n"}
+    assert set(seen[1]) == {"items", "person", "note"}

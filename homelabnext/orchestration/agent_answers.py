@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx orchestration agent-answers``: what an agent found in the runs a person sent it on.
+"""``hnx orchestration agent-answers``: what agents found in the runs a person sent them on.
 
 The status hub sends an agent to an item (docs/status.md, "Send an agent") and knows the run's id
 from then on. The agent writes what it found as a note into its own findings folder, and nothing in
@@ -7,13 +7,16 @@ that note says which run wrote it. This makes the one file that the hub shows an
 (``homelabnext.agent_answers/1``, ``schemas/status/agent_answers.schema.json``), in two steps that a
 site runs as two users, because each needs a right the other must not have::
 
-    hnx orchestration agent-answers runs --db FILE --agent KEY --out FILE [--days N]
-    hnx orchestration agent-answers record --runs FILE --findings DIR --out FILE
+    hnx orchestration agent-answers runs --db FILE --agent KEY [--agent KEY] --out FILE [--days N]
+    hnx orchestration agent-answers record --runs FILE --findings [AGENT=]DIR [...] --out FILE
 
-``runs`` reads the controller's ``jobs`` table: when each run of ONE agent started and ended, and
-the ids of those that the hub asked for. No task, no answer, no other agent, and no id of a run
-that somebody else asked for. ``record`` reads that and the agent's findings folder, and nothing
-else: a site gives its user that folder alone.
+``runs`` reads the controller's ``jobs`` table: when each run of the agents it is given started and
+ended, and the ids of those that the hub asked for. No task, no answer, no other agent, and no id
+of a run that somebody else asked for. ``record`` reads that and those agents' findings folders, and
+nothing else: a site gives its user those folders alone.
+
+With one agent the files have the form of one agent. With several, each agent's runs are held apart
+and judged by themselves, and every answer of the record names its agent.
 
 **Which run wrote a note is never the agent's word.** The controller knows when a run started and
 ended, and the file system when the note was written. A note belongs to a run when it was written
@@ -36,6 +39,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import chain
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -53,7 +57,7 @@ SCHEMA = "homelabnext.agent_answers/1"
 RUNS_SCHEMA = "homelabnext.agent_answers.runs/1"
 DAYS = 14
 RUNS_MAX = 5000
-#: the newest runs the hub asked for that the record holds
+#: the newest runs the hub asked for that the record holds, of all its agents together
 ANSWERS_MAX = 40
 NOTE_BYTES_MAX = 512 * 1024
 RUNS_BYTES_MAX = 4 << 20
@@ -96,7 +100,7 @@ def read_runs(db: str | Path, agent: str, since: str) -> list[dict[str, Any]]:
     """The runs of ``agent`` that have not ended, or ended at or after ``since``, newest first.
     Read-only, beside the controller that has the database open; while it does not, this refuses.
     A run in the shadow lane is left out: it writes into another folder."""
-    columns = ("run_id", "retry_of_run_id", "idempotency_key", "started_at", "finished_at")
+    columns = ("run_id", "seq", "retry_of_run_id", "idempotency_key", "started_at", "finished_at")
     with transaction(db, read_only=True, beside_writer=True) as con:
         # a byte that is not UTF-8 spoils its own word only; else SQLite stops the whole read
         con.text_factory = lambda raw: raw.decode("utf-8", "replace")
@@ -112,10 +116,12 @@ def read_runs(db: str | Path, agent: str, since: str) -> list[dict[str, Any]]:
 
 
 def runs_of(
-    rows: Iterable[Mapping[str, Any]], agent: str, since: str, read_at: str
-) -> dict[str, Any]:
-    """The runs document. A run the hub asked for has its id and its turns (the run itself, then the
-    controller's own retries of it); any other is only a time at which the agent was at work.
+    rows: Iterable[Mapping[str, Any]], since: str, *, numbered: bool = False
+) -> dict[str, list[Any]]:
+    """One agent's part of the runs document. A run the hub asked for has its id and its turns (the
+    run itself, then the controller's own retries of it); any other is only a time at which the agent
+    was at work. ``numbered``: with the controller's number of each asked run, by which the runs of
+    several agents are put in one order.
 
     A run that started before ``since`` is named no more: ``rows`` ends there, so a run that was at
     work beside it may be missing, and its note would look sure when it is not."""
@@ -133,19 +139,14 @@ def runs_of(
             turns.append([at["started_at"] or None, at["finished_at"] or None])
             at = retry.get(at["run_id"])
         if turns:
-            asked.append({"run_id": row["run_id"], "turns": turns})
+            number = {"seq": row["seq"]} if numbered else {}
+            asked.append({"run_id": row["run_id"], **number, "turns": turns})
     others = [
         [r["started_at"], r["finished_at"] or None]
         for r in rows
         if r["run_id"] not in taken and r["started_at"]
     ]
-    return {
-        "schema": RUNS_SCHEMA,
-        "agent": agent,
-        "read_at": read_at,
-        "asked": asked,
-        "others": others,
-    }
+    return {"asked": asked, "others": others}
 
 
 # --- the findings' side: what the agent wrote ------------------------------------------------------
@@ -236,60 +237,134 @@ def _read(folder: int, note: _Note, agent: str) -> dict[str, Any]:
     return {"title": title, "text": text, "cut": short or long}
 
 
-def _parsed(runs: Mapping[str, Any]) -> tuple[str, int, dict[str, list[Turn]], list[Turn]]:
-    """``(agent, when the runs were read, the asked runs, the times of the others)``."""
-    agent, asked, others = runs.get("agent"), runs.get("asked"), runs.get("others")
-    if (
-        runs.get("schema") != RUNS_SCHEMA
-        or not isinstance(agent, str)
-        or not _AGENT.fullmatch(agent)
-        or not isinstance(asked, list)
-        or not isinstance(others, list)
-    ):
+class _Runs(NamedTuple):
+    """One agent's runs: the asked ones, the times of the others, and the asked ones' numbers."""
+
+    asked: dict[str, list[Turn]]
+    others: list[Turn]
+    seq: dict[str, int]
+
+
+def _agents_runs(part: Any, numbered: bool) -> _Runs:
+    asked = part.get("asked") if isinstance(part, Mapping) else None
+    others = part.get("others") if isinstance(part, Mapping) else None
+    if not isinstance(asked, list) or not isinstance(others, list):
         raise ValueError(f"not a {RUNS_SCHEMA} document")
-    if (read_at := _ns(runs.get("read_at"))) is None:
-        raise ValueError("the runs do not say when they were read")
-    turns = {}
+    turns, numbers = {}, {}
     for run in asked:
         run_id = run.get("run_id") if isinstance(run, Mapping) else None
         if not isinstance(run_id, str) or not _RUN.fullmatch(run_id) or not run.get("turns"):
             raise ValueError("a run without an id or a turn")
         turns[run_id] = [_turn(t) for t in run["turns"]]
-    return agent, read_at, turns, [_turn(t) for t in others]
+        if numbered:
+            if type(run.get("seq")) is not int:
+                raise ValueError("a run without its number")
+            numbers[run_id] = run["seq"]
+    return _Runs(turns, [_turn(t) for t in others], numbers)
 
 
-def record(runs: Mapping[str, Any], findings: str | Path) -> tuple[dict[str, Any], list[str]]:
-    """The record, and the kind of each error that kept a note from being read (never its text).
-    ValueError for runs in another form, OSError for a folder that cannot be read."""
-    agent, read_at, asked, others = _parsed(runs)
-    answers: list[dict[str, Any]] = []
-    problems: list[str] = []
-    folder = os.open(findings, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+def _parsed(runs: Mapping[str, Any]) -> tuple[int, bool, dict[str, _Runs]]:
+    """``(when the runs were read, whether the document is of several agents, each one's runs)``."""
+    several = "agents" in runs
+    parts = runs.get("agents") if several else {runs.get("agent"): runs}
+    if (
+        runs.get("schema") != RUNS_SCHEMA
+        or not isinstance(parts, Mapping)
+        or not parts
+        or not all(isinstance(k, str) and _AGENT.fullmatch(k) for k in parts)
+    ):
+        raise ValueError(f"not a {RUNS_SCHEMA} document")
+    if (read_at := _ns(runs.get("read_at"))) is None:
+        raise ValueError("the runs do not say when they were read")
+    by_agent = {agent: _agents_runs(part, several) for agent, part in parts.items()}
+    ids = list(chain.from_iterable(r.asked for r in by_agent.values()))
+    if len(set(ids)) < len(ids):
+        raise ValueError("one run of two agents")
+    return read_at, several, by_agent
+
+
+def _folders(findings: Sequence[str], agents: Sequence[str]) -> dict[str, str]:
+    """Each agent's folder from the ``--findings`` of the command: ``AGENT=DIR``, or one plain
+    ``DIR`` for runs of one agent. ValueError names what is missing or too much."""
+    named = [
+        (a, d) for a, eq, d in (f.partition("=") for f in findings) if eq and _AGENT.fullmatch(a)
+    ]
+    if not named and len(findings) == 1:
+        if len(agents) == 1:
+            return {agents[0]: findings[0]}
+        raise ValueError(f"the runs are of {', '.join(agents)}: give --findings AGENT=DIR for each")
+    if len(named) < len(findings):
+        raise ValueError("with more than one --findings each is AGENT=DIR")
+    folders = dict(named)
+    if len(folders) < len(named):
+        raise ValueError("two folders for one agent")
+    if gone := [a for a in agents if not folders.get(a)]:
+        raise ValueError(f"no findings folder for {', '.join(gone)}")
+    if extra := [a for a in folders if a not in agents]:
+        raise ValueError(f"the runs do not have {', '.join(extra)}, which has a findings folder")
+    return folders
+
+
+def _answer(
+    folder: int, notes: list[_Note], agent: str, runs: _Runs, run_id: str, problems: list[str]
+) -> dict[str, Any]:
+    """What is said of one run of ``agent`` that has ended. Only runs of the same agent can make it
+    unclear whose a note is."""
+    rest = runs.others + [t for i, theirs in runs.asked.items() if i != run_id for t in theirs]
+    mine = [n for n in notes if _at_work(runs.asked[run_id], n.at)]
+    sure = [n for n in mine if not _at_work(rest, n.at)]
+    # the last word counts: an earlier note is not shown as if nothing had followed it
+    if not sure or sure[0] != mine[0]:
+        return {"state": "unclear" if mine else "none"}
+    answer: dict[str, Any] = {"written_at": _iso(sure[0].at)}
     try:
-        notes = _notes(folder)
-        for run_id, turns in list(asked.items())[:ANSWERS_MAX]:
-            answer: dict[str, Any] = {"run_id": run_id}
-            answers.append(answer)
-            if any(end is None for _start, end in turns):
-                answer["state"] = "working"
-                continue
-            rest = others + [t for i, theirs in asked.items() if i != run_id for t in theirs]
-            mine = [n for n in notes if _at_work(turns, n.at)]
-            sure = [n for n in mine if not _at_work(rest, n.at)]
-            # the last word counts: an earlier note is not shown as if nothing had followed it
-            if not sure or sure[0] != mine[0]:
-                answer["state"] = "unclear" if mine else "none"
-                continue
-            answer["written_at"] = _iso(sure[0].at)
+        return answer | {"state": "here", **_read(folder, sure[0], agent)}
+    except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
+        problems.append(type(exc).__name__)
+        return answer | {"state": "unreadable"}
+
+
+def record(
+    runs: Mapping[str, Any], findings: Sequence[str]
+) -> tuple[dict[str, Any], list[str], dict[str, str]]:
+    """The record; the kind of each error that kept a note from being read (never its text); and, of
+    several agents, those whose folder cannot be read, each with its error's kind. ``findings`` as
+    :func:`_folders` takes them. ValueError for runs or folders in another form; OSError when the one
+    folder of one agent cannot be read."""
+    read_at, several, by_agent = _parsed(runs)
+    folders = _folders(findings, list(by_agent))
+    asked = [(agent, run_id) for agent, theirs in by_agent.items() for run_id in theirs.asked]
+    if several:  # newest first across the agents, by the controller's own numbers
+        asked.sort(key=lambda x: by_agent[x[0]].seq[x[1]], reverse=True)
+    problems: list[str] = []
+    lost: dict[str, str] = {}
+    opened: dict[str, tuple[int, list[_Note]]] = {}
+    answers: list[dict[str, Any]] = []
+    try:
+        for agent, path in folders.items():
             try:
-                answer |= {"state": "here", **_read(folder, sure[0], agent)}
-            except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:
-                problems.append(type(exc).__name__)
-                answer["state"] = "unreadable"
+                folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+                opened[agent] = (folder, [])
+                opened[agent] = (folder, _notes(folder))
+            except OSError as exc:
+                if not several:
+                    raise
+                # the other agents' answers are not held back for this one
+                lost[agent] = type(exc).__name__
+        for agent, run_id in asked[:ANSWERS_MAX]:
+            answer: dict[str, Any] = {"run_id": run_id} | ({"agent": agent} if several else {})
+            answers.append(answer)
+            if any(end is None for _start, end in by_agent[agent].asked[run_id]):
+                answer["state"] = "working"
+            elif agent in lost:
+                answer["state"] = "unreadable"  # without written_at: no note was seen
+            else:
+                answer |= _answer(*opened[agent], agent, by_agent[agent], run_id, problems)
     finally:
-        os.close(folder)
-    doc = {"schema": SCHEMA, "agent": agent, "read_at": _iso(read_at), "answers": answers}
-    return doc, problems
+        for folder, _notes_of in opened.values():
+            os.close(folder)
+    of = {"agents": list(by_agent)} if several else {"agent": next(iter(by_agent))}
+    return {"schema": SCHEMA, **of, "read_at": _iso(read_at), "answers": answers}, problems, lost
 
 
 # --- the command -----------------------------------------------------------------------------------
@@ -298,24 +373,35 @@ def _runs(a: argparse.Namespace, clock: Callable[[], float]) -> str:
     since = (now - timedelta(days=a.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     # the time before the read: whatever ended by then is in it
     read_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    doc = runs_of(read_runs(a.db, a.agent, since), a.agent, since, read_at)
+    agents = list(dict.fromkeys(a.agent))
+    several = len(agents) > 1
+    parts = {
+        agent: runs_of(read_runs(a.db, agent, since), since, numbered=several) for agent in agents
+    }
+    doc: dict[str, Any] = {"schema": RUNS_SCHEMA}
+    if several:
+        doc |= {"read_at": read_at, "agents": parts}
+    else:
+        doc |= {"agent": agents[0], "read_at": read_at, **parts[agents[0]]}
     atomic_write_text(a.out, json.dumps(doc) + "\n", mode=0o640)
-    return f"{len(doc['asked'])} asked for by the hub, {len(doc['others'])} other"
+    asked = sum(len(p["asked"]) for p in parts.values())
+    return f"{asked} asked for by the hub, {sum(len(p['others']) for p in parts.values())} other"
 
 
-def _record(a: argparse.Namespace) -> str:
+def _record(a: argparse.Namespace) -> tuple[str, dict[str, str]]:
+    most = RUNS_BYTES_MAX * len(a.findings)  # one limit for each agent's part
     with open(a.runs, "rb") as fh:
-        raw = fh.read(RUNS_BYTES_MAX + 1)
-    if len(raw) > RUNS_BYTES_MAX:
-        raise ValueError(f"the runs are larger than {RUNS_BYTES_MAX} bytes")
+        raw = fh.read(most + 1)
+    if len(raw) > most:
+        raise ValueError(f"the runs are larger than {most} bytes")
     runs = json.loads(raw)
     if not isinstance(runs, Mapping):
         raise ValueError("the runs are an object")
-    doc, problems = record(runs, a.findings)
+    doc, problems, lost = record(runs, a.findings)
     atomic_write_text(a.out, json.dumps(doc, ensure_ascii=False) + "\n", mode=0o640)
     states = [x["state"] for x in doc["answers"]]
     said = ", ".join(f"{states.count(s)} {s}" for s in sorted(set(states))) or "no run"
-    return said + (f" (not read: {', '.join(problems)})" if problems else "")
+    return said + (f" (not read: {', '.join(problems)})" if problems else ""), lost
 
 
 def _agent(value: str) -> str:
@@ -329,22 +415,34 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         prog="hnx orchestration agent-answers", description=__doc__.split("\n")[0]
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("runs", help="when the runs of one agent were at work (ids and times only)")
+    p = sub.add_parser("runs", help="when the runs of the agents were at work (ids and times only)")
     p.add_argument("--db", required=True, type=Path, help="the controller's database (SQLite)")
-    p.add_argument("--agent", required=True, type=_agent, help="the key of the one agent")
+    p.add_argument(
+        "--agent",
+        required=True,
+        type=_agent,
+        action="append",
+        help="the key of an agent; may be given several times",
+    )
     p.add_argument(
         "--days", type=int, default=DAYS, help="how far back a run may have ended (%(default)s)"
     )
     p.add_argument("--out", required=True, type=Path)
-    p = sub.add_parser("record", help="what the agent wrote in each run the hub asked for")
+    p = sub.add_parser("record", help="what the agents wrote in each run the hub asked for")
     p.add_argument("--runs", required=True, type=Path, help="the file that 'runs' wrote")
-    p.add_argument("--findings", required=True, type=Path, help="the agent's own findings folder")
+    p.add_argument(
+        "--findings",
+        required=True,
+        action="append",
+        metavar="[AGENT=]DIR",
+        help="an agent's own findings folder; AGENT=DIR for each agent when the runs are of several",
+    )
     p.add_argument("--out", required=True, type=Path)
     a = ap.parse_args(argv)
     if a.cmd == "runs" and not 1 <= a.days <= 366:
         ap.error("--days is 1 to 366")
     try:
-        said = _runs(a, clock) if a.cmd == "runs" else _record(a)
+        said, lost = (_runs(a, clock), {}) if a.cmd == "runs" else _record(a)
     except (OSError, ValueError, RecursionError, DatabaseError) as exc:
         # the old file stays, and its own time says how old it is
         print(
@@ -353,7 +451,13 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], float] = time
         )
         return 1
     print(f"agent answers {a.cmd}: {said}")
-    return 0
+    for agent, kind in lost.items():
+        print(
+            f"hnx orchestration agent-answers {a.cmd}: written, but the findings folder of {agent}"
+            f" cannot be read: {kind}",
+            file=sys.stderr,
+        )
+    return 1 if lost else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

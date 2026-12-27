@@ -298,8 +298,11 @@ def test_a_card_of_the_home_page_leads_to_the_step(rig):
         page = rig.now_page()
         assert lane in page and page.count(link) == 1
         assert door.DISPATCH not in page and "Send an agent" not in rig.get("/", VIEWER)[2]
+    words["sources"][SOURCE].pop("seat")
     rig.lab.rec(SOURCE, d(ITEM_ID, "warn", "it is warm"))
-    assert "Send an agent" not in rig.now_page()  # incoming: the page of the reading has it
+    page = rig.now_page()
+    assert "Incoming (" in page and page.count(link) == 1  # a warning has it too
+    words["sources"][SOURCE]["seat"] = "night-shift"
     rig.lab.rec(SOURCE, d(ITEM_ID, "fail", "again"))
     rig.send()
     page = rig.now_page()

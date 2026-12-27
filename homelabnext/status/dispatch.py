@@ -4,7 +4,8 @@
 
 * :func:`occurrence_of` names the episode of an item that is not OK; the hub puts it in its form and
   the sender refuses a stale one.
-* :func:`send` hands ``{item, occurrence, person, note}`` to the sender's socket.
+* :func:`send` hands ``{item, occurrence, person, note}`` to the sender's socket; for several
+  readings at once :func:`send_many` hands ``{items, person, note}``.
 * :func:`job_end` reads how a sent job ended from the agent reports the hub already reads.  It never
   says "solved" on an agent's word: only the item's own reading does.
 """
@@ -16,7 +17,7 @@ import json
 import os
 import re
 import socket
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from .hub import effective_state, left_ok_at
@@ -25,21 +26,33 @@ from .model import SourceSpec, parse_iso
 from .products import reads_alerts
 
 __all__ = [
+    "GROUP_KEYS",
+    "MAX_ITEMS",
     "MAX_NOTE",
+    "NEVER",
     "REQUEST_KEYS",
     "SENT_KEY",
     "UNREACHABLE",
     "UNSENT",
+    "group_key",
+    "group_occurrence",
     "job_end",
     "lists_only",
     "occurrence_of",
     "send",
+    "send_many",
     "sent_key",
+    "source_occurrence",
 ]
 
 #: the closed request of the sender's socket
 REQUEST_KEYS = ("item", "occurrence", "person", "note")
+#: the request for several readings; ``items`` is ``[[item, occurrence], ...]``
+GROUP_KEYS = ("items", "person", "note")
+MAX_ITEMS = 300
 MAX_NOTE = 500
+#: the occurrence of a source that was never read
+NEVER = "never"
 #: the idempotency key of every job the sender asks for (:func:`sent_key`): it tells a run that a
 #: person sent an agent on from the agent's other runs
 SENT_KEY = re.compile(r"hub-[0-9a-f]{64}")
@@ -62,6 +75,28 @@ UNSENT = {
 def sent_key(item: str, occurrence: str) -> str:
     """One job per item and occurrence."""
     return "hub-" + hashlib.sha256(f"{item}\n{occurrence}".encode()).hexdigest()
+
+
+def group_key(pairs: Iterable[tuple[str, str]]) -> str:
+    """One job per set of items and occurrences, in the form of :func:`sent_key`."""
+    said = "\n".join(f"{item}\n{occurrence}" for item, occurrence in sorted(pairs))
+    return "hub-" + hashlib.sha256(f"group\n{said}".encode()).hexdigest()
+
+
+def group_occurrence(pairs: Iterable[tuple[str, str]]) -> str:
+    """What a card of several readings was when its form was drawn."""
+    return hashlib.sha256(json.dumps(sorted(pairs)).encode("ascii")).hexdigest()[:32]
+
+
+def source_occurrence(spec: SourceSpec, record: Mapping[str, Any], now: float) -> str | None:
+    """For a source the hub cannot read: the time of its last good read, or :data:`NEVER`.  None
+    while it is read.  ``record``: the state file's ``status/src/<source>``, as
+    :meth:`.hub.StatusHub.sources` judges it."""
+    last = record.get("last_ok")
+    if not last:
+        return NEVER
+    failing = record.get("error") and spec.on_error == "fail"
+    return str(last) if failing or now - parse_iso(last) >= spec.stale_after_s else None
 
 
 def lists_only(spec: SourceSpec) -> bool:
@@ -129,6 +164,28 @@ def send(
     """The sender's answer ``{ok, code, message, ...}``; :data:`UNSENT` when it cannot be
     connected to, :data:`UNREACHABLE` when a request left and no answer came."""
     body = {"item": item, "occurrence": occurrence, "person": person, "note": note}
+    return _ask(socket_path, body, timeout_s)
+
+
+def send_many(
+    socket_path: str | os.PathLike[str],
+    pairs: Sequence[tuple[str, str]],
+    person: str,
+    note: str = "",
+    *,
+    timeout_s: float = 60.0,
+) -> dict[str, Any]:
+    """:func:`send` for ``[(item, occurrence), ...]``: one job for all of them.  One pair is sent
+    in :func:`send`'s own shape, which a sender of an older release reads too."""
+    if len(pairs) == 1:
+        return send(socket_path, *pairs[0], person, note, timeout_s=timeout_s)
+    body = {"items": [list(p) for p in pairs], "person": person, "note": note}
+    return _ask(socket_path, body, timeout_s)
+
+
+def _ask(
+    socket_path: str | os.PathLike[str], body: Mapping[str, Any], timeout_s: float
+) -> dict[str, Any]:
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout_s)

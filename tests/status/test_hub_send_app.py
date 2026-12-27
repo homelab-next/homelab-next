@@ -116,19 +116,24 @@ def test_after_a_send_from_the_line_it_says_who_is_on_it_and_has_no_button(rig):
 
 
 @in_jsdom
-@pytest.mark.parametrize("why", ["no agent", "a viewer", "a card of many", "a warning"])
-def test_a_line_nobody_can_be_sent_from_stays_as_it_was(rig, why):  # noqa: F811
-    many = [d(f"INV-00{n}", "fail", "the card dropped out") for n in range(2, 8)]
-    taken_by_a_seat(rig, *(many if why == "a card of many" else []))
+@pytest.mark.parametrize("why", ["no agent", "a viewer"])
+def test_a_line_nobody_can_be_sent_from_has_no_button(rig, why):  # noqa: F811
+    taken_by_a_seat(rig)
     if why == "no agent":
         del rig.lab.views["words"]["sources"][SOURCE]["agent"]
-    if why == "a warning":  # it stands under "Incoming"
-        rig.lab.rec(SOURCE, d(ITEM_ID, "warn", "the card is warm"))
     code, _head, body = rig.get(HOME, VIEWER if why == "a viewer" else APPROVER)
     assert code == 200
     seen = drive({HOME: {"status": 200, "doc": json.loads(body)}}, "look")[-1]
     assert seen["rows"] and "Send an agent" not in seen["buttons"]
-    assert "rowed" not in seen["classes"]
+    # only a person who may send is told why
+    assert ("No agent is named for this source." in seen["view"]) == (why == "no agent")
+
+
+@in_jsdom
+def test_a_warning_under_incoming_has_the_button_on_its_line(rig):  # noqa: F811
+    rig.lab.rec(SOURCE, d(ITEM_ID, "warn", "the card is warm"))
+    *_, step = drive(answers(rig), "look", *on_the_step()[:2])
+    assert step["h1"] == ["Send an agent"] and CONFIRM in step["view"]
 
 
 @in_jsdom
