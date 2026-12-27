@@ -158,26 +158,54 @@ def _gives(word: str, option: str) -> bool:
     return len(option) == 2 and word.startswith(option)
 
 
-def recorded_input_option(cat: Catalog, text: str) -> str | None:
-    """The word by which the command ``text`` gives a catalogued check, or a command of
-    :data:`PLATFORM_FIXTURE_ARGS`, a recorded input in place of the live system, else None.
-
-    Any command shape counts (a pipe, ``|| true``, an interpreter first): a check is named by its
-    path, its installed path, its ``scripts run`` reference or its ``hnx`` words."""
+def _words(text: str) -> list[str]:
+    """The words of ``text``, and in place of a quoted one with spaces the words inside it
+    (``sh -c "..."``)."""
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     try:
         words = list(lex)
     except ValueError:
         words = text.split()
+    out: list[str] = []
+    for w in words:
+        inner = w != text and any(c.isspace() for c in w)
+        out += _words(w) if inner else [w]
+    return out
+
+
+def _paths(words: list[str]) -> list[str]:
+    """``words``, a relative one also as it reads after the ``cd`` words before it."""
+    cwd, out = "", list(words)
+    for i, w in enumerate(words):
+        if i and words[i - 1] == "cd":
+            cwd = os.path.normpath(os.path.join(cwd, w))
+        elif cwd and not os.path.isabs(w):
+            out.append(os.path.normpath(os.path.join(cwd, w)))
+    return out
+
+
+def recorded_input_option(cat: Catalog, text: str) -> str | None:
+    """The word by which the command ``text`` gives a catalogued check, or a command of
+    :data:`PLATFORM_FIXTURE_ARGS`, a recorded input in place of the live system, else None.
+
+    Any command shape counts (a pipe, ``|| true``, an interpreter first): a check is named by its
+    path, its installed path, its ``scripts run`` reference or its ``hnx`` words, also inside a
+    quoted command and after a ``cd``.  The inputs are the header's ``fixture_arg`` and
+    ``input_args``.  A shell variable or a wrapper script cannot be seen."""
+    words = _words(text)
+    named = _paths(words)
     options: list[str] = []
     for entry in cat.entries:
-        option, path = entry.get("fixture_arg"), entry["path"]
-        if not option:
+        takes = [*entry.get("input_args", [])]
+        if entry.get("fixture_arg"):
+            takes.append(entry["fixture_arg"])
+        if not takes:
             continue
+        path = entry["path"]
         names = {path, entry.get("installs_to"), f"{component_of(path)}/{entry['id']}"}
-        if any(w in names or w.endswith("/" + path) for w in words):
-            options.append(option)
+        if any(w in names or w.endswith("/" + path) for w in named):
+            options += takes
     for command_words, option in PLATFORM_FIXTURE_ARGS.items():
         n = len(command_words)
         if any(tuple(words[i : i + n]) == command_words for i in range(len(words))):

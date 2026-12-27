@@ -9,6 +9,7 @@
 #   invariant: [M-03]
 #   inputs: the tracked tree and tools/shared_helpers.allow.yml
 #   outputs: one line per private helper or stale allowlist entry
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": a private helper or a stale allowlist entry

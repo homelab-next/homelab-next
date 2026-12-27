@@ -8,6 +8,7 @@
 #   trigger: [make:licence-check]
 #   inputs: constraints/*.txt, every go.mod's require lines, compose/**/docker-compose*.yml, compose/**/Dockerfile and tools/licences.yml
 #   outputs: one line per problem; a summary line
+#   input_args: [--root]
 #   exit:
 #     "0": every pin and image listed, none refused
 #     "1": an unlisted pin or image, a stale or malformed entry, or a copyleft linked package

@@ -9,6 +9,7 @@
 #   invariant: [F-07]
 #   inputs: the tracked tree and tools/tls_verify.allow.yml
 #   outputs: one line per disabled verification
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": verification is disabled somewhere

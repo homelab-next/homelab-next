@@ -8,6 +8,7 @@
 #   trigger: [make:gates]
 #   inputs: homelabnext/**/*.py; tools/yaml_loader.allow.yml
 #   outputs: one line per file above or below its reviewed count
+#   input_args: [--allowlist]
 #   exit:
 #     "0": every file at its count
 #     "1": a file with more unbudgeted uses than its count (or one not listed), or fewer (lower the count)

@@ -9,6 +9,7 @@
 #   invariant: [X-01]
 #   inputs: the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json
 #   outputs: one line per violation (or a census)
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": violations

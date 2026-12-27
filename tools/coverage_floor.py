@@ -9,6 +9,7 @@
 #   invariant: [Q-07]
 #   inputs: the units listed in this file and their tests (runs pytest with coverage)
 #   outputs: a per-unit coverage table (--json FILE evaluates an existing coverage json report instead)
+#   input_args: [--json]
 #   exit:
 #     "0": every unit at or above the floor
 #     "1": some unit below it or not measured

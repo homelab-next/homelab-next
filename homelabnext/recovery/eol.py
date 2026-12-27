@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which pinned data engines are past, or near, their end of support (ADR-0042 decision 10).
 
-``pins`` reads the image references of the roles' defaults and vars; ``judge`` holds them
+``pins`` reads the image references of the roles' defaults and vars, the compose files and the
+Dockerfiles (the files and the reference form of ``tools/image_pin_liveness.py``), also ones split
+over ``_repository``, ``_tag`` and ``_digests`` variables; software a role installs from an archive
+is not read.  ``judge`` holds them
 against the end-of-life table (``schemas/platform/end_of_life.schema.json``).  A state is:
 
 * **fail**: the support ended, a pinned image is neither a row's version line nor named under
   ``not_engines``, or a row's ``accepted`` cites no decision;
-* **unknown**: nobody looked, or a ``none-published`` answer is older than :data:`LOOK_AGAIN_DAYS`
+* **unknown**: an image that cannot be put together, nobody looked, or a ``none-published`` answer is older than :data:`LOOK_AGAIN_DAYS`
   (never a pass);
 * **warn**: the support ends within :data:`WARN_DAYS`, a ``rolling`` line ended no more than
   :data:`ROLLING_DAYS` ago, or an ended line is ``accepted`` until a later day;
@@ -18,8 +21,12 @@ The date is the caller's: nothing here reads a clock.
 from __future__ import annotations
 
 import datetime
+import importlib.util
 import re
+import sys
 from collections.abc import Mapping
+from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -32,30 +39,195 @@ ROLLING_DAYS = 180
 LOOK_AGAIN_DAYS = 180
 NONE_PUBLISHED = "none-published"
 _ROLE_DIRS = ("modules/*/roles/*", "ansible/roles/*")
-#: a reference pinned by digest, anywhere on a line
-_PINNED = re.compile(
-    r"(?<![\w./-])((?:[a-z0-9][a-z0-9.-]*(?::\d+)?/)*[a-z0-9][a-z0-9._-]*)"
-    r":([A-Za-z0-9_][A-Za-z0-9._-]*)@sha256:[0-9a-f]{64}"
-)
 #: an ``*image*`` variable that holds a tag and no digest
 _TAGGED = re.compile(
     r"^\s*\w*image\w*:\s*[\"']?((?:[a-z0-9.-]+/)+[a-z0-9._-]+):([A-Za-z0-9._-]+)[\"']?\s*(?:#.*)?$"
 )
+#: a compose ``image:`` with a tag and no digest
+_COMPOSE_TAGGED = re.compile(
+    r"^\s*image:\s*[\"']?([^\s\"'@$]+):([A-Za-z0-9._-]+)[\"']?\s*(?:#.*)?$"
+)
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_IMAGE_KEY = re.compile(r"(^|_)images?$")
+_REPOSITORY_KEY = re.compile(r"^(\w+?)_(?:repository|repo)$")
+_JINJA = re.compile(r"\{\{(.*?)\}\}", re.S)
+_NAME = re.compile(r"\b[a-z_][a-z0-9_]*\b")
 
 
-def pins(root: Path) -> dict[str, set[str]]:
-    """``{image repository: tags}`` of every reference in the roles under ``root``."""
-    out: dict[str, set[str]] = {}
+@dataclass
+class Pins:
+    """``images``: ``{repository: tags}``.  ``unread``: ``(where, why)`` of every image that is
+    there and could not be put together."""
+
+    images: dict[str, set[str]] = field(default_factory=dict)
+    unread: list[tuple[str, str]] = field(default_factory=list)
+
+    def add(self, name: str, tag: str) -> None:
+        reader = _reader()
+        registry, repo = reader.split_ref(name)
+        if registry != "localhost" and not registry.startswith("localhost:"):
+            self.images.setdefault(f"{registry}/{repo}", set()).add(tag)
+
+
+@cache
+def _reader():
+    """``tools/image_pin_liveness.py``: which files pin images, and how a reference reads."""
+    path = paths.checkout_tool("image_pin_liveness.py", feature="the end-of-life check")
+    spec = importlib.util.spec_from_file_location("hnx_image_pin_liveness", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look themselves up
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Loader(yaml.SafeLoader):
+    """Role variables: ``!unsafe`` and ``!vault`` read as their text."""
+
+
+for _tag in ("!unsafe", "!vault"):
+    _Loader.add_constructor(_tag, lambda loader, node: loader.construct_scalar(node))
+
+
+def _leaves(value: Any, keys: tuple[str, ...]):
+    if isinstance(value, Mapping):
+        for k, v in value.items():
+            yield from _leaves(v, (*keys, str(k)))
+    elif isinstance(value, list):
+        for v in value:
+            yield from _leaves(v, keys)
+    else:
+        yield keys, value
+
+
+def _names_in(text: str) -> set[str]:
+    return {n for expr in _JINJA.findall(text) for n in _NAME.findall(expr)}
+
+
+def _pinned_through(text: str, values: Mapping[str, Any], seen: set[str]) -> bool:
+    """Does the template take its image from a variable that holds a reference already read?"""
+    for name in _names_in(text) - seen:
+        seen.add(name)
+        for _, v in _leaves(values.get(name), (name,)):
+            if isinstance(v, str) and (
+                _reader().PIN_RE.search(v)
+                or _TAGGED.match(f"image: {v}")
+                or _pinned_through(v, values, seen)
+            ):
+                return True
+    return False
+
+
+def _expanded(text: str, values: Mapping[str, Any], depth: int = 0) -> str:
+    """``text`` with each ``{{ name }}`` that is a plain variable filled in."""
+
+    def fill(m: re.Match[str]) -> str:
+        v = values.get(m.group(1))
+        return str(v) if isinstance(v, str) else m.group(0)
+
+    out = re.sub(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}", fill, text)
+    return out if out == text or depth > 5 else _expanded(out, values, depth + 1)
+
+
+def _groups(where: str, values: Mapping[str, Any], out: Pins) -> None:
+    """Images split over ``<p>_repository``, ``<p>_tag`` and ``<p>_digest`` or ``<p>_digests``."""
+    used: set[str] = set()
+    for key, repo in values.items():
+        m = _REPOSITORY_KEY.match(key)
+        if not (m and isinstance(repo, str) and "/" in repo):
+            continue
+        if "://" in repo or "{{" in repo or repo.endswith(".git"):
+            continue  # a download or source address, or derived from a whole reference
+        prefix = m.group(1)
+        if prefix.endswith("_model"):
+            continue  # model files, not an image
+        tag = values.get(f"{prefix}_tag")
+        one, many = values.get(f"{prefix}_digest"), values.get(f"{prefix}_digests")
+        if tag is None and one is None and many is None:
+            continue  # a repository alone pins nothing (a model, or the source of a site's image)
+        if not (isinstance(tag, str) and tag and "{{" not in tag):
+            out.unread.append((f"{where}: {key}", f"no {prefix}_tag to read beside {repo}"))
+        elif isinstance(many, Mapping) and many:
+            used.add(f"{prefix}_digests")
+            for name, digest in many.items():
+                if _DIGEST.fullmatch(str(digest)):
+                    out.add(f"{repo}/{name}", tag)
+                else:
+                    out.unread.append((f"{where}: {prefix}_digests.{name}", "no digest to read"))
+        elif many is None and (one is None or _DIGEST.fullmatch(str(one))):
+            out.add(repo, tag)
+        else:
+            out.unread.append((f"{where}: {key}", f"no digest to read beside {repo}"))
+    for key, value in values.items():
+        if not (key.endswith("_digests") and key not in used and isinstance(value, Mapping)):
+            continue
+        if any(_DIGEST.fullmatch(str(v)) for v in value.values()):
+            out.unread.append((f"{where}: {key}", "digests with no repository to put them on"))
+
+
+def _variables(where: str, values: Mapping[str, Any], out: Pins) -> None:
+    """Every image variable is a reference, derived from one, a local build or a file path."""
+    for key, value in values.items():
+        for keys, leaf in _leaves(value, (key,)):
+            own = _IMAGE_KEY.search(keys[-1])
+            listed = any(k.endswith("_images") for k in keys)
+            if not (isinstance(leaf, str) and leaf):
+                continue
+            if not (own or (listed and "{{" in leaf)):
+                continue
+            if _reader().PIN_RE.search(leaf) or _TAGGED.match(f"image: {leaf}"):
+                continue
+            if _pinned_through(leaf, values, set()):
+                continue
+            if _expanded(leaf, values).startswith(("/", "localhost/")):
+                continue
+            out.unread.append((f"{where}: {'.'.join(keys)}", f"cannot put {leaf!r} together"))
+
+
+def _text(path: Path, out: Pins, compose: bool) -> None:
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for m in _reader().PIN_RE.finditer(line):
+            out.add(m["name"], m["tag"] or "")
+        tagged = _TAGGED.match(line)
+        if tagged is None and compose:
+            tagged = _COMPOSE_TAGGED.match(line)
+            if tagged and tagged.group(2) == "local":
+                continue  # built by the stack itself
+        if tagged:
+            out.add(tagged.group(1), tagged.group(2))
+
+
+def pins(root: Path, modules: set[str] | None = None) -> Pins:
+    """The image pins under ``root``: role variables, compose files and Dockerfiles.
+
+    ``modules`` names a site's modules: then only their roles and Dockerfiles and the core's
+    ``ansible/roles`` are read, and no compose stack (the lab-in-a-box is no part of a site)."""
+    out = Pins()
+
+    def chosen(path: Path) -> bool:
+        parts = path.relative_to(root).parts
+        if modules is None:
+            return True
+        return parts[0] == "ansible" or (parts[0] == "modules" and parts[1] in modules)
+
     for roles in _ROLE_DIRS:
-        for sub in ("defaults", "vars"):
-            for path in sorted(root.glob(f"{roles}/{sub}/**/*.yml")):
-                for line in path.read_text(encoding="utf-8").splitlines():
-                    if line.lstrip().startswith("#"):
-                        continue
-                    found = [*_PINNED.finditer(line)]
-                    tagged = _TAGGED.match(line)
-                    for m in [*found, *([tagged] if tagged else [])]:
-                        out.setdefault(m.group(1), set()).add(m.group(2))
+        for role in sorted(root.glob(roles)):
+            if not chosen(role):
+                continue
+            values: dict[str, Any] = {}
+            for sub in ("defaults", "vars"):
+                for path in sorted(role.glob(f"{sub}/**/*.yml")):
+                    _text(path, out, compose=False)
+                    doc = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)
+                    values.update(doc if isinstance(doc, Mapping) else {})
+            where = role.relative_to(root).as_posix()
+            _groups(where, values, out)
+            _variables(where, values, out)
+    for path in _reader().sources(root):
+        rel = path.relative_to(root).parts
+        if rel[0] != "ansible" and "roles" not in rel and chosen(path):
+            _text(path, out, compose=path.name.startswith("docker-compose"))
     return out
 
 
@@ -93,6 +265,9 @@ def _in_line(tag: str, line: str) -> bool:
 
 def _state(row: Mapping[str, Any], today: datetime.date) -> tuple[str, str]:
     end, read = row["end_of_support"], row["looked_up"]
+    ahead = read is not None and datetime.date.fromisoformat(read) > today
+    if ahead:
+        read = None  # nobody has read a page on a day still to come
     if end is None or (end == NONE_PUBLISHED and read is None):
         return "unknown", f"not looked up (see {row['source']})"
     if end == NONE_PUBLISHED:
@@ -108,10 +283,8 @@ def _state(row: Mapping[str, Any], today: datetime.date) -> tuple[str, str]:
     if read is None:
         return "unknown", f"not looked up: {end} was never read at {row['source']}{soon}"
     if left < 0:
-        return (
-            "warn",
-            f"a newer line replaced it: support ended {end}; fails {-ROLLING_DAYS - left} d from now",
-        )
+        fails = datetime.date.fromisoformat(end) + datetime.timedelta(days=ROLLING_DAYS + 1)
+        return "warn", f"a newer line replaced it: support ended {end}; fails from {fails}"
     if soon:
         return "warn", f"support ends {end}, in {left} d"
     return "ok", f"supported until {end}"
@@ -148,16 +321,17 @@ def _judged(row: Mapping[str, Any], today: datetime.date, root: Path) -> tuple[s
 
 def judge(
     table: Mapping[str, Any],
-    pinned: Mapping[str, set[str]],
+    pinned: Pins,
     today: datetime.date,
     root: Path,
 ) -> list[tuple[str, str, str]]:
-    """``[(item, state, why)]``: one per pinned engine line and per image nobody classified.
+    """``[(item, state, why)]``: one per pinned engine line, per image nobody classified and per
+    image that could not be put together.
 
     ``root`` is the tree an ``accepted`` row's decision file is read from."""
     used: dict[tuple[str, str], tuple[str, str]] = {}
-    out: list[tuple[str, str, str]] = []
-    for image, tags in sorted(pinned.items()):
+    out: list[tuple[str, str, str]] = [(where, "unknown", why) for where, why in pinned.unread]
+    for image, tags in sorted(pinned.images.items()):
         if image in table["not_engines"]:
             continue
         for tag in sorted(tags):

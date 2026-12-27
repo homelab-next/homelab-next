@@ -29,6 +29,16 @@ its checks: no drill starts a service yet.
 [data/end-of-life.yml](data/end-of-life.yml) has one row per data engine and the vendor's own version
 line the modules pin, and names every other pinned image under `not_engines`.
 
+The pins are read from role variables (also split over `_repository`, `_tag` and `_digests`),
+compose files and Dockerfiles. An image that cannot be put together is "not looked up". Not read:
+software a role installs from an archive (for example `nats-server` in `events_bus`), and an image a
+site supplies itself in a required variable.
+
+`--site lab/modules.yml` judges the selected modules, the core modules and `ansible/roles` only (no
+compose stack); a selected module that is not in this tree is "not looked up". Without `--site` the
+whole tree is judged, so a module the site does not run can fail it, and the first line says so.
+The shipped criterion names no selection.
+
 | Row | Result |
 |---|---|
 | ends within 90 days | warning |
@@ -41,4 +51,4 @@ line the modules pin, and names every other pinned image under `not_engines`.
 schedule the register.
 
 Read 2026-12-27, the check fails on two rows: **Elasticsearch 8.10** and **RabbitMQ 3.12**, neither
-accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12 and Prometheus 3.15.
+accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12, Prometheus 3.15 and Prometheus 3.17.

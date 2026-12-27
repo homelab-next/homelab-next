@@ -480,6 +480,9 @@
         "2": "usage error, a bad allowlist or a missing dependency (a caddy binary when HNX_CADDY_REQUIRED is set)"
       },
       "id": "caddy-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tracked tree (Caddyfiles, templates, markdown caddyfile blocks, Caddy JSON/YAML, registries, Dockerfiles, other pins), the caddy generator, tools/caddy_lint.allow.yml and a caddy binary when one is available (required in CI)",
       "invariant": [
         "F-23"
@@ -856,6 +859,9 @@
         "1": "some component has none or ALLOW is stale"
       },
       "id": "component-tests",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "the tree under --root; the reviewed ALLOW table in this file",
       "invariant": [
         "Q-04"
@@ -941,6 +947,9 @@
         "2": "the report could not be produced"
       },
       "id": "conform-coverage",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "the conformance suites and the target (--target, default fake)",
       "kind": "check",
       "language": "python",
@@ -981,6 +990,9 @@
         "2": "usage error or an unresolvable range"
       },
       "id": "contract-coverage",
+      "input_args": [
+        "--junit"
+      ],
       "inputs": "schemas/events, schemas/ocsf and the contract-test fixtures",
       "invariant": [
         "Q-05",
@@ -1004,6 +1016,9 @@
         "2": "coverage could not be run"
       },
       "id": "coverage-floor",
+      "input_args": [
+        "--json"
+      ],
       "inputs": "the units listed in this file and their tests (runs pytest with coverage)",
       "invariant": [
         "Q-07"
@@ -1281,6 +1296,9 @@
         "2": "usage error, a bad baseline, an unusable base, or an update that would raise the total"
       },
       "id": "dup-check",
+      "input_args": [
+        "--baseline"
+      ],
       "inputs": "the tracked Python files and tools/dup_check.baseline.json; the base commit's baseline (--base, --ci-base)",
       "invariant": [
         "M-03"
@@ -1306,6 +1324,11 @@
       },
       "fixture_arg": "--fixture",
       "id": "end-of-life",
+      "input_args": [
+        "--pins",
+        "--table",
+        "--today"
+      ],
       "inputs": "the image pins of the roles' defaults and vars, and the end-of-life table",
       "invariant": [
         "core-recovery/engines-supported"
@@ -1405,6 +1428,9 @@
         "2": "usage error or an unresolvable range"
       },
       "id": "fix-has-test",
+      "input_args": [
+        "--repo"
+      ],
       "inputs": "git history over a revision range",
       "invariant": [
         "Q-08"
@@ -1585,6 +1611,9 @@
         "2": "the tracked files could not be read"
       },
       "id": "go-modules",
+      "input_args": [
+        "--repo"
+      ],
       "inputs": "the tracked files (git ls-files) of the repository, or of --repo",
       "kind": "check",
       "language": "python",
@@ -1605,6 +1634,12 @@
         "2": "usage error, an unreadable file or a malformed policy"
       },
       "id": "go-test-policy",
+      "input_args": [
+        "--policy",
+        "--pyproject",
+        "--today",
+        "--check-sources"
+      ],
       "inputs": "go test -json output files (or - for stdin); the module's skips.yml; skip_reasons and quarantine_max_days in pyproject.toml",
       "kind": "check",
       "language": "python",
@@ -1663,6 +1698,9 @@
         "1": "findings"
       },
       "id": "hermetic-lint",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "every .py under tests/ and tools/tests/ and homelabnext/ (or the files named)",
       "invariant": [
         "Q-11"
@@ -1958,7 +1996,8 @@
       "status": "active",
       "trigger": [
         "ci:image-pin-liveness/check",
-        "manual"
+        "manual",
+        "code:homelabnext/recovery/eol.py"
       ]
     },
     {
@@ -2466,6 +2505,10 @@
         "2": "misconfiguration"
       },
       "id": "leak-scan",
+      "input_args": [
+        "--stdin",
+        "--exemptions"
+      ],
       "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json",
       "invariant": [
         "F-05",
@@ -2502,6 +2545,9 @@
         "2": "the register cannot be read"
       },
       "id": "licence-check",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "constraints/*.txt, every go.mod's require lines, compose/**/docker-compose*.yml, compose/**/Dockerfile and tools/licences.yml",
       "kind": "check",
       "language": "python",
@@ -2969,6 +3015,9 @@
         "2": "usage error or bad allowlist"
       },
       "id": "no-raw-endpoints",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json",
       "invariant": [
         "X-01"
@@ -3295,6 +3344,12 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
+      "input_args": [
+        "--baseline",
+        "--roles",
+        "--vocab-root",
+        "--identifier-allow"
+      ],
       "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
@@ -3380,6 +3435,9 @@
         "2": "usage error"
       },
       "id": "prompt-egress-vectors",
+      "input_args": [
+        "--file"
+      ],
       "inputs": "the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress",
       "kind": "check",
       "language": "python",
@@ -3439,6 +3497,11 @@
       },
       "fixture_arg": "--fixture",
       "id": "recovery-drills",
+      "input_args": [
+        "--records",
+        "--registry",
+        "--guests"
+      ],
       "inputs": "drills.json, the service registry and the list of guests that must have a drill",
       "invariant": [
         "core-recovery/exports-exercised",
@@ -3572,6 +3635,9 @@
         "2": "usage error or a bad allowlist"
       },
       "id": "run-output-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "every Python script with an hnx-script header and tools/run_output_lint.allow.yml",
       "kind": "check",
       "language": "python",
@@ -3630,6 +3696,9 @@
         "1": "errors"
       },
       "id": "schema-check",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "schemas/ (with examples/, negative/ and _frozen/)",
       "invariant": [
         "Q-10",
@@ -3713,6 +3782,9 @@
         "2": "usage error or a missing dependency"
       },
       "id": "shared-helpers-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tracked tree and tools/shared_helpers.allow.yml",
       "invariant": [
         "M-03"
@@ -3899,6 +3971,9 @@
         "2": "usage error or a malformed allowlist"
       },
       "id": "table-name-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml",
       "kind": "check",
       "language": "python",
@@ -3977,6 +4052,9 @@
         "2": "usage error or a missing dependency"
       },
       "id": "tls-verify-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tracked tree and tools/tls_verify.allow.yml",
       "invariant": [
         "F-07"
@@ -4511,6 +4589,9 @@
         "2": "usage error or a missing dependency"
       },
       "id": "workstation-refs",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "runtime configs (ansible, compose, examples, generators, conformance targets, goldens)",
       "invariant": [
         "F-17"
@@ -4533,6 +4614,9 @@
         "2": "usage error or a malformed allowlist"
       },
       "id": "yaml-loader-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "homelabnext/**/*.py; tools/yaml_loader.allow.yml",
       "kind": "check",
       "language": "python",

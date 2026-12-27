@@ -4,6 +4,7 @@ reason, and what cannot be measured is never a pass."""
 
 from __future__ import annotations
 
+import datetime
 import json
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ import yaml
 from homelabnext.invariants.controls import run_controls
 from homelabnext.invariants.modules import load_module_criteria, schedule
 from homelabnext.modules.rules import criterion_problems
+from homelabnext.recovery import drills
 from homelabnext.scripts.catalog import build, tracked_files
 from homelabnext.scripts.reality import discover, load_allow, runner_problems
 
@@ -123,3 +125,39 @@ def test_the_criteria_count_as_the_runner_of_the_check():
     path = CHECK.relative_to(ROOT).as_posix()
     assert real.invariants[path] == {c["id"] for c in CRITERIA}
     assert not [p for p in runner_problems(cat, real, allow) if path in p]
+
+
+_BELIEVABLE = {
+    "last_verified": "2026-12-20T00:00:00Z",
+    "last_failure": "2026-12-26T00:00:00+00:00",
+}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"last_verified": "2099-01-01T00:00:00Z", "last_failure": "2026-12-26T00:00:00Z"},
+        {"last_verified": "2026-12-27T02:00:00Z"},
+        {"last_verified": "2026-12-26T00:00:00Z", "last_failure": "2099-01-01T00:00:00Z"},
+        _BELIEVABLE,
+        {"last_verified": "2026-12-20T00:00:00Z", "last_failure": "yesterday"},
+    ],
+)
+def test_a_record_from_the_future_or_with_an_unread_failure_is_never_ok(row):
+    now = datetime.datetime(2026, 12, 27, tzinfo=datetime.timezone.utc)  # noqa: UP017
+    week = datetime.timedelta(days=30), datetime.timedelta(days=90)
+    assert drills.judge(row, now, *week)[0] == "fail", row
+    doc = {"guests": {"g": row}, "services": {"app": row}}
+    states = drills.check(doc, now, *week, require_export=1)
+    got = {item: state for item, state, _ in states}
+    # a stale or failed export is a warning; a record whose times cannot be believed is not
+    assert got["g"] == "fail" and got["export-restores"] == "fail"
+    assert got["export:app"] == ("warn" if row == _BELIEVABLE else "fail")
+
+
+def test_a_time_written_with_an_offset_of_zero_reads_and_a_little_skew_is_allowed():
+    now = datetime.datetime(2026, 12, 27, tzinfo=datetime.timezone.utc)  # noqa: UP017
+    row = {"last_verified": "2026-12-27T00:30:00+00:00"}
+    assert (
+        drills.judge(row, now, datetime.timedelta(days=30), datetime.timedelta(days=90))[0] == "ok"
+    )

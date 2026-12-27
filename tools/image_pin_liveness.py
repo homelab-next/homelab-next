@@ -5,7 +5,7 @@
 #   kind: tool
 #   purpose: Ask each registry whether every image pinned by digest still exists there, and report the dead pins with the digest their tag serves now.
 #   owner: maintainers
-#   trigger: [ci:image-pin-liveness/check, manual]
+#   trigger: [ci:image-pin-liveness/check, manual, code:homelabnext/recovery/eol.py]
 #   inputs: the tree (role defaults and vars, compose files, Dockerfiles); each registry's manifest API over HTTPS
 #   outputs: one line per dead or unmeasured pin, and a Markdown report for the tracking issue with --out
 #   exit:

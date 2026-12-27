@@ -13,3 +13,4 @@ exit:
 invariant: [example-module/service-up]
 fixture_arg: --control
 installs_to: /usr/local/libexec/example/example-module-check
+input_args: [--records]

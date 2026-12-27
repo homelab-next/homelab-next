@@ -9,6 +9,7 @@
 #   invariant: [Q-10, X-03]
 #   inputs: schemas/ (with examples/, negative/ and _frozen/)
 #   outputs: one line per problem and a summary; --freeze writes missing baselines
+#   input_args: [--root]
 #   exit:
 #     "0": no errors
 #     "1": errors

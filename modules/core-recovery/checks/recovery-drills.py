@@ -10,6 +10,7 @@
 #   inputs: drills.json, the service registry and the list of guests that must have a drill
 #   outputs: one line per judged row
 #   fixture_arg: --fixture
+#   input_args: [--records, --registry, --guests]
 #   exit:
 #     "0": every row passes
 #     "1": a row fails

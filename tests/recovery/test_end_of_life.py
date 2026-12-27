@@ -30,7 +30,7 @@ def table(end="2030-01-31", looked_up="2026-12-01", not_engines=()):
 
 
 def one(doc, today, tags=("17.4",), image=DB):
-    rows = eol.judge(doc, {image: set(tags)}, today, ROOT)
+    rows = eol.judge(doc, eol.Pins({image: set(tags)}), today, ROOT)
     assert len(rows) == 1, rows
     return rows[0][1], rows[0][2]
 
@@ -60,7 +60,7 @@ def test_an_unnamed_image_or_version_line_fails():
     assert one(table(), today, tags=("170.1",))[0] == "fail"
     assert one(table(), today, image="registry.example.com/new-db")[0] == "fail"
     web = {"r.example.com/web": {"1"}}
-    assert eol.judge(table(not_engines=list(web)), web, today, ROOT) == []
+    assert eol.judge(table(not_engines=list(web)), eol.Pins(web), today, ROOT) == []
 
 
 @pytest.mark.parametrize("tag", ["17", "17.4", "v17.4", "17-alpine"])
@@ -77,7 +77,7 @@ def test_pins_reads_digest_pins_and_tag_only_image_variables(tmp_path):
         f"images:\n  web: registry.example.com/web:2{DIGEST}\n"
         "# x_old_image: registry.example.com/old:1\n"
     )
-    assert eol.pins(tmp_path) == {
+    assert eol.pins(tmp_path).images == {
         DB: {"17.4"},
         "registry.example.com/feed": {"community"},
         "registry.example.com/web": {"2"},
@@ -91,7 +91,8 @@ def test_every_pinned_image_of_this_tree_is_in_the_table_and_no_row_is_unused():
     for row in TABLE["engines"]:
         assert any(f"{row['product']} {row['line']}" == item for item, _, _ in rows), row
     named = {i for r in TABLE["engines"] for i in r["images"]} | set(TABLE["not_engines"])
-    assert named == set(pinned), "a row or not_engines names an image nothing pins"
+    assert not pinned.unread, pinned.unread
+    assert named == set(pinned.images), "a row or not_engines names an image nothing pins"
 
 
 def test_every_answer_of_this_tree_was_looked_up():
@@ -102,7 +103,19 @@ def test_every_answer_of_this_tree_was_looked_up():
 def test_the_lines_are_the_vendors_own_so_an_ended_one_cannot_hide():
     """By line only (the names are the table's data): the dated rows, none coarser than the vendor's."""
     dated = [r["line"] for r in TABLE["engines"] if r["end_of_support"] != "none-published"]
-    assert sorted(dated) == ["10.11", "17", "2.12", "3.12", "3.15", "4.4", "7.2", "7.2", "8.10"]
+    assert sorted(dated) == [
+        "10.11",
+        "17",
+        "18",
+        "2.12",
+        "3.12",
+        "3.15",
+        "3.17",
+        "4.4",
+        "7.2",
+        "7.2",
+        "8.10",
+    ]
 
 
 def test_the_rows_that_fail_and_warn_today():
@@ -111,7 +124,11 @@ def test_the_rows_that_fail_and_warn_today():
         state: {item.split()[-1] for item, s, _ in rows if s == state}
         for state in ("fail", "warn", "unknown")
     }
-    assert states == {"fail": {"8.10", "3.12"}, "warn": {"4.4", "2.12", "3.15"}, "unknown": set()}
+    assert states == {
+        "fail": {"8.10", "3.12"},
+        "warn": {"4.4", "2.12", "3.15", "3.17"},
+        "unknown": set(),
+    }
 
 
 @pytest.mark.parametrize(
@@ -153,7 +170,7 @@ def accepted(root, text="We keep Example-DB 17.", until="2030-06-30", cited="dec
 
 
 def judged(doc, today, root):
-    [(_, state, why)] = eol.judge(doc, {DB: {"17.4"}}, today, root)
+    [(_, state, why)] = eol.judge(doc, eol.Pins({DB: {"17.4"}}), today, root)
     return state, why
 
 
@@ -230,3 +247,90 @@ def test_the_checks_exit_codes(tmp_path):
         assert check(*args)[0] == rc
     assert check("--pins", tmp_path / "empty", "--table", path)[0] == 100
     assert check("--pins", tmp_path, "--table", tmp_path / "none.yml")[0] == 100
+
+
+def role(root, text, where="ansible/roles/x"):
+    folder = root / where / "defaults"
+    folder.mkdir(parents=True)
+    (folder / "main.yml").write_text(text)
+
+
+def test_an_image_split_over_variables_is_put_together_or_said_to_be_unread(tmp_path):
+    repo = "registry.example.com/suite"
+    digest = DIGEST[1:]
+    role(
+        tmp_path,
+        f'x_tag: "3.9"\nx_digests:\n  api: "{digest}"\n  web: "{digest}"\nx_repository: {repo}\n'
+        f'y_repository: {repo}/one\ny_tag: "1"\ny_digest: "{digest}"\n'
+        f'z_repository: {repo}/lost\nz_digest: "{digest}"\n'
+        'w_image: "{{ w_registry }}/{{ w_name }}"\n'
+        "m_model_repo: someone/model\nm_model_digest: abc\n",
+    )
+    found = eol.pins(tmp_path)
+    assert found.images == {f"{repo}/api": {"3.9"}, f"{repo}/web": {"3.9"}, f"{repo}/one": {"1"}}
+    assert sorted(w.split(": ")[1] for w, _ in found.unread) == ["w_image", "z_repository"]
+    states = {s for i, s, _ in eol.judge(table(), found, TODAY, ROOT) if "ansible/roles" in i}
+    assert states == {"unknown"}
+
+
+def test_compose_files_are_read(tmp_path):
+    folder = tmp_path / "compose" / "stack"
+    folder.mkdir(parents=True)
+    (folder / "docker-compose.yml").write_text(
+        f"services:\n  a:\n    image: {DB}:17.4{DIGEST}\n  b:\n    image: web:2\n"
+        "  c:\n    image: built-here:local\n"
+    )
+    assert eol.pins(tmp_path).images == {
+        DB: {"17.4"},
+        "docker.io/library/web": {"2"},
+    }
+
+
+def test_the_split_and_compose_pins_of_this_tree_are_judged():
+    images = eol.pins(ROOT).images
+    assert len([i for i, tags in images.items() if tags == {"3.9.0"}]) == 10  # split over variables
+    lab = (ROOT / "compose" / "lab-in-a-box" / "docker-compose.yml").read_text()
+    assert "18.6-alpine" in lab
+    assert any("18.6-alpine" in tags for tags in images.values())
+
+
+@pytest.mark.parametrize("end", ["2030-01-31", "none-published"])
+def test_a_day_still_to_come_was_read_by_nobody(end):
+    state, why = one(table(end=end, looked_up="2027-02-01"), datetime.date(2027, 1, 1))
+    assert state == "unknown" and "not looked up" in why
+
+
+def test_a_rolling_warning_says_the_day_it_fails():
+    doc = table()
+    doc["engines"][0]["rolling"] = True
+    state, why = one(doc, END + datetime.timedelta(days=1))
+    assert state == "warn" and why.endswith("fails from 2030-07-31"), why
+    assert one(doc, datetime.date(2030, 7, 30))[0] == "warn"
+    assert one(doc, datetime.date(2030, 7, 31))[0] == "fail"
+
+
+def test_a_site_is_judged_by_the_modules_it_selects(tmp_path):
+    other = "registry.example.com/other"
+    for name, image, kind in (("used", DB, "provider"), ("unused", other, "provider")):
+        role(tmp_path, f'x_image: "{image}:17.4{DIGEST}"\n', f"modules/{name}/roles/{name}")
+        (tmp_path / "modules" / name / "module.yml").write_text(f"kind: {kind}\n")
+    role(tmp_path, f'x_image: "registry.example.com/base:1{DIGEST}"\n', "modules/core-x/roles/r")
+    (tmp_path / "modules" / "core-x" / "module.yml").write_text("kind: core\n")
+    site = tmp_path / "site.yml"
+    site.write_text(
+        "profile: small\nhosts: {}\nslots:\n  lake:\n    - {provider: used, instance: a}\n"
+    )
+    path = tmp_path / "t.yml"
+    path.write_text(yaml.safe_dump(table(not_engines=["registry.example.com/base"])))
+    args = ("--pins", tmp_path, "--table", path, "--today", "2027-01-01")
+    rc, out = check(*args)
+    assert rc == 1 and "judging the whole tree" in out.splitlines()[0] and other in out, out
+    rc, out = check(*args, "--site", site)
+    assert rc == 0 and str(site) in out.splitlines()[0] and other not in out, out
+    site.write_text(
+        "profile: small\nhosts: {}\nslots:\n  lake:\n    - {provider: elsewhere, instance: a}\n"
+    )
+    rc, out = check(*args, "--site", site)
+    assert rc == 100 and "module elsewhere" in out, out
+    site.write_text("slots: {}\n")
+    assert check(*args, "--site", site)[0] == 100

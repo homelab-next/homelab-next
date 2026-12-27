@@ -63,6 +63,13 @@ engines:
       until: "2027-06-30"
       reason: StackStorm 3.9 supports no newer one, and the database answers only inside its compose network
       decided_in: modules/stackstorm/README.md
+  - product: nats
+    line: "2.15"
+    images: [docker.io/library/nats]
+    end_of_support: none-published
+    source: https://github.com/nats-io/nats-general/blob/main/SECURITY.md
+    looked_up: "2026-12-27"
+    note: No dates; fixes go to the two newest release series.
   - product: nifi
     line: "2.12"
     images: [docker.io/apache/nifi]
@@ -70,6 +77,12 @@ engines:
     source: https://endoflife.date/apache-nifi
     looked_up: "2026-12-27"
     rolling: true
+  - product: openbao
+    line: "2.7"
+    images: [docker.io/openbao/openbao]
+    end_of_support: none-published
+    source: https://endoflife.date/openbao
+    looked_up: "2026-12-27"
   - product: pg-gvm
     line: "stable"
     images: [registry.community.greenbone.net/community/pg-gvm]
@@ -82,6 +95,12 @@ engines:
     end_of_support: "2029-11-08"
     source: https://endoflife.date/postgresql
     looked_up: "2026-12-27"
+  - product: postgresql
+    line: "18"
+    images: [docker.io/library/postgres]
+    end_of_support: "2030-11-14"
+    source: https://endoflife.date/postgresql
+    looked_up: "2026-12-27"
   - product: prometheus
     line: "3.15"
     images: [docker.io/prom/prometheus]
@@ -90,6 +109,13 @@ engines:
     looked_up: "2026-12-27"
     rolling: true
     note: 3.13 is the long-term line, to 2027-07-31.
+  - product: prometheus
+    line: "3.17"
+    images: [docker.io/prom/prometheus]
+    end_of_support: "2027-01-22"
+    source: https://endoflife.date/prometheus
+    looked_up: "2026-12-27"
+    rolling: true
   - product: rabbitmq
     line: "3.12"
     images: [docker.io/library/rabbitmq]
@@ -149,15 +175,30 @@ not_engines:
   - docker.io/intelowlproject/intelowl_nginx
   - docker.io/jellyfin/jellyfin
   - docker.io/library/caddy
+  - docker.io/library/debian
+  - docker.io/library/golang
   - docker.io/library/memcached
   - docker.io/library/python
+  - docker.io/library/ubuntu
   - docker.io/localdeepresearch/local-deep-research
+  - docker.io/louislam/uptime-kuma
   - docker.io/nginxinc/nginx-unprivileged
+  - docker.io/nvidia/cuda
   - docker.io/openproject/openproject
   - docker.io/prom/blackbox-exporter
   - docker.io/prom/snmp-exporter
   - docker.io/qmcgaw/gluetun
   - docker.io/searxng/searxng
+  - docker.io/stackstorm/st2actionrunner
+  - docker.io/stackstorm/st2api
+  - docker.io/stackstorm/st2auth
+  - docker.io/stackstorm/st2garbagecollector
+  - docker.io/stackstorm/st2rulesengine
+  - docker.io/stackstorm/st2scheduler
+  - docker.io/stackstorm/st2stream
+  - docker.io/stackstorm/st2timersengine
+  - docker.io/stackstorm/st2web
+  - docker.io/stackstorm/st2workflowengine
   - docker.io/technitium/dns-server
   - docker.io/timberio/vector
   - docker.io/trinodb/trino
@@ -182,7 +223,6 @@ not_engines:
   - ghcr.io/open-webui/open-webui
   - ghcr.io/paperless-ngx/paperless-ngx
   - ghcr.io/seerr-team/seerr
-  - localhost/hnx-strata
   - quay.io/keycloak/keycloak
   - quay.io/lakekeeper/catalog
   - quay.io/oauth2-proxy/oauth2-proxy

@@ -1,6 +1,6 @@
 ---
 summary: 'Scripts: what counts as one, the hnx-script header, trigger discovery, the catalog checks, running a check by id and positive controls.'
-summary_of: outline:sha256:477eb6f7a5548793
+summary_of: outline:sha256:53a7bbecfd256fbd
 ---
 # Scripts: header, catalog and the checks that keep it true
 
@@ -80,6 +80,7 @@ A YAML block in comments, introduced by the exact line `# hnx-script:` within th
 | `exit` | yes | exit-code contract, code to meaning; `0` always documented. A check also documents a failing code in 1..99, because the invariants runner reads 1..99 as fail and 100 or more as could-not-measure |
 | `invariant` | checks only | the criteria ids that run it: a central `X-NN` or a module's `<module>/<slug>` |
 | `fixture_arg` | no, checks only | the option through which the check takes a fixture instead of the live source, for example `--input` |
+| `input_args` | no, checks only | its other options that make it judge chosen data or rules instead of the live ones; see "Recorded inputs" below |
 | `installs_to` | no | the absolute path a role installs it at, so a unit's `ExecStart` resolves to it |
 
 ## Triggers: callers are discovered, never declared
@@ -146,6 +147,20 @@ signal number when a signal killed it. The component is the module of a script u
 (`tools/leak-scan`). An unknown or ambiguous id, a script that is no check and a template are
 refused by name with exit 100 (could not measure). `runner-lint` reports a register criterion whose
 `scripts run` command would be refused.
+
+## Recorded inputs
+
+A criterion's observable may give a check neither its `fixture_arg` nor any of its `input_args`:
+the live run would judge chosen data and read as a pass of the live system
+(`hnx scripts runner-lint` and `hnx invariants controls` refuse it). The check is found by its path,
+installed path or `scripts run` name, also inside a quoted command and after a `cd`.
+
+Not seen: an option or a script name held in a shell variable, and a wrapper script that adds them.
+Not refused, though they take a path or narrow the run, because a site or CI sets them for the real
+thing: `end-of-life --site`, `leak_scan --denylist`, `--allow-skip` and `--groups`,
+`product_name_lint --overlay`, `role_lint --inventory` and `--playbook`, `caddy_lint --caddy`,
+`fix_has_test --range`, `go_test_policy`'s options that describe one CI run, `--base` and
+`--ci-base` everywhere, and positional paths.
 
 ## Positive controls
 

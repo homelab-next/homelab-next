@@ -90,6 +90,16 @@
       "type": "string",
       "pattern": "^--?[A-Za-z0-9][A-Za-z0-9-]*$"
     },
+    "input_args": {
+      "description": "Other options that make the check judge chosen data or rules instead of the live ones: an observable may give none of them (kind: check only). Since 1.2.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^--?[A-Za-z0-9][A-Za-z0-9-]*$"
+      }
+    },
     "installs_to": {
       "description": "Absolute path the script is installed at on a host, so a unit's ExecStart resolves to it.",
       "type": "string",
@@ -97,6 +107,13 @@
     }
   },
   "dependentSchemas": {
+    "input_args": {
+      "properties": {
+        "kind": {
+          "const": "check"
+        }
+      }
+    },
     "fixture_arg": {
       "properties": {
         "kind": {

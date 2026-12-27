@@ -9,6 +9,7 @@
 #   invariant: [Q-11]
 #   inputs: every .py under tests/ and tools/tests/ and homelabnext/ (or the files named)
 #   outputs: one line per finding
+#   input_args: [--root]
 #   exit:
 #     "0": clean
 #     "1": findings
