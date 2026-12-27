@@ -15,6 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = sorted(p for p in (ROOT / "modules").glob("*/roles/*") if p.is_dir())
+PLATFORM_ROLES = sorted(p for p in (ROOT / "ansible" / "roles").iterdir() if p.is_dir())
 
 
 def _load(p: Path) -> dict:
@@ -67,7 +68,9 @@ def test_orchestration_defaults_are_canonical_hnx_paths() -> None:
     assert spec["orchestration_config_dir"]["default"] == v["orchestration_config_dir"]
 
 
-@pytest.mark.parametrize("role", ROLES, ids=lambda p: f"{p.parent.parent.name}/{p.name}")
+@pytest.mark.parametrize(
+    "role", [*ROLES, *PLATFORM_ROLES], ids=lambda p: f"{p.parent.parent.name}/{p.name}"
+)
 def test_every_check_of_a_roles_inputs_carries_the_same_tags(role: Path) -> None:
     """A hook runs the role by a tag: a check without it is skipped there, and nothing says so."""
     path = role / "tasks" / "validate.yml"

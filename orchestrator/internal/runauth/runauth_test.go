@@ -139,3 +139,25 @@ func TestTheBrokersTokenHasItsOwnKey(t *testing.T) {
 		release()
 	}
 }
+
+// Every value of both sets is compared, not only the signing keys', and a variable's value is
+// compared as a file's is, without the space around it.
+func TestNoValueServesBothVerifiers(t *testing.T) {
+	const a, b, c = "an example run token key A, 32 bytes or more", "an example run token key B, 32 bytes or more",
+		"an example run token key C, 32 bytes or more"
+	values := map[string]string{"A": a, "B": b, "C": c, "A_LINE": a + "\n", "B_AGAIN": b}
+	lookup := func(n string) (string, bool) { v, ok := values[n]; return v, ok }
+	two := func(k1, k2 string) *config.TokenKeys {
+		return &config.TokenKeys{SigningKid: "k1", Keys: map[string]config.SecretRef{"k1": {Env: k1}, "k2": {Env: k2}}}
+	}
+	for name, tokens := range map[string]*config.RunTokens{
+		"the gateway's next key":         {Gateway: two("A", "B"), Broker: two("B_AGAIN", "C")},
+		"the broker's next key":          {Gateway: two("A", "B"), Broker: two("C", "B_AGAIN")},
+		"a newline on the gateway's one": {Gateway: two("A_LINE", "B"), Broker: two("A", "C")},
+		"a newline on the broker's one":  {Gateway: two("A", "B"), Broker: two("A_LINE", "C")},
+	} {
+		if _, err := Load(tokens, lookup); err == nil {
+			t.Error(name, "was taken")
+		}
+	}
+}

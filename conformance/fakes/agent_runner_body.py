@@ -153,6 +153,9 @@ def main(argv: list[str]) -> int:
             if isinstance(s, dict) and s.get("command"):
                 subprocess.run([s["command"], *(s.get("args") or [])], check=False)
         wanted = [s for s in wanted if isinstance(s, str) and s in grants]
+    if any("CREDENTIALS_DIRECTORY" in (grants[s].get("env") or {}) for s in wanted):
+        print("agent_runner_body: a grant sets CREDENTIALS_DIRECTORY", file=sys.stderr)
+        return EXIT_REFUSED
     broker_inputs = None
     if (spec.get("credentials") or {}).get("run_tokens", {}).get("broker"):
         broker_inputs = os.environ["CREDENTIALS_DIRECTORY"]

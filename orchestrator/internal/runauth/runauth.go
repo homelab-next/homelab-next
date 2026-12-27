@@ -80,8 +80,8 @@ func Load(t *config.RunTokens, lookup func(string) (string, bool)) (*Keys, error
 				return nil, fmt.Errorf("%s: a key is at least %d bytes", at, trace.MinKeyBytes)
 			}
 			if !shared {
-				seen[string(v)] = true
-			} else if seen[string(v)] {
+				seen[strings.TrimSpace(string(v))] = true // a file's value is trimmed, a variable's not
+			} else if seen[strings.TrimSpace(string(v))] {
 				return nil, fmt.Errorf("%s: the value of a gateway key; each verifier has its own", at)
 			}
 			if kid == out.kid {

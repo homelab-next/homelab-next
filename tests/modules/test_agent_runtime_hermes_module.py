@@ -337,6 +337,7 @@ def _run_body(
     key="key",
     extra_argv=(),
     extra_creds=None,
+    granted=None,
 ):
     creds, out = tmp_path / "creds", tmp_path / "out"
     creds.mkdir()
@@ -346,7 +347,7 @@ def _run_body(
     (creds / "gateway-key").write_text(key)
     for name, value in (extra_creds or {}).items():
         (creds / name).write_text(value)
-    grants = json.dumps({"servers": GRANTS}).encode()
+    grants = json.dumps({"servers": granted or GRANTS}).encode()
     (tmp_path / "grants.json").write_bytes(grants)
     env = {
         "PATH": os.environ["PATH"],
@@ -447,6 +448,37 @@ def test_only_the_brokers_own_servers_are_named_the_runs_inputs():
         assert "env" not in body.server_config({**stdio, "kind": kind}, "tp")
     other = {**stdio, "kind": "lake", "env": {"A": "1"}}
     assert body.server_config(other, "tp", "/run/credentials/u")["env"] == {"A": "1"}
+
+
+STDIO = {"transport": "stdio", "command": "/opt/x/bin/hnx", "args": [], "locality": "non-local"}
+BROKER_GRANTS = {"broker": {**STDIO, "kind": "hnx-broker"}, "other": {**STDIO, "kind": "other"}}
+
+
+@pytest.mark.parametrize("tokens", [{"broker": "run-token-broker"}, {}], ids=["token", "none"])
+def test_a_run_names_its_inputs_to_the_brokers_server_and_not_to_the_runtime(tmp_path, tokens):
+    runtime = 'cp "$HERMES_HOME/config.yaml" {ran}.config; env > {ran}.env\nexit 1\n'
+    given = spec(["broker", "other"])
+    given["credentials"]["run_tokens"] = tokens
+    _run_body(
+        tmp_path,
+        servers=["broker", "other"],
+        runtime=runtime,
+        granted=BROKER_GRANTS,
+        extra_creds={"spec": json.dumps(given)},
+    )
+    servers = json.loads((tmp_path / "ran.config").read_text())["mcp_servers"]
+    want = {"CREDENTIALS_DIRECTORY": str(tmp_path / "creds")} if tokens else None
+    assert servers["broker"].get("env") == want
+    assert "env" not in servers["other"]
+    assert "CREDENTIALS_DIRECTORY" not in (tmp_path / "ran.env").read_text()
+
+
+@pytest.mark.parametrize("server", ["broker", "other"])
+def test_a_grant_that_names_an_inputs_directory_itself_is_refused(tmp_path, server):
+    grant = {**BROKER_GRANTS[server], "env": {"CREDENTIALS_DIRECTORY": "/run/credentials/x"}}
+    p, ran, _ = _run_body(tmp_path, servers=[server], granted={server: grant})
+    assert p.returncode == body.EXIT_REFUSED and "CREDENTIALS_DIRECTORY" in p.stderr, p.stderr
+    assert not ran.exists()
 
 
 def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_path):

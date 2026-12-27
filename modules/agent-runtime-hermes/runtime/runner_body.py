@@ -528,6 +528,8 @@ def main(argv: list[str]) -> int:
         return refuse("the spec names a server that is not an id")
     if any(s not in grants for s in wanted):
         return refuse("the spec names a server the grants file lacks")
+    if any("CREDENTIALS_DIRECTORY" in (grants[s].get("env") or {}) for s in wanted):
+        return refuse("a granted server sets CREDENTIALS_DIRECTORY, which only the body may set")
     prompt = _cred("prompt")
     key = _cred("gateway-key").decode().strip()
     token = None

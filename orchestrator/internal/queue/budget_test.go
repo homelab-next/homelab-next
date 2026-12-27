@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -608,5 +609,53 @@ func TestDroppedRecordsLeaveAGap(t *testing.T) {
 	}
 	if n := strings.Count(strings.Join(r.log.all(), "\n"), "dropped 3 usage records"); n != 1 {
 		t.Fatalf("said %d times", n)
+	}
+}
+
+// With both verifiers' keys, a profile without a key alias still gets the broker's token, and each
+// reason a run lacks a token is said once.
+func TestARunThatLacksATokenSaysWhyOnce(t *testing.T) {
+	keys, err := runauth.Load(&config.RunTokens{
+		Gateway: &config.TokenKeys{SigningKid: "g", Keys: map[string]config.SecretRef{"g": {Env: "G"}}},
+		Broker:  &config.TokenKeys{SigningKid: "b", Keys: map[string]config.SecretRef{"b": {Env: "B"}}},
+	}, func(name string) (string, bool) { return name + " " + testKey, true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := runauth.NewSource()
+	src.SetKeys(keys)
+	run := runnertest.New()
+	r := newRig(t, rigOptions{runner: run, tweak: func(c *Config) { c.Tokens = src },
+		profiles: map[string]string{defaultProfile: strings.Replace(budgeted, "gateway_key_alias: watcher\n", "", 1)}})
+	r.submit("run-1", defaultProfile)
+	r.tick()
+	r.submit("run-2", defaultProfile)
+	r.tick()
+	for _, s := range run.Sessions() {
+		if !slices.Equal(s.RunTokens, []string{runner.RunTokenBroker}) {
+			t.Fatal(s.RunTokens)
+		}
+	}
+	said := func(why string) (n int) {
+		for _, line := range r.log.all() {
+			if strings.Contains(line, "gets no run token: "+why) {
+				n++
+			}
+		}
+		return n
+	}
+	if said("its profile has no gateway_key_alias") != 1 {
+		t.Fatal(r.log.all())
+	}
+	prof, err := r.cfg.Profiles.Resolve(defaultProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &dispatch{job: r.job("run-1"), prof: prof}
+	for range 2 {
+		r.sch.issue(context.Background(), d)() // a context with no deadline
+	}
+	if said("the run has no deadline") != 1 || len(d.session.RunTokens) != 0 {
+		t.Fatal(r.log.all())
 	}
 }

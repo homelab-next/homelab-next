@@ -176,7 +176,7 @@ type Scheduler struct {
 	counters counters
 	// backstop is the usage reader's state (budget.go).
 	backstop backstop
-	// noToken: agent keys already told why their runs get no token.
+	// noToken: the agent keys and reasons already told why runs lack a token.
 	noToken sync.Map
 	// slugWarned: agent keys already warned of (SetProfiles).
 	slugWarned sync.Map

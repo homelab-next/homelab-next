@@ -188,7 +188,8 @@ server does.
 
 A run with a broker token names its inputs directory (`CREDENTIALS_DIRECTORY`) to the broker's own
 stdio servers (catalog kinds `hnx-broker` and `hnx-codemode`), which read the token and the trace
-there. No other server, and nothing else the runtime starts, gets the variable. The files still
+there. No other server, and nothing else the runtime starts, gets the variable. A granted server
+whose own `env` sets it is refused before the run starts (exit 70), the broker's included. The files still
 belong to the run's one user: a tool command that guesses the path can read them, as it can the
 gateway key's.
 

@@ -37,6 +37,7 @@
   register: orchestration_run_key_files
 
 - name: No run key file the settings no longer name
+  no_log: true  # names the run key settings (RL011); no key is in it
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent

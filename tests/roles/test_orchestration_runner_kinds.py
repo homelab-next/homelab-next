@@ -23,6 +23,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import jinja2
 import pytest
 import yaml
 from rolerun import fake, run_cases, run_role
@@ -30,6 +31,7 @@ from test_orchestration_role import (
     GROUP,
     JOB_UNITS,
     ROLE,
+    ROOT,
     SECRETS,
     fake_binary,
     registry,
@@ -784,3 +786,78 @@ def test_malformed_run_token_settings_are_refused_before_a_file_is_written(tmp_p
     r = run_role(tmp_path, ROLE, "main", v, env=run_key_env())
     assert r.returncode != 0, r.stdout
     assert not (tmp_path / "etc" / "orchestration").exists()
+
+
+def test_a_brokers_key_reference_used_for_anything_else_is_refused(tmp_path):
+    v = profile_vars(tmp_path, **run_key_vars("K1", usage=False))
+    refs = {
+        "events": v.get("orchestration_events_ref", "secret:orchestration/events-token"),
+        "gateway": v.get("orchestration_gateway_key_ref", "secret:orchestration/gateway-key"),
+        "gateway_usage": run_ref("gu"),
+        "backstop": run_ref("usage"),
+        "gateway_run": run_ref("k1"),
+        "caller": "secret:orchestration/jobs-token",
+        "profile": key_ref(next(iter(AGENT_KEYS))),
+    }
+    others = {
+        "gateway_usage": {"orchestration_gateway_usage_key_ref": refs["gateway_usage"]},
+        "backstop": {
+            "orchestration_run_usage_gateway_url": "https://llm.example.internal",
+            "orchestration_run_usage_key_ref": refs["backstop"],
+        },
+    }
+    cases = [
+        {
+            "orchestration_broker_run_token_keys": [{"kid": "b", "secret": ref}],
+            **others.get(name, {}),
+        }
+        for name, ref in {**refs, "its_own": run_ref("own")}.items()
+    ]
+    *got, own = run_cases(tmp_path, ROLE, "validate", v, cases, parallel=True)
+    assert own == (False, ""), own
+    for name, (failed, message) in zip(refs, got, strict=True):
+        assert failed and "orchestration_broker_run_token_keys is" in message, (name, message)
+
+
+def test_readiness_reads_the_brokers_keys_and_refuses_a_gateway_keys_value(tmp_path):
+    v = profile_vars(tmp_path, **run_key_vars("K1", usage=False), **broker_key_vars("B1"))
+    name = f"HNX_SECRET_ORCHESTRATION_RUN_{'BROKER_B1'}"
+    for value, said in (
+        ("broker-run-" + "b" * 30, ""),
+        ("short", "Forms by reference"),
+        (RUN_KEYS["K1"], "holds the value of one of"),
+    ):
+        r = run_role(tmp_path, ROLE, "readiness", v, env={**run_key_env(), name: value})
+        assert (r.returncode == 0) is not said and said in r.stdout, (said, r.stdout)
+        assert RUN_KEYS["K1"] not in r.stdout + r.stderr
+
+
+def _role_tasks(name: str) -> list[dict]:
+    path = ROOT / "modules" / "orchestration" / "roles" / "orchestration" / "tasks" / name
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_every_task_that_writes_a_secret_hides_it():
+    reading = [t for t in _role_tasks("config.yml") if "lookup('hnx_secret'" in str(t)]
+    assert len(reading) >= 3 and all(t.get("no_log") is True for t in reading), reading
+
+
+def test_a_changed_broker_key_restarts_the_unit_and_nothing_changed_does_not():
+    (write,) = [t for t in _role_tasks("config.yml") if "broker-run-token-" in str(t)]
+    (decide,) = [t for t in _role_tasks("units.yml") if "orchestration_do_restart" in str(t)
+                 and "ansible.builtin.set_fact" in t]  # fmt: skip
+    env = jinja2.Environment(autoescape=jinja2.select_autoescape(default_for_string=False))
+    env.filters["bool"] = bool
+    env.tests["changed"] = lambda result: result.get("changed", False)
+    rule = env.from_string(decide["ansible.builtin.set_fact"]["orchestration_do_restart"])
+    same = {"changed": False}
+    steady = {
+        "orchestration_start": True,
+        "orchestration_active": {"stdout": "active"},
+        "orchestration_unit_file": same,
+        "orchestration_current_link": same,
+        "orchestration_config_file": same,
+    }
+    assert rule.render(**steady).strip() == "False"
+    assert rule.render(**steady, **{write["register"]: same}).strip() == "False"
+    assert rule.render(**steady, **{write["register"]: {"changed": True}}).strip() == "True"
