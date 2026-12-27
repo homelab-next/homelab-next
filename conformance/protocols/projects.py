@@ -21,18 +21,16 @@ library's :class:`homelabnext.projects.ProjectStore` over a new backend is the s
 rules come with it), name it in a target file and run ``hnx conform run projects --target
 FILE``.  ``close()`` with no arguments releases the subject (the harness's teardown).
 
-**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
-:class:`conformance.fakes.portable.PortableProjectStore`, which exposes the
-:class:`~conformance.protocols.migration.Migratable` shape with the ``object-tree`` format
-(items as ``items/<uid>.json`` + ``meta.json``).  The migration suite's round-trip MUST runs
-against that adapter.
+**ADR-0040 decision 6 (leave-the-product export).** :class:`ProjectPortability` (contract 1.1,
+optional, feature ``portable``), ``object-tree`` format.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from conformance.protocols.migration import Migratable
 from homelabnext.projects.model import (
     DEPENDENCY_RELATIONS,
     ITEM_KINDS,
@@ -53,6 +51,17 @@ from homelabnext.projects.model import (
     WorkItem,
 )
 
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "ProjectPortability.export": "1.1",
+    "ProjectPortability.export_formats": "1.1",
+    "ProjectPortability.import_": "1.1",
+    "ProjectPortability.slot": "1.1",
+}
+
 __all__ = [
     "DEPENDENCY_RELATIONS",
     "ITEM_KINDS",
@@ -69,6 +78,7 @@ __all__ = [
     "InvalidTransition",
     "Link",
     "NotFound",
+    "ProjectPortability",
     "ProjectStore",
     "ProjectsError",
     "WorkItem",
@@ -129,3 +139,17 @@ class ProjectStore(Protocol):
 
     def records(self) -> Sequence[str]:
         """The uids of the external records links may name."""
+
+
+@runtime_checkable
+class ProjectPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with everything it holds (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    ``import_`` makes the store hold exactly what the export holds, ids and links unchanged, so
+    running it twice changes nothing more.  It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write everything the store holds into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``) and return its manifest."""

@@ -250,7 +250,10 @@ def openbao(monkeypatch):
 
 def test_secrets_suite_passes_over_the_openbao_api(openbao):
     results = run_checks(secrets_suite.SUITE, bao.make)
-    assert _failing(results) == []
+    # the adapter does not export (feature ``portable``): those checks are skipped, nothing else
+    optional = sorted(s.id for s in secrets_suite.SUITE.specs if "portable" in s.requires)
+    assert _failing(results) == optional
+    assert {r.status for r in results if r.check in optional} == {"skip"}
     assert openbao.kv == {} and openbao.policies == {}, "scratch namespaces were not cleaned up"
 
 

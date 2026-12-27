@@ -159,14 +159,14 @@ def test_every_suite_still_defaults_to_1_0_0_tags():
 def test_the_run_and_the_report_carry_the_three_fields():
     run = run_capability("secrets", "fake")
     doc = run.to_dict()
-    assert doc["contract_version"] == "1.0"
-    assert doc["suite_version"] == "1.0.0"
+    assert doc["contract_version"] == "1.1"
+    assert doc["suite_version"] == "1.1.0"
     assert doc["suite_digest"] and doc["provenance"]["suite_sha256"]
     assert doc["suite_digest"] != doc["provenance"]["suite_sha256"]  # closure, not the file
     entry = build_report(None, "fake", mutants=False, capabilities=["secrets"])["capabilities"][
         "secrets"
     ]
-    assert (entry["contract_version"], entry["suite_version"]) == ("1.0", "1.0.0")
+    assert (entry["contract_version"], entry["suite_version"]) == ("1.1", "1.1.0")
     assert entry["suite_digest"] == doc["suite_digest"]
 
 
@@ -176,7 +176,7 @@ def test_cli_contract_version(capsys):
     assert out["runs"][0]["contract_version"] == "1.0"
 
 
-@pytest.mark.parametrize("bad", ["1.1", "2.0", "1", "x"])
+@pytest.mark.parametrize("bad", ["1.2", "2.0", "1", "x"])
 def test_cli_a_version_above_the_suite_or_unnamed_exits_2(bad, capsys):
     assert main(["run", "secrets", "--contract-version", bad]) == 2
     assert "hnx conform:" in capsys.readouterr().err

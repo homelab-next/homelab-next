@@ -4,13 +4,30 @@
 The single most important property is negative: **no value ever appears in an error message,
 ``repr`` or ``str`` of anything the store returns or raises**.  A secret handed back is a
 ``Secret`` whose ``repr`` is redacted; callers read ``.data`` deliberately.
+
+:class:`SecretPortability` (contract 1.1, optional, feature ``portable``) moves every secret to
+another store (ADR-0040 decision 6): encrypted for a named recipient, or refused.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "SecretPortability.export": "1.1",
+    "SecretPortability.export_formats": "1.1",
+    "SecretPortability.import_": "1.1",
+    "SecretPortability.slot": "1.1",
+    "SecretPortability.export_recipient": "1.1",
+}
 
 __all__ = [
     "InvalidPath",
@@ -18,6 +35,7 @@ __all__ = [
     "LeaseError",
     "Secret",
     "SecretNotFound",
+    "SecretPortability",
     "SecretStore",
     "SecretsError",
 ]
@@ -94,3 +112,23 @@ class SecretStore(Protocol):
 
     def revoke(self, lease_id: str) -> None:
         """Idempotent."""
+
+
+@runtime_checkable
+class SecretPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with everything it holds (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    ``import_`` makes the store hold exactly what the export holds, ids and links unchanged, so
+    running it twice changes nothing more.  It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing."""
+
+    def export_recipient(self) -> str:
+        """The name other stores export to when this one is to import: a public key, never a
+        secret."""
+
+    def export(self, dest: Path, fmt: str, *, recipient: str = "") -> dict[str, Any]:
+        """Write every path and every version into the empty directory ``dest``, encrypted for
+        ``recipient``, and return the manifest.  No value (and no path) stands in clear in what is
+        written.  ValueError, with nothing written, when no recipient is named or it is not one;
+        the error never quotes it (it may be a private key)."""

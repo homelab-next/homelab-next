@@ -4,11 +4,9 @@ ADR-0008 decision 1).
 
 An open-format export is the *leave the product* hook: a tree in a format the next product can
 read, beside the database dump that restores the same product (ADR-0042 decision 2).  Each
-adapter here wraps a slot's in-tree fake and exposes the
-:class:`~conformance.protocols.migration.Migratable` shape, so the ``migration`` suite's
-round-trip MUST (export, import into an empty fake, export again: equal manifest files) runs
-against that adapter as evidence for that slot (``MIGRATION_PROOF`` in
-``tests/modules/test_import_validation.py``).
+adapter here wraps a slot's in-tree fake and is that slot's optional ``*Portability`` protocol
+(feature ``portable``): the slot's own suite checks it, and the ``migration`` suite's shape of it
+is the same.  The secrets one is beside its fake (``secret_store.PortableSecretStore``).
 
 The dump is always a tree under an empty directory plus the draft ``platform/export_manifest``
 1.0 the ``homelabnext.modules.importcheck`` library writes; a reader is held to that manifest
@@ -28,7 +26,7 @@ import json
 import os
 import shutil
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -45,9 +43,21 @@ from homelabnext.modules.importcheck import (
 )
 
 __all__ = [
+    "DoublingCaseStore",
+    "DoublingProjectStore",
+    "DoublingRecordsTarget",
+    "LostCaseStore",
+    "LostProjectStore",
+    "LostRecordsTarget",
     "PortableCaseStore",
     "PortableProjectStore",
     "PortableRecordsTarget",
+    "RenamingRecordsTarget",
+    "RenumberingCaseStore",
+    "RenumberingProjectStore",
+    "UnlinkingCaseStore",
+    "UnlinkingProjectStore",
+    "UnlinkingRecordsTarget",
 ]
 
 
@@ -141,6 +151,7 @@ class PortableCaseStore(FakeCaseStore):
     is not recoverable from the dump.
     """
 
+    features = frozenset({"portable"})
     slot = "cases"
     export_formats = ("jsonl",)
 
@@ -222,6 +233,7 @@ class PortableProjectStore(FakeProjectStore):
     survive the export; a consumer must re-snapshot after a restore.
     """
 
+    features = frozenset({"portable"})
     slot = "projects"
     export_formats = ("object-tree",)
     _limits = _TREE_LIMITS
@@ -245,8 +257,9 @@ class PortableProjectStore(FakeProjectStore):
             doc = json.loads(body.decode("utf-8"))
             uid = doc.get("uid") or Path(path).stem
             docs[uid] = doc
-        # atomic swap
+        # atomic swap; the change journal is of the replaced data, so its cursors end
         self.backend._docs = docs
+        self.backend._journal = []
         return len(manifest["files"])
 
 
@@ -261,6 +274,7 @@ class PortableRecordsTarget(FakeRecordsTarget):
     tree half-rewritten.
     """
 
+    features = frozenset({"portable"})
     slot = "records"
     export_formats = ("markdown-tree",)
     _limits = _TREE_LIMITS
@@ -311,6 +325,135 @@ class PortableRecordsTarget(FakeRecordsTarget):
         self._reader = RecordsReader(self._dir)
         self._decider = Decider(self._dir, decided_by="operator", clock=clock)
         return n
+
+
+class LostCaseStore(PortableCaseStore):
+    """Defect: the export leaves the newest alert out."""
+
+    def export(self, dest, fmt):
+        held = dict(self._alerts)
+        self._alerts.pop(max(self._alerts), None)
+        try:
+            return super().export(dest, fmt)
+        finally:
+            self._alerts = held
+
+
+class RenumberingCaseStore(PortableCaseStore):
+    """Defect: imported alerts get new ids."""
+
+    def import_(self, src, manifest, limits=None):
+        count = super().import_(src, manifest, limits)
+        self._alerts = {f"{i}-new": replace(a, id=f"{i}-new") for i, a in self._alerts.items()}
+        return count
+
+
+class UnlinkingCaseStore(PortableCaseStore):
+    """Defect: imported cases forget their alerts."""
+
+    def import_(self, src, manifest, limits=None):
+        count = super().import_(src, manifest, limits)
+        self._cases = {i: replace(c, alert_ids=()) for i, c in self._cases.items()}
+        return count
+
+
+class DoublingCaseStore(PortableCaseStore):
+    """Defect: an import keeps what was there and adds the imported records beside it."""
+
+    def import_(self, src, manifest, limits=None):
+        held = dict(self._alerts)
+        count = super().import_(src, manifest, limits)
+        again = {
+            f"{i}-again": replace(a, id=f"{i}-again") for i, a in self._alerts.items() if i in held
+        }
+        self._alerts.update(again)
+        return count
+
+
+class LostProjectStore(PortableProjectStore):
+    """Defect: the export leaves the newest item out."""
+
+    def export(self, dest, fmt):
+        held = dict(self.backend._docs)
+        self.backend._docs.pop(max(self.backend._docs), None)
+        try:
+            return super().export(dest, fmt)
+        finally:
+            self.backend._docs = held
+
+
+class RenumberingProjectStore(PortableProjectStore):
+    """Defect: imported items get new uids."""
+
+    def import_(self, src, manifest, limits=None):
+        count = super().import_(src, manifest, limits)
+        docs = {f"{u[:-1]}{'0' if u[-1] != '0' else '1'}": d for u, d in self.backend._docs.items()}
+        self.backend._docs = {u: {**d, "uid": u} for u, d in docs.items()}
+        return count
+
+
+class UnlinkingProjectStore(PortableProjectStore):
+    """Defect: imported items lose their links."""
+
+    def import_(self, src, manifest, limits=None):
+        count = super().import_(src, manifest, limits)
+        self.backend._docs = {u: {**d, "links": []} for u, d in self.backend._docs.items()}
+        return count
+
+
+class DoublingProjectStore(PortableProjectStore):
+    """Defect: an import of items already held adds a copy of each."""
+
+    def import_(self, src, manifest, limits=None):
+        held = set(self.backend._docs)
+        count = super().import_(src, manifest, limits)
+        for uid, doc in list(self.backend._docs.items()):
+            if uid in held:
+                copy = f"ffffffff{uid[8:]}"
+                self.backend._docs[copy] = {**doc, "uid": copy, "external_key": None}
+        return count
+
+
+class LostRecordsTarget(PortableRecordsTarget):
+    """Defect: the export leaves one note out."""
+
+    def export(self, dest, fmt):
+        manifest = super().export(dest, fmt)
+        note = next(f["path"] for f in manifest["files"] if f["path"].endswith(".md"))
+        (Path(dest) / note).unlink()
+        return build_manifest(dest, self.slot, fmt, self._limits)
+
+
+class RenamingRecordsTarget(PortableRecordsTarget):
+    """Defect: imported notes get new names."""
+
+    def import_(self, src, manifest, limits=None):
+        count = super().import_(src, manifest, limits)
+        for note in list(self._dir.rglob("*.md")):
+            note.rename(note.with_name(f"{note.stem}-imported.md"))
+        return count
+
+
+class UnlinkingRecordsTarget(PortableRecordsTarget):
+    """Defect: an imported completion request forgets the notes it names."""
+
+    def import_(self, src, manifest, limits=None):
+        count = super().import_(src, manifest, limits)
+        for note in self._dir.rglob("*.md"):
+            text = note.read_text(encoding="utf-8")
+            note.write_text(text.replace("decided/approved/", "decided/denied/"), encoding="utf-8")
+        return count
+
+
+class DoublingRecordsTarget(PortableRecordsTarget):
+    """Defect: an import keeps what was there beside what it brings."""
+
+    def import_(self, src, manifest, limits=None):
+        held = {p: p.read_bytes() for p in self._dir.rglob("*.md")}
+        count = super().import_(src, manifest, limits)
+        for path, body in held.items():
+            path.with_name(f"{path.stem}-again.md").write_bytes(body)
+        return count
 
 
 # Deterministic seed data for round-trip tests (and the migration suite's own factory): a fresh

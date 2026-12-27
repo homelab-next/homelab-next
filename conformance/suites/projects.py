@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 
+from conformance.fakes import portable
 from conformance.fakes import project_store as fakes
 from conformance.protocols.projects import (
     Conflict,
@@ -16,13 +17,14 @@ from conformance.protocols.projects import (
 )
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import raises, uniq
 
 SUITE = Suite(
     "projects",
     "projects, steps and one-off tasks under the board rules; uid links, versions, a change feed",
     "conformance.protocols.projects:ProjectStore",
-    version="1.0.2",
+    version="1.1.0",
 )
 
 UUID7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -283,8 +285,26 @@ def _(s):
     assert back.status == "todo" and back.result is None, f"{back}"
 
 
+def _seed(s):
+    _p, (a, b) = _project(s, 2)
+    s.link(a.uid, _record(s), "supports")
+    s.link(a.uid, b.uid, "blocks")
+    s.create("task", uniq("Task"), assignee="profile:responder", external_key=uniq("ext"))
+
+
+def _held(s):
+    return {i.uid: i for i in s.list()}
+
+
+def _change(s):
+    s.create("task", uniq("Task"))
+
+
+_portable.register(SUITE, _seed, _held, _change)
+
+
 def make_fake():
-    return fakes.FakeProjectStore()
+    return portable.PortableProjectStore()
 
 
 MUTANTS = {
@@ -321,5 +341,29 @@ MUTANTS = {
     ),
     "blocked-finishes": Mutant(
         fakes.BlockedFinishesStore, "blocked-item-cannot-finish", "blocked items finish first"
+    ),
+    "export-loses-a-record": Mutant(
+        portable.LostProjectStore,
+        "import-restores-every-record",
+        "the export leaves the newest item out",
+        features=_portable.FEATURE,
+    ),
+    "import-changes-ids": Mutant(
+        portable.RenumberingProjectStore,
+        "import-restores-every-record",
+        "imported items get new uids",
+        features=_portable.FEATURE,
+    ),
+    "import-drops-links": Mutant(
+        portable.UnlinkingProjectStore,
+        "import-restores-every-record",
+        "imported items lose their links",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        portable.DoublingProjectStore,
+        "import-twice-adds-nothing",
+        "an import adds copies of the items it already holds",
+        features=_portable.FEATURE,
     ),
 }

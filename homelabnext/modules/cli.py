@@ -1176,7 +1176,14 @@ def _render(
 ) -> tuple[dict[str, int], str | None]:
     """(files written per output, or the generator's refusal)."""
     from homelabnext.logpipeline.tlp_labels import SourceTableError
-    from homelabnext.modules import apply, egress, lake_access, limits, tlp_sources
+    from homelabnext.modules import (
+        apply,
+        egress,
+        lake_access,
+        limits,
+        secret_labels,
+        tlp_sources,
+    )
     from homelabnext.modules.rules import selected
 
     ins = ld.inputs(tree)
@@ -1186,6 +1193,7 @@ def _render(
         egr = egress.render(site, tree.mods, ld.rows_fn(ins), ld.units_fn(ins), network)
         src = tlp_sources.render(site, tree.mods)
         access = lake_access.render(site)
+        owners = secret_labels.render(site, tree.mods, ld.rows_fn(ins))
         sel = selected(site, tree.mods)
         # each module's directory as the playbooks reach it: relative to where they are
         # written, so the render and the checkouts move together
@@ -1202,11 +1210,13 @@ def _render(
     limits.write(lim, args.out / "limits")
     egress.write(egr, args.out / "egress")
     tlp_sources.write(src, args.out)
+    secret_labels.write(owners, args.out)
     _write_new(args.out, books)
     written = {
         "limits": len(lim),
         "egress": len(egr),
         "tlp_sources": len(src["sources"]),
+        "secret_labels": len(owners),
         "checks": sum(1 for rel in books if rel.startswith(apply.CHECKS_DIR + "/")),
     }
     if access is not None:

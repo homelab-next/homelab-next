@@ -103,7 +103,7 @@ def copy_repo(dest: Path) -> Path:
         (OPENBAO, "for", "product:openbao"),
         ("adapter:homelabnext.conform.adapters.s3:make_object_store", "for", "product:garage"),
         ("adapter:homelabnext.conform.adapters.lake:make_lake", "for", "product:lakekeeper"),
-        ("cap:secrets", "faked_by", "adapter:conformance.fakes.secret_store:FakeSecretStore"),
+        ("cap:secrets", "faked_by", "adapter:conformance.fakes.secret_store:PortableSecretStore"),
         ("cap:records", "loads_schema", "schema:schemas/records/note.schema.json"),
         ("compose:lab-in-a-box/secrets", "runs", "product:openbao"),
         ("compose:lab-in-a-box/secrets", "provides", "cap:secrets"),

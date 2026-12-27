@@ -6,6 +6,7 @@ per stateful slot of the slot registry."""
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import socket
@@ -242,11 +243,11 @@ def test_the_schema_negatives_are_refused_by_the_library_too():
 
 # -- the stateful slots ----------------------------------------------------------------------
 
-#: every stateful slot and what proves its import MUST.  ``reference`` means only the reference
-#: importer runs as this slot (the harness self-check below): no provider's ``export``/``import_``
-#: exists yet, because no slot protocol has them (rule 3).  When one does, its entry names the
-#: adapter whose migration suite run proves it.  A stateful slot missing here fails the test, so a
-#: new one cannot arrive without a decision about its migration proof.
+#: every stateful slot and what proves its import MUST.  ``reference`` means the slot has no
+#: ``export``/``import_`` yet, for the reason given, and only the reference importer runs as it (the
+#: harness self-check below).  ``adapter`` means its protocol has them (optional, feature
+#: ``portable``) and names what proves them.  A stateful slot missing here fails the test, so a new
+#: one cannot arrive without export and import or a reason why not.
 MIGRATION_PROOF = {
     "automation": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "backup": "reference: the backup protocol has no export/import_ yet",
@@ -276,9 +277,39 @@ MIGRATION_PROOF = {
     "projects": "adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree",
     "research": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "records": "adapter: PortableRecordsTarget (conformance.fakes.portable) — markdown-tree lane copy",
-    "secrets": "reference: the secrets protocol has no export/import_ yet",
+    "secrets": "adapter: PortableSecretStore (conformance.fakes.secret_store), proved by the secrets suite: "
+    "a sealed export differs every time, so the migration suite's byte round-trip does not apply",
     "tts": "reference: the slot is provisional (no contract), so nothing can add export/import_",
 }
+
+
+def _has_export_and_import(contract: str | None) -> bool:
+    if not contract:
+        return False
+    module = importlib.import_module(f"conformance.protocols.{contract.removesuffix('.py')}")
+    return any(
+        hasattr(getattr(module, name), "export") and hasattr(getattr(module, name), "import_")
+        for name in module.__all__
+    )
+
+
+@pytest.mark.parametrize("slot", STATEFUL)
+def test_every_stateful_slot_has_export_and_import_or_is_listed_with_its_reason(slot):
+    kind, _, why = MIGRATION_PROOF[slot].partition(": ")
+    has = _has_export_and_import(SLOTS[slot]["contract"])
+    assert kind == ("adapter" if has else "reference"), (
+        f"{slot}: listed as {kind}, contract says {has}"
+    )
+    assert why.strip(), f"{slot}: no reason"
+
+
+#: how many stateful slots have no export and import today: it only goes down
+WITHOUT_EXPORT_MAX = 26
+
+
+def test_the_list_of_slots_without_export_and_import_does_not_grow():
+    without = [s for s, proof in MIGRATION_PROOF.items() if proof.startswith("reference")]
+    assert len(without) <= WITHOUT_EXPORT_MAX, "a new stateful slot needs export and import"
 
 
 def test_every_stateful_slot_declares_export_formats_and_a_migration_proof():

@@ -190,8 +190,9 @@ def main(argv: list[str] | None = None, out=None, err=None) -> int:
             action="append",
             default=None,
             metavar="ROW=MODULE",
-            help="a registry row a module contributes (repeatable): the idp_realm generator "
-            "labels that row's client with the module's id (hnx.module); other rows are hnx:site",
+            help="a registry row a module contributes (repeatable): the idp_realm and dns_zone "
+            "generators label that row's client and records with the module's id; other rows "
+            "are hnx:site",
         )
         p.add_argument(
             "--mfa-exempt-group",

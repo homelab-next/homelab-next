@@ -3,24 +3,29 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 
 from conformance.fakes.secret_store import (
     AliasingSecretStore,
     CachedLeaseSecretStore,
     ChainedLeakSecretStore,
+    ClearExportSecretStore,
     CoercingVersionSecretStore,
     DeletesLatestOnlySecretStore,
-    FakeSecretStore,
+    DoublingSecretStore,
     LeakyErrorSecretStore,
     LeaseAliasingSecretStore,
     ListsDeletedSecretStore,
+    LostSecretVersionStore,
     NegativeTtlSecretStore,
     NegativeVersionSecretStore,
     NeverExpiringSecretStore,
     NonFiniteLeaseSecretStore,
+    PortableSecretStore,
     TombstoneSecretStore,
     UnknownLeaseValidSecretStore,
+    UnnamedRecipientSecretStore,
     VersionedGetAliasingSecretStore,
     VersionErrorLeaksSecretStore,
     VersionZeroIsLatestSecretStore,
@@ -32,13 +37,14 @@ from conformance.protocols.secrets import (
 )
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import exc_text, expires, raises, uniq
 
 SUITE = Suite(
     "secrets",
     "versioned key-value secrets with leases and redacted errors",
     "conformance.protocols.secrets:SecretStore",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 VALUE = "s3cr3t-value-DO-NOT-LEAK"
@@ -248,8 +254,74 @@ def _(s):
     assert not s.lease_valid(lease.id), "lease valid after revoke"
 
 
+def _seed(s):
+    p = _path(s)
+    s.put(p, {"password": uniq("old")})
+    s.put(p, {"password": VALUE})
+
+
+def _held(s):
+    """Every version of every secret; never shown in a message."""
+    out = {}
+    for path in s.list(""):
+        latest = s.get(path).version
+        for v in range(1, latest + 1):
+            out[path, v] = dict(s.get(path, v).data)
+    return out
+
+
+def _change(s):
+    s.put(_path(s), {"k": "added"})
+    for path in list(s.list(""))[:1]:
+        s.delete(path)
+
+
+_portable.register(SUITE, _seed, _held, _change)
+
+
+@SUITE.check(
+    "export-needs-a-named-recipient",
+    "with no recipient, or something that is not one, the export is refused, nothing is written "
+    "and the error does not quote what was given",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(s):
+    _seed(s)
+    fmt = s.export_formats[0]
+    private = "AGE-SECRET-KEY-1" + "Q" * 58  # the shape of a private key, belonging to nobody
+    for given in ({}, {"recipient": ""}, {"recipient": private}, {"recipient": "nobody"}):
+        with _portable.tmp() as d:
+            text = ""
+            try:
+                s.export(d, fmt, **given)
+            except Exception as exc:
+                text = exc_text(exc)
+            assert text, "an export without a proper recipient was not refused"
+            assert not list(d.iterdir()), "a refused export wrote something"
+            assert private not in text and VALUE not in text, "the error quotes a key or a value"
+
+
+@SUITE.check(
+    "export-holds-no-clear-value",
+    "no byte of an export or its manifest shows a value, as it is, in base64 or in hex",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(s):
+    _seed(s)
+    with _portable.tmp() as d:
+        manifest = _portable.export(s, d)
+        written = [p.read_bytes() for p in d.rglob("*") if p.is_file()]
+    written.append(repr(manifest).encode())
+    raw = VALUE.encode()
+    forms = (raw, base64.b64encode(raw).rstrip(b"="), raw.hex().encode())
+    found = any(form in blob for form in forms for blob in written)
+    assert not found, "a secret value stands in clear in an export"
+
+
 def make_fake():
-    return FakeSecretStore()
+    return PortableSecretStore()
 
 
 MUTANTS = {
@@ -331,5 +403,29 @@ MUTANTS = {
     ),
     "negative-ttl-accepted": Mutant(
         NegativeTtlSecretStore, "lease-ttl-must-be-positive", "only ttl == 0 is refused"
+    ),
+    "export-loses-versions": Mutant(
+        LostSecretVersionStore,
+        "import-restores-every-record",
+        "only the latest version of each secret is exported",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles-versions": Mutant(
+        DoublingSecretStore,
+        "import-twice-adds-nothing",
+        "an import appends the versions it already holds again",
+        features=_portable.FEATURE,
+    ),
+    "export-in-clear": Mutant(
+        ClearExportSecretStore,
+        "export-holds-no-clear-value",
+        "a readable copy is written beside the sealed file",
+        features=_portable.FEATURE,
+    ),
+    "export-without-recipient": Mutant(
+        UnnamedRecipientSecretStore,
+        "export-needs-a-named-recipient",
+        "with no recipient named the store seals for itself",
+        features=_portable.FEATURE,
     ),
 }

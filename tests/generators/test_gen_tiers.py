@@ -127,7 +127,8 @@ def test_generator_tier_rule(gen):
 
 
 def test_dns_zone_gives_a_row_its_address_record_and_the_capability_alias_to_the_primary():
-    zone = FILES["dns/svc.example.internal.zone"].splitlines()
+    lines = FILES["dns/svc.example.internal.zone"].splitlines()
+    zone = [ln.split(" ; ")[0] for ln in lines]  # without the ownership marker's comment
     for name in EVAL | RETIRING:
         addr = REG.hosts[REG.row(name, *STANDINGS).host].address
         assert [ln for ln in zone if name in ln] == [f"{name} IN A {addr}"]

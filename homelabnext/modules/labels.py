@@ -78,7 +78,7 @@ CARRIERS: dict[str, Carrier] = {
             "dns_records",
             "the managed-record ownership marker the dns provider keeps",
             "hnx-module",
-            "the dns provider module",
+            "homelabnext.generators.builtin.dns_zone",
         ),
         Carrier(
             "firewall_rules",
@@ -90,7 +90,7 @@ CARRIERS: dict[str, Carrier] = {
             "secrets",
             "the `secret:<id>/` namespace and a metadata key",
             "hnx_module",
-            "the secret store's provider module",
+            "homelabnext.modules.secret_labels",
         ),
         Carrier(
             "lake_tables",

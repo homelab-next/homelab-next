@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Versioned key-value secrets with leases and redacted errors.**
 
 - Contract: [`conformance.protocols.secrets`](../../conformance/protocols/secrets.py) (`conformance.protocols.secrets:SecretStore`)
-- Conformance suite: [`conformance.suites.secrets`](../../conformance/suites/secrets.py) (15 checks: 15 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.secrets`](../../conformance/suites/secrets.py) (20 checks: 20 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/secrets.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -33,6 +34,9 @@ Contract for `secrets`: a versioned key-value store with leases.
 The single most important property is negative: **no value ever appears in an error message,
 `repr` or `str` of anything the store returns or raises**.  A secret handed back is a
 `Secret` whose `repr` is redacted; callers read `.data` deliberately.
+
+`SecretPortability` (contract 1.1, optional, feature `portable`) moves every secret to
+another store (ADR-0040 decision 6): encrypted for a named recipient, or refused.
 
 ## How to use it
 
@@ -47,6 +51,9 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `SecretStore.lease` | 1.0 |  |
 | `SecretStore.lease_valid` | 1.0 |  |
 | `SecretStore.revoke` | 1.0 |  |
+| `SecretPortability.export_recipient` | 1.1 |  |
+| `SecretPortability.export` | 1.1 |  |
+| `SecretPortability.import_` | 1.1 |  |
 
 ### `SecretStore` (Protocol)
 
@@ -166,6 +173,69 @@ def revoke(lease_id: str) -> None
 
 Idempotent.
 
+### `SecretPortability` (Protocol)
+
+Defined in [`conformance.protocols.secrets`](../../conformance/protocols/secrets.py).
+
+Optional (feature `portable`): leave this product with everything it holds (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+`import_` makes the store hold exactly what the export holds, ids and links unchanged, so
+running it twice changes nothing more.  It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+#### `SecretPortability.export_recipient`
+
+```python
+def export_recipient() -> str
+```
+
+**Returns:** `str`
+
+The name other stores export to when this one is to import: a public key, never a
+secret.
+
+#### `SecretPortability.export`
+
+```python
+def export(dest: Path, fmt: str, *, recipient: str = '') -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+| `recipient` | `str` | `''` | keyword-only |
+
+**Returns:** `dict[str, Any]`
+
+Write every path and every version into the empty directory `dest`, encrypted for
+`recipient`, and return the manifest.  No value (and no path) stands in clear in what is
+written.  ValueError, with nothing written, when no recipient is named or it is not one;
+the error never quotes it (it may be a private key).
+
+**Raises:** `ValueError`
+
+#### `SecretPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ## Data shapes in and out
 
 ### `Lease` (dataclass, frozen)
@@ -225,10 +295,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `lease-expires` | MUST | 1.0 |  | a lease is invalid after its ttl (clock hook if offered, else real time; never skipped) |  |
 | `unknown-lease-invalid` | MUST | 1.0 |  | a lease id the store never issued is not valid |  |
 | `revoke-ends-lease` | MUST | 1.0 |  | a revoked lease is invalid; revoking twice is harmless |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `export-needs-a-named-recipient` | MUST | 1.1 |  | with no recipient, or something that is not one, the export is refused, nothing is written and the error does not quote what was given | `portable` |
+| `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a value, as it is, in base64 or in hex | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `export-needs-a-named-recipient`, `export-holds-no-clear-value` |
 
 ### Defects the suite is proven to catch
 
@@ -240,6 +317,10 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 | `deleted-path-listed-under-parent` | `list-omits-deleted-paths` | a deleted path is still listed under its parent prefix |
 | `error-cause-leaks-value` | `errors-never-contain-values` | the invalid-path error is raised from an exception that carries the values |
 | `error-leaks-value` | `errors-never-contain-values` | the invalid-path error echoes the submitted values |
+| `export-in-clear` | `export-holds-no-clear-value` | a readable copy is written beside the sealed file |
+| `export-loses-versions` | `import-restores-every-record` | only the latest version of each secret is exported |
+| `export-without-recipient` | `export-needs-a-named-recipient` | with no recipient named the store seals for itself |
+| `import-doubles-versions` | `import-twice-adds-nothing` | an import appends the versions it already holds again |
 | `lease-cached-per-path` | `stored-data-is-a-copy` | one cached lease per path is handed to every holder |
 | `lease-never-expires` | `lease-expires` | lease_valid ignores the expiry time |
 | `lease-shares-stored-mapping` | `stored-data-is-a-copy` | lease hands back the stored mapping, so changing lease.data rewrites the secret |
@@ -258,9 +339,9 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 
 ### Built-in fake
 
-`FakeSecretStore` in [`conformance.fakes.secret_store`](../../conformance/fakes/secret_store.py): `hnx conform run secrets` (the default target `fake`) runs the suite against it.
+`PortableSecretStore` in [`conformance.fakes.secret_store`](../../conformance/fakes/secret_store.py): `hnx conform run secrets` (the default target `fake`) runs the suite against it.
 
-> In-memory versioned secret store with leases and an injected clock.
+> The fake with `json` export/import (ADR-0040 decision 6): one file, sealed for a named recipient, holding every path and every version. Leases are not exported. `import_` replaces what the store holds and ends its leases.
 
 ### Real-product adapters
 
@@ -362,6 +443,8 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
      secrets:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
 
 4. **Prove it:**
@@ -371,4 +454,4 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
    hnx conform run secrets --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (15) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (20) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

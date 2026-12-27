@@ -75,7 +75,7 @@ def test_an_eval_row_reaches_only_the_outputs_its_tier_is_given():
         "blackbox/targets_http.yml",
     }
     assert _added(base[zone], cand[zone]) == [
-        "aaa-idp IN A " + FOUR_BOX["hosts"]["hub-1"]["address"]
+        "aaa-idp IN A " + FOUR_BOX["hosts"]["hub-1"]["address"] + " ; hnx-module=hnx:site"
     ]
     assert _added(base["env/_all.env.generated"], cand["env/_all.env.generated"]) == [
         "HNX_ENDPOINT_AAA_IDP=https://aaa-idp.svc.example.internal:" + "9443"
@@ -102,7 +102,7 @@ def test_an_eval_row_adds_no_capability_record_no_own_files_and_moves_no_firewal
     assert sum(ln.startswith("_idp._tcp IN TXT ") for ln in lines) == 1
     # its row name is an address record only: no SRV or TXT of its own
     assert [ln for ln in lines if "aaa-idp" in ln] == [
-        "aaa-idp IN A " + FOUR_BOX["hosts"]["hub-1"]["address"]
+        "aaa-idp IN A " + FOUR_BOX["hosts"]["hub-1"]["address"] + " ; hnx-module=hnx:site"
     ]
     env = out["env/_all.env.generated"].splitlines()
     assert sum(ln.startswith("HNX_ENDPOINT_IDP=") for ln in env) == 1

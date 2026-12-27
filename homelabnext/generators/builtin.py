@@ -106,8 +106,18 @@ def _dependants(reg: Registry) -> dict[str, list[Service]]:
     "dns_zone",
     "RFC 1035 zone files: capability aliases (A, SRV, TXT) and host records",
     "DNS server / Technitium adapter",
+    options=("module_rows",),
 )
-def dns_zone(reg: Registry) -> dict[str, str]:
+def dns_zone(reg: Registry, module_rows=None) -> dict[str, str]:
+    """Each record of a row, and each host record, ends in the ownership marker as its comment
+    (ADR-0040 decision 3): ``hnx-module=<id>`` for a row ``module_rows`` says a module
+    contributes, else ``hnx-module=hnx:site``.  The zone's own SOA and NS carry none."""
+    owners = _module_rows(reg, module_rows)
+    key = module_labels.CARRIERS["dns_records"].key
+
+    def marker(s: Service | None = None) -> str:
+        return f" ; {key}={module_labels.owner_value(owners.get(s.name) if s else None)}"
+
     zone = reg.alias_zone
     dns_svc = reg.by_capability("dns")
     mname = reg.alias("dns") if dns_svc else f"ns.{zone}"
@@ -123,22 +133,24 @@ def dns_zone(reg: Registry) -> dict[str, str]:
     for s in reg.sorted_services():
         host = reg.host_of(s)
         check_fields("zone", {"capability": s.capability, "address": host.address})
-        lines.append(f"{s.capability} IN {_rrtype(host.address)} {host.address}")
+        lines.append(f"{s.capability} IN {_rrtype(host.address)} {host.address}{marker(s)}")
     # an eval or retiring row answers by its row name only: its address record, no SRV or TXT
     # (those, like the capability alias, belong to the primary alone; ADR-0039 decision 2)
     for s in reg.rows(*ANSWERING_TIERS):
         host = reg.host_of(s)
         check_fields("zone", {"service": s.name, "address": host.address})
-        lines.append(f"{s.name} IN {_rrtype(host.address)} {host.address}")
+        lines.append(f"{s.name} IN {_rrtype(host.address)} {host.address}{marker(s)}")
     for s in reg.sorted_services():
-        lines.append(f"_{s.capability}._{_l4(s)} IN SRV 0 0 {s.port} {s.capability}.{zone}.")
+        lines.append(
+            f"_{s.capability}._{_l4(s)} IN SRV 0 0 {s.port} {s.capability}.{zone}.{marker(s)}"
+        )
         scheme = s.scheme
-        lines.append(f'_{s.capability}._{_l4(s)} IN TXT "scheme={scheme}"')
+        lines.append(f'_{s.capability}._{_l4(s)} IN TXT "scheme={scheme}"{marker(s)}')
     out[f"dns/{zone}.zone"] = "\n".join(lines) + "\n"
     hl = [_hdr(reg, ";"), f"$ORIGIN {reg.domain}.", "$TTL 300"]
     for name in sorted(reg.hosts):
         h = reg.hosts[name]
-        hl.append(f"{name} IN {_rrtype(h.address)} {h.address}")
+        hl.append(f"{name} IN {_rrtype(h.address)} {h.address}{marker()}")
     out[f"dns/{reg.domain}.hosts.zone"] = "\n".join(hl) + "\n"
     return out
 
@@ -1360,12 +1372,10 @@ def _module_rows(reg: Registry, module_rows) -> dict[str, str]:
     if not isinstance(module_rows, Mapping) or not all(
         isinstance(k, str) and isinstance(v, str) and v for k, v in module_rows.items()
     ):
-        raise GeneratorRefusal("idp_realm: module_rows maps a row name to a module id")
+        raise GeneratorRefusal("module_rows maps a row name to a module id")
     unknown = sorted(set(module_rows) - set(reg.services))
     if unknown:
-        raise GeneratorRefusal(
-            f"idp_realm: module_rows names no registry row: {', '.join(unknown)}"
-        )
+        raise GeneratorRefusal(f"module_rows names no registry row: {', '.join(unknown)}")
     return dict(module_rows)
 
 
