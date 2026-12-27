@@ -125,6 +125,7 @@ def test_an_installed_hnx_reads_the_list_of_the_tree_the_modules_are_in(tmp_path
     """A site's CI and its deploys run an installed ``hnx`` over a checkout's modules: this code is
     then in no checkout, and the listed criteria must pass all the same (2026-12-27: they did not,
     and every site check of this repository's own modules failed)."""
+    monkeypatch.setenv("HNX_DATA_DIR", str(ROOT))  # an installed copy carries its own schemas
     monkeypatch.setattr(mr.paths, "checkout_root", lambda: None)
 
     def load(path):
