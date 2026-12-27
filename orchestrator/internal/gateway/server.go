@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/credmask"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gatewaytag"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
@@ -76,6 +77,13 @@ type Options struct {
 	PromptCheck        *promptegress.Settings
 	PromptCheckTimeout time.Duration
 	Logger             *slog.Logger
+	// MaxRunBudgets is how many runs' budgets are held at once (DefaultMaxRunBudgets when
+	// zero); over it a new run's call gets 503 run_budget_unavailable.
+	MaxRunBudgets int
+	// Fleet is the fleet stop's switches (ADR-0047 decision 11); nil: this gateway has none.
+	Fleet *fleetstop.Scoped
+	// Honeytokens is the loaded detector (LoadHoneytokens); nil: nothing is scanned.
+	Honeytokens *Honeytokens
 }
 
 // Server is the gateway's HTTP handler.
@@ -101,13 +109,20 @@ type Server struct {
 	bodies        *replyBudget
 	counters      *counters
 	open          openCalls // calls whose record is not yet queued (watermark.go)
+	runRefusals   refusalLog
+	runs          *runBudgets
+	runsFull      refusalLog
+	fleet         *fleetstop.Scoped
+	fleetRefusals refusalLog
+	honey         *Honeytokens
 }
 
 // New builds a Server.
 func New(o Options) *Server {
 	s := &Server{cfg: o.Config, secrets: o.Secrets, usage: o.Usage, now: o.Now,
 		timeout: o.UpstreamTimeout, localClient: o.LocalClient, cloudClient: o.CloudClient, log: o.Logger,
-		reserveTokens: o.ReserveTokens, prompt: o.PromptCheck, promptTimeout: o.PromptCheckTimeout}
+		reserveTokens: o.ReserveTokens, prompt: o.PromptCheck, promptTimeout: o.PromptCheckTimeout,
+		fleet: o.Fleet, honey: o.Honeytokens}
 	if s.prompt == nil {
 		s.prompt = promptegress.Default()
 	}
@@ -155,6 +170,7 @@ func New(o Options) *Server {
 		s.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s.limits = NewLimiter(o.Config, s.now)
+	s.runs = newRunBudgets(o.Config, o.MaxRunBudgets, s.now)
 	m, err := credmask.Default()
 	if err != nil { // the embedded list is held valid by credmask's tests
 		panic(err)
@@ -171,13 +187,21 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		s.serveAnthropic(w, r, route)
 		return
 	}
+	if s.fleet != nil && (route == routeFleetStatus || route == routeFleetStop || route == routeFleetStart) {
+		s.serveFleet(w, r, route)
+		return
+	}
 	switch route {
 	case "GET /healthz":
 		s.healthz(w)
 	case "GET /v1/models", "GET /v1/usage", "GET /metrics", "POST /v1/chat/completions", "POST /v1/embeddings", "POST /v1/systemone":
 		c := s.secrets.authenticate(r)
 		if c == nil {
-			errAuth.write(w)
+			s.refuseKey(w, r)
+			return
+		}
+		// right after authentication: a stopped fleet answers fleet_stopped, whatever else would refuse
+		if s.fleetRefused(w, c) {
 			return
 		}
 		switch route {
@@ -188,6 +212,10 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		case "GET /metrics":
 			s.metricsPage(w, c)
 		default:
+			run, ok := s.admitRunOrRefuse(w, r, c)
+			if !ok {
+				return
+			}
 			release, ok := s.inflight.acquire(c.alias())
 			if !ok {
 				if n := s.inflight.refusals(time.Now()); n > 0 {
@@ -204,7 +232,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			case "POST /v1/systemone":
 				kind = "decision"
 			}
-			s.modelCall(w, r, c, kind)
+			s.modelCall(w, r, c, kind, run)
 		}
 	default:
 		errNotFound.write(w)
@@ -222,6 +250,13 @@ func (s *Server) healthz(w http.ResponseWriter) {
 		// the watermark first: a record lost while it is read is then already counted as dropped
 		body["usage_written_through"] = s.writtenThrough().UTC().Format(time.RFC3339Nano)
 		body["usage_records_dropped"], body["usage_lines_skipped"] = s.usage.Dropped(), s.usage.Skipped()
+	}
+	if s.fleet != nil {
+		st := s.fleetState()
+		body["fleet_stopped"], body["held_by"] = st.Stopped, st.HeldBy
+		if st.Scope != "" {
+			body["scope"] = st.Scope
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
 }

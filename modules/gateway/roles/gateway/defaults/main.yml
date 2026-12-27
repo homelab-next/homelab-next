@@ -90,6 +90,12 @@ gateway_go_mem_limit: "{{ (gateway_mem_limit_bytes | int * 8) // 10 }}"
 # the usage file is not rotated by the gateway: health fails past this size (MiB), so the records
 # are exported and the file dealt with before the disk is
 gateway_usage_max_mb: 2048
+# The fleet stop's stop file (ADR-0047 decision 11; docs/llm-gateway.md, "Fleet stop"). Empty (the
+# default): none. Else a directory on the guest, root's and mode 0755, mounted read-only into the
+# container: while <dir>/stop is there the agents' keys are refused. The role creates the directory,
+# never removes it or anything in it, and refuses to drop or move it while a stop file is there.
+# /etc/hnx-fleet-stop is what the UPS plan and hnx fleet expect.
+gateway_fleet_stop_dir: ""
 gateway_start: true
 # wait, after a start, until the gateway answers /healthz (the container exits on a bad config)
 gateway_wait_ready: true

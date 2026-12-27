@@ -74,6 +74,7 @@ control host). Everything else has a default; the ones that size the service:
 | Setting | Meaning |
 |---|---|
 | `orchestration_acceptance_dir` | a directory already on the host of acceptance contracts, `<agent_key>.yml` each ([the schema](../../docs/orchestration-controller.md)); empty: no run is verified. `controller check` refuses an invalid one before `controller.yaml` is written. Contracts are read at start, and a changed contract alone restarts nothing: restart the unit. Checks that read findings need `orchestration_tree_root` |
+| `orchestration_fleet_stop_dir` | the fleet stop's directory (default `/etc/hnx-fleet-stop`, root's, 0755): while `<dir>/stop` exists, or the directory is missing, no agent run starts ([Fleet stop](../../docs/orchestration-controller.md)). The role creates it and never touches what is in it. `""`: no stop file, only for a rollback to a release that does not know the key |
 | `orchestration_tree_root` | the shared tree's root on the host (the findings directories lie under it: `orchestration_scope.findings_root` plus each profile's path scope). The role grants no access: the site gives the service user read access. Empty: no findings check, finding checks unchecked |
 | `orchestration_findings_check` | with a tree root: `record` (default) logs a job that wrote no finding and changes nothing; `enforce` fails it. A contract whose finding check allows none (`min: 0`) exempts its profile |
 | `orchestration_concurrency` | jobs running at once over every backend (the admission pass is once a second) |
@@ -376,6 +377,9 @@ store it in OpenBao at `secret/orchestration/<name>` (field `value`):
 A missing or malformed one fails `readiness` (and `main`) naming the form, before any file is
 written. The API is bearer-authenticated; there is no unauthenticated mode here.
 
+A caller that only needs to stop the fleet gets `scopes: [stop]` in `orchestration_extra_callers`;
+starting it again takes `admin`.
+
 ## Model calls: the gateway only
 
 The controller sends nothing to a backend. With `orchestration_gateway_id` set (the gateway's id in
@@ -444,6 +448,28 @@ reconciles: a job that was `running` becomes `failed` (never run a second time),
 `orchestration_db_dump: true` copies `controller.db` every night (`orchestration_db_dump_calendar`, 08:10 UTC) with SQLite's online
 backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
 I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
+
+## Run tokens and the budget backstop
+
+Both off by default ([what they do](../../docs/orchestration-controller.md)); a site that sets neither gets the same files as before.
+
+| Setting | Meaning |
+|---|---|
+| `orchestration_run_token_keys` | `[{kid, secret}]`, one or two (rotation); the first signs. The kids and keys are the gateway's `run_tokens`. Kind `profile` only |
+| `orchestration_run_usage_gateway_url` | the gateway the backstop reads spend from (https, by name) |
+| `orchestration_run_usage_key_ref` | `secret:` reference of that gateway's telemetry reader key |
+
+The keys are root's files the unit takes as systemd credentials; `controller check` reads them when the unit starts, not during the
+play. A session of the exec runner runs as the controller's user and could read them, as it could the events token; an agent
+profile's session runs as its own user. A run gets a token only when its profile file has `budgets` and `gateway_key_alias`; the
+profile files are the site's (nothing renders them from the compiled agent profiles).
+
+A site that lists `budgets` or `gateway_key_alias` in a profile's extension keys (`profile_extensions`) has to rename them: the
+controller reads them itself now.
+
+**Upgrade and rollback.** The release adds three columns to the store, so its first run needs `orchestration_migrate=true`
+("Upgrade"). Rolling back: the previous release runs on the migrated database, but first empty the three settings above and take
+`budgets` and `gateway_key_alias` out of the profile files, or it refuses to start.
 
 ## Upgrade
 

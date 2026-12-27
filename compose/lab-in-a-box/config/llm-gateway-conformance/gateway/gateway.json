@@ -1,6 +1,7 @@
 {
   "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
   "conformance_only": true,
+  "fleet_stop_key_env": "HNX_SECRET_LLM_GATEWAY_CONFORMANCE_STOP_KEY",
   "keys": [
     {
       "alias": "conformance-clear",
@@ -23,6 +24,31 @@
       "roles": [
         "fast-classifier"
       ],
+      "tlp_ceiling": "red"
+    },
+    {
+      "alias": "conformance-run",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_RUN",
+      "limits": null,
+      "owner": "conformance-run",
+      "roles": [
+        "cloud-reasoner",
+        "fast-classifier"
+      ],
+      "run_binding": "required",
+      "tlp_ceiling": "clear"
+    },
+    {
+      "alias": "conformance-run-optional",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CONFORMANCE_RUN_OPTIONAL",
+      "limits": null,
+      "owner": "conformance-run-optional",
+      "roles": [
+        "fast-classifier"
+      ],
+      "run_binding": "optional",
       "tlp_ceiling": "red"
     },
     {
@@ -155,6 +181,10 @@
       "max_context_tokens": null,
       "tlp_ceiling": "red"
     }
+  },
+  "run_binding_required_from": "2099-01-01",
+  "run_token_keys": {
+    "k1": "HNX_SECRET_LLM_GATEWAY_CONFORMANCE_RUN_TOKEN"
   },
   "telemetry_reader": {
     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"

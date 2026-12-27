@@ -107,6 +107,16 @@ def wait_active(sock: str) -> None:
         time.sleep(0.05)
 
 
+def wait_versioned(sock: str, mount: str, token: str) -> None:
+    """Return once a new KV v2 mount takes writes: it upgrades itself first and refuses them with
+    400 "Upgrading from non-versioned to versioned data" (the store's adapter waits alike)."""
+    deadline = time.monotonic() + 30  # hermetic: allow a bounded wait for the child's upgrade
+    while (code := call(sock, "GET", f"{mount}/config", token=token)[0]) != 200:
+        if time.monotonic() > deadline:
+            pytest.fail(f"the new mount {mount} did not become ready: its config says {code}")
+        time.sleep(0.05)
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("localhost", 0))

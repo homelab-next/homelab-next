@@ -255,7 +255,7 @@ func TestParse_APIAuthEventsAndAdmissionDefaults(t *testing.T) {
 // agent runner's pinned gateway (ADR-0051 decision 2: a gateway, never an engine); and no key
 // names a product or the passthrough.
 func TestTheConfigurationNamesNoInferenceURLAndNoProduct(t *testing.T) {
-	probes := []string{"backends.local.health_url", "backends.local.load_probe_urls", "events.forwarder_url", "runner.agent.gateway_url"} // scrub-allow: config key paths, not host names
+	probes := []string{"backends.local.health_url", "backends.local.load_probe_urls", "events.forwarder_url", "run_usage.gateway_url", "runner.agent.gateway_url"} // scrub-allow: config key paths, not host names
 	var urls []string
 	for _, k := range allKeys(reflect.TypeFor[Config](), "") {
 		if strings.Contains(k, "url") && strings.HasPrefix(k, "backends.") {
@@ -273,7 +273,7 @@ func TestTheConfigurationNamesNoInferenceURLAndNoProduct(t *testing.T) {
 	slices.Sort(urls)
 	slices.Sort(probes)
 	if !slices.Equal(urls, probes) {
-		t.Errorf("URL keys = %v, want only the probes and the forwarder %v", urls, probes)
+		t.Errorf("URL keys = %v, want only the probes, the forwarder and the gateway %v", urls, probes)
 	}
 }
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: role vars outrank inventory, so a deployment cannot loosen them.
 orchestration_unit: "hnx-{{ orchestration_logical_id }}.service"
-orchestration_scopes_allowed: [jobs, read, status, metrics, admin]
+orchestration_scopes_allowed: [jobs, read, status, metrics, stop, admin]
 # the smoke session (defaults/main.yml orchestration_runner_argv): the health job is safe to run
 # only while this is the runner's command
 orchestration_smoke_argv:
@@ -9,6 +9,8 @@ orchestration_smoke_argv:
   - -c
   - "while read -r line; do :; done; echo hnx-orchestration-ok"
 orchestration_health_agent_key: hnx-health
+# a run token key id, as the controller and the gateway take it
+orchestration_kid_pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z'
 orchestration_health_answer: hnx-orchestration-ok
 orchestration_health_job_on: >-
   {{ orchestration_health_job == 'yes' or
@@ -22,6 +24,8 @@ orchestration_bearer_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
 # an absolute path the service can read: no .. component, and none the sandbox hides (ProtectHome, PrivateTmp)
 orchestration_readable_path_pattern: '^(?!/(home|root|tmp|run/user)(/|\Z))(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 orchestration_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){3,}\Z'
+# the fleet stop's directory may be /etc/<name>: the role empties nothing in it
+orchestration_fleet_stop_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z'
 orchestration_env_name_pattern: '^[A-Z][A-Z0-9_]{0,63}\Z'
 # an address or a workstation path in a value the role renders: a model or an engine is reached by
 # name through the gateway, and nothing here may depend on an operator's machine
@@ -189,9 +193,11 @@ orchestration_export_script: |
 # removes the stale -wal and -shm and renames it into place, owned by the service user, 0600. Only
 # the database is installed; the jsonl is verified and left where it is. Nothing is ever deleted
 # but the staged file, the -wal and the -shm.
+# the fleet stop's file, "" with no directory (templates/controller.yaml.j2 names the same)
+orchestration_fleet_stop_file: "{{ (orchestration_fleet_stop_dir ~ '/stop') if orchestration_fleet_stop_dir != '' else '' }}"
 orchestration_restore_script: |
   {{ orchestration_integrity_py }}
-  import hashlib, json, os, pathlib, sqlite3, stat, sys
+  import hashlib, json, os, pathlib, sqlite3, stat, sys, tempfile
   mode, src = sys.argv[1], sys.argv[2]
   if mode == "check":
       uid, db, gid = int(sys.argv[3]), None, None
@@ -272,6 +278,43 @@ orchestration_restore_script: |
       if "jobs" not in have:
           return None
       return c.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+  def flagged(path):
+      # Whether the store at path has its fleet stop flag set; None when that cannot be told. A
+      # private copy is read: opening the live store would leave root's -wal and -shm beside it.
+      with tempfile.TemporaryDirectory() as scratch:
+          try:
+              for x in ("", "-wal"):
+                  if os.path.lexists(path + x):
+                      sfd = os.open(path + x, os.O_RDONLY | os.O_NONBLOCK | nf)
+                      try:
+                          if not stat.S_ISREG(os.fstat(sfd).st_mode):
+                              return None
+                          with open(os.path.join(scratch, "c.db" + x), "wb") as out:
+                              digest(sfd, out)
+                      finally:
+                          os.close(sfd)
+              c = sqlite3.connect(os.path.join(scratch, "c.db"))
+              try:
+                  if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'fleet_stop'").fetchone():
+                      return False
+                  return c.execute("SELECT 1 FROM fleet_stop").fetchone() is not None
+              finally:
+                  c.close()
+          except (OSError, sqlite3.Error):
+              return None
+  def keeps_the_stop(staged):
+      now = flagged(os.path.join(db, "controller.db"))
+      if now is None:
+          print("restore: could not tell whether the fleet's stop flag is set now: check it after", file=sys.stderr)
+      if not now or flagged(staged):
+          return
+      stop = sys.argv[6] if len(sys.argv) > 6 else ""
+      if stop and os.path.lexists(stop):
+          print("restore: the export has no stop flag: the stop file alone holds the fleet now", file=sys.stderr)
+          return
+      os.unlink(staged)
+      fail("the fleet is stopped by its stop flag and the export has none, so this restore would start it: "
+           + ("touch " + stop + " first (it holds through the restore), or " if stop else "") + "start the fleet first")
   for name in sorted(names):
       r = listed[name]
       fd, st = opened(name)
@@ -313,6 +356,7 @@ orchestration_restore_script: |
       if jobs != (r.get("tables") or {}).get("jobs"):
           os.unlink(staged)
           fail(name + ": holds " + str(jobs) + " jobs, the listing says " + str((r.get("tables") or {}).get("jobs")))
+      keeps_the_stop(staged)
       os.chown(staged, uid, gid)
   if mode == "apply":
       live = os.path.join(db, "controller.db")

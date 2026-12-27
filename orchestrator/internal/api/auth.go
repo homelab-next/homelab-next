@@ -35,10 +35,12 @@ import (
 //     (summaries only) and GET /admin/queue-summary.
 //   - status: GET /admin/queue-summary only: the counts, no job's summary.
 //   - metrics: GET /metrics.
+//   - stop: POST /admin/fleet/stop and GET /admin/fleet, never POST /admin/fleet/start: it can
+//     be given to automation that must not restart the fleet (ADR-0047 decision 11).
 //   - admin: everything above for every caller's jobs, plus /admin/* and /debug/pprof/* (when
 //     served at all).
 //
-// Open, no token: GET /healthz and GET /admin/backend-health (whose error text only an admin
+// Open, no token: GET /healthz, GET /health (whether the fleet is stopped, and by which switch) and GET /admin/backend-health (whose error text only an admin
 // token sees), so a liveness probe and a status page need no credential.
 
 // Scope names a class of routes a token may call.
@@ -50,6 +52,7 @@ const (
 	ScopeAdmin   Scope = "admin"
 	ScopeRead    Scope = "read"
 	ScopeStatus  Scope = "status"
+	ScopeStop    Scope = "stop"
 )
 
 // scopeOpen marks a route that needs no token.
@@ -156,10 +159,10 @@ func parseTokensFile(path string) ([]credential, error) {
 		scopes := map[Scope]bool{}
 		for _, s := range t.Scopes {
 			switch Scope(s) {
-			case ScopeJobs, ScopeMetrics, ScopeAdmin, ScopeRead, ScopeStatus:
+			case ScopeJobs, ScopeMetrics, ScopeAdmin, ScopeRead, ScopeStatus, ScopeStop:
 				scopes[Scope(s)] = true
 			default:
-				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, status, metrics or admin)", path, t.Caller, s)
+				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, status, metrics, stop or admin)", path, t.Caller, s)
 			}
 		}
 		out = append(out, credential{caller: t.Caller, digest: d, scopes: scopes})
@@ -240,8 +243,11 @@ func RouteScope(method, path string) Scope {
 	switch {
 	case path == "/healthz":
 		return scopeOpen
-	case (method == http.MethodGet || method == http.MethodHead) && path == "/admin/backend-health":
+	case (method == http.MethodGet || method == http.MethodHead) && (path == "/admin/backend-health" || path == "/health"):
 		return scopeOpen
+	case method == http.MethodPost && path == "/admin/fleet/stop",
+		(method == http.MethodGet || method == http.MethodHead) && path == "/admin/fleet":
+		return ScopeStop
 	case path == "/metrics":
 		return ScopeMetrics
 	case path == "/jobs" || strings.HasPrefix(path, "/jobs/"):
@@ -258,7 +264,7 @@ func (c *credential) allowsReadOnly(method, path string) bool {
 	switch path {
 	case "/jobs":
 		return c.scopes[ScopeRead]
-	case "/admin/queue-summary":
+	case "/admin/queue-summary", "/admin/fleet":
 		return c.scopes[ScopeRead] || c.scopes[ScopeStatus]
 	}
 	return false

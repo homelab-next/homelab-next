@@ -35,6 +35,7 @@ from secret_store_support import (
     root_from_shares,
     running_server,
     unseal,
+    wait_versioned,
 )
 
 README = (ROLE / "README.md").read_text()
@@ -158,6 +159,7 @@ def populate(a, root: str) -> tuple[str, str]:
         return ok(a.sock, method, path, body, root)
 
     put("sys/mounts/secret", {"type": "kv", "options": {"version": "2"}})
+    wait_versioned(a.sock, "secret", root)
     for path, value in VALUES.items():
         put(f"secret/data/{path}", {"data": value})
     put("sys/policies/acl/app-read", {"policy": APP_POLICY}, "PUT")

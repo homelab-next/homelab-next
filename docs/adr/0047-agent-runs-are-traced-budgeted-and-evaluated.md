@@ -1,18 +1,20 @@
 ---
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
-summary_of: outline:sha256:7a47fc64da68e619
+summary_of: outline:sha256:860c89f1d919b12f
 build: partly
-build_done: 2
+build_done: 6
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
 - **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
-  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
-  the Go package `orchestrator/internal/trace` with its fuzz targets; and step 10. Not in: the
-  broker's `request` and `audit` minors, the gateway's use of the package (the rest of step 3),
-  steps 4 to 9 and 11 to 13)
+  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
+  step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
+  token admission, trace fields and `traceparent`; step 4; step 6; step 7; of step 9 the controller's and
+  the gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the
+  broker's `request` and `audit` minors, steps 5 and 8, the broker's part of step 9, the
+  broker's and the lake's part of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -251,12 +253,16 @@ Context).
      count of broker requests are independent, and each is held to `max_tool_calls`; neither sums
      the other. A Code Mode call is one emission at the gateway and many requests at the broker,
      and each enforcer holds its own count to the limit.
-   - **Overshoot is bounded by one reply.** The gateway counts a reply's tool calls only once the
-     reply is in, and the runtime executes them, so a run can pass `max_tool_calls` by at most the
-     tool calls of its last reply. Calls to non-broker MCP servers (the motivating lake queries)
-     have no second enforcer, so that bound is the bound. Once fewer than 4 tool calls remain, the
-     gateway sets `parallel_tool_calls: false` upstream where the protocol has it, which narrows the
-     bound to one call on engines that honour it.
+   - **Overshoot is bounded by one reply for each call in flight.** The gateway counts a reply's
+     tool calls only once the reply is in, and the runtime executes them, so a run can pass
+     `max_tool_calls` by at most the tool calls of the replies of its calls in flight. Calls to
+     non-broker MCP servers (the motivating lake queries) have no second enforcer, so that bound is
+     the bound. Once fewer than 4 tool calls remain, the gateway sets `parallel_tool_calls: false`
+     upstream where the protocol has it, which narrows each of those replies to one call on engines
+     that honour it. No call in flight loses its tools for this.
+   - **A call that names no output limit.** For a verified run whose budget has less room than
+     admission would reserve, the reservation is clamped to what the budget still has outside the
+     wrap-up reserve (inside it in wrap-up), and that number is sent upstream as `max_tokens`.
    - **One budget for the run.** A run's budget covers all of its attempts and any cloud re-run
      (decision 1), so a fallback never starts with a fresh budget. The counters live in gateway
      memory and are lost on a gateway restart. Decision 8 is the backstop.
@@ -267,13 +273,18 @@ Context).
    - **Wrap-up first.** When a run's tool-call budget is spent, the gateway serves the run's next
      `wrap_up_turns` model calls (default 2, in the gateway spec) in **wrap-up**. In both protocol
      translations it narrows the request's `tools` to the profile's `wrap_up_tools` (default: the
-     finding-filing and recall-ack tools, `finding.file` and `recall.ack` of ADR-0044) and sets
+     finding-filing and recall-ack tools: `finding.file` and `recall.ack` of ADR-0044, with
+     `finding.write` until ADR-0044's `finding.file` replaces it; a tool matches a name with every
+     character outside `[A-Za-z0-9]` read as `_`, equal or ending in `_` and the name, so a
+     runtime's prefixed tool matches, and a request none of whose tools match is sent without
+     tools) and sets
      `tool_choice` to `auto` over that set only, never to `none`, and it marks the usage record
      `budget_phase: wrap-up`. The broker counts `finding.file` and `recall.ack` against a separate
      `wrap_up_calls` allowance (default 2), never against `max_tool_calls`, so a run past its tool
      budget can still file its finding and a recalled agent can still ack. Token and cost budgets
      reserve `wrap_up_reserve_tokens` (default 4,096) off their limit for the same purpose: a call
-     that would eat into the reserve is served in wrap-up.
+     that would eat into the reserve is served in wrap-up. What is kept back is at most a quarter
+     of each budget, so a small budget does not start in wrap-up.
    - **A wrap-up violation ends wrap-up.** A wrap-up reply that carries a tool call outside
      `wrap_up_tools` (an engine that ignores the narrowed list) ends wrap-up at once: the next call
      is refused, and the usage record is marked `wrap_up_violation`.
@@ -499,7 +510,9 @@ Context).
 13. **ADR-0038, ADR-0025 and ADR-0042 are amended.**
     - **ADR-0038, decision 3.** The gateway replaces only `model` in a request, except in wrap-up
       (decision 7), where it narrows `tools` to `wrap_up_tools` and sets `tool_choice` to `auto`,
-      and when few tool calls remain (decision 6), where it sets `parallel_tool_calls: false`. It
+      when few tool calls remain (decision 6), where it sets `parallel_tool_calls: false`, and for a
+      verified run's call that names no output limit and has less room than it would reserve
+      (decision 6), where it sets `max_tokens`. It
       forwards no caller header, and sends its own `traceparent` to local deployments only
       (decision 2).
     - **ADR-0038, decision 4.** The refusal order gains these steps:
@@ -638,7 +651,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
      auto`, and the call after wrap-up is refused;
    - a run past its tool budget files its finding in wrap-up;
    - a wrap-up reply carrying another tool call ends wrap-up and is recorded `wrap_up_violation`;
-   - overshoot never exceeds one reply's tool calls;
+   - overshoot never exceeds one reply's tool calls for each call in flight;
    - a fallback spends the same budget.
 5. **Broker.** The broker accepts `trace` and the run token, audits `trace_id` and
    `trace_verified`, counts broker requests per trace, and caps a Code Mode token's `max_calls` at
@@ -675,6 +688,11 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
    and broker, the gateway's stop key, `hnx fleet stop|start|status`, the `fleet-stop` feature of
    each suite, and the CI job `fleet-stop-drill`. Its tests prove decision 11's drill, that an
    agent principal can never start the fleet, and that the stop key cannot start it.
+   *In: the controller's stop file, stop flag, routes (scopes `stop` and `admin`) and `/health`,
+   the gateway's stop file, stop flag, stop key and routes, `hnx fleet` for both with `--scope all`,
+   and the `fleet-stop` feature of `orchestration-features` and `inference`. Not in: the broker, the
+   drill job and the UPS hook. A run admitted but not started goes back to the queue rather than
+   being cancelled. A gateway call whose sending has begun counts as sent and finishes.*
 10. **Task evals.** This step adds `hnx evals run|check`, the graders, the `harness` mode,
     and a suite for every example agent, with `hnx evals check` in `make check`. Its tests prove
     that each grader catches its mutant, that a change to a prompt, a profile, a pin or a fixture
@@ -702,23 +720,23 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
     `examples/registers/invariants.yml`. The ADR is proposed for acceptance once steps 2 to 12 have
     merged and the lab's first live stop drill and honeytoken drill have evidence.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
 Plan steps against the tree. "Built" means present in homelab-next.
 
 | Step | State |
 |---|---|
 | 1 This ADR | Built: this file and its row in the ADR index |
-| 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
-| 3 Gateway, trace and run tokens | Not built |
-| 4 Gateway, run budgets | Not built in the gateway; the Go runner already classes a `run_budget_exhausted` answer (ADR-0051) |
+| 2 Contracts and vectors | Part: the header names, the trace and run-token libraries in Go and Python with their shared vectors, `agent_span`, `agent.job.finished` 1.3, the profile budget schemas, the turn record's trace fields, the compiler's ceiling check and `agent/task_eval` 1.0. Missing: the broker's `request` and `audit` minors |
+| 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; the controller mints the tokens (step 6) |
+| 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. The controller mints the tokens (step 6) |
 | 5 Broker | Not built |
-| 6 Controller | Not built |
-| 7 Runner contract | Not built |
+| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles, and the prompt's facts block names no budgets (decision 7) |
+| 7 Runner contract | Built: the agent-runner contract, its launchers and both runner bodies carry the trace and the run token, report each tool call and `budget_exhausted`; `trace-propagation` fails both `_meta` mutants. `tests/conform/test_run_token_end_to_end.py` runs controller, launcher, reference body and gateway together. The Hermes body is not in that test, and `X-HNX-Budget-Remaining` reaches no runtime |
 | 8 The `agent-ops` module | Not built |
-| 9 Fleet stop | Not built |
+| 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`; the gateway (stop file, stop flag, stop key, routes, role, `--scope all`, `inference` feature). Missing: the broker |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
-| 11 Honeytokens | Not built |
+| 11 Honeytokens | Part: the placement schema, `hnx honeytokens` (`new`, `digests`, `check`, `collect`, `drill`), the gateway's detector and lab-credential scan with `gateway.FuzzHoneytokenScan`, the gateway role's digest set, the event `agent.honeytoken.seen` 1.0 and the canary Sigma rules. Off unless the gateway spec has `honeytokens`. Missing: the broker's detector, the lake query |
 | 12 The recall wake | Not built |
 | 13 Checklist and acceptance | Not built |
 

@@ -24,6 +24,7 @@ registry is [docs/modules/slots.md](../docs/modules/slots.md).
 | [agent-facts](agent-facts/README.md) | read-only facts about the agent fleet for the agents that manage it (off by default) |
 | [context](context/README.md) | hybrid search index over the site's git sources, for agents |
 | [core-recovery](core-recovery/README.md) | the recovery criteria (restores proven, targets met, exports exercised, dumps current) and the role that runs them on the backup host |
+| [ups](ups/README.md) | ordered shutdown on UPS power: each host runs its own part of the plan, a dry run unless the site says to act |
 
 ## Detection, SIEM and sensors
 

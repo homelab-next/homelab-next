@@ -14,9 +14,11 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Config is gateway/gateway.json. Every field but conformance_only is required (a null is
@@ -31,6 +33,26 @@ type Config struct {
 	// ConformanceOnly marks a config rendered with the renderer's test-only option (ADR-0038 d7): the
 	// gateway serves it only when started with -conformance. The one optional key.
 	ConformanceOnly bool `json:"conformance_only,omitempty"`
+	// RunTokenKeys maps each kid to the environment variable holding its run token key
+	// (ADR-0047 decision 5): two during a rotation. Absent: no key can be bound.
+	RunTokenKeys map[string]string `json:"run_token_keys,omitempty"`
+	// RunBindingRequiredFrom is the day (YYYY-MM-DD, from 00:00 UTC) on and after which an
+	// optional key too is refused without a token (the controller's cutover).
+	RunBindingRequiredFrom *string `json:"run_binding_required_from,omitempty"`
+
+	// RunWrapUpTurns and RunWrapUpReserveTokens are the run budgets' wrap-up settings
+	// (ADR-0047 decision 7): DefaultWrapUpTurns and DefaultWrapUpReserveTokens when absent.
+	RunWrapUpTurns         *int `json:"run_wrap_up_turns,omitempty"`
+	RunWrapUpReserveTokens *int `json:"run_wrap_up_reserve_tokens,omitempty"`
+	// FleetStopKeyEnv is the variable holding the fleet stop key (ADR-0047 decision 11), which
+	// may stop the gateway and read its stop, and nothing else. Absent: only the admin key may.
+	FleetStopKeyEnv *string `json:"fleet_stop_key_env,omitempty"`
+
+	// Honeytokens turns on the scan of cloud-bound bodies (ADR-0047 decision 10,
+	// honeytoken.go). Absent: nothing is scanned.
+	Honeytokens *HoneytokenConfig `json:"honeytokens,omitempty"`
+
+	requiredFrom time.Time
 }
 
 // Role is one role alias.
@@ -102,6 +124,12 @@ type Key struct {
 	// ThinkingBudgetTokens is the most reasoning tokens one chat answer to this key may take on a
 	// deployment with thinking_budget (budget.go). Absent (nil): the request is left as sent.
 	ThinkingBudgetTokens *int `json:"thinking_budget_tokens,omitempty"`
+	// RunBinding says whether the key's model calls carry a run token (runtoken.go): required,
+	// optional or none. Absent is none.
+	RunBinding *string `json:"run_binding,omitempty"`
+	// Agent marks a key that carries agent traffic without a run token: the fleet stop counts it
+	// as an agent's (fleet.go). Absent is false.
+	Agent bool `json:"agent,omitempty"`
 
 	ceiling Label
 	roleSet map[string]bool
@@ -201,6 +229,12 @@ func missingFields(data []byte, t reflect.Type, path string, probs *[]string) er
 				continue
 			}
 			if opts == "omitempty" {
+				// an optional plain number is 0 when it is absent, so a written 0 would be read as
+				// left out, where the contract's minimum refuses it (a pointer field tells the two
+				// apart, and an optional false means what an absent one does)
+				if raw, ok := obj[name]; ok && isZeroNumber(f.Type.Kind(), raw) {
+					*probs = append(*probs, fmt.Sprintf("%s.%s is 0: leave it out or give at least 1", path, name))
+				}
 				continue // omitempty marks the contract's optional keys
 			}
 			raw, ok := obj[name]
@@ -236,6 +270,15 @@ func missingFields(data []byte, t reflect.Type, path string, probs *[]string) er
 	return nil
 }
 
+// isZeroNumber says whether raw is a zero written for a field of the plain numeric kind k.
+func isZeroNumber(k reflect.Kind, raw json.RawMessage) bool {
+	if k < reflect.Int || k > reflect.Float64 {
+		return false
+	}
+	n, err := strconv.ParseFloat(string(bytes.TrimSpace(raw)), 64)
+	return err == nil && n == 0
+}
+
 // Role returns the role with this alias, or nil.
 func (c *Config) Role(alias string) *Role { return c.Roles[alias] }
 
@@ -247,6 +290,14 @@ func (r *Role) Ceiling() Label { return r.ceiling }
 
 // Ceiling is the key's sending TLP ceiling.
 func (k *Key) Ceiling() Label { return k.ceiling }
+
+// binding is the key's run_binding, none when it has none.
+func (k *Key) binding() string {
+	if k.RunBinding == nil {
+		return bindingNone
+	}
+	return *k.RunBinding
+}
 
 // Allows says whether the key may call the role.
 func (k *Key) Allows(role string) bool { return k.roleSet[role] }

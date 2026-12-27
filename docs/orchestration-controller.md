@@ -1,6 +1,6 @@
 ---
 summary: 'The orchestration controller: adapter, holds, history, gateway calls, optional features, its core in orchestrator/ and the controller binary.'
-summary_of: outline:sha256:3b6a434e9f8b6b93
+summary_of: outline:sha256:84b12a0d918fbe4c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The orchestration controller as the `orchestration` capability
@@ -98,6 +98,147 @@ make orchestration-conformance   # builds orchestrator/cmd/controller, then the 
 
 `tools/orchestration_conformance.py run --controller BIN --work DIR [--check ID] [--strict]` is
 the same without the build; it needs no network beyond loopback.
+
+## Fleet stop
+
+To stop every agent run (ADR-0047 decision 11; the controller and the [gateway](llm-gateway.md#fleet-stop)
+have a stop, the broker not yet):
+
+1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx-fleet-stop/stop`
+2. Or from your terminal: `hnx fleet stop --config fleet.yml`
+3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
+4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
+5. The broker has no stop yet: to cut its traffic too, stop its service by hand.
+
+If the network is gone, open the console of the controller's host and create the stop file as in
+step 1; the controller reads it within a second and needs nothing else.
+
+**While stopped** every submit is refused (503 `fleet_stopped`), nothing is admitted from the
+queue, and every running run is cancelled within its grace with its holds released. Queued runs
+are kept and start after `start`; a run that was admitted and had not started goes back to the
+queue. Reads, cancels and the admin routes keep working.
+
+**Two switches**, and the controller is stopped while either is set: the stop file
+(`fleet_stop_file` in the configuration; the role's `orchestration_fleet_stop_dir`, root's, mode
+0755, never emptied by a deploy and read-only to the unit) and the stop flag in the controller's
+database. Both are read on every submit and on every scheduler pass, at most a second apart. A
+switch that cannot be read, a missing directory of the stop file included, reads as stopped. A
+restart stays stopped. A database from before a stop has a clear flag: the role's `restore`
+refuses to install one while the flag is set, unless the stop file is there (a copy put back by
+hand is not checked). The role also refuses a run that would move or drop `fleet_stop_file` while
+that file exists, one that would make its missing directory again, and a directory the service
+user cannot reach. A release without the fleet stop knows neither switch: rolling back to one
+starts the fleet.
+
+**Routes.** `POST /admin/fleet/stop` and `GET /admin/fleet` need the `stop` scope (or `admin`);
+`POST /admin/fleet/start` needs `admin`. A `stop` token can never start. With API authentication
+off the two POST routes are refused (403): use the stop file. If the flag cannot be written, the
+stop route answers 500, the running controller stays stopped, and a restart would not: create the
+stop file. `GET /health` is open and reports `fleet_stopped` and `held_by`.
+
+`hnx fleet` reads its points from a YAML file (`--config` or `HNX_FLEET_CONFIG`):
+
+```yaml
+points:
+  controller:
+    url: https://orchestrator.example.com
+    token_env: HNX_FLEET_STOP_TOKEN        # or token_file; scope stop
+    start_token_file: /path/to/admin-token # or start_token_env; scope admin
+```
+
+A `gateway` point takes the same settings: its token is the gateway's stop key, its start token the
+admin key. It exits non-zero unless every listed point reports what was asked, names a point that is
+not listed, and prints the stop file to create by hand for one it cannot reach. `--scope all` is the
+gateway's: it also refuses service keys, and is NOT DONE when no gateway is listed. A stop file
+alone stops only the agents' keys.
+
+The stop flag is a new table, so an existing database needs the migration below
+(`orchestration_migrate: true` in the role).
+
+## Run traces, tokens and budgets
+
+ADR-0047 step 6. Everything but the trace is off until a configuration and a profile ask for it
+(the orchestration module's README has the role's settings).
+
+**Trace.** Every submitted run gets a new trace id (`trace_id` on the job row and in the job API).
+Its attempts and its cloud leg share it, each session with a span of its own, and a restart or a
+return to the queue keeps it. A retry is a new run with a new trace that names its parent
+(`parent_trace_id`). A run from before the column has none and runs as before.
+
+**Budgets** come from the dispatch profile, copied from the compiled agent profile (nothing
+renders them into it yet):
+
+```yaml
+budgets: {max_input_tokens: 200000, max_output_tokens: 20000, max_runtime_s: 1800,
+          max_tool_calls: 40, max_cost_usd: 1, wrap_up_tools: [finding.file], wrap_up_calls: 2}
+gateway_key_alias: watcher   # the alias of the gateway key the profile's sessions present
+```
+
+- `max_runtime_s` is the run's deadline: one for all its attempts, never longer than the job
+  deadline, failure class `deadline`. The end is stored on the row as the first session starts, so
+  a run that goes back to the queue keeps it; a run no session started for gets a new one.
+- A spent budget ends the run `failed` with class `budget`: no retry, no other backend, no cloud
+  leg. It takes a typed signal: the runtime's usage report `budget_exhausted: <budget>` with the
+  gateway's refusal (the agent runner's check), a `run_budget_exhausted` record of the run's trace
+  in the gateway's usage records (`run_usage`), or the backstop. The text of a refusal is never
+  read. `agent.job.finished` 1.3 carries `trace_id`, `parent_trace_id` and, when known, `budget`.
+
+**Run tokens** (`run_tokens` in the configuration):
+
+```yaml
+run_tokens:
+  gateway:
+    signing_kid: "2027a"
+    keys:            # one, or two while rotating: the ids the gateway's run_tokens names
+      "2027a": {file: /etc/hnx/run-token.key}   # or {env: NAME}
+```
+
+Each key is at least 32 bytes, read once at `serve`; its variable is given to no session or facts
+command. To rotate, add the new key to the gateway and then here, move `signing_kid`, and drop the
+old one once the longest run has ended. A run gets a gateway token when its profile has `budgets`
+and `gateway_key_alias`: bound to the run, the trace, the profile and the key alias, carrying the
+budgets, expiring with the deadline plus 60 s. It is held in memory only, is never stored, logged
+or served, and is taken out of an answer that echoes it. The session names it
+(`run-token-gateway`) for the agent runner to deliver as a credential file, and the runner body
+sends it as `X-HNX-Run-Token` on every model call
+([agent runtime](../modules/agent-runtime-hermes/README.md)). The broker takes none yet.
+
+**The backstop and the records** (`run_usage`):
+
+```yaml
+run_usage:
+  gateway_url: https://llm-gateway.example.com
+  key: {file: /etc/hnx/telemetry.key}   # a gateway key with the telemetry role
+  interval_seconds: 30                   # the default
+```
+
+The controller sums each running run's records, each once: the verified ones of its trace, and
+those of its gateway tag or trace sent with the profile's `gateway_key_alias`, so a key bound to
+no run token is covered too. Any key can write a tag, so without that alias nothing but a verified
+record counts: a profile with budgets and no alias is not watched.
+
+It is the backstop behind the gateway, slower than it and never its replacement. It cancels a run
+only when its records pass a limit by more than twice its largest call (never more than the limit
+again), and, once the gateway has served it in wrap-up, by that much again plus the wrap-up
+reserve (the gateway's default; for tool calls, the profile's `wrap_up_calls`). A refusal marked
+`budget_held` (only calls in flight hold the rest) spends nothing.
+
+A read that fails leaves that run alone, and a gateway that cannot be reached ends the pass; both
+are logged once and counted (`budget_usage_read_errors_total`). `budget_usage_readable` reads 0
+also when the last finished run that did model work was nowhere in the records.
+`budget_usage_gap_timestamp_seconds` keeps, for the whole controller, when some run's usage was
+last not seen since it started: a failed read, a rise of the gateway's `usage_records_dropped`, or
+a finished run in no record. The controller reads one gateway: a run whose calls go through
+another shows only there, once it has finished. A run the fleet stop ended stays `cancelled`.
+
+The automatic retry after a kill or a shutdown is a new run, with a full budget and a new trace.
+
+**Upgrade and rollback.** The store gains three nullable columns (`trace_id`, `parent_trace_id`,
+`budget_exhausted`), a migration like any other: the role needs `orchestration_migrate: true`.
+The previous release runs on the migrated database and ignores them. It refuses a configuration
+with `run_tokens` or `run_usage`, and a profile with `budgets` or `gateway_key_alias`: remove
+those before rolling back. Both profile keys are now the loader's own, so a site that listed
+either in `profile_extensions` must rename it.
 
 ## Model calls through the gateway
 
@@ -255,7 +396,7 @@ assembly, the interlock and the gateway tag (PR 2.4), the backend pool with its 
 | `orchestrator/internal/fuzzseed` | The fuzz targets' shared test helper (ADR-0048 decision 1): it reads a target's committed seed corpus (`testdata/fuzz/FuzzX/`, go test's own format) and proves a property can fail (every seed holds against the right reference, at least one breaks it against the deliberately wrong one in the same `_test.go`). Only `_test.go` files import it, which its test asserts. The first targets: `pathscope` (`FuzzCheck`, `FuzzZones`), `events` (`FuzzDeriveID`), `schematest` (`FuzzSchemaSubset`) and `gateway` (`FuzzJSONScan`, `FuzzSSE`, `FuzzParseConfig`); `go test` runs their seeds in the `go` job. |
 | `orchestrator/internal/store` | The controller's durable state in one SQLite database (`modernc.org/sqlite`, no cgo): the jobs table and its state machine, every transition a compare-and-swap on the row's state; submits whose idempotency check, shadow back-pressure (one unfinished shadow job per agent) and insert share one write transaction; resubmits (`retry_of_run_id`: one retry per run, only after an environment failure class, replaying the parent's task); the event outbox, filled in the transaction of the state change it describes and drained by `events`; the operators' backend drains; startup reconciliation of orphaned jobs; and the instance lock (`flock` on `<db>.lock`), so two controllers never share a database. An idempotency key (at most 128 bytes) is scoped to its submitter and never released: one submitter's key is unique across every job the database has held, however old, and another submitter's key neither finds nor blocks it. |
 | `orchestrator/internal/queue` | The run queue: admits queued jobs in priority and aging order, never more running than its concurrency (a hard cap), through `backends.Pool`, and runs each one's attempt chain (the profile's `max_attempts`, one run id) to a terminal state, or back to the queue. It records the result, the usage report summed over every session, the call sizing and the wait cause, and builds the job events the store's outbox sends. It decides from the pool's sentinels and the runner classes only (`errtext` over the package). See "The run queue" below. |
-| `orchestrator/internal/trace` | The W3C `traceparent` and the run token of ADR-0047, a second implementation beside `homelabnext/orchestration/trace.py`, held to the same `trace_context_vectors.json` and `run_token_vectors.json`; the key, the clock and the random source are passed in. Nothing uses it yet. |
+| `orchestrator/internal/trace` | The W3C `traceparent` and the run token of ADR-0047, a second implementation beside `homelabnext/orchestration/trace.py`, held to the same `trace_context_vectors.json` and `run_token_vectors.json`; the key, the clock and the random source are passed in. The controller mints with it and the gateway verifies with it. |
 | `orchestrator/internal/schematest` | Test support, imported only by `_test.go` files: validates JSON against `schemas/ids`, `schemas/events` and `schemas/platform` read in place (moved from `internal/events`'s tests, ADR-0048 decision 3), so the queue's events are held to the schemas as the events package's are. |
 | `orchestrator/internal/api` | The job API over HTTP: submit, list, read and cancel jobs, resubmits, and the operators' admin routes, with bearer-token scopes. It takes the scheduler's and the pool's behaviour as functions and imports neither. Authentication is on by default, an unauthenticated API binds loopback only, and profiling is served only on request, behind the admin scope. See "The job API" below. |
 
@@ -418,8 +559,9 @@ as an unknown key, never read wrongly.
 No key names an inference URL. The controller sends nothing to a backend: a runner session does,
 through the gateway its home configures. What it keeps of a backend is its name, its runner home,
 its capacity and how to probe it: `endpoint` (the `host:port` progress liveness watches for socket
-traffic), `health_url` and `load_probe_urls` are probes only, and the one other URL key is the event
-forwarder's (`events.forwarder_url`). A test walks every key and fails on any other URL key, and on
+traffic), `health_url` and `load_probe_urls` are probes only, and the only other URL keys are the event
+forwarder's (`events.forwarder_url`) and the usage reader's (`run_usage.gateway_url`, "Run
+traces, tokens and budgets" above). A test walks every key and fails on any other URL key, and on
 any key that names a product or the passthrough.
 
 `engine_metrics` names the metrics a backend's `load_probe_urls` serve: `load`, the gauges summed
@@ -803,6 +945,9 @@ held open past the kill grace is `TurnFailed`, which is attributable: under a pr
 the cloud, such a job moves to the cloud leg. A program that leaves a daemon behind on purpose
 therefore sends its local jobs to the cloud; it must close its standard output (or not detach)
 before it exits.
+
+The bundled runtime also reports a gateway's `fleet_stopped` as `ConcurrencyLimited`, so such a run
+never moves to another backend or the cloud.
 
 `ConcurrencyLimited` is the class of a session the gateway refused with `429
 concurrency_limited` (its backend at the `max_in_flight` the gateway enforces, ADR-0026 decision
@@ -1247,11 +1392,11 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   a note. `api_auth: null` is refused, and a configuration with authentication off says so in a
   notice on every load. Without authentication the API binds loopback only, and every request
   carries an explicit auth-off principal; a request with no principal at all is refused (403) at
-  every route but `/healthz` and `/admin/backend-health`.
+  every route but `/health`, `/healthz` and `/admin/backend-health`.
   Off loopback, bearer tokens travel over plain HTTP unless a TLS proxy terminates in front of the
   controller: put one there. Tokens and scopes are the private
   controller's: `jobs` (one's own jobs), `read` (every caller's job summaries and the queue
-  summary), `status` (the queue summary only), `metrics`, `admin`; `/healthz` and `GET /admin/backend-health` are open, the latter's
+  summary), `status` (the queue summary only), `metrics`, `stop` (see "Fleet stop"), `admin`; `/health`, `/healthz` and `GET /admin/backend-health` are open, the latter's
   error text for an admin token only. The tokens file is opened without following a link and
   without blocking and checked on the open descriptor: a regular file of at most 1 MiB, decoded
   strictly (an unknown key is refused), that no one but the controller or root owns or can write,
@@ -1658,7 +1803,20 @@ local-only moves to a cloud backend that satisfies the job's constraints.
 Each MUST check has a mutant that it catches and no other check catches
 (`orchestration-features` is in `ONLY_ITS_OWN` of `tests/conform_sweeps/test_conform_mutants.py`).
 
-The `orchestrator` adapter declares `priority` and none of the others. The job API takes a
+A sixth, `fleet-stop` (contract 1.1; see "Fleet stop"), adds `stop()` and `start()` and four MUST
+checks: `stopped-fleet-refuses-submits`, `fleet-stop-cancels-running-runs`,
+`fleet-stop-keeps-queued-runs` and `fleet-stop-survives-a-restart`.
+
+Two more (contract 1.1; see "Run traces, tokens and budgets") add five MUST checks. `budgets`:
+`define(..., max_runtime_s)`, `failure(run_id)` and a typed `BudgetSpent` signal, held by
+`budget-exhausted-run-is-never-retried-or-moved`, `budget-class-needs-a-typed-signal` (text that
+only says a budget is spent is not one) and `runtime-budget-is-the-run-deadline`. `trace`:
+`trace(run_id)`, `attempt_traces(run_id)` and `resubmit`, held by
+`every-attempt-shares-the-run-trace` and `resubmit-gets-a-new-linked-trace`.
+
+The `orchestrator` adapter declares `priority` and `fleet-stop`, `budgets` and `trace` when its
+harness configures what they need (a stand-in usage route and the session's `traceparent`), and
+none of the others. The job API takes a
 priority from 1 to 100 and admits the lowest number first, then submit order. The adapter sends
 the number it is given and refuses one outside that range. Its `capacity()` reports no limit, so
 the priority check skips there, and no target file binds `orchestration-features`. The claim is

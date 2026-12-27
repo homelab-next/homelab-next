@@ -11,12 +11,16 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/fuzzseed"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/schematest"
 )
 
 // The fuzz targets of the gateway's hand-written readers (ADR-0048 decision 1). Each property is
@@ -307,12 +311,48 @@ func dropRoles(c *Config) ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// parseConfigProperty: a config ParseConfig accepts encodes, the encoding is accepted, and it
-// parses to a value equal to the first; a refusal is a ConfigError with problems. The schema
-// subset half of ADR-0048's property is not here yet: the validator is now importable
-// (internal/schematest, ADR-0048's note at step 4), and until the half lands the shared vectors
-// hold the reader to the schema.
-func parseConfigProperty(encode configEncoder, data []byte) error {
+// gatewayConfigID is the reference of the property's second half: the contract's schema.
+const gatewayConfigID = "https://schemas.example.internal/homelabnext/platform/gateway_config/1.0"
+
+// The wrong references of the second half: a schema that describes something else, which an
+// accepted config fails, and one that does not exist, which the validator cannot judge. A property
+// that no longer asks the validator, or that takes "unsupported" for a pass, stays green on them.
+const (
+	otherSchemaID = "https://schemas.example.internal/homelabnext/platform/end_of_life/1.0"
+	noSchemaID    = "https://schemas.example.internal/homelabnext/platform/gateway_config/0.0"
+)
+
+var configSchemas = sync.OnceValues(func() (*schematest.Validator, error) {
+	return schematest.Load(filepath.Dir(schemaDir))
+})
+
+// schemaHolds checks the document ParseConfig accepted, as it was written, against the schema.
+// One difference is the contract's own and is named in the shared vectors ("minor"): the reader
+// serves any 1.x, the 1.0 schema names only 1.0. Unsupported is a failure, never a pass.
+func schemaHolds(schemaID string, data []byte) error {
+	v, err := configSchemas()
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("an accepted config is not a JSON object: %v", err)
+	}
+	doc["version"] = "1.0"
+	r := v.Validate(schemaID, doc)
+	if len(r.Unsupported) > 0 {
+		return fmt.Errorf("the validator cannot judge the schema: %v", r.Unsupported)
+	}
+	if len(r.Errs) > 0 {
+		return fmt.Errorf("an accepted config does not pass the schema: %v", r.Errs)
+	}
+	return nil
+}
+
+// parseConfigProperty: a config ParseConfig accepts passes the contract's schema, encodes, the
+// encoding is accepted, and it parses to a value equal to the first; a refusal is a ConfigError
+// with problems.
+func parseConfigProperty(encode configEncoder, schemaID string, data []byte) error {
 	c, err := ParseConfig(data)
 	if err != nil {
 		var ce *ConfigError
@@ -320,6 +360,9 @@ func parseConfigProperty(encode configEncoder, data []byte) error {
 			return fmt.Errorf("ParseConfig refuses with %T %v, not a ConfigError with problems", err, err)
 		}
 		return nil
+	}
+	if err := schemaHolds(schemaID, data); err != nil {
+		return err
 	}
 	b, err := encode(c)
 	if err != nil {
@@ -364,16 +407,165 @@ func FuzzParseConfig(f *testing.F) {
 		f.Add(s[0].([]byte))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if err := parseConfigProperty(marshalConfig, data); err != nil {
+		if err := parseConfigProperty(marshalConfig, gatewayConfigID, data); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func parseConfigWith(e configEncoder) func([]any) error {
-	return func(a []any) error { return parseConfigProperty(e, a[0].([]byte)) }
+func parseConfigWith(e configEncoder, schemaID string) func([]any) error {
+	return func(a []any) error { return parseConfigProperty(e, schemaID, a[0].([]byte)) }
 }
 
 func TestFuzzParseConfigPropertyCanFail(t *testing.T) {
-	fuzzseed.HoldsAndCanFail(t, append(fuzzseed.Corpus(t, "FuzzParseConfig"), contractSeeds(t)...), parseConfigWith(marshalConfig), parseConfigWith(dropRoles))
+	seeds := append(fuzzseed.Corpus(t, "FuzzParseConfig"), contractSeeds(t)...)
+	right := parseConfigWith(marshalConfig, gatewayConfigID)
+	for _, wrong := range []func([]any) error{
+		parseConfigWith(dropRoles, gatewayConfigID),
+		parseConfigWith(marshalConfig, otherSchemaID),
+		parseConfigWith(marshalConfig, noSchemaID),
+	} {
+		fuzzseed.HoldsAndCanFail(t, seeds, right, wrong)
+	}
+}
+
+// --- FuzzHoneytokenScan ---
+
+// fuzzZone is short, so the fuzzer reaches it.
+const fuzzZone = "c.test"
+
+// scanRef lists "format start:end" of every candidate of data, sorted.
+type scanRef func(data []byte) []string
+
+var refFormats = func() map[string]*regexp.Regexp {
+	runForm := `^hnxrun1\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]{43}`
+	out := map[string]*regexp.Regexp{formatRunToken: regexp.MustCompile(runForm)}
+	for _, f := range credentialFormats {
+		var class strings.Builder
+		for c := range 256 {
+			if f.alphabet[c] {
+				class.WriteByte(byte(c))
+			}
+		}
+		out[f.name] = regexp.MustCompile(fmt.Sprintf("^%s[%s]{%d}", f.prefix, class.String(), f.length))
+	}
+	return out
+}()
+
+var (
+	refKey   = regexp.MustCompile(`^sk-[A-Za-z0-9_-]*`)
+	refLabel = regexp.MustCompile(`[A-Za-z0-9_-]{1,63}$`)
+)
+
+// declared is the reference: every start is asked every format.
+func declared(data []byte) []string {
+	var out []string
+	add := func(format string, a, b int) { out = append(out, fmt.Sprintf("%s %d:%d", format, a, b)) }
+	for i := range data {
+		rest := data[i:]
+		for name, re := range refFormats {
+			m := re.FindSubmatchIndex(rest)
+			if m != nil && (name != formatRunToken || m[3]-m[2] <= maxRunClaims) {
+				add(name, i, i+m[1])
+			}
+		}
+		if m := refKey.Find(rest); m != nil && (i == 0 || !wordSet[data[i-1]]) && len(m) >= 32 && len(m) <= 512 {
+			add(formatGatewayKey, i, i+len(m))
+		}
+		if len(rest) > len(fuzzZone) && rest[0] == '.' && foldHasPrefix(rest[1:], fuzzZone) {
+			if m := refLabel.FindIndex(data[max(0, i-64):i]); m != nil {
+				add(formatHostname, i-(m[1]-m[0]), i+1+len(fuzzZone))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// declaredApart is the wrong reference: matches that overlap an earlier one of their format are
+// left out.
+func declaredApart(data []byte) []string {
+	end := map[string]int{}
+	var out []string
+	all := declared(data)
+	sort.SliceStable(all, func(i, j int) bool { return candidateStart(all[i]) < candidateStart(all[j]) })
+	for _, c := range all {
+		format, _, _ := strings.Cut(c, " ")
+		if candidateStart(c) >= end[format] {
+			out = append(out, c)
+			_, b, _ := strings.Cut(c, ":")
+			end[format], _ = strconv.Atoi(b)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func candidateStart(c string) int {
+	_, span, _ := strings.Cut(c, " ")
+	a, _, _ := strings.Cut(span, ":")
+	n, _ := strconv.Atoi(a)
+	return n
+}
+
+// honeytokenScanProperty: the scanner reports exactly the substrings of data in a declared format,
+// each as the bytes of data it names (decision 10's two properties).
+func honeytokenScanProperty(ref scanRef, data []byte) error {
+	data = data[:len(data):len(data)]
+	var got []string
+	bad := ""
+	scanCandidates(data, fuzzZone, func(format string, c []byte) {
+		a := cap(data) - cap(c)
+		if a < 0 || a+len(c) > len(data) || !bytes.Equal(data[a:a+len(c)], c) {
+			bad = string(c)
+			return
+		}
+		got = append(got, fmt.Sprintf("%s %d:%d", format, a, a+len(c)))
+	})
+	if bad != "" {
+		return fmt.Errorf("a candidate that is no substring of the input: %q", bad)
+	}
+	sort.Strings(got)
+	if want := ref(data); !slices.Equal(got, want) {
+		return fmt.Errorf("%q: the scanner reports %v, the formats are at %v", data, got, want)
+	}
+	return nil
+}
+
+// honeytokenSeeds are built here, so that no token stands in the tree.
+func honeytokenSeeds() [][]any {
+	a := strings.Repeat("A", 43)
+	return [][]any{
+		{[]byte(strings.Repeat("AKIA", 9))},
+		{[]byte("x ghp_" + a[:36] + " sk-" + a + "AAAAA\n")},
+		{[]byte("hnxrun1.hnxrun1." + a + "." + a)},
+		{[]byte("www.a1.C.TEST. .c.test a..c.test " + strings.Repeat("l", 70) + ".c.test")},
+		{[]byte("task-" + a + " (sk-" + a[:29] + ") sk-" + a[:28])},
+	}
+}
+
+func FuzzHoneytokenScan(f *testing.F) {
+	for _, s := range honeytokenSeeds() {
+		f.Add(s[0].([]byte))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if err := honeytokenScanProperty(declared, data); err != nil {
+			t.Fatal(err)
+		}
+		// unescaping never grows the text, and may write over it
+		out := unescape(make([]byte, len(data)), data)
+		same := bytes.Clone(data)
+		if len(out) > len(data) || !bytes.Equal(unescape(same, same), out) {
+			t.Fatalf("unescape(%q) = %q", data, out)
+		}
+	})
+}
+
+func honeytokenScanWith(r scanRef) func([]any) error {
+	return func(a []any) error { return honeytokenScanProperty(r, a[0].([]byte)) }
+}
+
+func TestFuzzHoneytokenScanPropertyCanFail(t *testing.T) {
+	fuzzseed.HoldsAndCanFail(t, append(fuzzseed.Corpus(t, "FuzzHoneytokenScan"), honeytokenSeeds()...),
+		honeytokenScanWith(declared), honeytokenScanWith(declaredApart))
 }

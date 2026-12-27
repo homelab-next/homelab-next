@@ -32,6 +32,8 @@ import pytest
 import yaml
 from rolerun import fake, first_run, run_role
 
+from homelabnext.honeytokens import key_check
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = str(ROOT / "modules" / "gateway" / "roles" / "gateway")
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "gateway"
@@ -934,3 +936,211 @@ def test_main_accepts_only_root_as_the_releasing_user(tmp_path, uids):
     r, _ = main(tmp_path, gateway_prompt_check_operator_uids=uids)
     assert r.returncode != 0
     assert not (tmp_path / "data" / "config" / "prompt-check.json").exists()
+
+
+# --- run tokens (ADR-0047 decision 5) -----------------------------------------------------------
+
+RUN_REF = "HNX_SECRET_GATEWAY_RUN_TOKEN_1"
+RUN_VALUE = "rt-" + "t" * 64
+
+
+def _run_token_spec(tmp_path: Path) -> Path:
+    block = (
+        "\nrun_tokens:\n"
+        "  keys: {k1: secret:gateway/run-token-1}\n"
+        "  required_from: 2099-12-31\n"
+        "  profile_keys: optional\n"
+    )
+    return spec_dir(tmp_path, (FIXTURES / "gateway.yml").read_text() + block)
+
+
+def test_main_delivers_a_run_token_key_only_through_the_env_file(tmp_path):
+    r, _ = main(tmp_path, env={RUN_REF: RUN_VALUE}, gateway_spec=_run_token_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    env = (tmp_path / "app" / "secrets" / "gateway.env").read_text()
+    assert f"{RUN_REF}='{RUN_VALUE}'" in env
+    config = (tmp_path / "data" / "config" / "gateway.json").read_text()
+    assert json.loads(config)["run_token_keys"] == {"k1": RUN_REF}
+    assert (
+        RUN_VALUE not in r.stdout + config + (tmp_path / "app" / "docker-compose.yml").read_text()
+    )
+
+
+@pytest.mark.parametrize("value", ["", "rt-short", CONTROLLER, UPSTREAM])
+def test_main_refuses_a_run_token_key_the_gateway_would_refuse(tmp_path, value):
+    r, _ = main(tmp_path, env={RUN_REF: value}, gateway_spec=_run_token_spec(tmp_path))
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+    assert not value or value not in r.stdout
+
+
+# ----------------------------------------------------------------------------- the fleet stop
+
+STOP_KEY = "sk-" + "s" * 64
+
+
+def stop_spec(tmp_path: Path) -> Path:
+    text = (FIXTURES / "gateway.yml").read_text()
+    return spec_dir(tmp_path, text + "fleet_stop: {stop_key: secret:gateway/fleet-stop-key}\n")
+
+
+def stop_main(tmp_path: Path, stop_dir: Path | str, **kw):
+    env = {"HNX_SECRET_GATEWAY_FLEET_STOP_KEY": STOP_KEY}
+    return main(tmp_path, env=env, gateway_fleet_stop_dir=str(stop_dir), **kw)
+
+
+def test_the_fleet_stop_is_mounted_read_only_and_a_stop_file_stays(tmp_path):
+    stop = tmp_path / "fleet-stop"
+    r, _ = stop_main(tmp_path, stop, gateway_spec=stop_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    svc = compose(tmp_path)["services"]["gateway"]
+    assert f"{stop}:/etc/llm-gateway-fleet-stop:ro" in svc["volumes"]
+    cmd = svc["command"]
+    assert cmd[cmd.index("-fleet-stop-file") + 1] == "/etc/llm-gateway-fleet-stop/stop"
+    assert oct(stop.stat().st_mode & 0o777) == "0o755"
+    config = json.loads((tmp_path / "data" / "config" / "gateway.json").read_text())
+    assert config["fleet_stop_key_env"] == "HNX_SECRET_GATEWAY_FLEET_STOP_KEY"
+    assert STOP_KEY not in (tmp_path / "app" / "docker-compose.yml").read_text() + r.stdout
+
+    # a deploy while stopped leaves the file; one that would move or drop it is refused
+    (stop / "stop").write_text("")
+    r, _ = stop_main(tmp_path, stop, gateway_spec=stop_spec(tmp_path))
+    assert r.returncode == 0 and (stop / "stop").is_file(), r.stdout + r.stderr
+    before = (tmp_path / "app" / "docker-compose.yml").read_text()
+    for other in (tmp_path / "elsewhere", ""):
+        r, _ = main(tmp_path, gateway_fleet_stop_dir=str(other))
+        assert r.returncode != 0 and "starts the fleet again" in r.stdout, r.stdout
+        assert (tmp_path / "app" / "docker-compose.yml").read_text() == before
+
+
+def test_a_stop_flag_keeps_the_setting(tmp_path):
+    r, _ = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "data" / "state" / "fleet-stop.flag").write_text("agents\n")
+    r, _ = main(tmp_path)
+    assert r.returncode != 0 and "starts the fleet again" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("where", ["data/state/stop", "app/stop", ".", "/etc/hnx/fleet-stop"])
+def test_the_stop_directory_is_apart_from_what_the_role_writes(tmp_path, where):
+    r, _ = main(tmp_path, gateway_fleet_stop_dir=str(tmp_path / where).rstrip("/."))
+    assert r.returncode != 0 and "outside the data root" in r.stdout, r.stdout
+
+
+def test_a_stop_key_needs_the_stop_file(tmp_path):
+    r, _ = stop_main(tmp_path, "", gateway_spec=stop_spec(tmp_path))
+    assert r.returncode != 0 and "stop file as well as its routes" in r.stdout, r.stdout
+
+
+def test_only_a_first_install_creates_the_stop_directory(tmp_path):
+    stop = tmp_path / "fleet-stop"
+    r, _ = main(tmp_path)
+    assert r.returncode == 0 and not stop.exists(), r.stdout + r.stderr
+    r, _ = stop_main(tmp_path, stop, gateway_spec=stop_spec(tmp_path))
+    assert r.returncode == 0 and stop.is_dir(), r.stdout + r.stderr
+    stop.rmdir()
+    for args in ({"gateway_fleet_stop_dir": str(stop)}, {"gateway_fleet_stop_dir": ""}):
+        r, _ = main(tmp_path, **args)
+        assert r.returncode != 0 and "would start the fleet again" in r.stdout, r.stdout
+        assert not stop.exists()
+
+
+def test_a_stop_directory_that_is_a_link_is_a_directory(tmp_path):
+    real, link = tmp_path / "real-stop", tmp_path / "fleet-stop"
+    real.mkdir(mode=0o755)
+    link.symlink_to(real)
+    for _ in range(2):  # the first deploy, and one over the installed application
+        r, _env = stop_main(tmp_path, link, gateway_spec=stop_spec(tmp_path))
+        assert r.returncode == 0 and link.is_symlink(), r.stdout + r.stderr
+
+
+def honeytoken_spec(tmp_path: Path, digests: bool = True) -> Path:
+    block = (
+        "honeytokens:\n  digests_file: gateway.digests.json\n"
+        "  digest_key: secret:gateway/honeytoken-digest-key\n"
+        "  canary_zone: canary.example.com\n"
+    )
+    spec = spec_dir(tmp_path, (FIXTURES / "gateway.yml").read_text() + block)
+    if digests:
+        write_digests(spec, "d" * 64)
+    return spec
+
+
+def write_digests(spec: Path, key: str) -> None:
+    doc = {"version": 1, "verifier": "gateway", "key_check": key_check(key.encode()), "digests": []}
+    (spec.parent / "gateway.digests.json").write_text(json.dumps(doc) + "\n")
+
+
+@pytest.mark.parametrize("broken", ["", "{not json", "[1, 2]", '{"honeytokens": "on"}'])
+def test_a_broken_installed_config_names_no_old_set_and_is_replaced(tmp_path, broken):
+    r, v = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    config = tmp_path / "data" / "config" / "gateway.json"
+    config.write_text(broken)
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert json.loads(config.read_text())["roles"]
+
+
+def test_a_stale_digest_set_changes_no_file_on_the_host(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    spec = honeytoken_spec(tmp_path)
+    r, v = main(tmp_path, env=key, gateway_spec=spec)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    def host() -> dict:
+        roots = (tmp_path / "data", tmp_path / "app")
+        return {str(p): p.read_bytes() for d in roots for p in d.rglob("*") if p.is_file()}
+
+    before = host()
+    write_digests(spec, "n" * 64)
+    spec.write_text(spec.read_text().replace("canary.example.com", "canary.example.org"))
+    r = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **key})
+    assert r.returncode != 0
+    assert "made with another key: run hnx honeytokens digests" in r.stdout
+    assert "d" * 64 not in r.stdout + r.stderr
+    assert host() == before
+
+
+def test_main_installs_the_honeytoken_digest_set_read_only_and_only_when_set(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    r, v = main(tmp_path, env=key, gateway_spec=honeytoken_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    installed = tmp_path / "data" / "config" / "gateway.digests.json"
+    assert installed.stat().st_mode & 0o777 == 0o440
+    config = json.loads((installed.parent / "gateway.json").read_text())
+    assert config["honeytokens"]["digest_key_env"] == next(iter(key))
+    assert "d" * 64 not in (tmp_path / "app" / "docker-compose.yml").read_text()
+    again = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **key})
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_a_site_without_honeytokens_gets_no_digest_set(tmp_path):
+    r, _ = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not list((tmp_path / "data" / "config").glob("*.digests.json"))
+
+
+def test_taking_the_block_out_removes_the_digest_set_the_role_installed(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    r, v = main(tmp_path, env=key, gateway_spec=honeytoken_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    config = tmp_path / "data" / "config"
+    theirs = config / "theirs.digests.json"
+    theirs.write_text("{}")
+    spec_dir(tmp_path)  # the same spec without the block
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert not (config / "gateway.digests.json").exists()
+    assert theirs.exists(), "only the set the role installed is removed"
+
+
+@pytest.mark.parametrize("missing", ["file", "key", "short"])
+def test_main_refuses_honeytokens_without_its_digest_set_or_key(tmp_path, missing):
+    env = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * (8 if missing == "short" else 64)}
+    if missing == "key":
+        env = {}
+    spec = honeytoken_spec(tmp_path, digests=missing != "file")
+    r, _ = main(tmp_path, env=env, gateway_spec=spec)
+    assert r.returncode != 0
+    assert not (tmp_path / "data" / "config" / "gateway.json").exists()

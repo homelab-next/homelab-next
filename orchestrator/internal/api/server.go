@@ -56,6 +56,9 @@ type Config struct {
 	MaxSubmitsPerWindow    int
 	SubmitWindow           time.Duration
 
+	// Fleet is the fleet stop (ADR-0047 decision 11): /health, /admin/fleet and its stop and start
+	// routes, and the refusal of every submit while stopped. nil: no fleet stop.
+	Fleet Fleet
 	// CancelRun stops a cancelled job's live session (the scheduler's CancelRun); nil: a cancel
 	// only moves the row.
 	CancelRun func(runID string) bool
@@ -156,7 +159,7 @@ func newMux(cfg Config) *http.ServeMux {
 	// Every route but the two open ones needs a principal (the authenticator's, or the auth-off
 	// one NewHandler gives): reached without one, it answers 403.
 	handle := func(pattern string, h http.HandlerFunc) {
-		if pattern == "GET /healthz" || pattern == "GET /admin/backend-health" {
+		if pattern == "GET /healthz" || pattern == "GET /health" || pattern == "GET /admin/backend-health" {
 			mux.HandleFunc(pattern, h)
 			return
 		}
@@ -172,7 +175,14 @@ func newMux(cfg Config) *http.ServeMux {
 	if limits.Window == 0 {
 		limits.Window = DefaultSubmitWindow
 	}
-	handle("POST /jobs", handleSubmit(s, cfg.AgentKnown, limits))
+	handle("POST /jobs", handleSubmit(s, cfg.AgentKnown, limits, cfg.Fleet))
+	if cfg.Fleet != nil {
+		authOff := cfg.Auth == nil
+		handle("GET /health", handleHealth(cfg.Fleet))
+		handle("GET /admin/fleet", handleFleetStatus(cfg.Fleet))
+		handle("POST /admin/fleet/stop", handleFleetStop(cfg.Fleet, authOff))
+		handle("POST /admin/fleet/start", handleFleetStart(cfg.Fleet, authOff))
+	}
 	handle("GET /jobs", handleListJobs(s))
 	handle("GET /jobs/{id}", handleGetJob(s))
 	handle("POST /jobs/{id}/cancel", handleCancel(s, cfg.CancelRun))

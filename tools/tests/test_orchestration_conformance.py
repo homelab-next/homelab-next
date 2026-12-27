@@ -277,7 +277,10 @@ def test_the_harness_config_gives_sessions_only_the_pid_directory(tmp_path):
     # the agent runner's development launcher, declared unisolated; the body's exit 1 is
     # turn-failed (an integer key, as the controller reads it), and the prompt is a credential
     assert cfg["runner"]["kind"] == "agent" and agent["launcher"] == "development"
-    assert agent["unisolated"] is True and agent["exit_classes"] == {1: "turn-failed"}
+    assert agent["unisolated"] is True and agent["exit_classes"] == {
+        1: "turn-failed",
+        75: "concurrency-limited",
+    }
     assert agent["body"] == [sys.executable, "-I", str(harness.RUNNER_BODY)]
     assert (tmp_path / "gateway.key").stat().st_mode & 0o077 == 0
 
@@ -557,7 +560,7 @@ def test_the_harness_configures_each_runner_kind(tmp_path):
     assert execd["runner"]["kind"] == "exec" and "agent" not in execd["runner"]
     assert execd["runner"]["exec"] == {
         "argv": [*body_argv, "--exec"],
-        "exit_classes": {1: "turn-failed"},
+        "exit_classes": {1: "turn-failed", 75: "concurrency-limited"},
     }
     assert execd["runner"]["env_allowlist"] == ["HNX_CONFORM_PID_DIR"]
     assert not list((tmp_path / "exec" / "profiles").iterdir())

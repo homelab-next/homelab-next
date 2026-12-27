@@ -45,7 +45,10 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 	defer aw.finish()
 	c := s.secrets.authenticateAnthropic(r)
 	if c == nil {
-		errAuth.write(aw)
+		s.refuseKey(aw, r)
+		return
+	}
+	if s.fleetRefused(aw, c) {
 		return
 	}
 	switch route {
@@ -55,6 +58,10 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 		(&apiError{status: http.StatusNotImplemented, typ: "api_error", code: "not_implemented",
 			message: "token counting is not served by this gateway: the count of a local model is its own tokenizer's, which the gateway does not hold"}).write(aw)
 	default:
+		run, ok := s.admitRunOrRefuse(aw, r, c)
+		if !ok {
+			return
+		}
 		release, ok := s.inflight.acquire(c.alias())
 		if !ok {
 			if n := s.inflight.refusals(s.now()); n > 0 {
@@ -65,7 +72,7 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 		}
 		defer release()
 		aw.translate = true
-		s.modelCallWith(aw, r, c, "chat", func(data []byte) ([]byte, *apiError) {
+		s.modelCallWith(aw, r, c, "chat", run, func(data []byte) ([]byte, *apiError) {
 			aw.reqBytes = len(data)
 			return messagesToChat(data)
 		})
@@ -338,6 +345,25 @@ func msgsConvert(m msgsMessage) ([]map[string]any, *apiError) {
 
 // ---- reply: OpenAI chat -> Messages ----
 
+// withErrorMembers adds members to the error object of a Messages error envelope.
+func withErrorMembers(body []byte, members map[string]any) []byte {
+	var env map[string]any
+	var e map[string]json.RawMessage
+	var outer map[string]json.RawMessage
+	if json.Unmarshal(body, &outer) != nil || json.Unmarshal(outer["error"], &e) != nil {
+		return body
+	}
+	for k, v := range members {
+		e[k] = mustJSON(v)
+	}
+	env = map[string]any{}
+	for k, v := range outer {
+		env[k] = v
+	}
+	env["error"] = e
+	return mustJSON(env)
+}
+
 // messagesError is the Messages error envelope for a gateway error. code is the gateway's own
 // error code, an extra field the SDKs ignore, kept so a caller can tell tlp_refused from a
 // model_not_allowed that share a type.
@@ -572,14 +598,22 @@ func (m *messagesWriter) emit() {
 	} else {
 		var env struct {
 			Error struct {
-				Message string `json:"message"`
-				Code    string `json:"code"`
+				Message string          `json:"message"`
+				Code    string          `json:"code"`
+				Budget  string          `json:"budget"`
+				Limit   json.RawMessage `json:"limit"`
+				Used    json.RawMessage `json:"used"`
 			} `json:"error"`
 		}
 		if json.Unmarshal(body, &env) != nil || env.Error.Message == "" {
 			env.Error.Message = http.StatusText(status)
 		}
 		status, body = messagesError(status, "", env.Error.Code, env.Error.Message, messagesID(h))
+		if env.Error.Budget != "" {
+			// a run budget refusal keeps its names and counts (ADR-0047 decision 7)
+			body = withErrorMembers(body, map[string]any{"budget": env.Error.Budget,
+				"limit": env.Error.Limit, "used": env.Error.Used})
+		}
 	}
 	writeParts(m.inner, status, body)
 }

@@ -7,8 +7,9 @@ name: nightly
 # the report.  Scheduled and manual only: this workflow never runs on a pull request.  The same
 # steps run on every pull request that can affect the stack as ci.yml's lab-in-a-box job (gated by
 # lab-ok); tests/compose/test_lab_in_a_box.py holds the two copies equal, so change both together.
-# The lab-cold-start job (the stack after a clean stop and after a power cut) runs here only, never
-# on a pull request.
+# The lab-cold-start job (the stack after a clean stop and after a power cut) and the
+# lab-service-drill job (a restore of the catalog's database into a throw-away instance) run here
+# only, never on a pull request.
 # The secret-store-recovery job is ci.yml's, run whatever changed.  A night has nobody watching it, so
 # its report job keeps one issue while it is red (as fuzz.yml does).
 #
@@ -112,6 +113,36 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: lab-${{ matrix.mode }}-report
+          path: build/lab-smoke/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # ADR-0042 decision 3 in the lab: the catalog's database is dumped, restored into a second
+  # instance on an internal network of its own and held to the lake-catalog suite there.
+  lab-service-drill:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+          extras: core,nats
+      - name: validate the compose file
+        run: |
+          docker compose --env-file compose/lab-in-a-box/.env.example \
+            -f compose/lab-in-a-box/docker-compose.yml config --quiet
+      - name: the smoke, then the restore drill
+        run: compose/lab-in-a-box/smoke.sh --service-drill --require-conformance --report-dir build/lab-smoke
+      - name: upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: lab-service-drill-report
           path: build/lab-smoke/
           if-no-files-found: warn
           retention-days: 14

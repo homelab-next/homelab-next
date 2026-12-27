@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: The directory of the runner's files (the plan is readable, for the criteria; the rest is not)
+  ansible.builtin.file:
+    path: "{{ ups_shutdown_config_dir }}"
+    state: directory
+    owner: "{{ ups_shutdown_owner }}"
+    group: "{{ ups_shutdown_owner_group }}"
+    mode: "0755"
+
+- name: The plan
+  ansible.builtin.copy:
+    src: "{{ ups_shutdown_plan_src }}"
+    dest: "{{ ups_shutdown_plan_file }}"
+    owner: "{{ ups_shutdown_owner }}"
+    group: "{{ ups_shutdown_owner_group }}"
+    mode: "0644"
+  register: ups_shutdown_plan_copy
+
+- name: This host is in the plan (the runner would refuse to start otherwise)
+  ansible.builtin.assert:
+    that: >-
+      ups_shutdown_host in ((lookup('file', ups_shutdown_plan_src) | from_json).ups
+      | map(attribute='hosts') | flatten | map(attribute='host') | list)
+      + ((lookup('file', ups_shutdown_plan_src) | from_json).ups
+      | map(attribute='stop_only') | flatten | map(attribute='host') | list)
+    fail_msg: "ups_shutdown: {{ ups_shutdown_host }} is in no UPS plan of {{ ups_shutdown_plan_src }}"
+    quiet: true
+
+- name: This host's password
+  ansible.builtin.copy:
+    content: "{{ lookup('hnx_secret', ups_shutdown_password_ref) }}\n"
+    dest: "{{ ups_shutdown_login_file }}"
+    owner: "{{ ups_shutdown_owner }}"
+    group: "{{ ups_shutdown_owner_group }}"
+    mode: "0600"
+  no_log: true
+  register: ups_shutdown_login_copy
+
+- name: The authority that signed upsd's certificate
+  ansible.builtin.copy:
+    src: "{{ ups_shutdown_ca_src }}"
+    dest: "{{ ups_shutdown_ca_file }}"
+    owner: "{{ ups_shutdown_owner }}"
+    group: "{{ ups_shutdown_owner_group }}"
+    mode: "0644"
+  register: ups_shutdown_ca_copy
+  when: ups_shutdown_ca_src | length > 0
+
+- name: The runner's settings
+  ansible.builtin.copy:
+    content: >-
+      {{ {
+        'host': ups_shutdown_host,
+        'plan': ups_shutdown_plan_file,
+        'upsd': ups_shutdown_upsd,
+        'user': ups_shutdown_user,
+        'password_file': ups_shutdown_login_file,
+        'act': ups_shutdown_act | bool,
+        'on_battery_s': ups_shutdown_on_battery_s | int,
+        'runtime_below_s': ups_shutdown_runtime_below_s | int,
+        'stale_polls': ups_shutdown_stale_polls | int,
+        'poll_s': ups_shutdown_poll_s | int,
+        'wave_wait_s': ups_shutdown_wave_wait_s | int,
+        'guest_stop_wait_s': ups_shutdown_guest_stop_wait_s | int,
+        'monitor_wait_s': ups_shutdown_monitor_wait_s | int,
+        'halt_command': ups_shutdown_halt_command,
+        'guests_command': ups_shutdown_guests_command,
+      } | combine({'ca_file': ups_shutdown_ca_file} if ups_shutdown_ca_src | length > 0 else {}) | to_nice_json }}
+    dest: "{{ ups_shutdown_config_file }}"
+    owner: "{{ ups_shutdown_owner }}"
+    group: "{{ ups_shutdown_owner_group }}"
+    mode: "0600"
+  register: ups_shutdown_config_copy
+
+- name: Write the unit
+  ansible.builtin.template:
+    src: ups-shutdown.service.j2
+    dest: "{{ ups_shutdown_unit_dir }}/{{ ups_shutdown_unit }}"
+    owner: "{{ ups_shutdown_owner }}"
+    group: "{{ ups_shutdown_owner_group }}"
+    mode: "0644"
+  register: ups_shutdown_unit_copy
+
+- name: Reload systemd (the unit changed)
+  ansible.builtin.command:
+    argv: ["{{ ups_shutdown_systemctl_cli }}", daemon-reload]
+  when: ups_shutdown_unit_copy is changed
+  changed_when: true
+
+# asked, not only done when the unit changed: a disarmed runner is enabled again
+- name: Ask whether the runner is enabled
+  ansible.builtin.command:
+    argv: ["{{ ups_shutdown_systemctl_cli }}", is-enabled, "{{ ups_shutdown_unit }}"]
+  register: ups_shutdown_enabled_state
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable the runner
+  ansible.builtin.command:
+    argv: ["{{ ups_shutdown_systemctl_cli }}", enable, --now, "{{ ups_shutdown_unit }}"]
+  when: ups_shutdown_unit_copy is changed or ups_shutdown_enabled_state.stdout | default('') | trim != 'enabled'
+  changed_when: true
+
+- name: Restart it when anything it reads changed
+  ansible.builtin.command:
+    argv: ["{{ ups_shutdown_systemctl_cli }}", restart, "{{ ups_shutdown_unit }}"]
+  when: >-
+    [ups_shutdown_unit_copy, ups_shutdown_config_copy, ups_shutdown_plan_copy, ups_shutdown_login_copy,
+     ups_shutdown_ca_copy] | select('changed') | list | length > 0
+  changed_when: true

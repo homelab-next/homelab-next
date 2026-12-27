@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"choices\":[{\"message\":{\"tool\\u005fcalls\":[{\"function\":{\"name\":\"\\u0061\"}}]}}]}")

@@ -1775,3 +1775,172 @@ def test_a_decision_role_cannot_fall_back_to_a_chat_role(tmp_path):
     roles["roles"]["decider"]["fallback"] = "mdl:small-local"
     with pytest.raises(Exception, match="a fallback must be of its role's kind"):
         rich(tmp_path, roles=roles)
+
+
+# --- run tokens (ADR-0047 decision 5) -----------------------------------------------------------
+
+RUN_TOKENS = {
+    "keys": {"k1": "secret:llm-gateway/run-token-1", "k2": "secret:llm-gateway/run-token-2"},
+    "required_from": "2099-12-31",
+    "profile_keys": "optional",
+}
+PROFILE = {"id": "profile:reader", "model_role": "mdl:agent-local", "data_tier": "local-only"}
+
+
+def run_token_spec(tmp_path, run_tokens=RUN_TOKENS, **over):
+    (tmp_path / "profile.json").write_text(json.dumps(PROFILE))
+    over.setdefault("profiles", ["profile.json"])
+    if run_tokens is not None:
+        over["run_tokens"] = run_tokens
+    return make_spec(tmp_path, **over)
+
+
+def keys_of(path):
+    doc = json.loads(gw.render_file(path)[gw.NEUTRAL])
+    return doc, {k["alias"]: k for k in doc["keys"]}
+
+
+def test_without_run_tokens_nothing_about_them_is_rendered(tmp_path):
+    doc, keys = keys_of(run_token_spec(tmp_path, run_tokens=None))
+    assert not {"run_token_keys", "run_binding_required_from"} & set(doc)
+    assert not [k for k in keys.values() if "run_binding" in k]
+
+
+@pytest.mark.parametrize("binding", ["required", "optional"])
+def test_the_binding_of_a_profile_key_is_the_one_the_spec_states(tmp_path, binding):
+    local = {**spec_doc()["keys"][0], "run_binding": "optional"}
+    path = run_token_spec(
+        tmp_path, {**RUN_TOKENS, "profile_keys": binding}, keys=[local, spec_doc()["keys"][1]]
+    )
+    doc, keys = keys_of(path)
+    assert doc["run_token_keys"] == {
+        "k1": "HNX_SECRET_LLM_GATEWAY_RUN_TOKEN_1",
+        "k2": "HNX_SECRET_LLM_GATEWAY_RUN_TOKEN_2",
+    }
+    assert doc["run_binding_required_from"] == "2099-12-31"
+    assert keys["agent-reader"]["run_binding"] == binding
+    assert keys["local-agent"]["run_binding"] == "optional"
+    assert "run_binding" not in keys["cloud-tool"]
+    spec = gw.load_spec(path)
+    assert gw.audit(gw.render(spec), spec) == []
+
+
+def test_the_wrap_up_settings_are_rendered_only_when_the_spec_sets_them(tmp_path):
+    plain, _ = keys_of(run_token_spec(tmp_path))
+    assert not {"run_wrap_up_turns", "run_wrap_up_reserve_tokens"} & set(plain)
+    path = run_token_spec(tmp_path, {**RUN_TOKENS, "wrap_up_turns": 3, "wrap_up_reserve_tokens": 0})
+    doc, _ = keys_of(path)
+    assert (doc["run_wrap_up_turns"], doc["run_wrap_up_reserve_tokens"]) == (3, 0)
+    spec = gw.load_spec(path)
+    assert gw.audit(gw.render(spec), spec) == []
+    files = dict(gw.render(spec))
+    files[gw.NEUTRAL] = json.dumps({**doc, "run_wrap_up_turns": 16})
+    del files[gw.NEUTRAL_MARKER]
+    assert [p for p in gw.audit(files, spec) if "run_wrap_up_turns" in p]
+
+
+@pytest.mark.parametrize(
+    "over, words",
+    [
+        ({"run_tokens": {"keys": RUN_TOKENS["keys"], "required_from": "2099-12-31"}}, "all three"),
+        ({"run_tokens": {**RUN_TOKENS, "profile_keys": "yes"}}, "required or optional"),
+        ({"run_tokens": {**RUN_TOKENS, "wrap_up_turns": 17}}, "from 0 to 16"),
+        ({"run_tokens": {**RUN_TOKENS, "wrap_up_reserve_tokens": True}}, "from 0 to 1048576"),
+        ({"run_tokens": {**RUN_TOKENS, "wrap_up": 1}}, "all three"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "2099-02-30"}}, "must be a date"),
+        ({"run_tokens": {**RUN_TOKENS, "keys": {}}}, "one kid, or two"),
+        ({"run_tokens": None}, "all three"),
+        ({"run_tokens": {}}, "all three"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "0001-01-01"}}, "or later"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "2019-12-31"}}, "or later"),
+        ({"run_tokens": {**RUN_TOKENS, "keys": {"k1": "a-literal"}}}, "secret:<name> reference"),
+        (
+            {"run_tokens": {**RUN_TOKENS, "keys": {"k1": "secret:llm-gateway/admin-key"}}},
+            "use the same secret",
+        ),
+        ({"keys": [{**spec_doc()["keys"][0], "run_binding": "optional"}]}, "needs the run_tokens"),
+        ({"keys": [{**spec_doc()["keys"][0], "run_binding": "maybe"}]}, "run_binding must be"),
+    ],
+)
+def test_run_token_spec_errors_are_reported(tmp_path, over, words):
+    with pytest.raises(gw.GatewaySpecError, match=words):
+        gw.render_file(make_spec(tmp_path, **over))
+
+
+@pytest.mark.parametrize(
+    "path, value",
+    [
+        (("run_binding_required_from",), "2199-01-01"),
+        (("run_token_keys",), {"k1": "HNX_SECRET_LLM_GATEWAY_RUN_TOKEN_2"}),
+        (("keys", 0, "run_binding"), "none"),
+    ],
+)
+def test_the_audit_refuses_an_edited_run_token_setting(tmp_path, path, value):
+    spec = gw.load_spec(run_token_spec(tmp_path, {**RUN_TOKENS, "profile_keys": "required"}))
+    files = dict(gw.render(spec))
+    doc = json.loads(files[gw.NEUTRAL])
+    node = doc
+    for step in path[:-1]:
+        node = node[step]
+    node[path[-1]] = value
+    files[gw.NEUTRAL] = json.dumps(doc)
+    del files[gw.NEUTRAL_MARKER]
+    assert [p for p in gw.audit(files, spec) if "the spec's" in p]
+
+
+# ------------------------------------------------------------- the fleet stop key (ADR-0047)
+
+STOP_BLOCK = {"stop_key": "secret:llm-gateway/fleet-stop-key"}
+
+
+def test_the_fleet_stop_key_is_rendered_only_for_a_spec_that_has_it(tmp_path):
+    plain = gw.render_file(make_spec(tmp_path))[gw.NEUTRAL]
+    assert "fleet_stop_key_env" not in plain
+    path = make_spec(tmp_path, fleet_stop=STOP_BLOCK)
+    files = gw.render_file(path)
+    doc = json.loads(files[gw.NEUTRAL])
+    assert doc.pop("fleet_stop_key_env") == "HNX_SECRET_LLM_GATEWAY_FLEET_STOP_KEY"
+    assert doc == json.loads(plain)
+    spec = gw.load_spec(path)
+    assert gw.audit(files, spec) == []
+    # a hand edit that drops the key, or gives it another credential's variable, is refused
+    for edit in (None, doc["admin_key_env"]):
+        changed = json.loads(files[gw.NEUTRAL])
+        changed.pop("fleet_stop_key_env")
+        if edit:
+            changed["fleet_stop_key_env"] = edit
+        assert gw.audit({**files, gw.NEUTRAL: json.dumps(changed)}, spec)
+
+
+@pytest.mark.parametrize(
+    "block, words",
+    [
+        ({}, "takes stop_key"),
+        ({**STOP_BLOCK, "start_key": "secret:x/y"}, "takes stop_key"),
+        (None, "takes stop_key"),
+        ({"stop_key": "a-literal"}, "secret:<name> reference"),
+        ({"stop_key": "secret:llm-gateway/admin-key"}, "use the same secret"),
+    ],
+)
+def test_a_bad_fleet_stop_block_is_refused(tmp_path, block, words):
+    with pytest.raises(gw.GatewaySpecError, match=words):
+        gw.load_spec(make_spec(tmp_path, fleet_stop=block))
+
+
+def test_a_key_marked_agent_is_rendered_and_listed_as_an_agents(tmp_path):
+    keys = spec_doc()["keys"]
+    assert not any("agent" in k for k in json.loads(
+        gw.render_file(make_spec(tmp_path, fleet_stop=STOP_BLOCK))[gw.NEUTRAL])["keys"])  # fmt: skip
+    keys[0]["agent"] = True
+    path = make_spec(tmp_path, keys=keys, fleet_stop=STOP_BLOCK)
+    files = gw.render_file(path)
+    rows = {k["alias"]: k for k in json.loads(files[gw.NEUTRAL])["keys"]}
+    assert rows["local-agent"]["agent"] is True and "agent" not in rows["cloud-tool"]
+    spec = gw.load_spec(path)
+    assert gw.audit(files, spec) == []
+    agents, services = gw.fleet_report(spec)
+    assert agents.endswith("local-agent") and services.endswith("cloud-tool")
+    assert gw.fleet_report(gw.load_spec(make_spec(tmp_path, keys=keys))) == []
+    keys[0]["agent"] = "yes"
+    with pytest.raises(gw.GatewaySpecError, match="agent must be true or false"):
+        gw.load_spec(make_spec(tmp_path, keys=keys))

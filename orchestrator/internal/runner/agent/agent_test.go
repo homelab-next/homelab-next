@@ -238,6 +238,10 @@ func TestRun_ClaimsNeedTheGateway(t *testing.T) {
 	if _, err := withBody(r, "budget").Run(context.Background(), session()); runner.ClassOf(err) != runner.BudgetExhausted {
 		t.Errorf("a refused budget: %v", err)
 	}
+	g.set([]GatewayRecord{{Status: 403, ErrorCode: "run_budget_exhausted", BudgetHeld: true}})
+	if _, err := withBody(r, "budget").Run(context.Background(), session()); runner.ClassOf(err) != runner.TurnFailed {
+		t.Errorf("a refusal of calls in flight is no spent budget: %v", err)
+	}
 	g.set([]GatewayRecord{{Status: 400, ErrorCode: "upstream_rejected"}})
 	g.mu.Lock()
 	g.dropped = 1 // dropped since the run started: the claim cannot be judged

@@ -1,6 +1,6 @@
 ---
-summary: 'Break-glass procedures (unseal, root token, rekey, restore, SSH and off-site keys, F-13), encrypted copies, the start order, checks of dumps and drills.'
-summary_of: outline:sha256:0b409f6bbadb1dd3
+summary: 'Break-glass procedures, encrypted copies, the start order, the UPS shutdown plan, checks of dumps and drills.'
+summary_of: outline:sha256:13da0bda84cb76aa
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Recovery and break-glass procedures
@@ -50,6 +50,63 @@ The secret store starts sealed. It does not unseal itself, by design.
 6. Clear the terminal history of the session and close it.
 
 Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
+
+## When the power fails: the UPS plan
+
+Each host a UPS feeds shuts itself down, in an order made from the site's `power` section and
+the start order, and never another host (ADR-0042 decision 9). Nothing is switched on by
+default, and switched on it is a dry run ([module ups](../modules/ups/README.md)).
+
+```sh
+hnx recovery ups plan --registry services.yml --guests guests --site site.yml \
+  --monitor ups-a=host-a --out plan.json
+```
+
+**Order.** Hosts stop in reverse start order: what starts first stops last. Hosts that start
+together form a wave, and each wave waits for the one before. The host that runs the UPS's
+monitor is last, and waits (at most 5 minutes) for the others to leave its upsd. On each host:
+first the stop file of every fleet-stop point on it (the controller and the gateway have one; the plan does not find a gateway's by itself, so name its
+host with `--stop-point`; a
+controller in a VM gets a runner there that writes the file and nothing else), then its guests,
+which the hypervisor stops in the reverse of their start order, then itself.
+
+**Never planned**, and named in the output: a machine no UPS feeds, a network device, a
+machine on a UPS that is not read through NUT, and a machine fed by two UPSes.
+
+**Triggers**, each on two polls, none while on line:
+
+| Trigger | Default |
+|---|---|
+| on battery this long | 600 s |
+| `battery.runtime` below this, only when the number counts down | 300 s |
+| low battery (`LB`), unless the reported charge is above its low mark (30 when none) | |
+| the monitor's forced shutdown (`FSD`) | |
+
+Some units report a fixed nominal runtime while the battery lasts much longer, and raise `LB`
+from it. A runtime that has not counted down twice on battery (the step away from the on-line
+value not counted) is not used, and `LB` with a high charge is not either; the log says so. A
+missing value is unknown, not zero. During a self-test (`CAL`, `TEST`) only `FSD` counts.
+
+The monitoring host's own `upsmon` still acts on `LB`. A unit with a fixed runtime needs NUT's
+own `ignorelb` with a charge limit there: [role nut_ups](../ansible/roles/nut_ups/README.md),
+`nut_ups_ignorelb_charge_percent`.
+
+A poll that fails is not a trigger. Once on battery has been read twice, the time on battery
+goes on counting while upsd cannot be read. A host that loses upsd before that does not shut
+down by itself: keep the network and the monitoring host on the UPS. A return to line power
+stops a shutdown under way at the next step and says what was done.
+
+**After power returns.** A host that was halted while the UPS never dropped its output does not
+come back by itself: power each one on. The stop files keep the agents stopped until a person
+removes each by hand, as root (`hnx recovery ups plan` lists them), and starts the fleet.
+Nothing removes a stop file or starts the fleet by itself. Guests start in the start order
+below, behind each guest's `on_boot`.
+
+**Limits.** `nut_ups`'s own monitor on the monitoring host still shuts that host down on low
+battery, as before and without the runner's order; its guests' stop files may not be written
+first. The order of the runner's unit before the guests' unit (`pve-guests.service`,
+`libvirt-guests.service`) has not been tried on a real host. A dry run on real hardware is the
+only proof that a unit's readings are what the triggers expect; this has not been run on one.
 
 ## The start order
 
@@ -295,6 +352,25 @@ with `--require`.
 The drill records are kept by application name. Where rows on different hosts name the same
 `app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
 that green except giving each its own application name.
+
+**Service drills** (ADR-0042 decision 3) restore a dump into a throw-away instance and run the
+capability's suite on it. Only the lab-in-a-box runs one so far (`smoke.sh --service-drill`); no
+real host does. Its record is `services.<row>.service` in the drill records, judged as
+`service:<row>`. The drill's target file comes from the row's conformance target:
+
+```sh
+hnx recovery drills target --registry services.yml --site site.yml --row NAME --target FILE \
+  --endpoint CAPABILITY=URL [--drill-port PORT] [--out FILE]
+```
+
+It is refused (exit 1), and nothing is written, when it names an address or name of the live lab,
+a secret that is not in the drill's own store (the
+`drill/` area), or anything it cannot judge. Loopback is accepted only on a `--drill-port`, a
+port of the drill instance that neither the registry nor the lab's compose file publishes.
+
+A row with a `recovery` block that was never drilled as a service is a warning in the status
+source, and `--rto` prints it without failing for it: it has no drill that missed an `rto`. A
+record dated in the future fails both.
 
 **Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs these
 daily as criteria: restores proven (F-10), recovery targets met (F-14), export hooks exercised

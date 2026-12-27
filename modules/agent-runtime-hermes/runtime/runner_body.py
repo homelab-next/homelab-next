@@ -38,7 +38,8 @@ gateway's refusal, which the body reports as ``ContextExceeded``. What the body 
    run's ``traceparent`` as ``_meta`` for a server whose locality is ``local`` and for no other;
    the turn cap; and everything that is not this one turn switched off (see ``OFF``).
    The gateway key and the run token are never written there: the config names environment
-   variables, set only for the runtime's processes.
+   variables, set only for the runtime's processes and named to the runtime as credentials, so
+   it withholds them from what its tools start.
 3. **Runs one turn** (the prompt on stdin, never in argv) and writes the reply to
    ``$HNX_RUN_DIR/answer``. The runtime hands the turn to a detached per-home gateway process of
    its own session; the body ends that process itself before it exits, and the launcher's unit
@@ -286,6 +287,11 @@ def render_config(
         "context_length": context_length,
         "extra_headers": headers,
     }
+    if run_token:
+        # read by nothing but the runtime's scrub of its tools' environment, which withholds the
+        # names the config points a credential at by a field such as this one; the header that
+        # refers to the token has no such name, so without it a terminal command inherits it
+        cfg["model"]["run_token_env"] = "HNX_RUN_TOKEN"
     cfg["agent"] = {
         "max_turns": spec["limits"]["max_turns"] or None,
         # the controller's pool owns retries and fallbacks: one attempt, no recovery cycles
@@ -392,7 +398,9 @@ def conclude(
         return {**end, "class": "TurnCap"}, EXIT_REPORTED
     if rc == 0 and answered and (turn is None or turn.get("completed")):
         return end, 0
-    if code.get("code") == "concurrency_limited":
+    # fleet_stopped (ADR-0047 decision 11) is classed with it: the controller neither moves such a
+    # run to another backend or the cloud, nor marks the backend down
+    if code.get("code") in ("concurrency_limited", "fleet_stopped"):
         return {**end, "class": "ConcurrencyLimited"}, EXIT_CONCURRENCY
     if code.get("code") == "run_budget_exhausted":
         return {**end, "budget_exhausted": code.get("budget") or "tool_calls"}, EXIT_REPORTED

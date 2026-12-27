@@ -29,10 +29,12 @@ import (
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/accept"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/inference"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/lessons"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
@@ -57,6 +59,9 @@ type Store interface {
 	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
+	SetDeadline(runID string, at time.Time) error
+	EnsureTrace(runID string) (string, error)
+	SetBudgetExhausted(runID, budget string) error
 	Requeue(runID string, from store.State, attempts int) error
 	EmitDeferredFinished(runID string) error
 	DeferredFinishedPending() ([]string, error)
@@ -97,6 +102,15 @@ type Config struct {
 	// Acceptance are the profiles' acceptance contracts by agent key; nil or no entry for a key:
 	// that profile's runs are not verified. Read-only once the scheduler runs.
 	Acceptance map[string]*accept.Contract
+	// Tokens mints and holds the runs' tokens (ADR-0047 decision 5); nil, or a source with no
+	// keys, mints none.
+	Tokens *runauth.Source
+	// Usage reads the gateway's usage records by trace: the backstop (RunBackstop) and the
+	// confirmation of a budget refusal. nil: neither.
+	Usage UsageReader
+	// Fleet is the fleet stop's switches (ADR-0047 decision 11): while stopped nothing is admitted
+	// and every running run is cancelled; nil = no fleet stop.
+	Fleet *fleetstop.Switch
 	// Grants is the MCP grants catalog. A profile with a grants block needs it: such a job fails
 	// when it is nil. A profile with no grants block runs with the runner's own server set.
 	Grants *grants.Catalog
@@ -139,6 +153,9 @@ type Scheduler struct {
 	// admission instead of reading a free-slot count the first is about to spend.
 	admitMu sync.Mutex
 
+	// stopMu orders a stop's cancels against a start (fleet.go).
+	stopMu sync.Mutex
+
 	mu      sync.Mutex
 	running int
 	// requeues counts, by run id, how often a job went back to the queue because every backend
@@ -157,13 +174,21 @@ type Scheduler struct {
 	orphanErrLogged map[string]time.Time
 
 	counters counters
+	// backstop is the usage reader's state (budget.go).
+	backstop backstop
+	// noToken: agent keys already told why their runs get no token.
+	noToken sync.Map
 	// slugWarned: agent keys already warned of (SetProfiles).
 	slugWarned sync.Map
 }
 
 // runExec is one executor's entry in execs; its address identifies the executor.
 type runExec struct {
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
+	// byStop: the fleet stop cancelled this run.
+	byStop atomic.Bool
+	// watch is what the backstop judges the run by, set once by the executor; nil: nothing.
+	watch atomic.Pointer[watched]
 }
 
 // New checks cfg and returns its scheduler.
@@ -244,7 +269,7 @@ func (sch *Scheduler) CancelRun(runID string) bool {
 	e, ok := sch.execs[runID]
 	sch.mu.Unlock()
 	if ok {
-		e.cancel()
+		e.cancel(nil)
 	}
 	return ok
 }
@@ -305,6 +330,7 @@ func (sch *Scheduler) Tick(ctx context.Context) error { return sch.tick(ctx, ctx
 func (sch *Scheduler) tick(stop, ctx context.Context) error {
 	sch.sweepDeferredFinished()
 	sch.sweepOrphanedRuns()
+	sch.enforceStop()
 	if !sch.admitMu.TryLock() {
 		return nil
 	}
@@ -341,6 +367,10 @@ func keyOf(j *store.Job) heldKey {
 
 // admit is one pass's admission, under admitMu; each admitted job's goroutine is added to wg.
 func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error {
+	// Stopped: the queue is left as it is, its held duplicates and drains included.
+	if sch.stopped() {
+		return nil
+	}
 	full := sch.free() <= 0
 	if !full {
 		sch.reapStaleReservations()
@@ -371,66 +401,96 @@ func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error
 		if sch.free() <= 0 || stop.Err() != nil {
 			break
 		}
-		if !store.CanTransition(job.State, store.StateAdmitted) || sch.cfg.Pool.HoldsReservation(job.RunID) {
-			continue
+		if sch.stopped() {
+			break
 		}
-		prof, perr := sch.resolve(job.AgentKey)
-		reserved, ok := "", true
-		if perr == nil {
-			reserved, ok = sch.reserve(ctx, job, prof)
+		err := sch.admitOne(ctx, wg, job, newest)
+		if errors.Is(err, errFleetStopped) {
+			break
 		}
-		if !ok {
-			if sch.heldForHealth(prof) && newest[keyOf(job)].After(job.CreatedAt) {
-				sch.supersede(job)
-				continue
-			}
-			sch.noteWaitCause(job.RunID, sch.waitCause(job, prof))
-			continue
+		if err != nil {
+			return err
 		}
-		if err := sch.cfg.Store.UpdateState(job.RunID, job.State, store.StateAdmitted); err != nil {
-			sch.release(reserved, job.RunID)
-			return fmt.Errorf("admit %s: %w", job.RunID, err)
+	}
+	return nil
+}
+
+// admitOne admits job when there is room for it, its goroutine added to wg.
+func (sch *Scheduler) admitOne(ctx context.Context, wg *sync.WaitGroup, job *store.Job, newest map[heldKey]time.Time) error {
+	if !store.CanTransition(job.State, store.StateAdmitted) || sch.cfg.Pool.HoldsReservation(job.RunID) {
+		return nil
+	}
+	prof, perr := sch.resolve(job.AgentKey)
+	reserved, ok := "", true
+	if perr == nil {
+		reserved, ok = sch.reserve(ctx, job, prof)
+	}
+	if !ok {
+		if sch.heldForHealth(prof) && newest[keyOf(job)].After(job.CreatedAt) {
+			sch.unlessStopped(func() { sch.supersede(job) })
+			return nil
+		}
+		sch.noteWaitCause(job.RunID, sch.waitCause(job, prof))
+		return nil
+	}
+	// The fleet stop is checked again here, after the reservation's probes, which run outside its
+	// lock: a stop never waits on a network. The row moves and the run is listed as live under it.
+	var err error
+	var jobCtx context.Context
+	var cancel context.CancelCauseFunc
+	var entry *runExec
+	stopped := sch.unlessStopped(func() {
+		if err = sch.cfg.Store.UpdateState(job.RunID, job.State, store.StateAdmitted); err != nil {
+			return
 		}
 		sch.counters.admit()
-		jobCtx, cancel := context.WithCancel(ctx)
-		entry := &runExec{cancel: cancel}
+		jobCtx, cancel = context.WithCancelCause(ctx)
+		entry = &runExec{cancel: cancel}
 		// The one place running grows, and only under admitMu: that, and the free() check above
 		// under mu, is what makes Concurrency a hard cap. A second increment site would break it.
 		sch.mu.Lock()
 		sch.running++
 		sch.execs[job.RunID] = entry
 		sch.mu.Unlock()
-
-		wg.Add(1)
-		go func(j *store.Job, reserved string) {
-			defer wg.Done()
-			defer func() {
-				sch.mu.Lock()
-				sch.running--
-				owned := sch.execs[j.RunID] == entry
-				if owned {
-					delete(sch.execs, j.RunID)
-				}
-				sch.mu.Unlock()
-				cancel()
-				// A cancel that found this run live left its finished record to this executor;
-				// once out of execs no later cancel can, so emit any that is pending. A
-				// re-admitted executor owns the run now and emits on its own way out.
-				if owned {
-					sch.emitDeferredFinished(j.RunID)
-				}
-			}()
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					sch.failExecutorPanic(j.RunID, recovered)
-				}
-			}()
-			sch.execute(jobCtx, j, reserved)
-			if testHookExecuted != nil {
-				testHookExecuted(j.RunID)
-			}
-		}(job, reserved)
+	})
+	if stopped {
+		sch.release(reserved, job.RunID)
+		return errFleetStopped
 	}
+	if err != nil {
+		sch.release(reserved, job.RunID)
+		return fmt.Errorf("admit %s: %w", job.RunID, err)
+	}
+
+	wg.Add(1)
+	go func(j *store.Job, reserved string) {
+		defer wg.Done()
+		defer func() {
+			sch.mu.Lock()
+			sch.running--
+			owned := sch.execs[j.RunID] == entry
+			if owned {
+				delete(sch.execs, j.RunID)
+			}
+			sch.mu.Unlock()
+			cancel(nil)
+			// A cancel that found this run live left its finished record to this executor;
+			// once out of execs no later cancel can, so emit any that is pending. A
+			// re-admitted executor owns the run now and emits on its own way out.
+			if owned {
+				sch.emitDeferredFinished(j.RunID)
+			}
+		}()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				sch.failExecutorPanic(j.RunID, recovered)
+			}
+		}()
+		sch.execute(jobCtx, j, reserved)
+		if testHookExecuted != nil {
+			testHookExecuted(j.RunID)
+		}
+	}(job, reserved)
 	return nil
 }
 
@@ -492,8 +552,18 @@ func (sch *Scheduler) RunAdmitting(admit, jobs context.Context, interval time.Du
 	for {
 		select {
 		case <-admit.Done():
-			ticks.Wait()
-			return
+			// No more passes, but the fleet stop is enforced until the last job has ended: a
+			// stop file made during a shutdown's drain still ends the sessions.
+			ended := make(chan struct{})
+			go func() { ticks.Wait(); close(ended) }()
+			for {
+				select {
+				case <-ended:
+					return
+				case <-ticker.C:
+					sch.enforceStop()
+				}
+			}
 		case <-ticker.C:
 			if admit.Err() != nil {
 				continue
@@ -671,7 +741,9 @@ func (c *counters) admit() {
 	c.mu.Unlock()
 }
 
-func (c *counters) record(agent string, s store.State, attempts int) {
+// record counts one outcome; keepLast leaves the agent's latest outcome as it was (a run the
+// fleet stop ended says nothing about the agent, and must not hide an earlier failure).
+func (c *counters) record(agent string, s store.State, attempts int, keepLast bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.finished == nil {
@@ -681,7 +753,9 @@ func (c *counters) record(agent string, s store.State, attempts int) {
 	if c.last == nil {
 		c.last = map[string]LastFinish{}
 	}
-	c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
+	if !keepLast {
+		c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
+	}
 	if s == store.StateFailed {
 		if c.failed == nil {
 			c.failed = map[string]uint64{}

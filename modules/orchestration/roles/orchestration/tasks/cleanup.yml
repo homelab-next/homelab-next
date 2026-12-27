@@ -27,3 +27,23 @@
          | list }}
   loop_control:
     label: "{{ item.path | basename }}"
+
+# A rotated-out run key stays until the unit is up without it: a run that fails before that leaves
+# a unit and a configuration that still name the file.
+- name: Find the run key files on the host
+  ansible.builtin.find:
+    paths: "{{ orchestration_config_dir }}"
+    patterns: ["run-token-*.key", "run-usage.key"]
+  register: orchestration_run_key_files
+
+- name: No run key file the settings no longer name
+  no_log: true  # names the run key settings (RL011); no key is in it
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ orchestration_run_key_files.files | default([]) | map(attribute='path')
+       | reject('in', ['run-token-'] | product(orchestration_run_token_keys | map(attribute='kid') | map('string'))
+                      | map('join') | product(['.key']) | map('join')
+                      | product([orchestration_config_dir]) | map('reverse') | map('join', '/') | list
+                      + ([orchestration_config_dir ~ '/run-usage.key'] if orchestration_run_usage_gateway_url != '' else [])) | list }}

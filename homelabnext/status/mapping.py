@@ -65,6 +65,7 @@ source's error, exactly like a timeout, so one malformed source never touches an
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -698,15 +699,21 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
     The file has two mappings, each keyed by an id and holding its last pass and last failure:
 
     * ``guests``: one entry per guest, ``{name, last_verified?, snapshot?, last_failure?, failure?}``
-    * ``services``: one entry per application export the drill restored (X-07), same time fields
+    * ``services``: one entry per application export the drill restored (X-07), same time fields;
+      a service drill's record (kind ``service``) is the ``service`` member of its row's entry
 
-    One item per entry (``<guest id>`` / ``export:<app>``), with the age of ``last_verified``
+    One item per entry (``<guest id>`` / ``export:<app>`` /
+    ``service:<row>``), with the age of ``last_verified``
     against two limits from the mapping, ``warn_after_s`` (overdue: a drill due for its next run)
     and ``fail_after_s`` (stale: a drill older than the retention target, ADR-0042 "90 days");
     the mapper's defaults are those two (30 and 90 days).  A guest whose ``last_failure`` is newer
     than its ``last_verified``, or that has never verified (and is flagged as a drill target by
     a ``failure``), is ``fail``.  An entry that was never verified and has no failure is
     ``unknown`` (the drill has not touched it yet), so an empty record file does not read green.
+
+    ``mapping.rows`` (set by ``hnx status`` from the registry, not a registry key) names the rows with a
+    ``recovery`` block: one with no service record is ``warn``.  A time more than an hour ahead of
+    the hub's clock is ``fail``.
 
     ``value`` is the age in seconds of the last verified drill, so the hub dates the item.
     No dumped content is ever carried, as the records do not carry any; the summary names the
@@ -726,7 +733,17 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
         "fail_after_s": DRILL_FAIL_AFTER_S if fail_after is None else fail_after,
     }
     out: list[Draft] = []
-    for prefix, group in (("", guests), ("export:", services)):
+    # a service drill's record sits under its row's key, beside an export record of that name
+    nested = {
+        key: rec["service"]
+        for key, rec in (services.items() if isinstance(services, Mapping) else ())
+        if isinstance(rec, Mapping) and "service" in rec
+    }
+    if isinstance(services, Mapping):
+        services = {
+            k: v for k, v in services.items() if not (k in nested and set(v) == {"service"})
+        }
+    for prefix, group in (("", guests), ("export:", services), ("service:", nested)):
         if not isinstance(group, Mapping):
             continue
         for key in sorted(group):
@@ -735,6 +752,14 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             verified = row.get("last_verified")
             failed = row.get("last_failure")
             fail_t = parse_iso(str(failed)) if isinstance(failed, str) else None
+            times = [fail_t]
+            if isinstance(verified, str):
+                with contextlib.suppress(ValueError):  # an unreadable one is said below
+                    times.append(parse_iso(verified))
+            if any(t is not None and t - now > 3600 for t in times):
+                summary = "the drill record is dated in the future"
+                out.append(Draft(item, "fail", clean_summary(summary)))
+                continue
             if not isinstance(verified, str):
                 if fail_t is not None and row.get("failure"):
                     summary = f"never verified; last failure {age_text(now - fail_t)} ago: {str(row['failure'])[:160]}"
@@ -766,6 +791,11 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             if snap:
                 summary += f"; snapshot {snap}"
             out.append(Draft(item, state, clean_summary(summary), value=max(0, int(age))))
+    # the registry's stateful rows, which the hub puts in ``rows``: one never drilled is shown
+    for name in mapping.get("rows") or ():
+        if name not in nested:
+            item = clean_item(f"service:{name}", "drill")
+            out.append(Draft(item, "warn", "never drilled as a service"))
     return out
 
 

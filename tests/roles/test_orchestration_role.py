@@ -104,6 +104,7 @@ def vars_for(tmp: Path, binary: Path, **kw) -> dict:
         "orchestration_install_dir": str(tmp / "opt" / "hnx-orchestration"),
         "orchestration_config_dir": str(tmp / "etc" / "orchestration"),
         "orchestration_data_root": str(tmp / "var" / "orchestration"),
+        "orchestration_fleet_stop_dir": str(tmp / "etc" / "fleet-stop"),
         "orchestration_systemd_dir": str(tmp / "units"),
         "orchestration_manage_accounts": False,
         "orchestration_owner": USER,
@@ -201,6 +202,110 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     assert "EnvironmentFile" not in unit and "Slice=" not in unit
     again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_a_second_run_leaves_a_stopped_fleet_stopped(tmp_path):
+    """The switches by default, nothing stopped by default; a redeploy removes neither the stop file
+    nor the database that holds the stop flag (ADR-0047 decision 11)."""
+    # a stand-in whose check passes and whose db-status says the database is current
+    binary = Path(fake(tmp_path / "controller-src", "import sys\nsys.exit(0)\n"))
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc, var = tmp_path / "etc", tmp_path / "var" / "orchestration"
+    stops = etc / "fleet-stop"
+    assert oct(stops.stat().st_mode & 0o777) == "0o755" and list(stops.iterdir()) == []
+    cfg = yaml.safe_load((etc / "orchestration" / "controller.yaml").read_text())
+    assert cfg["fleet_stop_file"] == str(stops / "stop")
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    assert f"ReadOnlyPaths=-{stops}\n" in unit and str(stops) not in re.sub(
+        r"(?m)^(#|ReadOnlyPaths=).*$", "", unit
+    )
+    (stops / "stop").write_text("")
+    with contextlib.closing(sqlite3.connect(var / "controller.db")) as db, db:
+        db.execute("CREATE TABLE fleet_stop (id INTEGER PRIMARY KEY, since TEXT)")
+        db.execute("INSERT INTO fleet_stop VALUES (1, 'then')")
+    (var / "controller.db").chmod(0o600)
+    before = sha(var / "controller.db")
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout + again.stderr
+    assert (stops / "stop").is_file() and sha(var / "controller.db") == before
+
+
+@pytest.mark.parametrize("to", ["", "elsewhere"])
+def test_a_run_that_would_leave_a_stop_file_behind_is_refused(tmp_path, to):
+    binary = Path(fake(tmp_path / "controller-src", "import sys\nsys.exit(0)\n"))
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = tmp_path / "etc" / "orchestration" / "controller.yaml"
+    before = cfg.read_text()
+    (tmp_path / "etc" / "fleet-stop" / "stop").write_text("")
+    changed = {**v, "orchestration_fleet_stop_dir": to and str(tmp_path / "etc" / to)}
+    again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
+    assert again.returncode != 0 and "starts the fleet again" in " ".join(again.stdout.split())
+    assert cfg.read_text() == before
+    (tmp_path / "etc" / "fleet-stop" / "stop").unlink()
+    again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+
+
+def test_a_missing_stop_directory_is_not_made_again(tmp_path):
+    binary = Path(fake(tmp_path / "controller-src", "import sys\nsys.exit(0)\n"))
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    stops = tmp_path / "etc" / "fleet-stop"
+    stops.rmdir()
+    (tmp_path / "real").mkdir()
+    stops.symlink_to(tmp_path / "real")  # a link to a directory is there
+    linked = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert linked.returncode == 0, linked.stdout + linked.stderr
+    stops.unlink()
+    for changed in (v, {**v, "orchestration_fleet_stop_dir": ""}):
+        again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
+        assert again.returncode != 0 and "holds the fleet stopped" in " ".join(again.stdout.split())
+        assert not stops.exists()
+
+
+def test_a_stop_directory_the_service_user_cannot_reach_is_refused(tmp_path, binary):
+    v = vars_for(tmp_path, binary)
+    # `test -x` as the service user says no, as under a parent another role closed
+    (tmp_path / "shims").mkdir()
+    shims = Path(fake(tmp_path / "shims" / "test", "import sys\nsys.exit(1)\n")).parent
+    env = {**SECRETS, "PATH": f"{shims}:{os.environ['PATH']}"}
+    r = run_role(tmp_path, ROLE, "main", v, env=env)
+    out = " ".join(r.stdout.split())
+    assert r.returncode != 0 and "cannot reach" in out, r.stdout + r.stderr
+    assert not (tmp_path / "etc" / "orchestration" / "controller.yaml").exists()
+
+
+def test_only_an_install_makes_the_stop_directory():
+    tasks = Path(ROLE) / "tasks"
+    makes = [p.name for p in tasks.glob("*.yml") if "fleet_stop_dir.yml" in p.read_text()]
+    assert makes == ["main.yml"]
+    named = [
+        p.name
+        for p in tasks.glob("*.yml")
+        if 'path: "{{ orchestration_fleet_stop_dir }}"' in p.read_text()
+    ]
+    assert named == ["fleet_stop_dir.yml"]
+
+
+def test_the_role_takes_its_own_default_stop_directory(tmp_path, binary):
+    v = vars_for(tmp_path, binary)
+    del v["orchestration_fleet_stop_dir"]
+    r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(
+        tmp_path, ROLE, "validate", {**v, "orchestration_fleet_stop_dir": "/etc"}, env=SECRETS
+    )
+    assert r.returncode != 0, r.stdout
+
+
+@pytest.mark.parametrize("inside", ["config_dir", "data_root", "install_dir"])
+def test_a_stop_directory_a_deploy_rewrites_is_refused(tmp_path, binary, inside):
+    v = vars_for(tmp_path, binary)
+    v["orchestration_fleet_stop_dir"] = v[f"orchestration_{inside}"] + "/stop.d"
+    r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
+    assert r.returncode != 0, r.stdout
 
 
 def test_the_unit_joins_the_module_slice_when_the_play_sets_one(tmp_path, binary):
@@ -2497,3 +2602,26 @@ def test_upgrade_accepts_the_pinned_binary_only_to_migrate_and_only_when_a_migra
     (tmp_path / "status.rc").write_text("1")  # cannot tell: refused too
     r = up(orchestration_migrate=True)
     assert r.returncode != 0 and not record.exists()
+
+
+def stop_flag(db: Path) -> None:
+    with contextlib.closing(sqlite3.connect(db)) as con, con:
+        con.execute("CREATE TABLE fleet_stop (id INTEGER PRIMARY KEY, since TEXT)")
+        con.execute("INSERT INTO fleet_stop VALUES (1, 'then')")
+
+
+def test_a_restore_does_not_start_a_fleet_stopped_by_its_flag(tmp_path, binary):
+    v, var = exported(tmp_path, binary)
+    live = var / "controller.db"
+    stop_flag(live)
+    before = sha(live)
+    r = restore(tmp_path, v, var / "export")  # taken before the stop
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "this restore would start it" in out, out
+    assert sha(live) == before and not list(var.glob(".*.restore"))
+    assert not list(var.glob("controller.db.*"))
+    stop = tmp_path / "etc" / "fleet-stop" / "stop"
+    stop.write_text("")  # it holds through the restore
+    r = restore(tmp_path, v, var / "export")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "the stop file alone holds the fleet now" in r.stdout and stop.is_file()

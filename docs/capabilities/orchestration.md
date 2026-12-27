@@ -25,6 +25,7 @@ From the lock, `conformance/versions/orchestration.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -101,6 +102,12 @@ i. *Local-only jobs* (product feature `local-only`): `define(..., local_only=Tru
 j. *Listing runs* (product feature `list-runs`): `runs(state=None)` returns every submitted
    run exactly once (a repeated idempotency key adds none, a retry adds none), each in its
    current state; with `state` only the runs in that state.
+k. *Fleet stop* (product feature `fleet-stop`, ADR-0047 decision 11):
+   `FleetStop.stop` stops every run at once.  While stopped a submit raises an
+   `OrchestrationError` (the controller's 503 `fleet_stopped`), nothing is admitted from the queue, and every running run ends
+   `cancelled` within `cancel_grace_s` with its holds released; queued runs stay queued.
+   A second `stop` is no error, and a restart while stopped stays stopped.
+   `FleetStop.start` ends the stop: queued runs run and submits are accepted again.
 
 `shadow`, `constraints` and `local-only` are observed through
 `OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
@@ -121,6 +128,8 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `DefineOptions.define` | 1.0 |  |
 | `FaultInjection.kill` | 1.0 |  |
 | `FaultInjection.restart` | 1.0 |  |
+| `FleetStop.stop` | 1.1 |  |
+| `FleetStop.start` | 1.1 |  |
 | `OrchestrationFeatures.backends` | 1.0 |  |
 | `OrchestrationFeatures.placements` | 1.0 |  |
 | `OrchestrationFeatures.runs` | 1.0 |  |
@@ -291,6 +300,28 @@ def restart() -> None
 **Returns:** `None`
 
 The orchestrator restarts in place: durable state kept, workers and memory lost.
+
+### `FleetStop` (Protocol)
+
+Defined in [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py).
+
+Product feature `fleet-stop`: every run stopped at once, until `start`.
+
+#### `FleetStop.stop`
+
+```python
+def stop() -> None
+```
+
+**Returns:** `None`
+
+#### `FleetStop.start`
+
+```python
+def start() -> None
+```
+
+**Returns:** `None`
 
 ### `OrchestrationFeatures` (Protocol)
 
@@ -541,11 +572,22 @@ mapping (docs/orchestration-controller.md has the whole table):
 * `submit(..., priority=p)` (feature `priority`) -> the job's `priority` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with `ValueError`
   before it is sent, and without one the adapter's own `priority` (default 50) is sent.
-  `priority` is the only optional feature (`orchestration-features`) declared: the job API
-  reports neither the backend nor the lane an attempt ran on (`shadow`, `constraints`,
+  `priority` and `fleet-stop` are the only optional features (`orchestration-features`)
+  declared: the job API reports neither the backend nor the lane an attempt ran on (`shadow`, `constraints`,
   `local-only`) and has no list route (`list-runs`).  Its check needs a reported limit, which
   `capacity()` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* `stop` / `start` (feature `fleet-stop`) -> `POST /admin/fleet/stop` and `start`,
+  declared when `GET /admin/fleet` answers; a submit's `503 fleet_stopped` is
+  `OrchestrationError`.  The token needs the `admin` scope.
+* `budgets` (only with `usage_listen`, the loopback address the controller's `run_usage`
+  reads): the adapter plays the gateway's usage records.  A job body that raises
+  `BudgetSpent` gets a `run_budget_exhausted` record of its run's trace there, which is
+  the controller's typed signal; `define(..., max_runtime_s=n)` writes the profile's
+  `budgets`, and `failure` is the job's `failure_class`.
+* `trace` (only with `session_trace`, for a runner whose session spec carries the trace):
+  `trace` is the job's `trace_id` and `parent_trace_id`, `attempt_traces` what each
+  session told the handler host, `resubmit` a `POST /jobs` with `retry_of_run_id`.
 * `deadline` is not declared, so `deadline-expiry-frees-capacity` skips: the job API takes no
   per-run deadline.  The controller does end a job at its deadline (`failed`, failure class
   `deadline`), but that deadline is the pool's `runner.job_timeout_seconds` from the
@@ -613,11 +655,22 @@ mapping (docs/orchestration-controller.md has the whole table):
 * `submit(..., priority=p)` (feature `priority`) -> the job's `priority` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with `ValueError`
   before it is sent, and without one the adapter's own `priority` (default 50) is sent.
-  `priority` is the only optional feature (`orchestration-features`) declared: the job API
-  reports neither the backend nor the lane an attempt ran on (`shadow`, `constraints`,
+  `priority` and `fleet-stop` are the only optional features (`orchestration-features`)
+  declared: the job API reports neither the backend nor the lane an attempt ran on (`shadow`, `constraints`,
   `local-only`) and has no list route (`list-runs`).  Its check needs a reported limit, which
   `capacity()` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* `stop` / `start` (feature `fleet-stop`) -> `POST /admin/fleet/stop` and `start`,
+  declared when `GET /admin/fleet` answers; a submit's `503 fleet_stopped` is
+  `OrchestrationError`.  The token needs the `admin` scope.
+* `budgets` (only with `usage_listen`, the loopback address the controller's `run_usage`
+  reads): the adapter plays the gateway's usage records.  A job body that raises
+  `BudgetSpent` gets a `run_budget_exhausted` record of its run's trace there, which is
+  the controller's typed signal; `define(..., max_runtime_s=n)` writes the profile's
+  `budgets`, and `failure` is the job's `failure_class`.
+* `trace` (only with `session_trace`, for a runner whose session spec carries the trace):
+  `trace` is the job's `trace_id` and `parent_trace_id`, `attempt_traces` what each
+  session told the handler host, `resubmit` a `POST /jobs` with `retry_of_run_id`.
 * `deadline` is not declared, so `deadline-expiry-frees-capacity` skips: the job API takes no
   per-run deadline.  The controller does end a job at its deadline (`failed`, failure class
   `deadline`), but that deadline is the pool's `runner.job_timeout_seconds` from the
