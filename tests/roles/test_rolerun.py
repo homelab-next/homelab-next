@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def _not_under_xdist(monkeypatch):
     """These tests state the serial arithmetic whatever runs them (``-n`` sets the real figure)."""
     monkeypatch.setattr(rolerun, "XDIST_WORKERS", 1)
+    monkeypatch.setattr(rolerun, "XDIST_WHOLE_FILES", True)
 
 
 @pytest.mark.parametrize(
