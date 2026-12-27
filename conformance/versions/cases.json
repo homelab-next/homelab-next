@@ -730,8 +730,8 @@
       },
       "patches": [
         {
-          "patch": 1,
-          "suite_digest": "4e54c0975d30e3f4d1ac238e16153455c91abf6da6572dcbafc1822b925738ef",
+          "patch": 0,
+          "suite_digest": "29a682485f80c4e161df013bdb3c8016dd9d86ceb604b1190b4685fb20ea206e",
           "closure": [
             "conformance.fakes.case_store",
             "conformance.fakes.portable",

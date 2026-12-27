@@ -34,7 +34,7 @@ SUITE = Suite(
     "records",
     "validated proposals in one agent lane; operator-only approve/deny/complete moves",
     "conformance.protocols.records:RecordsTarget",
-    version="1.1.1",
+    version="1.1.0",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
