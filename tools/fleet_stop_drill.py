@@ -587,7 +587,8 @@ class Drill:
     # ---------------------------------------------------------------- in flight, control, stop
     def approved_record(self) -> str:
         """The proposal the restart carries out: filed by the agent, approved as the user that
-        owns the broker's records tree."""
+        owns the broker's records tree.  A run with one user id has no approval relay, so
+        both kinds of run use the command line, past the broker that serves the tree."""
         note = {"title": "Restart web for the drill", "risk": "low", "rollback": "none needed"}
         reply = self.broker_ask(
             "call", action="proposal.file", params={"note": note, "slug": "drill-restart"}
@@ -598,7 +599,7 @@ class Drill:
         root = self.broker_state / "lanes" / "records"  # the broker's default data root
         self._run_checked(
             [sys.executable, "-m", "homelabnext.cli", "records", "decide", "approve", name,
-             "--root", str(root), "--by", "sso:operator-one"],
+             "--root", str(root), "--by", "sso:operator-one", "--break-glass"],
             **owner,
         )  # fmt: skip
         return name
