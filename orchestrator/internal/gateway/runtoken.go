@@ -188,6 +188,7 @@ func (s *Server) logRunsFull(lines []refusalLine) {
 func (s *Server) LogPendingRefusals() {
 	s.logRunRefusals(s.runRefusals.rest())
 	s.logRunsFull(s.runsFull.rest())
+	s.logFleetRefusals(s.fleetRefusals.rest())
 }
 
 // admitRunOrRefuse is admitRun with the refusal written and logged.

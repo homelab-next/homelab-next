@@ -392,6 +392,44 @@ TWO_TOOL_CALLS = "hnx-two-tool-calls"
 
 
 @dataclass(frozen=True)
+class FleetReply:
+    """One chat call's answer, feature ``fleet-stop``: the status and, of a refusal, its code."""
+
+    status: int
+    code: str
+
+
+@runtime_checkable
+class FleetStopGateway(Protocol):
+    """Feature ``fleet-stop``: a gateway that can be stopped (ADR-0047 decision 11).  The checks
+    **stop the gateway under test** and start it again with the admin key, so a target claims the
+    feature only for a gateway nothing depends on."""
+
+    def fleet_health(self) -> Mapping[str, Any]:
+        """The health document: ``fleet_stopped``, and while stopped ``scope`` and ``held_by``."""
+        ...
+
+    def fleet_stop(self, scope: str) -> int:
+        """Stop with the stop key at ``scope`` (``agents`` or ``all``); the HTTP status."""
+        ...
+
+    def fleet_start(self, who: str) -> int:
+        """Start with the key of ``who`` (``admin`` or ``stop-key``); the HTTP status."""
+        ...
+
+    def fleet_call(self, who: str) -> FleetReply:
+        """One chat call, carrying no run token, on a key of ``who``: ``agent`` (a profile's, or
+        one that requires a run token), ``optional`` (``run_binding: optional``), ``service`` or
+        ``stop-key``."""
+        ...
+
+    def fleet_read(self, who: str) -> int:
+        """The status of an operator's read with the key of ``who`` (``admin`` or
+        ``telemetry``)."""
+        ...
+
+
+@dataclass(frozen=True)
 class TracedCall:
     """What one served chat call left behind, feature ``trace-context``: the ``traceparent``
     values of each request the inference server behind the gateway received for it, and the turn

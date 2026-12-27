@@ -39,6 +39,11 @@ admin key, plus the three methods of feature ``gateway``
   inference server received for it, read from that server
   (``HNX_ENDPOINT_<UPSTREAM_CAPABILITY>``).  Tokens are signed with ``run_key``.
 
+* ``fleet_*()`` (feature ``fleet-stop``, ADR-0047 decision 11) - **they stop the gateway under
+  test** with ``fleet_stop_key`` and start it with the admin key: claim the feature only for a
+  gateway nothing depends on.  The agent's key is ``run_required_key``, the service key
+  ``tlp_sender_key``.
+
 ``embed_model`` names the embedding role the embeddings checks call (default: ``model``).
 
 Keys are ``secret:`` references, read from ``HNX_SECRET_<NAME>`` at every call (never held).
@@ -62,6 +67,7 @@ from typing import Any
 from conformance.protocols.inference import (
     TWO_TOOL_CALLS,
     BudgetedCall,
+    FleetReply,
     TracedCall,
     budget_request,
 )
@@ -126,6 +132,7 @@ class GatewayTarget(OpenAICompat):
         failover_model: str | None = None,
         failover_served: str | None = None,
         telemetry_key: str | None = None,
+        fleet_stop_key: str | None = None,
         turn_model: str | None = None,
         clock: Callable[[], float] = time.time,
         run_keys: RunKeys | None = None,
@@ -149,6 +156,7 @@ class GatewayTarget(OpenAICompat):
         self._failover = failover_model
         self._failover_served = failover_served
         self._telemetry = telemetry_key
+        self._fleet_stop = fleet_stop_key
         self._turn_model = turn_model or model
         self._turns: tuple | None = None
         self._clock = clock
@@ -350,6 +358,53 @@ class GatewayTarget(OpenAICompat):
         seen = self._upstream(tag, "traceparents")
         return TracedCall(tuple(tuple(v) for v in seen), tuple(turns))
 
+    # -- feature fleet-stop (ADR-0047 decision 11): these stop the gateway under test --------
+
+    def _fleet_env(self, who: str) -> str:
+        run = self._runs()
+        if self._fleet_stop is None or self._tlp is None:
+            raise AdapterConfigError("feature fleet-stop needs fleet_stop_key and tlp_sender_key")
+        return {
+            "admin": self._key_env,
+            "telemetry": secret_env_name(str(self._telemetry)),
+            "stop-key": self._fleet_stop,
+            "service": self._tlp[0],
+            "agent": run.callers["required"][0],
+            "optional": run.callers["optional"][0],
+        }[who]
+
+    def fleet_health(self) -> dict[str, Any]:
+        with safe_urlopen(
+            urllib.request.Request(self._url + "/healthz"), timeout=self._timeout
+        ) as resp:
+            return json.loads(resp.read(1 << 16))
+
+    def fleet_stop(self, scope: str) -> int:
+        # not post_fields: it sends the path without its query, and the scope is in it
+        try:
+            with self._keyed(self._fleet_env("stop-key"))._request(
+                f"/admin/fleet/stop?scope={scope}", {}
+            ) as resp:
+                return resp.status
+        except InferenceError as exc:
+            return exc.status or 0
+
+    def fleet_start(self, who: str) -> int:
+        return self._keyed(self._fleet_env(who)).post_fields("/admin/fleet/start", {}, [])[0]
+
+    def fleet_call(self, who: str) -> FleetReply:
+        body = {"model": self._turn_model, "messages": _TURN_PROMPT}
+        client = self._keyed(self._fleet_env(who))
+        status, _, raw = client.post_fields("/v1/chat/completions", body, [])
+        return FleetReply(status, str(error_object(status, raw).get("code", "")))
+
+    def fleet_read(self, who: str) -> int:
+        try:
+            self._keyed(self._fleet_env(who))._json("/v1/usage?start=0&end=1")
+        except InferenceError as exc:
+            return exc.status or 0
+        return 200
+
     def _keyed(self, env: str) -> OpenAICompat:
         """A client on the key held in ``env``, read at every call."""
         read = header_secret(env)
@@ -397,6 +452,7 @@ def make(
     failover_served: str | None = None,
     telemetry_key: str | None = None,
     turn_model: str | None = None,
+    fleet_stop_key: str | None = None,
     run_key: str | None = None,
     run_kid: str | None = None,
     run_required_key: str | None = None,
@@ -477,4 +533,5 @@ def make(
         telemetry_key=telemetry_key,
         turn_model=turn_model,
         run_keys=run_keys,
+        fleet_stop_key=secret_env_name(fleet_stop_key) if fleet_stop_key else None,
     )

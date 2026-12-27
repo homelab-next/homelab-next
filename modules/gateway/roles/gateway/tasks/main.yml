@@ -11,6 +11,45 @@
 - name: Refuse a key that is missing or not in its form before anything is written
   ansible.builtin.include_tasks: credentials.yml
 
+- name: A stop key comes with a stop file
+  ansible.builtin.assert:
+    that: gateway_config.fleet_stop_key_env is not defined or gateway_fleet_stop_dir != ''
+    quiet: true
+    fail_msg: >-
+      gateway: the spec has a fleet_stop key and gateway_fleet_stop_dir is empty: every point of the
+      fleet stop has a stop file as well as its routes (set it, /etc/hnx-fleet-stop)
+
+- name: Refuse to start a stopped fleet again
+  ansible.builtin.include_tasks: fleet_stop_kept.yml
+
+# Root-owned: the gateway (another user, the directory mounted read only) cannot write it, and only
+# the directory is managed, so a stop file in it stays through every deploy. Only this file creates
+# it, and only on a first install (fleet_stop_kept.yml); the backup, export and restore hooks never do.
+- name: Create the fleet stop's directory
+  ansible.builtin.file:
+    path: "{{ gateway_fleet_stop_dir }}"
+    state: directory
+    owner: "{{ gateway_owner }}"
+    mode: "0755"
+  when: gateway_fleet_stop_dir != ''
+
+# the container's user is neither the owner nor in the group of the directory
+- name: Look at the fleet stop's directory
+  ansible.builtin.stat:
+    path: "{{ gateway_fleet_stop_dir }}"
+    follow: true  # a link to a directory is one
+  register: gateway_stop_dir
+  when: gateway_fleet_stop_dir != '' and not ansible_check_mode
+
+- name: Refuse a fleet stop directory the service cannot reach
+  ansible.builtin.assert:
+    that: gateway_stop_dir.stat.isdir and gateway_stop_dir.stat.roth and gateway_stop_dir.stat.xoth
+    quiet: true
+    fail_msg: >-
+      gateway: the service's user cannot reach {{ gateway_fleet_stop_dir }} (it needs mode 0755),
+      which would read as stopped
+  when: gateway_fleet_stop_dir != '' and not ansible_check_mode
+
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
@@ -55,6 +94,7 @@
     compose_app_network_subnet: "{{ gateway_app.compose_app_network_subnet }}"
     compose_app_spec: "{{ gateway_app.compose_app_spec }}"
     compose_app_secret_env: "{{ {'gateway': gateway_secret_values} }}"
+    compose_app_bind_extra: "{{ gateway_app.compose_app_bind_extra | default([]) }}"
   no_log: true
 
 # The gateway reads its configuration and its keys once, at start; a new file or a rotated key
@@ -79,3 +119,19 @@
   delay: 2
   changed_when: false
   when: gateway_start | bool and gateway_wait_ready | bool and not ansible_check_mode
+
+# the proof from inside the container: a stop file it cannot look for holds with another reason
+- name: The gateway can read its stop file's directory
+  ansible.builtin.uri:
+    url: "http://{{ gateway_bind }}:{{ gateway_port | int }}/healthz"
+    return_content: true
+    timeout: "{{ gateway_health_timeout | int }}"
+  register: gateway_stop_health
+  changed_when: false
+  failed_when: >-
+    gateway_stop_health.status != 200 or gateway_stop_health.json.fleet_stopped is not defined or
+    gateway_stop_health.json.held_by | default([]) | selectattr('switch', 'equalto', 'stop-file')
+    | rejectattr('reason', 'equalto', 'set') | list | length > 0
+  when: >-
+    gateway_fleet_stop_dir != '' and gateway_start | bool and gateway_wait_ready | bool and
+    not ansible_check_mode

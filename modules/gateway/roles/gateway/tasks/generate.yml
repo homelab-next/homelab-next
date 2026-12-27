@@ -79,7 +79,8 @@
     gateway_caller_envs: >-
       {{ ([gateway_config.admin_key_env]
           + (gateway_config['keys'] | map(attribute='key_env') | list)
-          + ([gateway_config.telemetry_reader.key_env] if gateway_config.telemetry_reader | default(none) else []))
+          + ([gateway_config.telemetry_reader.key_env] if gateway_config.telemetry_reader | default(none) else [])
+          + ([gateway_config.fleet_stop_key_env] if gateway_config.fleet_stop_key_env is defined else []))
          | unique | list }}
   tags: [readiness]
 

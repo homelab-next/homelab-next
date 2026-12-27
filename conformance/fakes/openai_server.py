@@ -407,6 +407,9 @@ class FakeOpenAIServer:
                 verdict = server.gate(self.headers, path, model)
                 if verdict is None:
                     return False
+                if isinstance(verdict[1], dict):  # an error object, sent as it is
+                    self._send(verdict[0], {"error": verdict[1]})
+                    return True
                 self._error(*verdict, "gateway_admission")
                 return True
 

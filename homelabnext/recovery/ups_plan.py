@@ -15,8 +15,9 @@ The rules, where the inputs could be read two ways:
   other; a host with no row stops first.  Hosts with the same place form one wave.
 * The host that runs a UPS's monitor is named by the operator (``--monitor UPS=HOST``); the site
   does not say where the cable is.  It is last, in its own wave.
-* A fleet-stop point is a registry row of capability ``orchestration`` (the only point with a stop
-  file so far), or one named with ``--stop-point MACHINE=PATH``.  A point inside a VM or container
+* A fleet-stop point is a registry row of capability ``orchestration`` (a gateway's or a
+  broker's stop file is there only where the site sets its directory, which the registry does not
+  say), or one named with ``--stop-point MACHINE=PATH``.  A point inside a VM or container
   gets a stop-only member: its runner creates the file and shuts nothing down.
 * A missing ``power`` section, a power problem, an unknown machine, a UPS with hosts and no
   monitor, and a cycle in the start graph are refused.
@@ -40,7 +41,10 @@ BY_HAND = (
     "After power returns the operator removes each stop file by hand, as root on that machine, and "
     "starts the fleet. Nothing in this plan removes a stop file or starts anything."
 )
-NO_STOP_FILE_YET = "the gateway and the broker have no stop file yet, so no plan creates one"
+NO_STOP_FILE_YET = (
+    "no plan finds a gateway's or a broker's fleet-stop point by itself: name its host with "
+    "--stop-point"
+)
 
 
 class PlanError(ValueError):

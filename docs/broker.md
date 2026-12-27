@@ -322,7 +322,8 @@ whose proposal has text.
 ## Fleet stop
 
 The broker's part of ADR-0047 decision 11; the controller's is in
-[orchestration-controller.md](orchestration-controller.md#fleet-stop), with `hnx fleet`.
+[orchestration-controller.md](orchestration-controller.md#fleet-stop), with `hnx fleet`, and the
+gateway's in [llm-gateway.md](llm-gateway.md#fleet-stop).
 
 **While stopped** every request of an agent principal is refused `fleet-stopped`, right after the
 peer is known: before the refusal limit, the call rate, any other check, an approval or a handler.

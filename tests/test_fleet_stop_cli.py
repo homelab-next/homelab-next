@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx fleet`` (ADR-0047 decision 11) against a stand-in controller on loopback."""
+"""``hnx fleet`` (ADR-0047 decision 11) against a stand-in controller or gateway on loopback."""
 
 from __future__ import annotations
 
@@ -24,15 +24,21 @@ class Stub:
         self.stop_file = False
         self.broken_stop = False
         self.unstored = False
+        self.scope = ""  # a gateway's; "" as the controller, which reports none
+        self.narrow = False
+        self.old = False  # a release, or a set-up, with no fleet stop
         self.requests: list[tuple[str, str]] = []
 
     def state(self) -> dict:
+        if self.old:
+            return {"status": "ok"}
         held = [{"switch": "stop-file", "reason": "set"}] if self.stop_file else []
         if self.flag:
             held.append({"switch": "stop-flag", "reason": "set"})
         elif self.unstored:
             held.append({"switch": "stop-flag", "reason": "the stop could not be stored"})
-        return {"status": "ok", "fleet_stopped": bool(held), "held_by": held}
+        scope = {"scope": self.scope} if self.scope and held else {}
+        return {"status": "ok", "fleet_stopped": bool(held), "held_by": held, **scope}
 
 
 @contextlib.contextmanager
@@ -54,13 +60,18 @@ def serve(stub: Stub) -> Iterator[str]:
 
         def do_POST(self) -> None:
             stub.requests.append((self.command, self.path))
+            if stub.old:
+                return self._answer(404)
             token = self.headers.get("Authorization", "").removeprefix("Bearer ")
-            start = self.path == "/admin/fleet/start"
+            path, _, query = self.path.partition("?")
+            start = path == "/admin/fleet/start"
             if token not in ((ADMIN,) if start else (ADMIN, STOP)):
                 return self._answer(403)
             if stub.broken_stop:
                 return self._answer(500)
             stub.flag = not start
+            if stub.scope and not stub.narrow:
+                stub.scope = "all" if query == "scope=all" else "agents"
             return self._answer(200)
 
     server = ThreadingHTTPServer(("127.0.0" + ".1", 0), H)
@@ -104,8 +115,9 @@ def test_stop_start_status(tmp_path, capsys):
         assert code == 0 and "controller: running" in text
         code, text = run(capsys, "stop", "--config", cfg)
         assert code == 0 and "controller: stopped (stop-flag: set)" in text and stub.flag
-        assert "gateway: not covered yet" in text and "broker: not listed" in text
-        assert "fleet as a whole is not covered" in text
+        assert "gateway: not listed" in text and "broker: not listed" in text
+        assert "Nothing is known about the gateway and the broker." in text
+        assert "Every point" not in text
         code, text = run(capsys, "start", "--config", cfg)
         assert code == 0 and "controller: running" in text and not stub.flag
 
@@ -138,14 +150,56 @@ def test_a_stop_that_did_not_happen_exits_non_zero_with_the_hand_way(
     assert "sudo touch /etc/hnx-fleet-stop/stop" in text
 
 
-def test_a_listed_point_with_no_stop_is_never_reported_stopped(tmp_path, capsys):
+def test_scope_all_is_not_done_without_a_gateway(tmp_path, capsys):
     stub = Stub()
     with serve(stub) as url:
-        cfg = config(tmp_path, url, gateway={"url": "https://gateway.example.com"})
-        code, text = run(capsys, "stop", "--config", cfg)
-        assert code == 1 and "gateway: not covered yet: it has no stop (listed)" in text
         code, text = run(capsys, "stop", "--scope", "all", "--config", config(tmp_path, url))
-        assert code == 1 and "--scope all NOT DONE" in text and stub.flag
+    assert code == 1 and "--scope all NOT DONE" in text and stub.flag
+
+
+def both(tmp_path, controller_url: str, gateway_url: str) -> str:
+    admin = tmp_path / "admin-token"
+    return config(
+        tmp_path,
+        controller_url,
+        gateway={"url": gateway_url, "token_env": "T_STOP", "start_token_file": str(admin)},
+    )
+
+
+@pytest.mark.parametrize("scope", ["agents", "all"])
+def test_the_gateway_is_stopped_and_started_with_the_controller(tmp_path, capsys, scope):
+    controller, gateway = Stub(), Stub()
+    gateway.scope = "agents"
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        cfg = both(tmp_path, c_url, g_url)
+        code, text = run(capsys, "stop", "--scope", scope, "--config", cfg)
+        assert code == 0 and f"gateway: stopped (stop-flag: set), scope {scope}" in text
+        assert ("GET", "/healthz") in gateway.requests and ("GET", "/health") in controller.requests
+        query = "?scope=all" if scope == "all" else ""
+        assert ("POST", "/admin/fleet/stop" + query) in gateway.requests
+        assert ("POST", "/admin/fleet/stop") in controller.requests
+        code, text = run(capsys, "start", "--config", cfg)
+        assert code == 0 and "gateway: running" in text and not gateway.flag
+
+
+def test_a_gateway_that_kept_the_narrow_scope_is_not_stopped(tmp_path, capsys):
+    controller, gateway = Stub(), Stub()
+    gateway.scope, gateway.narrow = "agents", True
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        cfg = both(tmp_path, c_url, g_url)
+        code, text = run(capsys, "stop", "--scope", "all", "--config", cfg)
+    assert code == 1 and "gateway: NOT STOPPED for every key" in text
+    assert "agents' keys only" in text
+
+
+def test_an_unreachable_gateway_fails_the_stop_with_the_hand_way(tmp_path, capsys):
+    controller, gateway = Stub(), Stub()
+    with serve(gateway) as g_url:
+        pass
+    with serve(controller) as c_url:
+        code, text = run(capsys, "stop", "--config", both(tmp_path, c_url, g_url))
+    assert code == 1 and "gateway: NOT STOPPED" in text and controller.flag
+    assert "sudo touch /etc/hnx-fleet-stop/stop" in text
 
 
 def test_no_credential_goes_over_plaintext_to_another_host(tmp_path, capsys, monkeypatch):
@@ -160,7 +214,7 @@ def test_no_credential_goes_over_plaintext_to_another_host(tmp_path, capsys, mon
     "doc",
     [
         "points: {}",
-        "points: {gateway: {url: 'https://gateway.example.com'}}",
+        "points: {broker: {url: 'https://broker.example.com'}}",
         "points: {controler: {url: 'https://orchestrator.example.com'}}",
         "points: {controller: {url: 'https://orchestrator.example.com', token: abc}}",
         "points: {controller: {url: 'ftp://orchestrator.example.com'}}",
@@ -187,6 +241,28 @@ def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path,
     else:
         assert code == 1 and "NOT STORED" in text
         assert "sudo touch /etc/hnx-fleet-stop/stop" in text
+
+
+def test_a_wider_scope_that_was_not_stored_fails_beside_a_stop_file(tmp_path, capsys):
+    """The stop file keeps the agents' keys over a restart, not a service's."""
+    controller, gateway = Stub(), Stub()
+    gateway.scope, gateway.broken_stop, gateway.stop_file = "all", True, True
+    gateway.unstored = True
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        code, text = run(capsys, "stop", "--scope", "all", "--config", both(tmp_path, c_url, g_url))
+    assert code == 1 and "gateway: NOT STORED" in text
+
+
+@pytest.mark.parametrize("cmd", ["stop", "start", "status"])
+def test_a_gateway_with_no_fleet_stop_is_told_apart(tmp_path, capsys, cmd):
+    controller, gateway = Stub(), Stub()
+    gateway.old = True
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        code, text = run(capsys, cmd, "--config", both(tmp_path, c_url, g_url))
+    assert code == 1 and "this gateway has no fleet stop" in text
+    gateway_text = text[text.index("gateway:") :]
+    assert "sudo touch" not in gateway_text
+    assert ("stop its service" in gateway_text) == (cmd == "stop")
 
 
 # -- the broker, on its socket ------------------------------------------------------------------
@@ -224,7 +300,7 @@ def broker(monkeypatch):
     return stub
 
 
-def both(tmp_path, url: str, **broker_cfg: str) -> str:
+def with_broker(tmp_path, url: str, **broker_cfg: str) -> str:
     point = {"socket": "/run/hnx-broker/broker.sock", "approver": APPROVER, **broker_cfg}
     return config(tmp_path, url, broker=point)
 
@@ -232,7 +308,7 @@ def both(tmp_path, url: str, **broker_cfg: str) -> str:
 def test_stop_and_start_reach_the_broker_too(tmp_path, capsys, broker):
     stub = Stub()
     with serve(stub) as url:
-        cfg = both(tmp_path, url)
+        cfg = with_broker(tmp_path, url)
         code, text = run(capsys, "stop", "--config", cfg)
         assert code == 0 and "broker: stopped (stop-flag: set)" in text and broker.stub.flag
         person = {"issuer": "sso", "subject": "operator-one"}
@@ -248,7 +324,7 @@ def test_a_broker_that_is_not_stopped_fails_the_command(tmp_path, capsys, broker
     broker.error = error
     stub = Stub()
     with serve(stub) as url:
-        code, text = run(capsys, "stop", "--config", both(tmp_path, url))
+        code, text = run(capsys, "stop", "--config", with_broker(tmp_path, url))
     assert code == 1 and stub.flag, "the controller is stopped whatever the broker does"
     assert "broker: NOT STOPPED" in text and f"sudo touch {fleet_stop.STOP_FILE}" in text
     assert "systemctl stop hnx-broker" in text
@@ -275,7 +351,7 @@ def test_a_broker_alone_may_be_listed(tmp_path, capsys, broker):
 )
 def test_a_broker_point_that_cannot_be_asked_is_refused(tmp_path, capsys, cfg):
     code, text = run(
-        capsys, "stop", "--config", both(tmp_path, "https://orchestrator.example.com", **cfg)
+        capsys, "stop", "--config", with_broker(tmp_path, "https://orchestrator.example.com", **cfg)
     )
     assert code == 2 and "broker" in text
 
@@ -290,7 +366,7 @@ def test_a_start_the_broker_refused_fails_though_it_reads_as_running(tmp_path, c
 
     broker.request = request
     with serve(Stub()) as url:
-        code, text = run(capsys, "start", "--config", both(tmp_path, url))
+        code, text = run(capsys, "start", "--config", with_broker(tmp_path, url))
     assert code == 1 and "broker: running; the start request failed" in text
 
 
@@ -302,7 +378,55 @@ def test_status_fails_for_an_unreachable_point_and_names_what_is_not_listed(
     path.write_text(yaml.safe_dump({"points": {"broker": point}}))
     code, text = run(capsys, "status", "--config", str(path))
     assert code == 0 and "controller: not listed" in text
-    assert "gateway: not covered yet: it has no stop (not listed)" in text
+    assert "gateway: not listed, so nothing was asked of it" in text
     broker.error = "transport-error"
     code, text = run(capsys, "status", "--config", str(path))
     assert code == 1 and "broker: UNKNOWN: not reached" in text
+
+
+# -- the three points together ------------------------------------------------------------------
+
+
+def three(tmp_path, controller_url: str, gateway_url: str) -> str:
+    admin = tmp_path / "admin-token"
+    return config(
+        tmp_path,
+        controller_url,
+        gateway={"url": gateway_url, "token_env": "T_STOP", "start_token_file": str(admin)},
+        broker={"socket": "/run/hnx-broker/broker.sock", "approver": APPROVER},
+    )
+
+
+@pytest.mark.parametrize("scope", ["agents", "all"])
+def test_three_listed_points_all_stopped_say_so(tmp_path, capsys, broker, scope):
+    controller, gateway = Stub(), Stub()
+    gateway.scope = "agents"
+    with serve(controller) as c_url, serve(gateway) as g_url:
+        cfg = three(tmp_path, c_url, g_url)
+        code, text = run(capsys, "stop", "--scope", scope, "--config", cfg)
+        assert code == 0 and controller.flag and gateway.flag and broker.stub.flag
+        assert "Every point reports stopped." in text and "finish by themselves" in text
+        assert "Nothing is known" not in text and gateway.scope == scope
+        code, text = run(capsys, "status", "--config", cfg)
+        assert code == 0 and "Every point answered." in text
+        code, text = run(capsys, "start", "--config", cfg)
+        assert code == 0 and "Every point reports running." in text
+
+
+def test_a_point_that_is_not_listed_is_named_and_nothing_is_claimed(tmp_path, capsys, broker):
+    with serve(Stub()) as url:
+        code, text = run(capsys, "stop", "--config", with_broker(tmp_path, url))
+    assert code == 0 and "broker: stopped" in text
+    assert "gateway: not listed, so nothing was asked of it" in text
+    assert "Nothing is known about the gateway." in text and "Every point" not in text
+
+
+def test_the_broker_is_stopped_though_the_gateway_is_unreachable(tmp_path, capsys, broker):
+    with serve(Stub()) as g_url:
+        pass
+    controller = Stub()
+    with serve(controller) as c_url:
+        code, text = run(capsys, "stop", "--config", three(tmp_path, c_url, g_url))
+    assert code == 1 and controller.flag and broker.stub.flag
+    assert "broker: stopped (stop-flag: set)" in text and "gateway: NOT STOPPED" in text
+    assert "Every point" not in text and "Nothing is known" not in text
