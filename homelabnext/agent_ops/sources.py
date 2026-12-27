@@ -70,9 +70,19 @@ class Sources:
             allow_plaintext=gateway.get("allow_plaintext", False) is True,
         )
 
-    def usage(self, since: datetime, until: datetime) -> list[dict[str, Any]]:
+    def usage(
+        self, since: datetime, until: datetime, skipped: list[int] | None = None
+    ) -> list[dict[str, Any]]:
+        """The records of the window. ``skipped`` gets each reply's ``lines_skipped``."""
+
+        def note(doc: Any) -> None:
+            if skipped is not None:
+                if type(doc.get("lines_skipped")) is not int:
+                    raise NotMeasured("the gateway's usage reply does not say its lines_skipped")
+                skipped.append(doc["lines_skipped"])
+
         # an empty tag is every record
-        return list(self.reader.records(since.timestamp(), until.timestamp(), ""))
+        return list(self.reader.records(since.timestamp(), until.timestamp(), "", note))
 
     def _get(self, url: str, what: str, ca_file: str | None, bearer: str = "") -> Any:
         req = urllib.request.Request(url, method="GET")
@@ -90,21 +100,17 @@ class Sources:
         )
 
     def health(self) -> dict[str, Any]:
-        """What the gateway's ``/healthz`` says of its usage log: ``dropped``, ``dropped_at``,
-        ``written_through`` and ``skipped`` (see docs/gateway.md, "Usage records")."""
+        """What the gateway's ``/healthz`` says of its usage log: ``dropped``, ``dropped_at``
+        and ``written_through`` (see docs/gateway.md, "Usage records")."""
         url = self.reader.url.removesuffix("/v1/usage") + "/healthz"
         doc = self._get(url, "the gateway's health", self.cfg.gateway.get("ca_file"))
-        counts = {}
-        for name in ("usage_records_dropped", "usage_lines_skipped"):
-            value = doc.get(name) if isinstance(doc, dict) else None
-            if type(value) is not int:
-                raise NotMeasured(f"the gateway's health holds no {name}")
-            counts[name] = value
+        dropped = doc.get("usage_records_dropped") if isinstance(doc, dict) else None
+        if type(dropped) is not int:
+            raise NotMeasured("the gateway's health holds no usage_records_dropped")
         return {
-            "dropped": counts["usage_records_dropped"],
+            "dropped": dropped,
             "dropped_at": when(doc.get("usage_last_dropped")),
             "written_through": when(doc.get("usage_written_through")),
-            "skipped": counts["usage_lines_skipped"],
         }
 
     def _controller(self, path: str) -> Any:
@@ -192,7 +198,8 @@ class Sources:
         )
         # the watermark before the read, the counters after it: a loss in between is counted
         before = self.health()
-        usage = self.usage(first, now)
+        skipped: list[int] = []
+        usage = self.usage(first, now, skipped)
         after = self.health()
         spans = lake.query(
             "SELECT trace_id, run_id, kind, started_at FROM spans WHERE started_at >= :since "
@@ -208,7 +215,7 @@ class Sources:
             dropped=after["dropped"],
             dropped_at=after["dropped_at"],
             written_through=before["written_through"],
-            # counted on every read: what rose during this one, or a restart during it
-            skipped=abs(after["skipped"] - before["skipped"]),
+            # every page's range ends at ``now``: the first one's count holds the others'
+            skipped=max(skipped, default=0),
             profiles=self.profiles(),
         )

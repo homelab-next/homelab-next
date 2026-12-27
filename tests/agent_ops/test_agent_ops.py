@@ -304,7 +304,7 @@ class Sources:
     def __init__(self, usage, records=()):
         self._usage, self._audit = usage, list(records)
 
-    def usage(self, _since, _until):
+    def usage(self, _since, _until, _skipped=None):
         return self._usage
 
     def audit(self, _since):
@@ -522,11 +522,59 @@ def test_a_missing_row_says_how_new_the_table_is():
 
 
 @pytest.mark.parametrize("revision", ["r2", None])
-def test_a_run_of_another_profile_revision_is_not_judged_by_todays_budgets(revision):
-    ran = [run(profile_file_revision=revision)]
-    got = budget(runs=ran, usage=[call(input_tokens=300000)])
-    assert got.status == "unmeasured" and "revision is not today's" in got.evidence
-    assert complete(runs=ran, spans=SPANS[:1]).status == "unmeasured"
+def test_a_run_of_another_profile_revision_is_left_out_and_counted(revision):
+    other = run(run_id="run-9", trace_id=OTHER, profile_file_revision=revision)
+    over = call(trace_id=OTHER, input_tokens=300000)
+    got = budget(runs=[run(), other], usage=[call(), over])
+    assert got.status == "pass" and "1 left out: the run ran with another profile" in got.evidence
+    both = complete(
+        runs=[run(), other], usage=[call()], audit=[],
+        spans=[*SPANS, {"kind": "run", "trace_id": OTHER, "run_id": "run-9"}],
+    )  # fmt: skip
+    assert both.status == "pass" and "1 left out" in both.evidence
+    # with nothing else to judge it stays could not measure
+    assert budget(runs=[other], usage=[over]).status == "unmeasured"
+    assert complete(runs=[other], spans=[SPANS[0] | {"run_id": "run-9"}]).status == "unmeasured"
+
+
+@pytest.mark.parametrize("calls", [0, None])
+def test_nothing_spent_is_within_every_budget(calls):
+    queued = run(state="cancelled", api_calls=calls, profile_file_revision=None)
+    assert budget(runs=[queued], usage=[]).status == "pass"
+    assert budget(runs=[queued], usage=[], profiles={}).status == "pass"
+    # a record of the run is something spent
+    assert budget(runs=[queued]).status == "unmeasured"
+
+
+def test_a_call_of_a_run_the_job_list_lacks_is_held_not_written():
+    lake = FakeLake(load_schemas(SCHEMAS))
+    sources = Sources([call(trace_id=OTHER, ts="2026-01-02T11:00:00Z")], [audit(trace_id=OTHER)])
+    sources.jobs = lambda _since: []
+    counts, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW)
+    assert (counts["held"], counts["calls"], unread) == (2, 0, {})
+    # the next pass, with the run listed, writes it
+    sources.jobs = lambda _since: [run(trace_id=OTHER)]
+    counts, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW)
+    assert (counts["held"], counts["calls"]) == (0, 2)
+
+
+def test_a_call_held_past_half_the_window_fails_the_pass():
+    lake = FakeLake(load_schemas(SCHEMAS))
+    sources = Sources([call(trace_id=OTHER)])  # 08:01, four hours before now
+    counts, unread = collect.collect(Bus([]), sources, lake, "red", 4 * 3600, NOW)
+    assert counts["held"] == 1 and "half the look-back" in str(unread["the held calls"])
+
+
+def test_the_usage_reply_must_say_what_it_skipped(tmp_path, monkeypatch):
+    from homelabnext.agent_ops.sources import NotMeasured
+
+    source = live(tmp_path)
+    monkeypatch.setattr(source.reader, "page", lambda *_a: {"records": [], "lines_skipped": 3})
+    bad = []
+    assert source.usage(NOW, NOW, bad) == [] and bad == [3]
+    monkeypatch.setattr(source.reader, "page", lambda *_a: {"records": []})
+    with pytest.raises(NotMeasured):
+        source.usage(NOW, NOW, [])
 
 
 def test_the_gateway_tag_carries_the_prefix():
@@ -623,16 +671,28 @@ def test_the_snapshot_reads_a_judged_runs_whole_life_and_the_logs_state(tmp_path
         "usage_records_dropped": 1,
         "usage_last_dropped": "2026-01-02T09:00:00Z",
         "usage_written_through": "2026-01-02T12:00:00Z",
-        "usage_lines_skipped": 4,
     }
-    answers = [health, health | {"usage_lines_skipped": 6}]
+    answers = [health, health]
     monkeypatch.setattr(source, "_get", lambda *_a, **_k: answers.pop(0))
     old = run(created_at="2025-12-30T08:00:00Z")
     monkeypatch.setattr(source, "jobs", lambda _since: [old])
     monkeypatch.setattr(source, "audit", lambda _since: [])
     asked = []
-    monkeypatch.setattr(source, "usage", lambda since, until: asked.append(since) or [])
+    monkeypatch.setattr(
+        source, "usage", lambda since, until, bad: asked.append(since) or bad.extend([2, 1]) or []
+    )
     got = source.snapshot(FakeLake(load_schemas(SCHEMAS)), NOW)
     assert asked == [datetime(2025, 12, 30, 8, tzinfo=UTC)]
-    assert got.dropped == 1 and got.dropped_at == datetime(2026, 1, 2, 9, tzinfo=UTC)
-    assert got.written_through == NOW and got.skipped == 2
+    assert (
+        got.skipped == 2
+        and got.dropped == 1
+        and got.dropped_at == datetime(2026, 1, 2, 9, tzinfo=UTC)
+    )
+    assert got.written_through == NOW
+
+
+def test_the_readme_says_what_the_brokers_user_can_read():
+    text = " ".join((MODULE / "README.md").read_text().split())
+    assert "reads every job's task and answer" in text
+    for right in ("lake: in the namespace `agent_ops` only", "bus: on the durable `hnx-agent-ops`"):
+        assert right in text

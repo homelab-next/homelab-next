@@ -18,6 +18,7 @@ from homelabnext.orchestration.bus import drain
 from homelabnext.orchestration.model import CONTROLLER_SOURCES, FINISHED_EVENT
 
 from . import spans
+from .sources import NotMeasured
 
 __all__ = ["DURABLE", "TABLE", "collect"]
 
@@ -59,10 +60,13 @@ def _write(lake: Any, rows: list[dict[str, Any]]) -> int:
 def collect(
     bus: Any, sources: Any, lake: Any, tlp: str, lookback_s: int, now: datetime
 ) -> tuple[Counter, dict[str, Exception]]:
-    """Counts (``runs`` and ``calls`` written, ``refused`` records, and the drain's outcomes) and
-    the sources that failed, by name. Each source is read and written by itself, so that one
-    that fails keeps no other's records out of the table. Only the job list holds the calls back:
-    a row is never changed once written, and without the list it would name no run for good."""
+    """Counts (``runs`` and ``calls`` written, ``refused`` records, ``held`` calls and the drain's
+    outcomes) and what failed, by name. A call whose trace no listed job has is held: not written,
+    and read again by the next pass. One held until it leaves the look-back window is lost to the
+    table, so a pass that holds one older than half the window fails. Each source is read and
+    written by itself, so that one that fails keeps no other's records out of the table. Only the
+    job list holds the calls back: a row is never changed once written, and without the list it
+    would name no run for good."""
     unread: dict[str, Exception] = {}
 
     def part(name: str, step: Callable[[], Any], failed: Any) -> Any:
@@ -83,9 +87,25 @@ def collect(
         usage, audit, jobs = [], [], []
     runs: Mapping[str, Mapping[str, str]] = {r["trace_id"]: r for r in jobs if r.get("trace_id")}
 
+    old = 0
+
+    def held(record: Mapping[str, Any]) -> bool:
+        """A call a run made, by what it says, that no listed job accounts for."""
+        nonlocal old
+        trace = record.get("trace_id")
+        who = record.get("owner", record.get("caller"))
+        if not trace or trace in runs or not spans.agent_principal(who):
+            return False
+        counts["held"] += 1
+        at = spans.when(record.get("ts", record.get("at")))
+        old += at is not None and (now - at).total_seconds() > lookback_s / 2
+        return True
+
     def rows(make: Callable[..., Any], records: Any) -> list[dict[str, Any]]:
         out = []
         for record in records:
+            if held(record):
+                continue
             try:
                 row = make(record, runs, tlp)
             except spans.Refused:
@@ -102,4 +122,8 @@ def collect(
     ):
         counts["calls"] += part(name, lambda m=make, r=records: _write(lake, rows(m, r)), 0)
     counts["runs"] = store.written
+    if old:
+        unread["the held calls"] = NotMeasured(
+            f"{old} calls older than half the look-back window: no listed job has their trace"
+        )
     return counts, unread

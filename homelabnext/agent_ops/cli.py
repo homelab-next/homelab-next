@@ -105,7 +105,7 @@ def _collect(cfg: Settings, now: datetime) -> int:
     except Exception as exc:
         print(f"hnx agent-ops collect: {_said(exc)}", file=sys.stderr)
         return 100
-    keys = ("runs", "calls", "refused", "quarantined", "retried", "untraced")
+    keys = ("runs", "calls", "held", "refused", "quarantined", "retried", "untraced")
     print("agent-ops collect: " + ", ".join(f"{counts[k]} {k}" for k in keys))
     for source, exc in unread.items():
         print(f"hnx agent-ops collect: {source} failed: {_said(exc)}", file=sys.stderr)

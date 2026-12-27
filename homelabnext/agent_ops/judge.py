@@ -32,6 +32,7 @@ __all__ = ["CRITERIA", "Limits", "Snapshot", "Verdict", "judge"]
 PASS, FAIL, UNMEASURED = "pass", "fail", "unmeasured"
 TERMINAL = frozenset({"done", "failed", "budget_killed", "cancelled"})
 SHOWN = 20
+OTHER_REVISION = "the run ran with another profile revision than today's file"
 _PROFILE = re.compile(r"profile:[A-Za-z0-9._-]{1,64}")
 _TURN = re.compile(r"req-[0-9a-f]{24}")  # the gateway's newRequestID
 
@@ -71,8 +72,8 @@ class Snapshot:
     #: the gateway's usage_records_dropped, and when it last lost one (None: it does not say)
     dropped: int
     dropped_at: datetime | None = None
-    #: its usage_written_through (None: it does not say), and how many usage lines it skipped
-    #: while ``usage`` was read
+    #: its usage_written_through (None: it does not say), and how many unreadable lines of its
+    #: log may be records of what ``usage`` was read for
     written_through: datetime | None = None
     skipped: int = 0
     #: profile id to {budgets, gateway_key_alias, revision}, the controller's profile files
@@ -126,6 +127,16 @@ def _stale(snap: Snapshot, run: Mapping[str, Any]) -> bool:
     return not revision or run.get("profile_file_revision") != revision
 
 
+def _spent_nothing(snap: Snapshot, limits: Limits, run: Mapping[str, Any]) -> bool:
+    """No api call, and no usage record of the run's trace or tag."""
+    trace, tag = run.get("trace_id"), f"{limits.tag_prefix}{run.get('run_id')}"
+    if run.get("api_calls") or run.get("cloud_fallback_used"):
+        return False
+    return not any(
+        (trace and r.get("trace_id") == trace) or r.get("gateway_tag") == tag for r in snap.usage
+    )
+
+
 def _unverified(snap: Snapshot, run: Mapping[str, Any]) -> bool:
     """A profile without ``gateway_key_alias`` gets no run token: its calls name no trace."""
     profile = snap.profiles.get(run.get("profile"))
@@ -158,7 +169,7 @@ def _runs_whole(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
         elif called[trace] >= calls:
             tally.judged += 1
         elif _stale(snap, run):
-            tally.blind.append(f"run {rid}: its profile revision is not today's file")
+            tally.leave(OTHER_REVISION)
         elif _unverified(snap, run):
             tally.leave("no gateway key alias, records unverified")
         elif run.get("cloud_fallback_used"):
@@ -214,10 +225,12 @@ def within_budget(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
         profile = snap.profiles.get(run.get("profile"))
         if at < limits.measure_from:
             tally.blind.append(f"run {rid}: finished before the module measured")
+        elif _spent_nothing(snap, limits, run):
+            tally.judged += 1  # nothing is within every budget, whichever it ran with
         elif profile is None:
             tally.blind.append(f"run {rid}: no profile file for {_who(run.get('profile'))}")
         elif _stale(snap, run):
-            tally.blind.append(f"run {rid}: its profile revision is not today's file")
+            tally.leave(OTHER_REVISION)
         elif not profile.get("budgets"):
             tally.leave("the profile sets no budget")
         elif _unverified(snap, run):
@@ -271,7 +284,7 @@ def judge(name: str, snap: Snapshot, limits: Limits) -> Verdict:
         )
     if snap.skipped:
         return Verdict(
-            UNMEASURED, f"the gateway skipped {snap.skipped} usage lines while they were read"
+            UNMEASURED, f"{snap.skipped} unreadable usage lines may belong to what was read"
         )
     # a loss before everything read here lost none of it
     if snap.dropped and (snap.dropped_at is None or snap.dropped_at >= _read_from(snap, limits)):
