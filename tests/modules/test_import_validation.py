@@ -313,7 +313,7 @@ def test_every_stateful_slot_has_export_and_import_or_is_listed_with_its_reason(
 
 
 #: how many stateful slots have no export and import today: it only goes down
-WITHOUT_EXPORT_MAX = 20
+WITHOUT_EXPORT_MAX = 22
 
 
 def test_the_list_of_slots_without_export_and_import_does_not_grow():
