@@ -226,3 +226,26 @@ def test_remove_asks_for_the_runners_account_with_a_yes_or_a_no(tmp_path, accoun
     r = run_role(tmp_path, str(role.parent), "main", {})
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "ran").exists() == there
+
+
+@pytest.mark.parametrize("other, stays", [((), False), (("60-other.conf",), True)])
+def test_remove_takes_the_empty_drop_in_folder_and_no_other(tmp_path, other, stays):
+    text = (ROOT / "modules" / "codemode" / "playbooks" / "remove.yml").read_text()
+    block = next(
+        t["block"]
+        for t in yaml.safe_load(text.replace("/etc/systemd/system", str(tmp_path)))[0]["tasks"]
+        if "block" in t
+    )
+    folder = tmp_path / "user-991.slice.d"
+    folder.mkdir()
+    for name in ("50-hnx-codemode.conf", *other):
+        (folder / name).write_text("")
+    role = tmp_path / "ask" / "tasks"
+    role.mkdir(parents=True)
+    (role / "main.yml").write_text(yaml.safe_dump(block[:2]))
+    found = {"ansible_facts": {"getent_passwd": {"hnx-codemode": ["x", "991"]}}}
+    for _ in range(2):  # and again: nothing left to do is no failure
+        r = run_role(tmp_path, str(role.parent), "main", {"codemode_passwd": found})
+        assert r.returncode == 0, r.stdout + r.stderr
+    assert folder.exists() == stays
+    assert [p.name for p in tmp_path.glob("user-991.slice.d/*")] == list(other)

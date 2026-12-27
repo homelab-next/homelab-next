@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Remove: the inbound keys first (no run can be asked for), then the service and the links, then the
-# files. The firewall table goes last. The accounts are kept (the operator's call).
+# files. The firewall table goes last. What stays is in the README, "Removal".
 - name: Remove the Code Mode sandbox host
   hosts: mod_codemode_server
   become: true
@@ -39,6 +39,18 @@
           ansible.builtin.file:
             path: "/etc/systemd/system/user-{{ codemode_passwd.ansible_facts.getent_passwd['hnx-codemode'][1] }}.slice.d/50-hnx-codemode.conf"
             state: absent
+          no_log: true
+        # rmdir, not the file module: another package's drop-in for this user stays
+        - name: Remove the drop-in's folder when nothing else is in it
+          ansible.builtin.command:
+            argv:
+              - rmdir
+              - --ignore-fail-on-non-empty
+              - --
+              - "{{ codemode_slice_dir }}"
+            removes: "{{ codemode_slice_dir }}"
+          vars:
+            codemode_slice_dir: "/etc/systemd/system/user-{{ codemode_passwd.ansible_facts.getent_passwd['hnx-codemode'][1] }}.slice.d"
           no_log: true
         - name: Disable linger
           ansible.builtin.command:

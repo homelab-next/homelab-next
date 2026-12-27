@@ -48,6 +48,18 @@ reaches the broker (each run may leave one refused `token-call` in the broker's 
 
 `systemctl stop nftables` then `start` leaves the service down (it fails closed): start it again.
 
+## Removal
+
+`playbooks/remove.yml` takes the service, the links, the inbound login's keys, the settings, the journal and the
+firewall table. These stay, for you to remove when nothing else needs them:
+
+- the accounts and groups `hnx-codemode`, `hnx-codemode-in`, `hnx-cm-box` and `hnx-cm-run`, so that no later account
+  gets their numbers and with them files they left elsewhere;
+- the packages (`bubblewrap`, `socat` and the rest);
+- `/etc/hnx-modules` and `/opt/hnx`, which other modules use too.
+
+On the broker host nothing changes: take the two logins and the `codemode` block out of its manifest.
+
 ## Hardening left open
 
 The unit lists what bubblewrap needs, with the reason beside each. A distribution that restricts
