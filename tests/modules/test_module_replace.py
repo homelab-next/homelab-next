@@ -17,6 +17,7 @@ import pytest
 import yaml
 
 from homelabnext.conform import cli as conform_cli
+from homelabnext.conform import surface
 from homelabnext.conform.runner import run_capability
 from homelabnext.modules import cli, replace, replace_migrate
 
@@ -64,6 +65,13 @@ class Lab:
             self.root / "conformance",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
+        # the suite's digest covers what it imports from the package too
+        for name in surface.import_closure("conformance.suites.object_store", ROOT):
+            source = surface._file_of(name, ROOT)
+            copy = self.root / source.relative_to(ROOT)
+            if not copy.exists():
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, copy)
         _role(self.examples, FROM, "export")
         _role(self.examples, TO, "export", *(["import"] if import_hook else []), named=named)
         self.site = self.root / "site.yml"
@@ -112,7 +120,7 @@ class Lab:
     def swap(self) -> dict:
         return json.loads(self.record.read_text())
 
-    def report(self, *, edit=None, version: str | None = None) -> str:
+    def report(self, *, edit=None, version: str = "1.0") -> str:  # what both modules claim
         got = run_capability("object-store", "fake", self.root, contract_version=version).to_dict()
         got["provenance"]["adapter"] = "homelabnext.conform.adapters.s3:make_object_store"
         got["target"] = TO  # the target file's name; the report's own "target" is its path
@@ -684,7 +692,7 @@ def test_the_report_hnx_conform_run_writes_is_read(tmp_path, capsys):
     lab = Lab(tmp_path)
     out = tmp_path / "real.json"
     target = lab.examples / TO / "conformance/target.yml"
-    argv = ["--root", str(lab.root), "run", "object-store", "--target", str(target)]
+    argv = ["--root", str(lab.root), "run", "object-store", "--claimed", "--target", str(target)]
     conform_cli.main([*argv, "--out", str(out)])
     assert lab.go("--report", str(out)) == 1
     err = capsys.readouterr().err

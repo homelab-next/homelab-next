@@ -102,7 +102,7 @@ def conformance(r: Replacement, args: argparse.Namespace, files: Files) -> None:
         name = ld.parse_yaml(ld._decoded(r.trusted(where / target)))["name"]
         if report is None:
             raise Stop(
-                f"waiting for conformance: hnx conform run {slot} --target "
+                f"waiting for conformance: hnx conform run {slot} --claimed --target "
                 f"{where / target} --out FILE, then pass --report FILE"
             )
         runs = [x for x in _runs(report) if x.get("capability") == slot]

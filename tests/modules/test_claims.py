@@ -50,8 +50,8 @@ def test_another_major_does_not_satisfy():
 
 
 def test_a_requirement_naming_a_version_not_in_the_lock_is_refused():
-    (problem,), warnings, absent = _judge(_store(contract_versions=["1.0"]), "requires", "1.1")
-    assert "has no contract version 1.1" in problem and not warnings and not absent
+    (problem,), warnings, absent = _judge(_store(contract_versions=["1.0"]), "requires", "1.99")
+    assert "has no contract version 1.99" in problem and not warnings and not absent
 
 
 PROVISIONAL = {"id": "store", "provides": {"slots": {"object-store": {"provisional": True}}}}
