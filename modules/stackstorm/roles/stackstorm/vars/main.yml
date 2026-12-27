@@ -57,6 +57,26 @@ stackstorm_c_broker_socket: /run/hnx-broker/broker.sock
 stackstorm_c_conf: /etc/st2/st2.user.conf
 # the st2 services of the stack, in start order (st2web is the HTTP front and is always run)
 stackstorm_services: [st2api, st2auth, st2stream, st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine, st2timersengine, st2garbagecollector, st2web]
+# MongoDB moves one major at a time (tasks/mongo_lines.yml): the lines in order, and the images it only
+# passes through (their tag and digest are pulled from the repository of the target)
+stackstorm_mongo_line_order: ["4.4", "5.0", "6.0", "7.0"]
+stackstorm_mongo_passing_5_image: "docker.io/library/mongo:5.0.33@sha256:41108d183e972dcbf98d09ed83f6cfc89a471a3f15d06f9d64a95e45d9db8dd2"
+stackstorm_mongo_passing_6_image: "docker.io/library/mongo:6.0.28@sha256:8b6d8f5bbedb25cb73517b65cf99f13aeb75ad5b157a56c479287a840bbad3ac"
+stackstorm_mongo_passing_images:
+  "5.0": "{{ stackstorm_mongo_passing_5_image }}"
+  "6.0": "{{ stackstorm_mongo_passing_6_image }}"
+# 4.4 has only the `mongo` shell, 6.0 and newer only `mongosh`. HOME is the database's folder in these
+# images and mongosh writes logs under it, so it is moved. No double quotes: the walk writes this into
+# the compose file with a regular expression.
+stackstorm_mongo_healthcheck: "export HOME=/tmp; exec $(command -v mongosh || command -v mongo) --quiet --eval 'db.adminCommand({ping: 1}).ok'"
+stackstorm_mongo_shell_run: 'export HOME=/tmp; exec $(command -v mongosh || command -v mongo) --quiet --norc --eval "$1"'
+# the password comes from the container's environment, never from an argument
+stackstorm_mongo_auth_js: >-
+  var pw = typeof process !== "undefined" ? process.env.MONGO_INITDB_ROOT_PASSWORD : _getEnv("MONGO_INITDB_ROOT_PASSWORD");
+  var admin = db.getSiblingDB("admin"); admin.auth("root", pw);
+# only the walk sets this, on its own health run: the FCV is still one line behind then
+stackstorm_health_mongo_fcv: ""
+stackstorm_cpuinfo_path: /proc/cpuinfo
 # the Python the pack's runtime needs (homelabnext requires 3.11; the st2 3.9 images carry 3.10)
 stackstorm_python_install_tag: "{{ stackstorm_python_version }}"
 stackstorm_python_binary: "{{ stackstorm_c_python_root }}/cpython-{{ stackstorm_python_version }}-linux-x86_64-gnu/bin/python3.11"

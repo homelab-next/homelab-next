@@ -194,7 +194,9 @@ def test_the_lines_are_the_vendors_own_so_an_ended_one_cannot_hide():
         "2.12",
         "3.13",
         "3.17",
-        "4.4",
+        "5.0",
+        "6.0",
+        "7.0",
         "7.2",
         "7.2",
         "8.10",
@@ -209,7 +211,7 @@ def test_the_rows_that_fail_and_warn_today():
     }
     assert states == {
         "fail": set(),
-        "warn": {"8.10", "4.4", "3.13", "2.12", "3.17"},
+        "warn": {"8.10", "5.0", "6.0", "3.13", "2.12", "3.17"},
         "unknown": set(),
     }
 

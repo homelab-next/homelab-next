@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# One line of the walk (stackstorm_mongo_line). MongoDB is stopped when it starts. The line the data
+# starts on needs a step only when its FCV was never raised (a run that broke).
+# decided once: a block's `when` is read again on each task, and the raise below changes the FCV
+- name: Say whether this line needs a step
+  ansible.builtin.set_fact:
+    stackstorm_mongo_step_needed: >-
+      {{ stackstorm_mongo_line != stackstorm_mongo_from
+         or (stackstorm_mongo_fcv != stackstorm_mongo_from and stackstorm_mongo_from != stackstorm_mongo_to) }}
+
+- name: "Run MongoDB {{ stackstorm_mongo_line }}"
+  when: stackstorm_mongo_step_needed | bool
+  vars:
+    _image: "{{ stackstorm_mongo_images[stackstorm_mongo_line] }}"
+    _test: [CMD, sh, -c, "{{ stackstorm_mongo_healthcheck | replace('$', '$$') }}"]
+  block:
+    # Written before the binary starts: the boot unit and the other hooks run docker-compose.yml alone,
+    # and must never start an older binary on data this one has opened.
+    - name: Keep the compose file as it is
+      ansible.builtin.slurp:
+        src: "{{ stackstorm_dir }}/docker-compose.yml"
+      register: stackstorm_mongo_unrecorded
+
+    - name: Record the line in the compose file and read it back
+      block:
+        - name: Record the image
+          ansible.builtin.replace:
+            path: "{{ stackstorm_dir }}/docker-compose.yml"
+            regexp: "{{ stackstorm_mongo_record_image | regex_escape }}"
+            replace: "{{ _image }}"
+
+        - name: Record the health check that works on it
+          ansible.builtin.replace:
+            path: "{{ stackstorm_dir }}/docker-compose.yml"
+            regexp: '^(\s*test: )\[.*adminCommand.*\]$'
+            replace: '\g<1>{{ _test | to_json }}'
+
+        - name: Read it back
+          ansible.builtin.slurp:
+            src: "{{ stackstorm_dir }}/docker-compose.yml"
+          register: stackstorm_mongo_recorded
+
+        - name: The compose file names this line's image and health check
+          vars:
+            _mongo: "{{ (stackstorm_mongo_recorded.content | b64decode | from_yaml).services.mongo }}"
+          ansible.builtin.assert:
+            that:
+              - _mongo.image == _image
+              - _mongo.healthcheck.test == _test
+            fail_msg: >-
+              stackstorm: {{ stackstorm_dir }}/docker-compose.yml could not be made to name MongoDB
+              {{ stackstorm_mongo_line }}'s image and health check (was it edited by hand?): it was not started.
+      rescue:
+        - name: Put the compose file back
+          ansible.builtin.copy:
+            dest: "{{ stackstorm_dir }}/docker-compose.yml"
+            content: "{{ stackstorm_mongo_unrecorded.content | b64decode }}"
+
+        - name: Say why
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg }}"
+
+    - name: From here the data belongs to this line
+      ansible.builtin.set_fact:
+        stackstorm_mongo_record_image: "{{ _image }}"
+        stackstorm_mongo_on: "{{ stackstorm_mongo_line }}"
+
+    - name: Start only MongoDB
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --no-deps, --wait,
+               --wait-timeout, "300", mongo]
+      changed_when: true
+
+    - name: Ask mongod what runs
+      ansible.builtin.include_tasks: mongo_probe.yml
+
+    - name: It runs the line asked for
+      ansible.builtin.assert:
+        that: stackstorm_mongo_running == stackstorm_mongo_line
+        fail_msg: "stackstorm: mongod reports {{ stackstorm_mongo_running }}, not {{ stackstorm_mongo_line }}"
+
+    - name: It was seen running
+      ansible.builtin.set_fact:
+        stackstorm_mongo_ran: "{{ stackstorm_mongo_line }}"
+
+    - name: Raise the featureCompatibilityVersion and stop (the last line waits for health)
+      when: stackstorm_mongo_line != stackstorm_mongo_to
+      block:
+        - name: Raise it
+          ansible.builtin.include_tasks: mongo_fcv.yml
+          vars:
+            stackstorm_mongo_raise_to: "{{ stackstorm_mongo_line }}"
+
+        - name: Stop cleanly before the next line
+          ansible.builtin.include_tasks: mongo_stop.yml

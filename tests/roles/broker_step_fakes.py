@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -37,6 +37,7 @@ class Broker:
     data: str  # the data folder's name under the data root
     producers: list[str]
     consumers: list[str]
+    others: dict = field(default_factory=dict)  # more services of the compose file
 
     @property
     def repository(self) -> str:
@@ -60,7 +61,7 @@ class Broker:
             svc["env_file"] = [env_file]
         (self.tmp / "app").mkdir(exist_ok=True)
         (self.tmp / "app" / "docker-compose.yml").write_text(
-            yaml.safe_dump({"services": {self.service: svc}})
+            yaml.safe_dump({"services": {self.service: svc, **self.others}})
         )
         node = self.tmp / "data" / self.data / "mnesia" / "node@0123456789ab"
         node.mkdir(parents=True, exist_ok=True)
