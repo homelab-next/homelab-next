@@ -15,7 +15,8 @@ const (
 	typeName = `(?:string|String|str|int|bytes|bool|None|null|nil|undefined|True|False)`
 	typeList = typeName + `(?:[ \t]*\|[ \t]*` + typeName + `)*`
 	dotName  = `[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*`
-	varName  = `[A-Za-z_]\w*`
+	// in capitals, as such names are in practice: "%qwerty%" is a password
+	varName = `[A-Z_][A-Z0-9_]*`
 )
 
 var (

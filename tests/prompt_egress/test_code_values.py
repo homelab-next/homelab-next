@@ -15,6 +15,7 @@ CHARS = string.ascii_letters + string.digits + "()[]{}%$!.,;:_-"
 PIECES = [*"()[].,;%$x1", "password", "Password", "self", "str", "None", "process", "env", "get"]
 TYPE = r"(?:string|String|str|int|bytes|bool|None|null|nil|undefined|True|False)"
 ID = r"[A-Za-z_]\w*"
+VAR = r"[A-Z_][A-Z0-9_]*"
 ARG = r"[A-Za-z_]+(?:\.[A-Za-z_]+)*"
 
 
@@ -22,7 +23,7 @@ def _form(key: str) -> re.Pattern[str]:
     """The forms such a password can take (no quote, no space), written again here so the rule is
     not its own judge.  ``$NAME`` is not listed: the strict rule passes it already."""
     return re.compile(
-        rf"(?:{TYPE}|Optional\[{TYPE}\]|process\.env\.{ID}|%{ID}%|(?:{ID}\.)*{key}"
+        rf"(?:{TYPE}|Optional\[{TYPE}\]|process\.env\.{VAR}|%{VAR}%|(?:{ID}\.)*{key}"
         rf"|{ID}(?:\.{ID})*\((?:{ARG}(?:,{ARG})*)?\))[;,]?",
         re.A,
     )

@@ -205,8 +205,9 @@ _DOTTED = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
 _ANNOTATION_RE = re.compile(
     rf"(?:Optional\[{_TYPES}\]|{_TYPES})(?:[ \t]*=[ \t]*(?:None|null|nil|undefined|\"\"|''))?", re.A
 )
-# b) an environment lookup with only the variable's name ($NAME and ${NAME} are never secrets)
-_NAME = r"[A-Za-z_]\w*"
+# b) an environment lookup with only the variable's name ($NAME and ${NAME} are never secrets).  A
+# name is in capitals, as they are in practice: "%qwerty%" is a password
+_NAME = r"[A-Z_][A-Z0-9_]*"
 _LOOKUP_RE = re.compile(
     rf"os\.environ\[(?:\"{_NAME}\"|'{_NAME}')\]"
     rf"|os\.(?:environ\.get|getenv)\((?:\"{_NAME}\"|'{_NAME}')\)"

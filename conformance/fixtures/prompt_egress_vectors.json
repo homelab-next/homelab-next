@@ -1225,8 +1225,8 @@
       "name": "code: looks like it 15",
       "class": "secret",
       "parts": [
-        "to",
-        "ken = SecretStr(\"correcthorse\")\n"
+        "PASS",
+        "WORD=%qwerty%\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1237,8 +1237,8 @@
       "name": "code: looks like it 16",
       "class": "secret",
       "parts": [
-        "to",
-        "ken = SecretStr(\n    \"correcthorse\")\n"
+        "pass",
+        "word = os.getenv(\"correct_horse_battery\")\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1250,7 +1250,7 @@
       "class": "secret",
       "parts": [
         "pass",
-        "word=Ab1cd[2]\n"
+        "word = os.environ[\"hunter_two\"]\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1261,8 +1261,8 @@
       "name": "code: looks like it 18",
       "class": "secret",
       "parts": [
-        "to",
-        "ken = response.json()[\"access_token\"]\n"
+        "pass",
+        "word = process.env.hunterTwo\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1273,8 +1273,8 @@
       "name": "code: looks like it 19",
       "class": "secret",
       "parts": [
-        "pass",
-        "word=None1\n"
+        "to",
+        "ken = SecretStr(\"correcthorse\")\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1285,8 +1285,8 @@
       "name": "code: looks like it 20",
       "class": "secret",
       "parts": [
-        "pass",
-        "word: str = 'open sesame'\n"
+        "to",
+        "ken = SecretStr(\n    \"correcthorse\")\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1298,7 +1298,7 @@
       "class": "secret",
       "parts": [
         "pass",
-        "word = hunter2\n"
+        "word=Ab1cd[2]\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1309,8 +1309,8 @@
       "name": "code: looks like it 22",
       "class": "secret",
       "parts": [
-        "self.pass",
-        "word = passw0rd\n"
+        "to",
+        "ken = response.json()[\"access_token\"]\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1322,7 +1322,7 @@
       "class": "secret",
       "parts": [
         "pass",
-        "word = \"password\"\n"
+        "word=None1\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1334,7 +1334,7 @@
       "class": "secret",
       "parts": [
         "pass",
-        "word=password,Zq8xK2mVp9\n"
+        "word: str = 'open sesame'\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1346,7 +1346,7 @@
       "class": "secret",
       "parts": [
         "pass",
-        "word = read(correcthorsebatterystaplexyz)\n"
+        "word = hunter2\n"
       ],
       "verdict": "refused",
       "classes": [
@@ -1355,6 +1355,54 @@
     },
     {
       "name": "code: looks like it 26",
+      "class": "secret",
+      "parts": [
+        "self.pass",
+        "word = passw0rd\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 27",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = \"password\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 28",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word=password,Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 29",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word = read(correcthorsebatterystaplexyz)\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "code: looks like it 30",
       "class": "secret",
       "parts": [
         "login(pass",
@@ -1366,7 +1414,7 @@
       ]
     },
     {
-      "name": "code: looks like it 27",
+      "name": "code: looks like it 31",
       "class": "secret",
       "parts": [
         "def f(pass",
@@ -1378,7 +1426,7 @@
       ]
     },
     {
-      "name": "code: looks like it 28",
+      "name": "code: looks like it 32",
       "class": "secret",
       "parts": [
         "connect(pass",

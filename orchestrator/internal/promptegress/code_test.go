@@ -16,8 +16,9 @@ import (
 func formOf(key string) *regexp.Regexp {
 	typ := `(?:string|String|str|int|bytes|bool|None|null|nil|undefined|True|False)`
 	id := `[A-Za-z_]\w*`
+	env := `[A-Z_][A-Z0-9_]*`
 	arg := `[A-Za-z_]+(?:\.[A-Za-z_]+)*`
-	return regexp.MustCompile(`\A(?:` + typ + `|Optional\[` + typ + `\]|process\.env\.` + id + `|%` + id + `%` +
+	return regexp.MustCompile(`\A(?:` + typ + `|Optional\[` + typ + `\]|process\.env\.` + env + `|%` + env + `%` +
 		`|(?:` + id + `\.)*` + key + `|` + id + `(?:\.` + id + `)*\((?:` + arg + `(?:,` + arg + `)*)?\))[;,]?\z`)
 }
 
