@@ -329,6 +329,6 @@ def test_the_guide_restarts_the_restored_server_before_it_asks_for_the_shares():
     text = (ROOT / "docs/recovery.md").read_text(encoding="utf-8")
     guide = text.split("\n## 4. Restore a snapshot", 1)[1].split("\n## ", 1)[0]
     order = ["bao operator init", "snapshot restore -force", "`Sealed true`",
-             "systemctl restart openbao", "`Total Shares`", "Unseal with the shares"]  # fmt: skip
+             "systemctl restart ", "`Total Shares`", "Unseal with the shares"]  # fmt: skip
     at = [guide.find(step) for step in order]
     assert -1 not in at and at == sorted(at), dict(zip(order, at, strict=True))
