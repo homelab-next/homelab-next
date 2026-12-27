@@ -23,7 +23,7 @@ A date that passed is not a problem of its own, so that no unrelated change turn
 reports it only for a row whose paths the change since that commit touches, and ``--expired`` (the
 nightly run) reports every one.
 
-Usage: python tools/in_house_check.py [ROOT] [--base REV] [--write] [--expired] [--today DATE]
+Usage: python tools/in_house_check.py [ROOT] [--base REV] [--write] [--expired] [--today DATE] [--page FILE]
 """
 
 from __future__ import annotations
@@ -403,7 +403,7 @@ def page_with(text: str, block: str) -> str:
     return text[:start] + block + text[end + len(END) :]
 
 
-def run(root: Path, today: date, base: str | None, write: bool) -> list[str]:
+def run(root: Path, today: date, base: str | None, write: bool, page: str = PAGE) -> list[str]:
     rows = load(root)
     files = tracked(root)
     out = check_rows(root, rows, files, today, base)
@@ -419,12 +419,13 @@ def run(root: Path, today: date, base: str | None, write: bool) -> list[str]:
             if any(listed_in(c, r["paths"]) for c in changed)
         ]
     if not out:  # a page is rendered only from a ledger that is right
-        text = _text(root / PAGE)
+        text = _text(root / page)
         new = page_with(text, render(root, rows))
         if write:
-            (root / PAGE).write_text(new, encoding="utf-8")
+            out_file = root / page
+            out_file.write_text(new, encoding="utf-8")  # run-output: allow an argument
         elif new != text:
-            out.append(f"{PAGE} is not what {LEDGER} gives: run tools/in_house_check.py --write")
+            out.append(f"{page} is not what {LEDGER} gives: run tools/in_house_check.py --write")
     return out
 
 
@@ -432,7 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root", nargs="?", default=".")
     ap.add_argument("--base", help="owners as of this commit; passed dates of rows it touches")
-    ap.add_argument("--write", action="store_true", help=f"rewrite {PAGE}'s generated block")
+    ap.add_argument("--write", action="store_true", help="rewrite the page's generated block")
+    ap.add_argument("--page", default=PAGE, help=f"the page, under ROOT (default {PAGE})")
     ap.add_argument("--expired", action="store_true", help="only list every row past its date")
     ap.add_argument("--today", type=date.fromisoformat, default=None)
     args = ap.parse_args(argv)
@@ -446,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
             for r in late:
                 print(f"- `{r['id']}`: revisit {r['revisit']} has passed ({', '.join(r['paths'])})")
             return 1 if late else 0
-        problems = run(root, today, args.base, args.write)
+        problems = run(root, today, args.base, args.write, args.page)
     except Unreadable as exc:
         print(f"in_house_check: {exc}", file=sys.stderr)
         return 2

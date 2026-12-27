@@ -63,6 +63,7 @@ DRAFTS = {
     "status/fleet_record.schema.json",  # ADR-0035, its first step
     "status/file_results.schema.json",  # the file behind the page "Files handed in"
     "agent/ledger_value.schema.json",  # ADR-0035 step 2: nothing calls the ledger yet
+    "telemetry/agent_span.schema.json",  # ADR-0047 step 2: nothing writes a span yet
 }
 
 
@@ -99,6 +100,7 @@ NEWER_THAN_1_0 = {
     "site.port-mirror.yml": "platform/site 1.3: port kind mirror, mirror_from",
     "decision.returned.agent-approved.json": "events/decision.returned 1.1: tier_used agent",
     "agent.job.failed.auto-retried.json": "events/agent.job.failed 1.1: auto_retry_scheduled",
+    "agent.job.finished.traced.json": "events/agent.job.finished 1.3: trace_id, budget",
     "agent.job.failed.resource-limit.json": "events/agent.job.failed 1.4: reason resource-limit",
     "agent.job.failed.rejected.json": "events/agent.job.failed 1.5: reason rejected",
     "mcp_server.broker.yml": "platform/mcp_server 1.1: acts_via",

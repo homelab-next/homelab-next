@@ -141,6 +141,11 @@ argument_specs:
         type: dict
         description: 'Map of an IPv4 or IPv6 address to the host name rows carry in src_endpoint.hostname and dst_endpoint.hostname when the source gave none (exact match).'
         default: {}
+      vector_raw_only_sources:
+        type: list
+        elements: str
+        description: 'IPv4 or IPv6 addresses whose network monitor records (conn, http, dns) that they opened are kept in raw_archive only, with no typed row.'
+        default: []
       vector_s3_bucket:
         type: str
         description: 'The staging bucket the lake writer reads.'

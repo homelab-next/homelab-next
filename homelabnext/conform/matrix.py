@@ -146,6 +146,11 @@ RULES: tuple[Rule, ...] = (
         adapter=f"{_ADAPTERS}.orchestrator",
         why="needs a controller this repository does not build",
     ),
+    *_rules(
+        "targets", "codemode-executor", None, adapter="homelabnext.codemode.bwrap_executor",
+        why="needs bubblewrap, user namespaces and a user systemd; "
+        "tests/codemode/test_bwrap_contract.py runs it on a machine that has them",
+    ),
     *_rules("modules", "context", None, adapter=f"{_ADAPTERS}.context_service", why=_MODEL),
     *_rules(
         "modules", "inference", None, adapter="*.llm_gateway",

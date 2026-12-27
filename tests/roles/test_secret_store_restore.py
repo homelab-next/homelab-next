@@ -23,6 +23,8 @@ import pytest
 import yaml
 from secret_store_support import (
     ROLE,
+    ROOT,
+    SHARES,
     THRESHOLD,
     Hidden,
     call,
@@ -39,6 +41,11 @@ README = (ROLE / "README.md").read_text()
 VALUES = {"app/one": {"user": "example", "value": "first"}, "app/two": {"value": "second"}}
 APP_POLICY = 'path "secret/data/app/*" { capabilities = ["read"] }'
 REFUSED = 403
+STALE_GONE = (
+    "this release reads the restored cluster's share numbers without a restart: delete step 6 (the "
+    "restart) of docs/recovery.md procedure 4 and the restart sentences of the role README (the "
+    "restore principal, and step 5 of the rollback), then this check"
+)
 #: where the README keeps the snapshot principal's secret_id
 KEPT = "secret/data/" + re.search(
     r"bao kv put -mount=secret (\S+/snapshot-secret-id)", README
@@ -107,6 +114,12 @@ def wait_sealed(sock: str) -> None:
         if time.monotonic() > deadline:
             pytest.fail("the restored server did not seal itself")
         time.sleep(0.05)
+
+
+def numbers(server) -> tuple[int, int]:
+    """The share count and threshold the server says it has."""
+    said = ok(server.sock, "GET", "sys/seal-status")
+    return said["n"], said["t"]
 
 
 def read_values(server, token: str) -> dict:
@@ -179,6 +192,12 @@ def assert_can_only_snapshot(a, root: str, role_id: str, secret_id: str) -> None
         ok(a.tcp, method, path, body, root)
 
 
+def test_every_token_the_readme_has_an_operator_make_names_its_policy():
+    """Without ``-policy`` a token made from a root token is a root token."""
+    made = re.findall(r"bao token create[^\n`]*", README)
+    assert made and all("-policy=" in command for command in made), made
+
+
 @pytest.fixture
 def servers(tmp_path, short_sock_dir):
     binary = pinned_binary()
@@ -214,7 +233,7 @@ def test_the_secret_store_comes_back_from_its_snapshot_on_a_rebuilt_server(serve
         code, said = call(b.tcp, "POST", restore, snapshot)
         assert code == 503 and "sealed" in errors(said), f"uninitialised: {code} {errors(said)}"
 
-        b_keys, b_root = init(b.sock)
+        b_keys, b_root = init(b.sock, 1, 1)  # one throw-away share, as docs/recovery.md says
         unseal(b.sock, b_keys)
         ok(b.sock, "POST", "sys/mounts/only-b", {"type": "kv"}, b_root)
         ok(b.sock, "POST", "only-b/marker", {"value": "b"}, b_root)
@@ -267,12 +286,17 @@ def test_the_secret_store_comes_back_from_its_snapshot_on_a_rebuilt_server(serve
         code, said = call(b.tcp, "POST", restore, snapshot, restore_token)
         assert code in (200, 204), f"the restore answered {code} {errors(said)}"
 
-        # B is sealed, and its own shares are no longer its shares
+        # B is sealed, and its own share is no longer its share
         wait_sealed(b.sock)
-        for key in b_keys[:THRESHOLD]:
-            call(b.sock, "PUT", "sys/unseal", {"key": key})
-        assert ok(b.sock, "GET", "sys/seal-status")["sealed"], "B's own shares unsealed it"
-        ok(b.sock, "PUT", "sys/unseal", {"reset": True})
+        call(b.sock, "PUT", "sys/unseal", {"key": b_keys[0]})
+        assert ok(b.sock, "GET", "sys/seal-status")["sealed"], "B's own share unsealed it"
+
+        # why the guide restarts it: it still counts B's one share and refuses A's
+        assert numbers(b) == (1, 1), STALE_GONE
+        code, _ = call(b.sock, "PUT", "sys/unseal", {"key": a_keys[0]})
+        assert code == 400, STALE_GONE
+        b.restart()
+        assert numbers(b) == (SHARES, THRESHOLD)
         ok(b.sock, "PUT", "sys/unseal", {"key": a_keys[0]})
         assert ok(b.sock, "GET", "sys/seal-status")["sealed"], "one share unsealed it"
         assert call(b.sock, "GET", "sys/mounts", token=b_root)[0] == 503
@@ -299,3 +323,12 @@ def test_the_secret_store_comes_back_from_its_snapshot_on_a_rebuilt_server(serve
         assert code == 200 and len(again) > 0, f"the restored principal's snapshot answered {code}"
         ok(b.sock, "POST", "auth/token/revoke-self", token=root)  # the root token of this repair
         assert call(b.sock, "GET", "auth/token/lookup-self", token=root)[0] == REFUSED
+
+
+def test_the_guide_restarts_the_restored_server_before_it_asks_for_the_shares():
+    text = (ROOT / "docs/recovery.md").read_text(encoding="utf-8")
+    guide = text.split("\n## 4. Restore a snapshot", 1)[1].split("\n## ", 1)[0]
+    order = ["bao operator init", "snapshot restore -force", "`Sealed true`",
+             "systemctl restart openbao", "`Total Shares`", "Unseal with the shares"]  # fmt: skip
+    at = [guide.find(step) for step in order]
+    assert -1 not in at and at == sorted(at), dict(zip(order, at, strict=True))
