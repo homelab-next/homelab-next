@@ -14,7 +14,7 @@ library's real source; those live in the private overlay.
 | | |
 |---|---|
 | Slot | `media` (provisional: no contract or suite yet), stateful, object-tree export |
-| Product | Jellyfin 12.1, `docker.io/jellyfin/jellyfin:12.1` pinned by its multi-arch index digest |
+| Product | Jellyfin 12.4, `docker.io/jellyfin/jellyfin:12.4` pinned by its multi-arch index digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 4 vCPU, 12 GB, 40 GB |
 | Role | `media` (role interface v1), a wrapper of the core `compose_app` |
 | Secrets | `secret:media/api-token` (an administrator's API key), read only by `health` when `media_health_min_libraries` is above 0; the accounts are the server's own |
@@ -23,16 +23,18 @@ library's real source; those live in the private overlay.
 
 ## Decisions that matter
 
-- **The version follows the data, never below it.** A server cannot open a database a newer
-  version migrated: on 2026-11-17 a config from a 12.1 server imported into 10.11.11 failed to
-  start ("no such column: b.ExtraIds", "An error occurred starting the application") while
-  `/health` still said Healthy. The pin is 12.1 because the source's newest migration
-  (`20260911120000_StripEmbeddedLinkedChildren`) was recorded by version 12.1 and 12.2 added
-  migrations the source does not have: the source ran 12.1. `known-migrations.json` lists every
-  migration id of every release up to the pinned version (generated from the product's source:
-  `python3 tools/migrate/jellyfin.py known-migrations --repo CLONE --version 12.1 --out
-  modules/media/known-migrations.json`); the importer refuses a source with any other, and a test
-  holds the file to the pin. **Bumping the pin means regenerating it in the same change.**
+- **The version follows the data, never below it.** A newer server changes the database and
+  Jellyfin does not support going back: the changes stay. An older server may start on it (12.1
+  did on 12.4's data in a small trial) or may not: on 2026-11-17 a config from a 12.1 server
+  imported into 10.11.11 failed to start ("no such column: b.ExtraIds", "An error occurred
+  starting the application") while `/health` still said Healthy. So a newer server first starts
+  only after a checked copy of the config, and the role refuses a pin older than the version that
+  runs. The way back is the old pin plus that copy ([Upgrading](#upgrading)).
+  `known-migrations.json` lists every migration id of every release up to the pinned version
+  (generated from the product's source: `python3 tools/migrate/jellyfin.py known-migrations --repo
+  CLONE --version 12.4 --out modules/media/known-migrations.json`); the importer refuses a source
+  with any other, and a test holds the file to the pin. **Bumping the pin means regenerating it in
+  the same change.**
 
 - **`auth: own`, no SSO.** TV apps (Fire TV cubes) cannot do a browser sign-in. They use the
   account's password or **Quick Connect**, which the role keeps on: it seeds `config/system.xml`
@@ -89,8 +91,9 @@ library's real source; those live in the private overlay.
   server's database (`data/jellyfin.db`, read-only; no API key). "In place since" is the newest inode
   change time of the file and of the folders between the library folder and it, so a moved-in file or
   folder counts from its arrival (a change inside a folder restarts the wait for what is below it).
-  Left out, after the server's 12.1 ignore rules: hidden files and folders, extras, samples and
-  trailers, later parts of a stacked video whose first part is beside it (not in a shows library),
+  Left out, after the server's 12.4 ignore rules: hidden files and folders, extras, samples and
+  trailers (numbered ones too), later parts of a stacked video whose first part is beside it (not in a
+  shows library),
   disc folders (`BDMV`, `VIDEO_TS`), folders of unfinished downloads (`incomplete`, `intermediate`,
   `_UNPACK_*`), links and empty files; in doubt a file is left out. An empty `.ignore` file leaves its
   folder out; one with patterns is not interpreted and the files are judged as usual; one at or above a
@@ -174,7 +177,7 @@ keeps the old server's API keys).
 | `export` | the server stopped briefly, `export/media-config.tar.gz` (config without cache, logs, transcodes) and `export/listing.jsonl` (size, sha256), the server started again whatever happened |
 | `backup` | the manifest naming the data root (not the library, not the cache) |
 | `restore` | checks the archive against its listing and refuses a member that leaves the directory, a link or special file, or an archive with no `data/device.txt`; extracts beside the config and checks it (no link; the expected server id when set) while the server still runs; only then stops it, moves the live config aside (`config.before-restore`) and the verified one in, and starts it. A failure leaves it stopped, saying so |
-| `upgrade` | refuses a target not pinned by tag and digest or from another repository, then records the bump |
+| `upgrade` | refuses a target not pinned by tag and digest, from another repository, or older than the version that runs, then records the bump |
 
 `health` calls `/System/Info/Public` (anonymous); `/System/Info` itself needs a signed-in user. The
 library list needs an administrator: health sends the API key as `Authorization: MediaBrowser
@@ -183,8 +186,72 @@ default) and only when a minimum is set. The settings the role writes (`system.x
 `QuickConnectAvailable`; `encoding.xml` `TranscodingTempPath`, `EnableThrottling`,
 `ThrottleDelaySeconds`, `EnableSegmentDeletion`, `SegmentKeepSeconds`,
 `HardwareAccelerationType`), the files' names and roots, `/health`, `/System/Info/Public` and
-`/QuickConnect/Enabled` were checked against the 12.1 source; the image still sets
+`/QuickConnect/Enabled` were checked against the 12.4 source; the 12.4 image still sets
 `HEALTHCHECK_URL` and `JELLYFIN_LOG_DIR=/config/log`. The role does not touch `network.xml`.
+
+## Upgrading
+
+Change the pin (or take the new default) and run `install`, or run `playbooks/upgrade.yml`. What
+the role does by itself when the pin differs from the image in the rendered compose file (an older version is refused):
+
+- refuses a config that holds a link, a special file or two hard links of one file, or a database
+  without `data/device.txt` (restore would not take such a copy);
+- pulls the new image if the host does not have it. A pull that fails changes nothing;
+- checks that `<data root>/export` has room for the uncompressed config;
+- stops the server. **It stays down while the copy is made and checked**, then the new one starts
+  and migrates its database;
+- writes `export/before-<new>-from-<old>/` (the config without cache, logs and transcodes, plus
+  `listing.jsonl`) and compares it with the directory. An earlier copy is never overwritten: the
+  next one gets `.2`, `.3` and so on;
+- on any failure starts the old server again, if it was running, and fails the run.
+
+A folder with that name is always a checked copy: it is made as `export/before.partial` and renamed.
+A run that was cut off leaves `before.partial`; the next one stops and asks you to remove it.
+
+It does the same, as `from-unknown`, when there is a database but no compose file (a restored or
+imported config). "Newer" is any other image reference, so a moved digest under the same tag takes a
+copy too. With `media_start` false the server is still stopped for the copy, and **such a run leaves
+it stopped**. `--check` takes no copy; it still refuses an older pin and what the copy would refuse.
+
+A step that fails after the copy says whether the server runs and where the copy is. It starts the
+old server again when the compose file still names it. Fix the cause and run again.
+
+**Going back** loses what was watched and changed since the copy. It is the one way back, also when
+you are not sure that the new server ever started.
+
+1. On the guest, stop and remove the container, then move the compose file away (a reboot can then
+   not start the new image):
+
+   ```sh
+   sudo docker compose -f /opt/compose/media/docker-compose.yml down
+   sudo mv /opt/compose/media/docker-compose.yml /opt/compose/media/docker-compose.yml.newer
+   ```
+
+2. Set the old pin (`media_image`) in the site's variables.
+3. Run the `restore` hook with the copy, starting nothing:
+
+   ```sh
+   cat > media-restore.yml <<'EOF'
+   - hosts: mod_media_server
+     become: true
+     tasks:
+       - ansible.builtin.include_role: {name: media, tasks_from: restore}
+   EOF
+   ANSIBLE_ROLES_PATH=modules/media/roles ansible-playbook -i <inventory with --selection> media-restore.yml \
+       -e media_restore_source=/var/lib/hnx-modules/media/export/before-<new>-from-<old> \
+       -e media_start=false
+   ```
+
+4. Run `install`. It copies the restored config (`from-unknown`) and starts the old server:
+
+   ```sh
+   ansible-playbook -i <inventory with --selection> modules/media/playbooks/install.yml
+   ```
+
+The paths are the defaults of `media_dir` and `media_data_root`.
+
+By hand, at the site: keep disk space free for the copy, set the registry row's `version` to the new
+one, and delete old copies when they are no longer wanted.
 
 ## Using it in a site
 
@@ -192,5 +259,5 @@ The overlay adds: the selection (`slots.media` provider `media`, an instance nam
 guest (resources and the library mount at `media_library_path`), the registry row exactly as bound
 (plus at most `standing`, `backup_job`, `scope`; its `public_hostname` is the site's), the grants
 (`egress.media.server: [internet]`, `public_routes`), group variables (`media_library_path`,
-`media_mem_limit` and `media_transcode_tmpfs_size` when the guest's RAM differs from the 12 GB default, `media_gid` of the mount's group, `media_published_url`, `media_expected_server_id` and `media_health_min_libraries` at a cutover), the secret `secret:media/api-token` when a minimum is set, the registry's `version` (12.1)
+`media_mem_limit` and `media_transcode_tmpfs_size` when the guest's RAM differs from the 12 GB default, `media_gid` of the mount's group, `media_published_url`, `media_expected_server_id` and `media_health_min_libraries` at a cutover), the secret `secret:media/api-token` when a minimum is set, the registry's `version` (12.4)
 and the firewall: the edge and the TV clients' zone to the port.

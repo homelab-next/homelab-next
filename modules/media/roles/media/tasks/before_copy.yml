@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: Apache-2.0
+# <data root>/export/before-<new tag>-from-<old tag>[.N]/, never over an existing one. It is made
+# in export/before.partial and gets that name only once checked. The server is stopped whenever
+# there is a compose file, so no copy is taken under a running one, and stays stopped on success
+# (started again it would write past the copy): compose_app starts the new one next. On a failure
+# it is started again if it was running, and the run fails.
+- name: Look for earlier copies of this step
+  ansible.builtin.find:
+    paths: "{{ media_data_root }}/export"
+    patterns: "{{ media_copy_name }}*"
+    file_type: any
+  register: media_copies
+  vars:
+    media_copy_name: "before-{{ media_tag }}-from-{{ media_running_tag | default('unknown', true) }}"
+
+- name: The first free name
+  ansible.builtin.set_fact:
+    media_copy_dest: >-
+      {{ media_data_root }}/export/{{
+      ([media_copy_name] + (range(2, 100) | map('string') | map('regex_replace', '^', media_copy_name ~ '.') | list))
+      | reject('in', media_copies.files | map(attribute='path') | map('basename') | list) | first }}
+  vars:
+    media_copy_name: "before-{{ media_tag }}-from-{{ media_running_tag | default('unknown', true) }}"
+
+- name: Look for an unfinished copy an interrupted run left
+  ansible.builtin.stat:
+    path: "{{ media_data_root }}/export/before.partial"
+  register: media_copy_left
+
+- name: Refuse to go on over it
+  ansible.builtin.assert:
+    that: not media_copy_left.stat.exists
+    fail_msg: >-
+      media: {{ media_data_root }}/export/before.partial is left from an interrupted run, so the new
+      version is not started. That run may have left the server STOPPED: start it with
+      "docker compose -f {{ media_dir }}/docker-compose.yml up -d". Then inspect the folder, remove it
+      and run again (that run stops the server itself).
+
+# pulled while the old server still runs, so a pull that fails changes nothing
+- name: Ask whether the new image is here
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ media_repository }}@{{ media_digest }}"]
+  register: media_have_image
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  when: media_start | bool
+
+- name: Pull the new image
+  ansible.builtin.command:
+    argv: [docker, pull, "{{ media_repository }}@{{ media_digest }}"]
+  changed_when: true
+  when: media_start | bool and media_have_image.rc != 0
+
+- name: Measure the config directory
+  ansible.builtin.command:
+    argv: "{{ ['du', '-sb'] + (media_export_excludes | map('regex_replace', '^(.*)$', '--exclude=\\1') | list) + ['.'] }}"
+    chdir: "{{ media_data_root }}/config"
+  register: media_config_size
+  check_mode: false
+  changed_when: false
+
+- name: Read the free space for the copy
+  ansible.builtin.command:
+    argv: [df, -B1, --output=avail, "{{ media_data_root }}/export"]
+  register: media_export_free
+  check_mode: false
+  changed_when: false
+
+# the uncompressed size: more than the archive will need
+- name: Refuse to go on without room for the copy
+  ansible.builtin.assert:
+    that: media_export_free.stdout_lines | last | trim | int > media_config_size.stdout.split() | first | int
+    fail_msg: >-
+      media: {{ media_data_root }}/export has {{ media_export_free.stdout_lines | last | trim }} bytes
+      free and the config directory holds {{ media_config_size.stdout.split() | first }}: no copy, so
+      the new version is not started. Free some space (an older copy) and run again.
+
+- name: Copy and check with the server stopped
+  vars:
+    media_copy_dir: "{{ media_data_root }}/export/before.partial"
+  block:
+    - name: Note whether the server runs
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", ps, --status, running, --quiet]
+      register: media_was_running
+      check_mode: false
+      changed_when: false
+      when: media_running_file.stat.exists
+
+    - name: Stop the server
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", stop]
+      changed_when: media_was_running.stdout | trim | length > 0
+      when: media_running_file.stat.exists
+
+    - name: Create the copy's directory (fails if it exists)
+      ansible.builtin.command:
+        argv: [mkdir, -m, "0700", "{{ media_copy_dir }}"]
+      register: media_copy_created
+      changed_when: true
+
+    - name: Give it to the container's user
+      ansible.builtin.file:
+        path: "{{ media_copy_dir }}"
+        state: directory
+        owner: "{{ media_uid | int }}"
+        group: "{{ media_gid | int }}"
+
+    - name: Archive the config and write the listing
+      ansible.builtin.import_tasks: export_copy.yml
+
+    - name: Compare the archive with the directory
+      ansible.builtin.command:
+        argv: >-
+          {{ ['tar', '--compare', '-zf', media_copy_dir ~ '/media-config.tar.gz', '-C', media_data_root ~ '/config']
+             + (media_export_excludes | map('regex_replace', '^(.*)$', '--exclude=\1') | list) }}
+      changed_when: false
+
+    - name: List the copy's members
+      ansible.builtin.command:
+        argv: [tar, -tzf, "{{ media_copy_dir }}/media-config.tar.gz"]
+      register: media_copy_members
+      check_mode: false
+      changed_when: false
+
+    - name: List the copy's member types
+      ansible.builtin.command:
+        argv: [tar, -tvzf, "{{ media_copy_dir }}/media-config.tar.gz"]
+      register: media_copy_types
+      check_mode: false
+      changed_when: false
+
+    - name: Read the copy's listing back
+      ansible.builtin.slurp:
+        src: "{{ media_copy_dir }}/listing.jsonl"
+      register: media_copy_listing
+
+    - name: Hash the copy again
+      ansible.builtin.stat:
+        path: "{{ media_copy_dir }}/media-config.tar.gz"
+        checksum_algorithm: sha256
+        get_checksum: true
+      register: media_copy_archive
+
+    - name: Look for the files a restore needs
+      ansible.builtin.stat:
+        path: "{{ media_data_root }}/config/data/{{ item }}"
+      loop: [jellyfin.db, device.txt]
+      register: media_copy_needed
+
+    - name: The copy is complete, and restore would accept it
+      ansible.builtin.assert:
+        that:
+          - media_copy_archive.stat.size > 0
+          - (media_copy_listing.content | b64decode | from_json).sha256 == media_copy_archive.stat.checksum
+          - media_copy_types.stdout_lines | reject('match', '^[-d]') | list | length == 0
+          - >-
+            media_copy_needed.results | selectattr('stat.exists') | map(attribute='item')
+            | map('regex_replace', '^', './data/') | reject('in', media_copy_members.stdout_lines) | list | length == 0
+        fail_msg: >-
+          media: the copy is empty, differs from its listing, lacks the database or server id, or
+          holds a link or special file (restore refuses those)
+
+    # on disk before it has its name, and the name on disk before the step that cannot be undone
+    - name: Write the copy to disk
+      ansible.builtin.command:
+        argv: [sync, -f, "{{ media_copy_dir }}/media-config.tar.gz"]
+      changed_when: false
+
+    - name: Give the checked copy its name
+      ansible.builtin.command:
+        argv: [mv, -T, -n, "{{ media_copy_dir }}", "{{ media_copy_dest }}"]
+      changed_when: true
+
+    - name: Write the name to disk
+      ansible.builtin.command:
+        argv: [sync, -f, "{{ media_data_root }}/export"]
+      changed_when: false
+
+  rescue:
+    - name: Keep the error
+      ansible.builtin.set_fact:
+        media_copy_error: >-
+          {{ ansible_failed_result.stderr | default('', true) or ansible_failed_result.msg | default('') }}
+          {{ ansible_failed_result.stdout | default('') }}
+
+    - name: Remove the unfinished copy this run made
+      ansible.builtin.file:
+        path: "{{ media_data_root }}/export/before.partial"
+        state: absent
+      when: media_copy_created is defined and media_copy_created is succeeded and media_copy_created is not skipped
+
+    - name: Start the old server again
+      ansible.builtin.command:
+        argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", up, -d]
+      register: media_restarted
+      changed_when: true
+      failed_when: false
+      when: not ansible_check_mode and media_was_running.stdout | default('') | trim | length > 0
+
+    - name: Fail without starting the new version
+      ansible.builtin.fail:
+        msg: >-
+          media: the copy of the config before {{ media_tag }} failed, so it was not started:
+          {{ media_copy_error }}
+          {{ 'The server is DOWN: starting it again failed too (' ~ media_restarted.stderr | default('') ~ ').'
+             if media_restarted.rc | default(0) != 0 else '' }}
+
+- name: Note the copy this run took
+  ansible.builtin.set_fact:
+    media_copy_taken: "{{ media_copy_dest }}"
+
+- name: Say where the copy is
+  ansible.builtin.debug:
+    msg: "media: the config from before {{ media_tag }} is in {{ media_copy_dest }}"

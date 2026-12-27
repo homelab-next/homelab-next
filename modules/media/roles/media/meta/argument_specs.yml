@@ -10,7 +10,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -143,7 +143,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -265,7 +265,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -387,7 +387,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -509,7 +509,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -635,7 +635,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).
@@ -761,7 +761,7 @@ argument_specs:
       media_image:
         type: str
         description: repository:tag@sha256:<digest> of the Jellyfin image.
-        default: docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e
+        default: docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
       media_bind:
         type: str
         description: The guest's own IPv4 address the port is published on (never all interfaces).

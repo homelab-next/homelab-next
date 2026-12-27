@@ -23,7 +23,7 @@ Only folders of a video library under ``--library`` are walked. Every video file
 place for at least ``--hours`` is judged: "in place since" is the newest inode change time (ctime: a
 moved or hard-linked download keeps its old mtime) of the file and of each folder between the library
 folder and the file, since moving a folder changes its ctime and not that of the files in it. Left
-out, after the server's 12.1 rules (IgnorePatterns, DotIgnoreIgnoreRule, VideoExtraRules,
+out, after the server's 12.4 rules (IgnorePatterns, DotIgnoreIgnoreRule, VideoExtraRules,
 VideoFileStackingRules): hidden files and folders, a folder with an empty .ignore file, extras,
 samples and trailers, later parts of a stacked video whose first part is beside it (not in a shows
 library), disc folders, unfinished downloads, links and empty files. In doubt a file is left out. A
@@ -140,7 +140,7 @@ def listed_by_design(name):
     return (
         not name.startswith(".")
         and ext in VIDEO
-        and stem not in EXTRA_NAMES
+        and bare not in EXTRA_NAMES  # the server numbers them too: sample1, trailer2
         and not bare.endswith(EXTRA_SUFFIXES)
     )
 
