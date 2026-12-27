@@ -54,7 +54,7 @@ SUITE = Suite(
     " labels.hnx_tlp from the route's declaration",
     "conformance.protocols.log_pipeline:LogPipeline",
     tier="extended",
-    version="1.0.1",
+    version="1.0.2",
 )
 
 RUNTIME = ip(130, 1)  # a model runtime (cap:inference)

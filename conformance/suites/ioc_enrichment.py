@@ -54,7 +54,7 @@ SUITE = Suite(
     "analysis of one observable at a TLP label, never sent above an analyzer's maximum",
     "conformance.protocols.ioc_enrichment:IocEnrichment",
     tier="extended",
-    version="1.0.0",
+    version="1.0.1",
 )
 
 

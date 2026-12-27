@@ -4,11 +4,13 @@
 # {path, reason} per file the scanner could not read as text.
 # --walk: the scanner walks the directories itself instead of asking git, so a git work tree (an
 # etckeeper /etc) cannot hide its ignored files (*.dpkg-old, *.dpkg-dist, ...) from the scan.
-# --walk prunes nothing but .git (no venv/build/node_modules skips), and a directory it cannot list
-# comes back as a [not-scanned] line rather than being passed over.
+# --walk prunes nothing but .git (no venv/build/node_modules skips).  A directory it cannot list, each
+# .git and each link to a folder outside the scanned paths come back as [not-scanned] lines rather than
+# being passed over; config_leak_scan_unscanned_accepted accepts them by path (/etc/.git, say).
 # No --allow-skip: every file the scanner could not scan comes back as a [not-scanned] line, and
 # only binaries and special files (sockets, FIFOs, devices: never opened, cannot hold a secret at
-# rest) are dropped here; an unreadable or oversized file or directory is a gap health reports.
+# rest) are dropped here; an unreadable or oversized file or directory, a .git and a link to a folder
+# outside the paths are gaps health reports.
 # The scanner escapes control characters in the paths it prints, and the parse below is checked
 # against the scanner's own counts, so a crafted file name cannot forge or hide a line.
 - name: Validate the paths and accepted globs
@@ -33,12 +35,18 @@
         state: directory
         mode: "0700"
       loop: [tools, homelabnext]
-    - name: Copy the scanner and the shapes it imports
+    - name: Copy the scanner and what it imports
       ansible.builtin.copy:
         src: "{{ config_leak_scan_source_dir }}/{{ item }}"
         dest: "{{ config_leak_scan_tmp.path }}/{{ item }}"
         mode: "0600"
-      loop: [tools/leak_scan.py, homelabnext/__init__.py, homelabnext/shapes.py]
+      # everything leak_scan.py imports from the checkout; a test runs the scanner from exactly these
+      loop:
+        - tools/leak_scan.py
+        - tools/go_test_policy.py
+        - homelabnext/__init__.py
+        - homelabnext/published_media.py
+        - homelabnext/shapes.py
     - name: Run it with the secret patterns only, walking every file (git-ignored ones too)
       ansible.builtin.command:
         argv: "{{ [config_leak_scan_python, config_leak_scan_tmp.path ~ '/tools/leak_scan.py', '--groups', 'secret', '--walk'] + config_leak_scan_paths }}"

@@ -19,6 +19,8 @@
 # for one find. A member's name is written raw by the scanner, newlines and all, so it is never read from the
 # run's own report, where it could write lines that look like other finds: each found file (the first 20) is
 # scanned again alone with --archive-verbose, and all that this prints is that one file's.
+# A file's own name is written raw too.  Nothing in the report is changed or left out for that: where a name
+# under the scanned paths holds a control or line-breaking character, one line is added that says so.
 set -u
 STATE={{ clamav_state_dir | quote }}
 mkdir -p "$STATE"
@@ -78,6 +80,17 @@ os.replace(report + b".named", report)
 MEMBERS
 fi
 [ -e "$STATE/clamscan.log.tmp" ] || : > "$STATE/clamscan.log.tmp"
+if [ "$#" -gt 0 ]; then
+# bytes, not characters (LC_ALL=C): the ASCII controls, then U+0080 to U+009F, U+2028 and U+2029 in UTF-8
+odd=$(LC_ALL=C find -H "$@" \( -name '*[[:cntrl:]]*' \
+  -o -name "*$(printf '\302')[$(printf '\200')-$(printf '\237')]*" \
+  -o -name "*$(printf '\342\200\250')*" -o -name "*$(printf '\342\200\251')*" \) -print -quit 2>/dev/null)
+if [ -n "$odd" ]; then
+# a fixed sentence: the name is its owner's text, and whatever reads the report would read it too
+printf '%s\n' "WARNING: names in this report may be forged by a file's name (a name under the scanned paths holds a control or line-breaking character); check every find" \
+  >> "$STATE/clamscan.log.tmp"
+fi
+fi
 mv "$STATE/clamscan.log.tmp" "$STATE/clamscan.log"
 echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run"
 exit 0

@@ -48,7 +48,7 @@ SUITE = Suite(
     "bounded, read-only queries of an intel graph and their export as STIX",
     "conformance.protocols.cti_graph:CtiGraph",
     tier="extended",
-    version="1.0.0",
+    version="1.0.1",
 )
 
 
