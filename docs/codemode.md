@@ -468,18 +468,25 @@ not run against it.
 * **One run** is a fresh `bwrap` child in a `systemd --user` scope: all namespaces unshared, an empty
   environment, `/usr` read-only (all of it, `/usr/local` included), a tmpfs working folder of 64 MiB,
   user 65534 with no capability, and a seccomp deny list that also refuses `socket()`.
+* **What rests on configuration only.** No network, the read-only mounts, no further user namespaces,
+  no capability and the seccomp list are what `bwrap` was told; nothing here checks them. User 65534 is
+  the service's own user outside, so a program reads every file under `/usr` that this user can read:
+  keep no secret and no private configuration there, `/usr/local` included.
 * **Limits.** The scope sets memory (no swap), `CPUQuota=100%` and 64 tasks. The executor reads them
   back from the cgroup before it hands over the program, and does not send it when one is missing.
   CPU seconds, out-of-memory kills, wall time, output and result size are the executor's.
 * **Broker.** The box inherits one socket. The executor checks each line, adds the run's token (which
   never enters the box), calls the endpoint itself, and holds the call cap and the pause. Its
   connection to the runner's relay is therefore made by the service's own user, not a sandbox user.
-* **It does not start** as root, without `bwrap` (`HNX_CODEMODE_BWRAP`, else `PATH`) or `systemd-run`,
+* **It does not start** as root, without `bwrap` (`HNX_CODEMODE_BWRAP`, else `PATH`) or `systemd-run`
+  (each found by an absolute path),
   or when one harmless run fails (user namespaces or a user systemd with the controllers).
 * **Measured** (a 16-CPU test machine, 50 runs of `result = 1`): a median of 101 to 126 ms a run.
   Without the CPU quota a new scope and box take about 50 ms; the quota about doubles that. This is
   over the 100 ms at which a warm pool is worth proposing; none is built.
 * **Python only.** `conformance/targets/codemode-executor-bubblewrap.yml` runs the suite against it.
+  The suite's wall case (0.05 s) ends before a box has started; a program that runs into its wall time
+  is in `tests/codemode/test_bwrap_contract.py`.
 
 ### CM-6: golden suites
 

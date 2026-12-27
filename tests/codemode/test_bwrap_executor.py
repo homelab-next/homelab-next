@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from conformance.protocols.codemode_executor import BrokerEndpoint, Limits
+from homelabnext.codemode import bwrap_child
 from homelabnext.codemode import bwrap_executor as bx
 from homelabnext.codemode.service import ServiceError, make_executor
 
@@ -369,6 +370,18 @@ def test_a_line_over_the_bound_ends_the_run(tmp_path, monkeypatch):
     assert "over the bound" in res.error.message
 
 
+def test_a_request_too_large_is_the_programs_own_error(tmp_path, monkeypatch):
+    assert bwrap_child.LINE_MAX == bx.MAX_LINE_BYTES
+    program = (
+        "try:\n"
+        "    broker.call('echo', {'x': 'y' * (2 << 20)})\n"
+        "except broker.Error as exc:\n"
+        "    result = str(exc)\n"
+    )
+    res = Fake(tmp_path, monkeypatch).run(program)
+    assert res.status == "ok" and "request-too-large" in str(res.value), res
+
+
 def test_the_wall_cap_ends_a_running_program(tmp_path, monkeypatch):
     fake = Fake(tmp_path, monkeypatch)
     res = fake.run("import time\nprint('started')\ntime.sleep(30)", limits=Limits(wall_s=1.0))
@@ -415,6 +428,18 @@ def test_it_does_not_start_without_its_programs(monkeypatch, missing, says):
     )
     with pytest.raises(bx.ExecutorUnavailable, match=says):
         bx.BwrapExecutor(environ={})
+
+
+@pytest.mark.parametrize("relative", ["bwrap", "systemd-run"])
+def test_its_programs_are_named_by_an_absolute_path(monkeypatch, relative):
+    monkeypatch.setattr(bx.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(
+        bx.shutil,
+        "which",
+        lambda name, path=None: f"tools/{name}" if name == relative else f"/x/{name}",
+    )
+    with pytest.raises(bx.ExecutorUnavailable, match=f"tools/{relative} must be named"):
+        bx.BwrapExecutor(environ={}, probe=False)
 
 
 def test_it_does_not_run_as_root(monkeypatch):

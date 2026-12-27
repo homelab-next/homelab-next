@@ -22,7 +22,9 @@ One run is one fresh ``bwrap`` child in one transient ``systemd --user`` scope:
   never enters the box) and sends it to the endpoint over its own connection.  The call cap and
   the pause are decided here, outside the box.
 
-When ``run`` returns, the scope's cgroup has been killed and is empty.
+When ``run`` returns, the scope's cgroup has been killed and is empty.  A run that ended before
+its scope was seen was sent no program; there the first process has been killed and reaped, and
+``--die-with-parent`` and ``RuntimeMaxSec`` end what it may have started.
 """
 
 from __future__ import annotations
@@ -684,6 +686,9 @@ class BwrapExecutor:
             raise ExecutorUnavailable(
                 "systemd-run was not found, and a program is never run without limits."
             )
+        for program in (self.bwrap, self.systemd_run):
+            if not os.path.isabs(program):  # it is started from "/", not from this folder
+                raise ExecutorUnavailable(f"{program} must be named by its absolute path.")
         self.python = python
         self.manager_env = {k: environ[k] for k in MANAGER_ENV if environ.get(k)}
         self.tasks_max, self.scratch_bytes = tasks_max, scratch_bytes

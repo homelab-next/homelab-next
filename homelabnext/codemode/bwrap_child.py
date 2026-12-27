@@ -60,6 +60,10 @@ def _line(fd: int, buf: bytearray) -> bytes:
     return line
 
 
+#: the longest request line the executor takes (its MAX_LINE_BYTES)
+LINE_MAX = 1 << 20
+
+
 class Broker:
     Denied, Error, Paused = Denied, Error, Paused
 
@@ -85,6 +89,8 @@ class Broker:
         if target is not None:
             request["target"] = target
         line = json.dumps({"broker": request}).encode() + b"\n"
+        if len(line) > LINE_MAX:  # sent, it would end the run instead of this one call
+            raise Error(action, "request-too-large")
         try:
             with self._lock:
                 _send(self._fd, line)
