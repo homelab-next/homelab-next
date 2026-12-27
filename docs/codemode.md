@@ -5,7 +5,7 @@ summary_of: outline:sha256:8001b9c1f560da4d
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Code Mode build plan
 
-**Unfrozen 2026-12-19; current step CM-8b.** Code Mode was frozen on 2026-10-31 at CM-6. The operator unfroze it:
+**Unfrozen 2026-12-19; current step CM-8c.** Code Mode was frozen on 2026-10-31 at CM-6. The operator unfroze it:
 its component left `tools/experimental.yml`, so `hnx codemode gen --check` and `hnx golden codemode --check` run in
 `make gates`, `tests/codemode/` and `tests/golden/test_golden_codemode.py` run in the blocking test job, and the
 conformance suites `codemode-executor` and `codemode-runner` are in `make conform-check` and invariant X-10 again.
