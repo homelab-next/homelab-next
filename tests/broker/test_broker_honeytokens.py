@@ -51,8 +51,9 @@ class Store:
 def _planted():
     """The placement records and each kind's value, drawn here."""
     record = json.dumps({"asset_tag": "AT-DECOY12345", "email": "kx@" + ZONE, "name": "Ab Cdefg"})
+    form = next(iter(ht.FORMATS.values()))
     values = {
-        "credential": ht.FORMATS["api-key"]["prefix"] + SEED[: ht.FORMATS["api-key"]["length"]],
+        "credential": form["prefix"] + SEED[: form["length"]],
         "hostname": "q7decoyhost01." + ZONE,
         "record": record,
     }
