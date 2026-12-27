@@ -72,7 +72,7 @@ IMAGES = {
 }
 
 
-def image_for(backend: str, build: int = 12033) -> str:
+def image_for(backend: str, build: int = 13235) -> str:
     prefix = {
         "vulkan": "server-vulkan-",
         "sycl": "server-intel-",
@@ -1233,14 +1233,14 @@ def test_readiness_needs_the_engine_the_weights_their_listing_and_the_render_nod
 def test_upgrade_records_a_newer_build_of_the_same_backend_and_refuses_the_rest(tmp_path):
     v = role_vars(tmp_path)
     (tmp_path / "app").mkdir()  # the project directory main created
-    v[f"{MID}_target_image"] = image_for("vulkan", 12100)
+    v[f"{MID}_target_image"] = image_for("vulkan", 13300)
     r = run_role(tmp_path, ROLE, "upgrade", v)
     assert r.returncode == 0, r.stdout + r.stderr
-    for target in (image_for("vulkan", 12033),  # not newer
-                   image_for("vulkan", 12000),  # older
-                   image_for("cuda", 12100),  # another backend's build
+    for target in (image_for("vulkan", 13235),  # not newer
+                   image_for("vulkan", 13000),  # older
+                   image_for("cuda", 13300),  # another backend's build
                    DEFAULTS[f"{MID}_image"].split("@")[0].rsplit(":", 1)[0] + ":latest",
-                   "docker.io/other/engine:server-vulkan-b12100@sha256:" + "ab" * 32):  # fmt: skip
+                   "docker.io/other/engine:server-vulkan-b13300@sha256:" + "ab" * 32):  # fmt: skip
         v[f"{MID}_target_image"] = target
         assert run_role(tmp_path, ROLE, "upgrade", v).returncode != 0, target
 
@@ -1305,7 +1305,7 @@ def test_main_with_start_log_checks_renders_the_exec_start_post_and_converges(tm
     # after the main command, before the stop command: systemd runs it once the server is started
     assert unit.index("ExecStart=") < unit.index("ExecStartPost=") < unit.index("ExecStop=")
     cfg = json.loads((tmp_path / "etc" / "startcheck.json").read_text())
-    assert cfg["checks"] == checks and cfg["until"] == "server is listening"
+    assert cfg["checks"] == checks and cfg["until"] == "listening on (http|unix)://"
     assert oct((tmp_path / "bin" / "startcheck").stat().st_mode & 0o777) == "0o755"
     again = run_role(tmp_path, ROLE, "main", v)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout

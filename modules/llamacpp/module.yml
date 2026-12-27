@@ -24,7 +24,7 @@ origin: {kind: in-tree}
 product:
   name: llama-cpp
   display: llama.cpp
-  version: 0.12033.0
+  version: 0.13235.0
 licence:
   kind: open-source
   spdx: MIT

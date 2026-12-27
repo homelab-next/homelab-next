@@ -19,7 +19,7 @@ address, VM id or secret value.
 |---|---|
 | Slot | `inference` (contract `conformance/protocols/inference.py`), stateless |
 | Adapter | the shared `homelabnext.conform.adapters.inference_server:make`, feature `streaming` |
-| Product | llama.cpp build b12033 (product version `0.12033.0`: `0.<build>.0`), `ghcr.io/ggml-org/llama.cpp` pinned by tag and digest |
+| Product | llama.cpp build b13235 (product version `0.13235.0`: `0.<build>.0`), `ghcr.io/ggml-org/llama.cpp` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `server` (the site adds `model-runtime`), footprint 8 vCPU, 16 GiB, 20 GB and one exclusive GPU resource (VRAM is not counted: a guest record declares none yet; a multi-GPU guest declares its pool as that one resource) |
 | Role | `llamacpp` (role interface v1), a wrapper of the core `compose_app` |
 | Requires | the weights in the model store (role `model_store`), the container engine, the GPU passed through |
@@ -42,7 +42,7 @@ address, VM id or secret value.
   what a loaded model says about itself that the health probe cannot see: for example a model loaded
   in two pieces beside a projector loaded in one (`line: 'splits = [0-9]+'`, `every_match:
   'splits = 1\b'`). It ends early once every line was seen and the server logged
-  `llamacpp_startup_log_until` (default `server is listening`), else when the longest timeout runs
+  `llamacpp_startup_log_until` (default `listening on (http|unix)://`), else when the longest timeout runs
   out; it never signals or restarts anything, a failed `ExecStartPost` is what stops the unit.
 - **The power-cap rule (the operator's).** `hnx-llamacpp-precheck` refuses to start unless the
   card's power cap is at or under `llamacpp_power_cap_max_watts` (default **200 W**). On Intel
@@ -88,15 +88,15 @@ address, VM id or secret value.
 - **Backend.** `llamacpp_backend` is `vulkan` (Mesa; the Intel Arc B60), `sycl` (Intel oneAPI),
   `cuda` (NVIDIA; the CMP pool on a GPU guest) or `cpu`. The image must be that backend's build:
   the role refuses a tag that is not `server-vulkan-b<N>`, `server-intel-b<N>`,
-  `server-cuda-b<N>` or `server-b<N>` for the backend. Pinned at build b12033 (image created
-  2026-11-02, over 14 days old when set):
+  `server-cuda-b<N>` or `server-b<N>` for the backend. Pinned at build b13235 (image created
+  2026-12-13, 14 days old when set):
 
   | Backend | Image |
   |---|---|
-  | `vulkan` (default) | `ghcr.io/ggml-org/llama.cpp:server-vulkan-b12033@sha256:421137599beb2135a9e1d664fa8991a3f4f5f953440a9d7622c7a61b63185fe8` |
-  | `sycl` | `ghcr.io/ggml-org/llama.cpp:server-intel-b12033@sha256:4c49bfe65647abc1b904170764ff9b818f66459ffd24b37659e7d813430f85c1` |
-  | `cuda` | `ghcr.io/ggml-org/llama.cpp:server-cuda-b12033@sha256:0a9f6c7cfe5a6b90b6c048b7a86865bf55a88af34bada927482eab2ef5f25b4a` |
-  | `cpu` | `ghcr.io/ggml-org/llama.cpp:server-b12033@sha256:0b0212befa4facc6fd1e34ee04e19f13b570d0b9ec87d26edf4c402dc0dd636f` |
+  | `vulkan` (default) | `ghcr.io/ggml-org/llama.cpp:server-vulkan-b13235@sha256:7790c70a847127e1a86337bbe992273ed5448baea9c25d8eab12084ea7c4344b` |
+  | `sycl` | `ghcr.io/ggml-org/llama.cpp:server-intel-b13235@sha256:ee3fdafbc67010f6e5e46b1d805b03f9ec5494db50bdeb734df0779a3f980897` |
+  | `cuda` | `ghcr.io/ggml-org/llama.cpp:server-cuda-b13235@sha256:e36af9f4b2da432c19593c89b6f2dae927e031752a4adb4febc401a0631e0390` |
+  | `cpu` | `ghcr.io/ggml-org/llama.cpp:server-b13235@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a` |
 
   (Digests are of the multi-architecture index; the images are Ubuntu 26.04 builds, the Vulkan one
   with Mesa's `mesa-vulkan-drivers`.) `tools/pin_freshness.py` watches `llamacpp_image`; the other
@@ -128,7 +128,7 @@ address, VM id or secret value.
   llama-server's default 2048 when `batch_size` is not set), integers 1 to 131072; `kv_unified` (a boolean: `true` gives the slots ONE shared KV cache of
   `llamacpp_context_size` tokens: `-c` is that total, `--kv-unified`, and each slot may use all
   of it, which `/v1/models` reports as a slot's `n_ctx`, so health's comparison is unchanged);
-  `split_mode` (`-sm`: `none`, `layer` or `row`; b12033's cuda build does not support `row`) and
+  `split_mode` (`-sm`: `none`, `layer` or `row`; b12033's cuda build did not support `row`) and
   `tensor_split` (`-ts`: 1 to 16 finite non-negative numbers, not all 0, the per-card proportions;
   one per card when `llamacpp_gpu_indices` is a list); `threads` and `threads_batch` (`-t` and
   `-tb`, the CPU threads for generation and for prompt processing, integers 1 to 256, any mode
@@ -151,7 +151,8 @@ address, VM id or secret value.
   generate mode only (refused in decision mode, which fixes the per-slot cache):
   - `cache_type_k` / `cache_type_v` (`--cache-type-k` / `--cache-type-v`): the KV cache's element
     type, `f16` (the engine's default), `q8_0` (about half the bytes of f16) or `q4_0` (about a
-    quarter). b12033 also accepts f32, bf16, q4_1, iq4_nl, q5_0 and q5_1; the role allows the
+    quarter). b13235 also accepts f32, bf16, f8_e4m3, q4_1, iq4_nl,
+    q5_0 and q5_1; the role allows the
     three a placement is sized with. A quantized type requires `llamacpp_flash_attn: on`: the
     engine refuses a quantized V cache with flash attention off, and with `auto` it fails at
     load when the backend cannot run it, so the role refuses it before a file exists (`auto` and
@@ -399,8 +400,10 @@ pins both facts against a stand-in that behaves like this.
 
 - On the Intel Arc B60 24 GB VM (Debian 13, kernel 7.2 from backports, Mesa ANV), by hand,
   llama.cpp b12430, Vulkan, `-ngl 99`: Clef 27B Q4_K_M (18.2 GiB) pp512 198 t/s, tg128 8.6 t/s.
-  The pin here is the older b12033 (the newest image tag at least 14 days old).
-- Checked on a CPU image of the same build (b12033), not on a GPU: the flags of the command line,
+  The pin here is the newer b13235; these figures were not measured again with it.
+- Build b13235 was started once as the CPU image, with the role's options and a tiny model: it listens,
+  writes the awaited start line and answers a completion.
+- Checked on a CPU image of build b12033, not on a GPU: the flags of the command line,
   `/health` public with and without a key, `/v1/models` carrying `meta.n_ctx` = the per-slot
   context, `/metrics`, the web UI off, a container running as an unprivileged id with the image's
   `curl` healthcheck, and any model id being answered.
@@ -415,7 +418,7 @@ pins both facts against a stand-in that behaves like this.
 - `lab/modules.yml`: select `llamacpp` in the `inference` slot, `instance` = the registry row's
   name (for example `inference-small`), `placement: {server: <site host>}`; the host's guest has
   the GPU (`gpu` in the guest file, one resource mapping) and the `model-runtime` baseline.
-- `lab/services.yml`: the row exactly as bound (host = the guest, `version: "0.12033.0"`), plus at most
+- `lab/services.yml`: the row exactly as bound (host = the guest, `version: "0.13235.0"`), plus at most
   `standing`, `backup_job`, `scope`.
 - Group variables for `mod_llamacpp_server`: `llamacpp_logical_id`, `llamacpp_served_model_name`
   (the role table's model id), `llamacpp_model_*` if not the default model, `llamacpp_context_size`,
