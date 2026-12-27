@@ -19,7 +19,7 @@ llamacpp_max_inflight: 8
 # image must be that backend's: the tag is server-vulkan-b<N>, server-intel-b<N>, server-cuda-b<N>
 # or server-b<N> (README.md lists the pinned digests of all four).
 llamacpp_backend: vulkan
-llamacpp_image: "ghcr.io/ggml-org/llama.cpp:server-vulkan-b12033@sha256:421137599beb2135a9e1d664fa8991a3f4f5f953440a9d7622c7a61b63185fe8"
+llamacpp_image: "ghcr.io/ggml-org/llama.cpp:server-vulkan-b13235@sha256:7790c70a847127e1a86337bbe992273ed5448baea9c25d8eab12084ea7c4344b"
 # a local `docker save` of the pinned image (guest path), loaded when the daemon lacks the digest: a
 # model runtime's egress is default-deny, so it cannot pull from the registry; empty: pull (for
 # sensenova-decision there is no registry: empty means the image is already in the guest's daemon)
@@ -110,7 +110,7 @@ llamacpp_unit_dir: /etc/systemd/system
 #   - {line: 'splits = [0-9]+', every_match: 'splits = 1\b', timeout_s: 600}
 llamacpp_startup_log_checks: []
 # the line that ends the wait early once every check has seen its line (the server is listening)
-llamacpp_startup_log_until: server is listening
+llamacpp_startup_log_until: 'listening on (http|unix)://'
 llamacpp_startcheck_bin: /usr/local/libexec/homelabnext/hnx-llamacpp-startcheck
 llamacpp_startcheck_config: /etc/homelabnext/llamacpp-startcheck.json
 llamacpp_journalctl_cli: journalctl

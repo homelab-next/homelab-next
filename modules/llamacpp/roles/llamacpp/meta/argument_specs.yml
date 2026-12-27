@@ -22,7 +22,7 @@ argument_specs:
       llamacpp_image: &a_image
         type: str
         description: repository:tag@sha256:<digest> of the llama-server image (the tag server-vulkan-b<N>, server-intel-b<N>, server-cuda-b<N> or server-b<N> for the backend).
-        default: ghcr.io/ggml-org/llama.cpp:server-vulkan-b12033@sha256:421137599beb2135a9e1d664fa8991a3f4f5f953440a9d7622c7a61b63185fe8
+        default: ghcr.io/ggml-org/llama.cpp:server-vulkan-b13235@sha256:7790c70a847127e1a86337bbe992273ed5448baea9c25d8eab12084ea7c4344b
       llamacpp_image_archive: &a_image_archive
         type: path
         description: 'A local docker save of the pinned image (guest path), loaded when the daemon lacks the digest (the guest cannot pull: its egress is default-deny); empty: pull.'
@@ -156,7 +156,7 @@ argument_specs:
       llamacpp_startup_log_until: &a_startup_log_until
         type: str
         description: A regular expression for the log line that ends the start check early once every check has seen its line (the server is listening).
-        default: server is listening
+        default: listening on (http|unix)://
       llamacpp_startcheck_bin: &a_startcheck_bin
         type: path
         description: Where the start-log check is installed (only when llamacpp_startup_log_checks is not empty).
