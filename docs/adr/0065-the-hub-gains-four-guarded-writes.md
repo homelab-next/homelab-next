@@ -113,6 +113,13 @@ blocks or decides anything.
      so. The other ends (asks for your approval, needs your hands, gave up or failed) put the item
      back on the list.
    - No agent gets a new right for this. A fix the agent wants comes back as a request to approve.
+
+   *Added 2026-12-27: a card of several readings, and a source that cannot be read.*
+   - For such a card the browser sends the card's id and a digest of what it holds, never the
+     readings. The hub works the card out again from its own state, and sends nothing when it differs.
+   - One press is one job for all of them, with one ledger row each. The idempotency key comes from
+     their items and occurrences together, and the hourly cap counts the job once.
+   - A source the hub cannot read is an item of its own, named `<source>/_source`.
 7. **Notification settings are per person and live on the hub,** because the sender needs them.
    - Each category is off, quiet or loud, and night hours turn loud into quiet.
    - The map from source to category is data. A source without a category fails the views check,

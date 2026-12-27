@@ -108,6 +108,7 @@ a.card:active, a.row:active { background: var(--up); }
 .row:last-child, .ln:last-child, .rowed > .row, .rowed:last-child { border: 0; }
 .rowed { border-bottom: 1px solid var(--line); }
 .rowed > .btns { padding: 2px 16px 14px; }
+.rowed > .m { margin: 0; padding: 0 16px 14px; }
 .rowed > .btns .btn { flex: 1 1 8rem; }
 .row > span:first-child { flex: 1 1 9rem; }
 .row .m { display: block; }

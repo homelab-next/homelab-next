@@ -19,7 +19,7 @@ import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from homelabnext.state import StateStore
 
@@ -82,6 +82,8 @@ class Sent:
     #: Empty in every other state, also when it is not known what became of the agent.
     turn: str = ""
     back: str = ""  # with a turn: what is said to a person whose dismissal it ended
+    #: the job's key when one job went to several readings, which one card then stands for
+    job: str = ""
 
 
 def confirm_words(agent: str, max_per_hour: int) -> str:
@@ -98,6 +100,17 @@ def said_of(code: str) -> str:
         if code == answer["code"]:
             return str(answer["message"])
     return SAID.get(code, "")
+
+
+class Cards(Protocol):
+    """The hub's cards, as the route asks for them (:class:`.hud.SendCards`)."""
+
+    def pairs(self, card: str) -> list[tuple[str, str]]:
+        """``(reading key, occurrence)`` of what one press on the card sends to; empty for none."""
+
+    def holding(self, key: str) -> str:
+        """The id of the card that holds the reading, or the source, ``key`` now; empty for
+        none."""
 
 
 class SendReader:
@@ -211,15 +224,19 @@ class SendReader:
         data = once("the hub's state", StateStore(self.state, read_only=True).items, None)
         if data is None:
             return None
-        record = data.get(f"{PREFIX}/obs/{key}")
-        items = None
-        if self.episodes is not None:
-            items = once("the item store", self.episodes, False)
-        occurrence = None
-        if record and items is not False:
-            occurrence = dispatch.occurrence_of(
-                record, spec.interval_s, now, key=key, episodes=items
-            )
+        source_card = key == f"{source}/_source"  # the source itself, which cannot be read
+        record, items, occurrence = None, None, None
+        if source_card:
+            src = data.get(f"{PREFIX}/src/{source}") or {}
+            occurrence = dispatch.source_occurrence(spec, src, now)
+        else:
+            record = data.get(f"{PREFIX}/obs/{key}")
+            if self.episodes is not None:
+                items = once("the item store", self.episodes, False)
+            if record and items is not False:
+                occurrence = dispatch.occurrence_of(
+                    record, spec.interval_s, now, key=key, episodes=items
+                )
         agent = str((self.words.get(source) or {}).get("agent") or "")
         rows = once("the sender's ledger", self._ledger_rows, None)
         if rows is None:
@@ -246,11 +263,13 @@ class SendReader:
         who = str(row["agent"])
         by = "you" if viewer and row["person"] == viewer else row["person"]
         sent = f"Sent by {by}, {W.ago(now, iso(row['at']))} ago."
+        job = str(row.get("job") or "")
         # only beside words about the failure it was sent for: what it found says nothing of another
         run = {"run_id": str(row["run_id"] or ""), "sent_at": float(row["at"])}
         dropped = not record and dispatch.lists_only(spec)
         if occurrence is None:
-            if (record or dropped) and row["run_id"] and row["at"] > now - SOLVED_SHOWN_S:
+            read_again = record or dropped or source_card
+            if read_again and row["run_id"] and row["at"] > now - SOLVED_SHOWN_S:
                 words = f"Solved: it reads OK again. {who} was sent. {sent}"
                 same = not record or (
                     items is not False
@@ -269,7 +288,7 @@ class SendReader:
             if row["occurrence"] != occurrence:
                 return offer
             words = f"It is not known whether {who} got this job. Trying again will not make a second one. {sent}"
-            return Sent("unsure", who, words, occurrence, offer=ready and bool(agent))
+            return Sent("unsure", who, words, occurrence, offer=ready and bool(agent), job=job)
         requests = once("the waiting requests", lambda: self._waiting(now), None)
         jobs = once("the job reports", self.jobs, None) if self.jobs else []
         read = self.sessions
@@ -278,7 +297,7 @@ class SendReader:
             if row["occurrence"] != occurrence:
                 return offer
             words = f"{who} was sent. What became of it cannot be read now. {sent}"
-            return Sent("report-unreadable", who, words, occurrence, **run)
+            return Sent("report-unreadable", who, words, occurrence, job=job, **run)
         same = row["occurrence"] == occurrence
         # a request the agent filed after its job ended is another job's
         finished = [
@@ -306,7 +325,8 @@ class SendReader:
             str(row["run_id"]),
             agent=who,
             sent_at=iso(row["at"]),
-            reading_state=effective_state(record["latest"], now),
+            # a source is here only while it cannot be read
+            reading_state="fail" if source_card else effective_state(record["latest"], now),
             now=now,
             jobs=jobs,
             sessions=sessions,
@@ -318,7 +338,7 @@ class SendReader:
             return offer  # what became of an earlier episode says nothing of this one
         if end == "working":
             words = f"{who} is on it. {sent}"
-            return Sent(end, who, words, occurrence, **(run if same else {}))
+            return Sent(end, who, words, occurrence, job=job, **(run if same else {}))
         ids = [str(r.get("request_id") or "") for r in asked] if end == "asks-approval" else []
         turns = sorted(f"{end}:{i}" for i in ids or [row["run_id"]])
         return Sent(
@@ -329,6 +349,7 @@ class SendReader:
             request=ids[-1] if ids else "",
             turn=" ".join(turns),
             back=f"{_BACK_WORDS[end].format(agent=who)} {sent}",
+            job=job,
             **run,
         )
 
@@ -410,8 +431,13 @@ class SendSite(SendReader):
         return self.approvals.door().refuse_host(client, headers, VIEW, code, reason)
 
     def write(
-        self, client: str | None, headers: Any, read_body: Callable[[int], bytes]
+        self,
+        client: str | None,
+        headers: Any,
+        read_body: Callable[[int], bytes],
+        cards: Cards | None = None,
     ) -> door.Response:
+        """``cards``: what the hub's cards hold now; without it a card cannot be sent to."""
         gate = self.approvals.door()
         attempt = gate.attempt(client, headers)
         f = attempt.form(
@@ -424,20 +450,40 @@ class SendSite(SendReader):
             return attempt.refuse(403, VIEW, door.STALE_FORM)
         if len(note) > dispatch.MAX_NOTE:
             return attempt.refuse(400, VIEW, f"a note has at most {dispatch.MAX_NOTE} characters")
-        answer = self._stale(key, occurrence) or dispatch.send(
-            self.socket, key, occurrence, attempt.user, note, timeout_s=SEND_TIMEOUT_S
-        )
+        group = "/" not in key  # a card's id: what it holds is the hub's word, never the form's
+        pairs: list[tuple[str, str]] = []
+        if group:
+            pairs = cards.pairs(key) if cards is not None else []
+            if not pairs or dispatch.group_occurrence(pairs) != occurrence:
+                answer: Mapping[str, Any] = {"ok": False, "code": "changed"}
+            else:
+                answer = dispatch.send_many(
+                    self.socket, pairs, attempt.user, note, timeout_s=SEND_TIMEOUT_S
+                )
+        else:
+            answer = self._stale(key, occurrence) or dispatch.send(
+                self.socket, key, occurrence, attempt.user, note, timeout_s=SEND_TIMEOUT_S
+            )
         code = str(answer.get("code"))
         self.approvals.access_log.append(attempt.user, VIEW, outcome=code, item=key[:512])
         said = said_of(code) or str(dispatch.UNREACHABLE["message"])
+        source, _, rest = key.partition("/")
+        card = ""
+        if cards is not None and (group or rest == "_source"):  # who is on it: another card
+            held = pairs[0][0] if group and pairs else source
+            card = (cards.holding(held) if answer.get("ok") else "") or (key if group else "")
         if "application/json" in (headers.get("Accept") or ""):
             doc = {"ok": bool(answer.get("ok")), "code": code, "said": said}
+            if card:
+                doc["card"] = card
             return 200, "application/json", json.dumps(doc).encode("utf-8"), {}
-        source, _, rest = key.partition("/")
-        item = rest.partition("/")[2]
-        where = f"{READING_PAGE}?" + urllib.parse.urlencode(
-            {"source": source, "item": item, "said": code}
-        )
+        if group:
+            query = {"card": card or key}
+        elif rest == "_source":
+            query = {"source": source}
+        else:
+            query = {"source": source, "item": rest.partition("/")[2]}
+        where = f"{READING_PAGE}?" + urllib.parse.urlencode({**query, "said": code})
         return 303, "text/plain; charset=utf-8", b"see the reading\n", {"Location": where}
 
 

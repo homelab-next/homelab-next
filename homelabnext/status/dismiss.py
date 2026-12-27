@@ -146,7 +146,7 @@ class Facts:
     def turn(self, member: str) -> str:
         """What the agent sent to ``member`` wants of the person now
         (:attr:`.send_site.Sent.turn`); empty when nothing, or when it cannot be read."""
-        if self.sent is None or member.endswith("/_source"):
+        if self.sent is None:
             return ""
         send = self.sent(self.base(member))
         return send.turn if send is not None else ""
