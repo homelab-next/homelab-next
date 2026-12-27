@@ -264,7 +264,12 @@ def test_a_planted_mount_is_refused(tmp_path, monkeypatch, plant, overlay, insta
 
 
 def test_a_declared_mount_passes_and_is_counted(tmp_path) -> None:
-    public = _tree(tmp_path, {"tasks/planted.yml": _spec("planted-volume:/p")})
+    def mounts(notes: list[str]) -> int:
+        (n,) = [n for n in notes if "persistent mount(s) read in 1 role(s)" in n]
+        return int(n.split()[0])
+
+    before = mounts(_checked(_tree(tmp_path / "before", {}))[1])
+    public = _tree(tmp_path / "planted", {"tasks/planted.yml": _spec("planted-volume:/p")})
     manifest = public / "gateway" / "module.yml"
     doc = yaml.safe_load(manifest.read_text())
     doc.setdefault("not_state", []).append(
@@ -273,7 +278,7 @@ def test_a_declared_mount_passes_and_is_counted(tmp_path) -> None:
     manifest.write_text(yaml.safe_dump(doc))
     got, notes = _checked(public)
     assert got == []
-    assert any(n.startswith("2 persistent mount(s) read in 1 role(s)") for n in notes), notes
+    assert mounts(notes) == before + 1, notes
 
 
 def test_the_list_excuses_a_public_module_and_never_an_overlay_one(tmp_path) -> None:

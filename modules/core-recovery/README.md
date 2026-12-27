@@ -86,4 +86,4 @@ The shipped criterion names no selection.
 schedule the register from a checkout.
 
 Read 2026-12-27, the check fails on two rows: **Elasticsearch 8.10** and **RabbitMQ 3.12**, neither
-accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12, Prometheus 3.15 and Prometheus 3.17.
+accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12 and Prometheus 3.17.
