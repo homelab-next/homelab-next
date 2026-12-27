@@ -2170,7 +2170,7 @@
         },
         {
           "patch": 1,
-          "suite_digest": "2507f1810d5d71e2beff00de1349afc0153556c1aaa192c3298f34ff24b18071",
+          "suite_digest": "5c737738a3560a1618592e2a1469a4298fa78ff5dce82f261336ddaa3c63d22e",
           "closure": [
             "conformance.fakes.inference_target",
             "conformance.fakes.openai_server",

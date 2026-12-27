@@ -393,7 +393,7 @@
         },
         {
           "patch": 2,
-          "suite_digest": "d42cac995f0de33ca6d0627a574246d464cebe38c968bc88d84ac92563103027",
+          "suite_digest": "21840adab09b49b24162cc929d09438886ad4b3dc142af4a3e0da24ebfd29fb3",
           "closure": [
             "conformance.fakes.log_pipeline",
             "conformance.protocols",

@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """``homelabnext.tlp_egress``: the label an item leaves under (ADR-0033 decision 13)."""
 
+from types import SimpleNamespace
+
 import pytest
 
-from homelabnext.tlp import Label
+from homelabnext.context_semantic import default_tlp_of
+from homelabnext.tlp import Label, tag_label
 from homelabnext.tlp_egress import (
     NO_RECORD,
     analyzers_for,
@@ -185,3 +188,35 @@ def test_a_field_named_tlp_is_read(body, want):
 )
 def test_a_field_with_another_name_is_no_marker(body):
     assert markers(body) == []
+
+
+def _document_label(body):
+    return default_tlp_of(SimpleNamespace(title="a note", content=body))
+
+
+@pytest.mark.parametrize("word", ["clear", "green", "amber", "red"])
+def test_a_field_alone_never_lowers_a_text_that_is_red_without_markers(word):
+    """The context search takes an unmarked document for red: an example quoted in its body,
+    ``{"tlp": "clear"}``, must not make it anything else."""
+    body = f'how a feed looks:\n  {{"tlp": "{word}"}}\n'
+    assert markers(body, fields=False) == [] == markers({"tlp": word}, fields=False)
+    assert _document_label(body) is Label.RED
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ('TLP:GREEN\n{"tlp": "amber"}', Label.AMBER),
+        ('TLP:AMBER\n{"tlp": "clear"}', Label.AMBER),
+        ('TLP:GREEN\n{"tlp": "red", "tlp": "clear"}', Label.RED),
+        ('TLP:GREEN\n{"\\\\u0074lp": "red", "tlp": "clear"}', Label.RED),
+        ('TLP:GREEN\n{"tlp": "r\\\\u0065d"}', Label.RED),
+    ],
+)
+def test_beside_a_marker_a_field_only_raises(body, want):
+    assert _document_label(body) is want
+
+
+def test_a_tag_is_read_by_the_marker_grammar_alone():
+    """An item without a TLP tag takes its source's declaration: a field must not stand in."""
+    assert tag_label('{"tlp": "clear"}') is None

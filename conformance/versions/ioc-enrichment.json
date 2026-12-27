@@ -446,7 +446,7 @@
         },
         {
           "patch": 1,
-          "suite_digest": "10e8216d3006d368f8cdd6d5eefc06d47afaf0d4ea6c20a38c8db59b91dc47a5",
+          "suite_digest": "e6adb995b13879cf4dff701c28fe52ab75830e20b9bb0412d5c11c95c33bdb0d",
           "closure": [
             "conformance.fakes.ioc_enrichment",
             "conformance.protocols",

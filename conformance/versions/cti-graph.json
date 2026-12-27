@@ -358,7 +358,7 @@
         },
         {
           "patch": 1,
-          "suite_digest": "b12ab0c38579b5887da05ca817218bc07fb3f6e0a8d76034a36d0d88cb90e195",
+          "suite_digest": "25d1cf5f8bf95facd74712520ebb61df0abd46b610e3e50c94f3cbdd46f89d4b",
           "closure": [
             "conformance.fakes.cti_graph",
             "conformance.protocols",

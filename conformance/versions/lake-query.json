@@ -719,7 +719,7 @@
         },
         {
           "patch": 2,
-          "suite_digest": "e44ecb8be79916a6e14f559a1a36e83f6d1b3fb74423560cc0c29d1fbf52435f",
+          "suite_digest": "2c317150c3212b2105beb0eebd49e269c72e5d84fdd8f778fc8ad3b6afc61f82",
           "closure": [
             "conformance.protocols",
             "conformance.protocols.lake",

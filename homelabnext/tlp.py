@@ -20,7 +20,7 @@ is read here and nowhere else.  Readers come in two pairs, with opposite failure
   ``red``); :func:`parse_stored` raises on anything else.
 
 The carriers: :func:`markers` finds every TLP marker in a body (``TLP:RED``, ``[TLP=AMBER]``,
-``TLP_GREEN``...) and every field named ``tlp`` (``{"tlp": "red"}``); :func:`tag_label` reads a ``tlp:`` tag with the same marker grammar; and
+``TLP_GREEN``...) and every field named ``tlp`` (``{"tlp": "red"}``, which may only raise a label); :func:`tag_label` reads a ``tlp:`` tag with the same marker grammar; and
 :func:`stix_marking_label` reads a STIX 2.1 TLP marking-definition id (:data:`STIX_TLP_MARKINGS`).
 
 Accepted spellings: ``clear``, ``green``, ``amber``, ``amber+strict``, ``red``, each with an
@@ -290,21 +290,36 @@ def _marker_label(rest: str) -> Label:
     return read(word.group(0))
 
 
-def _scan(text: str) -> list[Label]:
+#: an ASCII character written as an escape, as JSON may write any character of a key or a value
+_ESCAPE = re.compile(r"\\+u00([0-7][0-9a-f])", re.IGNORECASE | re.ASCII)
+
+
+def _field_labels(text: str) -> list[Label]:
+    """The label of every field named ``tlp`` in ``text``, as written and with escapes read: each
+    reading only adds, so none can hide what the other finds."""
+    plain = _ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+    out = []
+    for read_as in [text] if plain == text else [text, plain]:
+        for m in _FIELD.finditer(read_as):
+            value = _VALUE.match(read_as, m.end())
+            out.append(read(value.group(2) if value.group(1) else value.group(3)))
+    return out
+
+
+def _scan(text: str, fields: bool) -> list[Label]:
     text = _normalised(text)
     out = [_marker_label(text[m.end() :]) for m in _COLON.finditer(text)]
     # a colon-less marker starts with a label word and is read exactly as a colon one
     out += [_marker_label(text[m.end() :]) for m in _BARE.finditer(text)]
-    for m in _FIELD.finditer(text):
-        value = _VALUE.match(text, m.end())
-        out.append(read(value.group(2) if value.group(1) else value.group(3)))
-    return out
+    return out + _field_labels(text) if fields else out
 
 
-def markers(body: object, _depth: int = 0) -> list[Label]:
+def markers(body: object, _depth: int = 0, *, fields: bool = True) -> list[Label]:
     """Every TLP marker in ``body`` as a label.  Text is read after folding look-alikes; bytes are
     read as UTF-8; a mapping or a list is read leaf by leaf, keys included, and the value of a
-    field named ``tlp``, in a mapping or in text, is read as a label (unknown: ``red``).  ``None`` holds no
+    field named ``tlp``, in a mapping or in text, is read as a label (unknown: ``red``).  A field may
+    only raise a label: a caller that takes "no marker" for ``red`` asks with ``fields=False``
+    whether there is one, so that a field cannot stand in for it.  ``None`` holds no
     marker; anything else (a number is fine, an object is not) is read as ``red``, since a body
     that cannot be scanned cannot be shown to hold no stricter marker."""
     if body is None or type(body) in (bool, int, float):
@@ -312,18 +327,18 @@ def markers(body: object, _depth: int = 0) -> list[Label]:
     if _depth > _MAX_DEPTH:
         return [Label.RED]
     if isinstance(body, str):
-        return _scan(body)
+        return _scan(body, fields)
     if isinstance(body, (bytes, bytearray)):
-        return _scan(bytes(body).decode("utf-8", errors="replace"))
+        return _scan(bytes(body).decode("utf-8", errors="replace"), fields)
     if isinstance(body, Mapping):
         out: list[Label] = []
         for k, v in body.items():
-            out += markers(k, _depth + 1) + markers(v, _depth + 1)
-            if isinstance(k, str) and _normalised(k).strip().lower() == "tlp":
+            out += markers(k, _depth + 1, fields=fields) + markers(v, _depth + 1, fields=fields)
+            if fields and isinstance(k, str) and _normalised(k).strip().lower() == "tlp":
                 out.append(read(v))
         return out
     if isinstance(body, (list, tuple)):
-        return [label for item in body for label in markers(item, _depth + 1)]
+        return [label for item in body for label in markers(item, _depth + 1, fields=fields)]
     return [Label.RED]
 
 
@@ -332,10 +347,11 @@ def tag_label(tag: object) -> Label | None:
     when the marker grammar (:func:`markers`) finds a marker in it, so ``tlp:red``, ``TLP:RED``,
     ``tlp : red`` and its fullwidth look-alike are all ``red``; it gives the strictest marker
     found, and a marker that is not a label (``tlp:amber-strict``, ``tlp:unknown``, ``tlp:``) is
-    ``red``.  A tag that is not text holds no label."""
+    ``red``.  A tag that is not text holds no label.  A tag with no marker leaves an item its
+    source's declaration, so a field written in a tag is not read."""
     if not isinstance(tag, str):
         return None
-    found = markers(tag)
+    found = markers(tag, fields=False)
     return max(found) if found else None
 
 

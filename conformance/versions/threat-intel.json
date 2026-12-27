@@ -291,7 +291,7 @@
         },
         {
           "patch": 1,
-          "suite_digest": "042c40e9f06f7b31df62e9a5afd818d31de5ac79d0b509038354d9ba7bce398f",
+          "suite_digest": "b686e94c6744b8f4b97d1b4fe3a7f4cb58492bb9db56b744cbbffa52be41bf24",
           "closure": [
             "conformance.fakes.threat_intel",
             "conformance.protocols",
