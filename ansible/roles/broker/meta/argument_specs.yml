@@ -136,6 +136,10 @@ argument_specs:
         type: str
         description: "A path on the host under /etc, /var/lib or /run: while the file exists the emergency switch is on (checked on every request; hnx broker gate emergency on|off --file PATH). Empty: no switch."
         default: ""
+      broker_fleet_stop_dir: &fleetstop
+        type: str
+        description: "The fleet stop's directory (ADR-0047 decision 11), root-owned 0755 under /etc or /var/lib and outside the broker's own directories: while anything is at <dir>/stop, or the directory is missing, the broker refuses every agent request. Never emptied or removed by the role. Empty: no stop file."
+        default: ""
       broker_notify_topic: &ntopic
         type: str
         description: "The ntfy topic serve pages (or secret:<name> of it), written to <config_dir>/notify-topic for the broker alone. Empty: no notifier. WARNING: With a notifier, auto_notify actions RUN in enforce and a notice follows; without one they are held. So this setting changes what happens, not only who is told, and approval pages start to go out too (to broker_approvals_url when set). Needs broker_network: true."

@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import yaml
 
+from conformance.protocols.broker import BrokerError
 from homelabnext import fleet_stop
 
 STOP, ADMIN = "stop-token-for-tests", "admin-token-for-tests"
@@ -103,7 +104,7 @@ def test_stop_start_status(tmp_path, capsys):
         assert code == 0 and "controller: running" in text
         code, text = run(capsys, "stop", "--config", cfg)
         assert code == 0 and "controller: stopped (stop-flag: set)" in text and stub.flag
-        assert "gateway: not covered yet" in text and "broker: not covered yet" in text
+        assert "gateway: not covered yet" in text and "broker: not listed" in text
         assert "fleet as a whole is not covered" in text
         code, text = run(capsys, "start", "--config", cfg)
         assert code == 0 and "controller: running" in text and not stub.flag
@@ -186,3 +187,86 @@ def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path,
     else:
         assert code == 1 and "NOT STORED" in text
         assert "sudo touch /etc/hnx/fleet-stop/stop" in text
+
+
+# -- the broker, on its socket ------------------------------------------------------------------
+
+APPROVER = "https://idp.example.com/realms/lab:operator-one"
+
+
+class BrokerStub:
+    """In the place of BrokerClient: the broker's three fleet operations."""
+
+    def __init__(self) -> None:
+        self.stub = Stub()
+        self.error = ""
+        self.asked: list[tuple[str, dict]] = []
+
+    def client(self, socket_path, *, timeout_s):
+        assert socket_path == "/run/hnx-broker/broker.sock"
+        return self
+
+    def request(self, op, **fields):
+        self.asked.append((op, fields))
+        if self.error:
+            err = BrokerError("no")
+            err.reason = self.error
+            raise err
+        if op != "health":
+            self.stub.flag = op == "fleet-stop"
+        return self.stub.state()
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    stub = BrokerStub()
+    monkeypatch.setattr(fleet_stop, "BrokerClient", stub.client)
+    return stub
+
+
+def both(tmp_path, url: str, **broker_cfg: str) -> str:
+    point = {"socket": "/run/hnx-broker/broker.sock", "approver": APPROVER, **broker_cfg}
+    return config(tmp_path, url, broker=point)
+
+
+def test_stop_and_start_reach_the_broker_too(tmp_path, capsys, broker):
+    stub = Stub()
+    with serve(stub) as url:
+        cfg = both(tmp_path, url)
+        code, text = run(capsys, "stop", "--config", cfg)
+        assert code == 0 and "broker: stopped (stop-flag: set)" in text and broker.stub.flag
+        person = {"issuer": "https://idp.example.com/realms/lab", "subject": "operator-one"}
+        assert broker.asked[0] == ("fleet-stop", {"approver": person})
+        code, text = run(capsys, "status", "--config", cfg)
+        assert code == 0 and "broker: stopped" in text
+        code, text = run(capsys, "start", "--config", cfg)
+        assert code == 0 and "broker: running" in text and not broker.stub.flag
+
+
+@pytest.mark.parametrize("error", ["transport-error", "not-an-approval-relay"])
+def test_a_broker_that_is_not_stopped_fails_the_command(tmp_path, capsys, broker, error):
+    broker.error = error
+    stub = Stub()
+    with serve(stub) as url:
+        code, text = run(capsys, "stop", "--config", both(tmp_path, url))
+    assert code == 1 and stub.flag, "the controller is stopped whatever the broker does"
+    assert "broker: NOT STOPPED" in text and "sudo touch /etc/hnx/fleet-stop/stop" in text
+    assert "systemctl stop hnx-broker" in text
+
+
+def test_a_broker_alone_may_be_listed(tmp_path, capsys, broker):
+    path = tmp_path / "fleet.yml"
+    point = {"socket": "/run/hnx-broker/broker.sock", "approver": APPROVER}
+    path.write_text(yaml.safe_dump({"points": {"broker": point}}))
+    code, text = run(capsys, "stop", "--config", str(path))
+    assert code == 0 and "controller: not listed" in text
+
+
+@pytest.mark.parametrize(
+    "cfg", [{"socket": "run/broker.sock"}, {"approver": "operator-one"}, {"token_env": "T_STOP"}]
+)
+def test_a_broker_point_that_cannot_be_asked_is_refused(tmp_path, capsys, cfg):
+    code, text = run(
+        capsys, "stop", "--config", both(tmp_path, "https://orchestrator.example.com", **cfg)
+    )
+    assert code == 2 and "broker" in text

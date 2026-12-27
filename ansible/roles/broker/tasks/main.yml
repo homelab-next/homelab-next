@@ -2,6 +2,9 @@
 - name: Validate the inputs
   ansible.builtin.include_tasks: validate.yml
 
+- name: Refuse a change that would leave a stop file behind
+  ansible.builtin.include_tasks: fleet_stop_kept.yml
+
 # ---- accounts: the broker, the socket's clients, the relay, and the peers the manifest maps
 - name: Create the groups
   ansible.builtin.group:
@@ -83,6 +86,16 @@
        ] if broker_relay | bool else []) }}
   loop_control:
     label: "{{ item.path }}"
+
+# root's, and never the broker's to write: only root sets and clears the file in it
+- name: Create the fleet stop's directory
+  ansible.builtin.file:
+    path: "{{ broker_fleet_stop_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: broker_fleet_stop_dir != ''
 
 # the socket's directory: the broker's, in the clients' group, 2750: setgid, so the socket the
 # broker binds in it is born in that group and serve needs no chown (no --socket-group; the unit

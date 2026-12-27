@@ -168,6 +168,7 @@ class _CodemodeTokensMixin:
         """A capability token for the in-flight ``codemode.execute`` request ``request_id``, for
         the runner that run belongs to only (see the module doc for every refusal).  Returns the
         secret, once, and the claims; the broker keeps the claims and the secret's digest."""
+        self.refuse_if_stopped(runner, "token-issue", "codemode.execute", request_id)
         who = runner if isinstance(runner, str) and runner else "<none>"
         shown = {
             "sandbox_id": sandbox_id if isinstance(sandbox_id, str) else repr(sandbox_id)[:64],
@@ -385,10 +386,13 @@ class _CodemodeTokensMixin:
                         due.append((key, held))
         written = 0
         for (kind, peer), held in due:
+            reason, _, who = kind.partition("|")  # a fleet-stopped window names its caller
             ctx = TRANSPORT_PEER.set(peer if peer.startswith("uid:") else None)
             try:
-                caller = UNKNOWN_TOKEN_CALLER if kind == "token-invalid" else peer
-                self._audit(caller, "", "connect", "denied", reason=kind, args={"coalesced": held})
+                caller = who or (UNKNOWN_TOKEN_CALLER if kind == "token-invalid" else peer)
+                self._audit(
+                    caller, "", "connect", "denied", reason=reason, args={"coalesced": held}
+                )
                 written += 1
             except _AUDIT_FAILURES as exc:
                 # the trail cannot take it now: keep the count for the next flush, never lose it
@@ -439,6 +443,7 @@ class _CodemodeTokensMixin:
         stored and the token paused in that same step, so no call is admitted once the pause is
         decided, and a crash cannot leave a submitted request beside a live token."""
         args = dict(args) if isinstance(args, Mapping) else args
+        self.refuse_if_stopped(self.token_actor(token), operation, command)
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
             reason = self._token_problem(tok, command, sandbox_id)
@@ -491,6 +496,7 @@ class _CodemodeTokensMixin:
         polling a request not approved yet spends the cap).  Everything after the
         binding check uses the broker's own record of that request id (``paused_by``), never the
         id the caller sent, which arrived in the same request body as the token's secret."""
+        self.refuse_if_stopped(self.token_actor(token), "run", request_id=request_id)
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
             reason = self._token_problem(tok, None, sandbox_id)

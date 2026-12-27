@@ -162,6 +162,7 @@ class _RequestsMixin:
 
         An unknown id and someone else's id get the same answer, so a foreign request's existence
         is not disclosed."""
+        self.refuse_if_stopped(caller, operation, request_id=request_id)
         rec = self.state.get_request(request_id) if is_id(request_id) else None
         if rec is not None:
             op = "cancel" if operation == "cancel" else "read"
@@ -359,6 +360,9 @@ class _RequestsMixin:
             raise _contract_error(exc) from None
         # the intent is on record before anything changes: when it cannot be written, the request
         # stays pending and its approval unused, to run once the trail can take it
+        # read again before the claim: a stop set meanwhile leaves the request pending and its
+        # approval unused
+        self.refuse_if_stopped(caller, "run", req["action"], request_id)
         self._started(caller, act, req, args, "run")
         claimed = self.state.claim(
             request_id,
@@ -456,6 +460,7 @@ class _RequestsMixin:
         would admit (``allow`` or ``needs-approval``), with its tier, kind and parameters.
         Derived by asking ``decide`` itself (shadow mode, nothing consumed), so it cannot
         disagree with what a call would get."""
+        self.refuse_if_stopped(caller, "connect")
         view = self._view()
         names = sorted({a for g in view["grants"] if g["profile"] == caller for a in g["actions"]})
         out = []
@@ -474,6 +479,8 @@ class _RequestsMixin:
             if act.kind == "lane" and act.handler is not None:
                 row["lane"] = act.handler.name
                 row["params"] = _lane_params(act.handler)
+            elif act.kind == "fleet":
+                row["params"] = {"reason": "why the fleet should stop (optional)"}
             elif act.kind == "exec" and act.handler is not None:
                 row["params_schema"] = act.handler["params_schema"]
                 row["description"] = act.handler.get("description", "")

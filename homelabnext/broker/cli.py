@@ -125,6 +125,12 @@ def _service_opts(p: argparse.ArgumentParser) -> None:
         default=os.environ.get("HNX_BROKER_RISK_EMERGENCY_FILE"),
         help="risk_emergency_file: while this file exists the emergency switch is on",
     )
+    p.add_argument(
+        "--fleet-stop-file",
+        default=os.environ.get("HNX_BROKER_FLEET_STOP_FILE"),
+        help="the fleet stop's local switch: while anything is at this path, or its directory is "
+        "missing, every agent request is refused fleet-stopped (docs/broker.md, 'Fleet stop')",
+    )
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -611,6 +617,7 @@ def _service(args) -> BrokerService:
             emergency_file=getattr(args, "risk_emergency_file", None) or None,
         ),
         handler_sockets=getattr(args, "handler_sockets", None),
+        fleet_stop_file=getattr(args, "fleet_stop_file", None) or None,
         # only the long-running server pages: a local CLI command (pending, approve, audit, ...)
         # with the topic exported beside HNX_BROKER_STATE must neither page nor fail on it
         notifier=notifier_from_args(args) if getattr(args, "cmd", None) == "serve" else None,

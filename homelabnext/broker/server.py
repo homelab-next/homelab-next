@@ -209,10 +209,15 @@ RELAY_OPS: dict[str, frozenset[str]] = {
     "deny": frozenset({"request_id", "approver", "note"}),
     "pending": frozenset(),
     "audit": frozenset({"action", "caller", "outcome", "operation", "request_id", "tail"}),
+    # the fleet stop (ADR-0047 decision 11): the person is the relay's to authenticate
+    "fleet-stop": frozenset({"approver"}),
+    "fleet-start": frozenset({"approver"}),
+    "health": frozenset(),
 }
 #: what an operator (manifest 1.8 ``operators``) may ask
 OPERATOR_OPS: dict[str, frozenset[str]] = {
     "agents": frozenset(),
+    "health": frozenset(),
 }
 #: what a Code Mode runner may ask (manifest 1.7 ``codemode.runners``)
 RUNNER_OPS: dict[str, frozenset[str]] = {
@@ -253,6 +258,8 @@ _AUDIT_OPS = frozenset(
         "token-spend",
         "agents",
         "approvals-waiting",
+        "fleet-stop",
+        "fleet-start",
     }
 )
 #: a transport refusal of a token op is audited as the operation it carries
@@ -517,6 +524,43 @@ def _name(value: Any) -> str | None:
     return None
 
 
+def _refuse_stopped(
+    svc: BrokerService, who: Identity | None, uid: int, raw: bytes | None, bearer: str | None
+) -> dict[str, Any] | None:
+    """The ``fleet-stopped`` answer to an agent principal's request while the fleet is stopped,
+    else None.  A caller and a sandbox are agents, whatever they ask; a Code Mode runner is when
+    it asks for a token for one (spending and reading a token only ends authority).  The body is
+    read for the record alone."""
+    if who is None or who.role not in ("caller", "sandbox", "runner") or not svc.fleet.stopped():
+        return None
+    try:
+        body = json.loads(raw.decode("utf-8")) if raw is not None else {}
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    op = body.get("op")
+    if who.role == "runner" and op != "token-issue":
+        return None
+    caller = (
+        str(who.profile)
+        if who.role == "caller"
+        else str(who.service)
+        if who.role == "runner"
+        else svc.token_actor(bearer)
+    )
+    op = _AUDITED_AS.get(op, op) if isinstance(op, str) else op
+    try:
+        svc.refuse_if_stopped(
+            caller,
+            op if op in _AUDIT_OPS else "connect",
+            body.get("action"),
+            body.get("request_id"),
+        )
+    except BrokerError as exc:
+        return _from_exception(exc)
+    return None  # started between the two reads
+
+
 def handle_request(
     svc: BrokerService,
     peers: PeerMap,
@@ -539,6 +583,10 @@ def handle_request(
     token = TRANSPORT_PEER.set(f"uid:{uid}")
     try:
         who = peers.lookup(uid)
+        # before anything else is checked or counted: an agent's request while stopped
+        stopped = _refuse_stopped(svc, who, uid, raw, bearer)
+        if stopped is not None:
+            return stopped
         # relays (a person's decisions) and the Code Mode runner (it acts for every agent: one
         # program's refusals must not lock the others out) are exempt
         limited = limiter if who is None or who.role not in ("relay", "runner") else None
@@ -655,7 +703,7 @@ def _handle(
         elif who.role == "runner":
             result = _runner_op(svc, who, op, body)
         elif who.role == "operator":
-            result = {"agents": svc.list_agents(f"uid:{uid}")}
+            result = _health(svc) if op == "health" else {"agents": svc.list_agents(f"uid:{uid}")}
         else:
             result = _sandbox_op(svc, who, op, body, bearer)
     except BrokerError as exc:
@@ -777,7 +825,30 @@ def _sandbox_op(
     return svc.token_submit(bearer, action, params, **kw)
 
 
+def _health(svc: BrokerService) -> dict[str, Any]:
+    return {"status": "ok", **svc.fleet_state()}
+
+
+def _approver(who: Identity, body: Mapping[str, Any]) -> str:
+    """``issuer:subject`` of the human a relay says it authenticated, of its own issuer only."""
+    approver = body.get("approver")
+    if not isinstance(approver, Mapping) or set(approver) != {"issuer", "subject"}:
+        raise _BadField("approver is {issuer, subject}: the human this relay authenticated")
+    issuer, subject = _name(approver["issuer"]), _name(approver["subject"])
+    if issuer is None or subject is None or ":" in issuer:
+        raise _BadField("approver issuer and subject are short printable strings")
+    if issuer != who.issuer:  # exact, like the approver allowlist the issuer qualifies
+        raise _IssuerMismatch
+    return f"{issuer}:{subject}"
+
+
 def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any]) -> Any:
+    if op == "health":
+        return _health(svc)
+    if op == "fleet-stop":
+        return svc.fleet_stop(_approver(who, body))
+    if op == "fleet-start":
+        return svc.fleet_start(_approver(who, body))
     if op == "pending":
         return {"requests": svc.pending()}
     if op == "audit":
@@ -792,25 +863,18 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
             raise _BadField(f"tail is an integer from 0 to {MAX_AUDIT_TAIL}")
         return {"records": svc.audit_documents(limit=tail, **match)}
     rid = _rid(body)
-    approver = body.get("approver")
-    if not isinstance(approver, Mapping) or set(approver) != {"issuer", "subject"}:
-        raise _BadField("approver is {issuer, subject}: the human this relay authenticated")
-    issuer, subject = _name(approver["issuer"]), _name(approver["subject"])
-    if issuer is None or subject is None or ":" in issuer:
-        raise _BadField("approver issuer and subject are short printable strings")
-    if issuer != who.issuer:  # exact, like the approver allowlist the issuer qualifies
-        raise _IssuerMismatch
+    approver = _approver(who, body)
     note = body.get("note")
     limit = approval_note_max()
     if note is not None and not (isinstance(note, str) and len(note) <= limit):
         raise _BadField(f"note is a string of at most {limit} characters")
     if op == "deny":
-        return svc.deny(rid, f"{issuer}:{subject}", note=note)
+        return svc.deny(rid, approver, note=note)
     mod = {k: body.get(k) for k in ("modified_text", "modified_param", "modified_digest")}
     for k, v in mod.items():  # type only here; the service judges the text, param and digest
         if v is not None and not isinstance(v, str):
             raise _BadField(f"{k} is a string")
-    return svc.approve(rid, f"{issuer}:{subject}", note=note, **mod)
+    return svc.approve(rid, approver, note=note, **mod)
 
 
 # ---------------------------------------------------------------- the socket server

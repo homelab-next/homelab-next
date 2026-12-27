@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:80bf0633debac431
+summary_of: outline:sha256:aaef48f6cc40c09a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -25,6 +25,7 @@ manifest says `dev_identity: true`.
 | Kind | Declared by | Runs |
 |---|---|---|
 | lane write | `handler: builtin/lane`, `lane: NAME`, tier `write` | the built-in lane writer: one file into the lane |
+| fleet stop | `action: fleet.stop`, `handler: builtin/fleet-stop`, tier `privileged`, `requires_approval: true` | sets the broker's stop flag once a person approved ([Fleet stop](#fleet-stop)) |
 | exec | a handler document in `handler_docs` (`schemas/broker/handler` 1.3) | the pinned handler file, digest-checked before every run |
 | in-process | `BrokerService.register(command, fn, args)` + `allow(caller, [command])` | a Python function in the embedding program (the capability contract's API) |
 
@@ -317,6 +318,55 @@ The broker does **not** run a handler with the edited text: an action's handler 
 request's `params` as filed, so approval with changes is for an action whose consumer reads
 `approved_text` itself (the vault bridge). The hub offers *Edit before approving* only on a card
 whose proposal has text.
+
+## Fleet stop
+
+The broker's part of ADR-0047 decision 11; the controller's is in
+[orchestration-controller.md](orchestration-controller.md#fleet-stop), with `hnx fleet`.
+
+**While stopped** every request of an agent principal is refused `fleet-stopped`, right after the
+peer is known: before the refusal limit, the call rate, any other check, an approval or a handler.
+That is every operation of a caller and of a Code Mode sandbox, and a runner's `token-issue`
+(`token-status` and `token-spend` stay: they only read or end a token). Approval relays and host
+operators are served as ever: `pending`, `approve`, `deny`, `audit`, `agents`, `health`. A refusal
+is audited with who asked, once per caller, peer and minute, the rest as a count
+(`args.coalesced`).
+
+- An approved request an agent has not run yet does not run. It stays `pending` and its approval
+  is not used; after a start it may run, unless the approval has expired (`approval_ttl_s`), which
+  takes a new one.
+- A handler already running when the stop is set is not killed: it ends by itself, within its
+  `timeout_s`, and is audited. The tokens of a running `codemode.execute` are refused from then on.
+
+**Two switches**, read on every request; the broker is stopped while either is set, and a switch
+that cannot be read reads as stopped. A restart stays stopped.
+
+| Switch (`held_by`) | What | Set and cleared by |
+|---|---|---|
+| `stop-file` | `serve --fleet-stop-file` (`HNX_BROKER_FLEET_STOP_FILE`; the role's `broker_fleet_stop_dir`, off unless set): anything at the path, or a missing directory | root on the host, no network or credential |
+| `stop-flag` | the file `fleet-stop-flag` in the state directory | `fleet-stop` / `fleet-start` on the socket; an approved `fleet.stop` sets it |
+
+If the flag cannot be written, `fleet-stop` answers `fleet-stop-not-stored`: the running broker
+stays stopped and a restart would not, so create the stop file.
+
+**Who.** `fleet-stop` and `fleet-start` are an approval relay's operations: the relay names the
+person it signed in, who must be a human on the manifest's `approvers`. The second factor is the
+identity provider's, at that sign-in (ADR-0034); the broker cannot see it, so whoever can run as
+the relay's user is trusted for this as for an approval. Without a `started` audit record there is
+no start. The Approvals page has no stop button yet: use `hnx fleet`, run on the broker's host as
+a relay user, or `BrokerClient.fleet_stop(issuer, subject)`.
+
+**An agent** can only ask for a stop: `submit` of the action `fleet.stop` (params: an optional
+`reason`), which waits for a person like any privileged action and then needs the agent's `run`.
+An agent approver's yes does not run it, whatever `allow_agent_approvers` says. `fleet.start` is
+never an action. A broker with the [risk gate](#risk-gate) needs the action's `risk` declared (and
+never `relaxable`), or the gate treats it as operator-only.
+
+**Rollback.** A release without the fleet stop reads neither switch: stop the broker's service
+before rolling back to one while the fleet is stopped. It also refuses a manifest that lists
+`fleet.stop`: take the action and its grants out first. The role refuses a run that would move or
+drop `broker_fleet_stop_dir` while its stop file is there. A restore merges into the state
+directory and leaves a set flag; onto an empty one the flag is as the backup had it.
 
 ## State
 
@@ -1860,6 +1910,8 @@ it authenticates a person, then speaks to the socket with `BrokerClient`
 | `approve` | `request_id`, `approver: {issuer, subject}`, `note` (optional, at most 500 chars, the approval schema's `note.maxLength`); optional, together: `modified_text`, `modified_param`, and `modified_digest` ([approval with changes](#approval-with-changes)) | the approval document (`schemas/broker/approval`) |
 | `deny` | as `approve` | the denial document |
 | `audit` | optional filters `action`, `caller`, `outcome`, `operation`, `request_id`; `tail` (default 50, 0-500) | `{"records": [...]}` (`schemas/broker/audit`) |
+| `fleet-stop` / `fleet-start` | `approver: {issuer, subject}` | `{fleet_stopped, held_by}` ([Fleet stop](#fleet-stop)) |
+| `health` | - (an operator may ask it too) | `{status, fleet_stopped, held_by: [{switch, reason}]}` |
 
 - response `{"ok": true, "result": ...}` or `{"ok": false, "error": REASON, "kind": "Denied" |
   "InvalidArguments" | "BrokerError", "message": TEXT}`.

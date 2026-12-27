@@ -65,6 +65,12 @@ broker_approvals_url: ""
 broker_risk_policy: ""
 broker_risk_mode: "off"
 broker_risk_emergency_file: ""
+# The fleet stop's local switch (ADR-0047 decision 11; docs/broker.md, "Fleet stop"): while anything
+# is at <dir>/stop, or <dir> is missing, every agent request is refused. The directory is root's
+# (0755), under /etc or /var/lib and outside the broker's own; the role creates it and never
+# touches what is in it, and the unit sees it read-only. Empty: no stop file (the broker's own stop
+# flag works all the same), and the unit is as before.
+broker_fleet_stop_dir: ""
 # Notices and approval pages from serve through ntfy (docs/broker.md "Notifications from serve").
 # All empty: none, and the unit and its environment files are as they are without these settings.
 # WARNING: with a notifier, actions of the gate's tier auto_notify RUN in enforce and a notice

@@ -61,6 +61,7 @@ caller may ask the read-only `approvals-waiting` (the requests waiting for an ap
 actor, target, created, approved, approval_state; never params, digest or notes). A 1.11 manifest
 stays valid; a manifest that has it cannot be loaded by a broker older than 1.12.
 Audit 1.7 adds the operation `approvals-waiting`.
+Audit 1.8 adds the operations `fleet-stop` and `fleet-start` (the fleet stop, `docs/broker.md`).
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

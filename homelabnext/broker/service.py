@@ -305,6 +305,7 @@ from .common import (
 from .common import (
     log as log,
 )
+from .fleet import START_ACTION, STOP_ACTION, STOP_HANDLER, FleetStop, _FleetMixin, fleet_problems
 from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
 from .relay import BROKER_SOURCE
@@ -460,7 +461,9 @@ def validate_manifest(
     problems += _overlapping_lanes(list(lanes.values()))
     exec_actions = []
     for a in manifest["actions"]:
-        if "lane" in a or a["handler"] == _lanes.LANE_HANDLER:
+        if a["handler"] == STOP_HANDLER or a["action"] in (STOP_ACTION, START_ACTION):
+            problems += fleet_problems(a)
+        elif "lane" in a or a["handler"] == _lanes.LANE_HANDLER:
             if a.get("lane") not in lanes:
                 problems.append(f"{a['action']}: lane {a.get('lane')!r} is not declared")
             if a["handler"] != _lanes.LANE_HANDLER:
@@ -584,7 +587,12 @@ def load_manifest(path: str | os.PathLike[str]) -> tuple[dict[str, Any], list[di
 
 # ---------------------------------------------------------------- the service
 class BrokerService(
-    _RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeTokensMixin, _GatingMixin
+    _RequestsMixin,
+    _ApprovalsMixin,
+    _PagingMixin,
+    _CodemodeTokensMixin,
+    _GatingMixin,
+    _FleetMixin,
 ):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
     the exactly-once guarantees (claims, approvals); the pending quota and the open-page state
@@ -611,11 +619,13 @@ class BrokerService(
         monotonic: Callable[[], float] | None = None,
         handler_sockets: str | os.PathLike[str] | None = None,
         risk: _gate.RiskConfig | None = None,
+        fleet_stop_file: str | os.PathLike[str] | None = None,
     ) -> None:
         self._init_gate(risk)
         #: set: exec handlers run only in their own units (homelabnext.broker.isolated)
         self.handler_sockets = Path(handler_sockets) if handler_sockets else None
         self.state = StateDir(state_dir)
+        self.fleet = FleetStop.in_state(self.state.root, fleet_stop_file)
         self.approvals_url = check_approvals_url(approvals_url)
         self.approvals = FileApprovalStore(self.state.root / "consumed")
         self.manifest = copy.deepcopy(dict(manifest or EMPTY_MANIFEST))
@@ -727,6 +737,8 @@ class BrokerService(
             raise ValueError(f"{command!r} is a manifest action; it cannot be re-registered")
         if command == CODEMODE_EXECUTE:
             raise ValueError(f"{command} is the runner's: register it with register_runner")
+        if command in (STOP_ACTION, START_ACTION):
+            raise ValueError(f"{command} is the fleet stop's: never an in-process command")
         self._callables[command] = (handler, dict(args))
 
     def register_runner(self, runner, handler):
@@ -756,7 +768,10 @@ class BrokerService(
             *(
                 dict(a, requires_approval=True)
                 if not a["requires_approval"]
-                and (self._docs.get(a["action"]) or {}).get("requires_approval") is True
+                and (
+                    a["action"] == STOP_ACTION
+                    or (self._docs.get(a["action"]) or {}).get("requires_approval") is True
+                )
                 else a
                 for a in self.manifest["actions"]
             ),
@@ -793,6 +808,8 @@ class BrokerService(
         entry = next((a for a in self.manifest["actions"] if a["action"] == name), None)
         if entry is None:
             return None
+        if entry["handler"] == STOP_HANDLER and name == STOP_ACTION:
+            return _Action(name, "fleet")
         if entry.get("lane"):
             return _Action(name, "lane", self._lanes.get(entry["lane"]))
         return _Action(name, "exec", self._docs.get(name))
@@ -958,7 +975,9 @@ class BrokerService(
                 raise _Refused("invalid", "invalid-params", f"params: {problems[0]}")
             if act.kind == "runner":
                 return
-        if act.kind == "callable":
+        if act.kind == "fleet":
+            self._check_stop_args(args)
+        elif act.kind == "callable":
             problems = arg_problems(act.spec, args)
             if problems:
                 raise _Refused("invalid", "invalid-params", "; ".join(problems))
@@ -979,6 +998,7 @@ class BrokerService(
     # ---------------------------------------------------------------- admission
     def _admit(self, caller: Any, action: Any, args: Any, operation: str, target: str | None):
         """(action, request, decision) or raise after auditing: the checks call and submit share."""
+        self.refuse_if_stopped(caller, operation, action)
         self._prune_soon()
         now = self._now()
         rid = new_id("req")
@@ -1148,6 +1168,8 @@ class BrokerService(
             if failed:  # raised outside the except block: no __context__ leaks the handler's error
                 raise _Refused("error", "handler-failed", f"{act.name} failed")
             return result
+        if act.kind == "fleet":
+            return self._run_stop(request)
         if act.kind == "lane":
             try:
                 written = _lanes.write(
@@ -1294,6 +1316,8 @@ class BrokerService(
     def _run_audited(self, caller, act, request, args, operation, *, started=False) -> Any:
         extra = {"request_id": request["request_id"], "request_digest": request["digest"]}
         if not started:
+            # read again right before anything runs: a stop set since admission holds it
+            self.refuse_if_stopped(caller, operation, act.name, request["request_id"])
             self._started(caller, act, request, args, operation)
         try:
             try:

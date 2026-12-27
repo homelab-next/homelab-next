@@ -163,6 +163,19 @@ class BrokerClient:
         """Requests waiting for an approver, read-only (a caller with approvals_view)."""
         return self.request("approvals-waiting")["requests"]
 
+    # ---------------------------------------------------------------- the fleet stop
+    def health(self) -> dict[str, Any]:
+        """``{status, fleet_stopped, held_by}`` (a relay or an operator)."""
+        return self.request("health")
+
+    def fleet_stop(self, issuer: str, subject: str) -> dict[str, Any]:
+        """Set the broker's stop flag for the person this relay authenticated."""
+        return self.request("fleet-stop", approver={"issuer": issuer, "subject": subject})
+
+    def fleet_start(self, issuer: str, subject: str) -> dict[str, Any]:
+        """Clear it; a stop file still holds, and the answer says so."""
+        return self.request("fleet-start", approver={"issuer": issuer, "subject": subject})
+
     # ---------------------------------------------------------------- an approval relay
     def approve(
         self,

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# A stop file the installed unit names holds the fleet stopped. A run that would move or drop
+# broker_fleet_stop_dir while that file is there would start the fleet again, so it stops here.
+- name: Look for the unit in place
+  ansible.builtin.stat:
+    path: "{{ broker_systemd_dir }}/hnx-broker.service"
+  register: broker_old_unit_stat
+
+- name: Read the unit in place
+  ansible.builtin.slurp:
+    src: "{{ broker_systemd_dir }}/hnx-broker.service"
+  register: broker_old_unit
+  when: broker_old_unit_stat.stat.exists
+
+- name: Note the stop file the unit in place names
+  ansible.builtin.set_fact:
+    broker_old_stop_file: >-
+      {{ (broker_old_unit.content | b64decode
+          | regex_findall('(?m)^Environment=HNX_BROKER_FLEET_STOP_FILE=([!-~]+)$') + ['']) | first
+         if broker_old_unit_stat.stat.exists else '' }}
+
+- name: Look for that stop file
+  ansible.builtin.stat:
+    path: "{{ broker_old_stop_file }}"
+    follow: false
+  register: broker_old_stop
+  when: broker_old_stop_file != ''
+
+- name: Refuse to leave a stop file that holds the fleet
+  ansible.builtin.assert:
+    that: not broker_old_stop.stat.exists
+    quiet: true
+    fail_msg: >-
+      broker: the fleet is stopped by {{ broker_old_stop_file }}, and this run would start the broker
+      without that file (broker_fleet_stop_dir), which starts the fleet again. Remove the file as
+      root if the fleet may start, or keep the setting.
+  when:
+    - broker_old_stop_file != ''
+    - broker_fleet_stop_dir == '' or broker_old_stop_file != broker_fleet_stop_dir ~ '/stop'

@@ -52,6 +52,20 @@
       need broker_risk_policy; broker_risk_emergency_file is a plain absolute path under /etc,
       /var/lib or /run (the unit has a private /tmp), or empty
 
+- name: Validate the fleet stop's directory
+  ansible.builtin.assert:
+    that:
+      - >-
+        broker_fleet_stop_dir == ''
+        or (broker_fleet_stop_dir is match('^/(etc|var/lib)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+\Z')
+        and [broker_state_root, broker_data_root, broker_config_dir, broker_relay_state_dir,
+             broker_backup_dir, broker_export_dir, broker_remote_home]
+        | map('regex_replace', '$', '/')
+        | select('in', broker_fleet_stop_dir ~ '/') | list | length == 0)
+    fail_msg: >-
+      broker: broker_fleet_stop_dir is a plain absolute path under /etc or /var/lib (/run is emptied
+      at boot), inside none of the broker's own directories, or empty
+
 # The notifier: what serve would refuse at start is refused here, before anything is written.
 - name: Validate the notifier's settings
   ansible.builtin.assert:

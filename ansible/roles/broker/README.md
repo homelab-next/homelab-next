@@ -72,3 +72,11 @@ without the host's boot id. Details: [Notifications](../../../docs/broker.md#dep
 | `handler-unit-unavailable` | `systemctl status hnx-broker-handler-<action>.socket` |
 | `handler-unit-failed` | `journalctl -u 'hnx-broker-handler-<action>@*'` (a SIGSYS is the syscall filter) |
 | `handler-digest-mismatch` | the unit's copy and the broker's manifest differ: run the role again |
+
+## Fleet stop
+
+`broker_fleet_stop_dir` (off unless set; for example `/etc/hnx/fleet-stop`, which the
+orchestration role uses on its host) gives the broker its local stop switch: root creates
+`<dir>/stop` to stop every agent request, and removes it. See [docs/broker.md, "Fleet
+stop"](../../../docs/broker.md#fleet-stop). Rollback: a release without the fleet stop ignores
+the file, so stop the service first if the fleet must stay stopped.
