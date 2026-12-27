@@ -402,8 +402,12 @@ count that cannot be read or written runs nothing (`run-budget-unavailable`).
 
 **Clients.** `BrokerClient`, `hnx broker ... --socket` and `broker mcp` send the trace of the
 `spec` input and the token of `run-token-broker` in `$CREDENTIALS_DIRECTORY` (ADR-0051's names),
-never on a command line. Nothing mints these tokens yet, and the runner does not yet hand its
-inputs to the MCP server it starts.
+never on a command line. The controller mints the token per run when its `run_tokens.broker` holds
+the manifest's keys (the orchestration role's `orchestration_broker_run_token_keys`), and the
+runner body names `$CREDENTIALS_DIRECTORY` to the broker's own stdio servers only (catalog kinds
+`hnx-broker`, `hnx-codemode`). A tool command does not get the variable, so an `hnx broker` it runs
+sends no token and is bound to no run. The files belong to the run's one user, so a tool that
+guesses the path can still read them.
 
 **Way back.** Remove both manifest fields; an older release cannot load a manifest that has them.
 

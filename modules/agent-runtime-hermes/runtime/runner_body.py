@@ -116,6 +116,8 @@ EXIT_CLASSES = {
 }
 #: homelabnext.orchestration.trace.RUN_TOKEN_HEADER (the body imports nothing of the repository)
 RUN_TOKEN_HEADER = "X-HNX-Run-Token"
+#: the catalog kinds of the broker's own stdio servers, which present the run's broker token
+BROKER_CLIENTS = ("hnx-broker", "hnx-codemode")
 TAG_HEADER = "X-HNX-Tag"
 PLUGIN = "hnx-usage"
 #: the sender's credential in $CREDENTIALS_DIRECTORY (optional: without it nothing is reported)
@@ -243,13 +245,20 @@ def tool_prefix(server: str) -> str:
     return MCP_TOOL_PREFIX + _UNSAFE.sub("_", server) + "__"
 
 
-def server_config(grant: dict[str, Any], traceparent: str) -> dict[str, Any]:
+def server_config(
+    grant: dict[str, Any], traceparent: str, broker_inputs: str | None = None
+) -> dict[str, Any]:
     """One granted server as the runtime's config: its command or URL from the grants file, no
-    sampling, no resources or prompts, and the run's trace only when its locality is local."""
+    sampling, no resources or prompts, and the run's trace only when its locality is local.
+    ``broker_inputs``, the run's inputs directory when the run has a broker token, is named to
+    the broker's own stdio servers and to no other."""
     if grant.get("transport") == "stdio":
         cfg: dict[str, Any] = {"command": grant["command"], "args": list(grant.get("args") or [])}
-        if grant.get("env"):
-            cfg["env"] = dict(grant["env"])
+        env = dict(grant.get("env") or {})
+        if broker_inputs and grant.get("kind") in BROKER_CLIENTS:
+            env["CREDENTIALS_DIRECTORY"] = broker_inputs
+        if env:
+            cfg["env"] = env
     else:
         cfg = {"url": grant["url"]}
     cfg["sampling"] = {"enabled": False}
@@ -270,6 +279,7 @@ def render_config(
     context_length: int = CONTEXT_LENGTH,
     reasoning_effort: str | None = None,
     stall_s: int = STALL_S,
+    broker_inputs: str | None = None,
 ) -> dict[str, Any]:
     """The run's config file (JSON, which the runtime reads as YAML): no secret in it."""
     headers = {TAG_HEADER: spec["gateway_tag"], "traceparent": spec["trace"]}
@@ -316,7 +326,9 @@ def render_config(
     # every granted tool is offered by its own name: no search bridge between it and the model
     cfg["tools"] = {"tool_search": {"enabled": "off"}}
     cfg["platform_toolsets"] = {"cli": toolsets or ["no_mcp"]}
-    cfg["mcp_servers"] = {s: server_config(grants[s], spec["trace"]) for s in servers}
+    cfg["mcp_servers"] = {
+        s: server_config(grants[s], spec["trace"], broker_inputs) for s in servers
+    }
     cfg["approvals"] = {"mode": "off"}
     return cfg
 
@@ -521,6 +533,9 @@ def main(argv: list[str]) -> int:
     token = None
     if (spec.get("credentials") or {}).get("run_tokens", {}).get("gateway"):
         token = _cred("run-token-gateway").decode().strip()
+    broker_inputs = None
+    if (spec.get("credentials") or {}).get("run_tokens", {}).get("broker"):
+        broker_inputs = os.environ["CREDENTIALS_DIRECTORY"]
     run_dir = os.environ["HNX_RUN_DIR"]
     stream = os.path.join(run_dir, "usage.jsonl")
 
@@ -542,6 +557,7 @@ def main(argv: list[str]) -> int:
             context_length=int(context),
             reasoning_effort=effort,
             stall_s=int(stall),
+            broker_inputs=broker_inputs,
         )
         with open(os.path.join(home, "config.yaml"), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=1)

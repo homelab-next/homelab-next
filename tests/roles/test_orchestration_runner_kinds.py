@@ -730,11 +730,46 @@ def test_a_rotated_out_run_key_stays_until_the_unit_is_up_without_it(tmp_path):
     assert (etc / "run-token-K1.key").read_text() == RUN_KEYS["K1"] + "\n"
 
 
+def broker_key_vars(*kids: str) -> dict:
+    keys = [{"kid": k, "secret": run_ref("broker_" + k.lower())} for k in kids]
+    return {"orchestration_broker_run_token_keys": keys}
+
+
+def test_the_brokers_keys_render_apart_from_the_gateways(tmp_path):
+    value = "broker-run-" + "b" * 30
+    env = {**run_key_env(), f"HNX_SECRET_ORCHESTRATION_RUN_{'BROKER_B1'}": value}
+    v = profile_vars(tmp_path, **run_key_vars("K1", usage=False), **broker_key_vars("B1"))
+    r = run_role(tmp_path, ROLE, "main", v, env=env, verbose=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    creds = "/run/credentials/hnx-orchestrator.service/"
+    cfg = yaml.safe_load((etc / "controller.yaml").read_text())
+    assert cfg["run_tokens"]["broker"] == {
+        "signing_kid": "B1",
+        "keys": {"B1": {"file": creds + "broker-run-token-B1"}},
+    }
+    assert list(cfg["run_tokens"]) == ["gateway", "broker"]
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    key = etc / "broker-run-token-B1.key"
+    assert f"LoadCredential=broker-run-token-B1:{key}" in unit
+    assert key.read_text() == value + "\n"
+    assert value not in r.stdout + r.stderr + unit
+    again = run_role(tmp_path, ROLE, "main", v, env=env)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+    off = {**v, "orchestration_broker_run_token_keys": []}
+    r = run_role(tmp_path, ROLE, "main", off, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.name for p in etc.glob("*run-token*")) == ["run-token-K1.key"]
+    assert "broker" not in yaml.safe_load((etc / "controller.yaml").read_text())["run_tokens"]
+
+
 BAD_RUN = [
     ("three_keys", run_key_vars("K1", "K2", "K3")),
     ("one_ref_twice", {"orchestration_run_token_keys": [{"kid": k, "secret": run_ref("k1")} for k in ("a", "b")]}),
     ("a_callers_token", {"orchestration_run_token_keys": [{"kid": "a", "secret": "secret:orchestration/jobs-token"}]}),
     ("a_kid_with_a_slash", {"orchestration_run_token_keys": [{"kid": "a/b", "secret": run_ref("k1")}]}),
+    ("the_brokers_key_is_the_gateways", {**run_key_vars("K1", usage=False),
+                                         "orchestration_broker_run_token_keys": [{"kid": "b", "secret": run_ref("k1")}]}),
     ("usage_without_a_key", {"orchestration_run_usage_gateway_url": "https://llm.example.internal"}),
     ("a_key_without_a_url", {"orchestration_run_usage_key_ref": run_ref("usage")}),
     ("usage_over_plain_http", {**run_key_vars(), "orchestration_run_usage_gateway_url": "http://llm.example.internal"}),

@@ -184,6 +184,12 @@ servers are the spec's, each read from the grants file after its pin is checked;
 locality is `local` gets the run's `traceparent` as `_meta` on every `tools/call`, and no other
 server does.
 
+A run with a broker token names its inputs directory (`CREDENTIALS_DIRECTORY`) to the broker's own
+stdio servers (catalog kinds `hnx-broker` and `hnx-codemode`), which read the token and the trace
+there. No other server, and nothing else the runtime starts, gets the variable. The files still
+belong to the run's one user: a tool command that guesses the path can read them, as it can the
+gateway key's.
+
 Switched off by config in every rendered home (`OFF` in the runner body):
 
 | Off | Setting |

@@ -206,17 +206,25 @@ run_tokens:
     signing_kid: "2027a"
     keys:            # one, or two while rotating: the ids the gateway's run_tokens names
       "2027a": {file: /etc/hnx/run-token.key}   # or {env: NAME}
+  broker:            # the same form; the ids of the broker manifest's run_token_keys
+    signing_kid: "2027a"
+    keys:
+      "2027a": {file: /etc/hnx/broker-run-token.key}
 ```
 
-Each key is at least 32 bytes, read once at `serve`; its variable is given to no session or facts
-command. To rotate, add the new key to the gateway and then here, move `signing_kid`, and drop the
+Either verifier may be set alone. They never share a key: the same reference or the same value for
+both is refused. Each key is at least 32 bytes, read once at `serve`; its variable is given to no session or facts
+command. To rotate, add the new key to the verifier and then here, move `signing_kid`, and drop the
 old one once the longest run has ended. A run gets a gateway token when its profile has `budgets`
 and `gateway_key_alias`: bound to the run, the trace, the profile and the key alias, carrying the
 budgets, expiring with the deadline plus 60 s. It is held in memory only, is never stored, logged
 or served, and is taken out of an answer that echoes it. The session names it
 (`run-token-gateway`) for the agent runner to deliver as a credential file, and the runner body
 sends it as `X-HNX-Run-Token` on every model call
-([agent runtime](../modules/agent-runtime-hermes/README.md)). The controller mints none for the broker yet.
+([agent runtime](../modules/agent-runtime-hermes/README.md)). A run whose profile has `budgets`
+also gets a broker token (`run-token-broker`): the same claims for audience `svc:broker`, without a
+key alias, held and scrubbed the same way. Only the broker's own stdio servers are told where it is
+([broker](broker.md#runs-traces-and-budgets)).
 
 **The backstop and the records** (`run_usage`):
 

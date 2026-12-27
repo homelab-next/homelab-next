@@ -337,9 +337,10 @@ type APIAuth struct {
 	TokensFile string `yaml:"tokens_file"`
 }
 
-// RunTokens is one set of run token keys per verifier. The gateway is the one that exists.
+// RunTokens is one set of run token keys per verifier; no key serves both.
 type RunTokens struct {
 	Gateway *TokenKeys `yaml:"gateway"`
+	Broker  *TokenKeys `yaml:"broker"`
 }
 
 // TokenKeys are a verifier's keys by kid, at most two (a rotation's overlap), of which
@@ -369,15 +370,42 @@ type RunUsage struct {
 // SecretRefs are the references of every secret the run blocks name.
 func (c Config) SecretRefs() []SecretRef {
 	var out []SecretRef
-	if t := c.RunTokens; t != nil && t.Gateway != nil {
-		for _, kid := range slices.Sorted(maps.Keys(t.Gateway.Keys)) {
-			out = append(out, t.Gateway.Keys[kid])
+	if t := c.RunTokens; t != nil {
+		for _, k := range []*TokenKeys{t.Gateway, t.Broker} {
+			if k == nil {
+				continue
+			}
+			for _, kid := range slices.Sorted(maps.Keys(k.Keys)) {
+				out = append(out, k.Keys[kid])
+			}
 		}
 	}
 	if c.RunUsage != nil {
 		out = append(out, c.RunUsage.Key)
 	}
 	return out
+}
+
+// check accepts an absent set.
+func (k *TokenKeys) check(at string) error {
+	if k == nil {
+		return nil
+	}
+	if len(k.Keys) < 1 || len(k.Keys) > 2 {
+		return fmt.Errorf("%s.keys: one key, or two during a rotation", at)
+	}
+	for _, kid := range slices.Sorted(maps.Keys(k.Keys)) {
+		if !kidRe.MatchString(kid) {
+			return fmt.Errorf("%s.keys: kid %q", at, kid)
+		}
+		if err := k.Keys[kid].check(at + ".keys." + kid); err != nil {
+			return err
+		}
+	}
+	if _, ok := k.Keys[k.SigningKid]; !ok {
+		return fmt.Errorf("%s.signing_kid %q names none of its keys", at, k.SigningKid)
+	}
+	return nil
 }
 
 func (r SecretRef) check(at string) error {
@@ -392,23 +420,23 @@ func (r SecretRef) check(at string) error {
 
 func (c Config) checkRunBlocks() error {
 	if t := c.RunTokens; t != nil {
-		g := t.Gateway
-		if g == nil {
-			return errors.New("run_tokens names no verifier (gateway)")
+		if t.Gateway == nil && t.Broker == nil {
+			return errors.New("run_tokens names no verifier (gateway, broker)")
 		}
-		if len(g.Keys) < 1 || len(g.Keys) > 2 {
-			return errors.New("run_tokens.gateway.keys: one key, or two during a rotation")
+		if err := t.Gateway.check("run_tokens.gateway"); err != nil {
+			return err
 		}
-		for _, kid := range slices.Sorted(maps.Keys(g.Keys)) {
-			if !kidRe.MatchString(kid) {
-				return fmt.Errorf("run_tokens.gateway.keys: kid %q", kid)
+		if err := t.Broker.check("run_tokens.broker"); err != nil {
+			return err
+		}
+		if t.Gateway != nil && t.Broker != nil {
+			for _, g := range t.Gateway.Keys {
+				for kid, b := range t.Broker.Keys {
+					if g == b {
+						return fmt.Errorf("run_tokens.broker.keys.%s: names a gateway key; each verifier has its own", kid)
+					}
+				}
 			}
-			if err := g.Keys[kid].check("run_tokens.gateway.keys." + kid); err != nil {
-				return err
-			}
-		}
-		if _, ok := g.Keys[g.SigningKid]; !ok {
-			return fmt.Errorf("run_tokens.gateway.signing_kid %q names none of its keys", g.SigningKid)
 		}
 	}
 	if u := c.RunUsage; u != nil {

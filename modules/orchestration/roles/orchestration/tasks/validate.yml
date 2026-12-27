@@ -206,6 +206,32 @@
   when: orchestration_run_token_keys != []
   tags: [readiness, health, backup, restore, export, upgrade]
 
+- name: The broker's run token keys are one or two, none of them the gateway's
+  ansible.builtin.assert:
+    that:
+      - orchestration_broker_run_token_keys is sequence and orchestration_broker_run_token_keys is not string
+      - orchestration_broker_run_token_keys | length in [1, 2]
+      - orchestration_broker_run_token_keys | reject('mapping') | list | length == 0
+      - orchestration_broker_run_token_keys | map(attribute='kid', default='') | map('string') | reject('match', orchestration_kid_pattern) | list | length == 0
+      - orchestration_broker_run_token_keys | map(attribute='kid') | unique | list | length == orchestration_broker_run_token_keys | length
+      - orchestration_broker_run_token_keys | map(attribute='secret', default='') | map('string') | reject('match', orchestration_ref_pattern) | list | length == 0
+      - orchestration_broker_run_token_keys | map(attribute='secret') | unique | list | length == orchestration_broker_run_token_keys | length
+      - >-
+        orchestration_broker_run_token_keys | map(attribute='secret')
+        | select('in', [orchestration_events_ref, orchestration_gateway_key_ref, orchestration_gateway_usage_key_ref,
+                        orchestration_run_usage_key_ref]
+                       + (orchestration_run_token_keys | map(attribute='secret') | list)
+                       + (orchestration_callers | map(attribute='secret') | list)
+                       + (orchestration_agent_profiles | map(attribute='gateway_key', default='') | list))
+        | list | length == 0
+      - orchestration_runner_kind == 'profile'
+    fail_msg: >-
+      orchestration: orchestration_broker_run_token_keys is [{kid, secret}], one entry or two while a key rotates, each kid and each
+      secret: reference used once and nowhere else (never the gateway's), set only with orchestration_runner_kind profile (the only runner that hands a
+      session its token)
+  when: orchestration_broker_run_token_keys != []
+  tags: [readiness, health, backup, restore, export, upgrade]
+
 - name: The backstop reads a gateway by name, over https unless opted out, with a key of its own
   ansible.builtin.assert:
     that:

@@ -658,6 +658,12 @@ def test_the_client_sends_what_the_runs_inputs_hold(tmp_path, monkeypatch):
     assert _records(svc, outcome="ok")[-1]["run_id"] == "run-1"
 
 
+def test_an_empty_token_file_is_no_token(tmp_path):
+    # a run's unit writes every input, a token that was not issued as an empty file
+    (tmp_path / "run-token-broker").write_text("", encoding="utf-8")
+    assert run_inputs({"CREDENTIALS_DIRECTORY": str(tmp_path)}) == {}
+
+
 def test_the_client_sends_no_run_fields_with_a_relays_operation(tmp_path):
     run = Run()
     svc = _svc(tmp_path, approval_relays=[{"uid": os.getuid(), "issuer": "sso"}], callers=[])

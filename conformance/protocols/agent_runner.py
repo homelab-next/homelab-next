@@ -44,7 +44,9 @@ e. *Classes come from typed signals.*
      gateway wait. ``ConcurrencyLimited`` is never corroborated.
    - ``BudgetExhausted`` needs a gateway refusal ``run_budget_exhausted``.
 f. *Per-run credential.* Every model call carries the run's profile key and nothing of the run's
-   inputs is left after it.
+   inputs is left after it. When the spec names a broker run token, a body names its inputs
+   directory to the broker's own stdio servers (catalog kinds ``hnx-broker``, ``hnx-codemode``)
+   and to no other (no suite check; ``tests/conform/test_run_token_end_to_end.py``).
 g. *Trace and tag.* Every model call carries the run's ``traceparent`` trace id and
    ``X-HNX-Tag``. ``_meta.traceparent`` goes only to MCP servers whose locality is ``local``.
 h. *Tool calls are records*, by server id and tool name, never with arguments.

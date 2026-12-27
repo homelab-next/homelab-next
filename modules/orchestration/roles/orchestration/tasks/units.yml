@@ -53,6 +53,7 @@
               or orchestration_config_file is changed or orchestration_catalog_file | default({}) is changed
               or orchestration_events_env | default({}) is changed
               or orchestration_run_token_files | default({}) is changed
+              or orchestration_broker_run_token_files | default({}) is changed
               or orchestration_run_usage_file | default({}) is changed
               or orchestration_home_files | default({}) is changed) }}
     orchestration_do_reload: >-

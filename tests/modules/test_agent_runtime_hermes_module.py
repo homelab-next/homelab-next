@@ -439,6 +439,16 @@ def test_the_run_token_is_in_no_argv_or_file_and_is_withheld_from_the_runtimes_t
     ]
 
 
+def test_only_the_brokers_own_servers_are_named_the_runs_inputs():
+    stdio = {"transport": "stdio", "command": "/opt/x/bin/hnx", "args": [], "locality": "non-local"}
+    for kind in body.BROKER_CLIENTS:
+        cfg = body.server_config({**stdio, "kind": kind}, "tp", "/run/credentials/u")
+        assert cfg["env"] == {"CREDENTIALS_DIRECTORY": "/run/credentials/u"}
+        assert "env" not in body.server_config({**stdio, "kind": kind}, "tp")
+    other = {**stdio, "kind": "lake", "env": {"A": "1"}}
+    assert body.server_config(other, "tp", "/run/credentials/u")["env"] == {"A": "1"}
+
+
 def test_a_failed_turn_says_why_on_stderr_and_in_body_log_without_a_secret(tmp_path):
     """LL-703: the runtime's output used to be dropped, so a run failed as 'exit status 70' with
     no message. The tails come out bounded and scrubbed, to the body's stderr and to body.log."""

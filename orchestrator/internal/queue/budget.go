@@ -116,9 +116,12 @@ func (sch *Scheduler) issue(ctx context.Context, d *dispatch) func() {
 		return func() {}
 	}
 	deadline, ok := ctx.Deadline()
-	if !ok || p.GatewayKeyAlias == "" {
+	if !ok {
 		sch.noTokenNotice(p, job.TraceID)
 		return func() {}
+	}
+	if sch.cfg.Tokens.Gateway() && p.GatewayKeyAlias == "" {
+		sch.noTokenNotice(p, job.TraceID) // the gateway's: the broker's needs no alias
 	}
 	names, release, err := sch.cfg.Tokens.Issue(runauth.Run{
 		RunID: job.RunID, TraceID: job.TraceID, AgentKey: p.AgentKey, KeyAlias: p.GatewayKeyAlias, Budgets: p.Budgets.Token(),
@@ -138,7 +141,7 @@ func (sch *Scheduler) noTokenNotice(p *profile.Profile, traceID string) {
 		return
 	}
 	if _, seen := sch.noToken.LoadOrStore(p.AgentKey, true); !seen {
-		sch.logf("queue: agent=%s gets no run token: its profile has no budgets or no gateway_key_alias", p.AgentKey)
+		sch.logf("queue: agent=%s gets no run token, or none for the gateway: its profile has no budgets or no gateway_key_alias", p.AgentKey)
 	}
 }
 

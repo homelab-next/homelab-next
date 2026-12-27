@@ -71,7 +71,7 @@ def run_inputs(environ: Mapping[str, str] | None = None) -> dict[str, str]:
         return {}
     out = {}
     token = _input(directory, "run-token-broker")
-    if token is not None:
+    if token:  # a run's unit holds an empty file for a token that was not issued
         out["run_token"] = token
     try:
         trace = json.loads(_input(directory, "spec") or "{}").get("trace")
