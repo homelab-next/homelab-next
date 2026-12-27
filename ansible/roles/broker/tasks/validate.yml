@@ -83,6 +83,22 @@
       file where nothing reads it. Set the row and the setting to the same directory.
   when: hnx_registry_file is defined
 
+- name: Say it when the registry has broker rows and none for this host
+  vars:
+    broker_row_hosts: >-
+      {{ (lookup('ansible.builtin.file', hnx_registry_file) | from_yaml).services.values()
+         | selectattr('capability', 'defined') | selectattr('capability', 'eq', 'broker')
+         | map(attribute='host') | unique | list }}
+  ansible.builtin.debug:
+    msg: >-
+      broker: no broker row of the registry names this host ({{ inventory_hostname.split('.')[0] }});
+      they name {{ broker_row_hosts | join(', ') }}. If one of them is this host under another name,
+      the UPS plan would create the stop file in the wrong place.
+  when:
+    - broker_fleet_stop_dir != ''
+    - hnx_registry_file is defined
+    - broker_row_hosts | length > 0 and inventory_hostname.split('.')[0] not in broker_row_hosts
+
 # The notifier: what serve would refuse at start is refused here, before anything is written.
 - name: Validate the notifier's settings
   ansible.builtin.assert:

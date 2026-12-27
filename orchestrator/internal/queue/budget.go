@@ -102,7 +102,7 @@ func (sch *Scheduler) runLimit(job *store.Job, prof *profile.Profile) (limit tim
 func (sch *Scheduler) issue(ctx context.Context, d *dispatch) func() {
 	job, p := d.job, d.prof
 	if job.TraceID == "" || p.Budgets == nil {
-		sch.noTokenNotice(p, job.TraceID, "its profile has no budgets")
+		sch.noTokenNotice(p, job.TraceID, "no run token: its profile has no budgets")
 		return func() {}
 	}
 	sch.mu.Lock()
@@ -117,12 +117,12 @@ func (sch *Scheduler) issue(ctx context.Context, d *dispatch) func() {
 	}
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		sch.noTokenNotice(p, job.TraceID, "the run has no deadline")
+		sch.noTokenNotice(p, job.TraceID, "no run token: the run has no deadline")
 		return func() {}
 	}
 	if sch.cfg.Tokens.Gateway() && p.GatewayKeyAlias == "" {
 		// the broker's needs no alias and is still issued
-		sch.noTokenNotice(p, job.TraceID, "its profile has no gateway_key_alias, so none for the gateway")
+		sch.noTokenNotice(p, job.TraceID, "no run token for the gateway: its profile has no gateway_key_alias")
 	}
 	names, release, err := sch.cfg.Tokens.Issue(runauth.Run{
 		RunID: job.RunID, TraceID: job.TraceID, AgentKey: p.AgentKey, KeyAlias: p.GatewayKeyAlias, Budgets: p.Budgets.Token(),
@@ -136,13 +136,13 @@ func (sch *Scheduler) issue(ctx context.Context, d *dispatch) func() {
 	return release
 }
 
-// noTokenNotice says once per agent and reason why its runs lack a token while tokens are on.
-func (sch *Scheduler) noTokenNotice(p *profile.Profile, traceID, why string) {
+// noTokenNotice says once per agent and reason which token its runs lack, and why, while tokens are on.
+func (sch *Scheduler) noTokenNotice(p *profile.Profile, traceID, what string) {
 	if !sch.cfg.Tokens.Enabled() || traceID == "" {
 		return
 	}
-	if _, seen := sch.noToken.LoadOrStore(p.AgentKey+" "+why, true); !seen {
-		sch.logf("queue: agent=%s gets no run token: %s", p.AgentKey, why)
+	if _, seen := sch.noToken.LoadOrStore(p.AgentKey+" "+what, true); !seen {
+		sch.logf("queue: agent=%s gets %s", p.AgentKey, what)
 	}
 }
 

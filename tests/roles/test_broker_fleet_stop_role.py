@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from rolerun import run_role
 from test_control_plane_roles import BROKER, ROLES, _here_registry, _manifest, _refusals, _render
 
 pytestmark = pytest.mark.requires_tool("ansible-playbook")
@@ -142,3 +143,16 @@ def test_the_role_refuses_a_directory_the_registry_row_does_not_name(tmp_path):
         {"broker_fleet_stop_dir": "/etc/other-stop"},
         {"broker_fleet_stop_dir": ""},
     ])  # fmt: skip
+
+
+@pytest.mark.parametrize(("host", "said"), [("broker-a", True), ("localhost", False)])
+def test_the_role_says_when_no_broker_row_names_its_host(tmp_path, host, said):
+    registry = Path(_here_registry(tmp_path))
+    doc = yaml.safe_load(registry.read_text())
+    doc["services"]["agent-broker"] = {"capability": "broker", "host": host}
+    registry.write_text(yaml.safe_dump(doc))
+    good = {**SET, "broker_manifest": _manifest(tmp_path, "lab-broker-proof"),
+            "hnx_registry_file": str(registry)}  # fmt: skip
+    r = run_role(tmp_path, "broker", "validate", good)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ("no broker row of the registry names this host" in " ".join(r.stdout.split())) is said

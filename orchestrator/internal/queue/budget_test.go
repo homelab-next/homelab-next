@@ -638,13 +638,13 @@ func TestARunThatLacksATokenSaysWhyOnce(t *testing.T) {
 	}
 	said := func(why string) (n int) {
 		for _, line := range r.log.all() {
-			if strings.Contains(line, "gets no run token: "+why) {
+			if strings.Contains(line, "gets no run token"+why) {
 				n++
 			}
 		}
 		return n
 	}
-	if said("its profile has no gateway_key_alias") != 1 {
+	if said(" for the gateway: its profile has no gateway_key_alias") != 1 {
 		t.Fatal(r.log.all())
 	}
 	prof, err := r.cfg.Profiles.Resolve(defaultProfile)
@@ -655,7 +655,7 @@ func TestARunThatLacksATokenSaysWhyOnce(t *testing.T) {
 	for range 2 {
 		r.sch.issue(context.Background(), d)() // a context with no deadline
 	}
-	if said("the run has no deadline") != 1 || len(d.session.RunTokens) != 0 {
+	if said(": the run has no deadline") != 1 || len(d.session.RunTokens) != 0 {
 		t.Fatal(r.log.all())
 	}
 }
