@@ -170,7 +170,10 @@ and by default idles for ten minutes. So:
 - **Idle exit low.** `gateway.unmanaged_idle_exit_seconds` is 5, as a third line of defence.
 
 The prompt goes in on stdin, never argv. The gateway key and the run token are never written to
-the home: the config names environment variables that only the runtime's processes get.
+the home: the config names environment variables that only the runtime's processes get, and names
+both to the runtime as credentials (`key_env`, `run_token_env`), so it leaves them out of the
+environment of what its tools start. That is no boundary against a tool that runs as the same user
+and reads the runtime's `/proc` entry or the run's credential files.
 
 ## What the run may reach
 

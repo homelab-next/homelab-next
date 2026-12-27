@@ -1,8 +1,8 @@
 ---
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
-summary_of: outline:sha256:7a47fc64da68e619
+summary_of: outline:sha256:860c89f1d919b12f
 build: partly
-build_done: 5
+build_done: 6
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
@@ -11,9 +11,9 @@ build_total: 13
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
   profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; step 4; step 6; of step 9 the controller's and
+  token admission, trace fields and `traceparent`; step 4; step 6; step 7; of step 9 the controller's and
   the gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the
-  broker's `request` and `audit` minors, steps 5, 7 and 8, the broker's part of step 9, the
+  broker's `request` and `audit` minors, steps 5 and 8, the broker's part of step 9, the
   broker's and the lake's part of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
@@ -720,7 +720,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
     `examples/registers/invariants.yml`. The ADR is proposed for acceptance once steps 2 to 12 have
     merged and the lab's first live stop drill and honeytoken drill have evidence.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
 Plan steps against the tree. "Built" means present in homelab-next.
 
@@ -731,8 +731,8 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; the controller mints the tokens (step 6) |
 | 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. The controller mints the tokens (step 6) |
 | 5 Broker | Not built |
-| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles |
-| 7 Runner contract | Not built |
+| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles, and the prompt's facts block names no budgets (decision 7) |
+| 7 Runner contract | Built: the agent-runner contract, its launchers and both runner bodies carry the trace and the run token, report each tool call and `budget_exhausted`; `trace-propagation` fails both `_meta` mutants. `tests/conform/test_run_token_end_to_end.py` runs controller, launcher, reference body and gateway together. The Hermes body is not in that test, and `X-HNX-Budget-Remaining` reaches no runtime |
 | 8 The `agent-ops` module | Not built |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`; the gateway (stop file, stop flag, stop key, routes, role, `--scope all`, `inference` feature). Missing: the broker |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
