@@ -379,6 +379,18 @@
       broker: every secret the manifest's run_token_keys names needs a reference in
       broker_secret_refs
 
+# the broker does not start with a detector it cannot load, so neither half comes alone
+- name: Refuse a digest set without a honeytokens block, or a block without its set and key
+  ansible.builtin.assert:
+    that:
+      - (broker_honeytoken_digests | length > 0) == ('honeytokens' in broker_manifest_doc)
+      - >-
+        'honeytokens' not in broker_manifest_doc
+        or broker_manifest_doc.honeytokens.digest_key in broker_secret_refs
+    fail_msg: >-
+      broker: broker_honeytoken_digests and the manifest's honeytokens block come together, and
+      the block's digest_key needs a reference in broker_secret_refs
+
 - name: Find the manifest's exec actions
   ansible.builtin.set_fact:
     broker_exec_actions: >-

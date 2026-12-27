@@ -82,6 +82,15 @@ deploy the broker first, then drop the old one once its last run has ended. Way 
 `run_binding_required_from` and `run_token_keys` and deploy; a release without run tokens cannot
 load a manifest that has either. [docs/broker.md](../../../docs/broker.md#runs-traces-and-budgets).
 
+## Honeytokens (ADR-0047)
+
+Off unless `broker_honeytoken_digests` (the set on the controller) and the manifest's
+`honeytokens` block are both there; the block's `digest_key` is a `broker_secret_refs` name. The
+set is installed beside the manifest (0400, the broker's, never logged) and a change restarts the
+broker. A broker that cannot use either does not start. After a new key or a new token, make the
+set again. Way back: unset the variable and remove the block. See
+[docs/honeytokens.md](../../../docs/honeytokens.md).
+
 ## Fleet stop
 
 `broker_fleet_stop_dir` (off unless set; use `/etc/hnx-fleet-stop`, which the orchestration

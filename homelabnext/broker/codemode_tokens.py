@@ -49,8 +49,9 @@ from .common import (
     log,
 )
 from .relay import BROKER_SOURCE
-from .runs import _RUN, RUN_BUDGET_EXHAUSTED, Run
+from .runs import _RUN, RUN_BUDGET_EXHAUSTED, RUN_BUDGET_UNAVAILABLE, Run, is_wrap_up
 from .state import (
+    StateError,
     is_id,
     new_id,
 )
@@ -256,11 +257,23 @@ class _CodemodeTokensMixin:
         want = cap if max_calls is None else max_calls
         if want > cap:
             refuse("token-max-calls-exceeded", f"at most {cap} calls")
+        asked = want  # the execution's own cap; what a run has left bounds only this token
         bound = Run.from_doc(run.get("run"))
         if bound is not None and bound.verified:  # never more than the run has left
-            calls, wrap_up = self.run_counter.left(bound)
-            tools = set(bound.wrap_up_tools)
-            left = (calls if set(actions) - tools else 0) + (wrap_up if set(actions) & tools else 0)
+            try:
+                calls, wrap_up = self.run_counter.left(bound)
+            except (OSError, StateError, ValueError, KeyError, TypeError):
+                self._issue_refused(
+                    runner,
+                    rid,
+                    RUN_BUDGET_UNAVAILABLE,
+                    "the run's count cannot be read",
+                    eid=eid,
+                    outcome="error",
+                    args=shown,
+                )
+            wraps = {is_wrap_up(bound.wrap_up_tools, a) for a in actions}
+            left = (calls if False in wraps else 0) + (wrap_up if True in wraps else 0)
             if left < 1:
                 refuse(RUN_BUDGET_EXHAUSTED, "the run has no call left")
             want = min(want, left)
@@ -304,7 +317,7 @@ class _CodemodeTokensMixin:
             "execution_id": eid,
             "actor": actor,
             "code_digest": digest,
-            "max_calls": want,
+            "max_calls": asked,
             "tokens": [],
         }
         doc.update(

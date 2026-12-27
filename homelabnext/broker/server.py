@@ -1140,6 +1140,7 @@ class BrokerServer:
         self.slots = threading.BoundedSemaphore(max_connections)
         self.relay_slots = threading.BoundedSemaphore(relay_connections)
         service.run_keys()  # a configured run token key that cannot be read stops the start
+        service.decoys()  # and a configured digest set: a detector is never silently off
         self.peers = peers if peers is not None else PeerMap(service.manifest)
         self.limiter = (
             limiter if limiter is not None else RefusalLimiter.from_manifest(service.manifest)

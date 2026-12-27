@@ -50,8 +50,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--tree", type=Path, help="a git checkout that must hold no value")
     p.add_argument("--digests", type=Path, action="append", default=[], help="a digest set file")
     p.add_argument("--digest-key", metavar="secret:NAME", help="the key of those sets")
-    p = sub.add_parser("collect", help="publish and page the gateway's trips (one pass)")
+    p = sub.add_parser("collect", help="publish and page the trips (one pass)")
     p.add_argument("--gateway-url", help="default: HNX_ENDPOINT_LLM_GATEWAY")
+    p.add_argument(
+        "--broker-audit",
+        type=Path,
+        help="the broker's trips instead: its state directory, audit/ or a file of records",
+    )
     p.add_argument("--forwarder", required=True, help="the event bus intake URL")
     p.add_argument("--auth", metavar="secret:NAME")
     p.add_argument("--secrets-dir")
@@ -176,6 +181,7 @@ def _notifier(path: Path, store: Any) -> Any:
 def _collect(a: argparse.Namespace, clock: Callable[[], float]) -> int:
     import os
 
+    from homelabnext.broker.gate import read_audit
     from homelabnext.conform.adapters.gateway_usage import DEFAULT_KEY, UsageError, UsageReader
     from homelabnext.events.cli import _forwarder
     from homelabnext.events.publisher import Publisher
@@ -184,23 +190,29 @@ def _collect(a: argparse.Namespace, clock: Callable[[], float]) -> int:
     from .collect import OVERLAP_S, collect
 
     url = a.gateway_url or os.environ.get("HNX_ENDPOINT_LLM_GATEWAY", "")
-    if not url:
-        raise ht.HoneytokenError("give --gateway-url or set HNX_ENDPOINT_LLM_GATEWAY")
+    if not url and not a.broker_audit:
+        raise ht.HoneytokenError("give --gateway-url, --broker-audit or HNX_ENDPOINT_LLM_GATEWAY")
     records = ht.parse_placements(_text(a.placements)) if a.placements else []
     state = StateStore(a.state)
     now = int(clock())
-    start = state.get("honeytokens/read_to", now - a.since_s) - OVERLAP_S
+    mark = "honeytokens/broker_read_to" if a.broker_audit else "honeytokens/read_to"
+    start = state.get(mark, now - a.since_s) - OVERLAP_S
     publisher = Publisher(_forwarder(a), state, clock=clock)
     notifier = _notifier(a.notify_config, state) if a.notify_config else None
     try:
         flushed = publisher.flush()
-        reader = UsageReader(url, DEFAULT_KEY)
-        done = collect(reader.records(start, now, ""), publisher.publish, notifier, records)
+        unread: list[str] = []
+        if a.broker_audit:
+            since = datetime.datetime.fromtimestamp(start, datetime.UTC)
+            found: Any = read_audit(a.broker_audit, since, unread)
+        else:
+            found = UsageReader(url, DEFAULT_KEY).records(start, now, "")
+        done = collect(found, publisher.publish, notifier, records)
     except UsageError as exc:
         raise ht.HoneytokenError(str(exc)) from None
     # never past a record whose event was not accepted: the next run reads it again
     held = done["held"]
-    state.put("honeytokens/read_to", now if held is None else min(now, int(held)))
+    state.put(mark, now if held is None else min(now, int(held)))
     print(
         f"honeytokens: {done['events']} event(s), {done['accepted']} accepted, "
         f"{done['paged']} page(s)"
@@ -213,4 +225,6 @@ def _collect(a: argparse.Namespace, clock: Callable[[], float]) -> int:
         )
     if rejected:
         print(f"honeytokens: rejected for good: {', '.join(rejected)}", file=sys.stderr)
-    return 1 if done["pending"] or rejected else 0
+    if unread:
+        print(f"honeytokens: {len(unread)} audit record(s) cannot be read", file=sys.stderr)
+    return 1 if done["pending"] or rejected or unread else 0

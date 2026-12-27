@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:1c4dbfaf2fb5f77b
+summary_of: outline:sha256:265c0b99507d4774
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -391,10 +391,13 @@ gets `trace_id`, `span_id`, `parent_span_id`, `trace_verified` and `run_id`, nev
 **Budget** (verified runs only). Each `call` and `submit` counts one of `max_tool_calls`, denied
 and invalid ones too; reads and `cancel` do not. A submitted request is not counted again by
 `run`; one filed outside a run is counted by the run that runs it. The wrap-up tools (the token's
-`wrap_up_tools`, else `finding.file`, `recall.ack`) count against `wrap_up_calls` (else 2) alone.
+`wrap_up_tools`, else `finding.file`, `finding.write`, `recall.ack`) count against
+`wrap_up_calls` (else 2) alone. A listed name matches an action when the two are equal with every
+character outside `[A-Za-z0-9]` read as `_`, or the listed one ends with `_` and then the action:
+`mcp__broker__finding_write` lists `finding.write`.
 Past either: `run-budget-exhausted`, naming budget, limit and used. A Code Mode token's
 `max_calls` is at most what is left, and its calls count on the run of its `codemode.execute`.
-Counts are kept per trace in `<state>/run-budgets/` until the token expires, over restarts; a
+Counts are kept per trace in `<state>/run-budgets/` over restarts, to a day past the token's `exp`; a
 count that cannot be read or written runs nothing (`run-budget-unavailable`).
 
 **Clients.** `BrokerClient`, `hnx broker ... --socket` and `broker mcp` send the trace of the
@@ -403,6 +406,15 @@ never on a command line. Nothing mints these tokens yet, and the runner does not
 inputs to the MCP server it starts.
 
 **Way back.** Remove both manifest fields; an older release cannot load a manifest that has them.
+
+## Honeytokens
+
+ADR-0047 step 11. With a `honeytokens` block in the manifest, a planted decoy in any call's or
+submit's parameters trips: it is refused `not-granted`, recorded with the decoy's id and none of
+the arguments, and `hnx honeytokens collect --broker-audit` makes the event. The broker does not
+start with a set or key it cannot use. What is looked at and what is not:
+[honeytokens.md](honeytokens.md#at-the-broker). Way back: remove the block; an older release
+cannot load a manifest that has it.
 
 ## State
 

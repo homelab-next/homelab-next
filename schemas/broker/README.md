@@ -67,6 +67,8 @@ Audit 1.8 also adds `trace_id`, `span_id`, `parent_span_id`, `trace_verified`, `
 Manifest 1.13 adds `run_token_keys` (`{kid: SECRET_NAME}`, one or two) and
 `run_binding_required_from` (a date; ADR-0047, `docs/broker.md`, "Runs, traces and budgets"). A
 1.12 manifest stays valid; a manifest that has either cannot be loaded by a broker older than 1.13.
+Manifest 1.13 also adds `honeytokens` (`{digests_file, digest_key, canary_zone}`), and audit 1.8
+`trip` and `trip_tokens` (`docs/broker.md`, "Honeytokens").
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

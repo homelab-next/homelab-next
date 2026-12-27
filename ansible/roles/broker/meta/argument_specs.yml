@@ -127,6 +127,10 @@ argument_specs:
         type: str
         description: "The risk gate's policy file on the controller (schemas/broker/risk_policy, ADR-0054): installed root-owned as <config_dir>/risk-policy.yml, checked by hnx broker validate with the manifest, re-read by the broker on every request. Empty: none."
         default: ""
+      broker_honeytoken_digests:
+        type: str
+        description: "The broker's honeytoken digest set on the controller (hnx honeytokens digests --verifier broker), installed beside the manifest under the manifest's honeytokens.digests_file, 0400, the broker's. Set exactly when the manifest has honeytokens; the key it was made with is a broker_secret_refs entry. Empty: none."
+        default: ""
       broker_risk_mode: &riskmode
         type: str
         description: "off (default: today's behaviour), shadow (every request judged and recorded, nothing changes) or enforce (the gate's verdict is the broker's, while the policy's own mode is enforce too). shadow and enforce need broker_risk_policy."

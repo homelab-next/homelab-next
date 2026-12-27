@@ -71,6 +71,11 @@ def _execution_problems(params: Any) -> list[str]:
     return out + [f"unexpected {k}" for k in sorted(extra)]
 
 
+def _form(name: str) -> str:
+    """A tool or action name as wrap-up lists are matched: ``finding.write`` is ``finding_write``."""
+    return re.sub(r"[^A-Za-z0-9]", "_", name)
+
+
 class FakeBroker:
     features = frozenset(
         {
@@ -204,7 +209,9 @@ class FakeBroker:
 
     def _spend_run(self, claims, command) -> bool:
         budgets = claims.budgets
-        wrap = command in budgets.get("wrap_up_tools", ("finding.file", "recall.ack"))
+        listed = budgets.get("wrap_up_tools", ("finding.file", "finding.write", "recall.ack"))
+        own = _form(command)
+        wrap = any(n == own or n.endswith("_" + own) for n in map(_form, listed))
         limit = budgets.get("wrap_up_calls", 2) if wrap else budgets["max_tool_calls"]
         key = (claims.trace_id, wrap)
         if self._run_spent.get(key, 0) >= limit:

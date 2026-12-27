@@ -26,8 +26,9 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import secrets
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, date
@@ -57,8 +58,25 @@ RUN_BUDGET_EXHAUSTED = "run-budget-exhausted"
 RUN_BUDGET_UNAVAILABLE = "run-budget-unavailable"
 RUN_REASONS = (RUN_TOKEN_INVALID, RUN_TOKEN_MISMATCH, RUN_TOKEN_REQUIRED, RUN_BUDGET_EXHAUSTED)
 #: a token's ``wrap_up_tools`` and ``wrap_up_calls`` when it has none, as the gateway takes them
-DEFAULT_WRAP_UP_TOOLS = ("finding.file", "recall.ack")
+DEFAULT_WRAP_UP_TOOLS = ("finding.file", "finding.write", "recall.ack")
 DEFAULT_WRAP_UP_CALLS = 2
+#: how long a count is kept after its token's ``exp``
+KEEP_S = 86_400
+
+
+def _form(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "_", name)
+
+
+def is_wrap_up(listed: Iterable[str], action: str) -> bool:
+    """Whether ``action`` is one of the ``listed`` wrap-up tools.  Every character outside
+    ``[A-Za-z0-9]`` reads as ``_``, and a listed name may carry a prefix ending in ``_``: one
+    profile list holds tool names as the runtime shows them (``mcp__broker__finding_write``) or
+    action names (``finding.write``)."""
+    own = _form(action)
+    return any(n == own or n.endswith("_" + own) for n in map(_form, listed))
+
+
 _EARLIEST = date(2020, 1, 1)
 
 
@@ -137,7 +155,7 @@ class RunCounter:
 
     def take(self, run: Run, action: str) -> None:
         """Count one request of ``run``, or raise :class:`Exhausted` and count nothing."""
-        wrap = action in run.wrap_up_tools
+        wrap = is_wrap_up(run.wrap_up_tools, action)
         key, name, limit = (
             ("wrap_up", "wrap_up_calls", run.wrap_up_calls)
             if wrap
@@ -161,13 +179,14 @@ class RunCounter:
         )
 
     def prune(self, now: float) -> None:
-        """Drop the counts of runs whose token has expired (no token of theirs verifies now)."""
+        """Drop the counts of runs whose token expired a day ago or longer."""
         if not self.root.is_dir():
             return
         with self._locked():
             for path in self.root.glob("*.json"):
                 with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-                    if json.loads(path.read_text(encoding="utf-8"))["exp"] <= now:
+                    # kept a day past exp: a later token of the same trace must not start afresh
+                    if json.loads(path.read_text(encoding="utf-8"))["exp"] + KEEP_S <= now:
                         path.unlink()
 
 
@@ -180,7 +199,8 @@ def _day(value: Any) -> date | None:
 
 
 def run_problems(manifest: Mapping[str, Any], docs: list[Mapping[str, Any]]) -> list[str]:
-    """What the manifest's run token fields get wrong beyond their schema."""
+    """What the manifest's run token fields get wrong beyond their schema, and a handler that
+    asks for a secret only the broker holds."""
     out = []
     keys = manifest.get("run_token_keys") or {}
     if "run_binding_required_from" in manifest:
@@ -188,10 +208,13 @@ def run_problems(manifest: Mapping[str, Any], docs: list[Mapping[str, Any]]) -> 
             out.append("run_binding_required_from: a date YYYY-MM-DD, 2020-01-01 or later")
         if not keys:
             out.append("run_binding_required_from: needs run_token_keys")
+    own = dict.fromkeys(keys.values(), "a run token key")
+    if "honeytokens" in manifest:
+        own[manifest["honeytokens"].get("digest_key")] = "the honeytoken digest key"
     for doc in docs:
-        for name in sorted(set(doc.get("secrets", [])) & set(keys.values())):
+        for name in sorted(set(doc.get("secrets", [])) & set(own)):
             out.append(
-                f"{doc.get('action')}: secret {name} is a run token key; no handler is given one"
+                f"{doc.get('action')}: secret {name} is {own[name]}; no handler is given one"
             )
     return out
 
@@ -316,7 +339,9 @@ class _RunsMixin:
                     operation,
                     "denied",
                     reason=reason,
-                    request_id=request_id[:128] if isinstance(request_id, str) else None,
+                    request_id=request_id[:128]
+                    if isinstance(request_id, str) and request_id
+                    else None,
                 )
                 raise Denied("the request is not bound to a run", reason=reason)
             yield

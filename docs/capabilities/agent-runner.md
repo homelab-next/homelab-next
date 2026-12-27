@@ -243,11 +243,7 @@ The contract exports no exception types; see the method docstrings.
 
 ### JSON Schemas
 
-Schemas the contract's own code loads (found in the source, not curated):
-
-| Schema | Loaded by |
-|---|---|
-| [`schemas/platform/gateway_config.schema.json`](../../schemas/platform/gateway_config.schema.json) | `homelabnext.orchestration.trace` |
+None: no module of this contract, its suite or its fake loads a schema from `schemas/`.
 
 ## Behavioural contract
 

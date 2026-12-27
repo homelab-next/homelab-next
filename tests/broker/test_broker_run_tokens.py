@@ -22,6 +22,7 @@ from conformance.protocols.broker import CODEMODE_EXECUTE, ArgSpec, BrokerError
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.broker import client as client_module
 from homelabnext.broker.client import BrokerClient, run_inputs
+from homelabnext.broker.runs import DEFAULT_WRAP_UP_TOOLS, is_wrap_up
 from homelabnext.broker.server import CALLER_OPS, BrokerServer, PeerMap, handle_request
 from homelabnext.broker.service import (
     BrokerService,
@@ -329,15 +330,15 @@ def test_two_attempts_of_one_trace_share_one_budget_across_a_restart(tmp_path):
     _refused(_call(svc, **run.fields), "run-budget-exhausted")
 
 
-def test_a_count_is_dropped_only_after_its_token_has_expired(tmp_path):
+def test_a_count_is_dropped_a_day_after_its_token_expired(tmp_path):
     clock = Clock()
     svc, run = _svc(tmp_path, clock=clock), Run(life=100)
     _ok(_call(svc, **run.fields))
     path = svc.state.root / "run-budgets" / f"{run.trace_id}.json"
-    clock.t = T0 + timedelta(seconds=159)  # exp is the deadline plus 60 s
+    clock.t = T0 + timedelta(seconds=160 + 86_399)  # exp is the deadline plus 60 s
     svc.prune_retention(force=True)
     assert path.is_file()
-    clock.t = T0 + timedelta(seconds=161)
+    clock.t = T0 + timedelta(seconds=160 + 86_401)
     svc.prune_retention(force=True)
     assert not path.exists()
     _refused(_call(svc, **run.fields), "run-token-invalid")
@@ -381,7 +382,7 @@ def test_two_requests_at_the_last_place_get_one(tmp_path):
 # -- Code Mode ------------------------------------------------------------------------------------
 
 
-def _execute(svc, run, program, **budget):
+def _execute(svc, run, program, *, resume=False, **budget):
     out = {}
 
     def handler(request):
@@ -395,6 +396,8 @@ def _execute(svc, run, program, **budget):
     params = {"execution_id": "exec-0001", "language": "python", "code": "x = 1"}
     if budget:
         params["budget"] = budget
+    if resume:
+        params["resume"] = True
     with svc.as_run(AGENT, "call", **(run.fields if run else {})):
         svc.call(AGENT, CODEMODE_EXECUTE, params)
     if "raised" in out:
@@ -522,6 +525,102 @@ def test_a_record_about_someone_else_does_not_take_the_runs_trace(tmp_path):
     with svc.as_run(AGENT, "call", **run.fields):
         svc.audit_refusal(OTHER, "call", "denied", "default-deny")
     assert "trace_id" not in _records(svc)[-1]
+
+
+@pytest.mark.parametrize(
+    ("listed", "action", "wraps"),
+    [
+        ("finding.write", "finding.write", True),
+        ("finding_write", "finding.write", True),
+        ("mcp__broker__finding_write", "finding.write", True),
+        ("mcp:broker/finding-write", "finding.write", True),
+        ("finding.write", "finding.writer", False),
+        ("finding.writer", "finding.write", False),
+        ("mcp__broker__finding_write", "finding.writ", False),
+        ("myfinding.write", "finding.write", False),
+        ("finding.write", "findingwrite", False),
+        ("finding.write", "Finding.write", False),
+        ("write", "finding.write", False),  # the listed name carries the prefix, never the action
+    ],
+)
+def test_a_listed_wrap_up_name_matches_an_action(listed, action, wraps):
+    assert is_wrap_up([listed], action) is wraps
+
+
+def test_the_shipped_finding_lane_is_a_wrap_up_tool_by_default():
+    assert all(is_wrap_up(DEFAULT_WRAP_UP_TOOLS, a) for a in ("finding.write", "finding.file"))
+
+
+def _pause(svc, run, **kw):
+    """A first Code Mode run of ``run`` that ends paused on a submitted ``echo.one``."""
+
+    def program(request):
+        token = _issue(svc, request, **kw)
+        return svc.token_submit(token.secret, "echo.one", {"text": "x"})["request_id"]
+
+    return _execute(svc, run, program)
+
+
+def test_what_a_run_has_left_does_not_shrink_the_executions_cap(tmp_path):
+    svc = _svc(tmp_path)
+    _pause(svc, Run(max_tool_calls=4), max_calls=10)
+    later = Run(run_id="run-2", max_tool_calls=100)
+    token = _execute(svc, later, lambda r: _issue(svc, r), resume=True)
+    assert token.claims["max_calls"] == 9
+
+
+def test_a_damaged_count_issues_no_token(tmp_path):
+    svc, run = _svc(tmp_path), Run()
+
+    def program(request):
+        path = svc.state.root / "run-budgets" / f"{run.trace_id}.json"
+        path.write_text("{", encoding="utf-8")
+        with pytest.raises(BrokerError) as info:
+            _issue(svc, request)
+        assert info.value.reason == "run-budget-unavailable"
+        return True
+
+    _execute(svc, run, program)
+    last = _records(svc, operation="token-issue")[-1]
+    assert (last["outcome"], last["reason"]) == ("error", "run-budget-unavailable")
+
+
+def test_an_empty_request_id_does_not_hide_the_refusal(tmp_path):
+    svc, run = _svc(tmp_path), Run()
+    answer = _send(svc, "status", request_id="", trace=run.trace, run_token=_flip(run.token))
+    _refused(answer, "run-token-invalid")
+    assert _records(svc)[-1]["reason"] == "run-token-invalid"
+
+
+def test_a_token_run_after_the_run_token_expired_is_refused(tmp_path):
+    clock = Clock()
+    svc = _svc(tmp_path, clock=clock)
+    rid = _pause(svc, Run())
+
+    def program(request):
+        token = _issue(svc, request, ttl_s=200)
+        clock.t = T0 + timedelta(seconds=71)
+        with pytest.raises(BrokerError) as info:
+            svc.token_run(token.secret, rid)
+        assert info.value.reason == "run-token-invalid"
+        return True
+
+    _execute(svc, Run(run_id="run-2", life=10), program, resume=True, wall_s=300)
+    assert svc.calls == []
+
+
+def test_a_refused_token_call_is_recorded_with_its_runs_trace(tmp_path):
+    svc, run = _svc(tmp_path), Run()
+
+    def program(request):
+        token = _issue(svc, request)
+        with pytest.raises(BrokerError):
+            svc.token_call(token.secret, "finding.file", {"text": "x"})
+        return True
+
+    _execute(svc, run, program)
+    last = _records(svc, reason="token-action-not-allowed")[-1]
+    assert (last["trace_id"], last["run_id"]) == (run.trace_id, "run-1")
 
 
 # -- the client -----------------------------------------------------------------------------------

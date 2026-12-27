@@ -191,6 +191,8 @@ class _FleetMixin:
 
         def restart() -> None:
             self.fleet = FleetStop(self.fleet.flag, self.fleet.stop_file)
+            # and a run's counts: only what is on disk outlives a process
+            self.run_counter = type(self.run_counter)(self.state.root)
 
         self.restart = restart
 

@@ -49,6 +49,10 @@ broker_socket_dir: /run/hnx-broker
 broker_socket_mode: "660"
 # Handler secrets: {NAME: secret:<name>}, delivered as HNX_BROKER_SECRET_<NAME>.
 broker_secret_refs: {}
+# Honeytokens (ADR-0047 decision 10, docs/honeytokens.md): the broker's digest set on the
+# controller. Off unless set; the manifest then has a honeytokens block naming the file it is
+# installed as and the broker_secret_refs name of its digest key.
+broker_honeytoken_digests: ""
 # The orchestrator controller's POST /jobs URL for the agent.job.submit handler, delivered as
 # HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL (not a secret itself: a site names the controller's
 # edge URL here instead of holding it as a reference). https, or http only to loopback; empty:

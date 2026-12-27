@@ -106,7 +106,8 @@ view, the audit trail, argument checks, admission and execution, and manifest lo
 and the pending listings; :mod:`~homelabnext.broker.paging` approval pages, lane-quota notices and
 the notifier; :mod:`~homelabnext.broker.codemode_tokens` Code Mode tokens; :mod:`~homelabnext.broker.gating`
 the risk gate (ADR-0054, judged by :mod:`~homelabnext.broker.gate`); :mod:`~homelabnext.broker.runs`
-a run's trace, token and budgets (ADR-0047).  What they share
+a run's trace, token and budgets, and :mod:`~homelabnext.broker.decoys` the honeytoken detector
+(ADR-0047).  What they share
 (refusal reasons, defaults, :data:`TRANSPORT_PEER`) is :mod:`~homelabnext.broker.common`, and every
 name of it is importable from here.
 """
@@ -306,6 +307,7 @@ from .common import (
 from .common import (
     log as log,
 )
+from .decoys import _TRIP, _DecoysMixin
 from .fleet import START_ACTION, STOP_ACTION, STOP_HANDLER, FleetStop, _FleetMixin, fleet_problems
 from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
@@ -597,6 +599,7 @@ class BrokerService(
     _GatingMixin,
     _FleetMixin,
     _RunsMixin,
+    _DecoysMixin,
 ):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
     the exactly-once guarantees (claims, approvals); the pending quota and the open-page state
@@ -641,6 +644,7 @@ class BrokerService(
         self.clock = clock
         self.source = source
         self._init_runs()
+        self._init_decoys()
         self._docs = {d["action"]: dict(d) for d in handler_docs}
         self._lanes = {
             ld["name"]: _lanes.Lane.from_doc(ld) for ld in self.manifest.get("lanes", [])
@@ -884,6 +888,11 @@ class BrokerService(
         via = TRANSPORT_PEER.get()
         if via is not None:
             rec["via"] = via
+        trip = _TRIP.get()
+        if trip is not None:  # the decoy's id, and nothing the request carried
+            rec.update(trip="honeytoken", trip_tokens=trip["tokens"], args={})
+            if trip["action"]:
+                rec["action"] = ""
         self._attach_risk(rec)
         stamp = t.astimezone(UTC).strftime(AUDIT_STAMP)
         problems = validation.named_errors("broker/audit", rec)
@@ -1007,6 +1016,16 @@ class BrokerService(
     def _admit(self, caller: Any, action: Any, args: Any, operation: str, target: str | None):
         """(action, request, decision) or raise after auditing: the checks call and submit share."""
         self.refuse_if_stopped(caller, operation, action)
+        # before every check that may refuse, so that a refused request's decoys are seen too
+        trip = _TRIP.set(self._trip_of(action, args, target))
+        try:
+            return self._admit_scanned(caller, action, args, operation, target)
+        finally:
+            _TRIP.reset(trip)
+
+    def _admit_scanned(
+        self, caller: Any, action: Any, args: Any, operation: str, target: str | None
+    ):
         self._prune_soon()
         now = self._now()
         rid = new_id("req")
@@ -1035,6 +1054,10 @@ class BrokerService(
         decision = decide(self._view(), request, None, now=_stamp(now), store=self.approvals)
         audit = {"request_id": rid, "request_digest": request["digest"]}
         _gate.CURRENT.set(None)
+        if _TRIP.get() is not None and decision["verdict"] != "deny":
+            # a trip is "not granted", as this call would be to a caller without the grant: the
+            # broker has no TLP refusal to answer with
+            decision = {**decision, "verdict": "deny", "reason": "not-granted"}
         if decision["verdict"] == "deny":
             self._judge(request, decision)
             self._audit(

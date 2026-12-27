@@ -20,10 +20,11 @@ import pytest
 import yaml
 
 from homelabnext import honeytokens as ht
+from homelabnext.broker.service import BrokerService
 from homelabnext.events.envelope import validate_event
 from homelabnext.events.forwarder import FakeForwarder
 from homelabnext.events.publisher import PublishResult
-from homelabnext.honeytokens import cli, collect, drill
+from homelabnext.honeytokens import cli, collect, drill, drill_broker
 from homelabnext.notify import FakeSender, Notifier
 from homelabnext.secretseed import SeedError
 from homelabnext.state import StateStore
@@ -391,6 +392,18 @@ def gateway_binary(tmp_path_factory) -> Path:
     return out
 
 
+def test_the_broker_detector_fires_in_the_drill():
+    checks = drill_broker.drill_broker(drill._Memory())
+    assert all(checks.values()), checks
+    assert {"record-field", "nested", "parameter-name", "recorded", "events"} <= set(checks)
+
+
+def test_the_broker_drill_fails_when_the_detector_is_off(monkeypatch):
+    monkeypatch.setattr(BrokerService, "decoys", lambda self: None)
+    checks = drill_broker.drill_broker(drill._Memory())
+    assert not checks["record-field"] and not checks["recorded"]
+
+
 def test_every_detector_fires_in_the_drill(gateway_binary, tmp_path, capsys):
     evidence = tmp_path / "evidence.json"
     code = cli.main(["drill", "--gateway-binary", str(gateway_binary), "--evidence", str(evidence)])
@@ -398,6 +411,8 @@ def test_every_detector_fires_in_the_drill(gateway_binary, tmp_path, capsys):
     assert code == 0, said
     row = json.loads(evidence.read_text())["detectors"]["honeytoken-gateway"]
     assert row["verified"] and row["last_verified"] and all(row["checks"].values())
+    broker = json.loads(evidence.read_text())["detectors"]["honeytoken-broker"]
+    assert broker["verified"] and all(broker["checks"].values())
     wanted = {"system", "embeddings", "caller-key", "run-token", "refused-by-label"}
     assert wanted | {"local-role-served"} <= set(row["checks"])
 

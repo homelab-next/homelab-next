@@ -150,6 +150,29 @@
       "required": ["budget", "limit", "used"],
       "additionalProperties": false
     },
+    "trip": {
+      "const": "honeytoken",
+      "description": "1.8: the request carried a planted decoy (ADR-0047 decision 10). Its record holds no arguments."
+    },
+    "trip_tokens": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^hny-[0-9a-f]{12}$(?!\\n)"
+          },
+          "kind": {
+            "enum": ["credential", "hostname", "record"]
+          }
+        }
+      }
+    },
     "risk": {
       "type": "object",
       "description": "1.6: the risk gate's judgement of this request (docs/broker.md, 'Risk gate'). existing: the verdict without the gate; gate: what the gate says; verdict: what the broker did; would_differ: gate and existing disagree.",

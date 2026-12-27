@@ -270,7 +270,8 @@
     state: >-
       {{ 'restarted' if (broker_unit is changed or broker_manifest_file is changed
          or broker_handler_files is changed or broker_handler_env is changed
-         or broker_notify_file is changed) else 'started' }}
+         or broker_notify_file is changed or broker_digest_file | default({}) is changed)
+         else 'started' }}
   when: broker_start | bool
 
 # Pruned only now: until the restart above, the running broker still serves the PREVIOUS

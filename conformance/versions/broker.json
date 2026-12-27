@@ -1046,7 +1046,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "25d7b7defcdbf8d8ef8a66445263331246450322b4211366eaf7c32708ecd7c5",
+          "suite_digest": "0c8a8177cbbd26090f41d4d3ef5d09a75ba98177542bb3f2bd97aba05a24e1a0",
           "closure": [
             "conformance.fakes.command_broker",
             "conformance.protocols",

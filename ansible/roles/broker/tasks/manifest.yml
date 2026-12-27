@@ -104,6 +104,19 @@
   register: broker_handler_files
   when: not broker_staging_pending | bool
 
+# digests of the planted values, never a value: still only the broker reads them
+- name: Install the honeytoken digest set
+  ansible.builtin.copy:
+    src: "{{ broker_honeytoken_digests }}"
+    dest: "{{ broker_config_dir }}/{{ broker_manifest_doc.honeytokens.digests_file }}"
+    owner: "{{ broker_user }}"
+    group: "{{ broker_group }}"
+    mode: "0400"
+  register: broker_digest_file
+  no_log: true
+  diff: false
+  when: broker_honeytoken_digests | length > 0 and not broker_staging_pending | bool
+
 - name: Install the validated manifest
   ansible.builtin.copy:
     src: "{{ broker_config_dir }}/staged/manifest.yml"
