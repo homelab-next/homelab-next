@@ -304,6 +304,7 @@ def verify_cases() -> list[dict]:
         case("cost-infinity", raw("max_cost_usd", "Infinity")),
         case("cost-minus-infinity", raw("max_cost_usd", "-Infinity")),
         case("no-kid", claim(kid=None)),
+        case("kid-a-number", claim(kid=1)),
         case("cost-a-double-reads-as-a-tenth", raw("max_cost_usd", "0.10000000000000000001")),
         case("expired-and-another-key-alias", gw, now=exp, key_alias="agent-other"),
         case("token-of-4096-characters", longest, **binding),
@@ -479,6 +480,7 @@ REFUSED = {
     "cost-infinity": "malformed",
     "cost-minus-infinity": "malformed",
     "no-kid": "unknown-kid",
+    "kid-a-number": "unknown-kid",
     "cost-a-double-reads-as-a-tenth": "not-canonical",
     "expired-and-another-key-alias": "expired",
 }
@@ -588,6 +590,14 @@ def test_no_key_and_no_token_is_in_an_error_or_its_context():
     with pytest.raises(ValueError) as short:
         trace.mint_run_token(key=secret, deadline=NOW + 1, now=NOW, **MINTS["gateway"])
     assert secret.decode() not in str(short.value)
+
+
+def test_a_key_set_with_an_empty_kid_is_refused():
+    held = keys() | {"": keys()["test-1"]}
+    with pytest.raises(ValueError, match="names every key"):
+        trace.verify_run_token(
+            mint("gateway"), keys=held, audience=GATEWAY, now=NOW, trace_id=TRACE_ID, **ALIAS
+        )
 
 
 def test_a_verifier_names_exactly_one_binding():

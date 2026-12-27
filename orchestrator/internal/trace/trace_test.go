@@ -5,12 +5,17 @@ package trace
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fuzzseed"
 )
 
 const (
@@ -274,6 +279,110 @@ func TestNothingPrintsAKeyOrAClaim(t *testing.T) {
 	for _, v := range []any{claims, &claims} {
 		if got := fmt.Sprintf("%+v %#v", v, v); strings.Contains(got, "run-1") {
 			t.Errorf("claims print themselves: %s", got)
+		}
+	}
+}
+
+// What log/slog and encoding/json show, and the one case the package comment
+// says is not covered.
+func TestNothingLogsOrMarshalsAKeyOrAClaim(t *testing.T) {
+	key, claims := aKey(t), aClaims()
+	type exported struct {
+		K Key
+		C Claims
+		P *Claims
+	}
+	type private struct {
+		k Key
+		p *Claims
+	}
+	values := []any{
+		key, &key, claims, &claims, exported{key, claims, &claims}, &exported{key, claims, &claims},
+		private{key, &claims}, struct{ h private }{private{key, &claims}},
+		[]Claims{claims}, map[string]Claims{"c": claims}, []Key{key},
+	}
+	var out bytes.Buffer
+	for _, handler := range []slog.Handler{slog.NewJSONHandler(&out, nil), slog.NewTextHandler(&out, nil)} {
+		for _, value := range values {
+			slog.New(handler).Info("x", "value", value)
+		}
+	}
+	for _, value := range values {
+		text, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Write(text)
+	}
+	for _, secret := range []string{
+		aKeyText, fmt.Sprintf("%x", aKeyText), "84 69 83 84", "VEVTVCBPTkxZ",
+		"run-1", "agent-example", "profile:example", aTraceID,
+	} {
+		if strings.Contains(out.String(), secret) {
+			t.Errorf("%q is written:\n%s", secret, out.String())
+		}
+	}
+
+	held := struct {
+		k Key
+		c Claims
+	}{key, claims}
+	printed := fmt.Sprintf("%+v", held)
+	if !strings.Contains(printed, "run-1") {
+		t.Error("claims in a private field no longer print: the package comment is out of date")
+	}
+	if strings.Contains(printed, "84 69 83 84") || strings.Contains(printed, aKeyText) {
+		t.Errorf("the key prints from a private field: %s", printed)
+	}
+}
+
+func TestAKeyUnderTheEmptyKidIsRefused(t *testing.T) {
+	key := aKey(t)
+	token, err := MintRunToken(key, aClaims(), aNow, aNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := VerifyRunToken(token, Verification{
+		Keys: map[string]Key{"k1": key, "": key}, Audience: AudienceGateway, Now: aNow,
+		TraceID: aTraceID, KeyAlias: "agent-example",
+	})
+	if err == nil || codeOf(err) != "" || claims.RunID != "" {
+		t.Errorf("%v", err)
+	}
+}
+
+// Each committed seed reaches the check its file is named for.
+func TestEverySeedReachesItsCheck(t *testing.T) {
+	keys := testKeys(t, readVectors[tokenVectors](t, runTokenVectors))
+	for target, want := range map[string]map[string]Code{
+		"FuzzRunToken":    {"cost-with-a-capital-exponent": CodeNotCanonical, "empty-parts": CodeMalformed},
+		"FuzzTraceparent": {"accepted": "", "upper-case": CodeMalformed},
+	} {
+		entries, err := os.ReadDir("testdata/fuzz/" + target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seeds := fuzzseed.Corpus(t, target)
+		if len(entries) != len(want) || len(seeds) != len(want) {
+			t.Fatalf("%s: %d seeds, %d expected", target, len(seeds), len(want))
+		}
+		for i, entry := range entries {
+			code, named := want[entry.Name()]
+			if !named {
+				t.Fatalf("%s/%s: no expected check", target, entry.Name())
+			}
+			data := seeds[i][0].(string)
+			if target == "FuzzTraceparent" {
+				_, err = ParseTraceparent(data)
+			} else {
+				if seeds[i][1].(bool) {
+					data = signedBody(keys["test-1"], data)
+				}
+				_, _, err = accepting(keys, VerifyRunToken, data)
+			}
+			if codeOf(err) != code || (code == "") != (err == nil) {
+				t.Errorf("%s/%s: %v, want %q", target, entry.Name(), err, code)
+			}
 		}
 	}
 }

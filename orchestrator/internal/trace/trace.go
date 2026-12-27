@@ -8,8 +8,22 @@
 // The two are held to the same answers by
 // conformance/fixtures/trace_context_vectors.json and run_token_vectors.json.
 //
-// Nothing here reads a clock or a random source of its own, and no error or
-// formatted value holds a key, a token or a claim.
+// Nothing here reads a clock or a random source of its own, and no error holds
+// a key, a token or a claim.
+//
+// What keeps a Key and Claims out of output:
+//
+//   - A Key is covered everywhere: fmt, log/slog and encoding/json, also
+//     inside another type's private field, because its bytes sit behind a
+//     function.
+//   - Claims, *Claims and any slice, map or exported field holding them are
+//     covered: fmt (every verb), log/slog and encoding/json show only
+//     "trace.Claims(redacted)".
+//   - Claims held by value in another type's private field are NOT covered
+//     when fmt walks that type (%v and %+v, and so slog's text handler): fmt
+//     calls no method there. A private *Claims prints as an address.
+//   - A claim taken out of Claims (a field, the Budgets) is an ordinary value
+//     and is NOT covered.
 package trace
 
 import (
