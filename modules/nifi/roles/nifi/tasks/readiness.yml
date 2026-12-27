@@ -17,6 +17,15 @@
         status_code: [200, 403]
         timeout: "{{ nifi_health_timeout | int }}"
       changed_when: false
+    # this list also runs alone and before the role (playbooks/install.yml), so before validate.yml has looked
+    - name: The client secret and its token go over https, or to this host, and nowhere else
+      ansible.builtin.assert:
+        that:
+          - nifi_catalog_token_url is match(nifi_private_url_pattern)
+          - nifi_catalog_endpoint is match(nifi_private_url_pattern)
+        fail_msg: "nifi: with nifi_catalog_client_id set, nifi_catalog_token_url and the catalog's address are https (or this host); nothing was sent"
+        quiet: true
+      when: nifi_catalog_client_id != ''
     - name: Sign in to the catalog's OpenID provider (only with a catalog sign-in)
       ansible.builtin.uri:
         url: "{{ nifi_catalog_token_url }}"

@@ -645,4 +645,31 @@ def test_readiness_asks_the_catalog_with_a_token_of_its_own(server, tmp_path, cl
         assert asked == [("/token", None), ("/catalog/v1/config", "Bearer " + signin.TOKEN)]
 
 
+@pytest.mark.static
+@pytest.mark.parametrize(
+    ("token_url", "catalog", "goes"),
+    [
+        ("https://idp.example.com/token", "https://catalog.example.com", True),
+        ("http://idp.example.com/token", "https://catalog.example.com", False),
+        ("https://idp.example.com/token", "http://catalog.example.com:8181", False),
+        ("http://127.0.0.1.example.com/token", "https://catalog.example.com", False),
+    ],
+)
+def test_readiness_sends_the_secret_nowhere_over_plain_http(tmp_path, token_url, catalog, goes):
+    """Readiness runs before the role's own validation (playbooks/install.yml)."""
+    tasks = signin._yaml(ROLE / "tasks" / "readiness.yml")[0]["block"]
+    names = [t["name"] for t in tasks]
+    guard = "The client secret and its token go over https, or to this host, and nowhere else"
+    first = "Sign in to the catalog's OpenID provider (only with a catalog sign-in)"
+    assert names.index(guard) < names.index(first)
+    variables = (
+        signin._yaml(ROLE / "defaults" / "main.yml")
+        | signin._yaml(ROLE / "vars" / "main.yml")
+        | {f"{P}_catalog_client_id": "flows", f"{P}_catalog_token_url": token_url}
+        | {f"{P}_catalog_endpoint": catalog}
+    )
+    r = signin._play(tmp_path, [tasks[names.index(guard)]], variables)
+    assert (r.returncode == 0) is goes, r.stdout[-2000:] + r.stderr
+
+
 server = signin.server  # the loopback provider and catalog
