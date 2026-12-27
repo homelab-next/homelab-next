@@ -105,7 +105,8 @@ view, the audit trail, argument checks, admission and execution, and manifest lo
 ``cancel``, what a caller may see); :mod:`~homelabnext.broker.approvals` the approver's verdicts
 and the pending listings; :mod:`~homelabnext.broker.paging` approval pages, lane-quota notices and
 the notifier; :mod:`~homelabnext.broker.codemode_tokens` Code Mode tokens; :mod:`~homelabnext.broker.gating`
-the risk gate (ADR-0054, judged by :mod:`~homelabnext.broker.gate`).  What they share
+the risk gate (ADR-0054, judged by :mod:`~homelabnext.broker.gate`); :mod:`~homelabnext.broker.runs`
+a run's trace, token and budgets (ADR-0047).  What they share
 (refusal reasons, defaults, :data:`TRANSPORT_PEER`) is :mod:`~homelabnext.broker.common`, and every
 name of it is importable from here.
 """
@@ -310,6 +311,7 @@ from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
 from .relay import BROKER_SOURCE
 from .requests import _RequestsMixin
+from .runs import _RUN, _RunsMixin, run_problems
 from .state import (
     AUDIT_STAMP,
     DECISION_KINDS,
@@ -477,6 +479,7 @@ def validate_manifest(
     problems += check_manifest_handlers({"actions": exec_actions}, docs)
     problems += _peer_problems(manifest)
     problems += _codemode_runner_problems(manifest)
+    problems += run_problems(manifest, docs)
     return docs, problems
 
 
@@ -593,6 +596,7 @@ class BrokerService(
     _CodemodeTokensMixin,
     _GatingMixin,
     _FleetMixin,
+    _RunsMixin,
 ):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
     the exactly-once guarantees (claims, approvals); the pending quota and the open-page state
@@ -636,6 +640,7 @@ class BrokerService(
         self.resolve_secret = resolve_secret or _exec.env_secret_resolver()
         self.clock = clock
         self.source = source
+        self._init_runs()
         self._docs = {d["action"]: dict(d) for d in handler_docs}
         self._lanes = {
             ld["name"]: _lanes.Lane.from_doc(ld) for ld in self.manifest.get("lanes", [])
@@ -873,6 +878,9 @@ class BrokerService(
             rec["token_id"], rec["execution_id"] = tok["token_id"], tok["execution_id"]
         if isinstance(rec.get("request_id"), str):
             rec["request_id"] = rec["request_id"][:128]
+        run = _RUN.get()
+        if run is not None and run.caller == who:  # not a record about someone else meanwhile
+            rec.update(run.audit())
         via = TRANSPORT_PEER.get()
         if via is not None:
             rec["via"] = via
@@ -1018,10 +1026,14 @@ class BrokerService(
         }
         if target is not None:
             request["target"] = target
+        run = _RUN.get()
+        if run is not None and run.caller == request["actor"]:
+            request["trace"] = run.traceparent  # not in the digest: it approves nothing
         request["digest"] = request_digest(request)
+        log_args = args if isinstance(args, Mapping) else {}
+        self._take_run(caller, request, operation, log_args, spec)
         decision = decide(self._view(), request, None, now=_stamp(now), store=self.approvals)
         audit = {"request_id": rid, "request_digest": request["digest"]}
-        log_args = args if isinstance(args, Mapping) else {}
         _gate.CURRENT.set(None)
         if decision["verdict"] == "deny":
             self._judge(request, decision)
@@ -1120,6 +1132,10 @@ class BrokerService(
 
     def _prune_now(self) -> dict[str, int]:
         none = {"runs": 0, "audit": 0}
+        try:
+            self.run_counter.prune(self._now().timestamp())
+        except OSError:
+            log.exception("expired run counts could not be pruned")
         try:
             removed = self.state.prune_retained(
                 self._now().timestamp(),
@@ -1400,6 +1416,7 @@ def make(**config: Any) -> BrokerService:
     svc.decide_request = svc._decide_for_test  # the approval-control hook
     svc.features = BrokerService.features | {"clock-control", "approval-control"}
     svc.fleet_conformance(own_manifest=bool(config.get("manifest")))
+    svc.runs_conformance(own_manifest=bool(config.get("manifest")))
     return svc
 
 

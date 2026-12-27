@@ -10,6 +10,12 @@ never sends an identity: the broker takes it from this process's credentials.  T
 
 Stdlib only.  ``timeout_s`` bounds connecting and the whole exchange; keep it above the longest
 handler timeout of the actions you run.
+
+A request of an agent's run also carries the run's ``trace`` and ``run_token`` (ADR-0047
+decision 5) when the client is given them or finds them among the run's inputs, under the names
+the agent-runner contract gives them in ``$CREDENTIALS_DIRECTORY``: ``spec`` (its ``trace``) and
+``run-token-broker``.  They go with a caller's operations only, over the socket, never on a
+command line.
 """
 
 from __future__ import annotations
@@ -24,10 +30,17 @@ from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 
 from .tokens import BEARER_PREFIX, MAX_BEARER_BYTES
 
-__all__ = ["DEFAULT_CLIENT_TIMEOUT_S", "MAX_RESPONSE_BYTES", "BrokerClient"]
+__all__ = ["DEFAULT_CLIENT_TIMEOUT_S", "MAX_RESPONSE_BYTES", "BrokerClient", "run_inputs"]
+
+#: the operations that may carry a run's trace and token (the server's ``CALLER_OPS``)
+_RUN_OPS = frozenset(
+    {"actions", "call", "submit", "status", "run", "cancel", "pending-for-me", "approvals-waiting"}
+)
 
 DEFAULT_CLIENT_TIMEOUT_S = 600.0
 MAX_RESPONSE_BYTES = 64 << 20
+#: the most read of one of a run's inputs
+_MAX_INPUT = 1 << 20
 
 
 def _sendable_bearer(bearer: Any) -> bool:
@@ -40,6 +53,33 @@ def _sendable_bearer(bearer: Any) -> bool:
         and bearer.isprintable()
         and len(bearer) <= MAX_BEARER_BYTES
     )
+
+
+def _input(directory: str, name: str) -> str | None:
+    """The run's input ``name``, or None when there is none; one that cannot be read raises."""
+    try:
+        with open(os.path.join(directory, name), encoding="utf-8", errors="replace") as f:
+            return f.read(_MAX_INPUT).strip()
+    except FileNotFoundError:
+        return None
+
+
+def run_inputs(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """``{trace, run_token}`` of the run this process is part of, each only when it is there."""
+    directory = (os.environ if environ is None else environ).get("CREDENTIALS_DIRECTORY")
+    if not directory:
+        return {}
+    out = {}
+    token = _input(directory, "run-token-broker")
+    if token is not None:
+        out["run_token"] = token
+    try:
+        trace = json.loads(_input(directory, "spec") or "{}").get("trace")
+    except (ValueError, AttributeError):
+        trace = None  # a spec that is not one names no trace
+    if isinstance(trace, str):
+        out["trace"] = trace
+    return out
 
 
 def _raise(response: Mapping[str, Any]) -> None:
@@ -61,10 +101,17 @@ class BrokerClient:
     """One broker socket.  Every method is one request (see the server's protocol table)."""
 
     def __init__(
-        self, socket_path: str | os.PathLike[str], *, timeout_s: float = DEFAULT_CLIENT_TIMEOUT_S
+        self,
+        socket_path: str | os.PathLike[str],
+        *,
+        timeout_s: float = DEFAULT_CLIENT_TIMEOUT_S,
+        trace: str | None = None,
+        run_token: str | None = None,
     ) -> None:
         self.socket_path = os.fspath(socket_path)
         self.timeout_s = timeout_s
+        given = {"trace": trace, "run_token": run_token}
+        self._run = {k: v for k, v in given.items() if v is not None}
 
     def request(self, op: str, *, bearer: str | None = None, **fields: Any) -> Any:
         """Send ``{"v": 1, "op": op, **fields}`` (None fields dropped); the result or raise.
@@ -74,6 +121,8 @@ class BrokerClient:
 
     def _exchange(self, op: str, bearer: str | None, fields: Mapping[str, Any]) -> dict:
         body = {"v": 1, "op": op, **{k: v for k, v in fields.items() if v is not None}}
+        if op in _RUN_OPS:
+            body.update(self._run or run_inputs())
         data = json.dumps(body, sort_keys=True).encode("utf-8") + b"\n"
         if bearer is not None:
             if not _sendable_bearer(bearer):  # refused here, unsent, as the broker refuses a token

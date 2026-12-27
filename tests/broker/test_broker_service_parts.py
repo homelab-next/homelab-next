@@ -14,6 +14,7 @@ from homelabnext.broker import (
     gating,
     paging,
     requests,
+    runs,
     service,
 )
 
@@ -36,6 +37,8 @@ OWNERS = {
     "spend_token": codemode_tokens,
     "sweep_tokens": codemode_tokens,
     "_judge": gating,
+    "as_run": runs,
+    "_take_run": runs,
     "flush_notices": gating,
     "_audit": service,
     "_admit": service,
@@ -43,7 +46,7 @@ OWNERS = {
 }
 
 #: the most lines the facade module may grow back to (it was 2,654 before the split)
-MAX_SERVICE_LINES = 1420  # 1400 before the fleet stop's dispatch (fleet.py holds the rest)
+MAX_SERVICE_LINES = 1440  # 1420 before a run's calls into runs.py (which holds the rest)
 
 
 def test_each_boundary_lives_in_its_own_module():

@@ -24,7 +24,9 @@ MIN_CHECKS, MAX_CHECKS = 6, 24
 #: ``trace-context`` (ADR-0047) is the gateway's run token admission and ``fleet-stop`` its part of
 #: the fleet stop.  ``log-pipeline`` has one extra check because the known-guest marker is an
 #: independent pipeline-owned label.
-MAX_CHECKS_EXCEPTIONS = {"inference": 51, "log-pipeline": 25}
+#: ``broker``'s features ``trace-context`` and ``run-budgets`` (ADR-0047) are its run token
+#: admission and budgets, beside ``fleet-stop``
+MAX_CHECKS_EXCEPTIONS = {"broker": 27, "inference": 51, "log-pipeline": 25}
 
 
 @pytest.mark.static

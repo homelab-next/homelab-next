@@ -27,6 +27,13 @@ from conformance.protocols.broker import (
 )
 
 NOT_OWNER = "not-request-owner"
+from homelabnext.orchestration.trace import (
+    AUDIENCE_BROKER,
+    TraceError,
+    parse_traceparent,
+    verify_run_token,
+)
+
 #: the fake's Code Mode limits (a manifest's ``codemode`` block in the reference service)
 MAX_CALLS = 50
 TTL_MARGIN_S = 10
@@ -66,7 +73,15 @@ def _execution_problems(params: Any) -> list[str]:
 
 class FakeBroker:
     features = frozenset(
-        {"codemode-tokens", "clock-control", "approval-control", "fleet-stop", "fault-injection"}
+        {
+            "codemode-tokens",
+            "clock-control",
+            "approval-control",
+            "fleet-stop",
+            "fault-injection",
+            "trace-context",
+            "run-budgets",
+        }
     )
     fleet_operator = "sso:operator-one"
 
@@ -87,6 +102,10 @@ class FakeBroker:
         self._token: dict[str, Any] | None = None  # the token the current call is made with
         self._execute_runner: str | None = None  # the runner codemode.execute's handler is
         self._stopped = False  # fleet-stop
+        self._run_secret = secrets.token_bytes(32)  # trace-context
+        self._run_required = False
+        self._run_log: list[dict[str, Any]] = []
+        self._run_spent: dict[tuple[str, bool], int] = {}  # (trace id, wrap-up) -> counted
 
     def register(self, command, handler, args):
         self._cmds[command] = (handler, dict(args))
@@ -152,6 +171,65 @@ class FakeBroker:
 
     def restart(self):
         """The stop is stored: a restart changes nothing of it."""
+
+    # ---- trace-context, run-budgets (ADR-0047 decisions 5 to 7)
+    def run_key(self):
+        return "conformance", self._run_secret
+
+    def run_clock(self):
+        return (_EPOCH + timedelta(seconds=self._now)).timestamp()
+
+    def require_run_tokens(self, required):
+        self._run_required = required
+
+    def run_records(self):
+        return list(self._run_log)
+
+    def _verify_run(self, caller, trace_id, run_token):
+        """``(claims or None, refusal reason or "")``."""
+        if run_token is None:
+            return None, "run-token-required" if self._run_required else ""
+        try:
+            claims = verify_run_token(
+                run_token,
+                keys=dict([self.run_key()]),
+                audience=AUDIENCE_BROKER,
+                now=self.run_clock(),
+                trace_id=trace_id,
+                profile=caller,
+            )
+        except TraceError as exc:
+            return None, "run-token-mismatch" if exc.mismatch else "run-token-invalid"
+        return claims, ""
+
+    def _spend_run(self, claims, command) -> bool:
+        budgets = claims.budgets
+        wrap = command in budgets.get("wrap_up_tools", ("finding.file", "recall.ack"))
+        limit = budgets.get("wrap_up_calls", 2) if wrap else budgets["max_tool_calls"]
+        key = (claims.trace_id, wrap)
+        if self._run_spent.get(key, 0) >= limit:
+            return False
+        self._run_spent[key] = self._run_spent.get(key, 0) + 1
+        return True
+
+    def run_call(self, caller, command, args, *, trace=None, run_token=None):
+        try:
+            trace_id = parse_traceparent(trace).trace_id
+        except TraceError:
+            trace_id = None
+        claims, reason = self._verify_run(caller, trace_id, run_token)
+        if claims is not None and not self._spend_run(claims, command):
+            reason = "run-budget-exhausted"
+        self._record_run(caller, trace_id, claims is not None, reason)
+        if reason:
+            raise Denied("the run does not allow this call", reason=reason)
+        return self.call(caller, command, args)
+
+    def _record_run(self, caller, trace_id, verified, reason):
+        record = {"caller": caller, "outcome": "denied" if reason else "ok", "reason": reason}
+        if trace_id is not None:
+            record.update(trace_id=trace_id, trace_verified=verified)
+        self._run_log.append(record)
 
     def _held(self, operation) -> bool:
         return self._stopped
@@ -720,6 +798,35 @@ class RestartForgetsStopBroker(FakeBroker):
 
     def restart(self):
         self._stopped = False
+
+
+class AnyRunTokenBroker(FakeBroker):
+    """Defect: a token that does not verify is served like no token."""
+
+    def _verify_run(self, caller, trace_id, run_token):
+        claims, reason = super()._verify_run(caller, trace_id, run_token)
+        return claims, "" if reason != "run-token-required" else reason
+
+
+class UnverifiedRunRecordsBroker(FakeBroker):
+    """Defect: a trace is recorded as verified whether a token bound it or not."""
+
+    def _record_run(self, caller, trace_id, verified, reason):
+        super()._record_run(caller, trace_id, True, reason)
+
+
+class NoRunBudgetBroker(FakeBroker):
+    """Defect: a verified run's calls are not held to its budget."""
+
+    def _spend_run(self, claims, command):
+        return True
+
+
+class RestartForgetsRunCountBroker(FakeBroker):
+    """Defect: a run's count is kept in memory, so a restart gives it its budget again."""
+
+    def restart(self):
+        self._run_spent.clear()
 
 
 class SubmitSkipsAllowlistBroker(FakeBroker):

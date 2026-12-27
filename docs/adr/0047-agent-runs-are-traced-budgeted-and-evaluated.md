@@ -1,8 +1,8 @@
 ---
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
-summary_of: outline:sha256:7a47fc64da68e619
+summary_of: outline:sha256:860c89f1d919b12f
 build: partly
-build_done: 4
+build_done: 5
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
@@ -13,8 +13,7 @@ build_total: 13
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
   token admission, trace fields and `traceparent`; step 4; of step 9 the controller's and the
   gateway's and the broker's part of the fleet stop, the broker suite's `fleet-stop` feature and
-  the drill; step 10; and of step 11 the gateway's half. Not in: the broker's `request` minor and
-  its trace fields in `audit`, steps 5 to 8, the rest of step 9, the broker's and the lake's part
+  the drill; step 5; step 10; and of step 11 the gateway's half. Not in: steps 6 to 8, the rest of step 9, the broker's and the lake's part
   of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
@@ -724,7 +723,7 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
     `examples/registers/invariants.yml`. The ADR is proposed for acceptance once steps 2 to 12 have
     merged and the lab's first live stop drill and honeytoken drill have evidence.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
 Plan steps against the tree. "Built" means present in homelab-next.
 
@@ -734,7 +733,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
 | 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; nothing mints tokens yet |
 | 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. Nothing mints tokens yet |
-| 5 Broker | Not built |
+| 5 Broker | Built: run token admission, the trace in `broker/request` 1.2 and `broker/audit` 1.8, per-run counts that outlive a restart, the Code Mode token clamp, the client, and the suite features `trace-context` and `run-budgets`. Off unless the manifest has `run_token_keys`; nothing mints tokens yet |
 | 6 Controller | Not built |
 | 7 Runner contract | Not built |
 | 8 The `agent-ops` module | Not built |

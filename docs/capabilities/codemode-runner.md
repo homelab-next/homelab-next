@@ -158,6 +158,7 @@ Schemas the contract's own code loads (found in the source, not curated):
 | Schema | Loaded by |
 |---|---|
 | [`schemas/broker/approval.schema.json`](../../schemas/broker/approval.schema.json) | `homelabnext.broker` |
+| [`schemas/platform/gateway_config.schema.json`](../../schemas/platform/gateway_config.schema.json) | `homelabnext.orchestration.trace` |
 
 ## Behavioural contract
 

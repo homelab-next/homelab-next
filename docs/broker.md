@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:aaef48f6cc40c09a
+summary_of: outline:sha256:1c4dbfaf2fb5f77b
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -371,6 +371,38 @@ before rolling back to one while the fleet is stopped. It also refuses a manifes
 `fleet.stop`: take the action and its grants out first. The role refuses a run that would move or
 drop `broker_fleet_stop_dir` while its stop file is there. A restore merges into the state
 directory and leaves a set flag; onto an empty one the flag is as the backup had it.
+
+## Runs, traces and budgets
+
+ADR-0047 step 5. Every caller operation may carry `trace` (a traceparent) and `run_token` (the
+run's token for `svc:broker`). The caller stays the peer's profile, whatever a token says.
+
+```yaml
+run_token_keys: {k2027a: RUN_TOKEN_A}        # kid: the broker's secret; two during a rotation
+run_binding_required_from: "2027-03-01"      # UTC; absent: a token is never required
+```
+
+Judged after the peer and the fleet stop, before anything else, each refusal audited:
+`run-token-invalid` (MAC, `kid`, form, expiry, audience), `run-token-mismatch` (another profile
+or trace), `run-token-required` (none, on and after the date). Without keys a token is not looked
+at. A key that cannot be read, or is under 32 bytes, stops the broker's start. The audit record
+gets `trace_id`, `span_id`, `parent_span_id`, `trace_verified` and `run_id`, never the token.
+
+**Budget** (verified runs only). Each `call` and `submit` counts one of `max_tool_calls`, denied
+and invalid ones too; reads and `cancel` do not. A submitted request is not counted again by
+`run`; one filed outside a run is counted by the run that runs it. The wrap-up tools (the token's
+`wrap_up_tools`, else `finding.file`, `recall.ack`) count against `wrap_up_calls` (else 2) alone.
+Past either: `run-budget-exhausted`, naming budget, limit and used. A Code Mode token's
+`max_calls` is at most what is left, and its calls count on the run of its `codemode.execute`.
+Counts are kept per trace in `<state>/run-budgets/` until the token expires, over restarts; a
+count that cannot be read or written runs nothing (`run-budget-unavailable`).
+
+**Clients.** `BrokerClient`, `hnx broker ... --socket` and `broker mcp` send the trace of the
+`spec` input and the token of `run-token-broker` in `$CREDENTIALS_DIRECTORY` (ADR-0051's names),
+never on a command line. Nothing mints these tokens yet, and the runner does not yet hand its
+inputs to the MCP server it starts.
+
+**Way back.** Remove both manifest fields; an older release cannot load a manifest that has them.
 
 ## State
 

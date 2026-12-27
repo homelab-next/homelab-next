@@ -49,6 +49,7 @@ from .common import (
     log,
 )
 from .relay import BROKER_SOURCE
+from .runs import _RUN, RUN_BUDGET_EXHAUSTED, Run
 from .state import (
     is_id,
     new_id,
@@ -65,9 +66,11 @@ class _CodemodeTokensMixin:
         issued a token), bound to the runner it belongs to; a token of it still live when the
         handler returns is spent (outcome ``finished``)."""
         rid = request["request_id"]
+        bound = _RUN.get()
         self.tokens.begin(
             rid,
             {
+                **({"run": bound.doc()} if bound is not None else {}),
                 "request_id": rid,
                 "actor": request["actor"],
                 "params": json.loads(json.dumps(dict(args))),
@@ -253,6 +256,14 @@ class _CodemodeTokensMixin:
         want = cap if max_calls is None else max_calls
         if want > cap:
             refuse("token-max-calls-exceeded", f"at most {cap} calls")
+        bound = Run.from_doc(run.get("run"))
+        if bound is not None and bound.verified:  # never more than the run has left
+            calls, wrap_up = self.run_counter.left(bound)
+            tools = set(bound.wrap_up_tools)
+            left = (calls if set(actions) - tools else 0) + (wrap_up if set(actions) & tools else 0)
+            if left < 1:
+                refuse(RUN_BUDGET_EXHAUSTED, "the run has no call left")
+            want = min(want, left)
         limit = budget.get("wall_s", self.codemode_wall_s) + self.token_ttl_margin_s
         ttl = limit if ttl_s is None else ttl_s
         if ttl > limit:
@@ -285,6 +296,7 @@ class _CodemodeTokensMixin:
             "exec_key": key,
             "state": "live",
             "calls": 0,
+            **({"run": run["run"]} if "run" in run else {}),
         }
         self.tokens.put(tok)
         doc = known or {
@@ -339,16 +351,20 @@ class _CodemodeTokensMixin:
             if coalesced is None:
                 raise Denied("the token does not allow this call", reason=reason)
             args = {"coalesced": coalesced} if coalesced else None
-        self._audit(
-            claims["actor"] if claims else UNKNOWN_TOKEN_CALLER,
-            command,
-            operation,
-            "denied",
-            reason=reason,
-            request_id=rid,
-            args=args,
-            **ids,
-        )
+        bound = _RUN.set(Run.from_doc(tok.get("run")) if tok else None)
+        try:
+            self._audit(
+                claims["actor"] if claims else UNKNOWN_TOKEN_CALLER,
+                command,
+                operation,
+                "denied",
+                reason=reason,
+                request_id=rid,
+                args=args,
+                **ids,
+            )
+        finally:
+            _RUN.reset(bound)
         err = Denied("the token does not allow this call", reason=reason)
         raise _carry(err, request) if request is not None else err
 
@@ -430,12 +446,14 @@ class _CodemodeTokensMixin:
         """Records written meanwhile name the token; a refusal raised after admission says so
         (``admitted``: the cap bounds it, so the transport does not rate-limit it)."""
         ctx = _TOKEN.set(tok["claims"])
+        bound = _RUN.set(Run.from_doc(tok.get("run")))  # the run of the codemode.execute
         try:
             yield
         except BrokerError as exc:
             exc.admitted = True  # type: ignore[attr-defined]
             raise
         finally:
+            _RUN.reset(bound)
             _TOKEN.reset(ctx)
 
     def _token_op(self, token, command, args, operation, target, sandbox_id) -> dict[str, Any]:
@@ -448,6 +466,8 @@ class _CodemodeTokensMixin:
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
             reason = self._token_problem(tok, command, sandbox_id)
+            if not reason:
+                reason = self._token_run_problem(Run.from_doc(tok.get("run")))
             if not reason:
                 self._count(tok)
                 actor = tok["claims"]["actor"]
@@ -501,6 +521,8 @@ class _CodemodeTokensMixin:
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
             reason = self._token_problem(tok, None, sandbox_id)
+            if not reason:
+                reason = self._token_run_problem(Run.from_doc(tok.get("run")))
             rec, rid = None, None
             if not reason:
                 ex = self.tokens.execution(tok["exec_key"]) or {"tokens": []}

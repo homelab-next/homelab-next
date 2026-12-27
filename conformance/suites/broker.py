@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 
 from conformance.fakes.command_broker import (
+    AnyRunTokenBroker,
     CallerOnlyBroker,
     ChattyErrorBroker,
     DeferredClearAuditBroker,
@@ -24,8 +25,10 @@ from conformance.fakes.command_broker import (
     KeyNameRedactingBroker,
     KnownSecretsOnlyBroker,
     LoggingBroker,
+    NoRunBudgetBroker,
     OkOnlyRedactingBroker,
     RefusedSubmitUnauditedBroker,
+    RestartForgetsRunCountBroker,
     RestartForgetsStopBroker,
     RunAuditedTwiceBroker,
     RunChattyErrorBroker,
@@ -38,9 +41,17 @@ from conformance.fakes.command_broker import (
     SubmitSkipsAllowlistBroker,
     SubmitSkipsArgsBroker,
     UnauditedSubmitBroker,
+    UnverifiedRunRecordsBroker,
 )
 from conformance.protocols.broker import ArgSpec, BrokerError, Denied, InvalidArguments
 from homelabnext.conform.core import Mutant, Suite
+from homelabnext.orchestration.trace import (
+    AUDIENCE_BROKER,
+    make_traceparent,
+    mint_run_token,
+    new_span_id,
+    new_trace_id,
+)
 
 from ._util import exc_text, raises, uniq
 
@@ -558,6 +569,124 @@ def _(b):
         _refused_as_stopped(lambda: b.call(caller, cmd, {"name": "x"}), "call after a restart")
 
 
+# ---- features trace-context and run-budgets (ADR-0047 decisions 5 to 7)
+# Every check ends with tokens not required: a target left requiring them fails all that follow.
+def _run(b, caller, **budgets):
+    """``{trace, run_token}`` of a new run of ``caller``."""
+    kid, key = b.run_key()
+    trace_id, now = new_trace_id(), b.run_clock()
+    token = mint_run_token(
+        key=key,
+        kid=kid,
+        aud=AUDIENCE_BROKER,
+        trace_id=trace_id,
+        run_id=uniq("run"),
+        profile=caller,
+        budgets={
+            "max_input_tokens": 1,
+            "max_output_tokens": 1,
+            "max_runtime_s": 1,
+            "max_tool_calls": 10,
+            **budgets,
+        },
+        deadline=now + 600,
+        now=now,
+    )
+    return {"trace": make_traceparent(trace_id, new_span_id()), "run_token": token}
+
+
+def _profile_setup(b):
+    calls = []
+    cmd, caller = uniq("cmd"), "profile:" + uniq("agent")
+    b.register(cmd, lambda **kw: calls.append(kw) or {"ok": kw["name"]}, ARGS)
+    b.allow(caller, [cmd])
+    return cmd, caller, calls
+
+
+def _denied(b, reason, caller, cmd, **fields):
+    exc = raises(lambda: b.run_call(caller, cmd, {"name": "x"}, **fields), reason, Denied)
+    assert getattr(exc, "reason", None) == reason, f"reason {exc_text(exc)}, not {reason!r}"
+    last = b.run_records()[-1]
+    assert (last["caller"], last["outcome"], last["reason"]) == (caller, "denied", reason), (
+        f"the refusal left {last}"
+    )
+
+
+@SUITE.check(
+    "run-token-binds-or-is-refused",
+    "a token that does not verify is run-token-invalid, another caller's or trace's "
+    "run-token-mismatch, an absent one when required run-token-required; each is audited and no "
+    "handler runs",
+    requires=["trace-context"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, calls = _profile_setup(b)
+    run, other = _run(b, caller), _run(b, "profile:" + uniq("agent"))
+    forged = {**run, "run_token": run["run_token"][:-4] + "AAAA"}
+    _denied(b, "run-token-invalid", caller, cmd, **forged)
+    _denied(b, "run-token-mismatch", caller, cmd, **other)
+    _denied(b, "run-token-mismatch", caller, cmd, **{**run, "trace": other["trace"]})
+    b.require_run_tokens(True)
+    try:
+        _denied(b, "run-token-required", caller, cmd, trace=run["trace"])
+        assert calls == [], "a handler ran for a refused request"
+        assert b.run_call(caller, cmd, {"name": "x"}, **run) == {"ok": "x"}
+    finally:
+        b.require_run_tokens(False)
+
+
+@SUITE.check(
+    "trace-recorded-verified-or-not",
+    "a request's trace is in its audit record, verified only when a token bound it",
+    requires=["trace-context"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, _ = _profile_setup(b)
+    run = _run(b, caller)
+    for fields, verified in ((run, True), ({"trace": run["trace"]}, False)):
+        b.run_call(caller, cmd, {"name": "x"}, **fields)
+        last = b.run_records()[-1]
+        got = (last["caller"], last.get("trace_id"), last.get("trace_verified"))
+        assert got == (caller, run["trace"].split("-")[1], verified), f"recorded {got}"
+
+
+@SUITE.check(
+    "run-budget-holds",
+    "past max_tool_calls a verified run is refused run-budget-exhausted, a wrap-up tool still "
+    "runs wrap_up_calls times, and another run has its own budget",
+    requires=["run-budgets"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, calls = _profile_setup(b)
+    wrap = uniq("wrap")
+    b.register(wrap, lambda **kw: {"ok": kw["name"]}, ARGS)
+    b.allow(caller, [wrap])
+    run = _run(b, caller, max_tool_calls=1, wrap_up_calls=1, wrap_up_tools=[wrap])
+    b.run_call(caller, cmd, {"name": "x"}, **run)
+    _denied(b, "run-budget-exhausted", caller, cmd, **run)
+    assert len(calls) == 1, "a handler ran past the budget"
+    b.run_call(caller, wrap, {"name": "x"}, **run)
+    _denied(b, "run-budget-exhausted", caller, wrap, **run)
+    b.run_call(caller, cmd, {"name": "x"}, **_run(b, caller, max_tool_calls=1))
+
+
+@SUITE.check(
+    "run-budget-survives-restart",
+    "a restart gives a run none of its budget back",
+    requires=["run-budgets", "fault-injection"],
+    since="1.1",
+)
+def _(b):
+    cmd, caller, _ = _profile_setup(b)
+    run = _run(b, caller, max_tool_calls=1)
+    b.run_call(caller, cmd, {"name": "x"}, **run)
+    b.restart()
+    _denied(b, "run-budget-exhausted", caller, cmd, **run)
+
+
 def make_fake():
     return FakeBroker()
 
@@ -565,6 +694,30 @@ def make_fake():
 MUTANTS = {
     "audit-logs-secrets": Mutant(
         LoggingBroker, "audit-redacts-secret-args", "secret arguments are audited in the clear"
+    ),
+    "any-run-token": Mutant(
+        AnyRunTokenBroker,
+        "run-token-binds-or-is-refused",
+        "a token that does not verify is served",
+        features=frozenset({"trace-context"}),
+    ),
+    "trace-always-verified": Mutant(
+        UnverifiedRunRecordsBroker,
+        "trace-recorded-verified-or-not",
+        "a tokenless trace is recorded as verified",
+        features=frozenset({"trace-context"}),
+    ),
+    "no-run-budget": Mutant(
+        NoRunBudgetBroker,
+        "run-budget-holds",
+        "a run's calls are not counted",
+        features=frozenset({"run-budgets", "trace-context"}),
+    ),
+    "restart-forgets-run-count": Mutant(
+        RestartForgetsRunCountBroker,
+        "run-budget-survives-restart",
+        "a restart resets a run's count",
+        features=frozenset({"run-budgets", "trace-context", "fault-injection"}),
     ),
     "allowlist-per-caller-only": Mutant(
         CallerOnlyBroker,

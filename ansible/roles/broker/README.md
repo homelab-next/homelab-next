@@ -73,6 +73,15 @@ without the host's boot id. Details: [Notifications](../../../docs/broker.md#dep
 | `handler-unit-failed` | `journalctl -u 'hnx-broker-handler-<action>@*'` (a SIGSYS is the syscall filter) |
 | `handler-digest-mismatch` | the unit's copy and the broker's manifest differ: run the role again |
 
+## Run tokens (ADR-0047)
+
+Off unless the manifest sets `run_token_keys` (kid to secret name); name each secret in
+`broker_secret_refs`. It lands in `secrets.env` (root, group `broker_group`, 0640, never logged)
+and no handler may declare it. Rotate with two kids: add the new one here and at the controller,
+deploy the broker first, then drop the old one once its last run has ended. Way back: remove
+`run_binding_required_from` and `run_token_keys` and deploy; a release without run tokens cannot
+load a manifest that has either. [docs/broker.md](../../../docs/broker.md#runs-traces-and-budgets).
+
 ## Fleet stop
 
 `broker_fleet_stop_dir` (off unless set; use `/etc/hnx-fleet-stop`, which the orchestration

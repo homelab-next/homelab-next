@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Allowlisted command execution with argument validation, a redacted audit trail and caller-bound requests.**
 
 - Contract: [`conformance.protocols.broker`](../../conformance/protocols/broker.py) (`conformance.protocols.broker:Broker`)
-- Conformance suite: [`conformance.suites.broker`](../../conformance/suites/broker.py) (23 checks: 20 MUST, 3 SHOULD)
+- Conformance suite: [`conformance.suites.broker`](../../conformance/suites/broker.py) (27 checks: 24 MUST, 3 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -507,7 +507,11 @@ Adapters raise these (never a bare product exception); a check that expects a re
 
 ### JSON Schemas
 
-None: no module of this contract, its suite or its fake loads a schema from `schemas/`.
+Schemas the contract's own code loads (found in the source, not curated):
+
+| Schema | Loaded by |
+|---|---|
+| [`schemas/platform/gateway_config.schema.json`](../../schemas/platform/gateway_config.schema.json) | `homelabnext.orchestration.trace` |
 
 ## Behavioural contract
 
@@ -538,13 +542,19 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `fleet-stop-keeps-queued-runs` | MUST | 1.1 |  | a request pending when the fleet stops can be neither run, read nor cancelled by its owner then, stays pending, and runs after start | `fleet-stop` |
 | `fleet-stop-serves-operator-reads` | MUST | 1.1 |  | the audit trail is read while the fleet is stopped, and holds the refusal with who asked | `fleet-stop` |
 | `fleet-stop-survives-a-restart` | MUST | 1.1 |  | a restart while stopped stays stopped | `fleet-stop`, `fault-injection` |
+| `run-token-binds-or-is-refused` | MUST | 1.1 |  | a token that does not verify is run-token-invalid, another caller's or trace's run-token-mismatch, an absent one when required run-token-required; each is audited and no handler runs | `trace-context` |
+| `trace-recorded-verified-or-not` | MUST | 1.1 |  | a request's trace is in its audit record, verified only when a token bound it | `trace-context` |
+| `run-budget-holds` | MUST | 1.1 |  | past max_tool_calls a verified run is refused run-budget-exhausted, a wrap-up tool still runs wrap_up_calls times, and another run has its own budget | `run-budgets` |
+| `run-budget-survives-restart` | MUST | 1.1 |  | a restart gives a run none of its budget back | `run-budgets`, `fault-injection` |
 
 ### Features an adapter may declare
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
-| `fault-injection` | test hook (a MUST check needing it is `untested` without it) | `fleet-stop-survives-a-restart` |
+| `fault-injection` | test hook (a MUST check needing it is `untested` without it) | `fleet-stop-survives-a-restart`, `run-budget-survives-restart` |
 | `fleet-stop` | product feature (checks skip without it) | `stopped-fleet-refuses-submits`, `fleet-stop-keeps-queued-runs`, `fleet-stop-serves-operator-reads`, `fleet-stop-survives-a-restart` |
+| `run-budgets` | product feature (checks skip without it) | `run-budget-holds`, `run-budget-survives-restart` |
+| `trace-context` | product feature (checks skip without it) | `run-token-binds-or-is-refused`, `trace-recorded-verified-or-not` |
 
 ### Defects the suite is proven to catch
 
@@ -553,10 +563,12 @@ Each is a deliberately broken fake (`hnx conform run broker --target broken:<mut
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `allowlist-per-caller-only` | `allowlist-is-per-command` | any allowlisted caller may run any registered command |
+| `any-run-token` | `run-token-binds-or-is-refused` | a token that does not verify is served |
 | `audit-logs-secrets` | `audit-redacts-secret-args` | secret arguments are audited in the clear |
 | `deferred-audit-in-clear` | `audit-redacts-secret-args` | submit and run audit records carry secret arguments in the clear |
 | `foreign-access-not-audited` | `foreign-request-access-audited` | a refused access to another caller's request leaves no audit record |
 | `handler-error-passed-through` | `handler-error-contained` | the handler's exception message and cause reach the caller |
+| `no-run-budget` | `run-budget-holds` | a run's calls are not counted |
 | `redacts-by-key-name` | `audit-redacts-secret-args` | redaction guesses from argument names instead of the schema's secret flag |
 | `redacts-known-secrets-only` | `unknown-arguments-redacted` | a misspelt secret argument, or any argument of an unknown command, is audited in clear |
 | `redacts-ok-calls-only` | `audit-redacts-secret-args` | denied, invalid and failed calls are audited with secrets in the clear |
@@ -564,6 +576,7 @@ Each is a deliberately broken fake (`hnx conform run broker --target broken:<mut
 | `refusal-echoes-unexpected-values` | `unknown-arguments-redacted` | InvalidArguments names each unexpected argument with its value |
 | `refused-submit-unaudited` | `every-submit-audited` | a denied or invalid submit leaves no audit record |
 | `requests-shared-between-callers` | `requests-bound-to-caller` | any caller may read, run or cancel a request another caller submitted |
+| `restart-forgets-run-count` | `run-budget-survives-restart` | a restart resets a run's count |
 | `restart-forgets-stop` | `fleet-stop-survives-a-restart` | a restart starts a stopped fleet |
 | `run-audited-twice` | `run-audited-once` | running a request leaves a started record and then its outcome |
 | `run-error-passed-through` | `handler-error-contained` | run (not call) passes the handler's exception message and cause to the caller |
@@ -574,6 +587,7 @@ Each is a deliberately broken fake (`hnx conform run broker --target broken:<mut
 | `submit-skips-allowlist` | `caller-outside-allowlist-denied` | submit checks the arguments but not the allowlist, so anyone can queue any command |
 | `submit-skips-arg-validation` | `invalid-args-never-reach-handler` | submit checks the allowlist but not the arguments |
 | `submit-unaudited` | `every-submit-audited` | no submit leaves an audit record |
+| `trace-always-verified` | `trace-recorded-verified-or-not` | a tokenless trace is recorded as verified |
 
 ## Implementations
 
@@ -628,6 +642,8 @@ No service in `examples/services.yml` declares `capability: broker`.
        config: {}
        features:
        - fleet-stop
+       - run-budgets
+       - trace-context
    ```
 
 4. **Prove it:**
@@ -637,4 +653,4 @@ No service in `examples/services.yml` declares `capability: broker`.
    hnx conform run broker --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (20) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (24) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

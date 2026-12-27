@@ -40,7 +40,9 @@ answers one JSON object and a newline, then closes.  Reading the request is boun
 ``timeout_s`` (default 10 s) for the whole request, not per read, so a sender trickling bytes
 cannot hold a connection open; running the action is not (a handler has its own timeout).
 
-Request: ``{"v": 1, "op": OP, ...}``; ``v`` is optional, any other value is refused.
+Request: ``{"v": 1, "op": OP, ...}``; ``v`` is optional, any other value is refused.  A caller's
+operation may also carry ``trace`` and ``run_token``, its run's traceparent and token (ADR-0047
+decision 5; ``docs/broker.md``, "Runs, traces and budgets").
 
 ========================  ======  ===========================================================
 op                        peer    fields
@@ -184,6 +186,7 @@ NOT_REFUSALS = frozenset(
         "secret-unavailable",
         "handler-spawn-failed",
         "handler-timeout",
+        "run-budget-unavailable",
         "handler-io-error",
         "handler-unit-unavailable",
         "handler-unit-failed",
@@ -201,6 +204,8 @@ CALLER_OPS: dict[str, frozenset[str]] = {
     "pending-for-me": frozenset(),
     "approvals-waiting": frozenset(),
 }
+#: what every caller operation may also carry: the run it is part of (ADR-0047 decision 5)
+RUN_FIELDS = frozenset({"trace", "run_token"})
 #: what an approval relay may ask
 RELAY_OPS: dict[str, frozenset[str]] = {
     "approve": frozenset(
@@ -688,7 +693,7 @@ def _handle(
             "this caller may not list the requests waiting for an approver",
             body,
         )
-    extra = set(body) - table[op] - {"v", "op"}
+    extra = set(body) - table[op] - {"v", "op"} - (RUN_FIELDS if who.role == "caller" else set())
     if extra:
         return _refuse(
             svc, who, uid, op, "invalid", "request-invalid", f"{op} takes {sorted(table[op])}", body
@@ -697,7 +702,18 @@ def _handle(
         if bearer is not None and who.role != "sandbox":
             raise _BadField("only a sandbox sends a bearer line")
         if who.role == "caller":
-            result = _caller_op(svc, who, op, body)
+            token = body.get("run_token")
+            if "run_token" in body and token is None:
+                token = ""  # a null is a token (a bad one), not an absent one
+            with svc.as_run(
+                str(who.profile),
+                op if op in _AUDIT_OPS else "connect",
+                body.get("trace"),
+                token,
+                action=body.get("action"),
+                request_id=body.get("request_id"),
+            ):
+                result = _caller_op(svc, who, op, body)
         elif who.role == "relay":
             result = _relay_op(svc, who, op, body)
         elif who.role == "runner":
@@ -1123,6 +1139,7 @@ class BrokerServer:
         self.max_per_uid = max_per_uid
         self.slots = threading.BoundedSemaphore(max_connections)
         self.relay_slots = threading.BoundedSemaphore(relay_connections)
+        service.run_keys()  # a configured run token key that cannot be read stops the start
         self.peers = peers if peers is not None else PeerMap(service.manifest)
         self.limiter = (
             limiter if limiter is not None else RefusalLimiter.from_manifest(service.manifest)

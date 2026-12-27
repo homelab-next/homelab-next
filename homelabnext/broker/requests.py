@@ -39,6 +39,7 @@ from .common import (
     _stamp,
     log,
 )
+from .runs import _RUN
 from .state import (
     StateError,
     is_id,
@@ -96,6 +97,9 @@ class _RequestsMixin:
         }
         if decision.get("gate_held"):  # the manifest would let it run: only this says it waits
             record["gate_held"] = True
+        run = _RUN.get()
+        if run is not None and run.verified:
+            record["counted"] = True  # on this run at admission: its run counts no second one
         with self._submit_lock:
             # read again where it is stored: a stop set since admission keeps nothing
             self.refuse_if_stopped(caller, "submit", command, rid)
@@ -365,6 +369,8 @@ class _RequestsMixin:
         # read again before the claim: a stop set meanwhile leaves the request pending and its
         # approval unused
         self.refuse_if_stopped(caller, "run", req["action"], request_id)
+        if not rec.get("counted"):  # filed outside any run: running it is this run's request
+            self._take_run(caller, req, "run", req["params"], act.spec)
         self._started(caller, act, req, args, "run")
         claimed = self.state.claim(
             request_id,

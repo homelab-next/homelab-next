@@ -671,6 +671,43 @@
             "severity_since": null
           },
           {
+            "id": "run-budget-holds",
+            "severity": "must",
+            "summary": "past max_tool_calls a verified run is refused run-budget-exhausted, a wrap-up tool still runs wrap_up_calls times, and another run has its own budget",
+            "requires": [
+              "run-budgets"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "run-budget-survives-restart",
+            "severity": "must",
+            "summary": "a restart gives a run none of its budget back",
+            "requires": [
+              "fault-injection",
+              "run-budgets"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "run-token-binds-or-is-refused",
+            "severity": "must",
+            "summary": "a token that does not verify is run-token-invalid, another caller's or trace's run-token-mismatch, an absent one when required run-token-required; each is audited and no handler runs",
+            "requires": [
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "stopped-fleet-refuses-submits",
             "severity": "must",
             "summary": "while stopped a call and a submit are Denied fleet-stopped and no handler runs, a second stop is no error, and after start both work again",
@@ -699,6 +736,18 @@
             "requires": [],
             "skippable": false,
             "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "trace-recorded-verified-or-not",
+            "severity": "must",
+            "summary": "a request's trace is in its audit record, verified only when a token bound it",
+            "requires": [
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
             "until": null,
             "severity_since": null
           },
@@ -988,21 +1037,26 @@
         ],
         "features": [
           "fault-injection",
-          "fleet-stop"
+          "fleet-stop",
+          "run-budgets",
+          "trace-context"
         ],
         "schemas": {}
       },
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "7c4a8dfbf1e8d11fbfe36d240e7a2dbd81b65d3cfe59d97e2a59943c6c91b043",
+          "suite_digest": "25d7b7defcdbf8d8ef8a66445263331246450322b4211366eaf7c32708ecd7c5",
           "closure": [
             "conformance.fakes.command_broker",
             "conformance.protocols",
             "conformance.protocols.broker",
             "conformance.suites",
             "conformance.suites._util",
-            "conformance.suites.broker"
+            "conformance.suites.broker",
+            "homelabnext",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.trace"
           ],
           "date": "2026-12-27",
           "retroactive": []
