@@ -60,7 +60,8 @@ def test_the_defaults_are_the_careful_ones():
     assert DEFAULTS[var("max_file_bytes")] == 2 * 1024**3
     assert DEFAULTS[var("retention_days")] == 90 and DEFAULTS[var("retention_delete")] is False
     assert DEFAULTS[var("reader_pubkey_ref")] == ""
-    text = "\n".join(p.read_text() for p in ROLE_DIR.rglob("*") if p.is_file())
+    files = [p for p in ROLE_DIR.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    text = "\n".join(p.read_text() for p in files)
     assert "validate_certs" not in text and "accept-new" not in text
 
 
