@@ -298,6 +298,7 @@ def test_the_suite_passes_through_the_modules_target_on_the_repositorys_controll
     with live_controller(controller_binary, tmp_path / "work") as live:
         monkeypatch.setenv("HNX_ENDPOINT_ORCHESTRATION", live._url)  # the live subject's own URL
         monkeypatch.setenv("HNX_ORCHESTRATION_PROFILES_DIR", str(tmp_path / "work" / "profiles"))
+        monkeypatch.setenv("HNX_ORCHESTRATION_TOKEN", live._token())
         binding = dataclasses.replace(binding, config=config)
         make_subject = make_factory(binding, root=ROOT)
 
