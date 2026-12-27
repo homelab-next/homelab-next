@@ -18,6 +18,7 @@ rows:
       - orchestrator/internal/gateway/messages.go
       - orchestrator/internal/gateway/replyread.go
       - orchestrator/internal/gateway/route.go
+      - orchestrator/internal/gateway/runbudget.go
       - orchestrator/internal/gateway/runtoken.go
       - orchestrator/internal/gateway/secrets.go
       - orchestrator/internal/gateway/server.go
@@ -25,7 +26,6 @@ rows:
       - orchestrator/internal/gateway/stream_anthropic.go
       - orchestrator/internal/gateway/stream_openai.go
       - orchestrator/internal/gateway/tier.go
-      - orchestrator/internal/gateway/toolcalls.go
       - orchestrator/internal/gateway/upstream.go
       - orchestrator/internal/gateway/upstream_error.go
       - orchestrator/internal/gateway/usage.go
@@ -97,7 +97,10 @@ rows:
     paths:
       - orchestrator/internal/gateway/jsonscan.go
       - orchestrator/internal/gateway/sse.go
-    does: Finds top-level keys of a JSON body without decoding it, and reads upstream event streams.
+      - orchestrator/internal/gateway/toolcalls.go
+      - orchestrator/internal/gateway/toolnames.go
+    does: Finds top-level keys of a JSON body without decoding it, reads upstream event streams, and
+      counts and names the tool calls of a reply.
     owner: '@PeteSampras'
     why: A request body is forwarded with a few values replaced, and a stream is relayed with a bound
       on each line.
@@ -107,6 +110,8 @@ rows:
     entrypoints:
       - orchestrator/internal/gateway/jsonscan.go:topLevel
       - orchestrator/internal/gateway/sse.go:newSSEReaderSize
+      - orchestrator/internal/gateway/toolcalls.go:replyToolCalls
+      - orchestrator/internal/gateway/toolnames.go:replyToolNames
     fuzz:
       - target: orchestrator/internal/gateway:FuzzJSONScan
         covers:
@@ -114,6 +119,10 @@ rows:
       - target: orchestrator/internal/gateway:FuzzSSE
         covers:
           - orchestrator/internal/gateway/sse.go:newSSEReaderSize
+      - target: orchestrator/internal/gateway:FuzzReplyToolCalls
+        covers:
+          - orchestrator/internal/gateway/toolcalls.go:replyToolCalls
+          - orchestrator/internal/gateway/toolnames.go:replyToolNames
     waived: []
     vectors: []
     adr:

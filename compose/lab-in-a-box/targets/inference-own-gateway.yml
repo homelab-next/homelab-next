@@ -17,7 +17,7 @@ capabilities:
   inference:
     versions: ["1.1"]
     adapter: homelabnext.conform.adapters.llm_gateway:make
-    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools, trace-context]
+    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools, trace-context, run-budgets]
     config:
       roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json
       model: fast-classifier

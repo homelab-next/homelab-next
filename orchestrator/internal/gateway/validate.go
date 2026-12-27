@@ -38,6 +38,9 @@ const (
 	maxOwner   = 128 // owner
 	maxBaseURL = 256 // base_url
 	maxRunKeys = 2   // run_token_keys: two during a rotation
+
+	maxWrapUpTurns         = 16
+	maxWrapUpReserveTokens = 1 << 20
 )
 
 // matches reports whether s matches re and is at most max characters long.
@@ -320,6 +323,16 @@ func (c *Config) validateRunTokens(p *problems) {
 		}
 		checkEnv(p, w, c.RunTokenKeys[kid])
 		claimEnv(p, envs, c.RunTokenKeys[kid], w)
+	}
+	for _, f := range []struct {
+		name string
+		v    *int
+		max  int
+	}{{"run_wrap_up_turns", c.RunWrapUpTurns, maxWrapUpTurns},
+		{"run_wrap_up_reserve_tokens", c.RunWrapUpReserveTokens, maxWrapUpReserveTokens}} {
+		if f.v != nil && (*f.v < 0 || *f.v > f.max) {
+			p.add("%s: from 0 to %d", f.name, f.max)
+		}
 	}
 	if c.RunBindingRequiredFrom != nil {
 		day, err := time.Parse("2006-01-02", *c.RunBindingRequiredFrom)

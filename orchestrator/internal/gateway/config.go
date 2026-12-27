@@ -39,6 +39,11 @@ type Config struct {
 	// optional key too is refused without a token (the controller's cutover).
 	RunBindingRequiredFrom *string `json:"run_binding_required_from,omitempty"`
 
+	// RunWrapUpTurns and RunWrapUpReserveTokens are the run budgets' wrap-up settings
+	// (ADR-0047 decision 7): DefaultWrapUpTurns and DefaultWrapUpReserveTokens when absent.
+	RunWrapUpTurns         *int `json:"run_wrap_up_turns,omitempty"`
+	RunWrapUpReserveTokens *int `json:"run_wrap_up_reserve_tokens,omitempty"`
+
 	requiredFrom time.Time
 }
 

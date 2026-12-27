@@ -195,6 +195,82 @@ class MessagesGateway(GatewayClient, Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class BudgetedCall:
+    """What one chat call of a run left behind, feature ``run-budgets``: the reply's status and
+    error object (empty when served), its ``X-HNX-Budget-Remaining`` field, the request bodies the
+    inference server behind the gateway received for it, and its turn records."""
+
+    status: int
+    error: Mapping[str, Any]
+    remaining: str | None
+    upstream: tuple[Mapping[str, Any], ...]
+    turns: tuple[Mapping[str, Any], ...]
+
+
+def budget_request(
+    model: str,
+    marker: str,
+    *,
+    tools: Sequence[str] = (),
+    calls: Sequence[str] = (),
+    usage: tuple[int, int] | None = None,
+    stream: bool = False,
+    max_tokens: int = 64,
+    parallel: bool = False,
+) -> dict[str, Any]:
+    """The chat body of a budgeted call: ``tools`` offered by name, and in the prompt the
+    directions the fake inference server follows - reply with the tool ``calls``, report
+    ``usage`` (input, output) - and ``marker``, by which the call is found again there."""
+    prompt = f"Say hello. {marker}"
+    if calls:
+        prompt += f" [fake-calls:{','.join(calls)}]"
+    if usage:
+        prompt += f" [fake-usage:{usage[0]},{usage[1]}]"
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+    }
+    if tools:
+        body["tools"] = [
+            {"type": "function", "function": {"name": n, "parameters": {"type": "object"}}}
+            for n in tools
+        ]
+    if parallel:
+        body["parallel_tool_calls"] = True
+    if stream:
+        body["stream"] = True
+    return body
+
+
+@runtime_checkable
+class RunBudgetGateway(Protocol):
+    """Feature ``run-budgets``: a gateway that holds each verified run to the budgets its run
+    token carries (ADR-0047 decisions 6 and 7)."""
+
+    def mint_budget_token(self, trace_id: str, budgets: Mapping[str, Any]) -> str:
+        """A run token of the ``required`` key for ``trace_id`` with these ``budgets``."""
+        ...
+
+    def budget_call(
+        self,
+        fields: Sequence[tuple[str, str]],
+        *,
+        binding: str = "required",
+        tools: Sequence[str] = (),
+        calls: Sequence[str] = (),
+        usage: tuple[int, int] | None = None,
+        stream: bool = False,
+        max_tokens: int = 64,
+        parallel: bool = False,
+    ) -> BudgetedCall:
+        """A chat call (:func:`budget_request`) on the key bound ``binding`` with the extra
+        header ``fields``, to a role that stays in the lab.  A refusal is returned, not
+        raised."""
+        ...
+
+
 # --- feature ``turn-records``: a gateway's per-call log as neutral turn records ----------------
 #: the neutral turn record, every key always present (``None`` = not reported, never 0):
 #:
@@ -225,6 +301,10 @@ _TRACE_IDS = {
     "span_id": re.compile(r"(?!0{16})[0-9a-f]{16}"),
     "parent_span_id": re.compile(r"(?!0{16})[0-9a-f]{16}"),
 }
+#: a run budget's marks beside them (ADR-0047 decision 7), each only when it applies:
+#: ``budget_phase`` ``wrap-up`` on a call served in wrap-up, ``wrap_up_violation`` true on one
+#: whose reply broke wrap-up's bounds
+_BUDGET_FIELDS = ("budget_phase", "wrap_up_violation")
 #: used with ``fullmatch`` only (a ``$`` would let a trailing newline through)
 TURN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 #: what no name holds although its characters allow it, as lookaheads (used in both patterns
@@ -341,12 +421,15 @@ def _count(v: Any) -> bool:
 
 def turn_problems(turn: Any) -> list[str]:
     """Why ``turn`` is not a neutral turn record (empty when it is): exactly :data:`TURN_FIELDS`,
-    or those and the five trace fields, each value of its kind.  A consumer refuses a record with problems, so no source can widen
+    or those and the five trace fields (and with them a run budget's marks), each value of its
+    kind.  A consumer refuses a record with problems, so no source can widen
     what is stored."""
     if not isinstance(turn, Mapping):
         return [f"a turn is an object, not {type(turn).__name__}"]
     probs = []
     fields = TURN_FIELDS + (_TRACE_FIELDS if set(turn) & set(_TRACE_FIELDS) else ())
+    if set(turn) & set(_TRACE_FIELDS):
+        fields += tuple(k for k in _BUDGET_FIELDS if k in turn)
     extra, missing = sorted(set(turn) - set(fields)), sorted(set(fields) - set(turn))
     if extra:
         probs.append(f"fields outside the turn record: {', '.join(map(str, extra))[:200]}")
@@ -375,6 +458,10 @@ def turn_problems(turn: Any) -> list[str]:
         probs.append("trace_verified is not a boolean or null")
     if not _count(turn.get("tool_calls")):
         probs.append("tool_calls is not a count")
+    if "budget_phase" in turn and turn["budget_phase"] != "wrap-up":
+        probs.append("budget_phase is not wrap-up")
+    if "wrap_up_violation" in turn and turn["wrap_up_violation"] is not True:
+        probs.append("wrap_up_violation is not true")
     if turn.get("status") not in (None, "success", "failure"):
         probs.append("status is not success, failure or null")
     code = turn.get("error_code")
@@ -397,4 +484,6 @@ def turn_problems(turn: Any) -> list[str]:
 SINCE = {
     "TraceContextGateway.trace_call": "1.1",
     "TraceContextGateway.mint_token": "1.1",
+    "RunBudgetGateway.mint_budget_token": "1.1",
+    "RunBudgetGateway.budget_call": "1.1",
 }

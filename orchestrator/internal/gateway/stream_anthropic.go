@@ -24,6 +24,7 @@ type anthropicEvent struct {
 	} `json:"delta"`
 	ContentBlock struct {
 		Type string `json:"type"`
+		Name string `json:"name"`
 	} `json:"content_block"`
 	Usage *struct {
 		OutputTokens int `json:"output_tokens"`
@@ -47,7 +48,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 		done, gone       bool
 		stopReason       string
 		answered         bool
-		toolCalls        int
+		toolNames        []string
 	)
 	chunk := func(delta map[string]any, finish any) []byte {
 		return mustJSON(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created,
@@ -88,7 +89,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 			gone = !r.hold(chunk(map[string]any{"role": "assistant", "content": ""}, nil))
 		case "content_block_start":
 			if ev.ContentBlock.Type == "tool_use" {
-				toolCalls++
+				toolNames = append(toolNames, ev.ContentBlock.Name)
 			}
 		case "content_block_delta":
 			if ev.Delta.Type != "text_delta" || ev.Delta.Text == "" {
@@ -122,8 +123,9 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 	if !haveUsage {
 		u = estimateUsage(cl, contentBytes)
 	}
+	cl.emitted, cl.names = len(toolNames), toolNames
 	res := r.end(why, gone || at.callerGone(), u)
 	res.lengthStop = lengthStop(finishReason(stopReason), answered)
-	res.toolCalls = toolCalls
+	res.toolCalls = len(toolNames)
 	return res
 }

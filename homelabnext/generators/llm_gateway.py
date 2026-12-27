@@ -246,6 +246,8 @@ class Spec:
     run_token_keys: dict[str, str] = field(default_factory=dict)
     #: ``run_tokens.required_from`` as YYYY-MM-DD, "" when off
     run_binding_required_from: str = ""
+    #: the ``run_tokens`` block's wrap-up settings it sets, as ``gateway.json`` names them
+    run_wrap_up: dict[str, int] = field(default_factory=dict)
 
 
 def internal_host(spec: Spec, host: str) -> bool:
@@ -287,6 +289,25 @@ RUN_BINDINGS = ("required", "optional", "none")
 KID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 
 
+#: the block's optional settings of wrap-up (ADR-0047 decision 7) and the largest of each; in
+#: ``gateway.json`` as ``run_<name>``, and only when the spec sets it
+WRAP_UP_SETTINGS = {"wrap_up_turns": 16, "wrap_up_reserve_tokens": 1 << 20}
+
+
+def _wrap_up(raw: Any, problems: list[str]) -> dict[str, int]:
+    """The ``run_tokens`` block's wrap-up settings, as ``gateway.json`` names them."""
+    out: dict[str, int] = {}
+    for name, most in WRAP_UP_SETTINGS.items():
+        if not isinstance(raw, Mapping) or name not in raw:
+            continue
+        v = raw[name]
+        if type(v) is not int or not 0 <= v <= most:
+            problems.append(f"run_tokens.{name} must be an integer from 0 to {most}")
+            continue
+        out[f"run_{name}"] = v
+    return out
+
+
 def _run_tokens(raw: Any, problems: list[str]) -> tuple[dict[str, str], str, str]:
     """The ``run_tokens`` block as ``(kid -> secret reference, required_from, profile_keys)``;
     all empty without one."""
@@ -294,8 +315,11 @@ def _run_tokens(raw: Any, problems: list[str]) -> tuple[dict[str, str], str, str
     if raw is None:
         return off
     wanted = {"keys", "required_from", "profile_keys"}
-    if not isinstance(raw, Mapping) or set(raw) != wanted:
-        problems.append("run_tokens takes keys, required_from and profile_keys, all three")
+    if not isinstance(raw, Mapping) or not wanted <= set(raw) <= wanted | set(WRAP_UP_SETTINGS):
+        problems.append(
+            "run_tokens takes keys, required_from and profile_keys, all three, and may set "
+            + " and ".join(WRAP_UP_SETTINGS)
+        )
         return off
     keys: dict[str, str] = {}
     declared = raw["keys"]
@@ -725,6 +749,7 @@ def spec_from_dict(
     problems += leaves_lab_problems(raw_roles, backends, roles_path)
 
     run_keys, required_from, profile_binding = _run_tokens(doc.get("run_tokens"), problems)
+    wrap_up = _wrap_up(doc.get("run_tokens"), problems)
 
     local_only: dict[str, str] = {}
     agent_roles: dict[str, str] = {}
@@ -870,6 +895,7 @@ def spec_from_dict(
         conformance=test_only,
         run_token_keys=run_keys,
         run_binding_required_from=required_from,
+        run_wrap_up=wrap_up,
     )
     if not problems:
         problems += thinking_budget_problems(spec, doc.get("keys") or [])
@@ -1351,6 +1377,7 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
             kid: secret_env_name(ref) for kid, ref in spec.run_token_keys.items()
         }
         doc["run_binding_required_from"] = spec.run_binding_required_from
+        doc |= spec.run_wrap_up
     if spec.conformance is not None:  # contract R14
         doc["conformance_only"] = True
     return doc
@@ -1673,7 +1700,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
     problems: list[str] = []
     for name in (
         "version", "name", "admin_key_env", "telemetry_reader", "run_token_keys",
-        "run_binding_required_from",
+        "run_binding_required_from", "run_wrap_up_turns", "run_wrap_up_reserve_tokens",
     ):  # fmt: skip
         if not _same(doc.get(name), want.get(name)):
             problems.append(f"{name} must be {json.dumps(want.get(name))}, the spec's")

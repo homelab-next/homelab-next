@@ -47,6 +47,15 @@ type call struct {
 	run         *runTrace       // the call\'s trace on a key bound to run tokens, else nil
 	toolCalls   int             // the tool calls the reply emitted
 
+	// the run budget of a verified trace (runbudget.go): all zero for any other call
+	runs      *runBudgets
+	hold      *runHold
+	remaining string   // HeaderBudgetRemaining's value
+	price     float64  // the cost per 1000 tokens of the role being tried
+	emitted   int      // the tool calls the reply emitted
+	names     []string // their names, of a reply served in wrap-up
+	violation bool     // a wrap-up reply broke its bounds
+
 	// outcome, for the usage record
 	status     int
 	errorCode  string
@@ -118,6 +127,10 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 	}
 	w.Header().Set("X-Request-Id", cl.id)
 	cl.run = run
+	if run != nil && run.Verified {
+		cl.runs = s.runs
+		w.Header().Set(HeaderBudgetRemaining, s.runs.remaining(run))
+	}
 	cl.mark = &answerMark{now: s.now}
 	if dw := deadlineWriterOf(w); dw != nil {
 		dw.mark = cl.mark
@@ -130,7 +143,11 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 		s.record(cl)
 	}()
 	cl.ctx = r.Context()
-	if err := s.admit(cl); err != nil {
+	err := s.admit(cl)
+	if cl.remaining != "" {
+		w.Header().Set(HeaderBudgetRemaining, cl.remaining)
+	}
+	if err != nil {
 		cl.status, cl.errorCode, cl.refused = err.status, err.code, true
 		err.write(w)
 		return
@@ -216,8 +233,9 @@ func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 	return cl, nil
 }
 
-// admit applies scope, TLP, the prompt check and limits, in that order; only a request that passes
-// all of them is counted. A TLP or prompt refusal of the requested role is final: it never leads to
+// admit applies scope, TLP, the prompt check, the run budget and limits, in that order; only a
+// request that passes all of them is counted. The run budget is before the key's and role's
+// limits, so that a spent budget is a 403 and never their 429 (ADR-0047 decision 13). A TLP or prompt refusal of the requested role is final: it never leads to
 // a fallback (ADR-0038 d5, ADR-0061 d6).
 func (s *Server) admit(cl *call) *apiError {
 	c, role := cl.caller, cl.role
@@ -241,7 +259,30 @@ func (s *Server) admit(cl *call) *apiError {
 		}
 		check = &d
 	}
-	est := s.estimate(cl, role)
+	in, out := s.estimateParts(cl, role)
+	est := in + out
+	if cl.runs != nil {
+		per := s.price(cl.alias)
+		hold, remaining, refusal := cl.runs.admit(cl.run, spendOf(in, out, per), per, offersTools(cl.body))
+		cl.remaining = remaining
+		if refusal != nil {
+			if refusal == errRunBudgetsFull {
+				if n := s.runsFull.count(time.Now()); n > 0 {
+					s.log.Warn("calls refused: the run budget store is full", "refused", n)
+				}
+			}
+			return refusal
+		}
+		cl.hold = hold
+	}
+	// a refusal from here on takes the run's reservation back
+	admitted := false
+	defer func() {
+		if !admitted && cl.hold != nil {
+			cl.runs.release(cl.hold)
+			cl.hold = nil
+		}
+	}()
 	if scope, limit, over := s.limits.Exceeds(cl.keyAlias(), cl.alias, est); over {
 		return reservationTooLarge(scope, limit, cl.alias, est)
 	}
@@ -264,7 +305,49 @@ func (s *Server) admit(cl *call) *apiError {
 		cl.raw, cl.data = nil, nil
 	}
 	cl.res = res
+	admitted = true
+	if cl.hold != nil && cl.kind == "chat" { // only a chat request offers tools
+		shapeTools(cl.body, cl.hold)
+	}
 	return nil
+}
+
+// price is the role's cost per 1000 tokens, 0 when it has none.
+func (s *Server) price(role string) float64 {
+	if r := s.cfg.Roles[role]; r != nil && r.CostPer1KTokens != nil {
+		return *r.CostPer1KTokens
+	}
+	return 0
+}
+
+// wrapping: the call is served in wrap-up, so its reply's tool names are read.
+func (cl *call) wrapping() bool { return cl.hold != nil && cl.hold.wrap }
+
+// replying settles the call's run budget on the reply u, whose tool calls are cl.emitted: each
+// relay calls it before it sends the last of the reply, so that the run's next call is judged on
+// what this one spent. A count the reply does not report is charged as reserved.
+func (cl *call) replying(u tokenUsage) {
+	h := cl.hold
+	if h == nil {
+		return
+	}
+	in, out := int(h.asked.in), int(h.asked.out)
+	if u.input != nil {
+		in = *u.input
+	}
+	if u.output != nil {
+		out = *u.output
+	}
+	if cl.runs.settle(h, spendOf(in, out, cl.price), cl.emitted, cl.names) {
+		cl.violation = true
+	}
+}
+
+// unserved takes back the run's reservation before a reply that spends nothing is written.
+func (cl *call) unserved() {
+	if cl.hold != nil {
+		cl.runs.release(cl.hold)
+	}
 }
 
 // isJSONObject: raw is a JSON object.
@@ -293,10 +376,16 @@ const maxEstimate = 1 << 40
 // max_context_tokens, else the configured default; times n) plus its input, estimated from the
 // body size. An embedding or decision call produces no output tokens: its estimate is its input.
 func (s *Server) estimate(cl *call, role *Role) int {
+	in, out := s.estimateParts(cl, role)
+	return in + out
+}
+
+// estimateParts is estimate as its input and its output, which together are at most maxEstimate.
+func (s *Server) estimateParts(cl *call, role *Role) (int, int) {
 	in := int64(estimateTokens(cl.bodyBytes))
 	if cl.kind == "embedding" || cl.kind == "decision" {
 		// a decision answers with probabilities, not text: like an embedding, its estimate is its input
-		return int(min(in, maxEstimate))
+		return int(min(in, maxEstimate)), 0
 	}
 	var out int64
 	for _, f := range []string{"max_completion_tokens", "max_tokens"} {
@@ -318,10 +407,11 @@ func (s *Server) estimate(cl *call, role *Role) int {
 		n = 1
 	}
 	out = min(out, maxEstimate)
+	in = min(in, maxEstimate)
 	if out > (maxEstimate-in)/n {
-		return maxEstimate
+		return int(in), int(maxEstimate - in)
 	}
-	return int(out*n + in)
+	return int(in), int(out * n)
 }
 
 // urlPartTypes are content part types that name something a backend fetches.
@@ -649,6 +739,7 @@ func decodeBody(data []byte) (map[string]json.RawMessage, *apiError) {
 // record settles the call's reservation against the reply's tokens and writes its usage record.
 func (s *Server) record(cl *call) {
 	var cost *float64
+	cl.unserved() // a reply that served was settled as it was sent
 	s.limits.Settle(cl.res, cl.keyAlias(), cl.servedRole, cl.usage.total())
 	for _, d := range cl.discarded {
 		s.limits.Spend(cl.keyAlias(), d.role, d.tokens)
@@ -680,6 +771,12 @@ func (s *Server) record(cl *call) {
 	if t := cl.run; t != nil {
 		rec.TraceFields = &TraceFields{TraceID: optional(t.TraceID), SpanID: optional(t.SpanID),
 			ParentSpanID: optional(t.ParentSpanID), TraceVerified: t.Verified, ToolCalls: cl.toolCalls}
+	}
+	if h := cl.hold; h != nil {
+		if h.wrap {
+			rec.BudgetPhase = phaseWrapUp
+		}
+		rec.WrapUpViolation = cl.violation
 	}
 	if cl.usage.cacheRead != nil {
 		hit := *cl.usage.cacheRead > 0

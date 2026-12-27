@@ -63,6 +63,10 @@ type UsageRecord struct {
 	// ended the reasoning: the engine's reply does not tell.
 	ThinkingBudgetTokens *int       `json:"thinking_budget_tokens,omitempty"`
 	TLP                  *TLPRecord `json:"tlp"`
+	// BudgetPhase is "wrap-up" on a call of a run served in wrap-up, and WrapUpViolation says
+	// that its reply broke wrap-up's bounds (ADR-0047 decision 7). Absent from every other record.
+	BudgetPhase     string `json:"budget_phase,omitempty"`
+	WrapUpViolation bool   `json:"wrap_up_violation,omitempty"`
 	// Count is how many decisions the record stands for: 1, or for an aggregated refusal the
 	// identical refusals within its second (AppendRefusal: every field but ts, turn_id and
 	// duration_ms is the same).

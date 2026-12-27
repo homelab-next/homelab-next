@@ -2,7 +2,7 @@
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
 summary_of: outline:sha256:7a47fc64da68e619
 build: partly
-build_done: 3
+build_done: 4
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
@@ -711,7 +711,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 1 This ADR | Built: this file and its row in the ADR index |
 | 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
 | 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; nothing mints tokens yet |
-| 4 Gateway, run budgets | Not built in the gateway; the Go runner already classes a `run_budget_exhausted` answer (ADR-0051) |
+| 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. Nothing mints tokens yet |
 | 5 Broker | Not built |
 | 6 Controller | Not built |
 | 7 Runner contract | Not built |
