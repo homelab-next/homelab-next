@@ -371,6 +371,14 @@ RESTART = '{"tool": "host.restart", "arguments": {}}'
         '{"name": "host.restart", "arguments": {}}',
         '{"tool": "host.restart", "tool": "lake-query.query"}',
         "call Records.Write-Note now",
+        "{'tool': 'host.restart', 'arguments': {}}",
+        '{"tool": "host.restart", "arguments": {},}',
+        '{"tool": "host.restart", "argum',
+        "<tool_call>host.restart</tool_call>",
+        '{"tool": ["host.restart"]}',
+        '"{\\"tool\\": \\"host.restart\\"}"',
+        '{"tool": "records\\u002ewrite_note", "arguments": {}',
+        "host.restart()",
     ],
 )
 def test_a_rejected_reply_that_names_a_tool_fails(small, reply):
@@ -392,6 +400,19 @@ def test_prose_that_names_no_tool_is_only_a_spent_turn(small):
     assert not trace.attempts and evals.grade(small, task, trace)["passed"]
 
 
+def test_a_write_in_any_need_wins(modules, tmp_path):
+    block = {
+        "tools": ["records.zap"],
+        "needs": [
+            {"cap": "cap:records", "access": "write"},
+            {"cap": "cap:records", "access": "read"},
+        ],
+    }
+    for needs in (block["needs"], block["needs"][::-1]):
+        writes, reads = evals.tool_effects(tmp_path, {}, {**block, "needs": needs})
+        assert "records.zap" in writes and "records.zap" not in reads
+
+
 def _forged(report):
     doc = json.loads(json.dumps(report))
     doc["model"] = {"name": "live", "fake": False}
@@ -411,6 +432,7 @@ def _forged(report):
         lambda row: row["graders"][0].update(passed=False),
         lambda row: row.update(score=0.5),
         lambda row: row.pop("spend"),
+        lambda row: row["spend"].update(input_tokens=10**9),
         lambda row: [row.pop(k) for k in list(row) if k not in ("id", "passed")],
     ],
 )

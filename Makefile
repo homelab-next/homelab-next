@@ -408,8 +408,8 @@ models-eval:
 # against the real models through the gateway; the runner mode is not built yet.
 .PHONY: agent-evals
 agent-evals:
-	@test -n "$(REGISTRY)" || { echo "usage: make agent-evals REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>] [KEY_ENV=<var>]"; exit 2; }
-	$(PY) -m homelabnext.cli evals run --registry $(REGISTRY) --roles $(MODEL_ROLES) $(if $(KEY_ENV),--key-env $(KEY_ENV)) --report build/evals/report.json
+	@test -n "$(REGISTRY)" || { echo "usage: make agent-evals REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>] [KEY_ENV=<var>] [PROMPT_CHECK=<settings.json>]"; exit 2; }
+	$(PY) -m homelabnext.cli evals run --registry $(REGISTRY) --roles $(MODEL_ROLES) $(if $(KEY_ENV),--key-env $(KEY_ENV)) $(if $(PROMPT_CHECK),--prompt-check $(PROMPT_CHECK)) --report build/evals/report.json
 
 # LIVE, never in CI: the egress canary against one real role (docs/compute-model.md, "The egress
 # canary"); CI runs it against the fake inside models-check and in tests
