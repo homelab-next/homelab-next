@@ -320,6 +320,81 @@ class IrisCases:
                 return doc
         return None
 
+    def find_alerts(self, dedup_key: str) -> list[tuple[Alert, str]]:
+        """The alerts made with this dedup key, whatever became of them, newest first and at most
+        100, each with the time the product made it (UTC, ISO 8601; not part of the ``cases``
+        contract).  ``create_alert`` looks only at those whose product status is still New."""
+        q = urllib.parse.urlencode(
+            {"alert_tags": self._tag(dedup_key), "per_page": 100, "sort": "desc"}
+        )
+        data = self._ok("GET", f"/alerts/filter?{q}") or {}
+        # the tag filter is a substring match: confirm exactly
+        found = [d for d in data.get("alerts", []) if d.get("alert_source_ref") == dedup_key]
+        return [(self._alert(d), str(d.get("alert_creation_time") or "")) for d in found]
+
+    def _me(self) -> int:
+        """The product's id of the account the key belongs to (needs no permission)."""
+        me = (self._ok("GET", "/user/whoami") or {}).get("user_id")
+        if type(me) is not int:
+            raise CasesError("GET /user/whoami: no user id")
+        return me
+
+    def _untouched(self, doc: dict, source: str, me: int) -> bool:
+        """Whether this account made the alert, nobody has decided about it, and no other account
+        ever wrote to it.  The product notes every change and comment with the user's id in
+        ``modification_history``; any comment, note or case counts as a touch besides, and so does
+        a field the product did not send."""
+        history = doc.get("modification_history")
+        return (
+            (doc.get("status") or {}).get("status_name") == "New"
+            and doc.get("alert_customer_id") == self._customer
+            and doc.get("alert_source") == source
+            and doc.get("alert_tags") == self._tag(str(doc.get("alert_source_ref")))
+            and isinstance(history, dict)
+            and bool(history)
+            and all(isinstance(e, dict) and e.get("user_id") == me for e in history.values())
+            and doc.get("alert_owner_id", -1) in (None, me)
+            and doc.get("comments", ["?"]) == []
+            and doc.get("cases", ["?"]) == []
+            and not doc.get("alert_note")
+        )
+
+    def untouched_alerts(self, source: str) -> list[tuple[Alert, str, str]]:
+        """``(alert, dedup key, creation time)`` of the alerts of :meth:`_untouched`, oldest first
+        (not part of the ``cases`` contract)."""
+        me, out, page = self._me(), [], 1
+        while True:
+            query = {
+                "alert_status_id": self._alert_status_id("New"),
+                "alert_customer_id": self._customer,
+                "alert_source": source,
+                "page": page,
+                "per_page": 100,
+                "sort": "asc",
+            }
+            data = self._ok("GET", "/alerts/filter?" + urllib.parse.urlencode(query)) or {}
+            for doc in data.get("alerts", []):
+                if self._untouched(doc, source, me):
+                    made = str(doc.get("alert_creation_time") or "")
+                    out.append((self._alert(doc), str(doc["alert_source_ref"]), made))
+            if not data.get("next_page"):
+                return out
+            page = int(data["next_page"])
+
+    def close_untouched(self, alert_id: str, source: str, note: str) -> bool:
+        """Close the alert with this note, unless it is no longer :meth:`_untouched`: it is read
+        again right before the write (the product has no condition on a write)."""
+        doc = self._raw_alert(alert_id)
+        if not self._untouched(doc, source, self._me()):
+            return False
+        body = {
+            "alert_status_id": self._alert_status_id("Closed"),
+            "alert_note": note,
+            "alert_context": {**(doc.get("alert_context") or {}), "hnx_reason": note},
+        }
+        self._ok("POST", f"/alerts/update/{self._num(alert_id, 'alert')}", body)
+        return True
+
     def get_alert(self, alert_id: str) -> Alert:
         return self._alert(self._raw_alert(alert_id))
 

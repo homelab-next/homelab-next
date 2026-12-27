@@ -33,7 +33,7 @@
       register: codemode_passwd
       no_log: true  # reads getent_passwd (RL011)
     - name: Remove the slice's limits and let the user manager stop with its sessions
-      when: codemode_passwd.ansible_facts.getent_passwd['hnx-codemode']
+      when: codemode_passwd.ansible_facts.getent_passwd['hnx-codemode'] is not none
       block:
         - name: Remove the drop-in
           ansible.builtin.file:

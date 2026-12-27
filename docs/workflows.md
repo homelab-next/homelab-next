@@ -13,10 +13,10 @@ digest from a passing commit. Contract: `schemas/workflows/` (`pack`, `deploy`).
 deploy pins: `workflows/deploy.yml`.
 
 `workflows/broker.manifest.json` is a **decision table**: the actions, tiers, approvals and grants
-the packs are checked against. `agent.job.submit`'s and `notify.page`'s handlers are in the tree
-(each pinned by its handler document); `case.open`, `notify.post`, `dns.block-domains` and
-`host.isolate` act on the site's own systems, so their handlers are the site's and the table
-cannot be served as it is (`hnx broker validate` names exactly those four). The manifest the
+the packs are checked against. Most handlers are in the tree (each pinned by its handler document);
+`notify.post`, `dns.block-domains`, `host.isolate` and `escalation.file` act on the site's own
+systems, so their handlers are the site's and the table cannot be served as it is
+(`hnx broker validate` names exactly those four). The manifest the
 broker serves is the site's: it adds the handler documents (and the `callers` its peers need) and
 may leave out any action it does not serve, and
 `hnx broker validate SERVED --decision-table workflows/broker.manifest.json` refuses it where it is
@@ -127,7 +127,8 @@ in the tree, a pinned pack does not validate, or a pinned pack cannot run
 StackStorm render refuses the same two (`st2-handler`, `st2-source`), so "deployable" means one
 thing on every path. `case-opened-notify`, `new-critical-alert` and `phishing-report` are reference
 packs - their handlers are site code and their triggers pin no producer - and are not pinned.
-`cti-watch-site` and `cti-watch-lake` are deployable but not pinned either: nothing writes their
+`unhealthy-container-restart` is one too: it names an invented guest and container, and a site
+writes its own. `cti-watch-site` and `cti-watch-lake` are deployable but not pinned either: nothing writes their
 table yet. To
 change a deployed pack: edit it, run `hnx workflows digest workflows/packs`, update its pin in the
 same commit.
