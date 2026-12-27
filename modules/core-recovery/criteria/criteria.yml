@@ -2,7 +2,8 @@
 # Criteria of the core-recovery module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0042
 # decision 4: F-10, F-14 and X-07 of the checklist; decision 10: end of life). Exit 0 is a pass, 1 a
 # fail, 100 could not measure. They run from a homelabnext checkout; the role core_recovery installs
-# all but the last on the backup host, where the drill records are. Anywhere else is "could not measure", never a pass.
+# all but the last on the backup host, where the drill records are; the last is run weekly by the
+# workflow end-of-life, since it reads the pins of a source tree. Anywhere else is "could not measure", never a pass.
 criteria:
   - id: core-recovery/restores-proven
     cadence: "*-*-* 14:23:00 UTC"
@@ -46,7 +47,7 @@ criteria:
     remediation: >-
       Run the export job on the guest and fix what it reports, then hand its manifest to the check.
   - id: core-recovery/engines-supported
-    cadence: "*-*-* 06:23:00 UTC"
+    cadence: "Mon *-*-* 06:23:00 UTC"
     statement: No pinned data engine is past its end of support unaccepted, and each was looked up.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run core-recovery/end-of-life

@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+name: end-of-life
+
+# Once a week, runs the criterion core-recovery/engines-supported on the repository's own pins
+# (ADR-0042 decision 10): no pinned data engine is past its end of support unaccepted, and each was
+# looked up.  The answer changes with the date and with the table, so a schedule asks, not a pull
+# request.  Scheduled and manual only, from the default branch, on a GitHub-hosted runner.  A
+# failure fails the run and is put in one tracking issue; a run that could not measure (exit 100)
+# also fails but leaves the issue alone.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: end-of-life
+  cancel-in-progress: false
+
+# Action pins below are full commit SHAs; the trailing comment names the release.
+
+jobs:
+  check:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # create or edit the one tracking issue
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python-deps
+        with:
+          python-version: "3.13"
+      # the criterion's command names hnx where an installed lab has it
+      - name: hnx where the criterion expects it
+        run: |
+          sudo install -d /opt/hnx/bin
+          sudo ln -s "$(command -v hnx)" /opt/hnx/bin/hnx
+      - name: run the criterion
+        id: check
+        env:
+          REPORT: ${{ runner.temp }}/eol.md
+        run: |
+          set +e
+          hnx invariants assemble --modules-dir modules --module core-recovery --out "$RUNNER_TEMP/register.yml"
+          hnx invariants run "$RUNNER_TEMP/register.yml" --root . --module core-recovery --cadence weekly --no-notify --out "$RUNNER_TEMP/results.json"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+          {
+            printf '<!-- hnx:end-of-life -->\n## End of life of the pinned data engines\n\n```\n'
+            python3 -c 'import json, sys; [print(r["evidence"]) for r in json.load(open(sys.argv[1]))["results"].values()]' "$RUNNER_TEMP/results.json"
+            printf '```\n'
+          } > "$REPORT"
+          exit 0
+      # the issue is found by the marker the report starts with, among the issues this workflow
+      # opened, so a person's issue is never overwritten; it is closed once the criterion passes
+      - name: update the tracking issue
+        if: steps.check.outputs.code == '0' || steps.check.outputs.code == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CODE: ${{ steps.check.outputs.code }}
+          REPORT: ${{ runner.temp }}/eol.md
+        run: |
+          set -euo pipefail
+          # our issues from the repository's own list, judged here: gh's `--author app/...` filter
+          # answered "none" for issues that exist. The oldest is kept, the other copies are closed
+          # shellcheck disable=SC2016
+          numbers=$(gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                issues(first: 100, after: $endCursor, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { number body author { __typename login } } } } }' \
+            --jq '.data.repository.issues.nodes[]
+              | select(.author.__typename == "Bot" and .author.login == "github-actions")
+              | select(.body | startswith("<!-- hnx:end-of-life -->")) | .number')
+          number=$(head -n1 <<<"$numbers")
+          for extra in $(tail -n +2 <<<"$numbers"); do
+            gh issue close "$extra" --repo "$REPO" --comment "Duplicate of #$number."
+          done
+          if [ "$CODE" = "1" ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --repo "$REPO" --body-file "$REPORT"
+            else
+              gh issue create --repo "$REPO" --title "End of life" --body-file "$REPORT"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --repo "$REPO" --comment "Every pinned data engine is supported."
+          fi
+      - name: summary and verdict
+        env:
+          CODE: ${{ steps.check.outputs.code }}
+          REPORT: ${{ runner.temp }}/eol.md
+        run: |
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CODE" != "0" ]; then
+            echo "::error title=end of life::core-recovery/engines-supported: the runner exited $CODE (1 = fails, 100 = could not measure)"
+            exit 1
+          fi

@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -228,6 +229,12 @@ func missingFields(data []byte, t reflect.Type, path string, probs *[]string) er
 				continue
 			}
 			if opts == "omitempty" {
+				// an optional plain number is 0 when it is absent, so a written 0 would be read as
+				// left out, where the contract's minimum refuses it (a pointer field tells the two
+				// apart, and an optional false means what an absent one does)
+				if raw, ok := obj[name]; ok && isZeroNumber(f.Type.Kind(), raw) {
+					*probs = append(*probs, fmt.Sprintf("%s.%s is 0: leave it out or give at least 1", path, name))
+				}
 				continue // omitempty marks the contract's optional keys
 			}
 			raw, ok := obj[name]
@@ -261,6 +268,15 @@ func missingFields(data []byte, t reflect.Type, path string, probs *[]string) er
 		}
 	}
 	return nil
+}
+
+// isZeroNumber says whether raw is a zero written for a field of the plain numeric kind k.
+func isZeroNumber(k reflect.Kind, raw json.RawMessage) bool {
+	if k < reflect.Int || k > reflect.Float64 {
+		return false
+	}
+	n, err := strconv.ParseFloat(string(bytes.TrimSpace(raw)), 64)
+	return err == nil && n == 0
 }
 
 // Role returns the role with this alias, or nil.

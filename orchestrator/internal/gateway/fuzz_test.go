@@ -16,9 +16,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/fuzzseed"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/schematest"
 )
 
 // The fuzz targets of the gateway's hand-written readers (ADR-0048 decision 1). Each property is
@@ -309,12 +311,48 @@ func dropRoles(c *Config) ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// parseConfigProperty: a config ParseConfig accepts encodes, the encoding is accepted, and it
-// parses to a value equal to the first; a refusal is a ConfigError with problems. The schema
-// subset half of ADR-0048's property is not here yet: the validator is now importable
-// (internal/schematest, ADR-0048's note at step 4), and until the half lands the shared vectors
-// hold the reader to the schema.
-func parseConfigProperty(encode configEncoder, data []byte) error {
+// gatewayConfigID is the reference of the property's second half: the contract's schema.
+const gatewayConfigID = "https://schemas.example.internal/homelabnext/platform/gateway_config/1.0"
+
+// The wrong references of the second half: a schema that describes something else, which an
+// accepted config fails, and one that does not exist, which the validator cannot judge. A property
+// that no longer asks the validator, or that takes "unsupported" for a pass, stays green on them.
+const (
+	otherSchemaID = "https://schemas.example.internal/homelabnext/platform/end_of_life/1.0"
+	noSchemaID    = "https://schemas.example.internal/homelabnext/platform/gateway_config/0.0"
+)
+
+var configSchemas = sync.OnceValues(func() (*schematest.Validator, error) {
+	return schematest.Load(filepath.Dir(schemaDir))
+})
+
+// schemaHolds checks the document ParseConfig accepted, as it was written, against the schema.
+// One difference is the contract's own and is named in the shared vectors ("minor"): the reader
+// serves any 1.x, the 1.0 schema names only 1.0. Unsupported is a failure, never a pass.
+func schemaHolds(schemaID string, data []byte) error {
+	v, err := configSchemas()
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("an accepted config is not a JSON object: %v", err)
+	}
+	doc["version"] = "1.0"
+	r := v.Validate(schemaID, doc)
+	if len(r.Unsupported) > 0 {
+		return fmt.Errorf("the validator cannot judge the schema: %v", r.Unsupported)
+	}
+	if len(r.Errs) > 0 {
+		return fmt.Errorf("an accepted config does not pass the schema: %v", r.Errs)
+	}
+	return nil
+}
+
+// parseConfigProperty: a config ParseConfig accepts passes the contract's schema, encodes, the
+// encoding is accepted, and it parses to a value equal to the first; a refusal is a ConfigError
+// with problems.
+func parseConfigProperty(encode configEncoder, schemaID string, data []byte) error {
 	c, err := ParseConfig(data)
 	if err != nil {
 		var ce *ConfigError
@@ -322,6 +360,9 @@ func parseConfigProperty(encode configEncoder, data []byte) error {
 			return fmt.Errorf("ParseConfig refuses with %T %v, not a ConfigError with problems", err, err)
 		}
 		return nil
+	}
+	if err := schemaHolds(schemaID, data); err != nil {
+		return err
 	}
 	b, err := encode(c)
 	if err != nil {
@@ -366,18 +407,26 @@ func FuzzParseConfig(f *testing.F) {
 		f.Add(s[0].([]byte))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if err := parseConfigProperty(marshalConfig, data); err != nil {
+		if err := parseConfigProperty(marshalConfig, gatewayConfigID, data); err != nil {
 			t.Fatal(err)
 		}
 	})
 }
 
-func parseConfigWith(e configEncoder) func([]any) error {
-	return func(a []any) error { return parseConfigProperty(e, a[0].([]byte)) }
+func parseConfigWith(e configEncoder, schemaID string) func([]any) error {
+	return func(a []any) error { return parseConfigProperty(e, schemaID, a[0].([]byte)) }
 }
 
 func TestFuzzParseConfigPropertyCanFail(t *testing.T) {
-	fuzzseed.HoldsAndCanFail(t, append(fuzzseed.Corpus(t, "FuzzParseConfig"), contractSeeds(t)...), parseConfigWith(marshalConfig), parseConfigWith(dropRoles))
+	seeds := append(fuzzseed.Corpus(t, "FuzzParseConfig"), contractSeeds(t)...)
+	right := parseConfigWith(marshalConfig, gatewayConfigID)
+	for _, wrong := range []func([]any) error{
+		parseConfigWith(dropRoles, gatewayConfigID),
+		parseConfigWith(marshalConfig, otherSchemaID),
+		parseConfigWith(marshalConfig, noSchemaID),
+	} {
+		fuzzseed.HoldsAndCanFail(t, seeds, right, wrong)
+	}
 }
 
 // --- FuzzHoneytokenScan ---
