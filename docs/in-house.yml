@@ -13,6 +13,7 @@ rows:
       - orchestrator/internal/gateway/counters.go
       - orchestrator/internal/gateway/errors.go
       - orchestrator/internal/gateway/fit.go
+      - orchestrator/internal/gateway/fleet.go
       - orchestrator/internal/gateway/inflight.go
       - orchestrator/internal/gateway/limits.go
       - orchestrator/internal/gateway/messages.go

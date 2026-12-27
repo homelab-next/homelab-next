@@ -173,10 +173,10 @@ def test_every_image_pin_is_a_tag_and_a_digest_and_the_application_tag_is_the_pr
 
 
 @pytest.mark.static
-def test_the_database_is_capped_by_the_role_slice_and_no_container_publishes_but_the_application():
+def test_the_database_is_capped_by_the_role_slice_and_only_the_web_server_publishes():
     text = (MODULE / "roles" / MID / "tasks" / "app.yml").read_text()
     # the slice (compose_app's cgroup_parent) is the CPU and memory cap; each container has a limit
-    assert text.count("mem_limit:") == 4
+    assert text.count("mem_limit:") == 5
     assert text.count("ports:") == 1
     assert "privileged" not in text and "docker.sock" not in text
 

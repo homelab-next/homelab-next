@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Fetch every image before anything is stopped: a pull that fails then leaves the application as it
+# was. The lab's own images are on no registry (image.yml loads them).
+- name: Ask which images the daemon already has
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ item.split('@')[0].rsplit(':', 1)[0] }}@{{ item.split('@')[1] }}"]
+  loop: "{{ misp_pull_images }}"
+  register: misp_images_there
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# or `up` would ask a registry for it, after the application was stopped
+- name: Refuse one of the lab's own images that the daemon lacks and no archive brought
+  ansible.builtin.assert:
+    that: item.rc == 0
+    fail_msg: >-
+      misp: the daemon has no {{ item.item }} and it is on no registry: name its archive on the guest
+      in misp_core_image_archive or misp_nginx_image_archive (with its sha256). Nothing was stopped
+    quiet: true
+  loop: "{{ misp_images_there.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode and item.item.split('@')[0].rsplit(':', 1)[0] in misp_own_repositories
+
+- name: Pull the images the daemon lacks
+  ansible.builtin.command:
+    argv: [docker, pull, "{{ item.item.split('@')[0].rsplit(':', 1)[0] }}@{{ item.item.split('@')[1] }}"]
+  loop: "{{ misp_images_there.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0 and item.item.split('@')[0].rsplit(':', 1)[0] not in misp_own_repositories
+  changed_when: true
