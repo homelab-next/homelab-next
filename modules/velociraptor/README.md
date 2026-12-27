@@ -143,7 +143,9 @@ diff the old fleet did in a script) is the novelty analyzer's job, not this modu
 
 `invariants/criteria.yml` contributes three criteria, each running `hnx-velociraptor-check <name>` (a
 `kind: check` script that only reads the status file). Each has a positive control: a recorded status
-file in `fixtures/`, given with `--control`, on which it must fail.
+file in `fixtures/`, given with `--control`, on which it must fail. A criterion holds one positive
+control, so `service-up`'s is the server that is down; its other half, a refused right
+(`fixtures/rights-refused.json`), is proven by the test suite only.
 
 | Criterion | Holds while |
 |---|---|

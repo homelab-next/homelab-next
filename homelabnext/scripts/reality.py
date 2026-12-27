@@ -53,7 +53,13 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .catalog import Catalog
-from .run import Refused, fixture_target, parse_observable, resolve
+from .run import (
+    Refused,
+    fixture_target,
+    parse_observable,
+    recorded_input_option,
+    resolve,
+)
 
 __all__ = [
     "ALLOW_FILE",
@@ -546,7 +552,7 @@ def _invariants(real: Reality, idx: _Index, allow: Allow, plugin_registry=None) 
     real.problems += problems
     real.criteria += [(", ".join(allow.registers), c) for c in criteria]
     _module_criteria(real, idx)
-    if plugin_registry is None and any(c.get("evidence") == "plugin" for c in criteria):
+    if plugin_registry is None and any(c.get("evidence") == "plugin" for _, c in real.criteria):
         from homelabnext.invariants import default_registry, load_entry_points
 
         plugin_registry = default_registry()
@@ -678,6 +684,14 @@ def control_problems(cat: Catalog, real: Reality, allow: Allow) -> list[str]:
     """A scheduled criterion has a positive control, and a fixture control can be run."""
     out, needed = [], set()
     for src, c in real.criteria:
+        used = c.get("evidence") == "auto" and recorded_input_option(
+            cat, str(c.get("observable", ""))
+        )
+        if used:
+            out.append(
+                f"{src}: {c['id']}: its observable gives the check {used}, a recorded input: a "
+                f"live run would judge that and read as a pass of the live system"
+            )
         control = c.get("positive_control")
         if c.get("cadence") and not control:
             needed.add(c["id"])

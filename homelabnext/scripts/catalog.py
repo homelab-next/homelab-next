@@ -165,6 +165,7 @@ def build(root: pathlib.Path, files: list[str] | None = None) -> Catalog:
     files = tracked_files(root) if files is None else files
     cat = Catalog()
     seen: dict[str, str] = {}
+    installed: dict[str, str] = {}
     for rel in files:
         candidate = is_candidate(root, rel)
         if not candidate and (rel.startswith(_NO_HEADER_SCAN) or not rel.endswith(SCRIPT_SUFFIXES)):
@@ -189,6 +190,11 @@ def build(root: pathlib.Path, files: list[str] | None = None) -> Catalog:
             )
             continue
         seen[head["id"]] = rel
+        target = head.get("installs_to")
+        if target in installed:
+            cat.problems.append(f"{rel}: installs_to {target} is also {installed[target]}'s")
+        elif target:
+            installed[target] = rel
         entry = {"path": rel, "language": _language(rel, text), **head}
         entry.setdefault("status", "active")
         cat.entries.append(entry)

@@ -4,7 +4,7 @@
 For every criterion whose ``positive_control`` is a ``fixture``, the check its observable names
 runs on that fixture, through the option the script header declares as ``fixture_arg`` (for an
 ``hnx`` command, the one in ``scripts.run.PLATFORM_FIXTURE_ARGS``), added after the observable's
-own arguments so that it wins over them (``--`` there is refused).  It must
+own arguments (an observable that already gives a recorded input, or ``--``, is refused).  It must
 exit 1 to 99.  Exit 0 means the check passes on bad input.  A control that cannot run (no such
 script, no option, no fixture, a script that does not parse, a crash, a usage error, output that
 is not text, exit 100 or more, a timeout) is a failure of its own kind and never a pass.  Seeded controls are lab procedures: listed, not run.
@@ -78,6 +78,9 @@ def _one(c: dict, cat: Catalog, ctx: Context) -> tuple[bool, str]:
     ref, entry, args, option = target.ref, target.entry, target.args, target.option
     if not option:
         return False, f"{ref} declares no fixture_arg in its header"
+    used = scripts_run.recorded_input_option(cat, observable)
+    if used:
+        return False, f"the observable already gives a recorded input ({used})"
     if "--" in args:
         return False, "`--` in the observable would make the fixture option a plain argument"
     if entry:

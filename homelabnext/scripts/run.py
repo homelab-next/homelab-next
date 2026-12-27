@@ -29,6 +29,7 @@ __all__ = [
     "component_of",
     "fixture_target",
     "parse_observable",
+    "recorded_input_option",
     "resolve",
     "run",
 ]
@@ -38,6 +39,8 @@ _OPERATORS = set("();<>|&")
 #: the ``hnx`` commands a criterion may run that take a recorded input instead of the live system:
 #: what a script header's ``fixture_arg`` says, for a command that is no catalogued script
 PLATFORM_FIXTURE_ARGS = {("lake", "source-census"): "--control"}
+#: other options of those commands that also replace the live system with a recorded input
+_PLATFORM_OTHER_INPUTS = {("lake", "source-census"): ("--fixture",)}
 
 
 class Refused(ValueError):
@@ -132,13 +135,54 @@ def fixture_target(cat: Catalog, text: str) -> FixtureTarget | None:
     argv = _one_command(text)
     if not argv:
         return None
-    for entry in cat.entries:
-        if entry["kind"] == "check" and entry.get("installs_to") == argv[0]:
-            return FixtureTarget(entry["id"], entry, argv[1:], entry.get("fixture_arg"))
+    installed = [e for e in cat.entries if e.get("installs_to") == argv[0]]
+    if len(installed) > 1:
+        ids = ", ".join(e["id"] for e in installed)
+        raise Refused(f"{argv[0]}: more than one script installs there ({ids})")
+    if installed:
+        ref = f"{component_of(installed[0]['path'])}/{installed[0]['id']}"
+        entry = resolve(cat, ref)
+        return FixtureTarget(ref, entry, argv[1:], entry.get("fixture_arg"))
     words = tuple(argv[1:3])
     if os.path.basename(argv[0]) == "hnx" and words in PLATFORM_FIXTURE_ARGS:
         return FixtureTarget("hnx " + " ".join(words), None, argv[1:], PLATFORM_FIXTURE_ARGS[words])
     return None
+
+
+def _gives(word: str, option: str) -> bool:
+    """Is ``word`` the option: whole, with ``=value``, abbreviated (argparse takes that), or a
+    one-letter option with its value attached?"""
+    name = word.split("=", 1)[0]
+    if name.startswith("--"):
+        return len(name) > 2 and option.startswith(name)
+    return len(option) == 2 and word.startswith(option)
+
+
+def recorded_input_option(cat: Catalog, text: str) -> str | None:
+    """The word by which the command ``text`` gives a catalogued check, or a command of
+    :data:`PLATFORM_FIXTURE_ARGS`, a recorded input in place of the live system, else None.
+
+    Any command shape counts (a pipe, ``|| true``, an interpreter first): a check is named by its
+    path, its installed path, its ``scripts run`` reference or its ``hnx`` words."""
+    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        words = list(lex)
+    except ValueError:
+        words = text.split()
+    options: list[str] = []
+    for entry in cat.entries:
+        option, path = entry.get("fixture_arg"), entry["path"]
+        if not option:
+            continue
+        names = {path, entry.get("installs_to"), f"{component_of(path)}/{entry['id']}"}
+        if any(w in names or w.endswith("/" + path) for w in words):
+            options.append(option)
+    for command_words, option in PLATFORM_FIXTURE_ARGS.items():
+        n = len(command_words)
+        if any(tuple(words[i : i + n]) == command_words for i in range(len(words))):
+            options += [option, *_PLATFORM_OTHER_INPUTS.get(command_words, ())]
+    return next((w for w in words for o in options if _gives(w, o)), None)
 
 
 def run(root: pathlib.Path, cat: Catalog, ref: str, args: list[str]) -> int:

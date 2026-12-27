@@ -418,7 +418,16 @@ def _source_census(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> int:
     if ns.control:
-        return _control(ns, clock=clock)
+        others = [n for n in ("fixture", "now", "settings", "state") if getattr(ns, n) is not None]
+        if others:
+            # "usage: " first: the control runner then reads exit 2 as no verdict
+            print(
+                "usage: hnx lake source-census --control FILE carries its own input, clock and "
+                f"settings: not with {', '.join('--' + n for n in others)}",
+                file=sys.stderr,
+            )
+            return 2
+        return _control(ns)
     if not (ns.config or ns.fixture):
         raise _Usage("one of --config, --fixture or --control is required")
     cfg = _load(ns.config or ns.settings) if (ns.config or ns.settings) else {}
@@ -442,7 +451,7 @@ def _source_census(
     return worst
 
 
-def _control(ns: argparse.Namespace, *, clock: Callable[[], datetime]) -> int:
+def _control(ns: argparse.Namespace) -> int:
     """The criteria on a recorded input.  It pages nobody and writes no state, and whatever stops
     it is exit 100: a broken input must never read as the check having failed."""
     try:

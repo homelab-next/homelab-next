@@ -3,9 +3,7 @@
   "checked_at": 1768478400,
   "max_age_s": 1800,
   "service_up": false,
-  "problems": [
-    "the server API refused the connection"
-  ],
+  "problems": [],
   "clients_total": 2,
   "min_clients": 1,
   "clients_fresh": 2,

@@ -153,14 +153,18 @@ A criterion with a `cadence` has a `positive_control` (ADR-0049 decision 7), so 
 its check can fail. It is `{fixture: <path>}`, a bad input under the root, or
 `{seeded: <procedure>}`, a lab procedure. `hnx invariants controls <register> [--root DIR]` runs
 each fixture control: the criterion's observable is one `hnx scripts run` command (two other forms below), and the
-script's `fixture_arg` and the fixture path are added after its own arguments, so the fixture wins
-over them; `--` among them is refused. The check must exit 1 to 99.
+script's `fixture_arg` and the fixture path are added after its own arguments, and an
+observable that already gives a recorded input, or `--`, is refused. The check must exit 1 to 99.
 
 Two other observables take a fixture. The `installs_to` path of a catalogued check (a role's
 installed copy): the control runs the tree's script. And an `hnx` command listed in
 `PLATFORM_FIXTURE_ARGS` of [`homelabnext/scripts/run.py`](../homelabnext/scripts/run.py), which is no
 script and so has no header: `hnx lake source-census` takes `--control FILE`. A check given a
 recorded input says so on each verdict line, and writes no state.
+
+An observable never gives such an option itself: a live run would judge the recorded input and
+read as a pass. `runner-lint` refuses it, for the registers' criteria and the modules'. Two
+scripts with one `installs_to` are a catalog problem.
 
 | Exit | `hnx invariants controls` |
 |---|---|
