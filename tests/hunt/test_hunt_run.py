@@ -33,15 +33,14 @@ ENRICHMENT = {
         "table": "enrichment",
         "ocsf_class_uid": 0,
         "ocsf_version": "none",
-        "key": ["uid"],
+        "key": ["ioc_key"],
         "time_column": "enriched_at",
         "partition": "day(enriched_at)",
     },
     "type": "object",
     "additionalProperties": False,
-    "required": ["uid", "ioc_key", "enriched_at"],
+    "required": ["ioc_key", "enriched_at"],
     "properties": {
-        "uid": {"type": "string"},
         "ioc_key": {"type": "string"},
         "enriched_at": {"type": "string", "format": "date-time"},
     },
@@ -715,7 +714,7 @@ RESOLVER = ".".join(["192", "0", "2", "53"])
 CLIENT = ".".join(["192", "0", "2", "77"])
 OWN = {"sources": [ENRICHER, RESOLVER], "within_minutes": 30}
 ASKED = timedelta(hours=3)  # the age of the enrichment
-NAMES = ("", "_dmarc.", "_bimi.", "_mta-sts.", "_smtp._tls.")
+NAMES = ("", "_dmarc.", "default._bimi.", "_mta-sts.", "_smtp._tls.")
 
 
 def lure_card():
@@ -734,7 +733,7 @@ def lookups(lake, n=46, source=ENRICHER, age=ASKED - timedelta(minutes=2), name=
 
 def enriched(lake, key="domain:lure.bad-seed[.]example", age=ASKED):
     lake.n += 1
-    row = {"uid": f"e{lake.n}", "ioc_key": key, "enriched_at": NOW - age}
+    row = {"ioc_key": key, "enriched_at": NOW - age}
     lake.fake.write_batch("enrichment", [row], idempotency_key=f"k{lake.n}")
 
 
@@ -796,29 +795,64 @@ def test_a_resolvers_row_without_an_enrichment_is_not_ours():
 
 
 @pytest.mark.parametrize(
-    "key",
+    ("key", "name"),
     [
-        "domain:" + LURE,
-        "domain:LURE[.]bad-seed(.)example",
-        "domain:lure[dot]bad-seed{.}example.",
-        "domain:cdn.lure.bad-seed[.]example",
+        ("domain:" + LURE, LURE),
+        ("domain:LURE[.]bad-seed(.)example", LURE),
+        ("domain:lure[dot]bad-seed{.}example.", LURE),
+        ("domain:cdn.lure.bad-seed[.]example", "cdn." + LURE),
     ],
 )
-def test_a_defanged_key_or_one_of_a_name_below_explains(key):
+def test_a_defanged_key_or_one_of_a_name_below_explains(key, name):
     lake = full_lake()
     enriched(lake, key=key)
-    lookups(lake, 3, name="cdn." + LURE)
+    lookups(lake, 5, name=name)
     got = ours(lake)
     assert got["observable_hits"] == [] and got["verdict"] == "negative-good-visibility"
 
 
+@pytest.mark.parametrize(
+    ("key", "name"),
+    [
+        ("domain:www." + LURE, "c2.x9." + LURE),
+        ("domain:" + LURE, "c2." + LURE),
+        ("domain:www." + LURE, LURE),
+        ("domain:www." + LURE, "_dmarc." + LURE),
+    ],
+)
+def test_a_name_our_enrichment_does_not_ask_for_is_not_ours(key, name):
+    lake = full_lake()
+    enriched(lake, key=key)
+    lookups(lake, 1, source=RESOLVER, age=ASKED - timedelta(minutes=10), name=name)
+    assert one_hit(ours(lake)) == (1, 0)
+
+
 def test_each_of_two_enrichments_explains_its_own_window():
     lake = full_lake()
-    for age in (ASKED, timedelta(days=9)):
-        enriched(lake, age=age)
-        lookups(lake, 2, age=age - timedelta(minutes=3))
+    for name, age in ((LURE, ASKED), ("cdn." + LURE, timedelta(days=9))):
+        enriched(lake, key="domain:" + name, age=age)
+        lookups(lake, 2, age=age - timedelta(minutes=3), name=name)
     lookups(lake, 1, age=timedelta(days=5))
     assert one_hit(ours(lake)) == (1, 4)
+
+
+def test_many_enrichments_of_many_lookups_still_fit_the_row_limit():
+    lake = full_lake()
+    for i in range(11):
+        name = f"n{i}.{LURE}"
+        age = ASKED + timedelta(days=i)
+        enriched(lake, key="domain:" + name, age=age)
+        lookups(lake, 46, age=age - timedelta(minutes=2), name=name)
+    got = ours(lake)
+    assert got["observable_hits"] == [] and got["verdict"] == "negative-good-visibility"
+
+
+def test_only_a_dns_domains_hit_says_own():
+    lake = full_lake()
+    lookups(lake, 1)
+    lake.put("http_activity", age=ASKED, host_name=LURE)
+    hits = {h["table"]: h for h in ours(lake)["observable_hits"]}
+    assert hits["dns_activity"]["own"] == 0 and "own" not in hits["http_activity"]
 
 
 def test_two_domains_are_sorted_in_one_statement():
@@ -857,7 +891,7 @@ def test_an_enrichment_table_that_cannot_be_read_hides_nothing():
     assert any("cancelled" in r for r in got["reasons"])
 
 
-@pytest.mark.parametrize("kw", [{"max_rows": 5}, {"max_statements": 5}])
+@pytest.mark.parametrize("kw", [{"max_rows": 3}, {"max_statements": 5}])
 def test_an_answer_cut_or_past_the_budget_hides_nothing(kw):
     lake = full_lake()
     enriched(lake)
@@ -873,7 +907,8 @@ def test_a_web_request_from_our_own_source_always_counts():
     enriched(lake)
     lake.put("http_activity", age=ASKED, host_name=LURE, src_endpoint={"ip": ENRICHER})
     got = ours(lake)
-    assert got["verdict"] == "positive-finding" and one_hit(got) == (1, 0)
+    [h] = got["observable_hits"]
+    assert got["verdict"] == "positive-finding" and h["count"] == 1 and "own" not in h
 
 
 def test_no_hit_means_no_further_statement():

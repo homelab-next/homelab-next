@@ -94,19 +94,28 @@ def own_lookups_setting(value: Any) -> tuple[list[str], timedelta] | None:
     return list(sources), timedelta(minutes=minutes)
 
 
+def _asked_by(name: str, enriched: str) -> bool:
+    """Whether an enrichment of ``enriched`` looks ``name`` up: the name itself, or with service
+    labels in front (``_dmarc``, ``default._bimi``).  Any other name below it is someone else's."""
+    if name == enriched:
+        return True
+    front = name.removesuffix(f".{enriched}")
+    return front != name and any(label.startswith("_") for label in front.split("."))
+
+
 def _sort_own(
     hits: Sequence[dict[str, Any]], rows: Sequence[Mapping[str, Any]], within: timedelta
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """``hits`` of one table's domains with ``count`` of the rows that are not ours and ``own`` of
-    those that are, and the reasons.  A row is ours when one of our sources asked it and it lies
-    by an enrichment of the domain or a name below it."""
-    asked = [(_time(r["own_at"]), str(r["name"])) for r in rows if int(r["i"]) == -1]
+    those that are, and the reasons.  A row is ours when one of our sources asked it, by an
+    enrichment of the domain or a name below it, and its name is one that enrichment asks."""
+    asked = [(_time(r["first_seen"]), str(r["name"])) for r in rows if int(r["i"]) == -1]
     out: list[dict[str, Any]] = []
     reasons: list[str] = []
     for i, hit in enumerate(hits):
         low = hit["value"].lower()
-        times = [
-            at
+        enriched = [
+            (at, name)
             for at, key in asked
             if at is not None
             and ((name := key.removeprefix("domain:").rstrip(".")) == low
@@ -124,12 +133,17 @@ def _sort_own(
         dates: dict[str, None] = {}
         other: list[datetime] = []
         for r in mine:
-            at = _time(r["own_at"])
-            if at is not None and any(a - OWN_BEFORE <= at <= a + within for a in times):
+            first, last = _time(r["first_seen"]), _time(r["last_seen"])
+            name = str(r["name"] or "").rstrip(".")
+            # a group that reaches past a window is counted as not ours as a whole
+            if r["own_minute"] is not None and any(
+                at - OWN_BEFORE <= first and last <= at + within and _asked_by(name, e)
+                for at, e in enriched
+            ):
                 own += int(r["n"])
-                dates[at.date().isoformat()] = None
+                dates[first.date().isoformat()] = None
             else:
-                other += [t for k in ("first_seen", "last_seen") if (t := _time(r[k])) is not None]
+                other += [t for t in (first, last) if t is not None]
         unsourced = sum(int(r["unsourced"]) for r in mine)
         if unsourced:
             reasons.append(f"{unsourced} rows of {hit['kind']} have no source address: not ours")
@@ -315,7 +329,6 @@ def run_card(
 
     own_reasons: list[str] = []
     if ours:
-        hits = [{**h, "own": 0} for h in hits]
         # only a DNS lookup of a domain is a "lookup": a request or a connection always counts
         domains = [h for h in hits if h["kind"] == "domain" and h["table"] == "dns_activity"]
         if domains:
@@ -339,6 +352,7 @@ def run_card(
                 own_reasons.append(
                     f"own lookups in {table} not sorted out{why}: its rows count as not ours"
                 )
+                hits = [{**h, "own": 0} if h in domains else h for h in hits]
             else:
                 sorted_out, own_reasons = _sort_own(domains, got, ours[1])
                 kept = {h["value"]: h for h in sorted_out}

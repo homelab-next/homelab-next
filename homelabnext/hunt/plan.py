@@ -228,10 +228,10 @@ def own_lookups_sql(
 ) -> Statement:
     """What tells our own lookups from another's, for the domain ``reads`` of one table, in one
     statement so that the counts agree with each other.  Per read (``i``, its index): the matching
-    rows of each time one of ``sources`` asked (``own_at``), and all others together (``own_at``
-    null; ``unsourced`` of them have no source address).  Then (``i`` -1) each enrichment of one of
-    the domains or a name below it: ``name`` and ``own_at``.  One row more than the limit, so that
-    a cut answer is seen."""
+    rows that one of ``sources`` asked, per minute (``own_minute``) and ``name``, and all others
+    together (``own_minute`` null; ``unsourced`` of them have no source address).  Then (``i`` -1)
+    each enrichment of one of the domains or a name below it: ``name`` and its time.  One row more
+    than the limit, so that a cut answer is seen."""
     t = field_expr(dialect, ["time"])
     src = field_expr(dialect, ["src_endpoint", "ip"])
     key = f"lower({field_expr(dialect, ['ioc_key'])})"
@@ -251,12 +251,16 @@ def own_lookups_sql(
             text, bound = _predicate(dialect, column, read["how"], read["value"], str(i))
             terms.append(text)
             params.update(bound)
+        mine = f"CASE WHEN {src} IN ({marks}) THEN"
+        host = field_expr(dialect, read["columns"][0].split("."))
         parts.append(
-            f"SELECT {i} AS i, own_at, count(*) AS n, min(t) AS first_seen, max(t) AS last_seen, "
-            f"count(CASE WHEN src IS NULL THEN 1 END) AS unsourced, '' AS name FROM "
-            f"(SELECT CASE WHEN {src} IN ({marks}) THEN {t} END AS own_at, {t} AS t, "
-            f"{src} AS src FROM {_from(catalog, namespace, read['table'])} "
-            f"WHERE {t} >= :since AND {t} < :until AND ({' OR '.join(terms)})) x GROUP BY own_at"
+            f"SELECT {i} AS i, own_minute, name, count(*) AS n, min(t) AS first_seen, "
+            f"max(t) AS last_seen, count(CASE WHEN src IS NULL THEN 1 END) AS unsourced FROM "
+            f"(SELECT {mine} substr(CAST({t} AS VARCHAR), 1, 16) END AS own_minute, "
+            f"{mine} lower({host}) END AS name, {t} AS t, {src} AS src "
+            f"FROM {_from(catalog, namespace, read['table'])} "
+            f"WHERE {t} >= :since AND {t} < :until AND ({' OR '.join(terms)})) x "
+            "GROUP BY own_minute, name"
         )
         key_of, bound = _predicate(dialect, "name", "suffix", f"domain:{read['value']}", f"e{i}")
         # a key starts with its kind, so a name below the domain stands behind "domain:" too
@@ -265,10 +269,10 @@ def own_lookups_sql(
         names.append(key_of)
         params.update(bound)
     parts.append(
-        "SELECT -1 AS i, own_at, 0 AS n, own_at AS first_seen, own_at AS last_seen, "
-        "0 AS unsourced, name FROM "
-        f"(SELECT {key} AS name, {at} AS own_at FROM {_from(catalog, *ENRICHMENT_TABLE)} "
+        "SELECT -1 AS i, '' AS own_minute, name, 0 AS n, seen AS first_seen, seen AS last_seen, "
+        "0 AS unsourced FROM "
+        f"(SELECT {key} AS name, {at} AS seen FROM {_from(catalog, *ENRICHMENT_TABLE)} "
         f"WHERE {at} >= :e_since AND {at} < :e_until) e "
-        f"WHERE {' OR '.join(names)} GROUP BY name, own_at"
+        f"WHERE {' OR '.join(names)} GROUP BY name, seen"
     )
     return _statement(f"{' UNION ALL '.join(parts)} LIMIT {int(max_rows) + 1}", params)

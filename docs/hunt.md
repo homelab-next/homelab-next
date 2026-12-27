@@ -112,14 +112,25 @@ resolvers that ask on for it. `within_minutes` is 30 when left out. A row is our
 
 - its source address is in `sources`, and
 - it lies from 1 minute before to `within_minutes` after an `enriched_at` in `cti.enrichment` for the
-  domain or a name below it (`ioc_key` `domain:...`, defanged or not).
+  domain or a name below it (`ioc_key` `domain:...`, defanged or not), and the row asks for that
+  enriched name itself or for it with service labels in front (a label that starts with `_`, as in
+  `_dmarc` or `default._bimi`). Any other name below it is not ours.
+
+Rows are judged in groups of one name and one minute: a group that reaches past the window counts as
+not ours.
+
+`cti.enrichment` holds one row for each key, the newest enrichment only. The lookups of an older
+enrichment of the same name therefore count as not ours.
+
+The hunt's login needs `SELECT` on `cti.enrichment`. Without that grant every row counts, as before,
+and a reason says the rows were not sorted out.
 
 A hit then says `count` (rows that are not ours; `first_seen` and `last_seen` are theirs) and `own`
 (rows that are). A domain whose rows are all our own is no hit: the reason says how many rows and on
 which date, and the verdict is decided as if there were none.
 
-Only DNS lookups of a domain are sorted this way. A web request, a connection or any other table always
-counts. If `cti.enrichment` cannot be read (the engine's rules must let `analyzer:hunt` read it), the
+Only DNS lookups of a domain are sorted this way, and only their hits say `own`. A web request, a
+connection or any other table always counts. If `cti.enrichment` cannot be read, the
 table has no source address column, or the answer is longer than `max_rows`, all rows count as not ours
 and the reason says why. A row without a source address is not ours. This takes one more statement, and
 none when there is no domain hit.
