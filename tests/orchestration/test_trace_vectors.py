@@ -15,6 +15,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import string
 from pathlib import Path
 
 import pytest
@@ -52,9 +54,18 @@ TRACEPARENTS = {
     "empty": "",
 }
 
+LARGEST = 2**53 - 1
+#: 64 names of 1943 characters in all
+LONG_NAMES = [f"t{i:02d}" + "a" * 27 for i in range(63)] + ["t63" + "a" * 50]
+LONG_AUD = "svc:" + "a" * 124
+LONG_ALIAS = "a" * 64
+LONG_KID = "test-" + "3" * 59
+
+
 KEYS = {
     "test-1": "TEST ONLY run token vector key number one",
     "test-2": "TEST ONLY run token vector key number two",
+    LONG_KID: "TEST ONLY run token vector key number three",
 }
 GATEWAY, BROKER = "svc:llm-gateway", "svc:broker"
 NOW = 1_767_323_045  # 2026-01-02T03:04:05Z
@@ -98,10 +109,19 @@ def unb64(part: str) -> bytes:
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
 
+ALPHABET = string.ascii_uppercase + string.ascii_lowercase + string.digits + "-_"
+
+
+def last(text: str, case: dict, key: str) -> str:
+    return text[:-1] + case[key] if key in case else text
+
+
 def compose(case: dict) -> str:
-    """The token a vector describes: ``prefix.b64url(claims).b64url(MAC)`` and then ``suffix``.
+    """The token a vector describes: ``prefix.b64url(claims).b64url(MAC)`` and then ``suffix``;
+    ``body_last_char`` and ``mac_last_char`` replace the last character of their base64url part.
     The vectors hold the parts, readable, rather than the token a secret scanner would report."""
-    body, mac = b64(case["claims"].encode("ascii")), b64(bytes.fromhex(case["mac_sha256"]))
+    body = last(b64(case["claims"].encode("utf-8")), case, "body_last_char")
+    mac = last(b64(bytes.fromhex(case["mac_sha256"])), case, "mac_last_char")
     return f"{case.get('prefix', 'hnxrun1')}.{body}.{mac}{case.get('suffix', '')}"
 
 
@@ -110,11 +130,48 @@ def parts(token: str) -> dict:
     return {"prefix": prefix, "claims": unb64(body).decode("ascii"), "mac_sha256": unb64(mac).hex()}
 
 
-def sealed(claims: str, kid: str = "test-1") -> dict:
-    """The parts of a token over any text with a true MAC: what only a key holder could send."""
-    signed = f"hnxrun1.{b64(claims.encode('ascii'))}"
+def sealed(claims: str, kid: str = "test-1", prefix: str = "hnxrun1", **tail: str) -> dict:
+    """The parts of a token over any claim text with a true MAC over exactly what ``compose``
+    writes before it: what only a key holder could send."""
+    signed = f"{prefix}.{last(b64(claims.encode('utf-8')), tail, 'body_last_char')}"
     digest = hmac.new(keys()[kid], signed.encode("ascii"), hashlib.sha256).hexdigest()
-    return {"prefix": "hnxrun1", "claims": claims, "mac_sha256": digest}
+    return {"prefix": prefix, "claims": claims, "mac_sha256": digest} | tail
+
+
+def loose_bits(part: str) -> str:
+    """The last character of ``part`` with an unused bit set: the same bytes to a lenient
+    decoder, another text."""
+    assert len(part) % 4 in (2, 3), "this length has no unused bits"
+    at = ALPHABET.index(part[-1])
+    assert at % 2 == 0
+    return ALPHABET[at + 1]
+
+
+def with_raw(claims: str, key: str, raw: str) -> str:
+    """``claims`` with the budget ``key`` written as ``raw``, the keys still sorted."""
+    loose = json.loads(claims)
+    loose["budgets"][key] = "@raw@"
+    return json.dumps(loose, sort_keys=True, separators=(",", ":")).replace('"@raw@"', raw)
+
+
+def longest_case() -> dict:
+    """Every claim at its longest: a token of exactly 4096 characters, and what verifies it."""
+    token = trace.mint_run_token(
+        key=keys()[LONG_KID],
+        kid=LONG_KID,
+        aud=LONG_AUD,
+        key_alias=LONG_ALIAS,
+        trace_id=TRACE_ID,
+        run_id="r" * 128,
+        profile="profile:" + "a" * 120,
+        budgets=dict.fromkeys(BUDGETS, LARGEST)
+        | {"max_cost_usd": 999_999_999.999999, "wrap_up_calls": LARGEST}
+        | {"wrap_up_tools": LONG_NAMES},
+        now=LARGEST - 100,
+        deadline=LARGEST - 60,
+    )
+    assert len(token) == trace.MAX_TOKEN_CHARS
+    return parts(token) | {"audience": LONG_AUD, "key_alias": LONG_ALIAS, "now": LARGEST - 100}
 
 
 def verify_cases() -> list[dict]:
@@ -133,6 +190,24 @@ def verify_cases() -> list[dict]:
         out = {k: v for k, v in (loose | change).items() if v is not None}
         return sealed(json.dumps(out, sort_keys=True, separators=(",", ":")))
 
+    def raw(key, text):
+        return sealed(with_raw(claims, key, text))
+
+    def field(name, text):
+        """``claims`` with the string claim ``name`` written as ``text``, unescaped."""
+        return sealed(claims.replace(f'"{name}":"{loose[name]}"', f'"{name}":"{text}"'))
+
+    # a claim text whose base64url has unused bits, so that there is another text for it
+    odd = claims
+    while len(odd) % 3 == 0:
+        odd = odd.replace('"run_id":"', '"run_id":"r')
+    mac_text = b64(bytes.fromhex(sealed(claims)["mac_sha256"]))
+    longest = longest_case()
+    binding = {k: longest.pop(k) for k in ("audience", "key_alias", "now")}
+    over = longest["claims"] + " "
+    twice = '"run_id":"run-0001"'
+    calls = '"max_tool_calls":20'
+
     return [
         case("gateway-accepted", gw),
         case("broker-accepted", br, broker),
@@ -147,12 +222,11 @@ def verify_cases() -> list[dict]:
         case("another-keys-mac", sealed(claims, "test-2")),
         case("unknown-kid", claim(kid="test-9")),
         case("padded-mac", gw, suffix="="),
-        case("upper-case-prefix", gw, prefix="HNXRUN1"),
-        case("another-version", gw, prefix="hnxrun2"),
+        case("upper-case-prefix", sealed(claims, prefix="HNXRUN1")),
+        case("another-version", sealed(claims, prefix="hnxrun2")),
         case("four-parts", gw, suffix=".x"),
         case("trailing-newline", gw, suffix="\n"),
         case("not-json", sealed("not json")),
-        case("too-long", gw, suffix="A" * 4096),
         case("spaced-json", sealed(json.dumps(loose, sort_keys=True))),
         case("repeated-claim", sealed(f'{claims[:-1]},"trace_id":"{TRACE_ID}"}}')),
         case("extra-claim", claim(admin=True)),
@@ -166,10 +240,48 @@ def verify_cases() -> list[dict]:
         case("wrong-profile", br, broker, profile="profile:other"),
         case("wrong-trace", gw, trace_id=OTHER_TRACE),
         case("no-trace", gw, trace_id=None),
+        case(
+            "body-with-unused-bits-set", sealed(odd, body_last_char=loose_bits(b64(odd.encode())))
+        ),
+        case("mac-with-unused-bits-set", gw, mac_last_char=loose_bits(mac_text)),
+        case("cost-zero", raw("max_cost_usd", "0")),
+        case("cost-one-millionth", raw("max_cost_usd", "0.000001")),
+        case("cost-a-tenth", raw("max_cost_usd", "0.1")),
+        case("cost-the-largest", raw("max_cost_usd", "1000000000")),
+        case("cost-with-a-zero-fraction", raw("max_cost_usd", "5.0")),
+        case("cost-with-an-exponent", raw("max_cost_usd", "1e-06")),
+        case("cost-with-seven-decimals", raw("max_cost_usd", "0.0000001")),
+        case("cost-above-the-largest", raw("max_cost_usd", "1000000001")),
+        case("no-wrap-up-tools", raw("wrap_up_tools", "[]")),
+        case("no-wrap-up-calls", raw("wrap_up_calls", "0")),
+        case("wrap-up-tools-unsorted", raw("wrap_up_tools", '["recall.ack","finding.file"]')),
+        case("integer-the-largest", raw("max_input_tokens", str(LARGEST))),
+        case("integer-too-large", raw("max_input_tokens", str(LARGEST + 1))),
+        case("non-ascii-claim", field("run_id", "run-\u00e9")),
+        case("escaped-non-ascii-claim", field("run_id", "run-\\u00e9")),
+        case("invisible-claim", field("run_id", "run-\u200b0001")),
+        case("delete-character-claim", field("run_id", "run-\x7f0001")),
+        case("repeated-claim-in-its-place", sealed(claims.replace(twice, f"{twice},{twice}"))),
+        case("repeated-budget", sealed(claims.replace(calls, f"{calls},{calls}"))),
+        case("profile-of-129-characters", claim(profile="profile:" + "a" * 121)),
+        case(
+            "tool-names-over-the-cap",
+            raw(
+                "wrap_up_tools",
+                json.dumps([*LONG_NAMES[:-1], LONG_NAMES[-1] + "a"], separators=(",", ":")),
+            ),
+        ),
+        case(
+            "too-many-tool-names",
+            raw("wrap_up_tools", json.dumps([f"t{i}" for i in range(65)], separators=(",", ":"))),
+        ),
+        case("token-of-4096-characters", longest, **binding),
+        case("token-of-4097-characters", longest, **binding, suffix="A"),
+        case("over-4096-with-a-right-mac", sealed(over, LONG_KID), **binding),
     ]
 
 
-PARTS = ("prefix", "claims", "mac_sha256", "suffix")
+PARTS = ("prefix", "claims", "mac_sha256", "suffix", "body_last_char", "mac_last_char")
 
 
 def answer(case: dict) -> dict:
@@ -211,7 +323,15 @@ def build_tokens() -> dict:
             "The keys in test_keys are test keys, published here; a key is its text's ASCII "
             "bytes. A token is prefix.base64url(claims).base64url(HMAC-SHA256(key, "
             "'prefix.base64url(claims)')), no padding. A vector holds its parts: claims is the "
-            "text to encode, mac_sha256 the MAC in hex, and suffix (when there) is appended. "
+            "text to encode (its UTF-8 bytes), mac_sha256 the MAC in hex, suffix (when there) is "
+            "appended, and body_last_char or mac_last_char (when there) replaces the last "
+            "character of that base64url part before the MAC is computed (body) or written "
+            "(mac). Only the one base64url text of its bytes is accepted, for both parts. The "
+            "claims are ASCII; a token is at most max_token_chars characters, checked before "
+            "anything is decoded. aud, run_id and profile are at most 128 characters, kid and "
+            "key_alias 64; wrap_up_tools is at most 64 distinct names of 1943 characters in all, "
+            "and its order is kept as written (nothing sorts or compares it by order); integers "
+            "are at most 2^53-1; max_cost_usd is 0 to 1000000000 with at most six decimals. "
             "claims is canonical JSON (keys sorted, no "
             "spaces; a whole number of dollars has no fraction, others have no exponent). exp = "
             "deadline + deadline_grace_s; refused when now >= exp or iat > now + max_skew_s. A "
@@ -265,7 +385,24 @@ REFUSED = {
     "four-parts": "malformed",
     "trailing-newline": "malformed",
     "not-json": "malformed",
-    "too-long": "malformed",
+    "body-with-unused-bits-set": "malformed",
+    "mac-with-unused-bits-set": "bad-mac",
+    "cost-with-a-zero-fraction": "not-canonical",
+    "cost-with-an-exponent": "not-canonical",
+    "cost-with-seven-decimals": "bad-claims",
+    "cost-above-the-largest": "bad-claims",
+    "integer-too-large": "bad-claims",
+    "non-ascii-claim": "malformed",
+    "escaped-non-ascii-claim": "bad-claims",
+    "invisible-claim": "malformed",
+    "delete-character-claim": "bad-claims",
+    "repeated-claim-in-its-place": "not-canonical",
+    "repeated-budget": "not-canonical",
+    "profile-of-129-characters": "bad-claims",
+    "tool-names-over-the-cap": "bad-claims",
+    "too-many-tool-names": "bad-claims",
+    "token-of-4097-characters": "malformed",
+    "over-4096-with-a-right-mac": "malformed",
     "spaced-json": "not-canonical",
     "repeated-claim": "not-canonical",
     "extra-claim": "bad-claims",
@@ -337,6 +474,34 @@ def refusal(case: dict) -> BaseException | None:
     except trace.TraceError as exc:
         return exc
     return None
+
+
+@pytest.mark.parametrize(
+    ("now", "code"),
+    [(float("nan"), "expired"), (float("inf"), "expired"), (float("-inf"), "not-yet-valid")],
+)
+def test_a_clock_that_is_no_time_accepts_no_token(now, code):
+    with pytest.raises(trace.TraceError) as refused:
+        trace.verify_run_token(
+            mint("gateway"), keys=keys(), audience=GATEWAY, now=now, trace_id=TRACE_ID, **ALIAS
+        )
+    assert refused.value.code == code
+
+
+def test_every_case_that_is_not_about_the_mac_carries_a_right_one():
+    about_the_mac = {
+        "tampered-claim",
+        "tampered-mac",
+        "another-keys-mac",
+        "mac-with-unused-bits-set",
+    }
+    for c in verify_cases():
+        prefix, body, mac = compose(c).removesuffix(c.get("suffix", "")).split(".")
+        signed = f"{prefix}.{body}".encode("ascii")
+        named = re.search(r'"kid":"([^"]*)"', c["claims"])
+        kid = named[1] if named and named[1] in KEYS else "test-1"
+        right = b64(hmac.new(keys()[kid], signed, hashlib.sha256).digest())
+        assert (mac == right) == (c["name"] not in about_the_mac), c["name"]
 
 
 def test_no_key_and_no_token_is_in_an_error_or_its_context():

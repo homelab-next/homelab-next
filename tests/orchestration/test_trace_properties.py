@@ -16,13 +16,12 @@ from hypothesis import strategies as st
 
 from homelabnext.orchestration import trace
 from tests.hypothesis_profiles import PROFILE
-from tests.orchestration.test_trace_vectors import compose
+from tests.orchestration.test_trace_vectors import PARTS, compose
 
 FIXTURES = Path(__file__).resolve().parents[2] / "conformance/fixtures"
 CONTEXT = json.loads((FIXTURES / "trace_context_vectors.json").read_text(encoding="utf-8"))
 TOKENS = json.loads((FIXTURES / "run_token_vectors.json").read_text(encoding="utf-8"))
 KEYS = {kid: text.encode("ascii") for kid, text in TOKENS["test_keys"].items()}
-PARTS = ("prefix", "claims", "mac_sha256", "suffix")
 ACCEPTED = [c for c in TOKENS["verify"] if c["expect"]["ok"]]
 
 

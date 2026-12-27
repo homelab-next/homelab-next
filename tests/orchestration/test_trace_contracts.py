@@ -18,6 +18,7 @@ from homelabnext.agent import BudgetError, PartsLibrary, compile_profile
 from homelabnext.agent.compiler import BUDGET_KEYS, _ceiling_excess, check_budgets
 from homelabnext.events.envelope import EventError, validate_event
 from homelabnext.ids import MappingResolver
+from homelabnext.orchestration import trace
 from tests.agent.agent_support import library, spec
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,10 +70,13 @@ def test_a_turn_record_holds_all_five_trace_fields_or_none():
         {"span_id": "0" * 16},
         {"parent_span_id": "run the report"},
         {"trace_verified": "yes"},
+        {"trace_verified": 1},
+        {"trace_verified": 0},
+        {"trace_verified": 1.0},
         {"tool_calls": -1},
         {"tool_calls": ["lake.query"]},
     ],
-    ids=lambda c: "-".join(c),
+    ids=str,
 )
 def test_a_turn_record_refuses_text_and_bad_ids(change):
     assert turn_problems(turn(**TRACED) | change)
@@ -197,3 +201,60 @@ def test_an_export_line_takes_a_traced_turn_and_only_a_whole_one():
     half = turn(**TRACED)
     del half["span_id"]
     assert not check.is_valid(half)
+
+
+def test_a_float_ceiling_on_the_four_budgets_still_holds_an_integer_below_it():
+    assert compile_profile(spec(), library())["digest"] == FIXTURE_DIGEST
+    s = spec()
+    s["ceiling"]["budgets"]["max_runtime_s"] = 900.0
+    assert compile_profile(s, library())["budgets"]["max_runtime_s"] == 600
+    assert check_budgets(s["budgets"], {"max_runtime_s": 900.0}) == []
+    assert check_budgets(s["budgets"], {"max_runtime_s": 599.5})
+    outer = {"mcp": [], "capabilities": [], "tier": "read", "budgets": {"max_runtime_s": 900.0}}
+    assert _ceiling_excess(outer | {"budgets": {"max_runtime_s": 600}}, outer) == []
+
+
+def longest_names(extra: int = 0) -> list[str]:
+    """64 names of 1943 characters in all, the most a profile may state, and ``extra`` more."""
+    names = [f"t{i:02d}" + "a" * 27 for i in range(63)]
+    return [*names, "t63" + "a" * (1943 - 63 * 30 - 3 + extra)]
+
+
+def test_the_largest_profile_the_compiler_accepts_can_be_minted():
+    most = 2**53 - 1
+    budgets = dict.fromkeys(BUDGET_KEYS, most) | {
+        "max_cost_usd": 999_999_999.999999,
+        "wrap_up_calls": most,
+        "wrap_up_tools": longest_names(),
+    }
+    s = spec()
+    s["id"] = "profile:" + "a" * 64  # the longest the compiler takes
+    s["budgets"] = budgets
+    s["ceiling"]["budgets"] = {k: v for k, v in budgets.items() if k != "wrap_up_tools"}
+    profile = compile_profile(s, library())
+    token = trace.mint_run_token(
+        key=b"TEST ONLY key for the largest token",
+        kid="k" * 64,
+        aud="svc:" + "a" * 124,
+        key_alias="a" * 64,
+        trace_id=TRACED["trace_id"],
+        run_id="r" * 128,
+        profile=profile["id"],
+        budgets=profile["budgets"],
+        now=most - 100,
+        deadline=most - 60,
+    )
+    assert len(token) <= trace.MAX_TOKEN_CHARS
+
+
+@pytest.mark.parametrize(
+    "tools", [longest_names(1), [f"t{i}" for i in range(65)]], ids=["characters", "names"]
+)
+def test_more_tool_names_than_a_token_holds_are_refused_by_the_compiler(tools):
+    with pytest.raises(BudgetError, match="wrap_up_tools"):
+        with_budgets({"wrap_up_tools": tools})
+
+
+def test_a_wrap_up_count_no_token_carries_is_refused():
+    with pytest.raises(BudgetError, match="wrap_up_calls"):
+        with_budgets({"wrap_up_calls": 2**53})

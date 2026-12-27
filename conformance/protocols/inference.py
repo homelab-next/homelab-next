@@ -341,7 +341,7 @@ def turn_problems(turn: Any) -> list[str]:
         v = turn.get(k)
         if v is not None and not (isinstance(v, str) and rule.fullmatch(v)):
             probs.append(f"{k} is not a trace or span id")
-    if turn.get("trace_verified") not in (None, True, False):
+    if not isinstance(turn.get("trace_verified"), bool | None):
         probs.append("trace_verified is not a boolean or null")
     if not _count(turn.get("tool_calls")):
         probs.append("tool_calls is not a count")

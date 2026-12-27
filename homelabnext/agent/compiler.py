@@ -51,7 +51,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from homelabnext import tlp
+from homelabnext import _wrap_up, tlp
 from homelabnext.grants import TIER_RANK
 from homelabnext.ids import IdError, Resolver, UnresolvedId, parse
 from homelabnext.registry.model_tlp import data_tier_of, tier_disagreement
@@ -386,15 +386,26 @@ def _ceiling_excess(inner: Mapping[str, Any], outer: Mapping[str, Any]) -> list[
 
 def _within(key: str, value: Any, cap: Any) -> bool:
     """Whether the budget ``value`` is of its kind and not above ``cap``."""
-    if _budget_problem(key, value) or _budget_problem(key, cap):
-        return False
-    return set(value) <= set(cap) if key == "wrap_up_tools" else value <= cap
+    if key in BUDGET_KEYS:  # the four: a ceiling of any number, a float too, as before
+        return isinstance(value, int) and not value > cap
+    if key == "wrap_up_tools":  # a ceiling is an allow-list: a token's limits are not its
+        return all(isinstance(v, list) for v in (value, cap)) and set(value) <= set(cap)
+    return not (_budget_problem(key, value) or _budget_problem(key, cap)) and value <= cap
 
 
 def _budget_problem(key: str, v: Any) -> str | None:
     if key == "wrap_up_tools":
-        ok = isinstance(v, list) and all(isinstance(t, str) and t for t in v)
-        return None if ok else f"budgets.{key} must be a list of tool names"
+        ok = (
+            isinstance(v, list)
+            and all(isinstance(t, str) for t in v)
+            and _wrap_up.tools_ok(sorted(set(v)))
+        )
+        if ok:
+            return None
+        return (
+            f"budgets.{key} must be a list of at most {_wrap_up.MAX_NAMES} tool names, "
+            f"{_wrap_up.MAX_CHARS} characters in all"
+        )
     if key == "max_cost_usd":
         # six decimals at most: what a run token carries (homelabnext.orchestration.trace)
         ok = (
@@ -407,6 +418,8 @@ def _budget_problem(key: str, v: Any) -> str | None:
     floor = 0 if key in ("max_tool_calls", "wrap_up_calls") else 1
     if not isinstance(v, int) or isinstance(v, bool) or v < floor:
         return f"budgets.{key} must be an integer >= {floor}"
+    if key == "wrap_up_calls" and v > 2**53 - 1:  # what a run token carries
+        return f"budgets.{key} must be at most 2^53-1"
     return None
 
 

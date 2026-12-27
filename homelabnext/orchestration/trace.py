@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, NamedTuple
 
+from .. import _wrap_up
+
 __all__ = [
     "DEADLINE_GRACE_S",
     "MAX_SKEW_S",
@@ -67,11 +69,12 @@ MISMATCH_CODES = frozenset({"wrong-key-alias", "wrong-profile", "wrong-trace"})
 
 _MAX_INT = 2**53 - 1
 _MAX_COST = 1_000_000_000
-_MAX_TOOLS = 64
 _HEX = frozenset("0123456789abcdef")
 _B64 = re.compile(r"[A-Za-z0-9_-]+")
 _SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 # no pattern admits a character JSON escapes, in any implementation
+#: the longest value of a text claim (with _wrap_up.MAX_CHARS they keep a token within its limit)
+_CLAIM_CHARS = {"aud": 128, "kid": 64, "run_id": 128, "profile": 128, "key_alias": 64}
 _CLAIM_PATTERNS = {
     "aud": re.compile(rf"svc:{_SLUG}"),
     "kid": re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"),
@@ -79,7 +82,6 @@ _CLAIM_PATTERNS = {
     "profile": re.compile(rf"profile:{_SLUG}"),
     "key_alias": re.compile(_SLUG),
 }
-_TOOL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 _REQUIRED_BUDGETS = ("max_input_tokens", "max_output_tokens", "max_runtime_s", "max_tool_calls")
 _OPTIONAL_BUDGETS = ("max_cost_usd", "wrap_up_tools", "wrap_up_calls")
 _REQUIRED_CLAIMS = ("aud", "kid", "trace_id", "run_id", "profile", "budgets", "iat", "exp")
@@ -197,20 +199,16 @@ def _budgets_ok(b: Any) -> bool:
         return False
     if "wrap_up_calls" in b and not _int(b["wrap_up_calls"]):
         return False
-    tools = b.get("wrap_up_tools", [])
-    return (
-        isinstance(tools, list)
-        and len(tools) <= _MAX_TOOLS
-        and all(isinstance(t, str) and _TOOL.fullmatch(t) for t in tools)
-        and len(set(tools)) == len(tools)
-    )
+    return _wrap_up.tools_ok(b.get("wrap_up_tools", []))
 
 
 def _claims_ok(c: Mapping[str, Any]) -> bool:
     if not set(_REQUIRED_CLAIMS) <= set(c) <= {*_REQUIRED_CLAIMS, "key_alias"}:
         return False
     if not all(
-        isinstance(c[k], str) and p.fullmatch(c[k]) for k, p in _CLAIM_PATTERNS.items() if k in c
+        isinstance(c[k], str) and len(c[k]) <= _CLAIM_CHARS[k] and p.fullmatch(c[k])
+        for k, p in _CLAIM_PATTERNS.items()
+        if k in c
     ):
         return False
     return (
@@ -343,9 +341,9 @@ def verify_run_token(
         raise TraceError("wrong-audience")
     if ("key_alias" in claims) != (key_alias is not None):
         raise TraceError("bad-claims")
-    if now >= claims["exp"]:
+    if not now < claims["exp"]:  # refused unless provably inside: a NaN clock compares False
         raise TraceError("expired")
-    if claims["iat"] > now + MAX_SKEW_S:
+    if not claims["iat"] <= now + MAX_SKEW_S:
         raise TraceError("not-yet-valid")
     if key_alias is not None and claims["key_alias"] != key_alias:
         raise TraceError("wrong-key-alias")
