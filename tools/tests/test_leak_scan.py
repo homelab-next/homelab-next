@@ -6,6 +6,8 @@ Planted values are assembled at run time so this file itself stays clean under t
 
 from __future__ import annotations
 
+import random
+import re
 import subprocess
 import sys
 import time
@@ -1468,3 +1470,113 @@ def test_ignored_files_stay_ignored_inside_a_git_hook(tmp_path, monkeypatch):
     (sub / "left.cache").write_text("ignored\n")
     monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
     assert leak_scan._git_files(sub) == [sub / "kept.txt"]
+
+
+# ---- long lines: the linear forms find what the forms they replaced found ------------------------
+#
+# Each pattern below took quadratic time or worse on one long line.  The old form is kept here and
+# both are run over made-up lines: nothing may be found by one and not the other.
+
+_WORD = "tok" + "en"
+_OLD_KEYED = re.compile(
+    r"(?i)(?<![\w.:/-])[\w-]*(?:pass" + "w|sec" + r"ret|" + _WORD + r"(?!iz))[\w-]*(?P<q1>[\"']?)"
+    r"\s*(?::=|[:=])\s*(?P<q>[\"']?)(?P<val>[^\s\"',;)}\]]{6,})"
+)
+_OLD_SUPPRESS = re.compile(
+    r"scrub-allow:[ \t]*(?P<reason>[A-Za-z][A-Za-z0-9 ,;()'_-]{2,79}?)[ \t]*(?:-->|\*/)?[ \t]*$"
+)
+_OLD_TRAIL = re.compile(r"(?:</?[A-Za-z][A-Za-z0-9]*>|[`.!?])+$")
+
+
+def _made_up_lines(pieces: list[str], count: int = 4000):
+    rnd = random.Random(20261227)
+    for _ in range(count):
+        yield "".join(rnd.choice(pieces) for _ in range(rnd.randint(1, 14)))
+
+
+def _spans(matches) -> list:
+    return [(m.span(), m.groupdict()) for m in matches]
+
+
+def _pattern(name: str):
+    return next(p for p in leak_scan.PATTERNS if p.name == name)
+
+
+def test_the_email_search_finds_what_finditer_finds():
+    pieces = [
+        "a",
+        "B1",
+        "é",
+        ".",
+        "+",
+        "-",
+        "_",
+        "@",
+        "@@",
+        "bb.cc",
+        ".co",
+        " ",
+        ":",
+        "x.example.com",
+    ]
+    rule, found = _pattern("email"), 0
+    for line in _made_up_lines(pieces, 20000):
+        new = _spans(rule.matches(line))
+        assert new == _spans(rule.regex.finditer(line)), line
+        found += len(new)
+    assert found > 500  # the lines do hold addresses
+
+
+def test_the_keyed_value_pattern_matches_what_it_matched():
+    pieces = [_WORD, _WORD + "izer", "pass" + "word", "SEC" + "RET", "my", "-", "_", ".", "/", ":",
+              "=", ":=", " ", '"', "'", "Zq8vT2Kp", "4mW9", ",", ")", "x"]  # fmt: skip
+    rule, found = _pattern("keyed-secret"), 0
+    for line in _made_up_lines(pieces, 20000):
+        new = _spans(rule.regex.finditer(line))
+        assert new == _spans(_OLD_KEYED.finditer(line)), line
+        found += len(new)
+    assert found > 500
+
+
+def test_the_marker_and_the_trimmed_value_are_what_they_were():
+    pieces = ["scrub-allow:", " ", "  ", "\t", "a", "ok", "-", "--", ">", "-->", "*/", "*", "(", "é",
+              "a reason here", "x" * 40]  # fmt: skip
+    found = 0
+    for line in _made_up_lines(pieces, 30000):
+        old, new = _OLD_SUPPRESS.search(line), leak_scan.SUPPRESS_RE.search(line)
+        assert (old and (old.span(), old["reason"])) == (new and (new.span(), new["reason"])), line
+        found += bool(new)
+    assert found > 500
+    pieces = ["a", ".", "!", "?", "`", "<b>", "</code>", "<", ">", "/", "<1>", "<a<b>"]
+    for value in _made_up_lines(pieces, 20000):
+        assert leak_scan._trim_trail(value) == _OLD_TRAIL.sub("", value), value
+
+
+def test_the_version_context_is_read_as_over_the_whole_prefix():
+    pieces = ["v", "ver", "version", "oid", " ", "      " * 4, ":", "=", "==", "@", "~", "server",
+              " : ", "x", ".", "-"]  # fmt: skip
+    found = 0
+    for prefix in _made_up_lines(pieces, 20000):
+        old = bool(leak_scan.VERSION_CONTEXT_RE.search(prefix))
+        assert leak_scan._version_before(prefix + "end", len(prefix)) == old, prefix
+        found += old
+    assert found > 500
+
+
+_LONG = {
+    "name characters": lambda n: "a" * n,
+    "key words": lambda n: _WORD * (n // 5),
+    "spaces after a marker": lambda n: "scrub-allow: ab" + " " * n + "x",
+    "dots in a value": lambda n: _WORD + " = " + "." * n + "x",
+    "addresses": lambda n: (dot(8, 8, 4, 5) + " ") * (n // 8),
+    "random strings": lambda n: ("aB3xK9mQ2pL7" + "vN4rT8wY1zC5 ") * (n // 25),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_LONG))
+def test_one_long_line_takes_linear_time(shape):
+    for size in (100_000, 200_000):
+        line = _LONG[shape](size)
+        start = time.monotonic()
+        leak_scan.scan_text(line, "long.txt")
+        assert time.monotonic() - start < 20, size  # under 1 s here; minutes to hours before
