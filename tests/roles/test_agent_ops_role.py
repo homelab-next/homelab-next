@@ -121,7 +121,7 @@ def test_main_installs_and_a_second_run_changes_nothing(host):
         (etc / "profiles", 0o750),
         (etc / "agent-ops.yml", 0o640),
         (etc / "profiles" / "triage.yaml", 0o640),
-        (etc / "secrets.env", 0o600),
+        (etc / "secrets.env", 0o400),
     ):
         assert mode(path) == want, path
         assert (path.owner(), path.group()) == (USER, GROUP), path
@@ -149,16 +149,11 @@ def test_the_secrets_are_in_one_owner_only_file_and_in_no_log(host):
         assert holding == ["secrets.env"]
 
 
-def test_the_secrets_file_is_roots_and_systemd_reads_it(host):
-    installed(host)
-    unit = (host / "units" / "hnx-agent-ops.service").read_text().splitlines()
-    assert f"EnvironmentFile={host}/etc/modules/ops/secrets.env" in unit
+def test_the_secrets_belong_to_the_user_the_checks_run_as():
+    """A module's checks never run as root: with a file of root's they could measure nothing."""
     tasks = yaml.safe_load((Path(ROLE) / "tasks" / "config.yml").read_text())
     args = tasks[0]["ansible.builtin.template"]
-    assert args["owner"] == args["group"] == "{{ agent_ops_root_owner }}"
-    main = yaml.safe_load((Path(ROLE) / "tasks" / "main.yml").read_text())
-    ensure = next(t for t in main if "environment" in t)
-    assert ensure["no_log"] and "ensure-tables" in str(ensure["ansible.builtin.command"])
+    assert (args["owner"], args["mode"]) == ("{{ agent_ops_user }}", "0400")
 
 
 def test_the_unit_is_hardened(host):
@@ -180,7 +175,7 @@ def test_the_unit_is_hardened(host):
         assert line in unit, line
     hidden = next(x for x in unit if x.startswith("InaccessiblePaths="))
     assert "-/etc/hnx-broker " in hidden and "-/run/hnx-broker " in hidden
-    assert not any(x.startswith("ReadWritePaths=") for x in unit)
+    assert not any(x.startswith(("ReadWritePaths=", "EnvironmentFile=")) for x in unit)
     assert f"ExecStart={host}/bin/hnx agent-ops collect --config {host}/etc/modules/ops/agent-ops.yml" in unit  # fmt: skip
     timer = (host / "units" / "hnx-agent-ops.timer").read_text()
     assert "OnCalendar=*-*-* *:0/10:00 UTC" in timer and "OnUnitActiveSec" not in timer

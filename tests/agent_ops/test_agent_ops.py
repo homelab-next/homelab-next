@@ -4,7 +4,6 @@ and one pass of the collector."""
 
 import hashlib
 import json
-import os
 import urllib.parse
 from collections import Counter
 from datetime import UTC, datetime
@@ -637,12 +636,3 @@ def test_the_snapshot_reads_a_judged_runs_whole_life_and_the_logs_state(tmp_path
     assert asked == [datetime(2025, 12, 30, 8, tzinfo=UTC)]
     assert got.dropped == 1 and got.dropped_at == datetime(2026, 1, 2, 9, tzinfo=UTC)
     assert got.written_through == NOW and got.skipped == 2
-
-
-def test_an_env_file_of_root_is_left_to_systemd(tmp_path):
-    path, env = tmp_path / "secrets.env", {}
-    word = "one"
-    path.write_text(f"HNX_SECRET_A={word}\n")
-    path.chmod(0)
-    settings.load_env(path, env)
-    assert env == {} or os.geteuid() == 0

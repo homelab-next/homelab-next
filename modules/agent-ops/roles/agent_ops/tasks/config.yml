@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-# systemd reads it for the unit; the collector's user cannot
-- name: The secrets, readable by root alone
+# the module's checks run as this user too, never as root (homelabnext/invariants/modules.py)
+- name: The secrets, readable by the collector's user alone
   ansible.builtin.template:
     src: secrets.env.j2
     dest: "{{ agent_ops_env_file }}"
-    owner: "{{ agent_ops_root_owner }}"
-    group: "{{ agent_ops_root_owner }}"
-    mode: "0600"
+    owner: "{{ agent_ops_user }}"
+    group: "{{ agent_ops_group }}"
+    mode: "0400"
   no_log: true
 
 - name: The table's schema

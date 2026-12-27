@@ -14,10 +14,6 @@
 - name: Create the namespace and its table (never alters an existing one)
   ansible.builtin.command:
     argv: "{{ agent_ops_as_service_user + [agent_ops_hnx_bin, 'agent-ops', 'ensure-tables', '--config', agent_ops_config_file] }}"
-  # its secrets by name: the command runs as a user who cannot read the file
-  environment:
-    HNX_SECRET_AGENT_OPS_LAKE_PASSWORD: "{{ lookup('hnx_secret', agent_ops_lake_cred) }}"
-  no_log: true
   changed_when: false
   when: agent_ops_ensure_tables | bool and not ansible_check_mode
 

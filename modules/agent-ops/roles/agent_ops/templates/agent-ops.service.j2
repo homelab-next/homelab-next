@@ -12,8 +12,6 @@ Wants=network-online.target
 Type=oneshot
 User={{ agent_ops_user }}
 Group={{ agent_ops_group }}
-# root's file, read by systemd before the service's user takes over
-EnvironmentFile={{ agent_ops_env_file }}
 # the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
 ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ agent_ops_last_run_dir }} --group {{ agent_ops_last_run_group }} --job timer:agent_ops/agent-ops --unit %n --calendar "{{ agent_ops_oncalendar }}" --delay 60
 ExecStart={{ agent_ops_hnx_bin }} agent-ops collect --config {{ agent_ops_config_file }}
