@@ -18,32 +18,31 @@ from tests.roles.rolerun import fake
 
 
 class Image:
-    """One Dockerfile and the web server it serves with: source package, a binary package of it, the
-    ``ARG`` naming its lowest version, and a version from before that."""
+    """One Dockerfile and the web server it serves with, if that is in the same image: source package,
+    a binary package of it, the ``ARG`` naming its lowest version, and a version from before that."""
 
-    def __init__(self, module: Path, source: str, binary: str, arg: str, old: str):
+    def __init__(self, module: Path, source: str = "", binary: str = "", arg: str = "", old=""):
+        self.name = module.name
         self.text = (module / "image" / "Dockerfile").read_text()
         self.args = dict(re.findall(r"^ARG (\w+)=(\S+)$", self.text, re.M))
         self.source, self.binary, self.old = source, binary, old
-        self.web, self.php, self.brotli = (
-            self.args[k] for k in (arg, "PHP_VERSION", "BROTLI_VERSION")
-        )
+        self.web = self.args[arg] if arg else ""
+        self.php, self.brotli = (self.args[k] for k in ("PHP_VERSION", "BROTLI_VERSION"))
 
 
 IMAGES = [
-    Image(INTEL, "nginx", "nginx", "NGINX_VERSION", "1.26.3-3+deb13u7"),
+    Image(INTEL),  # its web server is an image of its own
     Image(FEEDS, "apache2", "apache2-bin", "APACHE_VERSION", "2.4.69-1~deb13u1"),
 ]
-pytestmark = [
-    pytest.mark.requires_tool("dpkg"),
-    pytest.mark.parametrize("image", IMAGES, ids=lambda i: i.source),
-]
+pytestmark = pytest.mark.requires_tool("dpkg")
 
 
 def build(image: Image, tmp_path: Path, pending: str = "", php: str = "", **versions: str):
     """Run the script; ``versions`` replaces what the fake package list holds after the upgrade."""
     php = php or image.php.split("-")[0]
-    have = {image.source: image.web, "php8.4": image.php, "brotli": image.brotli, **versions}
+    have = {"php8.4": image.php, "brotli": image.brotli}
+    have |= {image.source: image.web} if image.source else {}
+    have |= versions
     names = {image.source: image.binary, "php8.4": "php8.4-cli", "brotli": "libbrotli1"}
     listing = "".join(f"{s} {names[s]} {v} installed\n" for s, v in have.items() if v)
     bindir = tmp_path / "bin"
@@ -65,6 +64,7 @@ def build(image: Image, tmp_path: Path, pending: str = "", php: str = "", **vers
     return r, log.read_text().splitlines()
 
 
+@pytest.mark.parametrize("image", IMAGES, ids=lambda i: i.name)
 def test_every_package_is_upgraded_and_a_fixed_image_passes(image, tmp_path):
     r, apt = build(image, tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -72,7 +72,15 @@ def test_every_package_is_upgraded_and_a_fixed_image_passes(image, tmp_path):
     assert apt[1].startswith("upgrade -y --with-new-pkgs ")
 
 
-@pytest.mark.parametrize("case", ["web", "no-web", "brotli", "php", "php-v", "pending"])
+CASES = [
+    pytest.param(image, case, id=f"{image.name}-{case}")
+    for image in IMAGES
+    for case in ("web", "no-web", "brotli", "php", "php-v", "pending")
+    if image.source or case not in ("web", "no-web")
+]
+
+
+@pytest.mark.parametrize(("image", "case"), CASES)
 def test_an_image_without_a_fix_is_refused(image, tmp_path, case):
     over, said = {
         "web": ({image.source: image.old}, f"{image.binary} is {image.old}, below"),

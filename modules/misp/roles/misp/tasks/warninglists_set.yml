@@ -3,7 +3,7 @@
 # nothing ({"saved": false, ...}), so the body says whether it did.
 - name: Ask the API to switch the lists
   ansible.builtin.command:
-    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, misp-core, sh, -c, "{{ misp_api_stdin_script }}"]
+    argv: [docker, compose, -f, "{{ misp_dir }}/docker-compose.yml", exec, -T, -e, HNX_PATH, "{{ misp_web_service }}", sh, -c, "{{ misp_api_stdin_script }}"]
     stdin: "{{ lookup('hnx_secret', misp_admin_key_ref) }}\n{{ {'id': misp_wl_set.ids, 'enabled': misp_wl_set.enabled} | to_json }}"
     expand_argument_vars: false
   environment:

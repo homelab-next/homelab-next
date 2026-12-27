@@ -1,19 +1,74 @@
 # SPDX-License-Identifier: Apache-2.0
-# The internal-CA certificate and key the site gave (both or neither), written to ssl/ where the
-# application's web server reads cert.pem and key.pem. Without them the image makes a self-signed
-# pair on its first start. The key is root's, 0600 (the web server's master reads it as root).
+# The certificate and key the web server reads, in ssl/ (cert.pem, key.pem): the internal-CA pair the
+# site gave (both or neither), else the pair already there (an older image made one on its first
+# start), else a self-signed one made here (the web server's image makes none and does not start
+# without one for an https base URL). The web server runs as an unprivileged user: it reads the key
+# through its group, never through the world bits.
+- name: Look at what is at the certificate and key
+  ansible.builtin.stat:
+    path: "{{ misp_data_root }}/ssl/{{ item }}"
+    follow: false
+  loop: [cert.pem, key.pem]
+  register: misp_tls_there
+
+- name: Refuse a certificate or key that is not a plain file
+  ansible.builtin.assert:
+    that: not item.stat.exists or item.stat.isreg
+    fail_msg: "misp: {{ misp_data_root }}/ssl/{{ item.item }} is not a regular file; move it away"
+  loop: "{{ misp_tls_there.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Hold the certificate directory to root and the web server's group
+  ansible.builtin.file:
+    path: "{{ misp_data_root }}/ssl"
+    state: directory
+    owner: "{{ misp_owner }}"
+    group: "{{ misp_web_gid }}"
+    mode: "0750"
+
 - name: Write the certificate and its key
   ansible.builtin.copy:
     dest: "{{ misp_data_root }}/ssl/{{ item.name }}"
     content: "{{ lookup('hnx_secret', item.ref) | trim }}\n"
     owner: "{{ misp_owner }}"
-    group: "{{ misp_group }}"
+    group: "{{ misp_web_gid }}"
     mode: "{{ item.mode }}"
   loop:
     - {name: cert.pem, ref: "{{ misp_tls_cert_ref }}", mode: "0644"}
-    - {name: key.pem, ref: "{{ misp_tls_key_ref }}", mode: "0600"}
+    - {name: key.pem, ref: "{{ misp_tls_key_ref }}", mode: "0640"}
   loop_control:
     label: "{{ item.name }}"
   register: misp_tls_files
   no_log: true
   when: misp_tls_refs | length > 0
+
+- name: Make a self-signed pair when there is none
+  ansible.builtin.command:
+    argv: [openssl, req, -x509, -newkey, "rsa:4096", -nodes, -days, "3650", -subj, "/CN={{ misp_tls_name }}",
+           -addext, "subjectAltName={{ 'IP' if misp_tls_name is match(misp_ipv4_pattern) else 'DNS' }}:{{ misp_tls_name }}",
+           -keyout, "{{ misp_data_root }}/ssl/key.pem", -out, "{{ misp_data_root }}/ssl/cert.pem"]
+  vars:
+    misp_tls_name: "{{ (misp_base_url | urlsplit('hostname')) if misp_base_url | length > 0 else misp_bind }}"
+  register: misp_tls_made
+  changed_when: true
+  when: >-
+    misp_start | bool and misp_tls_refs | length == 0
+    and misp_tls_there.results | selectattr('stat.exists') | list | length < 2
+
+- name: Give the web server's group the pair that is there
+  ansible.builtin.file:
+    path: "{{ misp_data_root }}/ssl/{{ item.name }}"
+    owner: "{{ misp_owner }}"
+    group: "{{ misp_web_gid }}"
+    mode: "{{ item.mode }}"
+    follow: false
+  loop:
+    - {name: cert.pem, mode: "0644"}
+    - {name: key.pem, mode: "0640"}
+  loop_control:
+    label: "{{ item.name }}"
+  register: misp_tls_perms
+  when: >-
+    misp_tls_refs | length == 0 and (misp_tls_made is changed
+    or misp_tls_there.results | selectattr('stat.exists') | list | length == 2)
