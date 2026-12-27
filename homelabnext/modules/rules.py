@@ -643,7 +643,7 @@ def module_problems(
         criteria = load(mod_dir / e["file"])["criteria"]
         for cr in criteria:
             out += [f"criterion {cr.get('id')}: {p}" for p in criterion_problems(cr, mid, plugins)]
-        allowed = _observable_allowed() if in_public else set()
+        allowed = _observable_allowed(mod_dir) if in_public else set()
         out += observable_problems(criteria, mid, mod_dir, allowed)
     declared = set()
     instances = {r["instance"] for r in caps if r.get("instance")}
@@ -992,12 +992,14 @@ _WORD = r"[A-Za-z0-9_.,:=@%+/-]+"
 _SCRIPT_RUN = re.compile(rf"(?:/opt/hnx/bin/)?hnx +scripts +run +({_WORD})(?: +{_WORD})*")
 
 
-def _observable_allowed() -> set[tuple[str, str]]:
-    """``(criterion id, observable)`` of :data:`OBSERVABLE_ALLOW`; empty outside a checkout."""
-    root = paths.checkout_root()
-    if root is None or not (root / OBSERVABLE_ALLOW).is_file():
+def _observable_allowed(mod_dir: Path) -> set[tuple[str, str]]:
+    """``(criterion id, observable)`` of :data:`OBSERVABLE_ALLOW` in the tree that holds the public
+    module ``mod_dir`` (``<tree>/modules/<id>``), not beside this code: an installed ``hnx`` checks
+    the modules of a checkout it was not imported from."""
+    listed = mod_dir.resolve().parent.parent / OBSERVABLE_ALLOW
+    if not listed.is_file():
         return set()
-    doc = safe_load((root / OBSERVABLE_ALLOW).read_text(encoding="utf-8")) or {}
+    doc = safe_load(listed.read_text(encoding="utf-8")) or {}
     return {(e["id"], e["observable"]) for e in doc.get("allow", [])}
 
 
