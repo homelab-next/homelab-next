@@ -296,6 +296,20 @@ The drill records are kept by application name. Where rows on different hosts na
 `app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
 that green except giving each its own application name.
 
+**Service drills** (ADR-0042 decision 3) restore a dump into a throw-away instance and run the
+capability's suite on it. Only the lab-in-a-box runs one so far (`smoke.sh --service-drill`); no
+real host does. Its record is `services.<row>.service` in the drill records, judged as
+`service:<row>`. The drill's target file comes from the row's conformance target:
+
+```sh
+hnx recovery drills target --registry services.yml --site site.yml --row NAME --target FILE \
+  --endpoint CAPABILITY=URL [--out FILE]
+```
+
+It is refused (exit 1), and nothing is written, when it names an address or name of the live lab,
+a secret that is not in the drill's own store (the
+`drill/` area), or anything it cannot judge.
+
 **Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs these
 daily as criteria: restores proven (F-10), recovery targets met (F-14), export hooks exercised
 (X-07) and dumps current (the recovery half of X-02). Its role `core_recovery` installs them on the
