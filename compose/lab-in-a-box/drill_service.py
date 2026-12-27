@@ -35,7 +35,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -49,6 +48,7 @@ import yaml  # noqa: E402
 
 from homelabnext.recovery import drill_target, service_drill  # noqa: E402
 from homelabnext.registry.model import load  # noqa: E402
+from homelabnext.runs import run_dir  # noqa: E402
 
 ROW = "lake-catalog"
 EXPORT_RUNNER = ROOT / "ansible/roles/compose_app/files/hnx-export-run.py"
@@ -212,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     registry = load(ROOT / "examples" / "services.yml")
     target = yaml.safe_load((HERE / "targets" / f"{ROW}.yml").read_text())
-    work = Path(tempfile.mkdtemp(prefix="hnx-drill-")).resolve()
+    work = run_dir(f"service-drill-{secrets.token_hex(6)}", ROOT).resolve()
     stack = Stack(a.compose, work)
     try:
         record = service_drill.run(
