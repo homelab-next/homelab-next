@@ -64,6 +64,11 @@ type dispatch struct {
 // once on the way out (the claim held then, which a retry may have replaced).
 func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved string) {
 	runID := job.RunID
+	// A stop put this admission back in the queue; a later pass may own the row by now.
+	if errors.Is(context.Cause(ctx), errFleetStopped) {
+		sch.release(reserved, runID)
+		return
+	}
 	if err := sch.cfg.Store.UpdateState(runID, store.StateAdmitted, store.StateRunning); err != nil {
 		sch.release(reserved, runID)
 		sch.logf("queue: run=%s cannot mark running: %v", runID, err)
@@ -95,6 +100,11 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	d, reason := sch.prepare(ctx, job, prof)
 	if reason != "" {
 		sch.failRunning(runID, reason)
+		return
+	}
+	// A stop file set since the last pass: no session starts.
+	if sch.stopped() {
+		sch.cancelForStop(runID)
 		return
 	}
 	// The job's deadline bounds its whole attempt chain, every max_attempts retry included: it
@@ -367,6 +377,10 @@ func (sch *Scheduler) retryGate(ctx context.Context, d *dispatch, reserved *stri
 	if ctx.Err() != nil {
 		return retryStop
 	}
+	if sch.stopped() {
+		sch.cancelForStop(runID)
+		return retryStop
+	}
 	cur, err := sch.cfg.Store.GetJob(runID)
 	if err != nil {
 		sch.logf("queue: run=%s cannot read the job before attempt %d, not retrying: %v", runID, attempt, err)
@@ -512,7 +526,7 @@ func (sch *Scheduler) fail(ctx context.Context, d *dispatch, res *backends.Resul
 			retry = retryOf(job)
 		}
 	}
-	if retry == nil && errors.Is(ctx.Err(), context.Canceled) && !spentSessionBudget(callErr) && attempt <= 1 &&
+	if retry == nil && errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), errFleetStopped) && !spentSessionBudget(callErr) && attempt <= 1 &&
 		job.RetryOfRunID == "" && !sch.identicalQueued(job) {
 		// The controller is shutting down (an operator's cancel moved the row first, so its CAS
 		// below loses and nothing is created): the job ran into no fault of its own. Bounded like

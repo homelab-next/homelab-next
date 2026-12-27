@@ -72,7 +72,7 @@ def test_a_live_controller_declares_admission_and_never_the_fault_hook(controlle
     """Without fault injection the binary's subject declares ``admission`` (its in-flight route)
     and not the hook, so the hook's MUST checks are ``untested``, never skipped."""
     with live_controller(controller_binary, tmp_path / "work") as o:
-        assert o.features == frozenset({"priority", "admission"})
+        assert o.features == frozenset({"priority", "admission", "fleet-stop"})
         with pytest.raises(OrchestrationError, match="fault injection"):
             o.kill("0" * 32)
         with pytest.raises(OrchestrationError, match="fault injection"):

@@ -72,6 +72,12 @@ i. *Local-only jobs* (product feature ``local-only``): ``define(..., local_only=
 j. *Listing runs* (product feature ``list-runs``): ``runs(state=None)`` returns every submitted
    run exactly once (a repeated idempotency key adds none, a retry adds none), each in its
    current state; with ``state`` only the runs in that state.
+k. *Fleet stop* (product feature ``fleet-stop``, ADR-0047 decision 11):
+   :meth:`FleetStop.stop` stops every run at once.  While stopped a submit raises an
+   :class:`OrchestrationError` (the controller's 503 ``fleet_stopped``), nothing is admitted from the queue, and every running run ends
+   ``cancelled`` within ``cancel_grace_s`` with its holds released; queued runs stay queued.
+   A second ``stop`` is no error, and a restart while stopped stays stopped.
+   :meth:`FleetStop.start` ends the stop: queued runs run and submits are accepted again.
 
 ``shadow``, ``constraints`` and ``local-only`` are observed through
 :meth:`OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
@@ -97,6 +103,7 @@ __all__ = [
     "Deadlines",
     "DefineOptions",
     "FaultInjection",
+    "FleetStop",
     "OrchestrationError",
     "OrchestrationFeatures",
     "Orchestrator",
@@ -117,6 +124,9 @@ MAX_CANCEL_GRACE_S = 10.0
 LANES = ("real", "shadow")
 #: where a backend runs (features ``constraints`` and ``local-only``)
 LOCALITIES = ("local", "cloud")
+
+#: members newer than contract 1.0 (ADR-0041)
+SINCE = {"FleetStop.start": "1.1", "FleetStop.stop": "1.1"}
 
 
 class OrchestrationError(Exception):
@@ -267,3 +277,12 @@ class OrchestrationFeatures(Protocol):
 
     def runs(self, state: str | None = None) -> list[RunStatus]:
         """Every submitted run once, in its current state; with ``state``, only those in it."""
+
+
+@runtime_checkable
+class FleetStop(Protocol):
+    """Product feature ``fleet-stop``: every run stopped at once, until ``start``."""
+
+    def stop(self) -> None: ...
+
+    def start(self) -> None: ...

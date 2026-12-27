@@ -173,7 +173,7 @@ Check = Callable[[Mapping[str, Any]], Result]                           # the pl
 imports its package lazily). Current names, in that order: `registry`, `new`, `gen`, `detections`,
 `registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `parley`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
-`site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
+`site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
 `ssh-ca`, `lake`, `brief`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).

@@ -47,3 +47,15 @@
     mode: "0700"
   when: orchestration_runner_kind == 'profile'
   tags: [backup, export, restore, upgrade]
+
+# The fleet stop's directory (ADR-0047 decision 11): root's, and only the directory is managed, so a
+# stop file in it stays through every deploy.
+- name: Create the fleet stop's directory
+  ansible.builtin.file:
+    path: "{{ orchestration_fleet_stop_dir }}"
+    state: directory
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0755"
+  when: orchestration_fleet_stop_dir != ''
+  tags: [backup, export, restore, upgrade]

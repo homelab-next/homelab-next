@@ -1,6 +1,6 @@
 ---
 summary: 'The orchestration controller: adapter, holds, history, gateway calls, optional features, its core in orchestrator/ and the controller binary.'
-summary_of: outline:sha256:3b6a434e9f8b6b93
+summary_of: outline:sha256:2fab3fe452b0e267
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The orchestration controller as the `orchestration` capability
@@ -98,6 +98,55 @@ make orchestration-conformance   # builds orchestrator/cmd/controller, then the 
 
 `tools/orchestration_conformance.py run --controller BIN --work DIR [--check ID] [--strict]` is
 the same without the build; it needs no network beyond loopback.
+
+## Fleet stop
+
+To stop every agent run (ADR-0047 decision 11; only the controller has a stop so far):
+
+1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx/fleet-stop/stop`
+2. Or from your terminal: `hnx fleet stop --config fleet.yml`
+3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
+4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
+5. The gateway and the broker have no stop yet: to cut their traffic too, stop their services by hand.
+
+If the network is gone, open the console of the controller's host and create the stop file as in
+step 1; the controller reads it within a second and needs nothing else.
+
+**While stopped** every submit is refused (503 `fleet_stopped`), nothing is admitted from the
+queue, and every running run is cancelled within its grace with its holds released. Queued runs
+are kept and start after `start`; a run that was admitted and had not started goes back to the
+queue. Reads, cancels and the admin routes keep working.
+
+**Two switches**, and the controller is stopped while either is set: the stop file
+(`fleet_stop_file` in the configuration; the role's `orchestration_fleet_stop_dir`, root's, mode
+0755, never emptied by a deploy and read-only to the unit) and the stop flag in the controller's
+database. Both are read on every submit and on every scheduler pass, at most a second apart. A
+switch that cannot be read, a missing directory of the stop file included, reads as stopped. A
+restart stays stopped. Restoring a database backup taken before a stop restores a clear flag; a
+stop file is not affected.
+
+**Routes.** `POST /admin/fleet/stop` and `GET /admin/fleet` need the `stop` scope (or `admin`);
+`POST /admin/fleet/start` needs `admin`. A `stop` token can never start. With API authentication
+off the two POST routes are refused (403): use the stop file. If the flag cannot be written, the
+stop route answers 500, the running controller stays stopped, and a restart would not: create the
+stop file. `GET /health` is open and reports `fleet_stopped` and `held_by`.
+
+`hnx fleet` reads its points from a YAML file (`--config` or `HNX_FLEET_CONFIG`):
+
+```yaml
+points:
+  controller:
+    url: https://orchestrator.example.com
+    token_env: HNX_FLEET_STOP_TOKEN        # or token_file; scope stop
+    start_token_file: /path/to/admin-token # or start_token_env; scope admin
+```
+
+It exits non-zero unless every listed point reports what was asked, and prints the stop file to
+create by hand for a point it cannot reach. `--scope all` exits non-zero: refusing other services'
+keys is the gateway's part, which is not built.
+
+The stop flag is a new table, so an existing database needs the migration below
+(`orchestration_migrate: true` in the role).
 
 ## Model calls through the gateway
 
@@ -1246,11 +1295,11 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   a note. `api_auth: null` is refused, and a configuration with authentication off says so in a
   notice on every load. Without authentication the API binds loopback only, and every request
   carries an explicit auth-off principal; a request with no principal at all is refused (403) at
-  every route but `/healthz` and `/admin/backend-health`.
+  every route but `/health`, `/healthz` and `/admin/backend-health`.
   Off loopback, bearer tokens travel over plain HTTP unless a TLS proxy terminates in front of the
   controller: put one there. Tokens and scopes are the private
   controller's: `jobs` (one's own jobs), `read` (every caller's job summaries and the queue
-  summary), `status` (the queue summary only), `metrics`, `admin`; `/healthz` and `GET /admin/backend-health` are open, the latter's
+  summary), `status` (the queue summary only), `metrics`, `stop` (see "Fleet stop"), `admin`; `/health`, `/healthz` and `GET /admin/backend-health` are open, the latter's
   error text for an admin token only. The tokens file is opened without following a link and
   without blocking and checked on the open descriptor: a regular file of at most 1 MiB, decoded
   strictly (an unknown key is refused), that no one but the controller or root owns or can write,
@@ -1657,7 +1706,11 @@ local-only moves to a cloud backend that satisfies the job's constraints.
 Each MUST check has a mutant that it catches and no other check catches
 (`orchestration-features` is in `ONLY_ITS_OWN` of `tests/conform_sweeps/test_conform_mutants.py`).
 
-The `orchestrator` adapter declares `priority` and none of the others. The job API takes a
+A sixth, `fleet-stop` (contract 1.1; see "Fleet stop"), adds `stop()` and `start()` and four MUST
+checks: `stopped-fleet-refuses-submits`, `fleet-stop-cancels-running-runs`,
+`fleet-stop-keeps-queued-runs` and `fleet-stop-survives-a-restart`.
+
+The `orchestrator` adapter declares `priority` and `fleet-stop` and none of the others. The job API takes a
 priority from 1 to 100 and admits the lowest number first, then submit order. The adapter sends
 the number it is given and refuses one outside that range. Its `capacity()` reports no limit, so
 the priority check skips there, and no target file binds `orchestration-features`. The claim is

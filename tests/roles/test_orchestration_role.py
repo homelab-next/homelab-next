@@ -104,6 +104,7 @@ def vars_for(tmp: Path, binary: Path, **kw) -> dict:
         "orchestration_install_dir": str(tmp / "opt" / "hnx-orchestration"),
         "orchestration_config_dir": str(tmp / "etc" / "orchestration"),
         "orchestration_data_root": str(tmp / "var" / "orchestration"),
+        "orchestration_fleet_stop_dir": str(tmp / "etc" / "fleet-stop"),
         "orchestration_systemd_dir": str(tmp / "units"),
         "orchestration_manage_accounts": False,
         "orchestration_owner": USER,
@@ -201,6 +202,41 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     assert "EnvironmentFile" not in unit and "Slice=" not in unit
     again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+def test_a_second_run_leaves_a_stopped_fleet_stopped(tmp_path):
+    """The switches by default, nothing stopped by default; a redeploy removes neither the stop file
+    nor the database that holds the stop flag (ADR-0047 decision 11)."""
+    # a stand-in whose check passes and whose db-status says the database is current
+    binary = Path(fake(tmp_path / "controller-src", "import sys\nsys.exit(0)\n"))
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc, var = tmp_path / "etc", tmp_path / "var" / "orchestration"
+    stops = etc / "fleet-stop"
+    assert oct(stops.stat().st_mode & 0o777) == "0o755" and list(stops.iterdir()) == []
+    cfg = yaml.safe_load((etc / "orchestration" / "controller.yaml").read_text())
+    assert cfg["fleet_stop_file"] == str(stops / "stop")
+    unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    assert f"ReadOnlyPaths=-{stops}\n" in unit and str(stops) not in re.sub(
+        r"(?m)^(#|ReadOnlyPaths=).*$", "", unit
+    )
+    (stops / "stop").write_text("")
+    with contextlib.closing(sqlite3.connect(var / "controller.db")) as db, db:
+        db.execute("CREATE TABLE fleet_stop (id INTEGER PRIMARY KEY, since TEXT)")
+        db.execute("INSERT INTO fleet_stop VALUES (1, 'then')")
+    (var / "controller.db").chmod(0o600)
+    before = sha(var / "controller.db")
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout + again.stderr
+    assert (stops / "stop").is_file() and sha(var / "controller.db") == before
+
+
+@pytest.mark.parametrize("inside", ["config_dir", "data_root", "install_dir"])
+def test_a_stop_directory_a_deploy_rewrites_is_refused(tmp_path, binary, inside):
+    v = vars_for(tmp_path, binary)
+    v["orchestration_fleet_stop_dir"] = v[f"orchestration_{inside}"] + "/stop.d"
+    r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
+    assert r.returncode != 0, r.stdout
 
 
 def test_the_unit_joins_the_module_slice_when_the_play_sets_one(tmp_path, binary):

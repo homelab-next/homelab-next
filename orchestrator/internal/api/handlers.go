@@ -212,8 +212,12 @@ func validProfileID(id string) bool {
 	return true
 }
 
-func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.SubmitLimits) http.HandlerFunc {
+func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.SubmitLimits, fleet Fleet) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if fleet != nil && fleet.State().Stopped {
+			refuseStopped(w)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, MaxSubmitBytes)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -288,14 +292,23 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			CreatedAt: time.Now().UTC(), TaskDescription: req.TaskDescription,
 			SubmittedBy: CallerFrom(ctx), RetryOfRunID: req.RetryOfRunID,
 		}
-		if req.RetryOfRunID != "" {
-			err = s.CreateResubmit(j, store.ResubmitCheck{
-				MayAccess: func(submittedBy string) bool { return mayAccessJob(ctx, submittedBy) },
-				Reason:    req.Reason,
-				Limits:    limits,
-			})
-		} else {
-			err = s.CreateSubmit(j, limits)
+		create := func() {
+			if req.RetryOfRunID != "" {
+				err = s.CreateResubmit(j, store.ResubmitCheck{
+					MayAccess: func(submittedBy string) bool { return mayAccessJob(ctx, submittedBy) },
+					Reason:    req.Reason,
+					Limits:    limits,
+				})
+			} else {
+				err = s.CreateSubmit(j, limits)
+			}
+		}
+		// Under the switch: a stop that has returned has no submit still storing its job.
+		if fleet == nil {
+			create()
+		} else if fleet.Unless(create).Stopped {
+			refuseStopped(w)
+			return
 		}
 		var refusal *store.ResubmitRefusal
 		switch {

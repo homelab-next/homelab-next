@@ -30,6 +30,11 @@ orchestration_config_dir: /etc/hnx/orchestration
 # the module's data root on its host (docs/modules/data.md): controller.db (the store, owner-only),
 # runs/ (each session's working directory), usage/ and export/
 orchestration_data_root: /var/lib/hnx-modules/orchestration
+# The fleet stop's local switch (ADR-0047 decision 11; docs/orchestration-controller.md, "Fleet stop"):
+# while anything is at <dir>/stop, or <dir> is missing, the controller is stopped. The directory is
+# root's (0755), outside everything a deploy rewrites; the role creates it and never touches what is in
+# it, and the unit sees it read-only. "": no stop file (only for a rollback to a release without it).
+orchestration_fleet_stop_dir: /etc/hnx/fleet-stop
 orchestration_systemd_dir: /etc/systemd/system
 orchestration_systemctl_cli: systemctl
 orchestration_start: true
@@ -240,7 +245,8 @@ orchestration_findings_check: record
 # --- the job API's callers (token digests only reach the host) ------------------------------------
 # Each reference resolves to one token of at least 32 characters, no whitespace, written to the host
 # only as its sha256. The scopes are the controller's: jobs (one's own jobs), read (every caller's
-# summaries), status (the queue's counts only), metrics (GET /metrics), admin (everything).
+# summaries), status (the queue's counts only), metrics (GET /metrics), stop (stop the fleet and read
+# whether it is stopped, never start it), admin (everything).
 orchestration_admin_ref: secret:orchestration/admin-token
 orchestration_jobs_ref: secret:orchestration/jobs-token
 orchestration_status_ref: secret:orchestration/status-token

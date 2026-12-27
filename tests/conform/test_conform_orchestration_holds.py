@@ -27,7 +27,7 @@ def test_the_fake_offers_every_optional_part_of_the_contract():
     o = FakeOrchestrator()
     assert isinstance(o, Admission) and isinstance(o, Deadlines) and isinstance(o, FaultInjection)
     assert isinstance(o, OrchestrationFeatures)
-    optional = {"priority", "shadow", "constraints", "local-only", "list-runs"}
+    optional = {"priority", "shadow", "constraints", "local-only", "list-runs", "fleet-stop"}
     assert o.features == {"admission", "deadline", "fault-injection", *optional}
     assert o.capacity() == Capacity(2, 0, frozenset())
 

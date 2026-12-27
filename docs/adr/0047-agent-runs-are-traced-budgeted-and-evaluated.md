@@ -6,7 +6,8 @@ build: partly
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
 - **Status:** accepted (by the operator, 2026-12-08; step 1 and step 2's trace and run-token header
-  names are in; the rest of step 2 and steps 3 to 13 are not built yet)
+  names are in; of step 9 the controller's part of the fleet stop is in; the rest of step 2 and of
+  steps 3 to 13 is not built yet)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -669,6 +670,10 @@ gateway detector also on step 4), and may run in parallel with steps 3 to 9.
    and broker, the gateway's stop key, `hnx fleet stop|start|status`, the `fleet-stop` feature of
    each suite, and the CI job `fleet-stop-drill`. Its tests prove decision 11's drill, that an
    agent principal can never start the fleet, and that the stop key cannot start it.
+   *In: the controller's stop file, stop flag, routes (scopes `stop` and `admin`) and `/health`,
+   `hnx fleet` for the controller, and the `fleet-stop` feature of `orchestration-features`. Not in:
+   the gateway and its stop key, the broker, `--scope all`, the drill job and the UPS hook. A run
+   admitted but not started goes back to the queue rather than being cancelled.*
 10. **Task evals.** This step adds `hnx evals run|check`, the graders, the `harness` mode,
     and a suite for every example agent, with `hnx evals check` in `make check`. Its tests prove
     that each grader catches its mutant, that a change to a prompt, a profile, a pin or a fixture
