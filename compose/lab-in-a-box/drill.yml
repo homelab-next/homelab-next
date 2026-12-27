@@ -138,6 +138,8 @@ services:
       LAB_S3_SECRET_KEY: ${LAB_S3_SECRET_KEY:?see .env.example}
     volumes:
       - ./config/trino:/etc/trino:ro
+      # its own port: the drill's loopback is never one the lab publishes
+      - ./config/drill-query.properties:/etc/trino/config.properties:ro
       - drill-query-data:/data/trino
     depends_on:
       drill-init:

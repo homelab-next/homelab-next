@@ -303,12 +303,17 @@ real host does. Its record is `services.<row>.service` in the drill records, jud
 
 ```sh
 hnx recovery drills target --registry services.yml --site site.yml --row NAME --target FILE \
-  --endpoint CAPABILITY=URL [--out FILE]
+  --endpoint CAPABILITY=URL [--drill-port PORT] [--out FILE]
 ```
 
 It is refused (exit 1), and nothing is written, when it names an address or name of the live lab,
 a secret that is not in the drill's own store (the
-`drill/` area), or anything it cannot judge.
+`drill/` area), or anything it cannot judge. Loopback is accepted only on a `--drill-port`, a
+port of the drill instance that neither the registry nor the lab's compose file publishes.
+
+A row with a `recovery` block that was never drilled as a service is a warning in the status
+source, and `--rto` prints it without failing for it: it has no drill that missed an `rto`. A
+record dated in the future fails both.
 
 **Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs these
 daily as criteria: restores proven (F-10), recovery targets met (F-14), export hooks exercised

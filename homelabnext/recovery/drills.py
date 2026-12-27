@@ -171,6 +171,18 @@ def against_registry(
     return out
 
 
+def never_drilled(doc: dict, registry: Any) -> list[str]:
+    """The rows with a ``recovery`` block that hold no service drill record."""
+    from .dumps import entries
+
+    services = doc.get("services") if isinstance(doc.get("services"), dict) else {}
+    return [
+        name
+        for name in sorted({row.name for row, _, _ in entries(registry)})
+        if not (isinstance(services.get(name), dict) and "service" in services[name])
+    ]
+
+
 def check(
     doc: Any,
     now: datetime.datetime,
@@ -269,14 +281,21 @@ def main(
             [g for g in args.require.split(",") if g],
             args.require_export,
         )
+        undrilled: list[str] = []
         for kind, path in (("rto", args.rto), ("export", args.exports)):
             if path:
-                rows += against_registry(doc, model.load(path), kind, now, interval, max_age)
+                registry = model.load(path)
+                rows += against_registry(doc, registry, kind, now, interval, max_age)
+                if kind == "rto":
+                    undrilled = never_drilled(doc, registry)
     except (OSError, ValueError, model.RegistryError) as exc:
         print(f"hnx recovery drills: {exc}", file=sys.stderr)
         return 2
     for item, state, why in rows:
         print(f"{state.upper():4}  {item}: {why}")
+    # no last drill, so no rto it missed: shown, and in neither the count nor the exit code
+    for name in undrilled:
+        print(f"WARN  service:{name}: never drilled as a service (not judged)")
     failed = [r for r in rows if r[1] == "fail" or (args.strict and r[1] == "warn")]
     print(
         f"recovery drills: {'FAIL' if failed else 'ok'} ({len(rows)} rows, {len(failed)} failing)"

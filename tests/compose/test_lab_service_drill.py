@@ -7,13 +7,17 @@ keeps what was restored per project and counts it back. No container runs.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+from homelabnext.recovery import drill_target
 
 ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "compose" / "lab-in-a-box"
@@ -29,9 +33,14 @@ COPIES = {
     "drill-query": "lake-query",
 }
 CONTENT = "row-of-dumped-data"
+_SPEC = importlib.util.spec_from_file_location("lab_drill_service", LAB / "drill_service.py")
+_SERVICE = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_SERVICE)
+ENDPOINTS = _SERVICE.ENDPOINTS
+CATALOG = "http://drill-catalog:8181"  # no-raw-endpoint: allow the drill's own service
 
 FAKE_DOCKER = """
-import json, os, pathlib, sys
+import json, os, pathlib, signal, sys, time
 
 d = pathlib.Path(os.environ["FAKE_DIR"])
 args = sys.argv[1:]
@@ -47,6 +56,11 @@ while args[0] in ("--env-file", "-f", "-p"):
     args = args[2:]
 cmd = args[0]
 line = " ".join(args)
+term = os.environ.get("FAKE_TERM", "")
+if term and term in line:
+    os.kill(os.getppid(), signal.SIGTERM)
+    time.sleep(2)
+    sys.exit(1)
 if fail and fail in line:
     print("error: CONTENT", file=sys.stderr)
     sys.exit(1)
@@ -76,6 +90,9 @@ if cmd == "exec":
     elif "psql" in script:
         sys.stdin.buffer.read()
     elif service == "drill-runner":
+        mount = pathlib.Path(os.environ["LAB_DRILL_DIR"])
+        modes = [p.stat().st_mode & 0o777 for p in (mount, mount / "target.yml")]
+        (d / "modes").write_text(json.dumps(modes))
         print("  [FAIL] write-counts-rows  saw CONTENT")
         sys.exit(int(os.environ.get("FAKE_SUITE", "0")))
 """.replace("CONTENT", CONTENT)
@@ -139,7 +156,7 @@ def test_the_drill_dumps_restores_runs_the_suite_and_tears_down(tmp_path, lab):
     digest = STACK["postgres"]["image"].split("@")[1]
     assert {image for args, image in calls if "up" in args} == {f"postgres@{digest}"}
     suite = done[first("conform run")]
-    assert "HNX_ENDPOINT_LAKE_CATALOG=http://drill-catalog:8181" in suite
+    assert f"HNX_ENDPOINT_LAKE_CATALOG={CATALOG}" in suite
     # one project of its own for everything that is not the dump
     drilled = [a for a, _ in calls if "-p" in a]
     assert len({a[a.index("-p") + 1] for a in drilled}) == 1
@@ -198,3 +215,34 @@ def test_only_the_nightly_runs_the_drill():
     job = jobs["lab-service-drill"]
     assert job["permissions"] == {"contents": "read"}
     assert any("--service-drill" in s.get("run", "") for s in job["steps"])
+
+
+def test_the_runner_can_read_what_is_mounted_into_it(tmp_path, lab):
+    old = os.umask(0o077)
+    try:
+        drill(tmp_path, lab)
+    finally:
+        os.umask(old)
+    assert json.loads((tmp_path / "modes").read_text()) == [0o755, 0o644]
+
+
+def test_a_terminated_drill_removes_what_it_made(tmp_path, lab):
+    p = subprocess.run(
+        [sys.executable, str(LAB / "drill_service.py"), "--report-dir", str(tmp_path / "r"),
+         "--", "docker", "compose"],
+        env={**lab, "FAKE_TERM": "pg_restore"}, capture_output=True, text=True, timeout=90,
+    )  # fmt: skip
+    assert p.returncode == 143, p.stderr
+    done = [json.loads(x)[0] for x in (tmp_path / "calls").read_text().splitlines()]
+    assert any("down" in args for args in done)
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_the_drill_s_query_port_is_one_the_lab_does_not_publish():
+    text = (LAB / "config" / "drill-query.properties").read_text()
+    query = ENDPOINTS["lake-query"].rsplit(":", 1)[1]
+    assert f"http-server.http.port={query}\n" in text
+    assert int(query) not in drill_target.published_ports(LAB / "docker-compose.yml", {})
+    mounted = [v.split(":") for v in DRILL["services"]["drill-query"]["volumes"]]
+    (target,) = [to for source, to, *_ in mounted if source == "./config/drill-query.properties"]
+    assert target.endswith("/config.properties")

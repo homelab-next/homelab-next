@@ -65,6 +65,7 @@ source's error, exactly like a timeout, so one malformed source never touches an
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -710,6 +711,10 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
     a ``failure``), is ``fail``.  An entry that was never verified and has no failure is
     ``unknown`` (the drill has not touched it yet), so an empty record file does not read green.
 
+    ``mapping.rows`` (set by ``hnx status`` from the registry, not a registry key) names the rows with a
+    ``recovery`` block: one with no service record is ``warn``.  A time more than an hour ahead of
+    the hub's clock is ``fail``.
+
     ``value`` is the age in seconds of the last verified drill, so the hub dates the item.
     No dumped content is ever carried, as the records do not carry any; the summary names the
     drill's snapshot and the age against the chosen limits only."""
@@ -747,6 +752,14 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             verified = row.get("last_verified")
             failed = row.get("last_failure")
             fail_t = parse_iso(str(failed)) if isinstance(failed, str) else None
+            times = [fail_t]
+            if isinstance(verified, str):
+                with contextlib.suppress(ValueError):  # an unreadable one is said below
+                    times.append(parse_iso(verified))
+            if any(t is not None and t - now > 3600 for t in times):
+                summary = "the drill record is dated in the future"
+                out.append(Draft(item, "fail", clean_summary(summary)))
+                continue
             if not isinstance(verified, str):
                 if fail_t is not None and row.get("failure"):
                     summary = f"never verified; last failure {age_text(now - fail_t)} ago: {str(row['failure'])[:160]}"
@@ -778,6 +791,11 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             if snap:
                 summary += f"; snapshot {snap}"
             out.append(Draft(item, state, clean_summary(summary), value=max(0, int(age))))
+    # the registry's stateful rows, which the hub puts in ``rows``: one never drilled is shown
+    for name in mapping.get("rows") or ():
+        if name not in nested:
+            item = clean_item(f"service:{name}", "drill")
+            out.append(Draft(item, "warn", "never drilled as a service"))
     return out
 
 

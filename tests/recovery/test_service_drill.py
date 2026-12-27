@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import datetime
 import hashlib
 import importlib.util
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -20,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = load(ROOT / "examples" / "services.yml")
 ADAPTER = "homelabnext.conform.adapters.lake:make_lake"
 NOW = datetime.datetime(2026, 3, 1, 6, 0, tzinfo=datetime.UTC)
-ENDPOINTS = {"lake-catalog": "http://drill-catalog:8181", "lake-query": "http://127.0.0.1:8080"}
+ENDPOINTS = {"lake-catalog": "http://drill-catalog:8181", "lake-query": "http://127.0.0.1:18080"}
 SITE = {
     "zones": [
         {"id": "data", "subnet": "198.51.100.0/25", "gateway": "198.51.100.1"},
@@ -46,8 +49,19 @@ def target(**config):
     }
 
 
-def render(doc=None, endpoints=ENDPOINTS, site=None):
-    return drill_target.render(REGISTRY, "lake-catalog", doc or target(), endpoints, site=site)
+PUBLISHED = drill_target.published_ports(drill_target.LAB_COMPOSE, {})
+
+
+def render(doc=None, endpoints=ENDPOINTS, site=None, registry=REGISTRY, ports=(18080,)):
+    return drill_target.render(
+        registry,
+        "lake-catalog",
+        doc or target(),
+        endpoints,
+        site=site,
+        drill_ports=frozenset(ports),
+        published=PUBLISHED,
+    )
 
 
 # ---------------------------------------------------------------- the target
@@ -62,7 +76,7 @@ def test_the_target_is_re_pointed_at_the_drill():
     }
     assert out.environment == {
         "HNX_ENDPOINT_LAKE_CATALOG": "http://drill-catalog:8181",
-        "HNX_ENDPOINT_LAKE_QUERY": "http://127.0.0.1:8080",
+        "HNX_ENDPOINT_LAKE_QUERY": "http://127.0.0.1:18080",
     }
     restore = {**ENDPOINTS, "lake-catalog": "https://192.0.2.200:8181"}
     assert render(site=SITE, endpoints=restore)
@@ -105,6 +119,10 @@ def test_a_live_or_unjudged_address_is_refused(url):
         {"nested": [{"deep": "198.51.100.130:8000"}]},
         {"warehouse_env": "HNX_SECRET_LAKE_SCRAPER_PASSWORD"},
         {"catalog_client_secret": "hunter-two"},
+        {"endpoint_hint": "https://drill-catalog:443/x"},
+        {"note": "somewhere.example.org"},
+        {"note": "other.example.internal"},
+        {"via": "somewhere.example.org:5432"},
         {"resolver": "x"},
     ],
 )
@@ -148,13 +166,163 @@ def test_the_command_refuses_by_name_and_writes_nothing(tmp_path, capsys):
     path.write_text(yaml.safe_dump(target(host="lake-core")))
     args = ["target", "--registry", str(ROOT / "examples" / "services.yml"), "--no-site"]
     args += ["--row", "lake-catalog", "--target", str(path), "--out", str(tmp_path / "out.yml")]
-    args += [f"--endpoint={k}={v}" for k, v in ENDPOINTS.items()]
+    args += [f"--endpoint={k}={v}" for k, v in ENDPOINTS.items()] + ["--drill-port=18080"]
     assert drills.main(args) == 1
     assert "lake-core" in capsys.readouterr().err and not (tmp_path / "out.yml").exists()
     path.write_text(yaml.safe_dump(target()))
     assert drills.main([*args, "--env-out", str(tmp_path / "env")]) == 0
     assert "drill.invalid" in (tmp_path / "out.yml").read_text()
     assert "HNX_ENDPOINT_LAKE_CATALOG=" in (tmp_path / "env").read_text()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "password",
+        "Pass-Word",
+        "passphrase",
+        "pwd",
+        "apikey",
+        "API_KEY",
+        "api-key",
+        "auth",
+        "Authorization",
+        "private_key_file",
+        "access_key_id",
+        "secretName",
+        "bearer",
+        "client_credentials",
+        "session_cookie",
+    ],
+)
+def test_a_setting_named_like_a_credential_holds_no_literal(key):
+    for config in ({key: "hunter-two"}, {key: {"value": "hunter-two"}}, {key: 7}):
+        with pytest.raises(drill_target.Refused, match="not a secret reference"):
+            render(target(**config))
+    assert render(target(**{key: "secret:drill/reader"}))
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["167772161", "0x0a000001", "10.1", "10.0.1", "012.0.0.1", "0xa.0.0.1", 167772161, "10.1:80"],
+)
+def test_an_address_in_a_short_or_numeric_form_is_refused(value):
+    with pytest.raises(drill_target.Refused):
+        render(target(peer=value), site=SITE)
+
+
+def test_a_plain_number_is_no_address():
+    assert render(target(peer="8181", warehouse="1", max_bytes=10**9))
+
+
+def test_a_relative_file_path_is_a_path_and_a_host_is_not():
+    for path in ("config/x.yaml", "x.json", "certs/ca.pem"):
+        assert render(target(x=path)), path
+    bad = ("example.org", "config/example.org", "../x.yaml", "example.org/x.yaml")
+    for value in (*bad, "lake-core/x.yaml", "tcp:x.yaml", "x.example.internal/a.yaml"):
+        with pytest.raises(drill_target.Refused):
+            render(target(x=value))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"features": {"t": "secret:area/live"}},
+        {"features": ["secret:area/live"]},
+        {"features": ["lake-core"]},
+        {"features": "x"},
+        {"versions": ["secret:area/live"]},
+        {"versions": ["192.0.2.1"]},
+        {"versions": [1.0]},
+        {"waive": {"a-check": "see secret:area/live"}},
+        {"waive": ["x"]},
+        {"config": ["x"]},
+    ],
+)
+def test_every_kept_key_is_judged(change):
+    doc = target()
+    doc["capabilities"]["lake-catalog"].update(change)
+    with pytest.raises(drill_target.Refused):
+        render(doc)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "lake:os",
+        "lake:os.system",
+        "lake:make_lake.__globals__",
+        "lake:Path",
+        "lake:nothing",
+        "nothing:make",
+        "../lake:make_lake",
+        "lake.lake:make_lake",
+        "lake:make_lake:x",
+    ],
+)
+def test_only_what_an_adapter_module_defines_is_an_adapter(name):
+    doc = target()
+    doc["capabilities"]["lake-catalog"]["adapter"] = f"homelabnext.conform.adapters.{name}"
+    with pytest.raises(drill_target.Refused, match="adapter"):
+        render(doc)
+
+
+@pytest.mark.parametrize("port", [8181, 8080])
+def test_loopback_on_a_port_the_lab_publishes_is_refused(port):
+    url = f"http://127.0.0.1:{port}"
+    for ports in ((18080,), (18080, port)):
+        with pytest.raises(drill_target.Refused, match="loopback"):
+            render(endpoints={**ENDPOINTS, "lake-catalog": url}, ports=ports)
+        with pytest.raises(drill_target.Refused, match="loopback"):
+            render(target(peer=f"localhost:{port}"), ports=ports)
+
+
+def test_a_port_only_the_compose_file_publishes_is_refused_on_loopback():
+    live = {r.port for r in REGISTRY.sorted_services()}
+    live |= {(r.metrics or {}).get("port") for r in REGISTRY.sorted_services()}
+    port = min(PUBLISHED - live)
+    with pytest.raises(drill_target.Refused, match="the lab publishes"):
+        render(endpoints={**ENDPOINTS, "lake-query": f"http://127.0.0.1:{port}"}, ports=(port,))
+
+
+def test_loopback_needs_the_drill_s_ports():
+    with pytest.raises(drill_target.Refused, match="loopback"):
+        render(ports=())
+    with pytest.raises(drill_target.Refused, match="loopback"):
+        render(target(peer="127.0.0.1"))
+    assert render(target(peer="127.0.0.1:18080"))
+
+
+def test_a_port_the_live_registry_names_is_refused_on_loopback():
+    port = REGISTRY.services["lake-query"].port
+    assert port not in PUBLISHED
+    with pytest.raises(drill_target.Refused, match="the lab publishes"):
+        render(endpoints={**ENDPOINTS, "lake-query": f"http://127.0.0.1:{port}"}, ports=(port,))
+
+
+def test_the_published_ports_follow_the_settings_of_the_lab(tmp_path):
+    compose = tmp_path / "docker-compose.yml"
+    compose.write_text('services:\n  a:\n    ports: ["${B:-192.0.2.1}:${P:-1000}:80"]\n')
+    (tmp_path / ".env").write_text("P=1001\n")
+    assert drill_target.published_ports(compose, {"P": "1002"}) == {1000, 1001, 1002}
+
+
+@pytest.mark.parametrize("address", ["192.0.2.200", "127.0.0.1"])
+def test_a_registry_host_is_live_in_a_restore_zone_and_on_loopback(address):
+    registry = copy.deepcopy(REGISTRY)
+    registry.hosts["other"] = dataclasses.replace(
+        registry.hosts["lake-core"], name="other", address=address
+    )
+    url = f"http://{address}:18080"
+    assert render(site=SITE, endpoints={**ENDPOINTS, "lake-query": url})
+    with pytest.raises(drill_target.Refused, match="registry host other"):
+        render(site=SITE, registry=registry, endpoints={**ENDPOINTS, "lake-query": url})
+
+
+def test_a_name_under_the_live_domain_is_live():
+    url = "http://new.example.internal:8181"
+    with pytest.raises(drill_target.Refused, match=r"a live name under example\.internal"):
+        render(endpoints={**ENDPOINTS, "lake-catalog": url})
 
 
 # ---------------------------------------------------------------- the runner
@@ -287,6 +455,46 @@ def test_a_dump_that_cannot_be_judged_is_not_restored(tmp_path, change, reason):
     assert fake.calls == []
 
 
+def two_dumps(tmp_path, **second):
+    """An export whose job holds two dumps, the second one's facts changed by ``second``."""
+    folder = export_folder(tmp_path)
+    data = b"PGDMP second"
+    (folder / "postgres" / "second.dump").write_bytes(data)
+    with (folder / "listing.sha256").open("a") as fh:
+        fh.write(f"{hashlib.sha256(data).hexdigest()}  postgres/second.dump\n")
+    doc = json.loads((folder / "manifest.json").read_text())
+    job = doc["jobs"]["postgres"]
+    job["files"].append("second.dump")
+    facts = {**job["dumps"]["catalog.dump"], **second}
+    job["dumps"]["second.dump"] = {k: v for k, v in facts.items() if v is not None}
+    (folder / "manifest.json").write_text(json.dumps(doc))
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("second", "reason"),
+    [({"image_digest": "sha256:bbbb"}, "no-digest"), ({"fingerprint": None}, "no-fingerprint")],
+)
+def test_every_dump_of_a_job_is_judged(tmp_path, second, reason):
+    fake = Fake()
+    failed(drill(tmp_path, fake, folder=two_dumps(tmp_path, **second)), reason)
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("change", ["stale", "another app"])
+def test_a_manifest_that_is_not_this_job_s_dump_is_not_restored(tmp_path, change):
+    folder = export_folder(tmp_path)
+    doc = json.loads((folder / "manifest.json").read_text())
+    if change == "stale":
+        doc["jobs"]["postgres"]["stale"] = True
+    else:
+        doc["app"] = "other"
+    (folder / "manifest.json").write_text(json.dumps(doc))
+    fake = Fake()
+    failed(drill(tmp_path, fake, folder=folder), "no-dump")
+    assert fake.calls == []
+
+
 def test_longer_than_the_rto_fails(tmp_path):
     record = drill(tmp_path, Fake(seconds=4 * 3600 + 1))
     failed(record, "rto-exceeded")
@@ -401,3 +609,87 @@ def test_a_file_that_is_no_records_file_is_left_alone(tmp_path):
     with pytest.raises(ValueError):
         service_drill.save(path, "lake-catalog", {"verified": True})
     assert path.read_text() == "[]"
+
+
+def beside(writer, other):
+    """``writer`` with ``other`` started in a thread just before it, which must wait for it."""
+    thread = threading.Thread(target=other)
+
+    def write(*args, **kwargs):
+        if not thread.ident:
+            thread.start()
+            thread.join(0.5)
+            assert thread.is_alive(), "the second writer did not wait"
+        return writer(*args, **kwargs)
+
+    return write, thread
+
+
+def test_two_drills_that_write_one_file_both_keep_their_record(tmp_path, monkeypatch):
+    path = tmp_path / "drills.json"
+    write, thread = beside(
+        service_drill.atomic_write_text,
+        lambda: service_drill.save(path, "second", {"verified": False}),
+    )
+    monkeypatch.setattr(service_drill, "atomic_write_text", write)
+    service_drill.save(path, "first", {"verified": False})
+    thread.join(30)
+    assert set(json.loads(path.read_text())["services"]) == {"first", "second"}
+
+
+def test_the_image_drill_does_not_lose_a_service_record(tmp_path, monkeypatch):
+    path = tmp_path / "drills.json"
+    script = role_script()
+    read_before = script.load_records(str(path))
+    service_drill.save(path, "first", {"verified": False})
+    write, thread = beside(
+        script.atomic_write, lambda: service_drill.save(path, "second", {"verified": False})
+    )
+    monkeypatch.setattr(script, "atomic_write", write)
+    script.save_records(str(path), read_before)
+    thread.join(30)
+    assert set(json.loads(path.read_text())["services"]) == {"first", "second"}
+
+
+def test_a_record_dated_in_the_future_fails_in_both_readers():
+    record = {"last_verified": "2026-03-02T00:00:00Z", "verified": True}
+    doc = {"guests": {}, "services": {"lake-catalog": {"service": record}}}
+    assert judged(doc)["service:lake-catalog"] == "fail"
+    (d,) = drill_records(doc, {}, NOW.timestamp())
+    assert d.state == "fail" and "future" in d.summary
+
+
+def test_a_stateful_row_that_was_never_drilled_is_shown():
+    stateful = sorted(r.name for r in REGISTRY.sorted_services() if r.recovery)
+    assert "lake-catalog" in stateful
+    empty = {"guests": {}, "services": {}}
+    assert drills.never_drilled(empty, REGISTRY) == stateful
+    record = {"services": {"lake-catalog": {"service": {}}}}
+    assert "lake-catalog" not in drills.never_drilled(record, REGISTRY)
+    (d,) = drill_records({"services": {}}, {"rows": ["lake-catalog"]}, NOW.timestamp())
+    assert (d.item, d.state) == ("service:lake-catalog", "warn") and "never drilled" in d.summary
+
+
+@pytest.mark.parametrize("strict", [[], ["--strict"]])
+def test_the_command_warns_of_a_never_drilled_row_and_does_not_fail_for_it(
+    tmp_path, capsys, strict
+):
+    records = tmp_path / "drills.json"
+    guest = {"last_verified": "2026-02-28T00:00:00Z", "snapshot": "s", "duration_s": 1}
+    records.write_text(json.dumps({"guests": {"guest:g": guest}, "services": {}}))
+    base = ["check", "--records", str(records), "--now", "2026-03-01T06:00:00Z", *strict]
+    doc = yaml.safe_load((ROOT / "examples" / "services.yml").read_text())
+    for row in doc["services"].values():
+        row.pop("recovery", None)
+    entry = {"engine": "sql", "method": "pg-dump", "schedule": "24h", "retain": 14}
+    entry |= {"rto": "1h", "rpo": "24h", "dump": {"app": "a", "job": "postgres"}}
+    doc["services"]["lake-catalog"]["recovery"] = {"catalog-db": entry}
+    registry = tmp_path / "services.yml"
+    registry.write_text(yaml.safe_dump(doc))
+    export = {"kind": "export", "source": "export", "guest": "guest:g", "snapshot": "s"}
+    export["last_verified"] = "2026-02-28T00:00:00Z"
+    records.write_text(json.dumps({"guests": {"guest:g": guest}, "services": {"a": export}}))
+    assert drills.main([*base, "--rto", str(registry)]) == 0
+    out = capsys.readouterr().out
+    assert "WARN  service:lake-catalog: never drilled as a service (not judged)" in out
+    assert drills.main(base) == 0 and "never drilled" not in capsys.readouterr().out
