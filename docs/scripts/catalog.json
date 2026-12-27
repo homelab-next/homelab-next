@@ -3455,6 +3455,9 @@
         "2": "usage error"
       },
       "id": "prompt-egress-vectors",
+      "input_args": [
+        "--file"
+      ],
       "inputs": "the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress; Python's Unicode tables",
       "kind": "check",
       "language": "python",
