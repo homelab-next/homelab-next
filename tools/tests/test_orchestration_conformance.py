@@ -5,6 +5,8 @@ rest on (the runner body's pid file, the adapter's process faults) hold on their
 
 from __future__ import annotations
 
+import hashlib
+import http.server
 import json
 import os
 import re
@@ -12,6 +14,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -262,9 +265,14 @@ def test_the_harness_config_gives_sessions_only_the_pid_directory(tmp_path):
 
     cfg = yaml.safe_load(harness.write_config(tmp_path, 18000).read_text())
     assert cfg["runner"]["env_allowlist"] == ["HNX_CONFORM_PID_DIR"]
-    assert cfg["api_auth"] == {"enabled": False} and cfg["http_addr"].startswith(
-        harness.LOOPBACK + ":"
-    )
+    assert cfg["http_addr"].startswith(harness.LOOPBACK + ":")
+    # the API's authentication is on; the controller gets the digest, and no session the token
+    assert cfg["api_auth"] == {"enabled": True, "tokens_file": str(tmp_path / "api-tokens.yaml")}
+    token = harness.api_token(tmp_path)
+    [caller] = yaml.safe_load((tmp_path / "api-tokens.yaml").read_text())["tokens"]
+    assert caller["sha256"] == hashlib.sha256(token.encode()).hexdigest() and len(token) == 64
+    assert harness.TOKEN_ENV not in cfg["runner"]["env_allowlist"]
+    assert (tmp_path / "api.token").stat().st_mode & 0o077 == 0
     agent = cfg["runner"]["agent"]
     # the agent runner's development launcher, declared unisolated; the body's exit 1 is
     # turn-failed (an integer key, as the controller reads it), and the prompt is a credential
@@ -445,6 +453,8 @@ def test_a_run_whose_stop_fails_says_so_in_one_line(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(harness, "write_config", lambda work, port: None)
     monkeypatch.setattr(harness, "free_port", lambda: 0)
     monkeypatch.setattr(harness, "start", lambda work: (work / "endpoint").write_text("http://x\n"))
+    monkeypatch.setattr(harness, "api_token", lambda work: "a-token")
+    monkeypatch.setattr(harness, "open_api", lambda url: None)
 
     def stuck(work):
         raise RuntimeError("the controller (pid 7) still runs")
@@ -621,7 +631,8 @@ def _probe_api(answers):
     ``answers`` has for that profile's runner."""
     runs = {}
 
-    def api(url, method, path, body=None):
+    def api(url, method, path, body=None, token=""):
+        assert token == "a-token"
         if method == "POST":
             kind = next(k for k, v in harness.MIXED_PROFILES.items() if v == body["agent_key"])
             assert body["task_description"].startswith("hnx-conform-probe:")
@@ -642,7 +653,7 @@ def test_the_mixed_probe_fails_on_the_wrong_runner_an_overlap_or_a_failed_job(mo
         "agent": ("done", {"runner": "agent", "overlap": False}),
     }
     monkeypatch.setattr(harness, "_api", _probe_api(good))
-    assert harness.mixed_probe("http://controller.invalid", 0, 5) == []
+    assert harness.mixed_probe("http://controller.invalid", 0, 5, "a-token") == []
     for name, change, said in (
         ("the wrong runner", {"exec": ("done", {"runner": "agent", "overlap": False})}, "run by"),
         ("both at once", {"agent": ("done", {"runner": "agent", "overlap": True})}, "while"),
@@ -650,7 +661,7 @@ def test_the_mixed_probe_fails_on_the_wrong_runner_an_overlap_or_a_failed_job(mo
         ("no answer", {"agent": ("done", None)}, "run by None"),
     ):
         monkeypatch.setattr(harness, "_api", _probe_api({**good, **change}))
-        problems = harness.mixed_probe("http://controller.invalid", 0, 5)
+        problems = harness.mixed_probe("http://controller.invalid", 0, 5, "a-token")
         assert len(problems) == 1 and said in problems[0], (name, problems)
 
 
@@ -682,3 +693,29 @@ def test_the_ci_job_runs_the_suite_on_the_exec_runner_and_on_the_per_profile_sel
     assert "orchestration_conformance.py verdict" in kinds
     assert '"$RUNNER_TEMP/orchestration-$1.json"' in kinds
     assert kinds.lstrip().startswith("set -euo pipefail")
+
+
+@pytest.mark.parametrize(
+    ("status", "wrong"), [(401, None), (403, "not 401"), (200, "was answered")]
+)
+def test_a_controller_that_answers_without_a_token_ends_the_run(status, wrong):
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(status)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    with http.server.HTTPServer((harness.LOOPBACK, 0), Handler) as server:
+        t = threading.Thread(target=server.handle_request)
+        t.start()
+        said = harness.open_api(f"http://{harness.LOOPBACK}:{server.server_address[1]}")
+        t.join(timeout=10)
+    assert seen == [None]
+    assert said is None if wrong is None else wrong in said

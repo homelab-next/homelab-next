@@ -2263,6 +2263,20 @@ def _secrets(**env) -> dict:
         {"image": "registry.example/x/hnx-lab-orchestrator@sha256:" + "0" * 64},
         {"command": ["/bin/sh", "/app/entrypoint.sh"]},
         {"ports": [{"host_ip": "0.0.0.0", "published": "9999", "target": 8088}]},
+        {
+            "image": "jobs:local",
+            "build": {
+                "context": "/src",
+                "dockerfile": "compose/lab-in-a-box/orchestrator/Dockerfile",
+            },
+        },
+        {
+            "build": {
+                "context": "/src/compose/lab-in-a-box/orchestrator",
+                "dockerfile": "Dockerfile",
+            }
+        },
+        {"build": {"context": "/src/compose/lab-in-a-box/orchestrator"}},
     ],
 )
 def test_pass2_finds_a_renamed_controller_by_its_image_entrypoint_or_api_port(tmp_path, marks):

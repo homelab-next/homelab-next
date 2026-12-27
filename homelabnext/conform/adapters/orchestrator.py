@@ -36,8 +36,8 @@ mapping (docs/orchestration-controller.md has the whole table):
   means no route, so the capacity checks skip, and any other answer (a 5xx, a timeout, a ``401``)
   makes the run unmeasured rather than skipped.  Without a limit the suite judges a release by
   the run leaving ``reserved_runs``: ``in_flight`` is a counter shared with any other traffic on
-  the controller, so it is never compared.  With API authentication on, the route needs an admin
-  token, which this adapter does not send.
+  the controller, so it is never compared.  With API authentication on, the route needs a token
+  with the ``admin`` scope beside ``jobs`` (``token_env``).
 * ``submit(..., priority=p)`` (feature ``priority``) -> the job's ``priority`` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with ``ValueError``
   before it is sent, and without one the adapter's own ``priority`` (default 50) is sent.
@@ -83,7 +83,7 @@ from typing import Any
 
 from homelabnext._http import read_bounded, safe_opener, send_json
 
-from ._env import AdapterConfigError, resolve, run_token
+from ._env import AdapterConfigError, env_secret, resolve, run_token
 
 __all__ = ["JOB_MARKER", "Controller", "encode_job", "make"]
 
@@ -339,7 +339,9 @@ class Controller:
         on_close: Callable[[], None] | None = None,
         faults: Any = None,
         cancel_grace_s: float = 10.0,
+        token: Callable[[], str] | None = None,
     ):
+        self._token = token
         self._url = base_url.rstrip("/")
         self._profiles = Path(profiles_dir)
         if not self._profiles.is_dir():
@@ -366,6 +368,8 @@ class Controller:
         req = urllib.request.Request(self._url + path, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", "application/json")
+        if self._token is not None:
+            req.add_header("Authorization", f"Bearer {self._token()}")
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:
                 return resp.status, read_bounded(resp)
@@ -582,9 +586,11 @@ def make(
     poll: float = 0.2,
     wait_floor: float = 60.0,
     fault_injection: bool = False,
+    token_env: str | None = None,
 ) -> Controller:
     """An ``orchestration`` subject on a controller: the one ``HNX_ENDPOINT_<CAPABILITY>`` names,
-    with its profiles directory; with ``fault_injection``, the harness's process faults."""
+    with its profiles directory; with ``fault_injection``, the harness's process faults; with
+    ``token_env``, that variable's value sent as the bearer token of every call."""
     directory = profiles_dir or os.environ.get(PROFILES_ENV)
     if not directory:
         raise AdapterConfigError(
@@ -593,8 +599,9 @@ def make(
         )
     ep = resolve(capability, env_only=True, schemes=("http", "https"))
     subject = Controller(
-        ep.url, profiles_dir=directory, priority=priority, poll=poll, wait_floor=wait_floor
-    )
+        ep.url, profiles_dir=directory, priority=priority, poll=poll, wait_floor=wait_floor,
+        token=None if token_env is None else env_secret(token_env),
+    )  # fmt: skip
     if fault_injection:
         pid_dir, raw = os.environ.get(PID_DIR_ENV), os.environ.get(RESTART_ENV)
         if not pid_dir or not raw:

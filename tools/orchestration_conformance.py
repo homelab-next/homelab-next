@@ -14,7 +14,8 @@
 #     "2": usage error
 """The ``orchestration`` suite against this repository's controller (ADR-0026 stage 2, PR 2.8).
 
-``run`` writes a controller configuration into ``--work`` (authentication off on loopback, the
+``run`` writes a controller configuration into ``--work`` (the API on loopback behind a token made
+for this run, the
 agent runner (``runner.kind: agent``, ADR-0051) with its development launcher, declared
 unisolated, running ``conformance/fakes/orchestration_session_body.py`` as each session's runner
 body, a profiles directory the adapter writes into), starts ``--controller`` and runs ``hnx
@@ -48,14 +49,17 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
+import secrets
 import signal
 import socket
 import stat
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -74,6 +78,8 @@ START_S = 30.0
 #: the gateway the sessions are pinned to: a loopback discard port, since the conformance body
 #: makes no model call (the agent runner needs a pinned gateway all the same)
 GATEWAY_PORT = 9
+#: where the suite finds the run's API token; the controller and its sessions never get it
+TOKEN_ENV = "HNX_ORCHESTRATION_TOKEN"
 
 
 def free_port() -> int:
@@ -98,6 +104,14 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
     key = work / "gateway.key"
     key.write_text("key-conformance\n", encoding="ascii")
     key.chmod(0o600)
+    token = work / "api.token"
+    token.write_text(secrets.token_hex(32) + "\n", encoding="ascii")
+    token.chmod(0o600)
+    digest = hashlib.sha256(api_token(work).encode()).hexdigest()
+    caller = {"caller": "conformance", "sha256": digest, "scopes": ["jobs", "admin"]}
+    tokens = work / "api-tokens.yaml"
+    tokens.write_text(json.dumps({"tokens": [caller]}) + "\n", encoding="ascii")
+    tokens.chmod(0o600)
     agent = {
         "launcher": "development",
         "unisolated": True,
@@ -152,7 +166,7 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
         "profiles_dir": str(work / "profiles"),
         "lessons_disabled": True,
         "prompt_contracts": [],
-        "api_auth": {"enabled": False},
+        "api_auth": {"enabled": True, "tokens_file": str(tokens)},
         "scope": {
             "denied_roots": ["owner"],
             "findings_root": "",
@@ -170,6 +184,10 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
     return path
 
 
+def api_token(work: Path) -> str:
+    return (work / "api.token").read_text(encoding="ascii").strip()
+
+
 def healthy(url: str) -> bool:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
@@ -183,6 +201,7 @@ def start(work: Path) -> int:
     """Start the controller of ``work`` in its own session and wait until it answers."""
     binary = (work / "controller.bin").read_text(encoding="utf-8").strip()
     env = dict(os.environ, HNX_CONFORM_PID_DIR=str(work / "pids"))
+    env.pop(TOKEN_ENV, None)  # a restart is a child of the suite, which has it
     with open(work / "controller.log", "ab") as log:
         proc = subprocess.Popen(
             [binary, "serve", "--config", str(work / "controller.yaml")],
@@ -337,12 +356,13 @@ def linux_only() -> str | None:
     return f"orchestration-conformance: Linux only (pidfd and /proc), not {sys.platform}"
 
 
-def _api(url: str, method: str, path: str, body: dict | None = None) -> dict:
+def _api(url: str, method: str, path: str, body: dict | None = None, token: str = "") -> dict:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(
-        f"{url}{path}", data=data, method=method, headers={"Content-Type": "application/json"}
-    )
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(f"{url}{path}", data=data, method=method, headers=headers)
     with opener.open(req, timeout=10) as resp:
         doc = json.loads(resp.read())
     if not isinstance(doc, dict):
@@ -350,7 +370,22 @@ def _api(url: str, method: str, path: str, body: dict | None = None) -> dict:
     return doc
 
 
-def mixed_probe(url: str, hold_s: float = MIXED_HOLD_S, wait_s: float = MIXED_WAIT_S) -> list[str]:
+def open_api(url: str) -> str | None:
+    """What is wrong when the controller answers a caller without a token, or None: a suite that
+    passes on an open API says nothing about the one every site runs."""
+    try:
+        _api(url, "GET", "/admin/queue-summary")
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return None if exc.code == 401 else f"a call without a token got HTTP {exc.code}, not 401"
+    except (OSError, ValueError) as exc:
+        return f"a call without a token: {type(exc).__name__}: {exc}"
+    return "a call without a token was answered"
+
+
+def mixed_probe(
+    url: str, hold_s: float = MIXED_HOLD_S, wait_s: float = MIXED_WAIT_S, token: str = ""
+) -> list[str]:
     """The mixed run's own check (``--runner profile``), as a list of problems (empty: passed).
 
     One job for the profile the selection names under ``exec`` and one for the profile it names
@@ -371,6 +406,7 @@ def mixed_probe(url: str, hold_s: float = MIXED_HOLD_S, wait_s: float = MIXED_WA
                 "idempotency_key": f"hnxconf-mixed-{nonce}-{kind}",
                 "task_description": f"hnx-conform-probe:{hold_s}",
             },
+            token,
         )
         runs[kind] = doc.get("run_id")
     problems = []
@@ -378,7 +414,7 @@ def mixed_probe(url: str, hold_s: float = MIXED_HOLD_S, wait_s: float = MIXED_WA
     for kind, run_id in runs.items():
         doc: dict = {}
         while time.monotonic() < deadline:
-            doc = _api(url, "GET", f"/jobs/{run_id}")
+            doc = _api(url, "GET", f"/jobs/{run_id}", token=token)
             if doc.get("state") in ("done", "failed", "cancelled", "budget_killed"):
                 break
             time.sleep(0.2)
@@ -433,9 +469,14 @@ def cmd_run(
     try:
         start(work)
         url = (work / "endpoint").read_text(encoding="ascii").strip()
+        token = api_token(work)
+        if (why := open_api(url)) is not None:
+            print(f"orchestration-conformance: {why}", file=sys.stderr)
+            return 1
         env = dict(
             os.environ,
             HNX_ENDPOINT_ORCHESTRATION=url,
+            **{TOKEN_ENV: token},
             HNX_ORCHESTRATION_PROFILES_DIR=str(work / "profiles"),
             HNX_ORCHESTRATION_PID_DIR=str(work / "pids"),
             HNX_ORCHESTRATION_RESTART=json.dumps(
@@ -462,7 +503,7 @@ def cmd_run(
         rc = subprocess.run(argv, cwd=REPO, env=env, check=False).returncode
         if runner_kind == "profile":
             try:
-                problems = mixed_probe(url)
+                problems = mixed_probe(url, token=token)
             except (OSError, ValueError) as exc:
                 problems = [f"the controller did not answer: {type(exc).__name__}: {exc}"]
             for p in problems:

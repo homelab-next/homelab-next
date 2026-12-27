@@ -1812,8 +1812,8 @@ with the type of the error and *Deny* only; the other cards stay.
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
-`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), and `/item/dispatch`,
-which is listed for ADR-0065 and **answers `405` until it is built**. Every other `POST` is `405`, and a test walks
+`/settings/notify`, `/item/dismiss` and `/item/undo` (with the item store on), and `/item/dispatch`
+(with the sender configured). One that is not configured answers `405`, like every other `POST`; a test walks
 the routes to hold that. A write passes one door, the same code for each: the host guard, the front
 door and an approver group, a canonical username, the same-origin check, a form body of a bounded
 length with exactly the route's fields, then its form token; one access-log line per attempt, a

@@ -471,7 +471,7 @@ Each is a deliberately broken fake (`hnx conform run orchestration --target brok
 The `orchestration` contract on the orchestration controller (`orchestrator/cmd/controller`).
 
 - Target file: [`conformance/targets/orchestration-llm-orchestrator.yml`](../../conformance/targets/orchestration-llm-orchestrator.yml) (target `orchestration-llm-orchestrator`)
-- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False) -> Controller`
+- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None) -> Controller`
 
 <details><summary>Full adapter notes</summary>
 
@@ -512,8 +512,8 @@ mapping (docs/orchestration-controller.md has the whole table):
   means no route, so the capacity checks skip, and any other answer (a 5xx, a timeout, a `401`)
   makes the run unmeasured rather than skipped.  Without a limit the suite judges a release by
   the run leaving `reserved_runs`: `in_flight` is a counter shared with any other traffic on
-  the controller, so it is never compared.  With API authentication on, the route needs an admin
-  token, which this adapter does not send.
+  the controller, so it is never compared.  With API authentication on, the route needs a token
+  with the `admin` scope beside `jobs` (`token_env`).
 * `submit(..., priority=p)` (feature `priority`) -> the job's `priority` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with `ValueError`
   before it is sent, and without one the adapter's own `priority` (default 50) is sent.
@@ -542,8 +542,8 @@ not given and does not retry a failed run itself, so the suite sees what the con
 The `orchestration` contract on the orchestration controller (`orchestrator/cmd/controller`).
 
 - Target file: [`conformance/targets/orchestration-orchestrator.yml`](../../conformance/targets/orchestration-orchestrator.yml) (target `orchestration-orchestrator`)
-- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False) -> Controller`
-- Config in the target: `{wait_floor: 0, fault_injection: true}`
+- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None) -> Controller`
+- Config in the target: `{wait_floor: 0, fault_injection: true, token_env: HNX_ORCHESTRATION_TOKEN}`
 
 <details><summary>Full adapter notes</summary>
 
@@ -584,8 +584,8 @@ mapping (docs/orchestration-controller.md has the whole table):
   means no route, so the capacity checks skip, and any other answer (a 5xx, a timeout, a `401`)
   makes the run unmeasured rather than skipped.  Without a limit the suite judges a release by
   the run leaving `reserved_runs`: `in_flight` is a counter shared with any other traffic on
-  the controller, so it is never compared.  With API authentication on, the route needs an admin
-  token, which this adapter does not send.
+  the controller, so it is never compared.  With API authentication on, the route needs a token
+  with the `admin` scope beside `jobs` (`token_env`).
 * `submit(..., priority=p)` (feature `priority`) -> the job's `priority` (1..100, lowest
   admitted first, then submit order); a value outside that range is refused with `ValueError`
   before it is sent, and without one the adapter's own `priority` (default 50) is sent.
@@ -635,7 +635,7 @@ Provided by (`examples/services.yml`):
    def make(**config) -> Orchestrator: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.orchestrator:make` is `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False) -> Controller`.
+   The factory this repository ships: `homelabnext.conform.adapters.orchestrator:make` is `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None) -> Controller`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; the test hooks `fault-injection` are for fakes; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
