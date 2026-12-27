@@ -1,0 +1,298 @@
+# SPDX-License-Identifier: Apache-2.0
+# The index reader (README, "The index reader"): a service that writes alerts.json and archives.json from the
+# indexer, for a manager release that writes neither. Off by default. Switching it off is in two parts:
+# index_reader_off.yml stops it before the stack changes; the indexer account and the files go here, when the
+# indexer answers.
+- name: Install the index reader
+  when: wazuh_index_reader_enabled | bool
+  block:
+    - name: The runtime release has what the reader imports
+      ansible.builtin.command:
+        argv: ["{{ wazuh_runtime_python }}", -I, -c, "from homelabnext.state import atomic_write_text"]
+      changed_when: false
+      when: not ansible_check_mode
+
+    # root changes owner and mode below in places the reader's and the manager's accounts write in: a link there
+    # would hand them any file of the host
+    - name: Look for links where another account can write
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+        follow: false
+      loop:
+        - {path: "{{ wazuh_index_reader_state_dir }}"}
+        - {path: "{{ wazuh_index_reader_out }}/alerts"}
+        - {path: "{{ wazuh_index_reader_out }}/archives"}
+        - {path: "{{ wazuh_index_reader_out }}/alerts/alerts.json"}
+        - {path: "{{ wazuh_index_reader_out }}/archives/archives.json"}
+        - {path: "{{ wazuh_index_reader_metrics_dir }}"}
+        - {path: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"}
+        # this one is a link of ours, to one place only
+        - path: "{{ wazuh_textfile_dir }}/siem_index_reader.prom"
+          to: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"
+      loop_control:
+        label: "{{ item.path }}"
+      register: wazuh_index_reader_paths
+
+    - name: Refuse a link that root would follow
+      ansible.builtin.assert:
+        that: not (item.stat.islnk | default(false)) or item.stat.lnk_target == item.item.to | default('')
+        fail_msg: >-
+          siem: {{ item.item.path }} is a link to {{ item.stat.lnk_target | default('') }}, where the index
+          reader's role expects a file or folder of its own. Find out who made it, remove it, converge again
+      loop: "{{ wazuh_index_reader_paths.results }}"
+      loop_control:
+        label: "{{ item.item.path }}"
+
+    - name: Create the reader's group
+      ansible.builtin.group:
+        name: "{{ wazuh_index_reader_user }}"
+        system: true
+
+    - name: Create the reader's user (no login, no other group)
+      ansible.builtin.user:
+        name: "{{ wazuh_index_reader_user }}"
+        group: "{{ wazuh_index_reader_user }}"
+        groups: []
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+      register: wazuh_index_reader_login
+
+    - name: Create the reader's directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        # a dry run before the account exists cannot look its name up
+        owner: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed and item.owner != 'root' else item.owner }}"
+        group: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed and item.group != 'root' else item.group }}"
+        mode: "{{ item.mode }}"
+        follow: false
+      loop:
+        - {path: "{{ wazuh_index_reader_libexec }}", owner: root, group: root, mode: "0755"}
+        - {path: "{{ wazuh_index_reader_dir }}", owner: root, group: root, mode: "0700"}
+        - {path: "{{ wazuh_index_reader_out }}/alerts", owner: "{{ wazuh_index_reader_user }}", group: "{{ wazuh_manager_gid }}", mode: "2750"}
+        - {path: "{{ wazuh_index_reader_out }}/archives", owner: "{{ wazuh_index_reader_user }}", group: "{{ wazuh_manager_gid }}", mode: "2750"}
+        - {path: "{{ wazuh_index_reader_state_dir }}", owner: "{{ wazuh_index_reader_user }}", group: "{{ wazuh_index_reader_user }}", mode: "0700"}
+        - {path: "{{ wazuh_index_reader_metrics_dir }}", owner: "{{ wazuh_index_reader_user }}", group: "{{ wazuh_index_reader_user }}", mode: "0755"}
+      loop_control:
+        label: "{{ item.path }}"
+
+    # a switch off handed these away: the position with its lock, then the two files
+    - name: Give the state directory of an earlier run back to the reader
+      ansible.builtin.file:
+        path: "{{ wazuh_index_reader_state_dir }}"
+        state: directory
+        owner: "{{ wazuh_index_reader_user }}"
+        group: "{{ wazuh_index_reader_user }}"
+        recurse: true
+        follow: false
+      when: not ansible_check_mode
+
+    - name: Look for the two files of an earlier run or an earlier manager
+      ansible.builtin.stat:
+        path: "{{ wazuh_index_reader_out }}/{{ item }}/{{ item }}.json"
+      loop: [alerts, archives]
+      register: wazuh_index_reader_old
+
+    - name: Give the two files to the reader, which appends to them
+      ansible.builtin.file:
+        path: "{{ wazuh_index_reader_out }}/{{ item.item }}/{{ item.item }}.json"
+        owner: "{{ wazuh_index_reader_user }}"
+        group: "{{ wazuh_manager_gid }}"
+        mode: "0640"
+        follow: false
+      loop: "{{ wazuh_index_reader_old.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists and not ansible_check_mode
+
+    - name: Install the reader and its account helper (root's)
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ wazuh_index_reader_libexec }}/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - {src: hnx_wazuh_index_reader.py, dest: hnx-wazuh-index-reader}
+        - {src: hnx_wazuh_index_reader_account.py, dest: hnx-wazuh-index-reader-account}
+      loop_control:
+        label: "{{ item.dest }}"
+      register: wazuh_index_reader_scripts
+
+    - name: Read the rule-number map
+      when: wazuh_index_reader_rules_file != ''
+      block:
+        - name: Refuse a map the reader could not use
+          ansible.builtin.assert:
+            that:
+              - wazuh_index_reader_map is mapping
+              - wazuh_index_reader_map.levels is mapping
+              - wazuh_index_reader_map.numbers is mapping
+            fail_msg: >-
+              siem: {{ wazuh_index_reader_rules_file }} is not a rule-number map: a JSON object with the objects
+              "levels" (rule number to level) and "numbers" (rule slug to rule number)
+          vars:
+            wazuh_index_reader_map: "{{ lookup('ansible.builtin.file', wazuh_index_reader_rules_file) | from_json }}"
+
+        - name: Install the rule-number map
+          ansible.builtin.copy:
+            src: "{{ wazuh_index_reader_rules_file }}"
+            dest: "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-rules.json"
+            owner: root
+            group: root
+            mode: "0644"
+          register: wazuh_index_reader_rules
+
+    - name: Remove a rule-number map that is no longer named
+      ansible.builtin.file:
+        path: "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-rules.json"
+        state: absent
+      when: wazuh_index_reader_rules_file == ''
+
+    # the administrator's password goes on standard input; the reader's own is made by the helper, on this host
+    - name: The reader's indexer account (read only)
+      ansible.builtin.command:
+        argv:
+          - "{{ wazuh_runtime_python }}"
+          - -I
+          - "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-account"
+          - ensure
+          - --reader={{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader
+          - --url={{ wazuh_index_reader_url }}
+          - --connect={{ wazuh_bind }}
+          - --admin-user={{ wazuh_indexer_user }}
+          - --ca-file={{ wazuh_data_root }}/certs/root-ca.pem
+          - --auth-file={{ wazuh_index_reader_dir }}/indexer-auth
+        stdin: "{{ lookup('hnx_secret', wazuh_indexer_admin_ref) }}"
+      register: wazuh_index_reader_account
+      changed_when: wazuh_index_reader_account.stdout.startswith('changed')
+      failed_when: false
+      no_log: true
+      when: wazuh_start | bool and not ansible_check_mode
+
+    # the helper prints no secret; the task above is kept out of the log for what it is given
+    - name: Refuse to go on without the reader's account
+      ansible.builtin.assert:
+        that: wazuh_index_reader_account.rc | default(1) == 0
+        fail_msg: >-
+          siem: the reader's indexer account could not be made: {{ wazuh_index_reader_account.stderr | default('') }}
+      when: wazuh_start | bool and not ansible_check_mode
+
+    # a reader that never comes up leaves this figure, and the monitoring rule reads it as stopped
+    - name: Make the metrics file the reader writes (counts and times only, so anyone may read it)
+      ansible.builtin.copy:
+        content: |
+          siem_index_reader_checked_timestamp_seconds 0
+        dest: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"
+        owner: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed else wazuh_index_reader_user }}"
+        group: "{{ omit if ansible_check_mode and wazuh_index_reader_login is changed else wazuh_index_reader_user }}"
+        mode: "0644"
+        force: false
+        follow: false
+
+    # the reader replaces its file in one move, which it may do in a folder of its own only; the exporter follows the link
+    - name: Show the metrics file to the node exporter
+      ansible.builtin.file:
+        src: "{{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom"
+        dest: "{{ wazuh_textfile_dir }}/siem_index_reader.prom"
+        state: link
+        follow: false
+        force: "{{ ansible_check_mode }}"
+
+    - name: Write the reader's unit
+      ansible.builtin.template:
+        src: hnx-wazuh-index-reader.service.j2
+        dest: "{{ wazuh_unit_dir }}/hnx-wazuh-index-reader.service"
+        owner: root
+        group: root
+        mode: "0644"
+      register: wazuh_index_reader_unit
+
+    - name: Start the reader, anew when anything of it changed
+      when: wazuh_start | bool and not ansible_check_mode
+      block:
+        - name: Reload systemd (unit changed)
+          ansible.builtin.command:
+            argv: [systemctl, daemon-reload]
+          when: wazuh_index_reader_unit is changed
+          changed_when: true
+
+        # a reader that gave up (ten starts in ten minutes) is refused a start until this is said
+        - name: Forget earlier failed starts
+          ansible.builtin.command:
+            argv: [systemctl, reset-failed, hnx-wazuh-index-reader.service]
+          changed_when: false
+          failed_when: false
+
+        - name: Enable and start the reader
+          ansible.builtin.command:
+            argv: [systemctl, enable, --now, hnx-wazuh-index-reader.service]
+          changed_when: wazuh_index_reader_unit is changed
+
+        - name: Restart the reader
+          ansible.builtin.command:
+            argv: [systemctl, restart, hnx-wazuh-index-reader.service]
+          when: >-
+            wazuh_index_reader_unit is changed or wazuh_index_reader_scripts is changed
+            or wazuh_index_reader_rules | default({}) is changed or wazuh_index_reader_account is changed
+          changed_when: true
+
+        # a unit that starts and dies at once counts as started: look again after it has had time to fail
+        - name: Give the reader a moment
+          ansible.builtin.pause:
+            seconds: 10
+
+        - name: The reader stays up
+          ansible.builtin.command:
+            argv: [systemctl, is-active, hnx-wazuh-index-reader.service]
+          changed_when: false
+
+- name: Take back the account and the files of a reader that is switched off
+  when: not (wazuh_index_reader_enabled | bool)
+  block:
+    - name: Is the reader's account helper here
+      ansible.builtin.stat:
+        path: "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-account"
+      register: wazuh_index_reader_helper
+
+    # the helper stays until the account is gone, so a run that could not ask the indexer is made good by a later one
+    - name: Remove the account, then what was needed to remove it
+      when: wazuh_index_reader_helper.stat.exists and wazuh_start | bool and not ansible_check_mode
+      block:
+        - name: Remove the reader's indexer account and its password file
+          ansible.builtin.command:
+            argv:
+              - "{{ wazuh_runtime_python }}"
+              - -I
+              - "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-account"
+              - remove
+              - --reader={{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader
+              - --url={{ wazuh_index_reader_url }}
+              - --connect={{ wazuh_bind }}
+              - --admin-user={{ wazuh_indexer_user }}
+              - --ca-file={{ wazuh_data_root }}/certs/root-ca.pem
+              - --auth-file={{ wazuh_index_reader_dir }}/indexer-auth
+            stdin: "{{ lookup('hnx_secret', wazuh_indexer_admin_ref) }}"
+          register: wazuh_index_reader_gone
+          changed_when: wazuh_index_reader_gone.stdout.startswith('changed')
+          failed_when: false
+          no_log: true
+
+        - name: Refuse to leave the account behind unseen
+          ansible.builtin.assert:
+            that: wazuh_index_reader_gone.rc | default(1) == 0
+            fail_msg: >-
+              siem: the reader is stopped, but its indexer account could not be removed (the indexer has to
+              answer): {{ wazuh_index_reader_gone.stderr | default('') }}
+
+        - name: Remove the programs and the credential's directory
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-account"
+            - "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader"
+            - "{{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-rules.json"
+            - "{{ wazuh_index_reader_dir }}"

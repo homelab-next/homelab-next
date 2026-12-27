@@ -41,7 +41,7 @@ credentials:
   - secret: secret:wazuh/indexer-admin-password
     identity: password
     holder: provider
-    purpose: the indexer's administrator account, used by the manager's indexer connector and the role's security initialisation
+    purpose: the indexer's administrator account, used by the manager's indexer connector, the role's security initialisation and, where the index reader is on, the making of its read-only account
   - secret: secret:wazuh/dashboard-password
     identity: password
     holder: provider
@@ -113,6 +113,10 @@ data:
     import: {formats: [jsonl], via: role:wazuh}
     retention: {days: 30}
 not_state:
+  - {id: index-reader-position, path: /var/lib/hnx-wazuh-index-reader, reason: "the reader's place in the indexer's write numbers; without it the reader reads again what the indexer still holds, which repeats lines and loses none"}
+  - {id: index-reader-alerts, path: /var/lib/hnx-modules/wazuh/manager/logs/alerts, reason: "the alert stream, which the index reader writes again from the indexer (version 5); the hot index is the dataset alert-index"}
+  - {id: index-reader-archives, path: /var/lib/hnx-modules/wazuh/manager/logs/archives, reason: "the archive stream, which the index reader writes again from the indexer (version 5); the log pipeline takes the history to the lake"}
+  - {id: index-reader-metrics, path: /var/lib/hnx-wazuh-index-reader-metrics, reason: "counts and times of the index reader, written anew by each pass"}
   - {id: alert-sender-position, path: /var/lib/hnx-wazuh-alert-sender, reason: "its place in the alert stream and the events intake has not taken yet; without it the sender begins at the end of the stream"}
 lifecycle:
   install: {playbook: playbooks/install.yml}

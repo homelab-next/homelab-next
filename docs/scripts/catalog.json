@@ -4636,6 +4636,44 @@
     },
     {
       "exit": {
+        "0": "stopped on SIGTERM, or --once done",
+        "1": "another reader holds the position; with --once, the indexer did not answer or the monitors' alerts could not be read"
+      },
+      "id": "wazuh-index-reader",
+      "inputs": "--url (the indexer, by its certificate's name), --auth-file, --ca-file, --out DIR, --state FILE, [--connect ADDRESS], [--rules FILE], [--metrics-file FILE], [--limit-mb], [--keep], [--page], [--interval], [--once]; runs under the hnx runtime release's python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-index-reader",
+      "kind": "service",
+      "language": "python",
+      "outputs": "lines in <out>/alerts/alerts.json and <out>/archives/archives.json (renamed past the size limit, the newest kept); the position in the state file; counts and times in the metrics file; journal lines that name indexes and counts, never an event's text",
+      "owner": "platform",
+      "path": "modules/wazuh/roles/wazuh/files/hnx_wazuh_index_reader.py",
+      "purpose": "Read events and findings from a version 5 indexer and write them as 4.x alerts.json and archives.json lines, for a manager release that writes neither file.",
+      "status": "active",
+      "trigger": [
+        "role:wazuh"
+      ]
+    },
+    {
+      "exit": {
+        "0": "done",
+        "1": "the indexer gave an answer that is neither yes nor no"
+      },
+      "id": "wazuh-index-reader-account",
+      "inputs": "ensure|remove --reader PROGRAM --url URL --connect ADDRESS --ca-file FILE --auth-file FILE [--admin-user NAME] [--check]; the administrator's password on standard input; runs under the hnx runtime release's python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-wazuh-index-reader-account",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the reader's password in --auth-file (0600); the last line says what changed, or that nothing did; no password is printed",
+      "owner": "platform",
+      "path": "modules/wazuh/roles/wazuh/files/hnx_wazuh_index_reader_account.py",
+      "purpose": "Make, put back or remove the read-only indexer account of the index reader (a user, a role and their mapping in the security plugin).",
+      "status": "active",
+      "trigger": [
+        "role:wazuh"
+      ]
+    },
+    {
+      "exit": {
         "0": "the metrics were written (a dead daemon is a metric, not a failure)",
         "2": "usage error or an unsafe output path"
       },

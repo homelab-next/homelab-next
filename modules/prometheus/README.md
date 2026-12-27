@@ -507,6 +507,7 @@ host exporter's own temperature sensors and on the families the core role `hardw
 | `ContainerCrashLooping`, `ContainerRestartingRepeatedly`, `ContainerNotRunning`, `ContainerUnhealthy` | container restarts, state and health (see Container alerts below) | | |
 | `SiemAlertDeliveryStalled` | a SIEM alert has waited over 30 minutes for the case store, or delivery is not measured (see SIEM alert delivery below) | 10m / 15m | critical |
 | `SiemAlertSenderStopped` / `SiemAlertSenderRefused` / `SiemAlertSenderLoss` | the SIEM module's alert sender has not read the alert stream for over 10 minutes / it holds an alert the case store refused for good / in the last day it met an unreadable line or lost its place ([wazuh](../wazuh/README.md#the-alert-sender)) | 5m / 0 / 0 | critical / critical / warning |
+| `SiemIndexReader…` (six rules, off by default) | the SIEM module's index reader (see SIEM index reader alerts below) | 0 to 30m | critical / warning |
 | `JobLastRunFailed`, `JobNotRunRecently`, `JobNeverRan` | a scheduled job failed, missed its next run, or never ran (see Scheduled job alerts below) | | warning |
 | `AgentJobFailed` | a job the orchestration controller ran ended failed, by agent (see Dispatched job alerts below) | 0 | warning |
 | `RuntimeServiceOnReplacedRelease` | a service still runs a homelab-next runtime release other than the current one (see Runtime release alerts below) | 10m | critical |
@@ -532,6 +533,23 @@ The SIEM module's liveness timer exports how long its alert webhook's undelivere
   when there is no SIEM series at all for 15 minutes.
 
 The rules do not prove that the SIEM calls the webhook at all, and a webhook that is never run holds nothing.
+
+## SIEM index reader alerts
+
+`prometheus_alert_siem_index_reader: true` (default false; set it where the SIEM module runs its
+[index reader](../wazuh/README.md#the-index-reader)) adds the group `hnx-siem-index-reader`:
+
+| Alert | When | For | Severity |
+|---|---|---|---|
+| `SiemIndexReaderStopped` | no look at the indexer for over 10 minutes, also a reader that never came up, or no series of it at all | 5m | critical |
+| `SiemIndexReaderNoNewEvent` | it looks, but has written no new line for over 15 minutes. A SIEM with no agents will fire this | 5m | critical |
+| `SiemIndexReaderCountingRulesSilent` | the monitors' alerts cannot be read, so every counting rule is silent | 15m | critical |
+| `SiemIndexReaderLost` | in the last day events were deleted unread, or it is not known whether they were | 0 | warning |
+| `SiemIndexReaderIndexerUnanswered` | answers of the indexer keep being missing or partial | 30m | warning |
+| `SiemIndexReaderOddData` | a row without its text, a repeated read, a monitor in error or a failed write, in the last hour or in a new series | 0 | warning |
+
+`SiemIndexReaderStopped` also fires when no reader reports at all: turning the flag on says that one is expected.
+With two readers, one whose file is gone while the other reports is not seen.
 
 ## Container alerts
 

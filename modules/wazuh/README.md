@@ -257,6 +257,65 @@ the totals `..._lines_total`, `..._sent_total`, `..._repeated_total`, `..._unrea
 working and an alert the webhook left behind at the change stays visible. `SiemAlertSenderStopped`, `SiemAlertSenderRefused`
 and `SiemAlertSenderLoss` ([prometheus](../prometheus/README.md)) watch the sender itself.
 
+### The index reader
+
+A version 5 manager writes neither `alerts.json` nor `archives.json`, and the alert sender and the log pipeline read
+both. `wazuh_index_reader_enabled: true` (default false) installs `hnx-wazuh-index-reader.service`, which reads events
+and findings from the indexer and writes the two files again, in the 4.x form, under `manager/logs`.
+
+It runs under the runtime release at `/opt/hnx/current` (role `hnx_runtime`), as the alert sender does.
+
+It is refused unless `wazuh_manager_image` is version 5 or newer: a 4.x manager writes the files itself. It also
+needs `wazuh_network_subnet` and `wazuh_textfile_dir`. **The rest of this module has not been run with a version 5
+image.** This reader was: installed by the role beside a version 5.0.0 stack (2026-12-27), with an unchanged second run and
+one failed login that came through as an alert after about 70 seconds.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `wazuh_index_reader_url` | the guest's address and `wazuh_indexer_port` | the indexer as its certificate names it |
+| `wazuh_index_reader_limit_mb` | 512 | a file past this size is renamed to `<name>-<UTC time>.json` |
+| `wazuh_index_reader_keep` | 8 | renamed files kept per stream; older ones are deleted |
+| `wazuh_index_reader_metrics_dir` | `/var/lib/hnx-wazuh-index-reader-metrics` | its metrics file, linked into `wazuh_textfile_dir` |
+| `wazuh_index_reader_rules_file` | empty | the site's own rule numbers and levels (below) |
+
+- **Account.** Its own Linux user without a login, and an indexer user of the same name that may only read the two
+  streams, the agents' metrics and the monitors' alerts. Its password is made on the guest and kept in a root-only
+  file. The administrator's password is used to make the account, on standard input. The product's own mapping gives
+  every indexer account its assistant role as well; the module leaves that as it is.
+- **Network.** The unit may reach `wazuh_bind` and `wazuh_network_subnet` only. Both are needed: the host rewrites a
+  connection to the published port to the container's address. Setting a subnet on an installed stack recreates its
+  network.
+- **TLS.** The chain and the name are checked against the stack's own CA, without Python's strict RFC 5280 form:
+  that CA carries no key usage extension, and it is never made again.
+- **Position.** It keeps the indexer's write number (`_seq_no`) per shard, saved after the lines are on disk: a
+  crash repeats lines and drops none. Events the indexer deletes before they were read are counted as lost.
+- **Full disk.** A write of lines or position that fails takes its page out of the file again; the reader waits,
+  longer each time up to five minutes, and reads it again. It counts them in `..._write_errors_total`.
+- **Memory.** A page is 2000 events; an answer over 32 MiB is asked for again with half as many.
+- **Links.** The role refuses a link where it would change an owner in a folder another account writes in.
+- **Delay.** Up to five seconds (the indexer's disk sync) plus the two-second interval. Indices that sync every five
+  seconds can lose acknowledged events when the indexer is killed; that is the product's setting, not the reader's.
+- **Size.** A stream takes at most (keep + 1) times the limit plus one page of lines. The alert sender follows the
+  renamed files. A catch-up larger than keep x limit deletes renamed files the log pipeline may not have read, so before
+  switching on with a large backlog raise `wazuh_index_reader_keep`. For the log pipeline set `vector_siem_alerts_file: alerts/alerts*.json` and
+  `vector_siem_archives_file: archives/archives*.json` ([vector](../vector/README.md#the-manager-renames-its-files)).
+- **Counting rules** are monitors in version 5. Name each monitor with the 4.x number first
+  (`900101 many failed logins`) and turn `plugins.alerting.alert_history_enabled` on.
+- **Events the ruleset drops or cannot decode** are not indexed, so not written, unless the space's
+  `index_unclassified_events` and `index_discarded_events` are on. The role does not set them.
+- **Rule numbers.** A finding of a rule tagged `wazuh4.rule.<number>` has that number. The optional file is JSON,
+  `{"levels": {"900101": 10}, "numbers": {"a-rule-slug": "900102"}}`: the 4.x level per number, and the number per
+  Sigma rule slug. Without it five words stand for sixteen levels, and level 10 comes back as 12.
+- **Alerts.** It writes `siem_index_reader_*`; `prometheus_alert_siem_index_reader` turns the six rules on
+  ([prometheus](../prometheus/README.md#siem-index-reader-alerts)). The liveness check and the health hook still call
+  an `alerts.json` not written for `wazuh_alerts_max_age_seconds` stale.
+- **Order at an upgrade.** The reader first, until its first pass is through (`..._complete_pass_timestamp_seconds` above
+  0, no `..._alerts_unavailable_total`), then the alert sender with `wazuh_alert_sender_from_end: true`, so that
+  what the first pass read is not sent.
+- **Switched off**, the reader stops before the stack changes; its unit, programs, password, indexer account and Linux
+  user go. The position and the two files stay, and `alerts/` and `archives/` go to the manager's user. Let the alert
+  sender finish first. The indexer has to answer, or the run stops at the account.
+
 ## Native rules
 
 ADR-0006 decision 4 and ADR-0049 decision 2: a detection is Sigma unless Sigma cannot carry it, and a
