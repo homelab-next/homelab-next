@@ -2,7 +2,7 @@
 summary: Parsers are fuzzed, Go gets CodeQL, cross-language rules share vectors, allowlists grow only by label, security changes get a second model.
 summary_of: outline:sha256:8a785809a505b552
 build: partly
-build_done: 8
+build_done: 9
 build_total: 11
 ---
 # ADR-0048: Verification does not rest on one reviewer
@@ -469,7 +469,7 @@ the steps above; the status line above is unchanged.
 | 1 This ADR | Built: this file and its row in the ADR index |
 | 2 Allowlist ratchet | Built another way: `tools/allowlist_ratchet.py` holds each list to a reviewed count and digest in `tools/allowlist_counts.yml`, and growth is reviewed by a code owner. No `tools/ratchets.yml` and no `allowlist-growth` label |
 | 3 Event id vectors | Built: `conformance/fixtures/event_id_vectors.json` with refusals; `DeriveID` returns `(string, error)` and `events.New` returns `(Event, error)` (`orchestrator/internal/events/events.go`) |
-| 4 Schema validator and gateway vectors | Built: `orchestrator/internal/schematest`, `conformance/fixtures/gateway_config_vectors.json`. Not built: the schema validator half of `FuzzParseConfig` (`orchestrator/internal/gateway/fuzz_test.go`) |
+| 4 Schema validator and gateway vectors | Built: `orchestrator/internal/schematest`, `conformance/fixtures/gateway_config_vectors.json`, and both halves of `FuzzParseConfig` (`orchestrator/internal/gateway/fuzz_test.go`; the schema half 2026-12-27, judging an accepted config as version 1.0, since the reader serves any 1.x). The property found the reader taking an explicit `priority` or `max_context_tokens` of 0, which the schema refuses; fixed the same day |
 | 5 Go fuzz targets, first set | Built: `FuzzCheck`, `FuzzZones`, `FuzzDeriveID`, `FuzzSchemaSubset`, `FuzzJSONScan`, `FuzzSSE`, `FuzzParseConfig` |
 | 6 `safefs` and graph targets | Part: `safefs.FuzzOps`, `pathin.FuzzClipPath`, `trace.FuzzRunToken` and `trace.FuzzTraceparent` are built; `ClipPath` stands once, in `pathin`, and `safefs` and `pathscope` call it. The start-order graph is Python, so its target is a property test (`tests/recovery/test_order_properties.py`). The honeytoken target comes with the code it tests, which does not exist yet |
 | 7 Fuzz CI | Built another way: one workflow, `.github/workflows/fuzz.yml` with `tools/fuzz_targets.py`, for pull requests and nights; it is not a required check |
