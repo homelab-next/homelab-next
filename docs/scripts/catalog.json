@@ -855,6 +855,24 @@
     },
     {
       "exit": {
+        "0": "a line was printed",
+        "1": "bad arguments"
+      },
+      "id": "codemode-health-probe",
+      "inputs": "`ask SOCKET` or `tcp PORT`",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line on stdout (a refusal's reason, `connected`, an errno name or `timeout`)",
+      "owner": "platform",
+      "path": "modules/codemode/roles/codemode/files/probe.py",
+      "purpose": "For module codemode's health hook, say how the runner service answers this user, and whether this user can open a TCP connection to a closed loopback port.",
+      "status": "active",
+      "trigger": [
+        "role:codemode"
+      ]
+    },
+    {
+      "exit": {
         "0": "every component has tests",
         "1": "some component has none or ALLOW is stale"
       },

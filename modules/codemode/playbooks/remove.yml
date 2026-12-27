@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: the inbound keys first (no run can be asked for), then the service and the links, then the
+# files. The firewall table goes last. The accounts are kept (the operator's call).
+- name: Remove the Code Mode sandbox host
+  hosts: mod_codemode_server
+  become: true
+  vars:
+    codemode_logical_id: codemode
+  tasks:
+    - name: Remove the inbound keys
+      ansible.builtin.file:
+        path: /var/lib/hnx-modules/codemode/inbound/.ssh/authorized_keys
+        state: absent
+    - name: Stop and disable the service, the links and the table's unit
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+      loop:
+        - "hnx-{{ codemode_logical_id }}.service"
+        - "{{ codemode_logical_id }}-run-link.socket"
+        - "{{ codemode_logical_id }}-box-link.socket"
+        - "hnx-{{ codemode_logical_id }}-firewall.service"
+      register: codemode_stopped
+      failed_when: codemode_stopped is failed and 'Could not find' not in (codemode_stopped.msg | default(''))
+    - name: Look up the runner's uid (its slice's drop-in is named by it)
+      ansible.builtin.getent:
+        database: passwd
+        key: hnx-codemode
+        fail_key: false
+      register: codemode_passwd
+      no_log: true  # reads getent_passwd (RL011)
+    - name: Remove the slice's limits and let the user manager stop with its sessions
+      when: codemode_passwd.ansible_facts.getent_passwd['hnx-codemode']
+      block:
+        - name: Remove the drop-in
+          ansible.builtin.file:
+            path: "/etc/systemd/system/user-{{ codemode_passwd.ansible_facts.getent_passwd['hnx-codemode'][1] }}.slice.d/50-hnx-codemode.conf"
+            state: absent
+          no_log: true
+        - name: Disable linger
+          ansible.builtin.command:
+            argv: [loginctl, disable-linger, hnx-codemode]
+            removes: /var/lib/systemd/linger/hnx-codemode
+    - name: Remove the units, the drop-ins, the keys, the settings and the journal
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/hnx-{{ codemode_logical_id }}.service"
+        - "/etc/systemd/system/hnx-{{ codemode_logical_id }}-firewall.service"
+        - "/etc/systemd/system/{{ codemode_logical_id }}-run-link.socket"
+        - "/etc/systemd/system/{{ codemode_logical_id }}-run-link@.service"
+        - "/etc/systemd/system/{{ codemode_logical_id }}-box-link.socket"
+        - "/etc/systemd/system/{{ codemode_logical_id }}-box-link@.service"
+        - "/etc/tmpfiles.d/hnx-{{ codemode_logical_id }}.conf"
+        - "/etc/tmpfiles.d/{{ codemode_logical_id }}-run-link.conf"
+        - "/etc/tmpfiles.d/{{ codemode_logical_id }}-box-link.conf"
+        - /etc/ssh/sshd_config.d/50-hnx-codemode.conf
+        - /etc/hnx-modules/codemode
+        - /var/lib/hnx-modules/codemode
+    - name: Drop the table
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, delete, table, inet, "hnx_codemode_{{ codemode_logical_id | replace('-', '_') }}"]
+      register: codemode_dropped
+      changed_when: codemode_dropped.rc == 0
+      failed_when: codemode_dropped.rc != 0 and 'No such file' not in codemode_dropped.stderr
+    - name: Reload systemd and sshd
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+        daemon_reload: true

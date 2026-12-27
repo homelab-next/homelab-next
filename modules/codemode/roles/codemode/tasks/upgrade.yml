@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service is code in the runtime release: prove the installed release has the command and record it.
+# The converge (main) is what follows.
+- block:
+    - name: Validate the inputs
+      ansible.builtin.include_tasks: validate.yml
+    - name: The installed release
+      ansible.builtin.command:
+        argv: ["{{ codemode_hnx_bin }}", --version]
+      register: codemode_release
+      changed_when: false
+      check_mode: false
+    - name: The release answers the service command
+      ansible.builtin.command:
+        argv: ["{{ codemode_hnx_bin }}", codemode, serve, --help]
+      changed_when: false
+      check_mode: false
+    - name: Record the release
+      ansible.builtin.copy:
+        dest: "{{ codemode_config_dir }}/release.json"
+        content: "{{ {'runtime': codemode_release.stdout | trim} | to_nice_json }}\n"
+        owner: "{{ codemode_root_owner }}"
+        group: "{{ codemode_root_owner }}"
+        mode: "0644"
+  tags: [upgrade]

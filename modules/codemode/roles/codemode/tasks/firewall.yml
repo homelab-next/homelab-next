@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# Outbound, by user: the two link users reach the broker host's SSH port and nothing else; the runner
+# (and so every program) and the inbound login open no network connection at all. The service's own
+# relay is on the loopback of its private network namespace, which this table does not see.
+- name: Write the table
+  ansible.builtin.template:
+    src: codemode.nft.j2
+    dest: "{{ codemode_nft_file }}"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+    validate: "{{ (codemode_nft_bin ~ ' -c -f %s') if codemode_systemd_manage | bool else omit }}"
+  register: codemode_nft_written
+
+- name: Write the table's unit
+  ansible.builtin.template:
+    src: codemode-firewall.service.j2
+    dest: "{{ codemode_unit_dir }}/{{ codemode_firewall_unit }}"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+  register: codemode_firewall_unit_file
+
+- name: Enable and start it
+  ansible.builtin.systemd_service:
+    name: "{{ codemode_firewall_unit }}"
+    enabled: true
+    daemon_reload: "{{ codemode_firewall_unit_file is changed }}"
+    state: started
+  when: codemode_systemd_manage | bool and not ansible_check_mode
+
+# the file replaces the table in one transaction: there is no moment without it
+- name: Load a changed table
+  ansible.builtin.command:
+    argv: ["{{ codemode_nft_bin }}", -f, "{{ codemode_nft_file }}"]
+  changed_when: true
+  when: codemode_systemd_manage | bool and codemode_nft_written is changed and not ansible_check_mode

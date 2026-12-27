@@ -34,6 +34,7 @@ tests/modules/test_agent_watch_module.py
 tests/modules/test_audit_trail_module.py
 tests/modules/test_cape_module.py
 tests/modules/test_claims.py
+tests/modules/test_codemode_module.py
 tests/modules/test_dataflow_module.py
 tests/modules/test_egress_policy.py
 tests/modules/test_endpoint_forensics_module.py

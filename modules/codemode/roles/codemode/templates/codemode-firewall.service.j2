@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module codemode, instance {{ codemode_logical_id }}); local changes are overwritten.
+# Loads the table by user. Re-applied whenever nftables.service (re)loads. No ExecStop: stopping this
+# unit never opens anything.
+[Unit]
+Description=Code Mode firewall by user ({{ codemode_logical_id }})
+After=nftables.service
+PartOf=nftables.service
+Before=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ codemode_nft_bin }} -f {{ codemode_nft_file }}
+ExecReload={{ codemode_nft_bin }} -f {{ codemode_nft_file }}
+
+[Install]
+WantedBy=multi-user.target nftables.service

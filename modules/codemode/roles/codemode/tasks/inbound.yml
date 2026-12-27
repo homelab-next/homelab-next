@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# The inbound login: the broker's handler unit signs in with its one key and gets the service's socket,
+# and nothing else. Home, .ssh and the keys are root's, so the login cannot change its own key. With no
+# key (the default) nobody can sign in.
+- name: The inbound home and its .ssh
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0755"
+  loop: ["{{ codemode_inbound_home }}", "{{ codemode_inbound_home }}/.ssh"]
+
+- name: Each key may run the socket relay and nothing else
+  ansible.builtin.template:
+    src: authorized_keys.j2
+    dest: "{{ codemode_inbound_home }}/.ssh/authorized_keys"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+
+- name: The sshd drop-in, tested before it replaces the live file
+  ansible.builtin.template:
+    src: sshd-inbound.conf.j2
+    dest: "{{ codemode_sshd_dropin }}"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+    validate: "{{ codemode_sshd_cli }} -t -f %s"
+  register: codemode_sshd_written
+
+- name: Test the whole sshd configuration with the drop-in in place
+  ansible.builtin.command:
+    argv: ["{{ codemode_sshd_cli }}", -t]
+  changed_when: false
+  check_mode: false  # read-only
+  when: codemode_sshd_written is changed
+
+- name: Reload sshd when the drop-in changed (open sessions stay up)
+  ansible.builtin.systemd_service:
+    name: "{{ codemode_ssh_service }}"
+    state: reloaded
+  when: codemode_sshd_written is changed and codemode_systemd_manage | bool and not ansible_check_mode

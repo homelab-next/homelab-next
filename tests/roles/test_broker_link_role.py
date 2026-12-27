@@ -153,3 +153,20 @@ def test_a_bad_socket_user_is_refused_before_anything_is_written(tmp_path, over)
     r = converge(tmp_path, **over)
     assert r.returncode != 0, over
     assert not (tmp_path / "state").exists()
+
+
+def test_the_sockets_directory_may_be_given_to_another_owner(tmp_path):
+    r = converge(
+        tmp_path,
+        broker_link_socket_user="hnx-agent-one",
+        broker_link_socket_mode="0600",
+        broker_link_socket_dir_owner="root",
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    tmpfiles = (tmp_path / "tmpfiles" / "hnx-test-broker.conf").read_text()
+    assert tmpfiles.startswith(f"d /run/hnx-test-broker 0755 root {GROUP} ")
+
+
+def test_a_bad_directory_owner_is_refused(tmp_path):
+    r = converge(tmp_path, broker_link_socket_dir_owner="Bad Owner")
+    assert r.returncode != 0 and not (tmp_path / "state").exists()

@@ -1,0 +1,74 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module codemode, instance {{ codemode_logical_id }}); local changes are overwritten.
+# The Code Mode runner service. It is NOT yet shown to be an isolation boundary (CM-13 to CM-15).
+[Unit]
+Description=Code Mode runner service ({{ codemode_logical_id }})
+Requires={{ codemode_firewall_unit }} user@{{ codemode_uid }}.service {{ codemode_runner_link }}.socket {{ codemode_sandbox_link }}.socket
+After={{ codemode_firewall_unit }} user@{{ codemode_uid }}.service {{ codemode_runner_link }}.socket {{ codemode_sandbox_link }}.socket
+
+[Service]
+Type=simple
+User={{ codemode_user }}
+Group={{ codemode_group }}
+SupplementaryGroups={{ codemode_inbound_group }}
+# systemd-run --user finds the runner's own manager here
+Environment=XDG_RUNTIME_DIR=/run/user/{{ codemode_uid }}
+Environment=PYTHONUNBUFFERED=1 PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1
+ExecStart={{ codemode_hnx_bin }} codemode serve \
+  --state-dir {{ codemode_state_dir }} --index {{ codemode_index_dir }} \
+  --broker-socket-runner {{ codemode_runner_link_dir }}/broker.sock \
+  --broker-socket-sandbox {{ codemode_sandbox_link_dir }}/broker.sock \
+  --listen-socket {{ codemode_listen_socket }} --listen-group {{ codemode_inbound_group }} \
+  --allow-uid {{ codemode_inbound_uid }} --relay-uid {{ codemode_uid }} \
+{% for action in codemode_allow_actions %}
+  --allow-action {{ action }} \
+{% endfor %}
+{% if codemode_read_tier_only | bool %}
+  --read-tier-only \
+{% endif %}
+  --executor bubblewrap
+Restart=on-failure
+RestartSec=5
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+MemoryMax={{ codemode_memory_max }}
+TasksMax={{ codemode_tasks_max }}
+CPUQuota={{ codemode_cpu_quota }}
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+# only the loopback of its own network namespace (the run's relay); the broker is reached over Unix sockets
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ReadWritePaths={{ codemode_state_dir }} {{ codemode_run_dir }}
+ProtectHome=tmpfs
+# only the runner's manager socket: connecting needs no write
+BindReadOnlyPaths=/run/user/{{ codemode_uid }}
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectProc=invisible
+LockPersonality=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+
+# The exceptions bubblewrap needs, each as narrow as it works:
+# it makes its box from namespaces: these seven, no other (not `yes`)
+RestrictNamespaces=user mnt pid net ipc uts cgroup
+# it mounts the box (@mount) and names it (sethostname), beyond the ordinary service calls
+SystemCallFilter=@system-service @mount sethostname
+# it brings up the box's own loopback over netlink (AF_NETLINK); AF_INET is the relay
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+# Left out on purpose:
+# - RestrictSUIDSGID: its filter makes openat2 fail, and bwrap then cannot open /usr
+# - ProtectHostname: it refuses the sethostname of the box
+# - ProtectKernelTunables, ProtectKernelLogs: they mount over /proc, and the kernel then refuses the box a new /proc
+# - ProtectControlGroups: the executor writes cgroup.kill to end a run's scope
+
+[Install]
+WantedBy=multi-user.target
