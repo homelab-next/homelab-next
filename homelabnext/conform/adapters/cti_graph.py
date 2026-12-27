@@ -35,10 +35,7 @@ import base64
 import http.client
 import json
 import re
-import socket
-import ssl
 import time
-import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -55,8 +52,8 @@ from conformance.protocols.cti_graph import (
 )
 from conformance.protocols.threat_intel import normalise
 from homelabnext import tlp
-from homelabnext._http import check_plaintext
 from homelabnext.conform.adapters._env import optional_credential, resolve
+from homelabnext.conform.adapters._pinned import connector
 
 __all__ = ["PlatformGraph", "make", "make_recorded"]
 
@@ -103,22 +100,12 @@ class PlatformGraph:
         max_bytes: int = MAX_BYTES,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        parts = urllib.parse.urlsplit(base_url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("base_url must be an http(s) URL supplied by the caller")
         if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_BYTES:
             raise ValueError(f"max_bytes is 1 to {MAX_BYTES}")
-        check_plaintext(base_url, credentials=password is not None, allow_plaintext=False)
-        self._scheme, self._host = parts.scheme, parts.hostname
-        self._port = parts.port or (443 if parts.scheme == "https" else 80)
-        self._prefix = parts.path.rstrip("/")
+        self._connection, self._prefix, self._shown = connector(
+            base_url, credentials=password is not None, ca_file=ca_file, server_name=server_name
+        )
         self._user, self._password = user, password
-        self._ctx = None
-        if parts.scheme == "https":
-            self._ctx = ssl.create_default_context(cafile=ca_file)
-            # the service's own certificate is a leaf: a partial chain is the whole check
-            self._ctx.verify_flags |= getattr(ssl, "VERIFY_X509_PARTIAL_CHAIN", 0)
-        self._server_name = server_name or parts.hostname
         self._declare(declared_tlp, honour_item_labels)
         self._max_bytes = max_bytes
         self._clock = clock
@@ -129,24 +116,12 @@ class PlatformGraph:
         self._declared, self._honour = tlp.parse(label), honour_item_labels
 
     def __repr__(self) -> str:
-        return f"PlatformGraph({self._scheme}://{self._host}:{self._port})"
+        return f"PlatformGraph({self._shown})"
 
     def close(self) -> None:  # the harness's teardown; nothing is held
         return None
 
     # -- transport -----------------------------------------------------------------------------
-    def _connection(self, timeout: float) -> http.client.HTTPConnection:
-        if self._ctx is None:
-            return http.client.HTTPConnection(self._host, self._port, timeout=timeout)
-        ctx, name = self._ctx, self._server_name
-
-        class Named(http.client.HTTPSConnection):
-            def connect(self) -> None:  # the name checked is the certificate's, not the address
-                sock = socket.create_connection((self.host, self.port), self.timeout)
-                self.sock = ctx.wrap_socket(sock, server_hostname=name)
-
-        return Named(self._host, self._port, timeout=timeout)
-
     def _headers(self) -> dict[str, str]:
         if not self._user or self._password is None:
             raise CtiGraphError("reading the graph needs an account (user and secret:<name>)")

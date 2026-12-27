@@ -8,8 +8,8 @@ build_total: 14
 # ADR-0049: The SOC data plane and the lab's checks move as modules
 
 - **Status:** accepted (by the operator, 2026-12-19; the modules are in and run in the lab;
-  decision 7's mechanism is partly built; the `ioc-enrichment` contract of step 11 and the
-  port of step 14 are not built yet: see "Status of the build")
+  decision 7's mechanism is partly built; the
+  port of step 14 is not built yet: see "Status of the build")
 - **Date:** 2026-11-07
 - **Related:** ADR-0006 (detections as code), ADR-0008 (export hooks), ADR-0009 (the bus at the
   reaction seam), ADR-0011 (real detections stay private), ADR-0013 (the status hub), ADR-0017
@@ -632,7 +632,7 @@ means present in homelab-next.
 | 8 Source census and burst clusterer | Built |
 | 9 Alert intake and case adapter | Built |
 | 10 Sensor modules and the `network-sensor` slot | Built, with gaps: neither module contributes criteria; the enroll role is still in the core |
-| 11 Three intel contracts (slot, contract, fake, suite, adapter each) | Part: 11a and 11b. 11a (2026-12-27): `threat-intel` 1.0 with its fake, suite and the `misp` adapter, and the job to `threat_intel.indicators` (off by default), tested on hand-made replies, never on an instance. 11b (same day): `cti-graph` 1.0 with its fake, suite and the adapter of `synapse-cortex`, which keeps `graph-store` for writes under the one registry row; not measured on an instance. 11c is not built. `honour_item_labels` is a role setting, not yet a manifest field |
+| 11 Three intel contracts (slot, contract, fake, suite, adapter each) | Built, with gaps: nothing is switched on or measured on an instance. 11a (2026-12-27): `threat-intel` 1.0 with its fake, suite and the `misp` adapter, and the job to `threat_intel.indicators` (off by default), tested on hand-made replies, never on an instance. 11b (same day): `cti-graph` 1.0 with its fake, suite and the adapter of `synapse-cortex`, which keeps `graph-store` for writes under the one registry row; not measured on an instance. 11c (same day): `ioc-enrichment` 1.0 with its fake, suite and the adapter of `intelowl`, on the egress list, which keeps the provisional `enrichment` slot under the one registry row; the module's backup and restore were already built; not measured on an instance. `honour_item_labels` is a role setting, not yet a manifest field |
 | 12 Endpoint forensics module and slot | Built; the slot is not marked `privileged` as decision text says (a privileged slot needs a contract first) |
 | 13 Overlay content (lab detections, lab invariants, aliases, a ledger row per old timer) | Partly: lab detections exist; the old timers are one ledger row |
 | 14 Family-by-family port of the old checks | Not done in this form |

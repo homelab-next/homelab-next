@@ -131,7 +131,7 @@ spelling of `amber+strict`, an unknown word or a dangling `+` is `red`.
 | the publishing gate (the static host) | `tlp_allowed` (`clear`, `green` for a community audience) | `grants.publish` | `tlp_allowed` checked at load (never above `green`); the per-item check is the gate module's |
 | the status hub's public view and exports | `clear` | not a module grant: the hub's release transforms decide what is shown | the hub's view ceilings and release transforms |
 | model requests to a role that leaves the lab | the role's TLP ceiling | `grants.cloud_models` | the model gateway: each key's sending ceiling, and in the project's own gateway the same rule per request on `X-HNX-TLP`; the Python `model_tlp.admit` has no caller yet ([developer follow-ups](#developer-follow-ups)) |
-| enrichment lookups to an external analyzer | the analyzer's declared maximum (`analyzers_for`) | `grants.egress` (`internet`) | none in this repository yet (`job_label`, `analyzers_for` are for the client) |
+| enrichment lookups to an external analyzer | the analyzer's declared maximum (`analyzers_for`), none meaning none | `cap:ioc-enrichment` (or `grants.egress` alone, unchecked) | the `ioc-enrichment` adapter, before the request leaves, the job at least at the submitter's ceiling; a caller that reaches the product another way is not checked |
 | notification channels | the channel's reader ceiling | `cap:notify` (a send class) | `notify.CeilingSender`: the broker's, the status hub's and the invariants runner's pages (`--notify-ceiling`, required with `--notify-cmd`); no producer labels its messages yet, so below `red` every page arrives as the withheld notice |
 | webhooks | the receiver's ceiling | `grants.egress` | not yet |
 | backups and off-site copies | the backup target's reader ceiling | `grants.egress` for off site (`cap:backup` itself stays in the lab) | not yet |
@@ -145,8 +145,8 @@ Where the last column says "not yet", what is enforced is the reach, not the con
 reaches beyond the lab only through a grant the overlay gives (`grants.egress` for any host role's
 network egress, `grants.publish` for the static host, `grants.cloud_models` for a model role that
 leaves the lab). A slot through which data leaves its store is flagged `egress` in the slot
-registry; the slots this list names are `static-hosting`, `notify`, `events`, `backup`, `records`
-and `cases` (`rules.EGRESS_SLOTS`, and a test holds the example registry to exactly these). A
+registry; the slots this list names are `static-hosting`, `notify`, `events`, `backup`, `records`,
+`cases` and `ioc-enrichment` (`rules.EGRESS_SLOTS`, and a test holds the example registry to exactly these). A
 module that requires, prefers, falls back to or provides an egress slot not on the list is
 refused, so a new way out is not used before it is added here. Flagging a slot is a change to the
 slot registry, which is human-approve (the review tier). An
