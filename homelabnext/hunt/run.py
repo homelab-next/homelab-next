@@ -6,7 +6,8 @@ never cut.  A plan that needs more statements than the budget is ``inconclusive`
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+import ipaddress
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -21,7 +22,8 @@ from homelabnext.retro.sweep import plan_spans
 from . import model, plan
 
 __all__ = [
-    "DEFAULT_MAX_ROWS", "DEFAULT_MAX_STATEMENTS", "READER", "VERDICTS", "red_grant", "run_card",
+    "DEFAULT_MAX_ROWS", "DEFAULT_MAX_STATEMENTS", "READER", "VERDICTS", "own_lookups_setting",
+    "red_grant", "run_card",
 ]  # fmt: skip
 
 #: who the hunt reads as: its entry in the site's ``tlp_readers``, and the account it signs in as
@@ -37,6 +39,10 @@ DEFAULT_MAX_STATEMENTS = 80
 DEFAULT_MAX_ROWS = 500
 #: how late data may begin in the window, and how old its newest row may be
 EDGE = timedelta(hours=1)
+#: a lookup this long before its enrichment's time is still the enrichment's: clocks differ
+OWN_BEFORE = timedelta(minutes=1)
+DEFAULT_OWN_MINUTES = 30
+MAX_OWN_MINUTES = 1440
 
 
 def _time(value: Any) -> datetime | None:
@@ -67,6 +73,82 @@ def _short(
     return ""
 
 
+def own_lookups_setting(value: Any) -> tuple[list[str], timedelta] | None:
+    """``hunt.own_lookups`` as ``(sources, window)``; ``None`` when it is not set.  Anything that
+    is not the whole, plain setting is refused (:class:`ValueError`)."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value) - {"sources", "within_minutes"}:
+        raise ValueError("own_lookups is a mapping of sources and within_minutes")
+    sources = value.get("sources")
+    if not isinstance(sources, list) or not sources or not all(isinstance(s, str) for s in sources):
+        raise ValueError("own_lookups.sources is a list of addresses")
+    for source in sources:
+        try:
+            ipaddress.ip_address(source)
+        except ValueError:
+            raise ValueError("own_lookups.sources holds single addresses only") from None
+    minutes = value.get("within_minutes", DEFAULT_OWN_MINUTES)
+    if type(minutes) is not int or not 1 <= minutes <= MAX_OWN_MINUTES:
+        raise ValueError(f"own_lookups.within_minutes is 1 to {MAX_OWN_MINUTES}")
+    return list(sources), timedelta(minutes=minutes)
+
+
+def _sort_own(
+    hits: Sequence[dict[str, Any]], rows: Sequence[Mapping[str, Any]], within: timedelta
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """``hits`` of one table's domains with ``count`` of the rows that are not ours and ``own`` of
+    those that are, and the reasons.  A row is ours when one of our sources asked it and it lies
+    by an enrichment of the domain or a name below it."""
+    asked = [(_time(r["own_at"]), str(r["name"])) for r in rows if int(r["i"]) == -1]
+    out: list[dict[str, Any]] = []
+    reasons: list[str] = []
+    for i, hit in enumerate(hits):
+        low = hit["value"].lower()
+        times = [
+            at
+            for at, key in asked
+            if at is not None
+            and ((name := key.removeprefix("domain:").rstrip(".")) == low
+                 or name.endswith(f".{low}"))
+        ]  # fmt: skip
+        mine = [r for r in rows if int(r["i"]) == i]
+        total = sum(int(r["n"]) for r in mine)
+        if total < hit["count"]:  # it does not account for every row counted before
+            reasons.append(
+                f"own lookups of {hit['kind']}: the answers disagree, counted as not ours"
+            )
+            out.append({**hit, "own": 0})
+            continue
+        own = 0
+        dates: dict[str, None] = {}
+        other: list[datetime] = []
+        for r in mine:
+            at = _time(r["own_at"])
+            if at is not None and any(a - OWN_BEFORE <= at <= a + within for a in times):
+                own += int(r["n"])
+                dates[at.date().isoformat()] = None
+            else:
+                other += [t for k in ("first_seen", "last_seen") if (t := _time(r[k])) is not None]
+        unsourced = sum(int(r["unsourced"]) for r in mine)
+        if unsourced:
+            reasons.append(f"{unsourced} rows of {hit['kind']} have no source address: not ours")
+        if own:
+            reasons.append(
+                f"{own} rows are our own enrichment's lookups of {hit['kind']}, "
+                f"on {', '.join(sorted(dates))}"
+            )
+        if total > own:
+            out.append(
+                {
+                    **hit, "count": total - own, "own": own,
+                    "first_seen": _iso(min(other, default=None)),
+                    "last_seen": _iso(max(other, default=None)),
+                }
+            )  # fmt: skip
+    return out, reasons
+
+
 def red_grant(readers: Iterable[Mapping[str, Any]]) -> RedGrant:
     """The hunt's leave to read, from its declaration in ``readers`` (the site's ``tlp_readers``).
 
@@ -95,12 +177,16 @@ def run_card(
     namespace: str = "soc",
     max_statements: int = DEFAULT_MAX_STATEMENTS,
     max_rows: int = DEFAULT_MAX_ROWS,
+    own_lookups: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``lake`` answers ``query(sql, params)`` and declares ``sql_dialect``; a live one holds the
     statement deadline itself.  It reads under the red declaration in ``readers``.  The caller
     gives a ``lake`` signed in as :data:`READER` (``hnx hunt run`` refuses another account): an
-    account with a row filter would hide rows without a word.  The result is marked red."""
+    account with a row filter would hide rows without a word.  The result is marked red.
+    ``own_lookups`` is the site's word on who looks things up for it (:func:`own_lookups_setting`);
+    without it no row is taken for our own."""
     model.check_card(card)
+    ours = own_lookups_setting(own_lookups)
     grant = red_grant(readers)
     p = card["plan"]
     [(since, until)] = plan_spans(now, p["look_back_days"], p["look_back_days"])
@@ -227,6 +313,41 @@ def run_card(
             "before_since": _iso(earlier),
         }
 
+    own_reasons: list[str] = []
+    if ours:
+        hits = [{**h, "own": 0} for h in hits]
+        # only a DNS lookup of a domain is a "lookup": a request or a connection always counts
+        domains = [h for h in hits if h["kind"] == "domain" and h["table"] == "dns_activity"]
+        if domains:
+            table = domains[0]["table"]
+            reads = [
+                next(
+                    r for r in p["observable_reads"]
+                    if (r["kind"], r["value"], r["table"]) == ("domain", h["value"], table)
+                )
+                for h in domains
+            ]  # fmt: skip
+            got = read(
+                f"own lookups in {table}",
+                lambda: plan.own_lookups_sql(
+                    reads, sources=ours[0], before=OWN_BEFORE, within=ours[1],
+                    max_rows=max_rows, **where,
+                ),
+            )  # fmt: skip
+            if got is None or len(got) > max_rows:
+                why = "" if got is None else f" (more than {max_rows} rows)"
+                own_reasons.append(
+                    f"own lookups in {table} not sorted out{why}: its rows count as not ours"
+                )
+            else:
+                sorted_out, own_reasons = _sort_own(domains, got, ours[1])
+                kept = {h["value"]: h for h in sorted_out}
+                hits = [
+                    kept[h["value"]] if h in domains else h
+                    for h in hits
+                    if h not in domains or h["value"] in kept
+                ]
+
     weak = short
     if not p["observable_reads"]:
         weak.append("only technique tags searched: the card has no observable to read")
@@ -250,17 +371,17 @@ def run_card(
 
     if indicators:
         verdict, reasons = "positive-finding", ["a hit means look at this, never compromised"]
-        reasons += seen + failed + weak
+        reasons += seen + own_reasons + failed + weak
     elif findings or hits:
         verdict = "inconclusive"
         seen[0] += "; nothing ties it to this lead"
-        reasons = seen + failed + weak
+        reasons = seen + own_reasons + failed + weak
     elif failed:
-        verdict, reasons = "inconclusive", failed + weak
+        verdict, reasons = "inconclusive", own_reasons + failed + weak
     elif weak:
-        verdict, reasons = "negative-weak-visibility", weak
+        verdict, reasons = "negative-weak-visibility", own_reasons + weak
     else:
-        verdict, reasons = "negative-good-visibility", []
+        verdict, reasons = "negative-good-visibility", own_reasons
     return {
         "hypothesis_id": card["hypothesis_id"],
         "plan_digest": p["digest"],

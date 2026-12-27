@@ -26,6 +26,28 @@ NOW = datetime(2026, 7, 31, 12, 0, tzinfo=UTC)
 HOST = "updates.bad-seed.example"
 
 
+#: ``cti.enrichment`` as far as a hunt reads it, with the keys the lake's writer needs
+ENRICHMENT = {
+    "$id": "https://schemas.example.invalid/enrichment/1.0",
+    "x-lake": {
+        "table": "enrichment",
+        "ocsf_class_uid": 0,
+        "ocsf_version": "none",
+        "key": ["uid"],
+        "time_column": "enriched_at",
+        "partition": "day(enriched_at)",
+    },
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["uid", "ioc_key", "enriched_at"],
+    "properties": {
+        "uid": {"type": "string"},
+        "ioc_key": {"type": "string"},
+        "enriched_at": {"type": "string", "format": "date-time"},
+    },
+}
+
+
 class Engine:
     """The in-memory lake as the runner's lake; it knows no catalog or namespace."""
 
@@ -44,6 +66,7 @@ class Engine:
                 s["network_activity"],
                 s["vulnerability_finding"],
                 *extra,
+                schema_from_json(ENRICHMENT),
             ]
         )
         self.statements: list[tuple[str, dict]] = []
@@ -54,7 +77,8 @@ class Engine:
         self.statements.append((sql, dict(params or {})))
         if self.fail_on and self.fail_on in sql:
             raise LakeError("cancelled past its deadline")
-        return self.fake.query(sql.replace('"lake_ro"."soc".', ""), params)
+        sql = sql.replace('"lake_ro"."soc".', "").replace('"lake_ro"."cti".', "")
+        return self.fake.query(sql, params)
 
     def put(self, table, age=timedelta(hours=1), **values):
         self.n += 1
@@ -681,3 +705,232 @@ def test_the_config_without_the_red_declaration_of_its_account_exits_2(tmp_path,
     args = _files(tmp_path, config=config)
     assert cli.main(args, open_lake=lambda *a: pytest.fail("signed in")) == 2
     assert capsys.readouterr().out == ""
+
+
+# our own lookups -------------------------------------------------------------------------------
+
+LURE = "lure.bad-seed.example"
+ENRICHER = ".".join(["192", "0", "2", "10"])
+RESOLVER = ".".join(["192", "0", "2", "53"])
+CLIENT = ".".join(["192", "0", "2", "77"])
+OWN = {"sources": [ENRICHER, RESOLVER], "within_minutes": 30}
+ASKED = timedelta(hours=3)  # the age of the enrichment
+NAMES = ("", "_dmarc.", "_bimi.", "_mta-sts.", "_smtp._tls.")
+
+
+def lure_card():
+    return card([{"kind": "domain", "value": LURE}])
+
+
+def lookups(lake, n=46, source=ENRICHER, age=ASKED - timedelta(minutes=2), name=LURE):
+    for i in range(n):
+        lake.put(
+            "dns_activity",
+            age=age - timedelta(microseconds=i * 1000),
+            query_hostname=NAMES[i % len(NAMES)] + name,
+            src_endpoint=None if source is None else {"ip": source},
+        )
+
+
+def enriched(lake, key="domain:lure.bad-seed[.]example", age=ASKED):
+    lake.n += 1
+    row = {"uid": f"e{lake.n}", "ioc_key": key, "enriched_at": NOW - age}
+    lake.fake.write_batch("enrichment", [row], idempotency_key=f"k{lake.n}")
+
+
+def ours(lake, own=OWN, **kw):
+    return hunt(lake, lure_card(), own_lookups=own, **kw)
+
+
+def one_hit(got):
+    [h] = got["observable_hits"]
+    return h["count"], h["own"]
+
+
+def test_only_our_own_lookups_are_no_hit_and_the_reason_says_so():
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake, 40)
+    lookups(lake, 6, source=RESOLVER)
+    got = ours(lake)
+    assert got["verdict"] == "negative-good-visibility" and got["observable_hits"] == []
+    assert got["reasons"] == ["46 rows are our own enrichment's lookups of domain, on 2026-07-31"]
+
+
+def test_one_foreign_row_among_our_own_is_positive_and_counts_one():
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake)
+    lookups(lake, 1, source=CLIENT, age=timedelta(days=4))
+    got = ours(lake)
+    [h] = got["observable_hits"]
+    assert got["verdict"] == "positive-finding" and (h["count"], h["own"]) == (1, 46)
+    assert h["first_seen"] == h["last_seen"] == "2026-07-27T12:00:00Z"
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"age": ASKED - timedelta(minutes=31)},  # after the window
+        {"age": ASKED + timedelta(minutes=2)},  # before the enrichment
+        {"source": CLIENT},  # another client within the window
+        {"source": None},
+    ],
+)
+def test_a_row_that_fails_either_condition_is_not_ours(over):
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake, 1, **over)
+    got = ours(lake)
+    assert got["verdict"] == "positive-finding" and one_hit(got) == (1, 0)
+    assert any("no source address" in r for r in got["reasons"]) == (over == {"source": None})
+
+
+def test_a_resolvers_row_without_an_enrichment_is_not_ours():
+    lake = full_lake()
+    enriched(lake, key="domain:notlure.bad-seed[.]example")
+    enriched(lake, key="domain:bad-seed[.]example")
+    enriched(lake, key="url:hxxp://lure.bad-seed[.]example/a")
+    lookups(lake, 2, source=RESOLVER)
+    assert one_hit(ours(lake)) == (2, 0)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "domain:" + LURE,
+        "domain:LURE[.]bad-seed(.)example",
+        "domain:lure[dot]bad-seed{.}example.",
+        "domain:cdn.lure.bad-seed[.]example",
+    ],
+)
+def test_a_defanged_key_or_one_of_a_name_below_explains(key):
+    lake = full_lake()
+    enriched(lake, key=key)
+    lookups(lake, 3, name="cdn." + LURE)
+    got = ours(lake)
+    assert got["observable_hits"] == [] and got["verdict"] == "negative-good-visibility"
+
+
+def test_each_of_two_enrichments_explains_its_own_window():
+    lake = full_lake()
+    for age in (ASKED, timedelta(days=9)):
+        enriched(lake, age=age)
+        lookups(lake, 2, age=age - timedelta(minutes=3))
+    lookups(lake, 1, age=timedelta(days=5))
+    assert one_hit(ours(lake)) == (1, 4)
+
+
+def test_two_domains_are_sorted_in_one_statement():
+    other = "second.bad-seed.example"
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake, 3)
+    lookups(lake, 2, name=other)
+    c = card([{"kind": "domain", "value": v} for v in (LURE, other)])
+    got = hunt(lake, c, own_lookups=OWN)
+    [h] = got["observable_hits"]
+    assert (h["value"], h["count"], h["own"]) == (other, 2, 0)
+    assert len([s for s, _ in lake.statements if "UNION ALL" in s]) == 1
+    assert got["statements"] == len(lake.statements)
+
+
+def test_the_largest_card_of_domains_still_fits_one_statement():
+    lake = full_lake()
+    names = [f"d{i}.bad-seed.example" for i in range(model.MAX_OBSERVABLES)]
+    for name in names:
+        lookups(lake, 1, name=name)
+    c = card([{"kind": "domain", "value": v} for v in names])
+    got = hunt(lake, c, own_lookups=OWN)
+    assert len(got["observable_hits"]) == len(names)
+    assert not any("not sorted out" in r for r in got["reasons"])
+
+
+def test_an_enrichment_table_that_cannot_be_read_hides_nothing():
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake)
+    lake.fail_on = '"enrichment"'
+    got = ours(lake)
+    assert got["verdict"] == "positive-finding" and one_hit(got) == (46, 0)
+    assert any("count as not ours" in r for r in got["reasons"])
+    assert any("cancelled" in r for r in got["reasons"])
+
+
+@pytest.mark.parametrize("kw", [{"max_rows": 5}, {"max_statements": 5}])
+def test_an_answer_cut_or_past_the_budget_hides_nothing(kw):
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake, 10)
+    # both domain reads are within a budget of 5: two windows and the findings before them
+    got = ours(lake, **kw)
+    assert got["verdict"] == "positive-finding" and one_hit(got) == (10, 0)
+    assert any("count as not ours" in r for r in got["reasons"])
+
+
+def test_a_web_request_from_our_own_source_always_counts():
+    lake = full_lake()
+    enriched(lake)
+    lake.put("http_activity", age=ASKED, host_name=LURE, src_endpoint={"ip": ENRICHER})
+    got = ours(lake)
+    assert got["verdict"] == "positive-finding" and one_hit(got) == (1, 0)
+
+
+def test_no_hit_means_no_further_statement():
+    lake = full_lake()
+    ours(lake)
+    assert not any("enrichment" in s for s, _ in lake.statements)
+
+
+def test_without_the_setting_the_enrichment_is_not_read():
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake)
+    got = hunt(lake, lure_card())
+    [h] = got["observable_hits"]
+    assert got["verdict"] == "positive-finding" and h["count"] == 46 and "own" not in h
+    assert not any("enrichment" in s for s, _ in lake.statements)
+    assert got["reasons"] == ["a hit means look at this, never compromised"]
+
+
+def test_the_own_statement_binds_every_value_and_passes_the_gate(monkeypatch):
+    seen = []
+    monkeypatch.setattr(plan, "select_only", lambda sql: seen.append(sql) or sql)
+    lake = full_lake()
+    enriched(lake)
+    lookups(lake, 1)
+    ours(lake)
+    assert len(seen) == len(lake.statements)
+    sql = lake.statements[-1][0]
+    assert '"lake_ro"."cti"."enrichment"' in sql
+    assert not any(v in sql for v in (LURE, ENRICHER, RESOLVER))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{}",
+        "[]",
+        "{sources: []}",
+        "{sources: all}",
+        f"{{sources: ['{ENRICHER}/24']}}",
+        f"{{sources: ['{ENRICHER}'], within_minutes: 0}}",
+        f"{{sources: ['{ENRICHER}'], within_minutes: 1441}}",
+        f"{{sources: ['{ENRICHER}'], minutes: 5}}",
+    ],
+)
+def test_a_bad_own_lookups_setting_exits_2_before_any_sign_in(tmp_path, capsys, value):
+    config = _declared().replace("tlp_readers", f"hunt: {{own_lookups: {value}}}\ntlp_readers")
+    args = _files(tmp_path, config=config)
+    assert cli.main(args, open_lake=lambda *a: pytest.fail("signed in")) == 2
+    assert "own_lookups" in capsys.readouterr().err
+
+
+def test_the_config_passes_own_lookups_to_the_hunt(tmp_path, capsys):
+    config = (ROOT / "examples/hunt/config.yml").read_text().replace("# own_lookups", "own_lookups")
+    lake = full_lake()
+    enriched(lake, key="domain:updates.bad-seed[.]example")
+    lookups(lake, 4, name=HOST)
+    c = card([{"kind": "domain", "value": HOST}])
+    assert cli.main(_files(tmp_path, c, config), open_lake=lambda *a: lake) == 0
+    assert json.loads(capsys.readouterr().out)["observable_hits"] == []
