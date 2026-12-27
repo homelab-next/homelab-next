@@ -103,6 +103,12 @@ def _(store):  # the subject: any implementation of the Protocol
   hide behind a hook at all: token and lease expiry use `tick()` when the subject has it and
   otherwise wait in real time (a one-second ttl).  Skips never count as a pass of anything.
 * **Waivers.** A target may waive a `should` check with a written reason; the report shows it.
+* **A second subject.** A check about two of them (an export imported into another store) takes
+  one with `homelabnext.conform.core.another_subject(subject)`, from the same factory.
+* **The `portable` checks need throwaway stores.**  `import_` replaces all a store holds, so these
+  checks (in `cases`, `records`, `projects` and `secrets`) first look: a store that holds
+  something is not written to, and the check fails as *not proved*.  Never point them at a store
+  in use.  A factory that cannot make a second, empty store leaves the two-store checks not proved.
 * Each suite has 6 to 24 checks, at least six of them `must`: one check per clause of the
   Protocol docstring, so a suite says something and a failure names what broke.  The ceiling
   keeps a suite one readable file and a run against a real service short; a contract with more

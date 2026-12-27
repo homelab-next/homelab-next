@@ -240,7 +240,10 @@ def test_the_conformance_suite_passes_on_openproject():
     finally:
         for f in fakes:
             f.stop()
-    failed = [(r.check, r.evidence) for r in results if r.status != "pass"]
+    # the adapter does not export (feature ``portable``): those checks are skipped, nothing else
+    optional = {s.id for s in SUITE.specs if "portable" in s.requires}
+    assert {r.check for r in results if r.status == "skip"} == optional
+    failed = [(r.check, r.evidence) for r in results if r.status not in ("pass", "skip")]
     assert not failed and len(results) == len(SUITE.ids())
 
 

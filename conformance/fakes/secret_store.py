@@ -3,9 +3,20 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import math
 from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
 
+from conformance.fakes.portable_defects import (
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+)
+from conformance.fakes.toy_sealer import ToySealer
 from conformance.protocols.secrets import (
     InvalidPath,
     Lease,
@@ -13,6 +24,12 @@ from conformance.protocols.secrets import (
     Secret,
     SecretNotFound,
 )
+from homelabnext.modules.importcheck import ImportRefused, Limits, build_manifest, read_tree
+from homelabnext.modules.sealed import SealError
+
+_EXPORT_SCHEMA = "homelabnext.secrets-export/1"
+_EXPORT_FILE = "secrets.sealed"
+_EXPORT_LIMITS = Limits(max_files=1, max_bytes=1 << 24, max_file_bytes=1 << 24)
 
 
 def is_version(version: object) -> bool:
@@ -293,3 +310,159 @@ class CachedLeaseSecretStore(FakeSecretStore):
             return hit
         self._cache[path] = super().lease(path, ttl)
         return self._cache[path]
+
+
+class PortableSecretStore(FakeSecretStore):
+    """The fake with ``json`` export/import (ADR-0040 decision 6): one file, sealed for a named
+    recipient, holding every path and every version.  Leases are not exported.  ``import_``
+    replaces what the store holds and ends its leases.
+
+    ``sealer`` offers ``recipient()``, ``seal(data, recipient)`` and ``open(data)``:
+    :class:`homelabnext.modules.sealed.AgeSealer`, or the fake's own stand-in (the default).
+    """
+
+    features = frozenset({"clock-control", "portable"})
+    slot = "secrets"
+    export_formats = ("json",)
+
+    def __init__(self, clock: Callable[[], float] | None = None, *, sealer: Any = None):
+        super().__init__(clock)
+        self._sealer = sealer if sealer is not None else ToySealer()
+
+    def export_recipient(self) -> str:
+        return self._sealer.recipient()
+
+    def export(self, dest: Path, fmt: str, *, recipient: str = "") -> dict[str, Any]:
+        if fmt not in self.export_formats:
+            raise ValueError(f"{self.slot} does not export {fmt!r}")
+        if not recipient:
+            raise ValueError("secrets are exported for a named recipient only")
+        dest = Path(dest)
+        if not dest.is_dir() or any(dest.iterdir()):
+            raise ValueError("export: the destination is not an empty directory")
+        sealed = self._sealer.seal(self._clear_export(), recipient)  # before anything is written
+        (dest / _EXPORT_FILE).write_bytes(sealed)
+        return build_manifest(dest, self.slot, fmt, _EXPORT_LIMITS)
+
+    def _clear_export(self) -> bytes:
+        doc = {"schema": _EXPORT_SCHEMA, "secrets": self._v}
+        return json.dumps(doc, sort_keys=True).encode("utf-8")
+
+    def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
+        effective = _EXPORT_LIMITS.tighten(limits) if limits is not None else _EXPORT_LIMITS
+        staged = read_tree(
+            Path(src), manifest, effective, slot=self.slot, formats=self.export_formats
+        )
+        held = self._parse_export(staged)
+        self._v = held
+        self._leases = {}
+        return len(staged)
+
+    def _parse_export(self, staged: Mapping[str, bytes]) -> dict[str, list[dict[str, str]]]:
+        """Every problem is raised outside its ``except`` block: a parser's error carries the
+        document it was reading, which here is the clear export."""
+        if set(staged) != {_EXPORT_FILE}:
+            raise ImportRefused([f"a secrets export is the one file {_EXPORT_FILE}"])
+        held: dict[str, list[dict[str, str]]] = {}
+        problem = ""
+        try:
+            doc = json.loads(self._sealer.open(staged[_EXPORT_FILE]))
+            if doc["schema"] != _EXPORT_SCHEMA:
+                raise ValueError
+            for path, versions in doc["secrets"].items():
+                self._check_path(path)
+                if not versions or not all(
+                    data and all(isinstance(v, str) for v in data.values()) for data in versions
+                ):
+                    raise ValueError
+                held[path] = [dict(data) for data in versions]
+        except SealError:
+            problem = "the export does not open with this store's key"
+        except Exception:
+            problem = "the export opens but does not hold secrets"
+        if problem:
+            raise ImportRefused([problem])
+        return held
+
+
+class LostSecretVersionStore(PortableSecretStore):
+    """Defect: the export keeps the latest version of each secret only."""
+
+    def _clear_export(self) -> bytes:
+        doc = {"schema": _EXPORT_SCHEMA, "secrets": {p: v[-1:] for p, v in self._v.items()}}
+        return json.dumps(doc, sort_keys=True).encode("utf-8")
+
+
+class DoublingSecretStore(PortableSecretStore):
+    """Defect: ``import_`` appends the imported versions to the ones already held."""
+
+    def import_(self, src, manifest, limits=None) -> int:
+        before = {p: list(v) for p, v in self._v.items()}
+        count = super().import_(src, manifest, limits)
+        for path, versions in before.items():
+            if path in self._v:
+                self._v[path] = versions + self._v[path]
+        return count
+
+
+class ClearExportSecretStore(PortableSecretStore):
+    """Defect: the sealed file is followed by the clear export, "for the operator to check"."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        super().export(dest, fmt, recipient=recipient)
+        (Path(dest) / "readable.json").write_bytes(self._clear_export())
+        return build_manifest(Path(dest), self.slot, fmt, Limits(max_files=2, max_bytes=1 << 24))
+
+
+class UnnamedRecipientSecretStore(PortableSecretStore):
+    """Defect: with no recipient named the store seals for itself."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        return super().export(dest, fmt, recipient=recipient or self.export_recipient())
+
+
+class _SecretState:
+    def _state(self):
+        return copy.deepcopy(self._v)
+
+    def _set(self, state):
+        self._v = copy.deepcopy(state)
+
+    def _keep(self, held, new):
+        return {k: held.get(k, v) for k, v in new.items()}
+
+
+class MemorySecretStore(ImportsFromMemory, _SecretState, PortableSecretStore):
+    pass
+
+
+class KeepingSecretStore(KeepsHeldRecords, _SecretState, PortableSecretStore):
+    pass
+
+
+class HalfSecretStore(ImportsBeforeRefusing, _SecretState, PortableSecretStore):
+    pass
+
+
+class SlotlessSecretStore(IgnoresTheSlot, PortableSecretStore):
+    pass
+
+
+class SelfSealingSecretStore(PortableSecretStore):
+    """Defect: a recipient must be named, but the store seals for itself whoever is named."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        if recipient:
+            self._sealer.seal(b"", recipient)  # refuses what is no recipient
+            recipient = self.export_recipient()
+        return super().export(dest, fmt, recipient=recipient)
+
+
+class OlderVersionsClearSecretStore(PortableSecretStore):
+    """Defect: the sealed file is followed by every version but the latest, readable."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        super().export(dest, fmt, recipient=recipient)
+        older = [data for versions in self._v.values() for data in versions[:-1]]
+        (Path(dest) / "history.json").write_text(json.dumps(older), encoding="utf-8")
+        return build_manifest(Path(dest), self.slot, fmt, Limits(max_files=2, max_bytes=1 << 24))

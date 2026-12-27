@@ -84,7 +84,8 @@ The reader's own client or user is made by hand, so give it an owner (`hnx.modul
   `check --running` says on how many hosts the rules were compared, and `hnx decommission check`
   reads the kind as `REVIEW`, never `CLEAN`.
 - **Secrets** (`ansible/roles/openbao/files/census_read.py`): each entry of the KV version
-  2 mount as `secret:<path>`, never a value. Its owner is the metadata key `hnx_module`. **Nothing
-  writes that key yet, so the namespace `secret:<id>/` is what carries the owner.** A namespace
+  2 mount as `secret:<path>`, never a value. Its owner is the metadata key `hnx_module`. `hnx
+  modules render` writes what that key should hold (`secrets/metadata.json`), but **nothing sends
+  it to the store yet**, so the namespace `secret:<id>/` is what carries the owner. A namespace
   that is no module's (`idp/`, for one) reads as a leftover until `namespaces` in the settings, or
   the key on the entry, says `hnx:core` or `hnx:site`.

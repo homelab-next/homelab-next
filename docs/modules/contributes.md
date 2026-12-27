@@ -44,12 +44,23 @@ collected ([ADR-0040](../adr/0040-modules-are-replaceable-by-construction.md) de
 |---|---|---|
 | `sso_clients` | the client attribute `hnx.module` | the realm generator (`--module-row ROW=MODULE` names the module of a row) |
 | `firewall_rules` | the module's own chain and an `hnx:<id>` comment on the rule that enters it | the egress generator |
-| `dns_records` | the managed-record ownership marker the dns provider keeps | the dns provider module |
-| `secrets` | the `secret:<id>/` namespace and a metadata key | the secret store's provider module |
+| `dns_records` | the marker `hnx-module=<label>` as the record's comment | the `dns_zone` generator (same `--module-row`) |
+| `secrets` | the `secret:<id>/` namespace and the metadata key `hnx_module` | `hnx modules render`, into `secrets/metadata.json` (names and owners, never a value; nothing is sent to the store) |
 | `lake_tables`, `timers` | the table namespace; the bound unit name | the loader's name binding; the fleet-unit generator |
 
 Objects no module owns carry a reserved label: `hnx:core` (the core's generators) or `hnx:site`
-(the site's own registry rows). **Labels are the generators'**: the loader refuses a manifest, a
+(the site's own registry rows).
+
+The `--module-row` mapping is given by hand; nothing derives it from the modules yet. Without it
+the `dns_zone` generator leaves a row's records **unmarked**, since it does not know whose they
+are (host records are always `hnx:site`). The realm generator, older, labels every client
+`hnx:site` without it: a census would take a module's client for the site's.
+
+`secrets/metadata.json` is **not complete**: it names the secrets a module's manifest and site
+configuration mention, and the client secret of a row with SSO. A secret a role takes from its own
+defaults is not in it.
+
+**Labels are the generators'**: the loader refuses a manifest, a
 service-rows file or a unit spec that carries a label key (`hnx.module`, `hnx_module`,
 `hnx-module`) or an `hnx:<id>` label itself. A contribution key that makes objects elsewhere must
 name its kinds in `KEY_KINDS`, and every kind needs a carrier; a new key with neither fails

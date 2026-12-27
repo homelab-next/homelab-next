@@ -11,6 +11,7 @@ from conformance.fakes import iris_api as fake_api
 from conformance.protocols.cases import CasesError, NotFound
 from homelabnext.conform import testing
 from homelabnext.conform.adapters import cases_iris as cases
+from homelabnext.conform.registry import load_suite
 
 
 @pytest.fixture
@@ -22,8 +23,11 @@ def store():
 
 def test_the_cases_suite_passes_strict_on_the_recorded_stand_in(monkeypatch):
     monkeypatch.setenv("HNX_CONFORM_TARGET", "cases-iris")
+    # the adapter does not export (feature ``portable``), so those checks are not run on it
+    optional = {s.id for s in load_suite("cases").specs if "portable" in s.requires}
     for check in testing.check_ids("cases"):
-        testing.assert_check("cases", check)
+        if check not in optional:
+            testing.assert_check("cases", check)
     testing.assert_enough_executed("cases")
 
 

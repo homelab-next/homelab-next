@@ -150,7 +150,7 @@ def test_secrets_page_has_signatures_fields_errors_and_checks(pages):
     # behaviour: every suite check with its level
     assert "| `errors-never-contain-values` | MUST |" in page
     # implementations: the fake, the real adapter with its target and limits, the services
-    assert "`FakeSecretStore` in [`conformance.fakes.secret_store`]" in page
+    assert "`PortableSecretStore` in [`conformance.fakes.secret_store`]" in page
     assert (
         "[`homelabnext.conform.adapters.openbao:make`](../../homelabnext/conform/adapters/openbao.py)"
         in page
@@ -179,7 +179,7 @@ def test_index_is_the_tool_choice_matrix(pages):
     index = pages["README.md"]
     row = next(line for line in index.splitlines() if line.startswith("| [secrets]"))
     cells = [c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]]
-    assert cells[2:5] == ["7", "15", "0"]  # operations, MUST, SHOULD
+    assert cells[2:5] == ["10", "23", "0"]  # operations, MUST, SHOULD
     assert cells[5] == "`openbao`"
     assert "| [dns](../systems/dns.md)" in index and "no conformance suite" in index
 

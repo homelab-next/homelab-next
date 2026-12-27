@@ -6,27 +6,35 @@ reason).  A *case* is ``open`` -> ``in_progress`` -> ``closed`` (needs a resolut
 case accepts no new notes until reopened.  Alerts with the same ``dedup_key`` while one is still
 ``new`` collapse into one alert whose ``count`` grows.
 
-**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
-:class:`conformance.fakes.portable.PortableCaseStore`, which exposes the
-:class:`~conformance.protocols.migration.Migratable` shape (``slot``, ``export_formats``,
-``export``, ``import_``) with the ``jsonl`` format (IRIS-aligned).  The migration suite's
-round-trip MUST runs against that adapter (see ``MIGRATION_PROOF`` in
-``tests/modules/test_import_validation.py``).  Promoting this to a required Protocol method
-here is a contract minor version (ADR-0041 step 5); until then adopters satisfy both protocols
-through composition.
+**ADR-0040 decision 6 (leave-the-product export).** :class:`CasePortability` (contract 1.1,
+optional, feature ``portable``), ``jsonl`` format.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "CasePortability.export": "1.1",
+    "CasePortability.export_formats": "1.1",
+    "CasePortability.import_": "1.1",
+    "CasePortability.slot": "1.1",
+}
 
 __all__ = [
     "SEVERITIES",
     "Alert",
     "Case",
     "CaseClosed",
+    "CasePortability",
     "CaseStore",
     "CasesError",
     "InvalidTransition",
@@ -96,3 +104,21 @@ class CaseStore(Protocol):
     def add_note(self, case_id: str, author: str, text: str) -> Case: ...
 
     def set_status(self, case_id: str, status: str, *, resolution: str | None = None) -> Case: ...
+
+
+@runtime_checkable
+class CasePortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with everything it holds (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    ``import_`` makes the store hold exactly what the export holds, ids and links unchanged, so
+    running it twice changes nothing more.  It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  A store that
+    already holds something is not written to, and the check fails as not proved."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write everything the store holds into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``) and return its manifest."""

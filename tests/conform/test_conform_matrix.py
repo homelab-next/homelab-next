@@ -13,6 +13,7 @@ import yaml
 
 from homelabnext.conform import cli, matrix, runner
 from homelabnext.conform.core import CheckResult
+from homelabnext.conform.registry import load_module
 from homelabnext.conform.target import Binding, Target
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -148,6 +149,10 @@ def test_a_mutant_must_be_caught_at_every_live_minor(monkeypatch):
     monkeypatch.setattr(runner, "run_checks", weakened)
     monkeypatch.setattr(runner, "live_versions", lambda cap, root: ["1.0"])
     rows = runner.mutation_runs("secrets")
+    mod = load_module("secrets")
+    # a newer check's mutant runs where it is live
+    older = {s.id for s in mod.SUITE.specs_at("1.0")}
+    rows = [m for m in rows if mod.MUTANTS[m.name].fails in older]
     assert rows and not any(m.detected for m in rows)
     assert all("did not fail at 1.0" in m.reason for m in rows if "did not fail" in m.reason)
 
