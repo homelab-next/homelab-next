@@ -219,10 +219,14 @@ has no budget and is served as before.
   wrap-up and takes no turn, or is refused with a message that says so.
 - **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
   `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
-  (`finding.file`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
+  (`finding.file`, `finding.write`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
   all. Their records say `budget_phase: wrap-up`. A call of another tool, or one too many, ends it
   and is recorded `wrap_up_violation`, and the run is refused. Once the turns are taken, a call that
   needs wrap-up is refused; a smaller one that fits outside the reserve is still served.
+- **Matching names.** Every character outside `[A-Za-z0-9]` is read as `_`; a tool matches a
+  listed name when the two are then equal or the tool's name ends with `_` and that name, so
+  `mcp__broker__finding_write` is `finding.write`. It is not a security boundary: the broker decides
+  what may be done. When no offered tool matches, the call is sent without tools.
 - **The reserve** is `run_wrap_up_reserve_tokens` (4096), at most a quarter of each budget. A role without `cost_per_1k_tokens` costs nothing.
 - **The spec** may set `wrap_up_turns` (0 to 16) and `wrap_up_reserve_tokens` in `run_tokens`.
 - **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what

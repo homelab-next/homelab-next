@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
 import time
 from collections.abc import Collection, Mapping
@@ -68,6 +69,13 @@ KEY_CEILINGS = {
 #: the roles that leave the lab and their ceilings (every other role stays in it, ceiling red)
 LEAVING = {CLOUD_ROLE: tlp.Label.CLEAR}
 TLP_HEADER = "X-HNX-TLP"
+
+
+def _listed(allowed, name: str) -> bool:
+    """The lab gateway's matching of a wrap-up name (ADR-0047 decision 7): every character outside
+    ``[A-Za-z0-9]`` read as ``_``, equal or ending in ``_`` and the name."""
+    have = "_" + re.sub(r"[^A-Za-z0-9]", "_", name)
+    return any(have.endswith("_" + re.sub(r"[^A-Za-z0-9]", "_", want)) for want in allowed if want)
 
 
 class TlpGatewayServer(FakeOpenAIServer):
@@ -228,7 +236,7 @@ class TlpGatewayServer(FakeOpenAIServer):
         run = self.runs.setdefault(
             row["trace_id"], {"in": 0, "out": 0, "calls": 0, "turns": 0, "closed": False}
         )
-        allowed = budgets.get("wrap_up_tools", ["finding.file", "recall.ack"])
+        allowed = budgets.get("wrap_up_tools", ["finding.file", "finding.write", "recall.ack"])
         wrap = run["calls"] >= budgets["max_tool_calls"]
         over = next(
             (
@@ -261,9 +269,9 @@ class TlpGatewayServer(FakeOpenAIServer):
             run["turns"] += 1
             row["budget_phase"] = "wrap-up"
             if tools and self.narrows:
-                req["tools"] = [t for t in tools if t["function"]["name"] in allowed]
+                req["tools"] = [t for t in tools if _listed(allowed, t["function"]["name"])]
                 req["tool_choice"] = "auto"
-            if self.marks_violation and any(n not in allowed for n in calls):
+            if self.marks_violation and not all(_listed(allowed, n) for n in calls):
                 run["closed"] = row["wrap_up_violation"] = True
         elif tools and self.stops_parallel and budgets["max_tool_calls"] - run["calls"] < 4:
             req["parallel_tool_calls"] = False
