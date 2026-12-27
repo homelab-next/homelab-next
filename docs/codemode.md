@@ -11,7 +11,7 @@ its component left `tools/experimental.yml`, so `hnx codemode gen --check` and `
 conformance suites `codemode-executor` and `codemode-runner` are in `make conform-check` and invariant X-10 again.
 
 The order in which [ADR-0031](adr/0031-code-mode-through-the-broker.md) (accepted 2026-12-25) is built.
-CM-1, CM-2, CM-3, CM-4, CM-5a, CM-5b and CM-6 have landed (described below), and of phase 2
+CM-1 to CM-7, CM-8a and the executor of CM-8b have landed (described below), and of phase 2
 ([hardening](#phase-2-hardening)) CM-10, CM-11 and CM-12; nothing else here is built yet. Steps
 tagged **PUBLIC-NOW** are provable in CI with fakes, like the [build order](build-order.md)'s P
 phases; steps tagged **SERVER** need the lab and are documented, not run, here; steps that also

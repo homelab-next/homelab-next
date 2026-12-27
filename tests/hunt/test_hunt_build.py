@@ -396,7 +396,7 @@ def test_a_lead_with_every_column_of_the_lake_table_names_only_what_it_reports()
             "+3.0 our own scanner (cti.cve.in_our_stack)",
         ],
         stack_matches=[
-            {"item": "gitea", "version": "28.4.0", "exposure": "internal", "why": "forge@build-01"}
+            {"item": "forge", "version": "28.4.0", "exposure": "internal", "why": "forge@build-01"}
         ],
         inventory_source="inventory/2026-01-01.json",
         ldr_research_id="1b2c3d4e-0000-4000-8000-000000000001",
