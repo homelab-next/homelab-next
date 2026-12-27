@@ -20,10 +20,11 @@ from typing import Any
 from homelabnext.conform.adapters.gateway_usage import parse_ts
 from homelabnext.events.envelope import EventError, build_event
 from homelabnext.notify import Message, Notifier
+from homelabnext.notify.core_pairs import HONEYTOKEN_MOVED
 
 SOURCE = "svc:llm-gateway"
 EVENT = "homelabnext.agent.honeytoken.seen"
-PROBLEM, RECOVERY = "Honeytoken moved", "Honeytoken retired"
+PROBLEM, RECOVERY = HONEYTOKEN_MOVED
 #: each read starts this long before the last one ended: a record is written after its reply, and
 #: a refusal is held a second to be counted
 OVERLAP_S = 600
