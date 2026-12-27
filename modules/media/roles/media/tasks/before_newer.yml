@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# A newer server migrates the database at its first start and going back is not supported, so a
+# checked copy of the config must exist before that start. Any other image reference counts (a
+# digest may move under one tag). A database with no rendered file (a restored or imported config)
+# was written by an unknown version, so it is copied too. --check only refuses, it copies nothing.
+- name: No copy taken yet
+  ansible.builtin.set_fact:
+    media_copy_taken: ""
+
+- name: Read the version this host runs
+  ansible.builtin.import_tasks: running.yml
+  vars:
+    media_wanted_tag: "{{ media_tag }}"
+
+- name: Look for a database
+  ansible.builtin.stat:
+    path: "{{ media_data_root }}/config/data/jellyfin.db"
+  register: media_database
+
+- name: Whether this run takes a copy
+  ansible.builtin.set_fact:
+    media_needs_copy: >-
+      {{ media_running_image != media_image if media_running_file.stat.exists
+         else media_database.stat.exists }}
+
+- name: Refuse a config the copy could not be restored from, while the server still runs
+  ansible.builtin.include_tasks: before_checks.yml
+  when: media_needs_copy | bool
+
+- name: Take the copy
+  ansible.builtin.include_tasks: before_copy.yml
+  when: media_needs_copy | bool and not ansible_check_mode

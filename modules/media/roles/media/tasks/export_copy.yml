@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# The archive and its listing in media_copy_dir, in the form restore.yml accepts. The caller has
+# the server stopped. Shared by export.yml and before_copy.yml.
+- name: Archive the config directory
+  ansible.builtin.command:
+    argv: >-
+      {{ ['tar', '-czf', media_copy_dir ~ '/media-config.tar.gz', '-C', media_data_root ~ '/config']
+         + (media_export_excludes | map('regex_replace', '^(.*)$', '--exclude=\1') | list) + ['.'] }}
+  changed_when: true
+- name: Hash the archive
+  ansible.builtin.stat:
+    path: "{{ media_copy_dir }}/media-config.tar.gz"
+    checksum_algorithm: sha256
+    get_checksum: true
+  register: media_archive
+- name: Write the listing
+  ansible.builtin.copy:
+    dest: "{{ media_copy_dir }}/listing.jsonl"
+    content: "{{ {'key': 'media-config.tar.gz', 'size': media_archive.stat.size, 'sha256': media_archive.stat.checksum} | to_json }}\n"
+    owner: "{{ media_uid | int }}"
+    group: "{{ media_gid | int }}"
+    mode: "0600"
+- name: The archive belongs to the container's user
+  ansible.builtin.file:
+    path: "{{ media_copy_dir }}/media-config.tar.gz"
+    owner: "{{ media_uid | int }}"
+    group: "{{ media_gid | int }}"
+    mode: "0600"

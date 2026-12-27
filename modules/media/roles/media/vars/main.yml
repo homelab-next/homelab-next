@@ -11,12 +11,14 @@ media_transcode_tmpfs_max: 1099511627776
 # memory the server, the encoder and the page cache need on top of the tmpfs mounts
 media_mem_headroom: 2147483648
 media_mem_units: {k: 1024, m: 1048576, g: 1073741824}
-# encoding.xml (the server's EncodingOptions), Jellyfin 10.11 and 12.1: throttling pauses the encoder once it
+# encoding.xml (the server's EncodingOptions), Jellyfin 10.11 and 12.4: throttling pauses the encoder once it
 # is media_transcode_throttle_seconds ahead of the player and segment deletion removes segments
 # media_transcode_keep_seconds behind it, so one long stream holds roughly (throttle + keep) seconds
 # of output in the tmpfs instead of the whole file
 media_transcode_throttle_seconds: 60
 media_transcode_keep_seconds: 300
+# the numeric release at the start of an image tag, compared before an upgrade
+media_version_pattern: '^[0-9]+(\.[0-9]+)*'
 media_repository: "{{ media_image.split('@')[0].rsplit(':', 1)[0] }}"
 media_tag: "{{ media_image.split('@')[0].rsplit(':', 1)[1] | default('') }}"
 media_digest: "{{ media_image.split('@')[1] | default('') }}"
@@ -216,6 +218,31 @@ media_realtime_script: |
                   pass
               raise
   print("\n".join(["changed"] + [e[1] for e in edits]) if edits else "ok")
+# What restore would refuse in a copy of the config (python3 -I -c SCRIPT CONFIG_DIR EXCLUDE...):
+# every symlink and special file, and the files that are hard links of one another inside the tree
+# (tar stores all but the first as a link; a link from outside the tree is an ordinary file in the
+# archive). The excluded top-level entries are skipped. Prints a JSON list of paths, sorted.
+media_config_links_script: |
+  import json, os, stat, sys
+  top, skip = sys.argv[1], {os.path.normpath(e) for e in sys.argv[2:]}
+  def unreadable(error):
+      raise error
+  bad, inodes = [], {}
+  for here, dirs, files in os.walk(top, onerror=unreadable):
+      if here == top:
+          dirs[:] = [d for d in dirs if d not in skip]
+          files = [f for f in files if f not in skip]
+      for name in dirs + files:
+          path = os.path.join(here, name)
+          st = os.lstat(path)
+          shown = "./" + os.path.relpath(path, top)
+          if stat.S_ISREG(st.st_mode):
+              if st.st_nlink > 1:
+                  inodes.setdefault((st.st_dev, st.st_ino), []).append(shown)
+          elif not stat.S_ISDIR(st.st_mode):
+              bad.append(shown)
+  bad += [p for paths in inodes.values() if len(paths) > 1 for p in paths]
+  print(json.dumps(sorted(bad)))
 # health's and the timer's new-file check (media_health_new_files_hours, files/hnx_media_new_files.py):
 # the clock the ages are measured against, in seconds since the epoch; 0 = the host's (tests set it)
 media_new_files_now: 0
@@ -228,11 +255,13 @@ media_last_run_dir: /var/lib/homelabnext/last-run
 media_last_run_group: root
 media_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run
 # Startup failures in the server's log (since the container last started). A server that cannot open
-# its database still binds its port and can answer /health, so health reads the log too. The first
-# three are what a server logs when its database came from a newer version (a downgrade); the rest
-# are the server's and its web host's own startup failures.
+# its database still binds its port and can answer /health, so health reads the log too. "An error
+# occurred starting the application", "no such column" and "no such table" are what a server logs when
+# its database came from a newer version (a downgrade); the rest are its other startup failures.
 media_startup_failure_patterns:
   - "An error occurred starting the application"
+  # 12.2 and later: a set-up server whose database is missing, empty or has no migration history
+  - "Jellyfin will not start an existing server with an empty database"
   # SQLite's own words, quoted or not ("SQLite Error 1: 'no such column: b.ExtraIds'")
   - "no such column"
   - "no such table"
