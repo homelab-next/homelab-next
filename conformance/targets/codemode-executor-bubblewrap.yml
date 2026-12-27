@@ -7,4 +7,5 @@
 name: codemode-executor-bubblewrap
 capabilities:
   codemode-executor:
+    versions: ["1.0"]
     adapter: homelabnext.codemode.bwrap_executor:BwrapExecutor

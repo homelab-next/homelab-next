@@ -1310,6 +1310,28 @@
           ],
           "date": "2026-12-25",
           "retroactive": []
+        },
+        {
+          "patch": 4,
+          "suite_digest": "47ddfffb424e926112fbf9bae93b09ff80957684bfc45affbbb7b45977021aa8",
+          "closure": [
+            "conformance.fakes._loopback",
+            "conformance.fakes.agent_runner_body",
+            "conformance.fakes.agent_runner_launcher",
+            "conformance.fakes.runner_mcp_reply",
+            "conformance.fakes.runner_world",
+            "conformance.protocols",
+            "conformance.protocols.agent_runner",
+            "conformance.suites",
+            "conformance.suites.agent_runner",
+            "homelabnext",
+            "homelabnext._http",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.trace",
+            "homelabnext.schema_registry"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
         }
       ]
     }
