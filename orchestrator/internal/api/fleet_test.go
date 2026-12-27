@@ -81,7 +81,7 @@ func TestAStartSaysWhenTheStopFileStillHolds(t *testing.T) {
 	a.expect(503, http.MethodPost, "/jobs", "tok-submitter", map[string]any{"agent_key": "watcher"})
 }
 
-type brokenFlag struct{ set bool }
+type brokenFlag struct{}
 
 func (b *brokenFlag) IsSet() (bool, error) { return false, nil }
 func (b *brokenFlag) Set() error           { return errors.New("/var/secret is read-only") }

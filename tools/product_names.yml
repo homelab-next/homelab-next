@@ -279,8 +279,7 @@ allow:
     products: [garage, lakekeeper]
     reason: "the lab-in-a-box's compose stack runs Garage as its object store (image pinned by digest, its settings, its aliases) (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"
   - path: "compose/lab-in-a-box/drill.yml"
-    products: [garage, lakekeeper, trino]
-    reason: "the restore drill's throw-away copy of the lab-in-a-box's lake: the same pinned images as its compose stack, which a test holds equal"
+    reason: "the restore drill's throw-away copy of the lab-in-a-box's lake: the same pinned images and settings as its compose stack, where the names are counted, and which a test holds equal (a products: exemption cannot name a product the lint already knows)"
   - path: "tests/agent/test_agent_knowledge.py"
     products: [garage]
     reason: "lesson tags and the knowledge graph's product nodes, which resolve a lesson tagged with the object store's name to its product (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"

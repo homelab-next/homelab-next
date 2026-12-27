@@ -346,7 +346,11 @@ def build() -> dict:
 
 
 def _text() -> str:
-    return json.dumps(build(), indent=1, ensure_ascii=True) + "\n"
+    """One vector a line: a change shows which one, and the file stays under the size limit."""
+    doc = build()
+    vectors = ",\n".join(json.dumps(v, ensure_ascii=True) for v in doc.pop("vectors"))
+    head = json.dumps(doc, indent=1, ensure_ascii=True).removesuffix("\n}")
+    return f'{head},\n "vectors": [\n{vectors}\n ]\n}}\n'
 
 
 @pytest.mark.static

@@ -101,10 +101,7 @@ func setOf(chars string) (s byteSet) {
 
 const alnum = "ABCDEFGHIJKLM" + "NOPQRSTUVWXYZ" + "abcdefghijklm" + "nopqrstuvwxyz" + "0123456789"
 
-var (
-	wordSet  = setOf(alnum + "_-") // a label, base64url
-	alnumSet = setOf(alnum)
-)
+var wordSet = setOf(alnum + "_-") // a label, base64url
 
 type credentialFormat struct {
 	name     string
