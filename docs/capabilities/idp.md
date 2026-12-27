@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Issue/verify short-lived bearer tokens; forged, expired, revoked and garbage tokens fail.**
 
 - Contract: [`conformance.protocols.idp`](../../conformance/protocols/idp.py) (`conformance.protocols.idp:IdentityProvider`)
-- Conformance suite: [`conformance.suites.idp`](../../conformance/suites/idp.py) (15 checks: 15 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.idp`](../../conformance/suites/idp.py) (24 checks: 24 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/idp.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -55,6 +56,9 @@ scopes than were asked for, and fails the exact round trip; configure the test c
 Expiry allows at most one second of leeway: a token must fail to verify once one second has
 passed beyond its ttl, so a JWT library's clock-skew allowance must be configured at or below 1s.
 
+**ADR-0040 decision 6 (leave-the-product export).** `IdpPortability` (contract 1.1,
+optional, feature `portable`), `json` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -64,6 +68,10 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `IdentityProvider.issue` | 1.0 |  |
 | `IdentityProvider.verify` | 1.0 |  |
 | `IdentityProvider.revoke` | 1.0 |  |
+| `IdpPortability.revoked_ids` | 1.1 |  |
+| `IdpPortability.export_recipient` | 1.1 |  |
+| `IdpPortability.export` | 1.1 |  |
+| `IdpPortability.import_` | 1.1 |  |
 
 ### `IdentityProvider` (Protocol)
 
@@ -116,6 +124,100 @@ def revoke(token: str) -> None
 
 Idempotent; revoking garbage is not an error.
 
+### `IdpPortability` (Protocol)
+
+Defined in [`conformance.protocols.idp`](../../conformance/protocols/idp.py).
+
+Optional (feature `portable`): leave this product with what this contract lets a caller
+see of it (ADR-0040 decision 6).  A provider without it claims the contract all the same.
+
+That is the key tokens are verified with and the revocations: after an import a token issued
+before the export still verifies, and a revoked one still does not.  `idp` is a trust root,
+so the export is encrypted for a named recipient and nothing of it stands in clear.
+**Clients, groups, users and their credentials are not seen through this contract and are
+not in the export**: they move by the product's own means or are made again from the
+registry.
+
+**`import_` never makes a revoked token valid again**: it keeps every revocation the store
+holds and adds the export's, so running it twice changes nothing more.  It takes the export's
+key in place of the held one: where the two differ, tokens issued with the held key no longer
+verify.  Where a store's key was changed on purpose, to end every token of the old one, do not
+import an export that holds the old key: those tokens would verify again, and this contract
+cannot see why a key changed.  A revocation made in the new provider before the import holds
+too: `revoke` keeps the id of a token it cannot verify yet.  Only a short plain id is kept,
+and only so many: when full, `revoke` of another such token is refused with ValueError,
+and nothing already held is dropped.  Sealing hides an export but
+proves no origin: anyone with the public key can seal one, so import an `idp` export only
+from a source you trust.  It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces a store's key.  They write only into a
+store whose adapter has `disposable = True`, set from the target's settings and never by
+default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `IdpPortability.revoked_ids`
+
+```python
+def revoked_ids() -> Sequence[str]
+```
+
+**Returns:** `Sequence[str]`
+
+The `token_id` of every revocation held, each once.
+
+#### `IdpPortability.export_recipient`
+
+```python
+def export_recipient() -> str
+```
+
+**Returns:** `str`
+
+The name other providers export to when this one is to import: a public key, never a
+secret.
+
+#### `IdpPortability.export`
+
+```python
+def export(dest: Path, fmt: str, *, recipient: str = '') -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+| `recipient` | `str` | `''` | keyword-only |
+
+**Returns:** `dict[str, Any]`
+
+Write the key and the revocations into the empty directory `dest`, encrypted for
+`recipient`, and return the manifest.  ValueError, with nothing written, when no
+recipient is named or it is not one; the error never quotes it (it may be a private
+key).
+
+**Raises:** `ValueError`
+
+#### `IdpPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ## Data shapes in and out
 
 ### `Claims` (dataclass, frozen)
@@ -165,10 +267,21 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `revoke-is-idempotent-and-total` | MUST | 1.0 |  | revoking twice or revoking garbage is harmless |  |
 | `scopes-are-opaque-tokens` | MUST | 1.0 |  | issue refuses a scope that is not an RFC 6749 scope-token (empty, whitespace, non-ASCII) and a bare string for the scope list |  |
 | `issue-validates-input` | MUST | 1.0 |  | empty subject and a non-positive or non-finite ttl are refused |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
+| `export-needs-a-named-recipient` | MUST | 1.1 |  | with no recipient, or something that is not one, the export is refused, nothing is written and the error does not quote what was given | `portable` |
+| `export-opens-only-for-its-recipient` | MUST | 1.1 |  | an export for another store cannot be imported by the one that wrote it | `portable` |
+| `import-keeps-revocations` | MUST | 1.1 |  | a token revoked after the export is still refused when that export is imported, and so is one revoked in the new provider before it imported the export | `portable` |
+| `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a revoked token's id, as it is, in base64 or in hex | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `export-needs-a-named-recipient`, `export-opens-only-for-its-recipient`, `import-keeps-revocations`, `export-holds-no-clear-value` |
 
 ### Defects the suite is proven to catch
 
@@ -183,8 +296,22 @@ Each is a deliberately broken fake (`hnx conform run idp --target broken:<mutant
 | `empty-scope-is-no-scope` | `scope-enforced` | required_scope='' is read as no scope required, so any valid token passes |
 | `empty-signature-accepted` | `unsigned-token-rejected` | the signature is compared only when present |
 | `exp-not-enforced` | `expired-token-rejected` | exp is issued but never checked |
+| `export-in-clear` | `export-holds-no-clear-value` | a readable copy is written beside the sealed file |
+| `export-loses-a-record` | `import-restores-into-a-second-store` | the export leaves a record out |
+| `export-seals-for-itself` | `export-opens-only-for-its-recipient` | whoever is named, only this provider can open it |
+| `export-without-recipient` | `export-needs-a-named-recipient` | with no recipient named the provider seals for itself |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-into-a-second-store` | records already held win over the export's |
+| `import-keeps-its-own-key` | `import-restores-every-record` | the signing key is not moved |
+| `import-renames-revocations` | `import-restores-every-record` | imported revocations name other tokens |
+| `import-replaces-revocations` | `import-keeps-revocations` | the export's revocation list replaces the held one |
 | `non-finite-ttl-accepted` | `issue-validates-input` | a nan or inf ttl mints a token that never expires |
+| `refusal-carries-the-export` | `export-opens-only-for-its-recipient` | a refusal keeps the parser's error and the clear export in it |
 | `revocation-skipped-when-scoped` | `revoked-token-rejected` | revocation is checked only when no scope is required |
+| `revoke-before-import-is-lost` | `import-keeps-revocations` | a token revoked in the new provider before the import is valid after it |
 | `scope-case-insensitive` | `scope-enforced` | scopes are compared case-insensitively, so read satisfies READ |
 | `scope-checked-before-signature` | `payload-splice-rejected` | the scope is read from the unverified payload first, so a forgery is Forbidden |
 | `scope-matched-as-substring` | `scope-enforced` | the required scope is matched as a substring, so readwrite satisfies read |
@@ -195,9 +322,9 @@ Each is a deliberately broken fake (`hnx conform run idp --target broken:<mutant
 
 ### Built-in fake
 
-`FakeIdentityProvider` in [`conformance.fakes.identity`](../../conformance/fakes/identity.py): `hnx conform run idp` (the default target `fake`) runs the suite against it.
+`PortableIdentityProvider` in [`conformance.fakes.identity`](../../conformance/fakes/identity.py): `hnx conform run idp` (the default target `fake`) runs the suite against it.
 
-> In-memory identity provider: HS256 JWT-shaped tokens (`header.payload.signature`) with an injected clock. The header is checked, not trusted: only the one algorithm it issues verifies.
+> The identity fake with `json` export/import: one file, sealed for a named recipient, holding the signing key and the revoked token ids. Each instance has its own key.
 
 ### Real-product adapters
 
@@ -238,7 +365,11 @@ Depended on by: [auth-proxy](../systems/auth-proxy.md) ([[systems/auth-proxy|aut
      idp:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -247,4 +378,4 @@ Depended on by: [auth-proxy](../systems/auth-proxy.md) ([[systems/auth-proxy|aut
    hnx conform run idp --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (15) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (24) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

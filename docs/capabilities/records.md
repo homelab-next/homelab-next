@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Validated proposals in one agent lane; operator-only approve/deny/complete moves.**
 
 - Contract: [`conformance.protocols.records`](../../conformance/protocols/records.py) (`conformance.protocols.records:RecordsTarget`)
-- Conformance suite: [`conformance.suites.records`](../../conformance/suites/records.py) (14 checks: 13 MUST, 1 SHOULD)
+- Conformance suite: [`conformance.suites.records`](../../conformance/suites/records.py) (19 checks: 18 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/records.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -49,11 +50,8 @@ file taken by check-then-create), one inside the server behind a remote adapter,
 it does not trace.  This clause is the contract either way.  Subject = `RecordsTarget`, which the fake builds from `homelabnext.records` over a
 temporary directory.
 
-**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
-`conformance.fakes.portable.PortableRecordsTarget`, which exposes the
-`~conformance.protocols.migration.Migratable` shape with the `markdown-tree` format
-(a byte-for-byte copy of the lane layout).  The migration suite's round-trip MUST runs against
-that adapter.
+**ADR-0040 decision 6 (leave-the-product export).** `RecordsPortability` (contract 1.1,
+optional, feature `portable`), `markdown-tree` format.
 
 ## How to use it
 
@@ -68,6 +66,8 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `RecordsTarget.approve` | 1.0 |  |
 | `RecordsTarget.deny` | 1.0 |  |
 | `RecordsTarget.complete` | 1.0 |  |
+| `RecordsPortability.export` | 1.1 |  |
+| `RecordsPortability.import_` | 1.1 |  |
 
 ### `RecordsTarget` (Protocol)
 
@@ -176,6 +176,58 @@ def complete(name: str) -> None
 
 **Returns:** `None`
 
+### `RecordsPortability` (Protocol)
+
+Defined in [`conformance.protocols.records`](../../conformance/protocols/records.py).
+
+Optional (feature `portable`): leave this product with everything it holds (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+`import_` makes the store hold exactly what the export holds, ids and links unchanged, so
+running it twice changes nothing more.  It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `RecordsPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write everything the store holds into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return its manifest.
+
+#### `RecordsPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ## Data shapes in and out
 
 The contract declares no data types of its own; operations take and return the built-in types shown in their signatures.
@@ -212,10 +264,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `completion-needs-existing-approved-notes` | MUST | 1.0 |  | a completion request naming a missing note or a path outside approved is refused |  |
 | `completion-only-of-approved-notes` | MUST | 1.0 |  | completing an inbox or denied note is refused and nothing moves (all-or-nothing) |  |
 | `unknown-lane-rejected` | MUST | 1.0 |  | unknown lanes and '../' reads are refused; a hostile title cannot leave the agent lane |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest` |
 
 ### Defects the suite is proven to catch
 
@@ -228,6 +287,14 @@ Each is a deliberately broken fake (`hnx conform run records --target broken:<mu
 | `completes-inbox-notes` | `completion-only-of-approved-notes` | a completion request for a note still in the inbox approves it on the agent path |
 | `decide-follows-traversal` | `decide-unknown-note-rejected` | deny/complete join the name onto the lane without refusing '../' |
 | `deny-withdraws-approval` | `decisions-are-final` | deny accepts an approved note and moves it to denied |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves one note out |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-changes-ids` | `import-restores-every-record` | imported notes get new names |
+| `import-doubles` | `import-twice-adds-nothing` | an import keeps what was there beside the copy it brings |
+| `import-drops-links` | `import-restores-every-record` | an imported completion request forgets the notes it names |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
 | `namesake-overwrites-decision` | `propose-never-overwrites` | a name is checked against the inbox only, so a namesake of an approved note replaces it |
 | `overwrites-existing-note` | `propose-never-overwrites` | a repeated proposal silently replaces the first |
 | `partial-completion` | `completion-only-of-approved-notes` | complete() moves notes one by one and stops halfway on a missing one |
@@ -237,9 +304,9 @@ Each is a deliberately broken fake (`hnx conform run records --target broken:<mu
 
 ### Built-in fake
 
-`FakeRecordsTarget` in [`conformance.fakes.records_target`](../../conformance/fakes/records_target.py): `hnx conform run records` (the default target `fake`) runs the suite against it.
+`PortableRecordsTarget` in [`conformance.fakes.portable`](../../conformance/fakes/portable.py): `hnx conform run records` (the default target `fake`) runs the suite against it.
 
-> `records` fake: the real `homelabnext.records` library over a temporary directory.
+> Records fake with `markdown-tree` export/import: a byte-for-byte copy of the lane layout (`inbox/`, `decided/approved/`, `decided/denied/`, `decided/completed/`) plus the manifest.
 
 ### Real-product adapters
 
@@ -271,7 +338,11 @@ No service in `examples/services.yml` declares `capability: records`.
      records:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -280,4 +351,4 @@ No service in `examples/services.yml` declares `capability: records`.
    hnx conform run records --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (13) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (18) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

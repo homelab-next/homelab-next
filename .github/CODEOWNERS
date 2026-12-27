@@ -48,3 +48,10 @@
 /homelabnext/orchestration/__init__.py @PeteSampras
 /homelabnext/orchestration/trace.py  @PeteSampras
 /homelabnext/records/                @PeteSampras
+/homelabnext/modules/__init__.py     @PeteSampras
+/homelabnext/modules/importcheck.py  @PeteSampras
+/homelabnext/modules/sealed.py       @PeteSampras
+/homelabnext/projects/__init__.py    @PeteSampras
+/homelabnext/projects/model.py       @PeteSampras
+/homelabnext/projects/rules.py       @PeteSampras
+/homelabnext/projects/store.py       @PeteSampras

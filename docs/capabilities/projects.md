@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Projects, steps and one-off tasks under the board rules; uid links, versions, a change feed.**
 
 - Contract: [`conformance.protocols.projects`](../../conformance/protocols/projects.py) (`conformance.protocols.projects:ProjectStore`)
-- Conformance suite: [`conformance.suites.projects`](../../conformance/suites/projects.py) (15 checks: 14 MUST, 1 SHOULD)
+- Conformance suite: [`conformance.suites.projects`](../../conformance/suites/projects.py) (20 checks: 19 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/projects.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -50,11 +51,8 @@ library's `homelabnext.projects.ProjectStore` over a new backend is the short wa
 rules come with it), name it in a target file and run `hnx conform run projects --target
 FILE`.  `close()` with no arguments releases the subject (the harness's teardown).
 
-**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
-`conformance.fakes.portable.PortableProjectStore`, which exposes the
-`~conformance.protocols.migration.Migratable` shape with the `object-tree` format
-(items as `items/<uid>.json` + `meta.json`).  The migration suite's round-trip MUST runs
-against that adapter.
+**ADR-0040 decision 6 (leave-the-product export).** `ProjectPortability` (contract 1.1,
+optional, feature `portable`), `object-tree` format.
 
 ## How to use it
 
@@ -71,6 +69,8 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `ProjectStore.unlink` | 1.0 |  |
 | `ProjectStore.changes_since` | 1.0 |  |
 | `ProjectStore.records` | 1.0 |  |
+| `ProjectPortability.export` | 1.1 |  |
+| `ProjectPortability.import_` | 1.1 |  |
 
 ### `ProjectStore` (Protocol)
 
@@ -242,6 +242,58 @@ def records() -> Sequence[str]
 
 The uids of the external records links may name.
 
+### `ProjectPortability` (Protocol)
+
+Defined in [`conformance.protocols.projects`](../../conformance/protocols/projects.py).
+
+Optional (feature `portable`): leave this product with everything it holds (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+`import_` makes the store hold exactly what the export holds, ids and links unchanged, so
+running it twice changes nothing more.  It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `ProjectPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write everything the store holds into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return its manifest.
+
+#### `ProjectPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ## Data shapes in and out
 
 ### `Change` (dataclass, frozen)
@@ -347,7 +399,11 @@ Adapters raise these (never a bare product exception); a check that expects a re
 
 ### JSON Schemas
 
-None: no module of this contract, its suite or its fake loads a schema from `schemas/`.
+Schemas the contract's own code loads (found in the source, not curated):
+
+| Schema | Loaded by |
+|---|---|
+| [`schemas/records/note.schema.json`](../../schemas/records/note.schema.json) | `homelabnext.records.notes` |
 
 ## Behavioural contract
 
@@ -370,10 +426,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `unlink-removes-link` | MUST | 1.0 |  | unlink removes exactly that link; a missing one is NotFound |  |
 | `list-filters-and-fields-kept` | MUST | 1.0 |  | kind, status, project, assignee and linked_to filters apply; assignee and due persist |  |
 | `reopen-follows-project` | SHOULD | 1.0 |  | a finished step reopens only while its project is open |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest` |
 
 ### Defects the suite is proven to catch
 
@@ -384,6 +447,14 @@ Each is a deliberately broken fake (`hnx conform run projects --target broken:<m
 | `blocked-finishes` | `blocked-item-cannot-finish` | blocked items finish first |
 | `dangling-links` | `link-integrity` | links to uids that resolve to nothing |
 | `duplicate-key` | `create-is-idempotent-by-external-key` | keys create duplicates |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves the newest item out |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-changes-ids` | `import-restores-every-record` | imported items get new uids |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of the items it already holds |
+| `import-drops-links` | `import-restores-every-record` | imported items lose their links |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
 | `last-writer-wins` | `stale-version-conflicts` | stale updates overwrite |
 | `lossy-feed` | `changes-since-is-complete` | the feed drops changes |
 | `never-closes` | `last-step-closes-project` | finished projects stay open |
@@ -396,9 +467,9 @@ Each is a deliberately broken fake (`hnx conform run projects --target broken:<m
 
 ### Built-in fake
 
-`FakeProjectStore` in [`conformance.fakes.project_store`](../../conformance/fakes/project_store.py): `hnx conform run projects` (the default target `fake`) runs the suite against it.
+`PortableProjectStore` in [`conformance.fakes.portable`](../../conformance/fakes/portable.py): `hnx conform run projects` (the default target `fake`) runs the suite against it.
 
-> In-memory project store (the library's rules over `MemoryBackend`) and its mutants.
+> Projects fake with `object-tree` export/import.
 
 ### Real-product adapters
 
@@ -488,7 +559,11 @@ No service in `examples/services.yml` declares `capability: projects`.
      projects:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -497,4 +572,4 @@ No service in `examples/services.yml` declares `capability: projects`.
    hnx conform run projects --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (14) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (19) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

@@ -2,12 +2,12 @@
 
 $ORIGIN example.internal.
 $TTL 300
-bus-core IN A 198.51.100.50
-dns-core IN A 192.0.2.5
-edge-core IN A 203.0.113.10
-idp-core IN A 192.0.2.30
-infer-core IN A 198.51.100.130
-lake-core IN A 198.51.100.40
-mon-core IN A 192.0.2.20
-runtime-core IN A 198.51.100.140
-secrets-core IN A 192.0.2.31
+bus-core IN A 198.51.100.50 ; hnx-module=hnx:site
+dns-core IN A 192.0.2.5 ; hnx-module=hnx:site
+edge-core IN A 203.0.113.10 ; hnx-module=hnx:site
+idp-core IN A 192.0.2.30 ; hnx-module=hnx:site
+infer-core IN A 198.51.100.130 ; hnx-module=hnx:site
+lake-core IN A 198.51.100.40 ; hnx-module=hnx:site
+mon-core IN A 192.0.2.20 ; hnx-module=hnx:site
+runtime-core IN A 198.51.100.140 ; hnx-module=hnx:site
+secrets-core IN A 192.0.2.31 ; hnx-module=hnx:site

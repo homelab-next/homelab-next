@@ -1375,6 +1375,18 @@ def _integration(c: Capability) -> list[str]:
         *("   " + line for line in yaml.safe_dump(target, sort_keys=False).rstrip().splitlines()),
         "   ```",
         "",
+        *(
+            [
+                "   The `portable` checks import, which replaces all a store holds: give them a"
+                " throwaway store of their own, never one in use. The factory is called again for"
+                " a second, empty one. Your adapter sets `disposable = True` from a setting of the"
+                " target, never by default; without it, or when the store already shows something,"
+                " these checks write nothing and fail as not proved.",
+                "",
+            ]
+            if "portable" in product
+            else []
+        ),
         "4. **Prove it:**",
         "",
         "   ```",

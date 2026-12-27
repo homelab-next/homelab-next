@@ -1,6 +1,6 @@
 ---
 summary: 'Module census, labelled objects: which readers list SSO clients, DNS records, firewall rules and secret names, what turns each on and which identity it uses.'
-summary_of: outline:sha256:37af9ce2c00a1782
+summary_of: outline:sha256:dfb8934076c1b727
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: the census of labelled objects
@@ -84,7 +84,20 @@ The reader's own client or user is made by hand, so give it an owner (`hnx.modul
   `check --running` says on how many hosts the rules were compared, and `hnx decommission check`
   reads the kind as `REVIEW`, never `CLEAN`.
 - **Secrets** (`ansible/roles/openbao/files/census_read.py`): each entry of the KV version
-  2 mount as `secret:<path>`, never a value. Its owner is the metadata key `hnx_module`. **Nothing
-  writes that key yet, so the namespace `secret:<id>/` is what carries the owner.** A namespace
+  2 mount as `secret:<path>`, never a value. Its owner is the metadata key `hnx_module`. `hnx
+  modules render` writes what that key should hold (`secrets/metadata.json`), but **nothing sends
+  it to the store yet**, so the namespace `secret:<id>/` is what carries the owner. A namespace
   that is no module's (`idp/`, for one) reads as a leftover until `namespaces` in the settings, or
   the key on the entry, says `hnx:core` or `hnx:site`.
+
+## What is not labelled yet
+
+- **The mapping is given by hand** (`--module-row ROW=MODULE`); nothing derives it from the modules
+  yet. Without it the `dns_zone` generator leaves a row's records **unmarked**, since it does not
+  know whose they are (host records are always `hnx:site`). Given for some rows only, it labels the
+  others `hnx:site` too: name every module's rows or none.
+- **The realm generator**, older, labels every client `hnx:site` without the mapping: a census would
+  take a module's client for the site's.
+- **`secrets/metadata.json` is not complete.** It names the secrets a module's manifest and site
+  configuration mention under the module's own `secret:<id>/`, and the client secret of a row with
+  SSO. A secret a role takes from its own defaults is not in it.

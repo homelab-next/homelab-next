@@ -82,13 +82,21 @@ k. *Fleet stop* (product feature ``fleet-stop``, ADR-0047 decision 11):
 ``shadow``, ``constraints`` and ``local-only`` are observed through
 :meth:`OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
 and :meth:`OrchestrationFeatures.backends`.
+
+**ADR-0040 decision 6 (leave-the-product export).** :class:`OrchestrationPortability` (contract 1.2,
+optional, feature ``portable``), ``jsonl`` format.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, NamedTuple, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
+
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
 
 __all__ = [
     "CANCEL_GRACE_S",
@@ -106,6 +114,7 @@ __all__ = [
     "FleetStop",
     "OrchestrationError",
     "OrchestrationFeatures",
+    "OrchestrationPortability",
     "Orchestrator",
     "Placement",
     "RunStatus",
@@ -126,7 +135,15 @@ LANES = ("real", "shadow")
 LOCALITIES = ("local", "cloud")
 
 #: members newer than contract 1.0 (ADR-0041)
-SINCE = {"FleetStop.start": "1.1", "FleetStop.stop": "1.1"}
+SINCE = {
+    "FleetStop.start": "1.1",
+    "FleetStop.stop": "1.1",
+    "OrchestrationPortability.export": "1.2",
+    "OrchestrationPortability.export_formats": "1.2",
+    "OrchestrationPortability.import_": "1.2",
+    "OrchestrationPortability.slot": "1.2",
+    "OrchestrationPortability.inventory": "1.2",
+}
 
 
 class OrchestrationError(Exception):
@@ -343,3 +360,45 @@ class Tracing(Protocol):
 
     def resubmit(self, run_id: str) -> str:
         """A new run of failed ``run_id``'s job with its parameters."""
+
+
+@runtime_checkable
+class OrchestrationPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with its runs (ADR-0040 decision 6).  A
+    provider without it claims the contract all the same.
+
+    That is every run with its job name, idempotency key, parameters, state, attempts, result and
+    error, and whether the fleet is stopped, so that a key submitted before the move returns its
+    run and does not execute again.  Parameters and results are JSON values.  A queued run stays
+    queued; a run that was executing is written as ``failed``, as a restart leaves it, and is
+    never run again.  **Job definitions are code and are not moved**: define them in the new
+    product before a run is waited on.  Holds are not moved.  ``import_`` makes the orchestrator
+    hold what the export holds, except that it undoes no safety measure:
+
+    * it never lifts a fleet stop: the fleet is stopped afterwards when it was stopped before or
+      the export says so (``start`` lifts it);
+    * it never makes a run execute again: a run the store has ended keeps its whole record,
+      whatever the export says, and one the store is executing ends ``failed`` unless the export
+      has it ended.  An import that gives another run the id of such a run is refused.
+
+    A stop that arrives by import does not stop a worker that is already executing, as ``stop``
+    would.  A run the store got after the export and has not started is dropped with its key: stop
+    writes before the last export.  A new product that has taken a submit of its own can clash
+    with a later import (the same ``run-N``) and is then refused: make the last import before
+    the new product takes submits.  Running it twice changes nothing more.
+    It verifies
+    the whole tree first and raises ``homelabnext.modules.importcheck.ImportRefused``, having
+    changed nothing.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  They write only
+    into a store whose adapter has ``disposable = True``, set from the target's settings and never
+    by default, and that shows nothing through this contract; else they fail as not proved."""
+
+    def inventory(self) -> Mapping[str, Any]:
+        """``stopped`` and ``runs`` (each ``run_id``, ``job``, ``idempotency_key``, ``params``,
+        ``state``, ``attempts``, ``result``, ``error``) in submit order, as JSON values."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write every run into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``) and return the manifest."""

@@ -4,17 +4,34 @@
 from __future__ import annotations
 
 import copy
+import json
 
-from conformance.fakes.detection_target import AlwaysFireDetectionTarget, FakeDetectionTarget
+from conformance.fakes.detection_target import (
+    DEFAULT_ROOT,
+    AlwaysFireDetectionTarget,
+    DoublingDetectionTarget,
+    FixturelessDetectionTarget,
+    HalfDetectionTarget,
+    KeepingDetectionTarget,
+    LostDetectionTarget,
+    MemoryDetectionTarget,
+    PortableDetectionTarget,
+    RenamingDetectionTarget,
+    SlotlessDetectionTarget,
+    held_files,
+)
 from homelabnext.conform.core import Mutant, Suite
-from homelabnext.detections.fixtures import load_fixtures
+from homelabnext.detections.fixtures import SCHEMA_ID, load_fixtures
 from homelabnext.detections.sigma import load_rules
+
+from . import _portable
+from ._util import uniq
 
 SUITE = Suite(
     "detections",
     "detection engine: shipped must-fire fixtures fire, must-not-fire fixtures stay silent",
     "conformance.protocols.detections:DetectionTarget",
-    version="1.0.1",
+    version="1.1.0",
 )
 
 
@@ -102,8 +119,66 @@ def _(t):
         )
 
 
+_RULE = """title: {title}
+det: det:{slug}
+logsource: {{category: process}}
+detection:
+  selection:
+    HnxPortCheck|contains: {word}
+  condition: selection
+level: {level}
+tags: [attack.execution]
+"""
+
+
+def _write_rule(t, slug, level="low"):
+    rule = t.root / "sigma" / "zz-portable-check" / f"{slug}.yml"
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(_RULE.format(title=slug, slug=slug, word=slug, level=level), encoding="utf-8")
+    for kind, line in (("must_fire", f"run {slug}"), ("must_not_fire", "run nothing")):
+        fixture = t.root / "fixtures" / slug / kind / "one.json"
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        doc = {
+            "schema": SCHEMA_ID,
+            "name": kind,
+            "description": "portable check",
+            "event": {"HnxPortCheck": line},
+        }
+        fixture.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _seed(t):
+    slug = uniq("port-check")
+    _write_rule(t, slug)
+    return slug
+
+
+def _held(t):
+    return held_files(t.root)
+
+
+def _change(t, slug):
+    _write_rule(t, slug, level="high")
+    _write_rule(t, uniq("port-check"))
+
+
+def _empty(t):
+    """Nothing but what a checkout already has: an import over it loses nothing."""
+    shipped = held_files(DEFAULT_ROOT)
+    return all(shipped.get(rel) == body for rel, body in held_files(t.root).items())
+
+
+def _probe(t, slug):
+    (rule,) = [r for r in load_rules(t.root) if r.slug == slug]
+    fired = [t.engine.matches(rule, fx.event) for fx in load_fixtures(t.root, slug)]
+    assert fired == [True, False], f"the imported rule answers {fired}"
+
+
+_portable.register(SUITE, _seed, _held, _change, _empty, probe=_probe)
+
+
 def make_fake():
-    return FakeDetectionTarget()
+    return PortableDetectionTarget()
 
 
 MUTANTS = {
@@ -111,5 +186,53 @@ MUTANTS = {
         AlwaysFireDetectionTarget,
         "must-not-fire-fixtures-silent",
         "the engine matches every event",
+    ),
+    "export-loses-a-record": Mutant(
+        LostDetectionTarget,
+        "import-restores-every-record",
+        "the export leaves a record out",
+        features=_portable.FEATURE,
+    ),
+    "import-renames-rules": Mutant(
+        RenamingDetectionTarget,
+        "import-restores-every-record",
+        "imported rules are filed under other names",
+        features=_portable.FEATURE,
+    ),
+    "import-drops-fixtures": Mutant(
+        FixturelessDetectionTarget,
+        "import-restores-every-record",
+        "imported rules lose their fixtures",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingDetectionTarget,
+        "import-twice-adds-nothing",
+        "an import adds copies of what it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryDetectionTarget,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingDetectionTarget,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfDetectionTarget,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessDetectionTarget,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
     ),
 }

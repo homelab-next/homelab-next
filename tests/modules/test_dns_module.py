@@ -261,7 +261,10 @@ def test_a_zone_that_was_already_there_is_not_removed_at_close(monkeypatch):
         monkeypatch.setenv("HNX_ENDPOINT_DNS", srv.url)
         monkeypatch.setenv("HNX_DNS_PASSWORD", PASSWORD)
         results = run_checks(dns_suite.SUITE, _target_factory())
-        assert all(r.status == "pass" for r in results)
+        # the adapter does not export (feature ``portable``): those checks are skipped
+        optional = {s.id for s in dns_suite.SUITE.specs if "portable" in s.requires}
+        assert {r.check for r in results if r.status == "skip"} == optional
+        assert all(r.status == "pass" for r in results if r.check not in optional)
         assert "svc.example.internal" in srv.zones
 
 

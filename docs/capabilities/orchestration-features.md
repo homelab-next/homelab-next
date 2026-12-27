@@ -28,6 +28,7 @@ From the lock, `conformance/versions/orchestration-features.json`.
 |---|---|---|---|
 | 1.0 | live |  |  |
 | 1.1 | live |  |  |
+| 1.2 | live |  |  |
 
 ## What it does
 
@@ -115,6 +116,9 @@ k. *Fleet stop* (product feature `fleet-stop`, ADR-0047 decision 11):
 `OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
 and `OrchestrationFeatures.backends`.
 
+**ADR-0040 decision 6 (leave-the-product export).** `OrchestrationPortability` (contract 1.2,
+optional, feature `portable`), `jsonl` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -131,6 +135,9 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `FaultInjection.restart` | 1.0 |  |
 | `FleetStop.stop` | 1.1 |  |
 | `FleetStop.start` | 1.1 |  |
+| `OrchestrationPortability.inventory` | 1.2 |  |
+| `OrchestrationPortability.export` | 1.2 |  |
+| `OrchestrationPortability.import_` | 1.2 |  |
 | `Orchestrator.define` | 1.0 |  |
 | `Orchestrator.submit` | 1.0 |  |
 | `Orchestrator.wait` | 1.0 |  |
@@ -305,6 +312,88 @@ def start() -> None
 ```
 
 **Returns:** `None`
+
+### `OrchestrationPortability` (Protocol)
+
+Defined in [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py).
+
+Optional (feature `portable`): leave this product with its runs (ADR-0040 decision 6).  A
+provider without it claims the contract all the same.
+
+That is every run with its job name, idempotency key, parameters, state, attempts, result and
+error, and whether the fleet is stopped, so that a key submitted before the move returns its
+run and does not execute again.  Parameters and results are JSON values.  A queued run stays
+queued; a run that was executing is written as `failed`, as a restart leaves it, and is
+never run again.  **Job definitions are code and are not moved**: define them in the new
+product before a run is waited on.  Holds are not moved.  `import_` makes the orchestrator
+hold what the export holds, except that it undoes no safety measure:
+
+* it never lifts a fleet stop: the fleet is stopped afterwards when it was stopped before or
+  the export says so (`start` lifts it);
+* it never makes a run execute again: a run the store has ended keeps its whole record,
+  whatever the export says, and one the store is executing ends `failed` unless the export
+  has it ended.  An import that gives another run the id of such a run is refused.
+
+A stop that arrives by import does not stop a worker that is already executing, as `stop`
+would.  A run the store got after the export and has not started is dropped with its key: stop
+writes before the last export.  A new product that has taken a submit of its own can clash
+with a later import (the same `run-N`) and is then refused: make the last import before
+the new product takes submits.  Running it twice changes nothing more.
+It verifies
+the whole tree first and raises `homelabnext.modules.importcheck.ImportRefused`, having
+changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `OrchestrationPortability.inventory`
+
+```python
+def inventory() -> Mapping[str, Any]
+```
+
+**Returns:** `Mapping[str, Any]`
+
+`stopped` and `runs` (each `run_id`, `job`, `idempotency_key`, `params`,
+`state`, `attempts`, `result`, `error`) in submit order, as JSON values.
+
+#### `OrchestrationPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write every run into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return the manifest.
+
+#### `OrchestrationPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
 
 ### `Orchestrator` (Protocol)
 

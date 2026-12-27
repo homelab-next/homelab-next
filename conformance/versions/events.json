@@ -299,6 +299,394 @@
           "retroactive": []
         }
       ]
+    },
+    "1.1": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "ack-settles-once",
+            "severity": "must",
+            "summary": "an acknowledged message is not delivered again",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "dead-letters-survive-reopen",
+            "severity": "must",
+            "summary": "a dead-lettered message is still in the consumer's dead letters after it is reopened",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "delivers-in-publish-order",
+            "severity": "must",
+            "summary": "one consumer sees messages in the order published",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "dlq-after-max-deliver",
+            "severity": "must",
+            "summary": "after max_deliver failed attempts the message is dead-lettered",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "durable-resumes-after-reopen",
+            "severity": "must",
+            "summary": "a reopened durable consumer continues after its last ack, including messages sent meanwhile",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "durables-are-independent",
+            "severity": "must",
+            "summary": "two consumers each receive every message, even one the other has already acked",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "fetch-never-blocks-when-empty",
+            "severity": "must",
+            "summary": "fetch on an empty consumer returns nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-keeps-dead-letters",
+            "severity": "must",
+            "summary": "a message dead-lettered after the export stays a dead letter when that export is imported, and is not delivered again",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-a-changed-export",
+            "severity": "must",
+            "summary": "an export with a changed or an added file is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-another-slots-manifest",
+            "severity": "must",
+            "summary": "an export whose manifest names another slot is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-every-record",
+            "severity": "must",
+            "summary": "after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-into-a-second-store",
+            "severity": "must",
+            "summary": "an export imported into another, empty store of the same kind arrives whole",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-twice-adds-nothing",
+            "severity": "must",
+            "summary": "importing one export a second time changes nothing",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "nack-redelivers-with-attempt-count",
+            "severity": "must",
+            "summary": "a nacked message returns with attempt + 1",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "new-consumer-starts-at-creation",
+            "severity": "must",
+            "summary": "a new durable consumer sees what is published after it was created, not the history",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "only-matching-subjects-delivered",
+            "severity": "must",
+            "summary": "a consumer sees its subject and nothing else",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "publish-dedups-on-msg-id",
+            "severity": "must",
+            "summary": "a repeated msg_id is published once",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "settle-twice-is-noop",
+            "severity": "must",
+            "summary": "only the first ack/nack/term of a delivery counts",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stale-delivery-settles-nothing",
+            "severity": "must",
+            "summary": "no ack, nack or term of an earlier delivery, or of one handed out before a reopen, settles the live one or revives a settled message",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "star-wildcard-matches-one-token",
+            "severity": "should",
+            "summary": "'*' matches exactly one token",
+            "requires": [
+              "wildcards"
+            ],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "term-dead-letters-immediately",
+            "severity": "must",
+            "summary": "term sends the message to the DLQ without retries",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unsettled-deliveries-count-toward-max-deliver",
+            "severity": "must",
+            "summary": "a delivery never settled (the consumer crashed on it) counts as an attempt: after max_deliver of them the message is dead-lettered",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unsettled-redelivered-on-reopen",
+            "severity": "must",
+            "summary": "a message fetched but never settled is delivered again after the consumer restarts",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "Consumer.dead_letters",
+            "kind": "method",
+            "signature": "def dead_letters() -> Sequence[Delivery]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Consumer.fetch",
+            "kind": "method",
+            "signature": "def fetch(n: int = 1) -> Sequence[Delivery]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EventBus.consumer",
+            "kind": "method",
+            "signature": "def consumer(name: str, subject: str, *, max_deliver: int = 3) -> Consumer",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EventBus.publish",
+            "kind": "method",
+            "signature": "def publish(subject: str, data: bytes, *, msg_id: str | None = None) -> int",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "EventPortability.export",
+            "kind": "method",
+            "signature": "def export(dest: Path, fmt: str) -> dict[str, Any]",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "EventPortability.import_",
+            "kind": "method",
+            "signature": "def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "EventPortability.inventory",
+            "kind": "method",
+            "signature": "def inventory() -> Mapping[str, Any]",
+            "since": "1.1",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Delivery",
+            "kind": "dataclass",
+            "module": "conformance.protocols.events",
+            "fields": [
+              {
+                "name": "seq",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "subject",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "data",
+                "type": "bytes",
+                "default": "required"
+              },
+              {
+                "name": "msg_id",
+                "type": "str | None",
+                "default": "required"
+              },
+              {
+                "name": "attempt",
+                "type": "int",
+                "default": "required"
+              }
+            ],
+            "methods": [
+              {
+                "name": "ack",
+                "signature": "def ack() -> None"
+              },
+              {
+                "name": "nack",
+                "signature": "def nack() -> None"
+              },
+              {
+                "name": "term",
+                "signature": "def term() -> None"
+              }
+            ],
+            "frozen": false
+          },
+          {
+            "name": "EventsError",
+            "kind": "exception",
+            "module": "conformance.protocols.events",
+            "base": "Exception"
+          }
+        ],
+        "constants": [],
+        "features": [
+          "portable",
+          "wildcards"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "7a79685be652c70627b1814a393d2e68d9e12b3b3610e73ffcbb32cbb4655d32",
+          "closure": [
+            "conformance.fakes.event_bus",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.fakes.toy_sealer",
+            "conformance.protocols",
+            "conformance.protocols.events",
+            "conformance.protocols.migration",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._util",
+            "conformance.suites.events",
+            "homelabnext",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
+        }
+      ]
     }
   }
 }

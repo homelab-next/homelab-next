@@ -82,6 +82,18 @@ def test_the_vendored_contract_file_equals_the_repositorys():
     ).read_text()
 
 
+@pytest.mark.static
+def test_the_vendored_contract_file_loads_alone(tmp_path):
+    """On the guest it stands without the rest of ``conformance`` and without the contract's own
+    imports (2026-12-27: a new import in it would have stopped the service at its next start)."""
+    (tmp_path / "cases.py").write_bytes((ROLE / "files" / "cases_contract.txt").read_bytes())
+    code = f"import sys; sys.path[:0] = [{str(tmp_path)!r}]; import cases; print(sorted(m for m in sys.modules if m.split('.')[0] in ('conformance', 'homelabnext')))"
+    r = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False
+    )
+    assert (r.returncode, r.stdout.strip()) == (0, "[]"), r.stderr
+
+
 def test_role_lint_passes_the_role():
     r = subprocess.run(
         [sys.executable, str(ROOT / "tools" / "role_lint.py"), str(ROLE)],

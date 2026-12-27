@@ -69,7 +69,9 @@ def test_a_missed_mutant_is_a_failure_even_beside_an_outage(monkeypatch):
         },
     )
     mod = load_module("events")
-    monkeypatch.setitem(mod.MUTANTS, "harmless", Mutant(mod.FakeEventBus, "ack-settles-once", "n"))
+    monkeypatch.setitem(
+        mod.MUTANTS, "harmless", Mutant(mod.PortableEventBus, "ack-settles-once", "n")
+    )
     rep = build_report(target="fake", capabilities=["events", "secrets"])
     assert rep["capabilities"]["events"]["verdict"] == "fail"
     assert exit_code(rep) == 1

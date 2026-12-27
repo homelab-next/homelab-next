@@ -44,7 +44,10 @@ def server():
 def test_the_object_store_suite_passes_through_the_adapter(server):
     suite = load_suite("object-store", ROOT)
     res = run_checks(suite, lambda: _store(server))
-    bad = [(r.check, r.evidence) for r in res if r.status != "pass"]
+    # the adapter does not export (feature ``portable``): those checks are skipped
+    optional = {s.id for s in suite.specs if "portable" in s.requires}
+    assert {r.check for r in res if r.status == "skip"} == optional
+    bad = [(r.check, r.evidence) for r in res if r.status != "pass" and r.check not in optional]
     assert not bad, bad
     assert len(res) == len(suite.specs)
 

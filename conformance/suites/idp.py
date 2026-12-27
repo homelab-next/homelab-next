@@ -11,29 +11,44 @@ from conformance.fakes.identity import (
     AlgNoneIdentityProvider,
     AlgNoneWhenScopedIdentityProvider,
     CaseInsensitiveScopeIdentityProvider,
+    ChainingIdentityProvider,
     CharacterScopesIdentityProvider,
+    ClearExportIdentityProvider,
     DecodedSignatureIdentityProvider,
+    DoublingIdentityProvider,
     EmptyScopeIsNoScopeIdentityProvider,
-    FakeIdentityProvider,
+    ForgetfulRevokeIdentityProvider,
+    HalfIdentityProvider,
+    KeepingIdentityProvider,
+    KeylessIdentityProvider,
+    LostIdentityProvider,
+    MemoryIdentityProvider,
     NoExpiryIdentityProvider,
     NonFiniteTtlIdentityProvider,
     OAuthStringScopesIdentityProvider,
+    PortableIdentityProvider,
+    RenamingIdentityProvider,
     ScopeBeforeSignatureIdentityProvider,
     ScopedSkipsRevocationIdentityProvider,
+    SelfSealingIdentityProvider,
+    SlotlessIdentityProvider,
     SpaceDelimitedScopeIdentityProvider,
     SubstringScopeIdentityProvider,
+    UnnamedRecipientIdentityProvider,
+    UnrevokingIdentityProvider,
     UnsignedIdentityProvider,
 )
 from conformance.protocols.idp import Forbidden, InvalidToken
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import expires, raises, uniq
 
 SUITE = Suite(
     "idp",
     "issue/verify short-lived bearer tokens; forged, expired, revoked and garbage tokens fail",
     "conformance.protocols.idp:IdentityProvider",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 # The structural forgeries below run on every token shape and never skip: a token with dots is
@@ -267,8 +282,85 @@ def _(p):
         raises(lambda t=ttl: p.issue(uniq("user"), ["read"], t), f"ttl {ttl}", ValueError)
 
 
+def _revoked(p):
+    """A new token, revoked: the token and its id."""
+    token = p.issue(uniq("user"), ["read"], 3600)
+    token_id = p.verify(token).token_id
+    p.revoke(token)
+    return token, token_id
+
+
+def _seed(p):
+    who = uniq("user")
+    return who, p.issue(who, ["read", "write"], 3600), _revoked(p)
+
+
+def _held(p):
+    return sorted(p.revoked_ids())
+
+
+def _change(p, made):
+    _revoked(p)  # not the live token: what is revoked here stays revoked after an import
+
+
+def _probe(p, made):
+    who, live, (gone, _) = made
+    assert p.verify(live).subject == who, "a token issued before the export does not verify"
+    raises(lambda: p.verify(gone), "a revoked token after an import", InvalidToken)
+
+
+_fill = _portable.register(
+    SUITE,
+    _seed,
+    _held,
+    _change,
+    lambda p: not p.revoked_ids(),
+    probe=_probe,
+    restored=lambda before, now: sorted({*before, *now}),  # no revocation is ever dropped
+)
+
+
+_portable.sealed(SUITE, _fill, _held, _change, lambda p: not p.revoked_ids())
+
+
+@SUITE.check(
+    "import-keeps-revocations",
+    "a token revoked after the export is still refused when that export is imported, and so is one "
+    "revoked in the new provider before it imported the export",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(p):
+    _, live, _ = _fill(p)
+    with _portable.tmp() as d:
+        manifest = _portable.export(p, d)
+        p.revoke(live)
+        p.import_(d, manifest)
+    raises(lambda: p.verify(live), "a token revoked after the export, imported over", InvalidToken)
+    early = p.issue(uniq("user"), ["read"], 3600)
+    with _portable.second(p, lambda o: not o.revoked_ids()) as other, _portable.tmp() as d:
+        manifest = _portable.export(p, d, to=other)
+        other.revoke(early)  # before it can verify it
+        other.import_(d, manifest)
+        raises(lambda: other.verify(early), "a token revoked before the import", InvalidToken)
+
+
+@SUITE.check(
+    "export-holds-no-clear-value",
+    "no byte of an export or its manifest shows a revoked token's id, as it is, in base64 or in "
+    "hex",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(p):
+    _, _, (_, token_id) = _fill(p)
+    assert len(token_id) >= 8, "not proved: a token id this short could stand anywhere by chance"
+    found = _portable.written_in_clear(p, [token_id])
+    assert not found, "what the provider holds stands in clear in an export"
+
+
 def make_fake():
-    return FakeIdentityProvider()
+    return PortableIdentityProvider()
 
 
 MUTANTS = {
@@ -339,5 +431,89 @@ MUTANTS = {
     ),
     "exp-not-enforced": Mutant(
         NoExpiryIdentityProvider, "expired-token-rejected", "exp is issued but never checked"
+    ),
+    "export-loses-a-record": Mutant(
+        LostIdentityProvider,
+        "import-restores-into-a-second-store",
+        "the export leaves a record out",
+        features=_portable.FEATURE,
+    ),
+    "import-renames-revocations": Mutant(
+        RenamingIdentityProvider,
+        "import-restores-every-record",
+        "imported revocations name other tokens",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-its-own-key": Mutant(
+        KeylessIdentityProvider,
+        "import-restores-every-record",
+        "the signing key is not moved",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingIdentityProvider,
+        "import-twice-adds-nothing",
+        "an import adds copies of what it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryIdentityProvider,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingIdentityProvider,
+        "import-restores-into-a-second-store",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfIdentityProvider,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessIdentityProvider,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
+    ),
+    "import-replaces-revocations": Mutant(
+        UnrevokingIdentityProvider,
+        "import-keeps-revocations",
+        "the export's revocation list replaces the held one",
+        features=_portable.FEATURE,
+    ),
+    "revoke-before-import-is-lost": Mutant(
+        ForgetfulRevokeIdentityProvider,
+        "import-keeps-revocations",
+        "a token revoked in the new provider before the import is valid after it",
+        features=_portable.FEATURE,
+    ),
+    "export-in-clear": Mutant(
+        ClearExportIdentityProvider,
+        "export-holds-no-clear-value",
+        "a readable copy is written beside the sealed file",
+        features=_portable.FEATURE,
+    ),
+    "export-without-recipient": Mutant(
+        UnnamedRecipientIdentityProvider,
+        "export-needs-a-named-recipient",
+        "with no recipient named the provider seals for itself",
+        features=_portable.FEATURE,
+    ),
+    "refusal-carries-the-export": Mutant(
+        ChainingIdentityProvider,
+        "export-opens-only-for-its-recipient",
+        "a refusal keeps the parser's error and the clear export in it",
+        features=_portable.FEATURE,
+    ),
+    "export-seals-for-itself": Mutant(
+        SelfSealingIdentityProvider,
+        "export-opens-only-for-its-recipient",
+        "whoever is named, only this provider can open it",
+        features=_portable.FEATURE,
     ),
 }

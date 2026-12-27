@@ -5,14 +5,31 @@ Names are case-insensitive and stored without a trailing dot.  ``lookup`` distin
 NXDOMAIN (``NoSuchName``: the name does not exist at all) from NODATA (the name exists but has
 no record of that type: an empty list).  A CNAME is followed when another type is asked for,
 with a hop limit; a CNAME may not coexist with other data at the same name.
+
+**ADR-0040 decision 6 (leave-the-product export).** :class:`DnsPortability` (contract 1.1,
+optional, feature ``portable``), ``zone-file`` format.
 """
 
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "DnsPortability.export": "1.1",
+    "DnsPortability.export_formats": "1.1",
+    "DnsPortability.import_": "1.1",
+    "DnsPortability.slot": "1.1",
+    "DnsPortability.records": "1.1",
+}
 
 __all__ = [
     "MAX_HOPS",
@@ -20,6 +37,7 @@ __all__ = [
     "CnameLoop",
     "ConflictingRecord",
     "DnsError",
+    "DnsPortability",
     "DnsZone",
     "NoSuchName",
     "Record",
@@ -114,3 +132,28 @@ def follow(stored_at: Callable[[str], Iterable[Record]], name: str, rtype: str) 
         seen.append(key)
         key = cname.value
     raise CnameLoop(f"more than {MAX_HOPS} CNAME hops from {name}")
+
+
+@runtime_checkable
+class DnsPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with every record of the zone (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    ``import_`` makes the zone hold exactly what the export holds, ttls included, so running it
+    twice changes nothing more.  It undoes what was done since the export, a record taken out or
+    put in to block a name included: the contract cannot tell such a record from another.
+    It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  They write only
+    into a store whose adapter has ``disposable = True``, set from the target's settings and never
+    by default, and that shows nothing through this contract; else they fail as not proved."""
+
+    def records(self) -> Sequence[Record]:
+        """Every record the zone holds, each once."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write every record into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``; ``zone-file`` is an RFC 1035 master file, one record to a line with
+        absolute names) and return the manifest."""

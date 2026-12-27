@@ -78,7 +78,7 @@ def test_a_mutant_that_slips_through_is_reported(monkeypatch):
     # a "broken" fake that is actually fine: the suite cannot tell, so it must be flagged.  Only
     # the two mutants under test run: every registered one is proved by the tests above.
     leaky = mod.MUTANTS["error-leaks-value"]
-    harmless = Mutant(mod.FakeSecretStore, "errors-never-contain-values", "no-op")
+    harmless = Mutant(mod.PortableSecretStore, "errors-never-contain-values", "no-op")
     monkeypatch.setattr(mod, "MUTANTS", {"harmless": harmless, "error-leaks-value": leaky})
     runs = {m.name: m for m in mutation_runs("secrets")}
     assert runs["harmless"].detected is False and runs["harmless"].failed == []
@@ -96,7 +96,9 @@ def test_a_mutant_caught_only_by_a_skippable_check_does_not_count(monkeypatch):
     from homelabnext.conform.core import Mutant
 
     mod = load_module("object-store")
-    only = Mutant(mod.FakeObjectStore, "user-metadata-preserved", "names a SHOULD with requires")
+    only = Mutant(
+        mod.PortableObjectStore, "user-metadata-preserved", "names a SHOULD with requires"
+    )
     monkeypatch.setattr(mod, "MUTANTS", {"metadata-only": only})
     (m,) = mutation_runs("object-store")
     assert m.detected is False and m.reason

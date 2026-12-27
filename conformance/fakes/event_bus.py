@@ -3,8 +3,25 @@
 
 from __future__ import annotations
 
+import base64
 import itertools
+import json
 
+from conformance.fakes.portable_defects import (
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+)
+from conformance.fakes.portable_tree import (
+    ChangesIds,
+    DoublesHeldRecords,
+    DropsDetail,
+    LosesARecord,
+    TreePortable,
+    canonical_json,
+    json_lines,
+)
 from conformance.protocols.events import Delivery
 
 
@@ -332,3 +349,216 @@ class InMemoryDlqEventBus(FakeEventBus):
     """Defect: the dead-letter list is client memory, so a reopened durable reports none."""
 
     consumer_class = _ForgetfulDlqConsumer
+
+
+def _said(msg):
+    """What makes two buses' messages the same one."""
+    return msg.subject, msg.data, msg.msg_id
+
+
+class PortableEventBus(TreePortable, FakeEventBus):
+    """The bus fake with ``jsonl`` export/import: ``messages.jsonl`` and ``durables.jsonl``."""
+
+    features = frozenset({"wildcards", "portable"})
+    slot = "events"
+    export_formats = ("jsonl",)
+
+    def inventory(self):
+        return {
+            "messages": [
+                {
+                    "seq": m.seq,
+                    "subject": m.subject,
+                    "data": base64.b64encode(m.data).decode("ascii"),
+                    "msg_id": m.msg_id,
+                }
+                for m in self._log
+            ],
+            "durables": {name: self._durable(c) for name, c in sorted(self._consumers.items())},
+        }
+
+    def _durable(self, c):
+        """A consumer as a restart would leave it: nothing in flight."""
+        queued = {m.seq for m in c._redeliver}
+        dead = [[d.seq, d.attempt] for d in c._dead]
+        for seq in c._in_flight:
+            if c._attempts.get(seq, 0) >= c.max_deliver:
+                dead.append([seq, c._attempts[seq]])
+            else:
+                queued.add(seq)
+        return {
+            "subject": c.pattern,
+            "max_deliver": c.max_deliver,
+            "next": c._cursor,
+            "redeliver": [[seq, c._attempts.get(seq, 0)] for seq in sorted(queued)],
+            "dead": sorted(dead),
+        }
+
+    def _write(self, dest):
+        held = self.inventory()
+        counts = {"messages": len(held["messages"]), "durables": len(held["durables"])}
+        (dest / "index.json").write_bytes(canonical_json(counts))
+        rows = [{"name": name, **d} for name, d in held["durables"].items()]
+        (dest / "messages.jsonl").write_bytes(b"".join(map(canonical_json, held["messages"])))
+        (dest / "durables.jsonl").write_bytes(b"".join(map(canonical_json, rows)))
+
+    def _load(self, staged):
+        if set(staged) != {"index.json", "messages.jsonl", "durables.jsonl"}:
+            raise ValueError("an events export is index.json and two .jsonl files")
+        counts = json.loads(staged["index.json"])
+        for kind in ("messages", "durables"):
+            if len(json_lines(staged[f"{kind}.jsonl"])) != counts[kind]:
+                raise ValueError("a file does not hold as many lines as the index says")
+        durables = {}
+        for row in json_lines(staged["durables.jsonl"]):
+            name = row.pop("name")
+            if name in durables:
+                raise ValueError("a durable is named twice")
+            durables[name] = row
+        return self._built({"messages": json_lines(staged["messages.jsonl"]), "durables": durables})
+
+    def _built(self, held):
+        """The bus that holds ``held``; raises when it does not add up."""
+        log, ids, consumers = [], {}, {}
+        for row in held["messages"]:
+            data = base64.b64decode(row["data"], validate=True)
+            msg = _Msg(row["seq"], row["subject"], data, row["msg_id"])
+            if msg.seq != len(log) + 1 or msg.msg_id in ids:
+                raise ValueError("messages are numbered from 1 and a msg_id names one")
+            log.append(msg)
+            if msg.msg_id is not None:
+                ids[msg.msg_id] = msg.seq
+        for name, d in held["durables"].items():
+            c = self.consumer_class(self, name, d["subject"], d["max_deliver"], d["next"])
+            seqs = [seq for seq, _ in [*d["redeliver"], *d["dead"]]]
+            if not all(1 <= seq <= len(log) for seq in seqs) or not 1 <= d["next"] <= len(log) + 1:
+                raise ValueError("a durable names a message the export does not hold")
+            for seq, attempt in d["redeliver"]:
+                c._redeliver.append(log[seq - 1])
+                c._attempts[seq] = attempt
+            for seq, attempt in d["dead"]:
+                m = log[seq - 1]
+                c._dead.append(Delivery(seq, m.subject, m.data, m.msg_id, attempt))
+            consumers[name] = c
+        return log, ids, consumers
+
+    def _apply(self, loaded):
+        self._keep_dead(loaded)
+        self._log, self._ids, self._consumers = loaded
+
+    def _keep_dead(self, loaded):
+        """No dead letter runs again.  A dead letter held here stays one: at its own number where
+        the export holds that message there, else as one export message that says the same, one
+        for one, so that an equal message which did not fail is still got."""
+        log, _, consumers = loaded
+        for name, c in consumers.items():
+            held = self._consumers.get(name)
+            if held is None:
+                continue
+            claimed, moved = set(), []
+            for seq, attempt in self._durable(held)["dead"]:
+                said = _said(self._log[seq - 1])
+                if seq <= len(log) and _said(log[seq - 1]) == said:
+                    claimed.add(seq)
+                    self._dead_letter_again(log, c, log[seq - 1], attempt)
+                else:
+                    moved.append((said, attempt))
+            for said, attempt in moved:
+                free = [m for m in log if m.seq not in claimed and _said(m) == said]
+                if free:
+                    msg = min(free, key=lambda m: (self._standing(c, m), m.seq))
+                    claimed.add(msg.seq)
+                    self._dead_letter_again(log, c, msg, attempt)
+
+    def _standing(self, c, msg):
+        """Which equal message takes a dead letter's place first: one the export has dead, then
+        one still to be got, then one acked."""
+        if any(d.seq == msg.seq for d in c._dead):
+            return 0
+        waiting = any(m.seq == msg.seq for m in c._redeliver)
+        return 1 if waiting or c._cursor <= msg.seq else 2
+
+    def _dead_letter_again(self, log, c, msg, attempt):
+        if any(d.seq == msg.seq for d in c._dead):
+            return
+        if c._cursor <= msg.seq and subject_matches(c.pattern, msg.subject):
+            before = log[c._cursor - 1 : msg.seq - 1]  # not handed out yet: still to be got
+            c._redeliver += [m for m in before if subject_matches(c.pattern, m.subject)]
+            c._cursor = msg.seq + 1
+        c._redeliver = [m for m in c._redeliver if m.seq != msg.seq]
+        c._dead.append(Delivery(msg.seq, msg.subject, msg.data, msg.msg_id, attempt))
+
+    # -- what the defects work on --------------------------------------------------------------
+
+    def _state(self):
+        return json.loads(json.dumps(self.inventory()))
+
+    def _set(self, state):
+        self._log, self._ids, self._consumers = self._built(state)
+
+    def _keep(self, held, new):
+        by_seq = {m["seq"]: m for m in held["messages"]}
+        return {
+            "messages": [by_seq.get(m["seq"], m) for m in new["messages"]],
+            "durables": {n: held["durables"].get(n, d) for n, d in new["durables"].items()},
+        }
+
+    def _lose(self, state):
+        state["messages"].pop()  # the newest, which no durable has been handed yet
+        last = len(state["messages"]) + 1
+        for d in state["durables"].values():
+            d["next"] = min(d["next"], last)
+        return state
+
+    def _rekey(self, state):
+        for m in state["messages"]:
+            m["msg_id"] = m["msg_id"] and f"{m['msg_id']}-moved"
+        return state
+
+    def _strip(self, state):
+        return {"messages": state["messages"], "durables": {}}
+
+    def _double(self, held, new):
+        for m in held["messages"]:
+            seq = len(new["messages"]) + 1
+            new["messages"].append({**m, "seq": seq, "msg_id": None})
+        return new
+
+
+class LostEventBus(LosesARecord, PortableEventBus):
+    pass
+
+
+class RenamingEventBus(ChangesIds, PortableEventBus):
+    pass
+
+
+class ForgetfulPortableEventBus(DropsDetail, PortableEventBus):
+    pass
+
+
+class DoublingEventBus(DoublesHeldRecords, PortableEventBus):
+    pass
+
+
+class MemoryEventBus(ImportsFromMemory, PortableEventBus):
+    pass
+
+
+class KeepingEventBus(KeepsHeldRecords, PortableEventBus):
+    pass
+
+
+class HalfEventBus(ImportsBeforeRefusing, PortableEventBus):
+    pass
+
+
+class SlotlessEventBus(IgnoresTheSlot, PortableEventBus):
+    pass
+
+
+class RevivingEventBus(PortableEventBus):
+    """Defect: a message dead-lettered since the export is delivered again after the import."""
+
+    def _keep_dead(self, loaded):
+        return

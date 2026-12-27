@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Publish/consume with acknowledgement, bounded redelivery and dead letters.**
 
 - Contract: [`conformance.protocols.events`](../../conformance/protocols/events.py) (`conformance.protocols.events:EventBus`)
-- Conformance suite: [`conformance.suites.events`](../../conformance/suites/events.py) (17 checks: 16 MUST, 1 SHOULD)
+- Conformance suite: [`conformance.suites.events`](../../conformance/suites/events.py) (23 checks: 22 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/events.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -54,6 +55,9 @@ Contract for `events`: a durable pub/sub bus with at-least-once delivery and a D
   already settled (a stale `nack` does not requeue an acked message, a stale `term` does not
   dead-letter the live one).
 
+**ADR-0040 decision 6 (leave-the-product export).** `EventPortability` (contract 1.1,
+optional, feature `portable`), `jsonl` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -64,6 +68,9 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `EventBus.consumer` | 1.0 |  |
 | `Consumer.fetch` | 1.0 |  |
 | `Consumer.dead_letters` | 1.0 |  |
+| `EventPortability.inventory` | 1.1 |  |
+| `EventPortability.export` | 1.1 |  |
+| `EventPortability.import_` | 1.1 |  |
 
 ### `EventBus` (Protocol)
 
@@ -124,6 +131,83 @@ def dead_letters() -> Sequence[Delivery]
 ```
 
 **Returns:** `Sequence[Delivery]`
+
+### `EventPortability` (Protocol)
+
+Defined in [`conformance.protocols.events`](../../conformance/protocols/events.py).
+
+Optional (feature `portable`): leave this product with everything the bus holds (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+That is every message it keeps, in order with its `msg_id`, and every durable consumer:
+its subject and `max_deliver`, what it has still to get with the attempts made, and its
+dead letters.  A delivery not yet settled at the export is delivered again after the import,
+as after a consumer's restart; one that had no attempt left is a dead letter.  `import_`
+makes the bus hold what the export holds, except that no dead letter runs again: a message a
+durable has dead-lettered in the store stays one of its dead letters.  Where the export holds
+another message under that number, or none, one export message that says the same (subject,
+data and `msg_id`) takes its place, one for one: an equal message that did not fail is
+still delivered.  Equal messages without a `msg_id` cannot be told apart: where the numbers of
+the two stores differ, one that waits can take the dead one's place.  Publish with a
+`msg_id`.  A message acked since the export is
+delivered again, as at-least-once delivery allows: stop consumers before the last export.
+Running it twice changes nothing more.
+It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.  Messages are not
+archived by this: what a stream has already dropped is in the lake or nowhere.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `EventPortability.inventory`
+
+```python
+def inventory() -> Mapping[str, Any]
+```
+
+**Returns:** `Mapping[str, Any]`
+
+What the bus holds, as JSON values, read without delivering anything:
+`messages` (each `seq`, `subject`, `data` in base64, `msg_id`) in order, and
+`durables`, by name.
+
+#### `EventPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write everything the bus holds into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return the manifest.
+
+#### `EventPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
 
 ## Data shapes in and out
 
@@ -198,11 +282,18 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `stale-delivery-settles-nothing` | MUST | 1.0 |  | no ack, nack or term of an earlier delivery, or of one handed out before a reopen, settles the live one or revives a settled message |  |
 | `new-consumer-starts-at-creation` | MUST | 1.0 |  | a new durable consumer sees what is published after it was created, not the history |  |
 | `star-wildcard-matches-one-token` | SHOULD | 1.0 |  | '*' matches exactly one token | `wildcards` |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
+| `import-keeps-dead-letters` | MUST | 1.1 |  | a message dead-lettered after the export stays a dead letter when that export is imported, and is not delivered again | `portable` |
 
 ### Features an adapter may declare
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `import-keeps-dead-letters` |
 | `wildcards` | product feature (checks skip without it) | `star-wildcard-matches-one-token` |
 
 ### Defects the suite is proven to catch
@@ -215,6 +306,15 @@ Each is a deliberately broken fake (`hnx conform run events --target broken:<mut
 | `dead-letters-in-client-memory` | `dead-letters-survive-reopen` | the dead-letter list lives in process memory and is empty after a reopen |
 | `dlq-drops-messages` | `dlq-after-max-deliver` | exhausted messages vanish instead of being dead-lettered |
 | `double-settle` | `settle-twice-is-noop` | a delivery can be settled more than once |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves a record out |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |
+| `import-forgets-consumers` | `import-restores-every-record` | durable consumers are not moved |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
+| `import-renames-messages` | `import-restores-every-record` | imported messages lose their ids |
+| `import-revives-dead-letters` | `import-keeps-dead-letters` | a message dead-lettered since the export is delivered again |
 | `loses-unsettled-on-restart` | `unsettled-redelivered-on-reopen` | a message fetched but not settled is lost when the consumer restarts |
 | `nack-discards` | `nack-redelivers-with-attempt-count` | a nacked message is dropped: no redelivery and no dead letter |
 | `new-consumer-replays-history` | `new-consumer-starts-at-creation` | a new durable consumer is handed every message published before it existed |
@@ -229,9 +329,9 @@ Each is a deliberately broken fake (`hnx conform run events --target broken:<mut
 
 ### Built-in fake
 
-`FakeEventBus` in [`conformance.fakes.event_bus`](../../conformance/fakes/event_bus.py): `hnx conform run events` (the default target `fake`) runs the suite against it.
+`PortableEventBus` in [`conformance.fakes.event_bus`](../../conformance/fakes/event_bus.py): `hnx conform run events` (the default target `fake`) runs the suite against it.
 
-> In-memory event bus with durable consumers, redelivery and a dead-letter list.
+> The bus fake with `jsonl` export/import: `messages.jsonl` and `durables.jsonl`.
 
 ### Real-product adapters
 
@@ -374,8 +474,11 @@ Depended on by: [orchestrator](../systems/orchestrator.md) ([[systems/orchestrat
        adapter: my_adapters.my_product:make
        config: {}
        features:
+       - portable
        - wildcards
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -384,4 +487,4 @@ Depended on by: [orchestrator](../systems/orchestrator.md) ([[systems/orchestrat
    hnx conform run events --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (16) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (22) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

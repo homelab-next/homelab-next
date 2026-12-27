@@ -10,9 +10,32 @@ import hmac
 import json
 import math
 import re
+import secrets
 from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
 
+from conformance.fakes.portable_defects import (
+    ChainsTheClearExport,
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+    SealsForItself,
+    SealsWithoutARecipient,
+)
+from conformance.fakes.portable_tree import (
+    ChangesIds,
+    DoublesHeldRecords,
+    DropsDetail,
+    LosesARecord,
+    TreePortable,
+    begin_export,
+    canonical_json,
+)
+from conformance.fakes.toy_sealer import ToySealer
 from conformance.protocols.idp import Claims, Forbidden, InvalidToken
+from homelabnext.modules.importcheck import build_manifest
 
 _SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5b\x5d-\x7e]+")
 
@@ -72,11 +95,14 @@ class FakeIdentityProvider:
             "scp": list(scopes),
             "iat": now,
             "exp": now + ttl,
-            "jti": f"t{self._n}",
+            "jti": self._token_id(),
         }
         payload = _b64(json.dumps(body, sort_keys=True).encode("utf-8"))
         signing_input = f"{self._HEADER}.{payload}"
         return f"{signing_input}.{self._sign(signing_input)}"
+
+    def _token_id(self) -> str:
+        return f"t{self._n}"
 
     def _decode(self, token: str) -> dict:
         if not isinstance(token, str) or token.count(".") != 2:
@@ -293,3 +319,194 @@ class ScopeBeforeSignatureIdentityProvider(FakeIdentityProvider):
             if isinstance(body, dict) and required_scope not in body.get("scp", []):
                 raise Forbidden(f"missing scope {required_scope!r}")
         return super().verify(token, required_scope)
+
+
+_EXPORT_SCHEMA = "homelabnext.idp-export/1"
+_EXPORT_FILE = "idp.sealed"
+
+
+#: what ``revoke`` keeps of a token it cannot verify: an id of this form, and so many at most
+_UNVERIFIED_ID = re.compile(r"[A-Za-z0-9._~-]{1,128}")
+MAX_UNVERIFIED = 1000
+
+
+class PortableIdentityProvider(TreePortable, FakeIdentityProvider):
+    """The identity fake with ``json`` export/import: one file, sealed for a named recipient,
+    holding the signing key and the revoked token ids.  Each instance has its own key.
+
+    ``sealer`` offers ``recipient()``, ``seal(data, recipient)`` and ``open(data)``, as the
+    secret store's does; the default is the fake's stand-in.
+    """
+
+    features = frozenset({"clock-control", "portable"})
+    slot = "idp"
+    export_formats = ("json",)
+
+    def __init__(
+        self,
+        key: bytes | None = None,
+        clock: Callable[[], float] | None = None,
+        *,
+        sealer: Any = None,
+    ) -> None:
+        super().__init__(key or secrets.token_bytes(32), clock)
+        self._unverified: set[str] = set()
+        self._sealer = sealer if sealer is not None else ToySealer()
+
+    def _token_id(self) -> str:
+        return secrets.token_hex(16)
+
+    def revoke(self, token: str) -> None:
+        """A token this provider cannot verify yet, issued by the one it is to import, is
+        remembered by the id it claims."""
+        try:
+            self._revoked.add(self._decode(token)["jti"])
+            return
+        except InvalidToken:
+            jti = self._claimed_id(token)
+        if not jti or jti in self._revoked:
+            return
+        if len(self._unverified) >= MAX_UNVERIFIED:
+            raise ValueError("not revoked: too many tokens that cannot be verified are held")
+        self._unverified.add(jti)
+        self._revoked.add(jti)
+
+    def _claimed_id(self, token):
+        """The id a token of this form says it has, unverified, or None."""
+        parts = token.split(".") if isinstance(token, str) else []
+        if len(parts) != 3 or parts[0] != self._HEADER:
+            return None
+        try:
+            jti = self._parse(parts[1]).get("jti")
+        except (InvalidToken, AttributeError, RecursionError):
+            return None
+        return jti if isinstance(jti, str) and _UNVERIFIED_ID.fullmatch(jti) else None
+
+    def revoked_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._revoked))
+
+    def export_recipient(self) -> str:
+        return self._sealer.recipient()
+
+    def export(self, dest: Path, fmt: str, *, recipient: str = "") -> dict[str, Any]:
+        dest = begin_export(self, dest, fmt)
+        if not recipient:
+            raise ValueError("the identity provider is exported for a named recipient only")
+        sealed = self._sealer.seal(self._clear_export(), recipient)  # before anything is written
+        (dest / _EXPORT_FILE).write_bytes(sealed)
+        return build_manifest(dest, self.slot, fmt, self._limits)
+
+    def _clear_export(self) -> bytes:
+        doc = {"schema": _EXPORT_SCHEMA, "key": self._key.hex(), "revoked": self.revoked_ids()}
+        return canonical_json(doc)
+
+    def _load(self, staged):
+        if set(staged) != {_EXPORT_FILE}:
+            raise ValueError("an idp export is one sealed file")
+        doc = json.loads(self._sealer.open(staged[_EXPORT_FILE]))
+        key, revoked = bytes.fromhex(doc["key"]), doc["revoked"]
+        if (
+            doc["schema"] != _EXPORT_SCHEMA
+            or not key
+            or not all(isinstance(x, str) for x in revoked)
+        ):
+            raise ValueError("not an idp export")
+        return key, set(revoked)
+
+    def _apply(self, loaded):
+        self._key = loaded[0]
+        self._keep_revocations(loaded[1])
+
+    def _keep_revocations(self, imported):
+        """Held revocations stay: an import never makes a revoked token valid again."""
+        self._revoked = self._revoked | imported
+
+    # -- what the defects work on --------------------------------------------------------------
+
+    def _state(self):
+        return self._key, set(self._revoked)
+
+    def _set(self, state):
+        self._key, self._revoked = state[0], set(state[1])
+
+    def _keep(self, held, new):
+        return held[0], new[1]
+
+    def _lose(self, state):
+        return state[0], set(sorted(state[1])[1:])
+
+    def _rekey(self, state):
+        return state[0], {f"{x}-moved" for x in state[1]}
+
+    def _strip(self, state):
+        return secrets.token_bytes(32), state[1]
+
+    def _double(self, held, new):
+        return new[0], new[1] | {f"{x}-again" for x in held[1] & new[1]}
+
+
+class LostIdentityProvider(LosesARecord, PortableIdentityProvider):
+    pass
+
+
+class RenamingIdentityProvider(ChangesIds, PortableIdentityProvider):
+    pass
+
+
+class KeylessIdentityProvider(DropsDetail, PortableIdentityProvider):
+    pass
+
+
+class DoublingIdentityProvider(DoublesHeldRecords, PortableIdentityProvider):
+    pass
+
+
+class MemoryIdentityProvider(ImportsFromMemory, PortableIdentityProvider):
+    pass
+
+
+class KeepingIdentityProvider(KeepsHeldRecords, PortableIdentityProvider):
+    pass
+
+
+class ForgetfulRevokeIdentityProvider(PortableIdentityProvider):
+    """Defect: revoking a token it cannot verify yet does nothing, and says nothing."""
+
+    def _claimed_id(self, token):
+        return None
+
+
+class UnrevokingIdentityProvider(PortableIdentityProvider):
+    """Defect: the export's revocation list replaces the held one."""
+
+    def _keep_revocations(self, imported):
+        self._revoked = set(imported)
+
+
+class HalfIdentityProvider(ImportsBeforeRefusing, PortableIdentityProvider):
+    pass
+
+
+class SlotlessIdentityProvider(IgnoresTheSlot, PortableIdentityProvider):
+    pass
+
+
+class ClearExportIdentityProvider(PortableIdentityProvider):
+    """Defect: the sealed file is followed by the clear export, "for the operator to check"."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        super().export(dest, fmt, recipient=recipient)
+        (Path(dest) / "readable.json").write_bytes(self._clear_export())
+        return build_manifest(Path(dest), self.slot, fmt, self._limits)
+
+
+class UnnamedRecipientIdentityProvider(SealsWithoutARecipient, PortableIdentityProvider):
+    pass
+
+
+class SelfSealingIdentityProvider(SealsForItself, PortableIdentityProvider):
+    pass
+
+
+class ChainingIdentityProvider(ChainsTheClearExport, PortableIdentityProvider):
+    pass

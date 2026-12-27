@@ -3,9 +3,19 @@
 
 from __future__ import annotations
 
+from conformance.fakes.portable import (
+    DoublingRecordsTarget,
+    HalfRecordsTarget,
+    KeepingRecordsTarget,
+    LostRecordsTarget,
+    MemoryRecordsTarget,
+    PortableRecordsTarget,
+    RenamingRecordsTarget,
+    SlotlessRecordsTarget,
+    UnlinkingRecordsTarget,
+)
 from conformance.fakes.records_target import (
     DeniedCompletingRecordsTarget,
-    FakeRecordsTarget,
     InboxCompletingRecordsTarget,
     NamesakeRecordsTarget,
     OverwritingRecordsTarget,
@@ -17,13 +27,14 @@ from conformance.fakes.records_target import (
 )
 from homelabnext.conform.core import Mutant, Skip, Suite
 
+from . import _portable
 from ._util import Inconclusive, interleavings, raises, uniq
 
 SUITE = Suite(
     "records",
     "validated proposals in one agent lane; operator-only approve/deny/complete moves",
     "conformance.protocols.records:RecordsTarget",
-    version="1.0.1",
+    version="1.1.0",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
@@ -320,8 +331,30 @@ def _(r):
         assert "/" not in got and "\\" not in got and got in after["inbox"], f"name {got!r}"
 
 
+def _seed(r):
+    approved = r.propose(_note(), "kept body\n")
+    r.approve(approved)
+    r.deny(r.propose(_note()), "duplicate")
+    waiting = r.propose(_note(), "not yet decided\n")
+    return waiting, r.completion_request([approved], "done", agent="triage")
+
+
+def _held(r):
+    return {lane: {n: r.read(lane, n) for n in r.list(lane)} for lane in LANES}
+
+
+def _change(r, made):
+    waiting, request = made
+    r.complete(request)  # both move notes the store already holds
+    r.deny(waiting, "already done")
+    r.approve(r.propose(_note()))
+
+
+_portable.register(SUITE, _seed, _held, _change, lambda r: not any(r.list(lane) for lane in LANES))
+
+
 def make_fake():
-    return FakeRecordsTarget()
+    return PortableRecordsTarget()
 
 
 MUTANTS = {
@@ -369,5 +402,53 @@ MUTANTS = {
         UnconfinedReadRecordsTarget,
         "unknown-lane-rejected",
         "read() joins the name onto the lane without refusing '../'",
+    ),
+    "export-loses-a-record": Mutant(
+        LostRecordsTarget,
+        "import-restores-every-record",
+        "the export leaves one note out",
+        features=_portable.FEATURE,
+    ),
+    "import-changes-ids": Mutant(
+        RenamingRecordsTarget,
+        "import-restores-every-record",
+        "imported notes get new names",
+        features=_portable.FEATURE,
+    ),
+    "import-drops-links": Mutant(
+        UnlinkingRecordsTarget,
+        "import-restores-every-record",
+        "an imported completion request forgets the notes it names",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingRecordsTarget,
+        "import-twice-adds-nothing",
+        "an import keeps what was there beside the copy it brings",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryRecordsTarget,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingRecordsTarget,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfRecordsTarget,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessRecordsTarget,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
     ),
 }

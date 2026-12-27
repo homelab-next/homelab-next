@@ -20,19 +20,29 @@ file taken by check-then-create), one inside the server behind a remote adapter,
 it does not trace.  This clause is the contract either way.  Subject = :class:`RecordsTarget`, which the fake builds from ``homelabnext.records`` over a
 temporary directory.
 
-**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
-:class:`conformance.fakes.portable.PortableRecordsTarget`, which exposes the
-:class:`~conformance.protocols.migration.Migratable` shape with the ``markdown-tree`` format
-(a byte-for-byte copy of the lane layout).  The migration suite's round-trip MUST runs against
-that adapter.
+**ADR-0040 decision 6 (leave-the-product export).** :class:`RecordsPortability` (contract 1.1,
+optional, feature ``portable``), ``markdown-tree`` format.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-__all__ = ["RecordsTarget"]
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "RecordsPortability.export": "1.1",
+    "RecordsPortability.export_formats": "1.1",
+    "RecordsPortability.import_": "1.1",
+    "RecordsPortability.slot": "1.1",
+}
+
+__all__ = ["RecordsPortability", "RecordsTarget"]
 
 
 @runtime_checkable
@@ -56,3 +66,22 @@ class RecordsTarget(Protocol):
         """Inbox -> denied, atomically.  FileNotFoundError when ``name`` is not in the inbox."""
 
     def complete(self, name: str) -> None: ...
+
+
+@runtime_checkable
+class RecordsPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with everything it holds (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    ``import_`` makes the store hold exactly what the export holds, ids and links unchanged, so
+    running it twice changes nothing more.  It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  They write only
+    into a store whose adapter has ``disposable = True``, set from the target's settings and never
+    by default, and that shows nothing through this contract; else they fail as not proved."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write everything the store holds into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``) and return its manifest."""

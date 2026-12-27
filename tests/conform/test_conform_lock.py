@@ -334,7 +334,9 @@ def test_the_closure_digest_is_the_run_and_report_digest():
 def test_versions_list_and_freeze_commands(capsys, tmp_path):
     assert main(["versions", "list", "secrets", "--json"]) == 0
     row = json.loads(capsys.readouterr().out)["capabilities"][0]
-    assert row["in_step"] and row["versions"] == [{"version": "1.0", "status": "live", "patch": 0}]
+    assert row["in_step"] and row["versions"] == [
+        {"version": v, "status": "live", "patch": patch} for v, patch in (("1.0", 0), ("1.1", 0))
+    ]
     assert main(["versions", "freeze"]) == 2  # neither a capability nor --all
     assert main(["versions", "freeze", "secrets"]) == 0
     assert "unchanged" in capsys.readouterr().out

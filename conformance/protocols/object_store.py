@@ -12,19 +12,37 @@ another bucket, whatever the separator (``b`` + ``1k`` is not ``b1`` + ``k``; ``
 not ``x.y`` + ``k``).  ``list`` is by prefix, ordered by key (code-point order of
 the UTF-8 bytes), paginated with an opaque ``next`` token, and names existing objects only: a
 deleted key is not listed.
+
+**ADR-0040 decision 6 (leave-the-product export).** :class:`ObjectPortability` (contract 1.1,
+optional, feature ``portable``), ``object-tree`` format.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "ObjectPortability.export": "1.1",
+    "ObjectPortability.export_formats": "1.1",
+    "ObjectPortability.import_": "1.1",
+    "ObjectPortability.slot": "1.1",
+    "ObjectPortability.buckets": "1.1",
+}
 
 __all__ = [
     "ListPage",
     "NoSuchBucket",
     "NoSuchKey",
     "ObjectInfo",
+    "ObjectPortability",
     "ObjectStore",
     "ObjectStoreError",
 ]
@@ -79,3 +97,29 @@ class ObjectStore(Protocol):
         self, bucket: str, prefix: str = "", *, limit: int = 1000, after: str | None = None
     ) -> ListPage:
         """Keys with ``prefix`` in order; at most ``limit`` per page; ``after`` is a ``next``."""
+
+
+@runtime_checkable
+class ObjectPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with every bucket and object (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    ``import_`` makes the store hold exactly what the export holds: every bucket (empty ones too),
+    every key as that text, its bytes and its user metadata, so running it twice changes nothing
+    more.  Etags are the importing store's own.  Versions, policies and lifecycle rules are not
+    seen through this contract and are not moved; neither is an object lock or a legal hold.  An
+    import undoes what was done since the export: a deleted object comes back and a new one is
+    removed, so do not import over a store in use.  It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  They write only
+    into a store whose adapter has ``disposable = True``, set from the target's settings and never
+    by default, and that shows nothing through this contract; else they fail as not proved."""
+
+    def buckets(self) -> Sequence[str]:
+        """Every bucket the store holds."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write every bucket and object into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``) and return the manifest.  A key is data, never a file name."""

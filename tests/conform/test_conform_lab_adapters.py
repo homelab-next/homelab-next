@@ -38,6 +38,11 @@ def _failing(results):
     return sorted(r.check for r in results if r.status != "pass")
 
 
+def _optional(suite):
+    """The checks of the feature ``portable``, which these adapters do not have."""
+    return sorted(s.id for s in suite.specs if "portable" in s.requires)
+
+
 # ============================================================================ events / JetStream
 def _bus(wire=None, **kw):
     kw.setdefault("ack_wait", 0.2)
@@ -50,7 +55,9 @@ def test_events_suite_passes_over_the_jetstream_wire(ack_format):
     """Both ack reply-subject formats (ADR-15): nats-server 2.14+ hands out v2 with its
     ``js_ack_fc_v2`` feature flag (enabled in 2.16, flag removed in 2.17, on upstream main)."""
     results = run_checks(events_suite.SUITE, lambda: _bus(FakeJetStreamWire(ack_format=ack_format)))
-    assert _failing(results) == []
+    optional = _optional(events_suite.SUITE)
+    assert _failing(results) == optional
+    assert {r.status for r in results if r.check in optional} == {"skip"}
     assert len(results) == len(events_suite.SUITE.specs)
 
 
@@ -106,7 +113,8 @@ def test_fake_wire_refuses_unknown_request_fields_as_a_strict_server_does():
 def test_events_suite_catches_a_server_that_drops_dlq_advisories():
     results = run_checks(events_suite.SUITE, lambda: _bus(FakeJetStreamWire(drop_advisories=True)))
     # every check that reads the dead letters: the advisory is the only way a dead letter is seen
-    assert sorted(_failing(results)) == [
+    failed = [c for c in _failing(results) if c not in _optional(events_suite.SUITE)]
+    assert failed == [
         "dead-letters-survive-reopen",
         "dlq-after-max-deliver",
         "term-dead-letters-immediately",
@@ -250,7 +258,10 @@ def openbao(monkeypatch):
 
 def test_secrets_suite_passes_over_the_openbao_api(openbao):
     results = run_checks(secrets_suite.SUITE, bao.make)
-    assert _failing(results) == []
+    # the adapter does not export (feature ``portable``): those checks are skipped, nothing else
+    optional = sorted(s.id for s in secrets_suite.SUITE.specs if "portable" in s.requires)
+    assert _failing(results) == optional
+    assert {r.status for r in results if r.check in optional} == {"skip"}
     assert openbao.kv == {} and openbao.policies == {}, "scratch namespaces were not cleaned up"
 
 

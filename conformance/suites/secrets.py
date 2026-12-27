@@ -9,18 +9,30 @@ from conformance.fakes.secret_store import (
     AliasingSecretStore,
     CachedLeaseSecretStore,
     ChainedLeakSecretStore,
+    ChainingSecretStore,
+    ClearExportSecretStore,
+    ClearPathsSecretStore,
     CoercingVersionSecretStore,
     DeletesLatestOnlySecretStore,
-    FakeSecretStore,
+    DoublingSecretStore,
+    HalfSecretStore,
+    KeepingSecretStore,
     LeakyErrorSecretStore,
     LeaseAliasingSecretStore,
     ListsDeletedSecretStore,
+    LostSecretVersionStore,
+    MemorySecretStore,
     NegativeTtlSecretStore,
     NegativeVersionSecretStore,
     NeverExpiringSecretStore,
     NonFiniteLeaseSecretStore,
+    OlderVersionsClearSecretStore,
+    PortableSecretStore,
+    SelfSealingSecretStore,
+    SlotlessSecretStore,
     TombstoneSecretStore,
     UnknownLeaseValidSecretStore,
+    UnnamedRecipientSecretStore,
     VersionedGetAliasingSecretStore,
     VersionErrorLeaksSecretStore,
     VersionZeroIsLatestSecretStore,
@@ -32,13 +44,14 @@ from conformance.protocols.secrets import (
 )
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import exc_text, expires, raises, uniq
 
 SUITE = Suite(
     "secrets",
     "versioned key-value secrets with leases and redacted errors",
     "conformance.protocols.secrets:SecretStore",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 VALUE = "s3cr3t-value-DO-NOT-LEAK"
@@ -248,8 +261,60 @@ def _(s):
     assert not s.lease_valid(lease.id), "lease valid after revoke"
 
 
+#: every value the portable checks write, but the ones ``_change`` adds after an export
+_SEEDED = ("0ld-value-DO-NOT-LEAK", VALUE, "0ther-value-DO-NOT-LEAK")
+
+
+def _seed(s):
+    p, q = _path(s), _path(s)
+    s.put(p, {"password": _SEEDED[0]})
+    s.put(p, {"password": _SEEDED[1]})
+    s.put(q, {"password": _SEEDED[2]})
+    return p, q
+
+
+def _held(s):
+    """Every version of every secret; never shown in a message."""
+    out = {}
+    for path in s.list(""):
+        latest = s.get(path).version
+        for v in range(1, latest + 1):
+            out[path, v] = dict(s.get(path, v).data)
+    return out
+
+
+def _change(s, made):
+    p, q = made
+    s.put(p, {"password": uniq("newer")})
+    s.delete(q)  # a path the check wrote itself
+    s.put(_path(s), {"k": "added"})
+
+
+def _empty(s):
+    return not s.list("")
+
+
+_fill = _portable.register(SUITE, _seed, _held, _change, _empty)
+
+
+_portable.sealed(SUITE, _fill, _held, _change, _empty, seeded=_SEEDED)
+
+
+@SUITE.check(
+    "export-holds-no-clear-value",
+    "no byte of an export or its manifest shows a path or a value of any version of any secret, "
+    "as it is, in base64 or in hex",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(s):
+    paths = _fill(s)
+    found = _portable.written_in_clear(s, (*_SEEDED, *paths))
+    assert not found, "a secret's value or path stands in clear in an export"
+
+
 def make_fake():
-    return FakeSecretStore()
+    return PortableSecretStore()
 
 
 MUTANTS = {
@@ -331,5 +396,77 @@ MUTANTS = {
     ),
     "negative-ttl-accepted": Mutant(
         NegativeTtlSecretStore, "lease-ttl-must-be-positive", "only ttl == 0 is refused"
+    ),
+    "export-loses-versions": Mutant(
+        LostSecretVersionStore,
+        "import-restores-every-record",
+        "only the latest version of each secret is exported",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles-versions": Mutant(
+        DoublingSecretStore,
+        "import-twice-adds-nothing",
+        "an import appends the versions it already holds again",
+        features=_portable.FEATURE,
+    ),
+    "export-in-clear": Mutant(
+        ClearExportSecretStore,
+        "export-holds-no-clear-value",
+        "a readable copy is written beside the sealed file",
+        features=_portable.FEATURE,
+    ),
+    "export-without-recipient": Mutant(
+        UnnamedRecipientSecretStore,
+        "export-needs-a-named-recipient",
+        "with no recipient named the store seals for itself",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemorySecretStore,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingSecretStore,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfSecretStore,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessSecretStore,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
+    ),
+    "refusal-carries-the-export": Mutant(
+        ChainingSecretStore,
+        "export-opens-only-for-its-recipient",
+        "a refusal keeps the parser's error and the clear export in it",
+        features=_portable.FEATURE,
+    ),
+    "export-seals-for-itself": Mutant(
+        SelfSealingSecretStore,
+        "export-opens-only-for-its-recipient",
+        "whoever is named, only this store can open it",
+        features=_portable.FEATURE,
+    ),
+    "export-shows-paths": Mutant(
+        ClearPathsSecretStore,
+        "export-holds-no-clear-value",
+        "a readable list of the paths is written beside the sealed file",
+        features=_portable.FEATURE,
+    ),
+    "export-shows-older-versions": Mutant(
+        OlderVersionsClearSecretStore,
+        "export-holds-no-clear-value",
+        "older versions are written readable",
+        features=_portable.FEATURE,
     ),
 }

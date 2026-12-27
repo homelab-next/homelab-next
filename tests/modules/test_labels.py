@@ -13,9 +13,10 @@ import pytest
 import yaml
 
 from homelabnext.generators import generate
+from homelabnext.generators.builtin import client_secret_ref
 from homelabnext.generators.safe import GeneratorRefusal
 from homelabnext.modules import egress as eg
-from homelabnext.modules import labels
+from homelabnext.modules import labels, secret_labels
 from homelabnext.modules import loader as ld
 from homelabnext.modules import rules as mr
 from homelabnext.registry import load
@@ -88,6 +89,82 @@ def test_the_auth_proxy_client_is_the_cores():
 def test_module_rows_that_name_no_row_or_no_module_are_refused(bad):
     with pytest.raises(GeneratorRefusal):
         realm(module_rows=bad)
+
+
+# ----------------------------------------------------------------------------- DNS records
+
+
+def _records(**opts) -> list[str]:
+    files = generate(REG, ["dns_zone"], opts)["dns_zone"]
+    return [ln for body in files.values() for ln in body.splitlines() if " IN " in ln]
+
+
+def test_every_record_but_the_zones_own_carries_a_marker_and_a_modules_row_its_id():
+    lines = _records(module_rows={"dashboards": "example-lake"})
+    for ln in lines:
+        own = " IN SOA " in ln or " IN NS " in ln
+        assert (" ; hnx-module=" in ln) is not own, ln
+    mine = [ln for ln in lines if ln.endswith("; hnx-module=example-lake")]
+    capability = REG.services["dashboards"].capability
+    assert any(ln.startswith(f"{capability} IN ") for ln in mine), mine
+    assert any(ln.startswith(f"_{capability}._") and " IN SRV " in ln for ln in mine), mine
+
+
+def test_without_module_rows_only_the_hosts_are_claimed_for_the_site():
+    lines = _records()
+    hosts = {f"{name} " for name in REG.hosts}
+    for ln in lines:
+        marked = " ; hnx-module=" in ln
+        assert marked is (ln[: ln.index(" ") + 1] in hosts), ln
+    assert {ln.rsplit(" ; ", 1)[1] for ln in lines if " ; " in ln} == {
+        f"hnx-module={labels.RESERVED_SITE}"
+    }
+    # a mapping that was given, and names no row, says every row is the site's
+    assert all(" ; hnx-module=" in ln for ln in _records(module_rows={}) if " A " in ln)
+
+
+@pytest.mark.parametrize(
+    "bad", ["x\nevil IN TXT planted", "Upper", "a b", "site", "x-shadow", "a" * 49]
+)
+def test_a_module_row_takes_only_a_module_id(bad):
+    for name in ("dns_zone", "idp_realm"):
+        with pytest.raises(GeneratorRefusal, match="module id"):
+            generate(REG, [name], {"module_rows": {"dashboards": bad}})
+
+
+# ----------------------------------------------------------------------------- secrets
+
+
+def _secrets(site, rows) -> dict[str, str]:
+    body = secret_labels.render(site, MODULES, rows)[secret_labels.FILE]
+    return {e["name"]: e["custom_metadata"]["hnx_module"] for e in json.loads(body)["secrets"]}
+
+
+@pytest.mark.parametrize("site", sorted(SITES))
+def test_a_selected_modules_own_secret_names_and_client_secrets_carry_its_id(site):
+    doc = SITES[site]
+    sel = mr.selected(doc, MODULES)
+    mine = sorted(sel)[0]
+    config = {**(doc.get("config") or {}), mine: {"api": f"secret:{mine}/api-ref"}}
+    got = _secrets(
+        {**doc, "config": config},
+        lambda m: {"ui": {"auth": "idp"}, "api": {"auth": "none"}} if m == mine else {},
+    )
+    assert got[f"secret:{mine}/api-ref"] == mine
+    assert got["secret:idp/clients/ui"] == mine
+    assert "secret:idp/clients/api" not in got
+    for name, owner in got.items():
+        assert owner in sel
+        assert name.startswith((f"secret:{owner}/", client_secret_ref("x")[:-1])), name
+
+
+def test_another_modules_secret_and_a_value_are_not_listed():
+    doc = next(iter(SITES.values()))
+    mine = sorted(mr.selected(doc, MODULES))[0]
+    config = {mine: {"a": "secret:someone-else/ref", "b": "not a reference"}}
+    body = secret_labels.render({**doc, "config": config}, MODULES, lambda m: {})
+    assert "someone-else" not in body[secret_labels.FILE]
+    assert "not a reference" not in body[secret_labels.FILE]
 
 
 # ----------------------------------------------------------------------------- firewall

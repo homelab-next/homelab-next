@@ -19,6 +19,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from homelabnext.schemas.module_manifest import RESERVED_IDS, SLUG
+
 __all__ = [
     "BUILTIN",
     "CARRIERS",
@@ -32,6 +34,7 @@ __all__ = [
     "Carrier",
     "authored_label_problems",
     "comment_label",
+    "is_module_id",
     "owner_value",
 ]
 
@@ -78,7 +81,7 @@ CARRIERS: dict[str, Carrier] = {
             "dns_records",
             "the managed-record ownership marker the dns provider keeps",
             "hnx-module",
-            "the dns provider module",
+            "homelabnext.generators.builtin.dns_zone",
         ),
         Carrier(
             "firewall_rules",
@@ -90,7 +93,7 @@ CARRIERS: dict[str, Carrier] = {
             "secrets",
             "the `secret:<id>/` namespace and a metadata key",
             "hnx_module",
-            "the secret store's provider module",
+            "homelabnext.modules.secret_labels",
         ),
         Carrier(
             "lake_tables",
@@ -136,6 +139,16 @@ def owner_value(owner: str | None, reserved: str = RESERVED_SITE) -> str:
     """The value a label key holds: the module id, or ``reserved`` (:data:`RESERVED_CORE` or
     :data:`RESERVED_SITE`) for an object no module owns."""
     return owner if owner else reserved
+
+
+def is_module_id(value: str) -> bool:
+    """Whether ``value`` can be a module's id, by the manifest schema's own pattern."""
+    return (
+        len(value) <= 48
+        and re.fullmatch(SLUG, value) is not None
+        and value not in RESERVED_IDS
+        and not value.endswith("-shadow")
+    )
 
 
 def comment_label(owner: str | None, reserved: str = RESERVED_SITE) -> str:

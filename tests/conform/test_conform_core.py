@@ -246,6 +246,7 @@ def test_specs_say_whether_a_check_can_skip():
 def test_subject_raised_skip_counts_against_minimum(monkeypatch, tmp_path):
     """A subject that skips everything is a failing run, not 'PASS, 0 executed'."""
     from homelabnext.conform import run_capability
+    from homelabnext.conform.registry import load_suite
 
     mod = tmp_path / "skipping_idp.py"
     mod.write_text(
@@ -260,5 +261,9 @@ def test_subject_raised_skip_counts_against_minimum(monkeypatch, tmp_path):
     t = tmp_path / "t.yml"
     t.write_text("capabilities:\n  idp: {adapter: 'skipping_idp:S'}\n")
     run = run_capability("idp", str(t))
-    assert not run.ok and run.executed and all(r.status == "fail" for r in run.results)
+    skipped = {r.check for r in run.results if r.status == "skip"}
+    # only what an undeclared feature skips; everything that ran failed
+    assert all("portable" in s.requires for s in load_suite("idp").specs if s.id in skipped)
+    assert not run.ok and run.executed
+    assert all(r.status == "fail" for r in run.results if r.check not in skipped)
     sys.modules.pop("skipping_idp", None)

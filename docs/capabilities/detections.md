@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Detection engine: shipped must-fire fixtures fire, must-not-fire fixtures stay silent.**
 
 - Contract: [`conformance.protocols.detections`](../../conformance/protocols/detections.py) (`conformance.protocols.detections:DetectionTarget`)
-- Conformance suite: [`conformance.suites.detections`](../../conformance/suites/detections.py) (9 checks: 9 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.detections`](../../conformance/suites/detections.py) (14 checks: 14 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/detections.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -35,12 +36,17 @@ Subject = `DetectionTarget`: an `engine` with `matches(rule, event) -> bool` (th
 (`sigma/`) and fixtures (`fixtures/<slug>/{must_fire,must_not_fire,evasion}/`).  A SIEM
 adapter implements `matches` by shipping the event to the engine's rule tester.
 
+**ADR-0040 decision 6 (leave-the-product export).** `DetectionPortability` (contract 1.1,
+optional, feature `portable`), `sigma` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
 
 | Operation | Since | Until |
 |---|---|---|
+| `DetectionPortability.export` | 1.1 |  |
+| `DetectionPortability.import_` | 1.1 |  |
 | `Engine.matches` | 1.0 |  |
 
 ### `DetectionTarget` (Protocol)
@@ -53,6 +59,70 @@ Attributes the subject must expose:
 |---|---|---|---|---|
 | `engine` | `Engine` | 1.0 |  |  |
 | `root` | `Path` | 1.0 |  |  |
+
+### `DetectionPortability` (Protocol)
+
+Defined in [`conformance.protocols.detections`](../../conformance/protocols/detections.py).
+
+Optional (feature `portable`): leave this product with every rule it holds (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+What moves is the rules directory: `sigma/` (the rules), `fixtures/` (their events) and
+`mappings/` (the engine's field names).  `import_` makes those three hold exactly what
+the export holds, so running it twice changes nothing more.  It verifies the whole tree and
+reads every rule, fixture and mapping first, and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.  Alerts the rules
+raised and the engine's own settings are not moved.
+
+An import also undoes what a person changed since the export: a rule switched off (by its
+`status`, or with its file removed) is on again, and one added or switched on is gone or
+off.  Neither direction is the safe one and the contract has no switch of its own, so export
+again after such a change.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that is empty; else they fail as not proved.  Empty here means: every file in
+the three folders is one this repository ships, byte for byte.  A store holding the shipped
+rules, or only some of them, counts as empty, because a checkout can restore what an import
+removes; one with any file added or edited does not.  A shipped rule a person removed is not
+noticed by this, and an import brings it back.
+
+#### `DetectionPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write every rule with its fixtures and mappings into the empty directory `dest` in
+`fmt` (one of `export_formats`) and return the manifest.
+
+#### `DetectionPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
 
 ### `Engine` (Protocol)
 
@@ -122,10 +192,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `empty-event-is-no-match` | MUST | 1.0 |  | an empty event matches no rule and does not crash |  |
 | `unrelated-event-is-no-match` | MUST | 1.0 |  | an event with no relevant fields matches no rule |  |
 | `extra-fields-do-not-break-a-match` | MUST | 1.0 |  | adding an unrelated field to a must-fire event still fires |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest` |
 
 ### Defects the suite is proven to catch
 
@@ -133,15 +210,23 @@ Each is a deliberately broken fake (`hnx conform run detections --target broken:
 
 | Mutant | Must fail | Defect |
 |---|---|---|
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves a record out |
 | `fires-on-everything` | `must-not-fire-fixtures-silent` | the engine matches every event |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |
+| `import-drops-fixtures` | `import-restores-every-record` | imported rules lose their fixtures |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
+| `import-renames-rules` | `import-restores-every-record` | imported rules are filed under other names |
 
 ## Implementations
 
 ### Built-in fake
 
-`FakeDetectionTarget` in [`conformance.fakes.detection_target`](../../conformance/fakes/detection_target.py): `hnx conform run detections` (the default target `fake`) runs the suite against it.
+`PortableDetectionTarget` in [`conformance.fakes.detection_target`](../../conformance/fakes/detection_target.py): `hnx conform run detections` (the default target `fake`) runs the suite against it.
 
-> `detections` fake: the reference engine over the shipped rules and fixtures.
+> The detections fake over its own copy of the shipped rules, with `sigma` export/import: the rule files as they are, their fixtures and the field mapping.
 
 ### Real-product adapters
 
@@ -173,7 +258,11 @@ No service in `examples/services.yml` declares `capability: detections`.
      detections:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -182,4 +271,4 @@ No service in `examples/services.yml` declares `capability: detections`.
    hnx conform run detections --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (9) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (14) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

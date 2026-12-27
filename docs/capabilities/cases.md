@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Alerts, dismissal with a reason, promotion to cases, notes and the status machine.**
 
 - Contract: [`conformance.protocols.cases`](../../conformance/protocols/cases.py) (`conformance.protocols.cases:CaseStore`)
-- Conformance suite: [`conformance.suites.cases`](../../conformance/suites/cases.py) (12 checks: 12 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.cases`](../../conformance/suites/cases.py) (18 checks: 18 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/cases.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -35,14 +36,8 @@ reason).  A *case* is `open` -> `in_progress` -> `closed` (needs a resolution); 
 case accepts no new notes until reopened.  Alerts with the same `dedup_key` while one is still
 `new` collapse into one alert whose `count` grows.
 
-**ADR-0040 decision 6 (leave-the-product export).** Adopted additively through
-`conformance.fakes.portable.PortableCaseStore`, which exposes the
-`~conformance.protocols.migration.Migratable` shape (`slot`, `export_formats`,
-`export`, `import_`) with the `jsonl` format (IRIS-aligned).  The migration suite's
-round-trip MUST runs against that adapter (see `MIGRATION_PROOF` in
-`tests/modules/test_import_validation.py`).  Promoting this to a required Protocol method
-here is a contract minor version (ADR-0041 step 5); until then adopters satisfy both protocols
-through composition.
+**ADR-0040 decision 6 (leave-the-product export).** `CasePortability` (contract 1.1,
+optional, feature `portable`), `jsonl` format.
 
 ## How to use it
 
@@ -58,6 +53,8 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `CaseStore.get_case` | 1.0 |  |
 | `CaseStore.add_note` | 1.0 |  |
 | `CaseStore.set_status` | 1.0 |  |
+| `CasePortability.import_` | 1.1 |  |
+| `CasePortability.export` | 1.1 |  |
 
 ### `CaseStore` (Protocol)
 
@@ -180,6 +177,64 @@ def set_status(case_id: str, status: str, *, resolution: str | None = None) -> C
 
 **Returns:** `Case`
 
+### `CasePortability` (Protocol)
+
+Defined in [`conformance.protocols.cases`](../../conformance/protocols/cases.py).
+
+Optional (feature `portable`): leave this product with everything it holds (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+`import_` makes the store hold exactly what the export holds, ids and links unchanged, so
+running it twice changes nothing more.  It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+The shape is `conformance.protocols.migration.Migratable`, written out here: a module may ship
+this file alone to a machine that holds neither that one nor what it imports.
+
+Attributes the subject must expose:
+
+| Attribute | Type | Since | Until | Notes |
+|---|---|---|---|---|
+| `slot` | `str` | 1.1 |  |  |
+| `export_formats` | `tuple[str, ...]` | 1.1 |  |  |
+
+#### `CasePortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+
+#### `CasePortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write everything the store holds into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return its manifest.
+
 ## Data shapes in and out
 
 ### `Alert` (dataclass, frozen)
@@ -230,7 +285,11 @@ Adapters raise these (never a bare product exception); a check that expects a re
 
 ### JSON Schemas
 
-None: no module of this contract, its suite or its fake loads a schema from `schemas/`.
+Schemas the contract's own code loads (found in the source, not curated):
+
+| Schema | Loaded by |
+|---|---|
+| [`schemas/records/note.schema.json`](../../schemas/records/note.schema.json) | `homelabnext.records.notes` |
 
 ## Behavioural contract
 
@@ -250,10 +309,18 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `closed-case-rejects-notes-until-reopened` | MUST | 1.0 |  | no notes on a closed case; reopening allows them |  |
 | `unknown-ids-raise-not-found` | MUST | 1.0 |  | missing alerts and cases raise NotFound |  |
 | `list-filters-by-status` | MUST | 1.0 |  | list_alerts(status) returns only that status |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
+| `import-keeps-ids-taken` | MUST | 1.1 |  | an alert created after an import gets an id no imported record has | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `import-keeps-ids-taken` |
 
 ### Defects the suite is proven to catch
 
@@ -262,14 +329,23 @@ Each is a deliberately broken fake (`hnx conform run cases --target broken:<muta
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `dismiss-without-reason` | `dismiss-requires-reason` | alerts can be dismissed with no reason |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves the newest alert out |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-changes-ids` | `import-restores-every-record` | imported alerts get new ids |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds the records it already holds again |
+| `import-drops-links` | `import-restores-every-record` | imported cases forget their alerts |
+| `import-forgets-dedup-keys` | `import-restores-every-record` | open alerts no longer collapse |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
 
 ## Implementations
 
 ### Built-in fake
 
-`FakeCaseStore` in [`conformance.fakes.case_store`](../../conformance/fakes/case_store.py): `hnx conform run cases` (the default target `fake`) runs the suite against it.
+`PortableCaseStore` in [`conformance.fakes.portable`](../../conformance/fakes/portable.py): `hnx conform run cases` (the default target `fake`) runs the suite against it.
 
-> In-memory case management: alerts, promotion to cases, notes, status machine.
+> Cases fake with IRIS-aligned JSONL export/import (`jsonl` format), beside a product-level database dump.
 
 ### Real-product adapters
 
@@ -346,7 +422,11 @@ No service in `examples/services.yml` declares `capability: cases`.
      cases:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -355,4 +435,4 @@ No service in `examples/services.yml` declares `capability: cases`.
    hnx conform run cases --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (12) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (18) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
