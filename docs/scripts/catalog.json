@@ -1302,7 +1302,7 @@
       "exit": {
         "0": "every pinned engine is supported (a warning is named in the output)",
         "1": "an engine is past its end of support, or a pinned image is unclassified",
-        "100": "could not measure (a date not looked up, no pin found, or a table that cannot be read)"
+        "100": "could not measure (a row nobody looked up or to look at again, no pin, or an unreadable table)"
       },
       "fixture_arg": "--fixture",
       "id": "end-of-life",

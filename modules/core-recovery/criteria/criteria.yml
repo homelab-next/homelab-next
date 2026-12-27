@@ -36,12 +36,12 @@ criteria:
       exercised cannot be relied on to leave the product.
   - id: core-recovery/engines-supported
     cadence: "*-*-* 06:23:00 UTC"
-    statement: No pinned data engine is past its end of support, and each has a date somebody looked up.
+    statement: No pinned data engine is past its end of support unaccepted, and each was looked up.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run core-recovery/end-of-life
-    expected: exit 0; a line that ends within 90 days is named as a warning
+    expected: exit 0; lines ending soon, just replaced or accepted are named as warnings
     positive_control: {fixture: tests/recovery/fixtures/end-of-life}
     remediation: >-
-      Past its end: dump from the old major, restore into a supported one as a service drill,
-      then move the pin. Not looked up: read the date on the row's source page and record it
-      with the day you read it (modules/core-recovery/data/end-of-life.yml).
+      Past its end: dump from the old line, restore into a supported one as a service drill,
+      then move the pin. Not looked up or look again: read the row's source page and record the
+      answer with the day you read it (modules/core-recovery/data/end-of-life.yml).

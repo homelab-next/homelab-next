@@ -29,13 +29,29 @@
             "items": {"type": "string", "minLength": 3}
           },
           "end_of_support": {
-            "description": "The last supported day; null when nobody has one.",
+            "description": "The last day the line gets fixes; none-published when the source page gives no date; null when nobody has looked.",
             "type": ["string", "null"],
-            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            "pattern": "^(\\d{4}-\\d{2}-\\d{2}|none-published)$"
+          },
+          "rolling": {
+            "description": "A line ends when the next one comes: a past end is a warning for 180 days, then a failure.",
+            "type": "boolean"
+          },
+          "note": {"type": "string", "minLength": 10},
+          "accepted": {
+            "description": "An ended line kept on purpose: its failure is a warning until the day, as long as the file that states the decision is in the tree and names the product.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["until", "reason", "decided_in"],
+            "properties": {
+              "until": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+              "reason": {"type": "string", "minLength": 10},
+              "decided_in": {"type": "string", "minLength": 3}
+            }
           },
           "source": {"type": "string", "pattern": "^https://"},
           "looked_up": {
-            "description": "The day a person read the date on the source page; null when nobody has. A date that was not looked up never passes.",
+            "description": "The day it was read on the source page; null when it was not. A date that was not looked up never passes.",
             "type": ["string", "null"],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           }

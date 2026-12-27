@@ -26,7 +26,19 @@ its checks: no drill starts a service yet.
 
 ## End of life
 
-[data/end-of-life.yml](data/end-of-life.yml) has one row per data engine and version line the modules
-pin, and names every other pinned image under `not_engines`. It warns 90 days before an end date and
-fails after it. A row with no date, or a date with no `looked_up` day, is "not looked up" (exit 100):
-read the source page, then record both.
+[data/end-of-life.yml](data/end-of-life.yml) has one row per data engine and the vendor's own version
+line the modules pin, and names every other pinned image under `not_engines`.
+
+| Row | Result |
+|---|---|
+| ends within 90 days | warning |
+| ended | fail; a `rolling` line warns for 180 days first |
+| ended and `accepted` | warning until its day, while the cited file is there and names the product |
+| `none-published` | ok for 180 days after `looked_up`, then "look again" (exit 100) |
+| nobody looked | "not looked up" (exit 100) |
+
+**No schedule is installed, so nothing here turns red on a site by itself.** Run the check, or
+schedule the register.
+
+Read 2026-12-27, the check fails on two rows: **Elasticsearch 8.10** and **RabbitMQ 3.12**, neither
+accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12 and Prometheus 3.15.

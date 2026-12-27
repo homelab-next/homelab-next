@@ -13,7 +13,7 @@
 #   exit:
 #     "0": every pinned engine is supported (a warning is named in the output)
 #     "1": an engine is past its end of support, or a pinned image is unclassified
-#     "100": could not measure (a date not looked up, no pin found, or a table that cannot be read)
+#     "100": could not measure (a row nobody looked up or to look at again, no pin, or an unreadable table)
 """The end-of-life table held against the tree's image pins (ADR-0042 decision 10).
 
 ``--fixture DIR`` reads the roles under ``DIR``, ``DIR/end-of-life.yml`` and the date in ``DIR/now``.
@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         pinned = eol.pins(args.pins)
         if not pinned:
             raise ValueError(f"no image pin found under {args.pins}")
-        rows = eol.judge(eol.load(args.table), pinned, today)
+        rows = eol.judge(eol.load(args.table), pinned, today, args.pins)
     except Exception as exc:  # a crash would exit 1 and read as the check's verdict
         print(f"end-of-life: could not measure: {type(exc).__name__}: {exc}", file=sys.stderr)
         return COULD_NOT_MEASURE

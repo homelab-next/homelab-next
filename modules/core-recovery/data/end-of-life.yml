@@ -1,121 +1,139 @@
 # SPDX-License-Identifier: Apache-2.0
 # End of support of the data engines the modules pin (ADR-0042 decision 10;
-# schemas/platform/end_of_life.schema.json). `end_of_support` is the last supported day.
-# `looked_up` is the day a person read it on the `source` page: fill both together. Without
-# that day the engine is "not looked up" and never passes (a date already past still fails).
+# schemas/platform/end_of_life.schema.json). A row's `line` is the vendor's own release line, not
+# a coarser one. `end_of_support` is the last day the line gets fixes, or none-published when the
+# source page gives no date. `looked_up` is the day it was read on the `source` page: fill both
+# together. Without that day the engine is "not looked up" and never passes (a date already past
+# still fails). none-published counts for 180 days after `looked_up`, then: look again.
+# `rolling: true`: the line ends when the next comes; a warning for 180 days, then a failure.
+# `accepted`: an ended line kept on purpose, a warning until that day; `decided_in` is the file
+# of this tree that states the decision.
 # Every other pinned image is under not_engines; a new one must be put in one of the two.
 # An application that keeps its own embedded store is under not_engines too: the table follows
 # engines, not applications.
 version: 1
 engines:
   - product: elasticsearch
-    line: "8"
+    line: "8.10"
     images: [docker.elastic.co/elasticsearch/elasticsearch]
-    end_of_support: null
-    source: https://www.elastic.co/support/eol
-    looked_up: null
+    end_of_support: "2025-04-15"
+    source: https://endoflife.date/elasticsearch
+    looked_up: "2026-12-27"
+    note: >-
+      The latest it can be, the end of 8.16: neither page names 8.10. Elastic keeps fixes only for the
+      two newest minors and the last of the previous major (https://www.elastic.co/support/eol); its
+      paid support term covers every 8.x minor to 2027-07-15.
   - product: garage
     line: "2"
     images: [docker.io/dxflrs/garage]
-    end_of_support: null
-    source: https://garagehq.deuxfleurs.fr/documentation/working-documents/migration-guides/
-    looked_up: null
+    end_of_support: none-published
+    source: https://garagehq.deuxfleurs.fr/documentation/operations/upgrading/
+    looked_up: "2026-12-27"
   - product: iceberg-rest-fixture
     line: "2026"
     images: [docker.io/apache/iceberg-rest-fixture]
-    end_of_support: null
+    end_of_support: none-published
     source: https://iceberg.apache.org/releases/
-    looked_up: null
+    looked_up: "2026-12-27"
   - product: iris-db
-    line: "2"
+    line: "2.4"
     images: [ghcr.io/dfir-iris/iriswebapp_db]
-    end_of_support: null
+    end_of_support: none-published
     source: https://github.com/dfir-iris/iris-web/releases
-    looked_up: null
+    looked_up: "2026-12-27"
   - product: mariadb
     line: "10.11"
     images: [docker.io/library/mariadb]
     end_of_support: "2028-02-16"
-    source: https://mariadb.org/about/#maintenance-policy
-    looked_up: null
+    source: https://endoflife.date/mariadb
+    looked_up: "2026-12-27"
   - product: minio-cccs
     line: "pinned"
     images: [docker.io/cccs/minio]
-    end_of_support: null
+    end_of_support: none-published
     source: https://hub.docker.com/r/cccs/minio
-    looked_up: null
+    looked_up: "2026-12-27"
   - product: mongodb
     line: "4.4"
     images: [docker.io/library/mongo]
     end_of_support: "2024-02-29"
-    source: https://www.mongodb.com/legal/support-policy/lifecycles
-    looked_up: null
+    source: https://endoflife.date/mongodb
+    looked_up: "2026-12-27"
+    accepted:
+      until: "2027-06-30"
+      reason: StackStorm 3.9 supports no newer one, and the database answers only inside its compose network
+      decided_in: modules/stackstorm/README.md
   - product: nifi
-    line: "2"
+    line: "2.12"
     images: [docker.io/apache/nifi]
-    end_of_support: null
-    source: https://nifi.apache.org/download/
-    looked_up: null
+    end_of_support: "2026-11-26"
+    source: https://endoflife.date/apache-nifi
+    looked_up: "2026-12-27"
+    rolling: true
   - product: pg-gvm
     line: "stable"
     images: [registry.community.greenbone.net/community/pg-gvm]
-    end_of_support: null
+    end_of_support: none-published
     source: https://greenbone.github.io/docs/latest/
-    looked_up: null
+    looked_up: "2026-12-27"
   - product: postgresql
     line: "17"
     images: [docker.io/library/postgres]
     end_of_support: "2029-11-08"
-    source: https://www.postgresql.org/support/versioning/
-    looked_up: null
+    source: https://endoflife.date/postgresql
+    looked_up: "2026-12-27"
   - product: prometheus
-    line: "3"
+    line: "3.15"
     images: [docker.io/prom/prometheus]
-    end_of_support: null
-    source: https://prometheus.io/docs/introduction/release-cycle/
-    looked_up: null
+    end_of_support: "2026-11-06"
+    source: https://endoflife.date/prometheus
+    looked_up: "2026-12-27"
+    rolling: true
+    note: 3.13 is the long-term line, to 2027-07-31.
   - product: rabbitmq
     line: "3.12"
     images: [docker.io/library/rabbitmq]
-    end_of_support: null
-    source: https://www.rabbitmq.com/release-information
-    looked_up: null
+    end_of_support: "2024-02-29"
+    source: https://endoflife.date/rabbitmq
+    looked_up: "2026-12-27"
+    note: Paid support ran to 2025-06-30.
   - product: redis
     line: "7.2"
     images: [docker.io/library/redis]
-    end_of_support: null
-    source: https://redis.io/docs/latest/operate/oss_and_stack/
-    looked_up: null
+    end_of_support: "2029-12-01"
+    source: https://endoflife.date/redis
+    looked_up: "2026-12-27"
   - product: redis-greenbone
     line: "stable"
     images: [registry.community.greenbone.net/community/redis-server]
-    end_of_support: null
+    end_of_support: none-published
     source: https://greenbone.github.io/docs/latest/
-    looked_up: null
+    looked_up: "2026-12-27"
   - product: synapse-cortex
     line: "2"
     images: [docker.io/vertexproject/synapse-cortex]
-    end_of_support: null
+    end_of_support: none-published
     source: https://synapse.docs.vertex.link/en/latest/
-    looked_up: null
+    looked_up: "2026-12-27"
   - product: valkey
     line: "7.2"
     images: [docker.io/valkey/valkey]
-    end_of_support: null
-    source: https://valkey.io/topics/releases/
-    looked_up: null
+    end_of_support: "2029-04-16"
+    source: https://endoflife.date/valkey
+    looked_up: "2026-12-27"
   - product: velociraptor
     line: "0.77"
     images: [ghcr.io/velocidex/velociraptor-server]
-    end_of_support: null
-    source: https://docs.velociraptor.app/
-    looked_up: null
+    end_of_support: none-published
+    source: https://docs.velociraptor.app/docs/overview/support/
+    looked_up: "2026-12-27"
+    note: No dates; releases older than the current one are generally not updated.
   - product: wazuh-indexer
-    line: "4"
+    line: "4.14"
     images: [docker.io/wazuh/wazuh-indexer]
-    end_of_support: null
+    end_of_support: none-published
     source: https://documentation.wazuh.com/current/release-notes/
-    looked_up: null
+    looked_up: "2026-12-27"
 not_engines:
   - docker.io/binwiederhier/ntfy
   - docker.io/cccs/assemblyline-core
