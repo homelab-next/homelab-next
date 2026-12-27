@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# A stop file the running configuration names holds the fleet stopped. A run that would move or
-# drop fleet_stop_file while that file is there would start the fleet again, so it stops here.
+# A stop file the running configuration names holds the fleet stopped, and so does its directory when
+# it is missing. A run that would move or drop fleet_stop_file while the file is there, or that would
+# make the missing directory again, would start the fleet, so it stops here.
 - name: Look for the configuration in place
   ansible.builtin.stat:
     path: "{{ orchestration_config_dir }}/controller.yaml"
@@ -36,3 +37,19 @@
   when:
     - orchestration_old_stop_file != ''
     - orchestration_old_stop_file != orchestration_fleet_stop_file
+
+- name: Look for that stop file's directory
+  ansible.builtin.stat:
+    path: "{{ orchestration_old_stop_file | dirname }}"
+  register: orchestration_old_stop_dir
+  when: orchestration_old_stop_file != ''
+
+- name: Refuse to make a missing stop directory again
+  ansible.builtin.assert:
+    that: orchestration_old_stop_dir.stat.isdir | default(false)
+    quiet: true
+    fail_msg: >-
+      orchestration: {{ orchestration_old_stop_file | dirname }} is missing, which holds the fleet
+      stopped, and this run would start it again. If the fleet may start, make the directory as root
+      (install -d -m 0755 {{ orchestration_old_stop_file | dirname }}) and run this again.
+  when: orchestration_old_stop_file != ''
