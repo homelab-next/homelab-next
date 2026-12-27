@@ -273,7 +273,11 @@ Context).
    - **Wrap-up first.** When a run's tool-call budget is spent, the gateway serves the run's next
      `wrap_up_turns` model calls (default 2, in the gateway spec) in **wrap-up**. In both protocol
      translations it narrows the request's `tools` to the profile's `wrap_up_tools` (default: the
-     finding-filing and recall-ack tools, `finding.file` and `recall.ack` of ADR-0044) and sets
+     finding-filing and recall-ack tools: `finding.file` and `recall.ack` of ADR-0044, with
+     `finding.write` until ADR-0044's `finding.file` replaces it; a tool matches a name with every
+     character outside `[A-Za-z0-9]` read as `_`, equal or ending in `_` and the name, so a
+     runtime's prefixed tool matches, and a request none of whose tools match is sent without
+     tools) and sets
      `tool_choice` to `auto` over that set only, never to `none`, and it marks the usage record
      `budget_phase: wrap-up`. The broker counts `finding.file` and `recall.ack` against a separate
      `wrap_up_calls` allowance (default 2), never against `max_tool_calls`, so a run past its tool
