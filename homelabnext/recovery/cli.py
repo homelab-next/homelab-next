@@ -22,6 +22,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         "usage: hnx recovery drills check --records drills.json [--max-age 90d] [--interval 30d] "
         "[--require ID,ID] [--require-export N] [--strict]\n"
+        "       hnx recovery drills target --registry services.yml --row NAME --target FILE "
+        "--endpoint CAPABILITY=URL (--site site.yml | --no-site) [--out FILE]\n"
         "       hnx recovery order --registry services.yml [--guests DIR] [--site site.yml] "
         "[--selection modules.yml --modules DIR] [--json] [--out boot-order.json [--check]]",
         file=sys.stdout if help_asked else sys.stderr,

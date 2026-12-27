@@ -10,6 +10,9 @@ last verified drill (``last_verified``, ``snapshot``) and its last failure (``la
 * **warn** when it is older than ``--interval`` but within ``--max-age`` (overdue, not yet stale);
 * **ok** otherwise.
 
+A service drill (kind ``service``, :mod:`homelabnext.recovery.service_drill`) is kept at
+``services.<row>.service`` and judged as ``service:<row>``; it counts as no export restore.
+
 ``--require`` lists guest ids that must have a record (a guest never drilled is a fail, not an
 absence), and ``--require-export N`` asks for at least N applications whose export restore
 verified within ``--max-age`` (X-07: an export hook was exercised, not only an image).  Records
@@ -192,6 +195,12 @@ def check(
     services = doc.get("services") if isinstance(doc.get("services"), dict) else {}
     fresh = 0
     for app in sorted(services):
+        rec = services[app]
+        if isinstance(rec, dict) and "service" in rec:
+            state, why = judge(rec["service"], now, interval, max_age)
+            out.append((f"service:{app}", state, why + " (service drill)"))
+            if set(rec) == {"service"}:
+                continue  # no export of this name was ever drilled
         state, why = judge(services[app], now, interval, max_age)
         fresh += state in ("ok", "warn")
         # a stale export is a warning here; a record whose times cannot be believed is not
@@ -235,8 +244,16 @@ def main(
     )
     c.add_argument("--strict", action="store_true", help="an overdue row fails too")
     c.add_argument("--now", help="the evaluation time (YYYY-MM-DDTHH:MM:SSZ), for a replay")
+    # here: drill_target reads the registry model, which itself imports this module
+    from . import drill_target
+
+    drill_target.add_arguments(
+        sub.add_parser("target", help="render a service drill's conformance target, or refuse")
+    )
     args = ap.parse_args(argv)
-    from ..registry import model  # here: the registry model itself imports this module
+    if args.cmd == "target":
+        return drill_target.command(args)
+    from ..registry import model
 
     try:
         interval, max_age = parse_duration(args.interval), parse_duration(args.max_age)

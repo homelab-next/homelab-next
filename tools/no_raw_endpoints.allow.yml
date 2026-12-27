@@ -17,6 +17,14 @@ allow:
     reason: schema example documents use documentation addresses
   - path: "compose/lab-in-a-box/docker-compose.yml"
     reason: the reference environment binds published ports to loopback, probes its own containers and names the in-network capability aliases; an environment definition, not a code default
+  - path: "compose/lab-in-a-box/drill.yml"
+    reason: the throw-away instance of the restore drill, on an internal network of its own, where the reference environment's capability aliases name the drill's own services (the restored catalog stores the object store by that alias); an environment definition, not a code default
+  - path: "compose/lab-in-a-box/drill_service.py"
+    reason: the drill instance's two endpoints, its own service name and loopback, which the drill target renderer checks against the live registry before anything starts
+  - path: "tests/recovery/test_service_drill.py"
+    reason: the live and unjudged addresses a drill target must refuse are the test's inputs (documentation address ranges and invented names)
+  - path: "tests/compose/test_lab_service_drill.py"
+    reason: asserts the drill instance's endpoint as handed to the suite
   - path: "compose/lab-in-a-box/.env.example"
     reason: default loopback bind address and the documentation-range subnet of the compose network
   - path: "compose/lab-in-a-box/config/llm-gateway/*/**"
