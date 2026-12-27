@@ -16,6 +16,36 @@
             "severity_since": null
           },
           {
+            "id": "a-long-node-is-counted",
+            "severity": "must",
+            "summary": "a node too long to hold is left out and counted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-node-is-there-once",
+            "severity": "must",
+            "summary": "a node the platform gives twice is answered once",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "another-error-is-no-proof",
+            "severity": "must",
+            "summary": "a probe the platform fails for another reason does not show read-only",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "bounds-are-refused",
             "severity": "must",
             "summary": "a call outside the bounds is a ValueError and is not sent",
@@ -177,6 +207,11 @@
                 "name": "cut",
                 "type": "str | None",
                 "default": "`None`"
+              },
+              {
+                "name": "left_out",
+                "type": "int",
+                "default": "`0`"
               }
             ],
             "methods": [],
@@ -205,6 +240,11 @@
               },
               {
                 "name": "skipped",
+                "type": "int",
+                "default": "`0`"
+              },
+              {
+                "name": "left_out",
                 "type": "int",
                 "default": "`0`"
               }
@@ -289,6 +329,10 @@
           {
             "name": "MAX_SECONDS",
             "value": "60"
+          },
+          {
+            "name": "MAX_VALUE",
+            "value": "2048"
           }
         ],
         "features": [],
@@ -297,7 +341,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "7df16145290180b5e477c8566ed9ab282b2d9cb0aa7b0440ccb6cd655a820c13",
+          "suite_digest": "fc2b4f751694bd4fa420f7bfed8e8202d056ef2f590c858577883a16ed0c5369",
           "closure": [
             "conformance.fakes.cti_graph",
             "conformance.protocols",

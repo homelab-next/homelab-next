@@ -13,14 +13,15 @@ deletes the nodes of a tag nobody makes, so a product that ignored the option wo
 nothing.  Give the adapter an account with no write rule all the same.
 
 **Bounds.**  The row bound goes to the product as ``limit``, one higher than asked, so a longer
-answer is known to be cut.  Bytes and time are counted as the reply arrives, over the query (the
-probe has its share of the time); leaving the connection ends the query.  Time is checked between
-reads, so a platform that falls silent can take up to twice ``seconds``.
+answer is known to be cut.  Bytes are counted as the query's reply arrives.  The probe and the
+query share one deadline: at it the connection is shut down, whatever it was reading, and leaving
+the connection ends the query.
 
 Mapping: a node of the forms ``inet:fqdn``, ``inet:ipv4``, ``inet:ipv6``, ``inet:url``,
-``inet:email`` and ``hash:{md5,sha1,sha256}`` is an indicator.  Its labels are its ``tlp.`` tags
-(``tlp.amber.strict`` is ``amber+strict``); a tag with a ``sighted`` or ``sighting`` part makes it
-``red``.  Nothing is kept between calls.
+``inet:email`` and ``hash:{md5,sha1,sha256}`` is an indicator.  Its labels are every tag that
+names TLP in any spelling (:func:`homelabnext.tlp.tag_label`; ``tlp.amber.strict`` is
+``amber+strict``), the strictest of them; one that names it and cannot be read is ``red``, and so
+is a tag with a ``sighted`` or ``sighting`` part.  Nothing is kept between calls.
 
 Settings: ``base_url`` (else ``HNX_ENDPOINT_GRAPH_STORE``, the module's one row; never a
 default), ``user``, ``credential`` (``secret:<name>``, the password, read from
@@ -41,6 +42,7 @@ from typing import Any
 
 from conformance.protocols.cti_graph import (
     MAX_BYTES,
+    MAX_VALUE,
     Answer,
     CtiGraphError,
     GraphExport,
@@ -53,7 +55,7 @@ from conformance.protocols.cti_graph import (
 from conformance.protocols.threat_intel import normalise
 from homelabnext import tlp
 from homelabnext.conform.adapters._env import optional_credential, resolve
-from homelabnext.conform.adapters._pinned import connector
+from homelabnext.conform.adapters._pinned import connector, deadline
 
 __all__ = ["PlatformGraph", "make", "make_recorded"]
 
@@ -74,7 +76,8 @@ _SIGHTED = frozenset({"sighted", "sighting"})
 _FORM = re.compile(r"[a-z][a-z0-9_:.-]{0,127}")
 _IDEN = re.compile(r"[0-9a-f]{32,64}")
 _SECRET_REF = re.compile(r"secret:[a-z0-9][a-z0-9/_.-]{0,127}")
-_MAX_VALUE = 2048
+#: the product spells ``amber+strict`` with a dot or an underscore, which is no marker
+_STRICT = re.compile(r"amber[._]strict", re.IGNORECASE | re.ASCII)
 _MAX_TAGS = 1000
 
 
@@ -131,48 +134,55 @@ class PlatformGraph:
         basic = base64.b64encode(f"{self._user}:{word}".encode()).decode()
         return {"Authorization": f"Basic {basic}", "Content-Type": "application/json"}
 
-    def _messages(self, text: str, opts: dict[str, Any], deadline: float, most: int):
+    def _messages(self, text: str, opts: dict[str, Any], until: float, most: int):
         """The ``(kind, data)`` messages of one query, as they arrive; :class:`_Cut` at the byte
         or the time bound."""
         body = json.dumps({"query": text, "opts": opts, "stream": "jsonlines"}).encode()
-        left = deadline - self._clock()
+        left = until - self._clock()
         if left <= 0:
             raise _Cut("time")
+        headers = self._headers()
         conn = self._connection(left)
+        over = None
         try:
-            conn.request("POST", self._prefix + QUERY_PATH, body=body, headers=self._headers())
-            reply = conn.getresponse()
-            if reply.status != 200:
-                raise CtiGraphError(f"the platform answered HTTP {int(reply.status)}")
-            buffer, used = b"", 0
-            while True:
-                if self._clock() >= deadline:
+            with deadline(conn, left) as over:
+                conn.request("POST", self._prefix + QUERY_PATH, body=body, headers=headers)
+                reply = conn.getresponse()
+                if over.is_set():
                     raise _Cut("time")
-                chunk = reply.read1(65536)
-                if not chunk:
-                    break
-                *lines, buffer = (buffer + chunk).split(b"\n")
-                for line in lines:
-                    used += len(line) + 1
-                    if used > most:
+                if reply.status != 200:
+                    raise CtiGraphError(f"the platform answered HTTP {int(reply.status)}")
+                buffer, used = b"", 0
+                while True:
+                    if self._clock() >= until:
+                        raise _Cut("time")
+                    chunk = reply.read1(65536)
+                    if not chunk:
+                        break
+                    *lines, buffer = (buffer + chunk).split(b"\n")
+                    for line in lines:
+                        used += len(line) + 1
+                        if used > most:
+                            raise _Cut("bytes")
+                        if line.strip():
+                            yield _message(line)
+                    if used + len(buffer) > most:
                         raise _Cut("bytes")
-                    if line.strip():
-                        yield _message(line)
-                if used + len(buffer) > most:
-                    raise _Cut("bytes")
-            if buffer.strip():
-                yield _message(buffer)
+                if over.is_set():
+                    raise _Cut("time")
+                if buffer.strip():
+                    yield _message(buffer)
         except TimeoutError:
             raise _Cut("time") from None
         except (OSError, http.client.HTTPException):
+            if over is not None and over.is_set():
+                raise _Cut("time") from None
             raise CtiGraphError("the platform could not be read") from None
-        finally:
-            conn.close()
 
-    def _confirm(self, deadline: float) -> None:
+    def _confirm(self, until: float) -> None:
         """Show that the platform refuses a write under ``readonly``, now."""
         try:
-            for kind, data in self._messages(PROBE, {"readonly": True}, deadline, MAX_BYTES):
+            for kind, data in self._messages(PROBE, {"readonly": True}, until, MAX_BYTES):
                 if kind == "err":
                     if _error_name(data) == "IsReadOnly":
                         return
@@ -187,19 +197,26 @@ class PlatformGraph:
     def _label(self, tags: dict[str, Any]) -> str:
         if len(tags) > _MAX_TAGS:
             return tlp.Label.RED.value
-        split = [t.split(".") for t in tags]
-        if any(_SIGHTED & set(parts) for parts in split):
+        split = {t: t.lower().split(".") for t in tags}
+        if any(_SIGHTED & set(parts) for parts in split.values()):
             return tlp.Label.RED.value
         carried = []
-        for parts in split:
+        for tag, parts in split.items():
             # a tag implies its parents: only the longest of a chain says the label
-            if "tlp" not in parts or any(o != parts and o[: len(parts)] == parts for o in split):
+            longer = any(o != parts and o[: len(parts)] == parts for o in split.values())
+            if "tlp" not in tag.lower() or longer:
                 continue
-            carried.append(tlp.read("+".join(parts[parts.index("tlp") + 1 :])))
+            plain = _STRICT.sub("amber+strict", tag)
+            found = [tlp.tag_label(plain)]
+            spelled = plain.lower().split(".")
+            if "tlp" in spelled:
+                found.append(tlp.read("+".join(spelled[spelled.index("tlp") + 1 :])))
+            carried += [f for f in found if f is not None] or [tlp.Label.RED]
         item = {"item": max(carried)} if carried else {}
         return tlp.item_label(self._declared, honour_item_labels=self._honour, **item).value
 
-    def _node(self, data: Any) -> Node:
+    def _node(self, data: Any) -> Node | None:
+        """The node of one message; None for a value too long to hold."""
         bad = CtiGraphError("a node of the reply is of an unknown shape")
         try:
             (form, raw), info = data
@@ -220,8 +237,8 @@ class PlatformGraph:
         ):
             raise bad
         value = shown if isinstance(shown, str) else json.dumps(shown)
-        if len(value) > _MAX_VALUE:
-            raise bad
+        if len(value) > MAX_VALUE:
+            return None
         type_ = FORM_TYPES.get(form)
         if type_ is not None:
             try:
@@ -233,16 +250,22 @@ class PlatformGraph:
     # -- the contract --------------------------------------------------------------------------
     def query(self, text: str, *, rows: int = 100, seconds: int = 30) -> Answer:
         check_bounds(text, rows, seconds)
-        deadline = self._clock() + seconds
-        self._confirm(deadline)
-        nodes: list[Node] = []
+        until = self._clock() + seconds
+        self._confirm(until)
+        nodes: dict[str, Node] = {}
+        got = left_out = 0
         opts = {"readonly": True, "limit": rows + 1, "repr": True}
         try:
-            for kind, data in self._messages(text, opts, deadline, self._max_bytes):
+            for kind, data in self._messages(text, opts, until, self._max_bytes):
                 if kind == "node":
-                    if len(nodes) == rows:
-                        return Answer(tuple(nodes), "rows")
-                    nodes.append(self._node(data))
+                    got += 1
+                    node = self._node(data)
+                    if node is None:
+                        left_out += 1
+                    elif node.id not in nodes:
+                        if len(nodes) == rows:
+                            return Answer(tuple(nodes.values()), "rows", left_out)
+                        nodes[node.id] = node
                 elif kind == "err":
                     name = _error_name(data)
                     if name == "IsReadOnly":
@@ -251,9 +274,10 @@ class PlatformGraph:
                         raise QueryRefused("the platform could not read the query")
                     raise CtiGraphError("the platform reported an error while it ran the query")
                 elif kind == "fini":
-                    return Answer(tuple(nodes))
+                    # the platform stopped at its own limit: there may be more
+                    return Answer(tuple(nodes.values()), "rows" if got > rows else None, left_out)
         except _Cut as cut:
-            return Answer(tuple(nodes), str(cut))
+            return Answer(tuple(nodes.values()), str(cut), left_out)
         raise CtiGraphError("the platform's reply ended before the query did")
 
     def export_stix(self, text: str, *, rows: int = 100, seconds: int = 30) -> GraphExport:

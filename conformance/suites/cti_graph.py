@@ -10,14 +10,18 @@ from __future__ import annotations
 
 from conformance.fakes.cti_graph import (
     AnyBoundsGraph,
+    AnyErrorConfirmsGraph,
     BrokenReadsEmptyGraph,
     CachedConfirmGraph,
     DeclaredOnlyGraph,
     EveryNodeGraph,
     FakeCtiGraph,
+    FirstTagGraph,
+    LongNodeGoneGraph,
     LoosenedLabelGraph,
     NoDeadlineGraph,
     PartReadsWholeGraph,
+    RepeatedNodeGraph,
     SilentBytesGraph,
     SilentRowsGraph,
     StaleLabelGraph,
@@ -29,6 +33,7 @@ from conformance.protocols.cti_graph import (
     MAX_QUERY,
     MAX_ROWS,
     MAX_SECONDS,
+    MAX_VALUE,
     CtiGraphError,
     QueryRefused,
     ReadOnlyUnconfirmed,
@@ -195,8 +200,10 @@ def _(s):
     s.declare("green")
     strict = s.add("domain", _name(), labels=["tlp:green", "tlp:amber+strict"])
     unknown = s.add("domain", _name(), labels=["tlp:no-such"])
+    looser_first = s.add("domain", _name(), labels=["tlp:clear", "tlp:red"])
     got = _labels(s)
     assert got.get(strict) == "amber+strict" and got.get(unknown) == "red", f"labels {got}"
+    assert got.get(looser_first) == "red", f"a looser tag won: {got.get(looser_first)}"
     s.declare("amber", honour_item_labels=True)
     loose = s.add("domain", _name(), labels=["tlp:clear"])
     seen = s.add("domain", _name(), labels=["tlp:clear"], sighted=True)
@@ -235,6 +242,35 @@ def _(s):
     assert other.skipped == 1 and not other.bundle["objects"], "a non-indicator was exported"
 
 
+@SUITE.check(
+    "another-error-is-no-proof",
+    "a probe the platform fails for another reason does not show read-only",
+)
+def _(s):
+    _seed(s, 1)
+    s.errs_otherwise()
+    raises(lambda: s.query(s.select("domain")), "another error", ReadOnlyUnconfirmed)
+
+
+@SUITE.check("a-node-is-there-once", "a node the platform gives twice is answered once")
+def _(s):
+    ids = _seed(s, 3)
+    s.twice()
+    answer = s.query(s.select("domain"))
+    assert sorted(n.id for n in answer.nodes) == sorted(ids) and answer.cut is None
+    objects = s.export_stix(s.select("domain")).bundle["objects"]
+    assert len({o["id"] for o in objects}) == len(objects), "one id for two objects"
+
+
+@SUITE.check("a-long-node-is-counted", "a node too long to hold is left out and counted")
+def _(s):
+    ids = _seed(s, 2)
+    s.add("domain", "x" * (MAX_VALUE + 1))
+    answer = s.query(s.select("domain"))
+    assert sorted(n.id for n in answer.nodes) == sorted(ids) and answer.left_out == 1
+    assert s.export_stix(s.select("domain")).left_out == 1, "the export does not say so"
+
+
 def make_fake():
     return FakeCtiGraph()
 
@@ -269,5 +305,13 @@ MUTANTS = {
     "label-kept": Mutant(StaleLabelGraph, "labels-are-current", "a first label is kept"),
     "export-unmarked": Mutant(
         UnmarkedExportGraph, "export-is-marked-stix", "the export carries no TLP marking"
+    ),
+    "any-error-confirms": Mutant(
+        AnyErrorConfirmsGraph, "another-error-is-no-proof", "any error of the probe is proof"
+    ),
+    "first-tag": Mutant(FirstTagGraph, "stricter-labels-are-kept", "the first tag is the label"),
+    "node-repeated": Mutant(RepeatedNodeGraph, "a-node-is-there-once", "a node comes twice"),
+    "long-node-unsaid": Mutant(
+        LongNodeGoneGraph, "a-long-node-is-counted", "a left-out node is not said"
     ),
 }

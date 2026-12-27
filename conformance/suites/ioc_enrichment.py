@@ -10,24 +10,38 @@ live platform does not and is not a target.
 from __future__ import annotations
 
 from conformance.fakes.ioc_enrichment import (
+    AnotherJobEnrichment,
     AnyBoundsEnrichment,
+    AsGivenEnrichment,
     CachedMaximaEnrichment,
     CeilingIgnoredEnrichment,
+    ConnectorsEnrichment,
     DeclaredIgnoredEnrichment,
+    DropsMissingEnrichment,
     EmptyUnfinishedEnrichment,
     ExportLoosensEnrichment,
+    ExtraAnalyzerEnrichment,
     FakeIocEnrichment,
+    ForeignTrustedEnrichment,
     HiddenFailureEnrichment,
     LateRefusalEnrichment,
+    MarkersIgnoredEnrichment,
     NoMaximumOpenEnrichment,
+    PartExportEnrichment,
+    PivotsHiddenEnrichment,
+    PlatformLabelIgnoredEnrichment,
+    RefusalReadsOutageEnrichment,
     SendsAllEnrichment,
+    TellsClearEnrichment,
     UnreadableClearEnrichment,
 )
 from conformance.protocols.ioc_enrichment import (
     MAX_OBSERVABLE,
     MAX_SECONDS,
     AboveMaximum,
+    EnrichmentError,
     JobNotFinished,
+    JobRefused,
     TooMany,
     read_jsonl,
 )
@@ -182,6 +196,8 @@ def _(s):
         ("", "domain", 5),
         ("a" * (MAX_OBSERVABLE + 1), "domain", 5),
         ("two\nlines", "domain", 5),
+        ("a[.]example.com", "domain", 5),
+        ("http://example.com/a\\b", "url", 5),
         (good, "file", 5),
         (good, "domain", 0),
         (good, "domain", MAX_SECONDS + 1),
@@ -213,6 +229,130 @@ def _(s):
             b.reports,
         ), "a line is not its result"
     raises(lambda: s.export_jsonl(limit=1), "more jobs than the limit", TooMany)
+
+
+@SUITE.check("no-connector-runs", "a connector the platform has configured is not asked for")
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    s.connector("To_Elsewhere")
+    s.analyse(_name(), "domain", tlp="red")
+    assert not s.connectors_run(), f"ran {s.connectors_run()}"
+
+
+@SUITE.check(
+    "the-platform-is-told-no-looser", "the platform is told a label no looser than the job's"
+)
+def _(s):
+    s.ceiling("clear")
+    s.analyzer("Any", "domain", "red")
+    for label in ("amber", "amber+strict", "red"):
+        s.analyse(_name(), "domain", tlp=label)
+    told = s.told()
+    assert told[0] in ("amber", "red") and told[1:] == ["red", "red"], f"told {told}"
+
+
+@SUITE.check(
+    "the-platforms-label-tightens", "a job the platform calls stricter than asked reads so"
+)
+def _(s):
+    s.ceiling("clear")
+    s.analyzer("Any", "domain", "red")
+    s.declare("Any", "clear")
+    s.platform_says("red")
+    result = s.analyse(_name(), "domain", tlp="clear")
+    assert (result.job_tlp, result.tlp) == ("red", "red"), f"{result.job_tlp} {result.tlp}"
+
+
+@SUITE.check(
+    "report-markers-raise-the-label",
+    "a TLP marker in a report's data, in text or as a field, raises its label",
+)
+def _(s):
+    s.ceiling("clear")
+    s.analyzer("Feed", "ip", "red")
+    s.declare("Feed", "clear")
+    s.reports("Feed", {"seen": True, "note": ["shared as TLP:AMBER"]})
+    result = s.analyse("one", "ip", tlp="clear")
+    assert [r.tlp for r in result.reports] == ["amber"] and result.tlp == "amber", result.tlp
+    for said, want in (("AMBER", "amber"), (["red"], "red"), ("white", "clear"), ("?", "red")):
+        s.reports("Feed", {"pulses": [{"TLP": said}]})
+        assert s.analyse("one", "ip", tlp="clear").tlp == want, said
+
+
+@SUITE.check(
+    "sent-as-the-platform-keeps-it",
+    "an observable is trimmed, and a name or hash lower-cased, before it is sent",
+)
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    name = f" {uniq('H').upper()}.Example.COM "
+    result = s.analyse(name, "domain", tlp="red")
+    want = name.strip().lower()
+    assert result.observable == want and [o for o, _ in s.sent()] == [want]
+
+
+@SUITE.check("another-job-is-an-error", "a reply about another observable is not the answer")
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    s.answers_another()
+    raises(lambda: s.analyse(_name(), "domain", tlp="red"), "another job", EnrichmentError)
+
+
+@SUITE.check("an-unasked-analyzer-is-an-error", "a job in which another analyzer ran raises")
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    s.runs_also("Never_Asked")
+    raises(lambda: s.analyse(_name(), "domain", tlp="red"), "an extra report", EnrichmentError)
+
+
+@SUITE.check("a-missing-report-is-failed", "an analyzer that ran and left no report is failed")
+def _(s):
+    s.analyzer("Heard", "domain", "red")
+    s.analyzer("Unheard", "domain", "red")
+    s.silent("Unheard")
+    result = s.analyse(_name(), "domain", tlp="red")
+    got = {r.analyzer: r.status for r in result.reports}
+    assert got == {"Heard": "ok", "Unheard": "failed"}, f"{got}"
+
+
+@SUITE.check("pivots-are-said", "follow-up jobs the platform tells of are named in the result")
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    s.pivot("Follow_Up")
+    assert s.analyse(_name(), "domain", tlp="red").pivots == ("Follow_Up",)
+
+
+@SUITE.check("a-refused-job-is-said", "a request the platform refuses is JobRefused")
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    s.refuses()
+    raises(lambda: s.analyse(_name(), "domain", tlp="red"), "a refusal", JobRefused)
+
+
+@SUITE.check(
+    "export-floors-the-label",
+    "another client's job is exported no looser than its markers and the submitter's ceiling",
+)
+def _(s):
+    s.declare("Foreign_One", "clear")
+    s.ceiling("amber")
+    s.foreign("plain", "generic", "clear")
+    s.foreign("TLP:RED plain", "generic", "clear")
+    got = [r.job_tlp for r in sorted(read_jsonl(s.export_jsonl().text), key=_job)]
+    assert got == ["amber", "red"], f"{got}"
+
+
+@SUITE.check("export-in-part-is-refused", "a list of jobs that came in part is never exported")
+def _(s):
+    s.analyzer("Any", "domain", "red")
+    for _ in range(2):
+        s.analyse(_name(), "domain", tlp="red")
+    s.page_short()
+    raises(s.export_jsonl, "a part of the list", EnrichmentError)
+
+
+def _job(result):
+    return result.job
 
 
 def make_fake():
@@ -256,5 +396,39 @@ MUTANTS = {
     "any-bounds": Mutant(AnyBoundsEnrichment, "bounds-are-refused", "bounds are not checked"),
     "export-loosens": Mutant(
         ExportLoosensEnrichment, "export-round-trips", "the export loosens labels"
+    ),
+    "connectors-asked": Mutant(ConnectorsEnrichment, "no-connector-runs", "connectors are run"),
+    "tells-clear": Mutant(
+        TellsClearEnrichment, "the-platform-is-told-no-looser", "every job is sent as clear"
+    ),
+    "platform-label-ignored": Mutant(
+        PlatformLabelIgnoredEnrichment,
+        "the-platforms-label-tightens",
+        "a red job reads as asked",
+    ),
+    "markers-ignored": Mutant(
+        MarkersIgnoredEnrichment, "report-markers-raise-the-label", "report data is not read"
+    ),
+    "sent-as-given": Mutant(
+        AsGivenEnrichment, "sent-as-the-platform-keeps-it", "a capital reads as another job"
+    ),
+    "another-job-taken": Mutant(
+        AnotherJobEnrichment, "another-job-is-an-error", "any job is taken for the answer"
+    ),
+    "extra-analyzer-taken": Mutant(
+        ExtraAnalyzerEnrichment, "an-unasked-analyzer-is-an-error", "any report is taken"
+    ),
+    "missing-dropped": Mutant(
+        DropsMissingEnrichment, "a-missing-report-is-failed", "a silent analyzer is not said"
+    ),
+    "pivots-hidden": Mutant(PivotsHiddenEnrichment, "pivots-are-said", "pivots are not said"),
+    "refusal-reads-outage": Mutant(
+        RefusalReadsOutageEnrichment, "a-refused-job-is-said", "a refusal reads as an outage"
+    ),
+    "foreign-trusted": Mutant(
+        ForeignTrustedEnrichment, "export-floors-the-label", "the platform's label as it stands"
+    ),
+    "part-exported": Mutant(
+        PartExportEnrichment, "export-in-part-is-refused", "a part is exported as the whole"
     ),
 }

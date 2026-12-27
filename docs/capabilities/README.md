@@ -48,8 +48,8 @@ Suites that ship with the harness beside the core capabilities. A page that exte
 | [log-pipeline](log-pipeline.md) ([[capabilities/log-pipeline\|log-pipeline]]) | labels.hnx_runtime from the guest model, joined on the observed address only, and labels.hnx_tlp from the route's declaration | 3 | 25 | 0 | none yet | none |
 | [agent-runner](agent-runner.md) ([[capabilities/agent-runner\|agent-runner]]) | the agent-runner contract: a session spec in, a usage stream and an answer out, classes from typed signals, the run's key and trace on every call, servers from the grants file | 7 | 24 | 0 | none yet | none |
 | [threat-intel](threat-intel.md) ([[capabilities/threat-intel\|threat-intel]]) | looking up indicators, listing what changed since a mark and exporting STIX, read-only | 3 | 10 | 0 | none yet | none |
-| [cti-graph](cti-graph.md) ([[capabilities/cti-graph\|cti-graph]]) | bounded, read-only queries of an intel graph and their export as STIX | 2 | 14 | 0 | none yet | none |
-| [ioc-enrichment](ioc-enrichment.md) ([[capabilities/ioc-enrichment\|ioc-enrichment]]) | analysis of one observable at a TLP label, never sent above an analyzer's maximum | 2 | 12 | 0 | none yet | none |
+| [cti-graph](cti-graph.md) ([[capabilities/cti-graph\|cti-graph]]) | bounded, read-only queries of an intel graph and their export as STIX | 2 | 17 | 0 | none yet | none |
+| [ioc-enrichment](ioc-enrichment.md) ([[capabilities/ioc-enrichment\|ioc-enrichment]]) | analysis of one observable at a TLP label, never sent above an analyzer's maximum | 2 | 24 | 0 | none yet | none |
 
 ## Registry services and their capability
 

@@ -62,15 +62,17 @@ Check first on a real instance:
 1. **the `maximum_tlp` of every analyzer named.** It is the platform's setting that carries the
    declaration (ADR-0033 decision 13), and a shipped configuration may say `RED` for an analyzer
    that queries a public service: lower those before naming them;
-2. what the product starts by itself from a job (pivots): the request names no connector and no
-   playbook, and a pivot is not covered by the adapter's check;
+2. **switch pivots off, or check each one.** Without a playbook the product still starts the
+   follow-up jobs its pivot settings match to the analyzers that ran. Such a job carries the first
+   job's TLP and runs a playbook with its own analyzers and connectors, each held only by its own
+   `maximum_tlp`; nothing here checks what they send. A result names them in `pivots`;
 3. `GET /api/analyzer/<name>` answers the configuration with `maximum_tlp`, and `GET /api/jobs/<id>`
    carries `tlp`, `observable_name`, `observable_classification` and `analyzer_reports`;
-4. `GET /api/jobs?page=1&page_size=N` answers `count` and `results`: the export refuses a platform
-   that answers with fewer than it counts.
+4. `GET /api/jobs?page=N&page_size=100` answers `count`, `total_pages` and `results`, newest first:
+   the export refuses a list it cannot hold whole.
 
-The export holds the finished observable jobs the token's account can see, not file jobs, and reads
-each one; the product flushes old jobs (`intelowl_old_jobs_retention_days`). The database export
+The export holds the finished observable jobs the token's account can see, not file jobs, reads
+each one and takes 1,000 jobs at most (more is refused, none read); the product flushes old jobs (`intelowl_old_jobs_retention_days`). The database export
 and restore of the module are unchanged and remain the whole copy.
 
 ## Own image with a fixed Brotli

@@ -7,14 +7,18 @@ from an instance.
 
 It obeys every field of a request: the token, ``observable_name``, ``observable_classification``,
 ``tlp`` (``CLEAR`` when absent, as the product has it), ``analyzers_requested``,
-``connectors_requested``, ``scan_mode`` (the default answers with an earlier job of the same
-observable), ``page`` and ``page_size``.  As the product does, it drops an analyzer whose maximum
-is below the job's label or that does not take the observable's kind, and refuses a request left
-with none.  :class:`RecordedEnrichment` is the adapter on it with the suite's seeding hooks.
+``connectors_requested`` (those named, and no other, are run), ``scan_mode`` (the default answers
+with an earlier job of the same observable), ``page`` and ``page_size``.  As the product does, it
+trims the observable, removes ``[``, ``]``, backslashes and newlines, lower-cases a name or a hash,
+refuses an address that is not public, drops an analyzer whose maximum is below the job's label or
+that does not take the observable's kind, refuses a request left with none, gives the list of jobs
+newest first at no more than 100 to a page, and answers 404 past the last page.
+:class:`RecordedEnrichment` is the adapter on it with the suite's seeding hooks.
 """
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
 
 from homelabnext import tlp
@@ -26,17 +30,39 @@ __all__ = ["TOKEN", "RecordedEnrichment", "StandInEnrichment"]
 
 TOKEN = "cd" * 20  # 40 characters, built from a short piece
 _TLP = ("CLEAR", "GREEN", "AMBER", "RED")
+_PAGE_CAP = 100
 
 
 class StandInEnrichment(LoopbackAPI):
     def __init__(self) -> None:
         super().__init__()
         self.analyzers: dict[str, dict[str, Any]] = {}
+        self.connectors: list[str] = []
+        self.pivots: list[str] = []
         self.jobs: list[dict[str, Any]] = []
         self.bodies: list[dict[str, Any]] = []
         self.failing: set[str] = set()
-        self.stalled = False
-        self.page_cap = 10_000
+        self.silent: set[str] = set()
+        self.data: dict[str, Any] = {}
+        self.extra: list[str] = []
+        self.stalled = self.refusing = self.another = self.short = False
+        self.says: str | None = None
+        self.page_cap = _PAGE_CAP
+        self.on_page = None  # called with the page number before each page of the list
+
+    def _page(self, query: dict[str, str]) -> tuple[int, Any]:
+        number = int(query.get("page", 1))
+        if self.on_page:
+            self.on_page(number)
+        size = min(int(query.get("page_size", 10)), self.page_cap)
+        rows = [{k: j[k] for k in ("id", "status", "is_sample")} for j in reversed(self.jobs)]
+        pages = max(1, -(-len(rows) // size))
+        if not 1 <= number <= pages:
+            return 404, {"detail": "Invalid page."}
+        found = rows[(number - 1) * size : number * size]
+        if self.short:
+            found = found[:-1]
+        return 200, {"count": len(rows), "total_pages": pages, "results": found}
 
     def answer(self, path: str, query: dict[str, str], headers: Any) -> tuple[int, Any]:
         if headers.get("Authorization") != f"Token {TOKEN}":
@@ -49,13 +75,12 @@ class StandInEnrichment(LoopbackAPI):
             # the product writes disabled as true for a healthy analyzer: nothing reads it
             return 200, {"name": name, "disabled": True, "maximum_tlp": found["maximum_tlp"]}
         if path == "/api/jobs":
-            size = min(int(query.get("page_size", 10)), self.page_cap)
-            start = (int(query.get("page", 1)) - 1) * size
-            rows = [{k: j[k] for k in ("id", "status", "is_sample")} for j in reversed(self.jobs)]
-            return 200, {"count": len(rows), "results": rows[start : start + size]}
+            return self._page(query)
         ident = path.removeprefix("/api/jobs/")
         for job in self.jobs:
             if ident == str(job["id"]):
+                if self.another:
+                    return 200, {**job, "observable_name": "another.example.com"}
                 return 200, job
         return 404, {"detail": "Not found."}
 
@@ -67,12 +92,22 @@ class StandInEnrichment(LoopbackAPI):
         if path != "/api/analyze_observable":
             return 404, {"detail": "Not found."}
         self.bodies.append(body)
-        name = body.get("observable_name")
+        name = str(body.get("observable_name", "")).strip()
+        for gone in ("\\", "[", "]", "\n"):
+            name = name.replace(gone, "")
         kind = body.get("observable_classification") or "generic"
+        if kind in ("hash", "domain"):
+            name = name.lower()
         label = body.get("tlp", "CLEAR")
         requested = body.get("analyzers_requested", [])
-        if not name or label not in _TLP or any(a not in self.analyzers for a in requested):
-            return 400, {"errors": "invalid"}
+        if (
+            self.refusing
+            or not name
+            or label not in _TLP
+            or any(a not in self.analyzers for a in requested)
+            or (kind == "ip" and _not_public(name))
+        ):
+            return 400, {"errors": {"detail": f"refused {name}"}}
         running = [
             a
             for a in requested
@@ -86,20 +121,30 @@ class StandInEnrichment(LoopbackAPI):
             for job in reversed(self.jobs):
                 if job["observable_name"] == name:
                     return 200, self._accepted(job["id"], running)
+        asked = body.get("connectors_requested", [])
+        job = self.keep(name, kind, label, running, [c for c in self.connectors if c in asked])
+        return 200, self._accepted(job["id"], running)
+
+    def keep(
+        self, name: str, kind: str, label: str, running: list[str], connectors: list[str]
+    ) -> dict[str, Any]:
         ident = len(self.jobs) + 1
-        self.jobs.append(
-            {
-                "id": ident,
-                "observable_name": name,
-                "observable_classification": kind,
-                "tlp": label,
-                "is_sample": False,
-                "status": "running" if self.stalled else "reported_without_fails",
-                "connectors_requested": body.get("connectors_requested", []),
-                "analyzer_reports": [] if self.stalled else [self._report(a) for a in running],
-            }
-        )
-        return 200, self._accepted(ident, running)
+        reported = [a for a in [*running, *self.extra] if a not in self.silent]
+        job = {
+            "id": ident,
+            "observable_name": name,
+            "observable_classification": kind,
+            "tlp": self.says or label,
+            "is_sample": False,
+            "status": "running" if self.stalled else "reported_without_fails",
+            "analyzers_to_execute": list(running),
+            "connectors_to_execute": connectors,
+            "pivots_to_execute": list(self.pivots),
+            "pivot_reports": [],
+            "analyzer_reports": [] if self.stalled else [self._report(a) for a in reported],
+        }
+        self.jobs.append(job)
+        return job
 
     @staticmethod
     def _accepted(ident: int, running: list[str]) -> dict[str, Any]:
@@ -110,9 +155,17 @@ class StandInEnrichment(LoopbackAPI):
         return {
             "name": name,
             "status": "FAILED" if failed else "SUCCESS",
-            "report": {} if failed else {"seen": False},
+            "report": {} if failed else self.data.get(name, {"seen": False}),
             "errors": ["upstream said no"] if failed else [],
         }
+
+
+def _not_public(value: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_multicast or ip.is_link_local or ip.is_reserved
 
 
 class RecordedEnrichment(PlatformEnrichment):
@@ -145,6 +198,42 @@ class RecordedEnrichment(PlatformEnrichment):
 
     def stall(self) -> None:
         self.api.stalled = True
+
+    def connector(self, name: str) -> None:
+        self.api.connectors.append(name)
+
+    def pivot(self, name: str) -> None:
+        self.api.pivots.append(name)
+
+    def silent(self, name: str) -> None:
+        self.api.silent.add(name)
+
+    def reports(self, name: str, data: Any) -> None:
+        self.api.data[name] = data
+
+    def refuses(self) -> None:
+        self.api.refusing = True
+
+    def runs_also(self, name: str) -> None:
+        self.api.extra.append(name)
+
+    def answers_another(self) -> None:
+        self.api.another = True
+
+    def platform_says(self, label: str) -> None:
+        self.api.says = label.upper()
+
+    def page_short(self) -> None:
+        self.api.short = True
+
+    def foreign(self, observable: str, kind: str, label: str) -> None:
+        self.api.keep(observable, kind, label.upper(), ["Foreign_One"], [])
+
+    def told(self) -> list[str]:
+        return [b["tlp"].lower() for b in self.api.bodies]
+
+    def connectors_run(self) -> list[str]:
+        return [c for j in self.api.jobs for c in j["connectors_to_execute"]]
 
     def sent(self) -> list[tuple[str, tuple[str, ...]]]:
         return [(b["observable_name"], tuple(b["analyzers_requested"])) for b in self.api.bodies]

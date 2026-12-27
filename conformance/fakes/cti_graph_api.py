@@ -56,6 +56,8 @@ class StandInGraph(LoopbackAPI):
         self.bodies: list[dict[str, Any]] = []
         self.enforces = True
         self.pause = 0.0  # seconds before each node message
+        self.other_error = False  # a delete fails for a reason that is not read-only
+        self.doubles = False  # give each node twice
         self.break_after: int | None = None  # end a reply after this many nodes, with no fini
         graph = self
 
@@ -132,9 +134,14 @@ class StandInGraph(LoopbackAPI):
         else:
             form, _, value = head.partition("=")
         found = [n for n in self.nodes if n[0] == form and (not value or n[1] == value)]
+        if command == "delnode" and self.other_error:
+            yield ["err", ["StormRuntimeError", {"mesg": "something else"}]]
+            return
         if command == "delnode":
             self.nodes = [n for n in self.nodes if n not in found]
             found = []
+        if self.doubles:
+            found = [n for n in found for _ in range(2)]
         found = found[: opts.get("limit")]
         for node in found:
             yield self._packed(*node, opts)
@@ -190,3 +197,9 @@ class RecordedGraph(PlatformGraph):
 
     def break_midway(self) -> None:
         self.api.break_after = 1
+
+    def errs_otherwise(self) -> None:
+        self.api.enforces, self.api.other_error = False, True
+
+    def twice(self) -> None:
+        self.api.doubles = True

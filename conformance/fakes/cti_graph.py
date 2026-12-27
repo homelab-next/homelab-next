@@ -5,7 +5,7 @@ The contract only queries.  A suite needs nodes, and a query in the platform's o
 the fake also has **seeding hooks**; they are no part of the contract.  ``add``, ``retag`` and
 ``count`` stand for what is in the graph, ``select`` and ``write_query`` give query text,
 ``declare`` sets the source's declaration, ``ignore_readonly``, ``limit_bytes``, ``slow`` and
-``break_midway`` make the platform misbehave, and ``sent`` counts the queries that reached it.
+``break_midway``, ``errs_otherwise`` and ``twice`` make the platform misbehave, and ``sent`` counts the queries that reached it.
 The fake's language is ``select <kind>`` and ``add <kind> <value>``.
 """
 
@@ -16,6 +16,7 @@ from dataclasses import replace
 
 from conformance.protocols.cti_graph import (
     MAX_BYTES,
+    MAX_VALUE,
     Answer,
     CtiGraphError,
     GraphExport,
@@ -29,14 +30,18 @@ from homelabnext import tlp
 
 __all__ = [
     "AnyBoundsGraph",
+    "AnyErrorConfirmsGraph",
     "BrokenReadsEmptyGraph",
     "CachedConfirmGraph",
     "DeclaredOnlyGraph",
     "EveryNodeGraph",
     "FakeCtiGraph",
+    "FirstTagGraph",
+    "LongNodeGoneGraph",
     "LoosenedLabelGraph",
     "NoDeadlineGraph",
     "PartReadsWholeGraph",
+    "RepeatedNodeGraph",
     "SilentBytesGraph",
     "SilentRowsGraph",
     "StaleLabelGraph",
@@ -58,7 +63,7 @@ class FakeCtiGraph:
         self._declared, self._honour = tlp.Label.RED, False
         self._enforces = True
         self._max_bytes = MAX_BYTES
-        self._slow = self._breaks = False
+        self._slow = self._breaks = self._other_error = self._doubles = False
         self._sent = 0
 
     # -- seeding hooks ---------------------------------------------------------------------
@@ -100,6 +105,13 @@ class FakeCtiGraph:
     def break_midway(self) -> None:
         self._breaks = True
 
+    def errs_otherwise(self) -> None:
+        """Read-only is ignored, and the probe fails for another reason."""
+        self._enforces, self._other_error = False, True
+
+    def twice(self) -> None:
+        self._doubles = True
+
     def close(self) -> None:
         return None
 
@@ -108,8 +120,11 @@ class FakeCtiGraph:
         if sighted:
             return tlp.Label.RED.value
         carried = [t for t in map(tlp.tag_label, labels) if t is not None]
-        item = {"item": max(carried)} if carried else {}
+        item = {"item": self._strictest(carried)} if carried else {}
         return tlp.item_label(self._declared, honour_item_labels=self._honour, **item).value
+
+    def _strictest(self, carried: list[tlp.Label]) -> tlp.Label:
+        return max(carried)
 
     def _node(self, ident: str) -> Node:
         kind, value, labels, sighted = self._nodes[ident]
@@ -124,7 +139,8 @@ class FakeCtiGraph:
         self._sent += 1
         verb, _, rest = text.strip().partition(" ")
         if verb == "select" and rest and " " not in rest:
-            return [self._node(i) for i, row in self._nodes.items() if row[0] == rest]
+            found = [self._node(i) for i, row in self._nodes.items() if row[0] == rest]
+            return [n for n in found for _ in range(2)] if self._doubles else found
         if verb == "add" and len(rest.split()) == 2:
             return self._write(*rest.split())
         raise QueryRefused("the platform could not read the query")
@@ -148,15 +164,24 @@ class FakeCtiGraph:
         if self._slow:
             return self._late(found[:rows])
         out: list[Node] = []
-        size = 0
-        for node in found:
+        size = left_out = 0
+        for node in self._once(found):
+            if len(node.value) > MAX_VALUE:
+                left_out += self._count_long()
+                continue
             size += len(node.value)
             if size > self._max_bytes:
                 return self._over_bytes(found, out)
             if len(out) == rows:
                 return self._over_rows(out)
             out.append(node)
-        return Answer(tuple(out))
+        return Answer(tuple(out), None, left_out)
+
+    def _once(self, found: list[Node]) -> list[Node]:
+        return list({n.id: n for n in found}.values())
+
+    def _count_long(self) -> int:
+        return 1
 
     def _broken(self, found: list[Node]) -> Answer:
         raise CtiGraphError("the platform's reply ended before the query did")
@@ -285,4 +310,33 @@ class UnmarkedExportGraph(FakeCtiGraph):
             {k: v for k, v in o.items() if k != "object_marking_refs"}
             for o in out.bundle["objects"]
         ]
-        return GraphExport({**out.bundle, "objects": objects}, out.cut, out.skipped)
+        return GraphExport({**out.bundle, "objects": objects}, out.cut, out.skipped, out.left_out)
+
+
+class AnyErrorConfirmsGraph(FakeCtiGraph):
+    """Takes any error of the probe for a refusal of the write."""
+
+    def _confirm(self) -> None:
+        if not self._other_error:
+            super()._confirm()
+
+
+class FirstTagGraph(FakeCtiGraph):
+    """Takes the first of a node's tags, in order, for its label."""
+
+    def _strictest(self, carried):
+        return sorted(carried, key=lambda label: label.value)[0]
+
+
+class RepeatedNodeGraph(FakeCtiGraph):
+    """Gives a node as often as the platform did."""
+
+    def _once(self, found):
+        return found
+
+
+class LongNodeGoneGraph(FakeCtiGraph):
+    """Leaves out a node too long to hold, and does not say so."""
+
+    def _count_long(self):
+        return 0

@@ -7,15 +7,44 @@ to the address it was given for and no other.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import socket
 import ssl
+import threading
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from homelabnext._http import check_plaintext
 
-__all__ = ["connector"]
+__all__ = ["connector", "deadline"]
+
+
+@contextlib.contextmanager
+def deadline(conn: http.client.HTTPConnection, seconds: float) -> Iterator[threading.Event]:
+    """Connect ``conn`` and end it ``seconds`` from now, whatever it is then reading.
+
+    A socket timeout starts again with every byte, so a peer that drips its status line or headers
+    would hold the call for as long as it likes.  A timer shuts the socket instead; the event says
+    that it did, since what was being read then ends as if the peer had closed.
+    """
+    fired = threading.Event()
+    conn.connect()
+    sock = conn.sock
+
+    def end() -> None:
+        fired.set()
+        with contextlib.suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(max(seconds, 0), end)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield fired
+    finally:
+        timer.cancel()
+        conn.close()
 
 
 def connector(

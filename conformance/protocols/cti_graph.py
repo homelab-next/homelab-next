@@ -11,10 +11,12 @@ platform cannot read, raises :class:`QueryRefused`: never an empty answer.
 
 **Bounds.**  ``rows`` is 1 to :data:`MAX_ROWS`, ``seconds`` 1 to :data:`MAX_SECONDS`, the text at
 most :data:`MAX_QUERY` characters; anything else is a ``ValueError`` and nothing is sent.  An
-answer is also bounded in bytes by the provider (:data:`MAX_BYTES` at most).  An answer that a
-bound ended early says which in ``cut``; with ``cut`` None it is the whole answer.  A reply that
-fails or stops before its end, whatever it had already given, raises
-:class:`CtiGraphError`.
+answer is also bounded in bytes by the provider (:data:`MAX_BYTES` at most).  ``seconds`` bounds
+the whole call, whatever it takes to show read-only included.  An answer that a bound ended early
+says which in ``cut``.  A node is in an answer once; one whose value is longer than
+:data:`MAX_VALUE` is not in it and is counted in ``left_out``.  With ``cut`` None and ``left_out``
+0 it is the whole answer.  A reply that fails or stops before its end, whatever it had already
+given, raises :class:`CtiGraphError`.
 
 **Labels** are those the platform says at the time of the call.  A node's ``tlp`` is the source's
 declared label (``red`` unless the site declares otherwise); a label the node carries counts only
@@ -22,7 +24,7 @@ when it is stricter, or looser where the declaration honours item labels, and a 
 ``red`` (ADR-0033 decisions 3 and 4).
 
 **The export** holds the nodes of the answer that are indicators, each marked with its label, and
-counts the others in ``skipped``; it carries the answer's ``cut``.
+counts the others in ``skipped``; it carries the answer's ``cut`` and ``left_out``.
 
 What comes back is untrusted text, bounded in size and count, and no query, value or reply text is
 put in an error.
@@ -41,6 +43,7 @@ __all__ = [
     "MAX_QUERY",
     "MAX_ROWS",
     "MAX_SECONDS",
+    "MAX_VALUE",
     "Answer",
     "CtiGraph",
     "CtiGraphError",
@@ -56,6 +59,7 @@ MAX_ROWS = 1000
 MAX_SECONDS = 60
 MAX_QUERY = 4096
 MAX_BYTES = 8 * 1024 * 1024
+MAX_VALUE = 2048
 #: what ``cut`` may say
 CUTS = ("rows", "bytes", "time")
 
@@ -86,7 +90,8 @@ class Node:
 @dataclass(frozen=True)
 class Answer:
     nodes: tuple[Node, ...]
-    cut: str | None = None  # one of CUTS; None: the whole answer
+    cut: str | None = None  # one of CUTS; None: no bound ended it
+    left_out: int = 0  # nodes too long to hold
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,7 @@ class GraphExport:
     bundle: dict[str, Any]  # a STIX 2.1 bundle: indicator objects and their TLP markings
     cut: str | None = None
     skipped: int = 0  # nodes of the answer that are not indicators
+    left_out: int = 0  # as in the answer
 
 
 def check_bounds(text: object, rows: object, seconds: object) -> None:
@@ -109,7 +115,8 @@ def check_bounds(text: object, rows: object, seconds: object) -> None:
 def export_of(answer: Answer) -> GraphExport:
     """The export of one answer: its indicator nodes, the others counted."""
     records = [n for n in answer.nodes if n.type]
-    return GraphExport(stix.indicator_bundle(records), answer.cut, len(answer.nodes) - len(records))
+    skipped = len(answer.nodes) - len(records)
+    return GraphExport(stix.indicator_bundle(records), answer.cut, skipped, answer.left_out)
 
 
 @runtime_checkable

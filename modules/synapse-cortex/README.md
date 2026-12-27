@@ -98,7 +98,7 @@ Check first on a real instance:
 2. `POST /api/v1/storm` with `stream: jsonlines` answers one message a line, ending in `fini`;
 3. `opts.limit` and `opts.repr` do what the stand-in does (a row cut is seen, an IPv4 address
    reads as text);
-4. how tags carry labels there: the adapter reads `tlp.` tags, and takes a tag with a `sighted`
+4. how tags carry labels there: the adapter reads every tag that names TLP, and takes a tag with a `sighted`
    or `sighting` part as a sighting. A graph that records sightings another way needs that added
    before any source is declared looser than `red`.
 

@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Bounded, read-only queries of an intel graph and their export as STIX.**
 
 - Contract: [`conformance.protocols.cti_graph`](../../conformance/protocols/cti_graph.py) (`conformance.protocols.cti_graph:CtiGraph`)
-- Conformance suite: [`conformance.suites.cti_graph`](../../conformance/suites/cti_graph.py) (14 checks: 14 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.cti_graph`](../../conformance/suites/cti_graph.py) (17 checks: 17 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 - Tier: extended suite, not one of the core capabilities
 
@@ -41,10 +41,12 @@ platform cannot read, raises `QueryRefused`: never an empty answer.
 
 **Bounds.**  `rows` is 1 to `MAX_ROWS`, `seconds` 1 to `MAX_SECONDS`, the text at
 most `MAX_QUERY` characters; anything else is a `ValueError` and nothing is sent.  An
-answer is also bounded in bytes by the provider (`MAX_BYTES` at most).  An answer that a
-bound ended early says which in `cut`; with `cut` None it is the whole answer.  A reply that
-fails or stops before its end, whatever it had already given, raises
-`CtiGraphError`.
+answer is also bounded in bytes by the provider (`MAX_BYTES` at most).  `seconds` bounds
+the whole call, whatever it takes to show read-only included.  An answer that a bound ended early
+says which in `cut`.  A node is in an answer once; one whose value is longer than
+`MAX_VALUE` is not in it and is counted in `left_out`.  With `cut` None and `left_out`
+0 it is the whole answer.  A reply that fails or stops before its end, whatever it had already
+given, raises `CtiGraphError`.
 
 **Labels** are those the platform says at the time of the call.  A node's `tlp` is the source's
 declared label (`red` unless the site declares otherwise); a label the node carries counts only
@@ -52,7 +54,7 @@ when it is stricter, or looser where the declaration honours item labels, and a 
 `red` (ADR-0033 decisions 3 and 4).
 
 **The export** holds the nodes of the answer that are indicators, each marked with its label, and
-counts the others in `skipped`; it carries the answer's `cut`.
+counts the others in `skipped`; it carries the answer's `cut` and `left_out`.
 
 What comes back is untrusted text, bounded in size and count, and no query, value or reply text is
 put in an error.
@@ -114,7 +116,8 @@ Defined in [`conformance.protocols.cti_graph`](../../conformance/protocols/cti_g
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `nodes` | `tuple[Node, ...]` | required |  |
-| `cut` | `str \| None` | `None` | one of CUTS; None: the whole answer |
+| `cut` | `str \| None` | `None` | one of CUTS; None: no bound ended it |
+| `left_out` | `int` | `0` | nodes too long to hold |
 
 ### `GraphExport` (dataclass, frozen)
 
@@ -125,6 +128,7 @@ Defined in [`conformance.protocols.cti_graph`](../../conformance/protocols/cti_g
 | `bundle` | `dict[str, Any]` | required | a STIX 2.1 bundle: indicator objects and their TLP markings |
 | `cut` | `str \| None` | `None` |  |
 | `skipped` | `int` | `0` | nodes of the answer that are not indicators |
+| `left_out` | `int` | `0` | as in the answer |
 
 ### `Node` (dataclass, frozen)
 
@@ -149,6 +153,7 @@ Defined in [`conformance.protocols.cti_graph`](../../conformance/protocols/cti_g
 | `MAX_QUERY` | `4096` |
 | `MAX_ROWS` | `1000` |
 | `MAX_SECONDS` | `60` |
+| `MAX_VALUE` | `2048` |
 
 ### Errors
 
@@ -184,6 +189,9 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `stricter-labels-are-kept` | MUST | 1.0 |  | a node's stricter label counts, an unknown one is red; a looser one only where honoured |  |
 | `labels-are-current` | MUST | 1.0 |  | a label is what the platform says at the time of the call |  |
 | `export-is-marked-stix` | MUST | 1.0 |  | the export is STIX 2.1 with a TLP marking on every indicator |  |
+| `another-error-is-no-proof` | MUST | 1.0 |  | a probe the platform fails for another reason does not show read-only |  |
+| `a-node-is-there-once` | MUST | 1.0 |  | a node the platform gives twice is answered once |  |
+| `a-long-node-is-counted` | MUST | 1.0 |  | a node too long to hold is left out and counted |  |
 
 ### Features an adapter may declare
 
@@ -197,12 +205,16 @@ Each is a deliberately broken fake (`hnx conform run cti-graph --target broken:<
 |---|---|---|
 | `answers-everything` | `query-answers` | a selection returns all |
 | `any-bounds` | `bounds-are-refused` | bounds are not checked |
+| `any-error-confirms` | `another-error-is-no-proof` | any error of the probe is proof |
 | `broken-reads-empty` | `broken-query-is-an-error` | an unreadable query reads empty |
 | `bytes-cut-unsaid` | `bytes-cut-is-said` | a byte cut is silent |
 | `confirmed-once` | `read-only-is-confirmed-each-call` | the confirmation is kept |
 | `export-unmarked` | `export-is-marked-stix` | the export carries no TLP marking |
+| `first-tag` | `stricter-labels-are-kept` | the first tag is the label |
 | `label-kept` | `labels-are-current` | a first label is kept |
+| `long-node-unsaid` | `a-long-node-is-counted` | a left-out node is not said |
 | `no-deadline` | `time-cut-is-said` | a slow answer is waited for |
+| `node-repeated` | `a-node-is-there-once` | a node comes twice |
 | `part-reads-whole` | `a-broken-off-reply-is-an-error` | a part is taken for the whole |
 | `rows-cut-unsaid` | `rows-cut-is-said` | a row cut is silent |
 | `stricter-tag-ignored` | `stricter-labels-are-kept` | only the declaration counts |
@@ -262,4 +274,4 @@ No service in `examples/services.yml` declares `capability: cti-graph`.
    hnx conform run cti-graph --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (14) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (17) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

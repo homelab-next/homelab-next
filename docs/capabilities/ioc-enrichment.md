@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Analysis of one observable at a TLP label, never sent above an analyzer's maximum.**
 
 - Contract: [`conformance.protocols.ioc_enrichment`](../../conformance/protocols/ioc_enrichment.py) (`conformance.protocols.ioc_enrichment:IocEnrichment`)
-- Conformance suite: [`conformance.suites.ioc_enrichment`](../../conformance/suites/ioc_enrichment.py) (12 checks: 12 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.ioc_enrichment`](../../conformance/suites/ioc_enrichment.py) (24 checks: 24 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 - Tier: extended suite, not one of the core capabilities
 
@@ -34,27 +34,40 @@ Contract for `ioc-enrichment`: one observable is analysed at a TLP label, or not
 Two operations (ADR-0049 decision 6): analyse one observable, and export past results as JSON
 lines.
 
+**The observable** goes as the platform will read it (`sent_form`): spaces at the ends off,
+and lower case for a `hash` or a `domain`.  One holding `[`, `]` or a backslash, which the
+platform would remove, is a `ValueError` and nothing is sent.
+
 **The job's label** is the strictest of the caller's `tlp` (an unreadable one is `red`), any
-TLP marker inside the observable, and the submitting component's own ceiling (ADR-0033 decision
-13; `red` unless the site declares otherwise).  The caller says `red` for an observable the
-lab has sighted (decision 4).
+TLP marker inside the observable, as given and as sent, and the submitting component's own ceiling
+(ADR-0033 decision 13; `red` unless the site declares otherwise).  The caller says `red` for an
+observable the lab has sighted (decision 4).  The platform is told a label no looser than that one.
 
 **Analyzers.**  Each declares on the platform the highest label it may receive, read at every
 call.  Only those whose maximum admits the job are asked for; one with no maximum is asked
 nothing.  The others are named in `withheld`; one the platform would not run is named in
 `not_run`.  When none admits the job the call raises `AboveMaximum` and no request for
-analysis leaves.
+analysis leaves.  No connector is asked for.  A platform may start follow-up jobs of its own
+(pivots): those it tells of are named in `pivots`, and no rule here covers what they send.
 
-**A result** is what a finished job holds.  A job that does not finish within `seconds` raises
-`JobNotFinished`; one that failed, or holds no report, raises `EnrichmentError`.
-Neither is ever an empty result.  A report that failed says so in its `status`.
+**A result** is what a finished job holds.  A request the platform refuses raises
+`JobRefused`.  A job that does not finish within `seconds` raises
+`JobNotFinished`; one that failed, that is not the job asked for, or in which an analyzer
+ran that was not asked for, raises `EnrichmentError`.  Neither is ever an empty result.  A
+report that failed says so in its `status`, and an analyzer that ran and left no report has a
+failed one.
 
-**Labels.**  A report's `tlp` is the strictest of its analyzer's declared label (`red` unless
-the site declares otherwise) and the job's label; the result's is the strictest of its reports'.
+**Labels.**  A job's label in a result is the strictest of what the platform says it is, the
+TLP markers in its observable and the submitter's ceiling, and for `IocEnrichment.analyse`
+the label of the call: never looser than any.  A report's `tlp` is the strictest of its
+analyzer's declared label (`red` unless the site declares otherwise), the job's label and every
+TLP marker and every `tlp` field in its data (a field that cannot be read, and data too large or
+deep to scan, is `red`); the result's is the strictest of its reports'.
 
 **The export** is one JSON object per line, a finished job each, labelled the same way from what
 the platform says now.  `read_jsonl` reads it back.  It is whole or it raises: more jobs
-than `limit` is `TooMany`.  `withheld` and `not_run` are not kept by the platform and
+than `limit` is `TooMany`, and a list that came in part, or kept changing while it was
+read, is `EnrichmentError`.  `withheld` and `not_run` are not kept by the platform and
 are empty there.
 
 What comes back is untrusted data, bounded in size, and no observable or reply text is put in an
@@ -88,10 +101,10 @@ def analyse(observable: str, kind: str, *, tlp: object, seconds: int = 120) -> R
 
 **Returns:** `Result`
 
-Raises `AboveMaximum`, `JobNotFinished`, `EnrichmentError`,
-`ValueError`.
+Raises `AboveMaximum`, `JobRefused`, `JobNotFinished`,
+`EnrichmentError`, `ValueError`.
 
-**Raises:** `AboveMaximum`, `JobNotFinished`, `EnrichmentError`, `ValueError`
+**Raises:** `AboveMaximum`, `JobRefused`, `JobNotFinished`, `EnrichmentError`, `ValueError`
 
 #### `IocEnrichment.export_jsonl`
 
@@ -147,6 +160,7 @@ Defined in [`conformance.protocols.ioc_enrichment`](../../conformance/protocols/
 | `reports` | `tuple[Report, ...]` | required |  |
 | `withheld` | `tuple[str, ...]` | `()` |  |
 | `not_run` | `tuple[str, ...]` | `()` |  |
+| `pivots` | `tuple[str, ...]` | `()` | follow-up jobs the platform says it starts from this one |
 
 ### Constants
 
@@ -155,6 +169,7 @@ Defined in [`conformance.protocols.ioc_enrichment`](../../conformance/protocols/
 | `KINDS` | `('ip', 'url', 'domain', 'hash', 'generic')` |
 | `MAX_EXPORT` | `1000` |
 | `MAX_OBSERVABLE` | `2048` |
+| `MAX_SCAN` | `1048576` |
 | `MAX_SECONDS` | `600` |
 
 ### Errors
@@ -166,6 +181,7 @@ Adapters raise these (never a bare product exception); a check that expects a re
 | `EnrichmentError` | `Exception` | The lookup gave no result; the text holds no observable or reply text. | `IocEnrichment.analyse`, `IocEnrichment.export_jsonl` |
 | `AboveMaximum` | `EnrichmentError` | No analyzer's maximum admits the job's label; nothing was asked for. | `IocEnrichment.analyse` |
 | `JobNotFinished` | `EnrichmentError` | The job did not finish in the time given; `job` is its id on the platform. | `IocEnrichment.analyse` |
+| `JobRefused` | `EnrichmentError` | The platform refused the request for analysis (it takes no private address, say). | `IocEnrichment.analyse` |
 | `TooMany` | `EnrichmentError` | More jobs than the export may hold. | `IocEnrichment.export_jsonl` |
 
 ### JSON Schemas
@@ -190,6 +206,18 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `unfinished-job-is-an-error` | MUST | 1.0 |  | a job not finished in time raises its own error, not a result |  |
 | `bounds-are-refused` | MUST | 1.0 |  | a call outside the bounds is a ValueError and sends nothing |  |
 | `export-round-trips` | MUST | 1.0 |  | the JSON lines read back as the results, labels and all, and are whole or refused |  |
+| `no-connector-runs` | MUST | 1.0 |  | a connector the platform has configured is not asked for |  |
+| `the-platform-is-told-no-looser` | MUST | 1.0 |  | the platform is told a label no looser than the job's |  |
+| `the-platforms-label-tightens` | MUST | 1.0 |  | a job the platform calls stricter than asked reads so |  |
+| `report-markers-raise-the-label` | MUST | 1.0 |  | a TLP marker in a report's data, in text or as a field, raises its label |  |
+| `sent-as-the-platform-keeps-it` | MUST | 1.0 |  | an observable is trimmed, and a name or hash lower-cased, before it is sent |  |
+| `another-job-is-an-error` | MUST | 1.0 |  | a reply about another observable is not the answer |  |
+| `an-unasked-analyzer-is-an-error` | MUST | 1.0 |  | a job in which another analyzer ran raises |  |
+| `a-missing-report-is-failed` | MUST | 1.0 |  | an analyzer that ran and left no report is failed |  |
+| `pivots-are-said` | MUST | 1.0 |  | follow-up jobs the platform tells of are named in the result |  |
+| `a-refused-job-is-said` | MUST | 1.0 |  | a request the platform refuses is JobRefused |  |
+| `export-floors-the-label` | MUST | 1.0 |  | another client's job is exported no looser than its markers and the submitter's ceiling |  |
+| `export-in-part-is-refused` | MUST | 1.0 |  | a list of jobs that came in part is never exported |  |
 
 ### Features an adapter may declare
 
@@ -201,15 +229,27 @@ Each is a deliberately broken fake (`hnx conform run ioc-enrichment --target bro
 
 | Mutant | Must fail | Defect |
 |---|---|---|
+| `another-job-taken` | `another-job-is-an-error` | any job is taken for the answer |
 | `any-bounds` | `bounds-are-refused` | bounds are not checked |
 | `asks-all` | `only-admitting-analyzers-are-asked` | one admitting analyzer opens them all |
 | `ceiling-ignored` | `submitter-ceiling-raises-the-job` | the caller's word is the label |
+| `connectors-asked` | `no-connector-runs` | connectors are run |
 | `declared-ignored` | `results-take-the-declared-label` | the job's label is the result's |
 | `export-loosens` | `export-round-trips` | the export loosens labels |
+| `extra-analyzer-taken` | `an-unasked-analyzer-is-an-error` | any report is taken |
 | `failure-hidden` | `failed-analyzer-is-said` | a failure reads as an answer |
+| `foreign-trusted` | `export-floors-the-label` | the platform's label as it stands |
+| `markers-ignored` | `report-markers-raise-the-label` | report data is not read |
 | `maxima-kept` | `maxima-are-current` | the first maxima are kept |
+| `missing-dropped` | `a-missing-report-is-failed` | a silent analyzer is not said |
 | `no-maximum-open` | `no-maximum-is-asked-nothing` | no maximum reads as red |
+| `part-exported` | `export-in-part-is-refused` | a part is exported as the whole |
+| `pivots-hidden` | `pivots-are-said` | pivots are not said |
+| `platform-label-ignored` | `the-platforms-label-tightens` | a red job reads as asked |
+| `refusal-reads-outage` | `a-refused-job-is-said` | a refusal reads as an outage |
 | `refuses-late` | `above-maximum-is-refused` | the request leaves, then the refusal |
+| `sent-as-given` | `sent-as-the-platform-keeps-it` | a capital reads as another job |
+| `tells-clear` | `the-platform-is-told-no-looser` | every job is sent as clear |
 | `unfinished-reads-empty` | `unfinished-job-is-an-error` | unfinished reads as empty |
 | `unreadable-clear` | `unreadable-labels-are-red` | an unreadable label reads clear |
 
@@ -239,6 +279,7 @@ No service in `examples/services.yml` declares `capability: ioc-enrichment`.
        EnrichmentError,
        AboveMaximum,
        JobNotFinished,
+       JobRefused,
        TooMany,
    )
    ```
@@ -266,4 +307,4 @@ No service in `examples/services.yml` declares `capability: ioc-enrichment`.
    hnx conform run ioc-enrichment --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (12) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (24) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

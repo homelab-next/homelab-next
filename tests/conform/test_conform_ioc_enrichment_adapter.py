@@ -4,6 +4,8 @@ what it makes of replies the contract does not cover.  Synthetic values only."""
 
 from __future__ import annotations
 
+import ipaddress
+import time
 from pathlib import Path
 
 import pytest
@@ -14,12 +16,22 @@ from conformance.protocols.ioc_enrichment import (
     AboveMaximum,
     EnrichmentError,
     JobNotFinished,
+    JobRefused,
     TooMany,
     read_jsonl,
 )
 from homelabnext.conform.adapters.ioc_enrichment import PlatformEnrichment, make
+from tests.conform.dripping import drip
 
 NAME = "secretvalue.example.com"
+
+
+def _nested(depth: int) -> list:
+    """A list in a list, ``depth`` of them: deeper than a marker is looked for."""
+    out: list = []
+    for _ in range(depth):
+        out = [out]
+    return out
 
 
 @pytest.fixture
@@ -57,9 +69,9 @@ def test_amber_strict_goes_as_red_and_never_to_an_amber_analyzer(platform):
     p.analyzer("Up_To_Amber", "domain", "amber")
     result = p.analyse(NAME, "domain", tlp="amber+strict")
     assert p.api.bodies[-1]["tlp"] == "RED" and result.withheld == ("Up_To_Amber",)
-    assert result.job_tlp == "amber+strict"
+    assert result.job_tlp == "red"  # what the platform says: never looser
     (line,) = read_jsonl(p.export_jsonl().text)
-    assert line.job_tlp == "red"  # what the platform says: never looser
+    assert line.job_tlp == "red"
 
 
 @pytest.mark.parametrize("maximum", ["amber", "WHITE", "PURPLE", 3])
@@ -93,7 +105,8 @@ def test_a_name_the_platform_does_not_have_sends_nothing(platform):
         {"status": "failed"},
         {"status": "killed"},
         {"status": None},
-        {"analyzer_reports": []},
+        {"analyzer_reports": None},
+        {"pivots_to_execute": None},
         {"observable_name": "other.example.com"},
         {"analyzer_reports": [{"name": "Never_Asked", "status": "SUCCESS"}]},
     ],
@@ -124,8 +137,8 @@ def test_an_export_the_platform_cuts_short_is_refused(platform):
     p = platform()
     for _ in range(3):
         p.analyse(NAME, "domain", tlp="clear")
-    p.api.page_cap = 2
-    with pytest.raises(EnrichmentError, match="a part"):
+    p.api.short = True
+    with pytest.raises(EnrichmentError, match="in part"):
         p.export_jsonl()
     with pytest.raises(TooMany):
         p.export_jsonl(limit=2)
@@ -138,6 +151,97 @@ def test_an_export_leaves_out_unfinished_and_file_jobs(platform):
     p.api.jobs[0]["status"] = "running"
     p.api.jobs[1]["is_sample"] = True
     assert [r.job for r in read_jsonl(p.export_jsonl().text)] == [3]
+
+
+def test_more_jobs_than_a_page_are_walked_newest_first_and_whole(platform):
+    p = platform()
+    for n in range(150):
+        p.api.keep(f"h{n}.example.com", "domain", "CLEAR", ["Open_One"], [])
+    assert [r.job for r in read_jsonl(p.export_jsonl().text)] == list(range(1, 151))
+    asked = [(r["page"], r["page_size"]) for r in p.api.requests if r["path"] == "/api/jobs"]
+    assert asked == [("1", "100"), ("2", "100")]
+
+
+def test_too_many_jobs_are_refused_before_any_is_read(platform):
+    p = platform()
+    for n in range(3):
+        p.api.keep(f"h{n}.example.com", "domain", "CLEAR", ["Open_One"], [])
+    with pytest.raises(TooMany):
+        p.export_jsonl(limit=2)
+    assert [r["path"] for r in p.api.requests] == ["/api/jobs"]
+
+
+@pytest.mark.parametrize(("every_time", "ok"), [(False, True), (True, False)])
+def test_a_job_added_between_two_pages_is_walked_again(platform, every_time, ok):
+    p = platform()
+    for n in range(150):
+        p.api.keep(f"h{n}.example.com", "domain", "CLEAR", ["Open_One"], [])
+    added = []
+
+    def add(page):
+        if page == 2 and (every_time or not added):
+            added.append(p.api.keep("late.example.com", "domain", "CLEAR", ["Open_One"], []))
+
+    p.api.on_page = add
+    if ok:
+        assert len(read_jsonl(p.export_jsonl().text)) == 151
+    else:
+        with pytest.raises(EnrichmentError, match="kept changing"):
+            p.export_jsonl()
+        assert len(added) == 2
+
+
+@pytest.mark.parametrize("name", ["a[.]example.com", "a\\.example.com"])
+def test_what_the_platform_would_rewrite_is_not_sent(platform, name):
+    p = platform()
+    with pytest.raises(ValueError, match="printable") as err:
+        p.analyse(name, "domain", tlp="clear")
+    assert "example" not in str(err.value) and not p.api.bodies
+
+
+# documentation, loopback and multicast, as numbers: none is public
+@pytest.mark.parametrize("number", [0xC0000201, 0x7F000001, 0xE0000001])
+def test_an_address_the_platform_will_not_take_is_a_refusal(platform, number):
+    address = str(ipaddress.ip_address(number))
+    p = platform()
+    p.analyzer("For_Ip", "ip", "red")
+    with pytest.raises(JobRefused, match="refused the job") as err:
+        p.analyse(address, "ip", tlp="clear")
+    assert address not in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("data", "want"),
+    [
+        ({"a": [["TLP:RED"]]}, "red"),
+        ({"a": "x" * (1024 * 1024)}, "red"),
+        (_nested(40), "red"),
+        ({"a": "nothing to see"}, "clear"),
+    ],
+)
+def test_report_data_that_cannot_be_cleared_is_red(platform, data, want):
+    p = platform()
+    p.declare("Open_One", "clear")
+    p.reports("Open_One", data)
+    assert p.analyse(NAME, "domain", tlp="clear").tlp == want
+
+
+def test_analyzers_that_ran_and_left_nothing_are_failed_reports(platform):
+    p = platform()
+    p.silent("Open_One")
+    (report,) = p.analyse(NAME, "domain", tlp="clear").reports
+    assert (report.status, report.data) == ("failed", None)
+    p.api.keep("x.example.com", "domain", "CLEAR", [], [])  # no analyzer ran: not exported
+    assert [r.job for r in read_jsonl(p.export_jsonl().text)] == [1]
+
+
+def test_a_reply_that_drips_its_headers_ends_with_the_time():
+    with drip() as url:
+        other = PlatformEnrichment(url, token=lambda: TOKEN, analyzers={"domain": ["A"]})
+        start = time.monotonic()
+        with pytest.raises(EnrichmentError, match="time given"):
+            other.analyse(NAME, "domain", tlp="clear", seconds=1)
+    assert time.monotonic() - start < 3
 
 
 def test_settings_that_are_wrong_or_missing_are_refused(monkeypatch):

@@ -11,9 +11,15 @@ the list of jobs.
 runs no list the adapter did not send).  Each one's ``maximum_tlp`` is read at every call; the
 request names only those that admit the job, with no connector, and asks for a new job, never an
 earlier one's answer.  The product knows four labels: a job labelled ``amber+strict`` goes as
-``RED``.
+``RED``, and reads back so.  The product answers HTTP 400 to what it will not take (a private,
+loopback, link-local, multicast or reserved address among them): :class:`JobRefused`.
 
-A job still running when ``seconds`` is over is left to run.
+**The list of jobs** comes newest first, 100 to a page at most.  The export walks the pages and
+holds the walk whole only when every page gave the same ``count``, the ids are all different and
+there are that many of them; it walks once more when not, then raises.
+
+A call ends when its time does, however the platform sends its reply; a job still running then is
+left to run.
 
 Settings: ``base_url`` (else ``HNX_ENDPOINT_ENRICHMENT``, the module's one row; never a default),
 ``credential`` (``secret:<name>``, the API token, read at every request), ``ca_file``,
@@ -37,16 +43,19 @@ from conformance.protocols.ioc_enrichment import (
     EnrichmentError,
     Export,
     JobNotFinished,
+    JobRefused,
     Report,
     Result,
     TooMany,
     check_bounds,
     job_tlp,
+    report_tlp,
+    sent_form,
     write_jsonl,
 )
 from homelabnext import tlp, tlp_egress
 from homelabnext.conform.adapters._env import optional_credential, resolve
-from homelabnext.conform.adapters._pinned import connector
+from homelabnext.conform.adapters._pinned import connector, deadline
 
 __all__ = ["PlatformEnrichment", "make", "make_recorded"]
 
@@ -57,6 +66,8 @@ BROKEN = ("killed", "failed")
 FORCE_NEW_ANALYSIS = 1
 MAX_REPLY = 8 * 1024 * 1024
 EXPORT_SECONDS = 300
+PAGE_SIZE = 100  # the product gives no more
+WALKS = 2
 _NAME = re.compile(r"[A-Za-z0-9_]{1,128}")
 _SECRET_REF = re.compile(r"secret:[a-z0-9][a-z0-9/_.-]{0,127}")
 
@@ -105,49 +116,62 @@ class PlatformEnrichment:
 
     # -- transport -----------------------------------------------------------------------------
     def _call(
-        self, method: str, path: str, deadline: float, body: Any = None, *, missing: bool = False
+        self,
+        method: str,
+        path: str,
+        until: float,
+        body: Any = None,
+        *,
+        missing: bool = False,
+        refusable: bool = False,
     ) -> Any:
-        """One JSON reply; None for a 404 where ``missing`` allows one."""
+        """One JSON reply; None for a 404 where ``missing`` allows one.  Over by ``until``."""
         if self._token is None:
             raise EnrichmentError("the platform needs an API token (secret:<name>)")
         word = self._token()
         if not word:
             raise EnrichmentError("no API token")
-        left = deadline - self._clock()
+        left = until - self._clock()
         if left <= 0:
             raise TimeoutError
+        headers = {"Authorization": f"Token {word}", "Content-Type": "application/json"}
+        data = None if body is None else json.dumps(body).encode()
         conn = self._connection(left)
+        over = None
         try:
-            headers = {"Authorization": f"Token {word}", "Content-Type": "application/json"}
-            data = None if body is None else json.dumps(body).encode()
-            conn.request(method, self._prefix + path, body=data, headers=headers)
-            reply = conn.getresponse()
-            if missing and reply.status == 404:
-                return None
-            if reply.status != 200:
-                raise EnrichmentError(f"the platform answered HTTP {int(reply.status)}")
-            raw = bytearray()
-            while chunk := reply.read1(65536):
-                raw += chunk
-                if len(raw) > MAX_REPLY:
-                    raise EnrichmentError("a reply of the platform is too large")
-                if self._clock() >= deadline:
+            with deadline(conn, left) as over:
+                conn.request(method, self._prefix + path, body=data, headers=headers)
+                reply = conn.getresponse()
+                if over.is_set():
                     raise TimeoutError
-            return json.loads(raw)
+                if missing and reply.status == 404:
+                    return None
+                if refusable and reply.status == 400:
+                    raise JobRefused("the platform refused the job")
+                if reply.status != 200:
+                    raise EnrichmentError(f"the platform answered HTTP {int(reply.status)}")
+                raw = bytearray()
+                while chunk := reply.read1(65536):
+                    raw += chunk
+                    if len(raw) > MAX_REPLY:
+                        raise EnrichmentError("a reply of the platform is too large")
+                if over.is_set():
+                    raise TimeoutError
+                return json.loads(raw)
         except TimeoutError:
             raise
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+            if over is not None and over.is_set():
+                raise TimeoutError from None
+            if isinstance(exc, (ValueError, RecursionError)):
+                raise EnrichmentError("a reply of the platform is not JSON") from None
             raise EnrichmentError("the platform could not be read") from None
-        except (ValueError, RecursionError):
-            raise EnrichmentError("a reply of the platform is not JSON") from None
-        finally:
-            conn.close()
 
     # -- the platform's records ----------------------------------------------------------------
-    def _maxima(self, kind: str, deadline: float) -> dict[str, str | None]:
+    def _maxima(self, kind: str, until: float) -> dict[str, str | None]:
         out: dict[str, str | None] = {}
         for name in self._analyzers.get(kind, ()):
-            doc = self._call("GET", f"/api/analyzer/{name}", deadline, missing=True)
+            doc = self._call("GET", f"/api/analyzer/{name}", until, missing=True)
             if doc is None:
                 raise EnrichmentError(f"the platform has no analyzer {name}")
             if not isinstance(doc, dict) or doc.get("name") != name:
@@ -156,73 +180,91 @@ class PlatformEnrichment:
             out[name] = FROM_PLATFORM.get(maximum) if isinstance(maximum, str) else None
         return out
 
-    def _reports(self, doc: dict[str, Any], job: tlp.Label) -> tuple[Report, ...]:
+    def _reports(self, doc: dict[str, Any], job: tlp.Label, ran: set[str]) -> tuple[Report, ...]:
+        """One report for every analyzer that ran or left one."""
         rows = doc.get("analyzer_reports")
-        if not isinstance(rows, list) or not rows:
-            raise EnrichmentError("a finished job holds no report")
-        out = []
+        if not isinstance(rows, list):
+            raise EnrichmentError("a finished job holds no list of reports")
+        out = {}
         for row in rows:
             name = row.get("name") if isinstance(row, dict) else None
             if not isinstance(name, str) or not _NAME.fullmatch(name):
                 raise EnrichmentError("a report is of an unknown shape")
             errors = row.get("errors")
-            ok = row.get("status") == "SUCCESS"
-            label = max(self._labels.get(name, self._declared), job)
-            count = len(errors) if isinstance(errors, list) else 0
-            out.append(
-                Report(name, "ok" if ok else "failed", label.value, row.get("report"), count)
+            out[name] = (
+                "ok" if row.get("status") == "SUCCESS" else "failed",
+                row.get("report"),
+                len(errors) if isinstance(errors, list) else 0,
             )
-        return tuple(sorted(out, key=lambda r: r.analyzer))
+        for name in ran - set(out):
+            out[name] = ("failed", None, 0)
+        return tuple(
+            Report(n, status, report_tlp(self._labels.get(n, self._declared), job, data).value,
+                   data, errors)
+            for n, (status, data, errors) in sorted(out.items())
+        )  # fmt: skip
 
-    def _result(self, doc: Any, job_label: tlp.Label | None = None, **more: Any) -> Result:
-        """A finished job's record; its label is the platform's, raised to ``job_label``."""
-        if not isinstance(doc, dict):
+    def _stated(self, doc: Any) -> tlp.Label:
+        """What the platform says of a job, raised to its markers and the submitter's ceiling."""
+        if not isinstance(doc, dict) or not isinstance(doc.get("observable_name"), str):
             raise EnrichmentError("a job is of an unknown shape")
         said = doc.get("tlp")
-        stated = tlp.read(FROM_PLATFORM.get(said) if isinstance(said, str) else None)
-        label = stated if job_label is None else job_label
-        ident, observable, kind = (
-            doc.get("id"),
-            doc.get("observable_name"),
-            doc.get("observable_classification"),
-        )
-        if type(ident) is not int or not isinstance(observable, str) or kind not in KINDS:
+        stated = FROM_PLATFORM.get(said) if isinstance(said, str) else None
+        return job_tlp(stated, doc["observable_name"], self._ceiling)
+
+    def _result(self, doc: dict[str, Any], label: tlp.Label, ran: set[str], **more: Any) -> Result:
+        ident, kind = doc.get("id"), doc.get("observable_classification")
+        if type(ident) is not int or kind not in KINDS:
             raise EnrichmentError("a job is of an unknown shape")
-        reports = self._reports(doc, label)
+        reports = self._reports(doc, label, ran)
+        if not reports:
+            raise EnrichmentError("a finished job holds no report")
         worst = max(tlp.parse(r.tlp) for r in reports)
-        return Result(ident, observable, kind, label.value, worst.value, reports, **more)
+        return Result(
+            ident,
+            doc["observable_name"],
+            kind,
+            label.value,
+            worst.value,
+            reports,
+            pivots=_pivots(doc),
+            **more,
+        )
 
     # -- the contract --------------------------------------------------------------------------
     def analyse(self, observable: str, kind: str, *, tlp: object, seconds: int = 120) -> Result:
         check_bounds(observable, kind, seconds)
-        job = job_tlp(tlp, observable, self._ceiling)
-        deadline = self._clock() + seconds
+        sent = sent_form(observable, kind)
+        job = job_tlp(tlp, (observable, sent), self._ceiling)
+        until = self._clock() + seconds
         try:
-            maxima = self._maxima(kind, deadline)
+            maxima = self._maxima(kind, until)
             names = tlp_egress.analyzers_for(job, maxima)
             if not names:
                 raise AboveMaximum(f"no analyzer's maximum admits a job labelled {job}")
-            ident, running = self._submit(observable, kind, job, names, deadline)
+            ident, running = self._submit(sent, kind, job, names, until)
         except TimeoutError:
             raise EnrichmentError("the platform did not answer in the time given") from None
         try:
-            doc = self._wait(ident, deadline)
+            doc = self._wait(ident, until)
         except TimeoutError:
             raise JobNotFinished(ident) from None
+        label = max(job, self._stated(doc))
+        if doc.get("id") != ident or doc["observable_name"] != sent:
+            raise EnrichmentError("the platform answered with another job")
         result = self._result(
             doc,
-            job,
+            label,
+            running,
             withheld=tuple(sorted(set(maxima) - set(names))),
             not_run=tuple(sorted(set(names) - running)),
         )
-        if result.job != ident or result.observable != observable:
-            raise EnrichmentError("the platform answered with another job")
         if not {r.analyzer for r in result.reports} <= set(names):
             raise EnrichmentError("the platform ran an analyzer it was not asked for")
         return result
 
     def _submit(
-        self, observable: str, kind: str, job: tlp.Label, names: list[str], deadline: float
+        self, observable: str, kind: str, job: tlp.Label, names: list[str], until: float
     ) -> tuple[int, set[str]]:
         body = {
             "observable_name": observable,
@@ -232,7 +274,7 @@ class PlatformEnrichment:
             "connectors_requested": [],
             "scan_mode": FORCE_NEW_ANALYSIS,
         }
-        doc = self._call("POST", "/api/analyze_observable", deadline, body)
+        doc = self._call("POST", "/api/analyze_observable", until, body, refusable=True)
         ident = doc.get("job_id") if isinstance(doc, dict) else None
         running = doc.get("analyzers_running") if isinstance(doc, dict) else None
         if type(ident) is not int or not isinstance(running, list):
@@ -241,44 +283,87 @@ class PlatformEnrichment:
             raise EnrichmentError("the platform runs other analyzers than those asked for")
         return ident, set(running)
 
-    def _wait(self, ident: int, deadline: float) -> dict[str, Any]:
+    def _wait(self, ident: int, until: float) -> dict[str, Any]:
         while True:
-            doc = self._call("GET", f"/api/jobs/{ident}", deadline)
+            doc = self._call("GET", f"/api/jobs/{ident}", until)
             status = doc.get("status") if isinstance(doc, dict) else None
             if status in FINISHED:
                 return doc
             if status in BROKEN or not isinstance(status, str):
                 raise EnrichmentError(f"job {ident} did not produce a result")
-            if self._clock() + self._poll >= deadline:
+            if self._clock() + self._poll >= until:
                 raise TimeoutError
             self._sleep(self._poll)
 
+    def _walk(self, limit: int, until: float) -> list[dict[str, Any]] | None:
+        """Every row of the list of jobs, or None when the walk cannot be held whole."""
+        bad = EnrichmentError("the list of jobs is of an unknown shape")
+        rows: list[dict[str, Any]] = []
+        count, page, pages = None, 1, 1
+        while page <= pages:
+            path = f"/api/jobs?page={page}&page_size={PAGE_SIZE}"
+            doc = self._call("GET", path, until, missing=page > 1)
+            if doc is None:  # the list got shorter under the walk
+                return None
+            if not isinstance(doc, dict):
+                raise bad
+            said, pages, found = doc.get("count"), doc.get("total_pages"), doc.get("results")
+            if type(said) is not int or type(pages) is not int or not isinstance(found, list):
+                raise bad
+            if said > limit:
+                raise TooMany(f"more than {limit} jobs")
+            if count is not None and said != count:
+                return None
+            count = said
+            pages = min(pages, limit)
+            if not all(isinstance(r, dict) and type(r.get("id")) is int for r in found):
+                raise bad
+            rows += found
+            page += 1
+        return rows if len(rows) == len({r["id"] for r in rows}) == count else None
+
     def export_jsonl(self, *, limit: int = MAX_EXPORT) -> Export:
-        """The finished observable jobs the token's account can see (file jobs are left out)."""
+        """The finished observable jobs the token's account can see; a file job, and one in which
+        no analyzer ran, is left out."""
         if type(limit) is not int or not 1 <= limit <= MAX_EXPORT:
             raise ValueError(f"limit is 1 to {MAX_EXPORT}")
-        deadline = self._clock() + EXPORT_SECONDS
+        until = self._clock() + EXPORT_SECONDS
         try:
-            doc = self._call("GET", f"/api/jobs?page=1&page_size={limit + 1}", deadline)
-            rows = doc.get("results") if isinstance(doc, dict) else doc
-            total = doc.get("count") if isinstance(doc, dict) else None
-            if not isinstance(rows, list):
-                raise EnrichmentError("the list of jobs is of an unknown shape")
-            if len(rows) > limit or (type(total) is int and total > limit):
-                raise TooMany(f"more than {limit} jobs")
-            if type(total) is int and len(rows) < total:
-                raise EnrichmentError("the platform answered with a part of its jobs")
+            for _ in range(WALKS):
+                rows = self._walk(limit, until)
+                if rows is not None:
+                    break
+            else:
+                raise EnrichmentError("the list of jobs came in part, or kept changing")
             results = []
             for row in rows:
-                ident = row.get("id") if isinstance(row, dict) else None
-                if type(ident) is not int:
-                    raise EnrichmentError("the list of jobs is of an unknown shape")
                 if row.get("status") not in FINISHED or row.get("is_sample"):
                     continue
-                results.append(self._result(self._call("GET", f"/api/jobs/{ident}", deadline)))
+                doc = self._call("GET", f"/api/jobs/{row['id']}", until)
+                label = self._stated(doc)
+                ran = _names(doc.get("analyzers_to_execute"))
+                if ran or doc.get("analyzer_reports"):
+                    results.append(self._result(doc, label, ran))
         except TimeoutError:
             raise EnrichmentError("the export did not finish in its time") from None
         return write_jsonl(sorted(results, key=lambda r: r.job))
+
+
+def _names(value: Any) -> set[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(n, str) and _NAME.fullmatch(n) for n in value
+    ):
+        raise EnrichmentError("a job's list of plugins is of an unknown shape")
+    return set(value)
+
+
+def _pivots(doc: Mapping[str, Any]) -> tuple[str, ...]:
+    """The follow-up jobs a finished job tells of: the pivots it is to run and those it ran."""
+    planned, ran = doc.get("pivots_to_execute"), doc.get("pivot_reports")
+    if not isinstance(planned, list) or not isinstance(ran, list):
+        raise EnrichmentError("a job does not say what it pivots to")
+    reported = [r.get("name") if isinstance(r, dict) else None for r in ran]
+    return tuple(sorted({n if isinstance(n, str) else "unnamed" for n in [*planned, *reported]}))
 
 
 def _analyzer_lists(given: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:

@@ -4,6 +4,7 @@ labels read from tags and what it refuses.  Synthetic values only."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from conformance.protocols.cti_graph import CtiGraphError, QueryRefused, ReadOnl
 from conformance.suites._util import ip
 from homelabnext import tlp
 from homelabnext.conform.adapters.cti_graph import PROBE, PlatformGraph, make
+from tests.conform.dripping import drip
 from tests.modules.graph_store_module import MID
 
 
@@ -87,6 +89,13 @@ def test_an_address_is_read_as_text_and_the_export_round_trips(graph):
         (("tlp",), "red"),
         (("tlp.purple",), "red"),
         (("lab.sighting",), "red"),
+        (("tlp_red",), "red"),
+        (("rep.vendor.tlp_amber",), "amber"),
+        (("tlpred",), "red"),
+        (("tlp2.red",), "red"),
+        (("tlp.amber_strict",), "amber+strict"),
+        (("TLP.RED",), "red"),
+        (("tlp.clear", "tlp.red"), "red"),
     ],
 )
 def test_labels_are_read_from_the_nodes_tags(graph, tags, want):
@@ -124,6 +133,30 @@ def test_an_error_after_nodes_is_never_an_answer(graph, message):
     with pytest.raises(CtiGraphError) as err:
         g.query("inet:fqdn")
     assert "secretvalue" not in str(err.value)
+
+
+def test_a_repeated_node_up_to_the_limit_does_not_read_as_whole(graph):
+    g = graph()
+    for name in "abcd":
+        g.api.put("inet:fqdn", f"{name}.example.com")
+    g.api.doubles = True
+    answer = g.query("inet:fqdn", rows=3)
+    assert len(answer.nodes) == 2 and answer.cut == "rows"
+
+
+@pytest.mark.parametrize("probe", [True, False])
+def test_a_reply_that_drips_its_headers_ends_with_the_time(probe):
+    with drip() as url:
+        other = PlatformGraph(url, user=USER, password=lambda: PASSWORD)
+        if not probe:
+            other._confirm = lambda until: None
+        start = time.monotonic()
+        if probe:
+            with pytest.raises(ReadOnlyUnconfirmed):
+                other.query("inet:fqdn", seconds=1)
+        else:
+            assert other.query("inet:fqdn", seconds=1).cut == "time"
+    assert time.monotonic() - start < 3
 
 
 def test_a_wrong_password_and_missing_settings_are_refused(monkeypatch):
