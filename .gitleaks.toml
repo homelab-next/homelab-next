@@ -46,3 +46,8 @@ regexes = ['''^HNX_GHA_S3_SECRET_KEY$''']
 description = "exercise result tests: the made-up sign-ins on curl command lines that prove a scored command line is redacted"
 regexTarget = "secret"
 regexes = ['''^admin:hunter2$''', '''^admin:Hunter2$''', '''^admin:Hunter2xyz$''', '''^'admin:Hunter2 xyz'$''']
+
+[[allowlists]]
+description = "gateway honeytoken scan: the characters a 32-byte key in base64url can end with (seededKeyLast), an alphabet and not a value"
+regexTarget = "secret"
+regexes = ['''^AEIMQUYcgkosw048$''']
