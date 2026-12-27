@@ -192,7 +192,9 @@ def recorded_input_option(cat: Catalog, text: str) -> str | None:
     Any command shape counts (a pipe, ``|| true``, an interpreter first): a check is named by its
     path, its installed path, its ``scripts run`` reference or its ``hnx`` words, also inside a
     quoted command and after a ``cd``.  The inputs are the header's ``fixture_arg`` and
-    ``input_args``.  A shell variable or a wrapper script cannot be seen."""
+    ``input_args``.  Not seen: a shell variable, a wrapper script, another tree given as a plain
+    argument, and an option the header leaves out on purpose (docs/scripts.md, "Recorded
+    inputs")."""
     words = _words(text)
     named = _paths(words)
     options: list[str] = []

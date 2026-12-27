@@ -133,10 +133,10 @@ def _groups(where: str, values: Mapping[str, Any], out: Pins) -> None:
     used: set[str] = set()
     for key, repo in values.items():
         m = _REPOSITORY_KEY.match(key)
-        if not (m and isinstance(repo, str) and "/" in repo):
+        if not (m and isinstance(repo, str) and repo):
             continue
-        if "://" in repo or "{{" in repo or repo.endswith(".git"):
-            continue  # a download or source address, or derived from a whole reference
+        if "://" in repo or repo.endswith(".git"):
+            continue  # a download or source address
         prefix = m.group(1)
         if prefix.endswith("_model"):
             continue  # model files, not an image
@@ -144,6 +144,13 @@ def _groups(where: str, values: Mapping[str, Any], out: Pins) -> None:
         one, many = values.get(f"{prefix}_digest"), values.get(f"{prefix}_digests")
         if tag is None and one is None and many is None:
             continue  # a repository alone pins nothing (a model, or the source of a site's image)
+        digests = [str(d) for d in (one, *(many.values() if isinstance(many, Mapping) else ()))]
+        if ("/" not in repo or "{{" in repo) and not any(map(_DIGEST.fullmatch, digests)):
+            continue  # a package repository's name, or derived from a whole reference
+        if "{{" in repo:
+            out.unread.append((f"{where}: {key}", f"cannot put {repo!r} together"))
+            used.add(f"{prefix}_digests")
+            continue
         if not (isinstance(tag, str) and tag and "{{" not in tag):
             out.unread.append((f"{where}: {key}", f"no {prefix}_tag to read beside {repo}"))
         elif isinstance(many, Mapping) and many:

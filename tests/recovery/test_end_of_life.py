@@ -273,6 +273,21 @@ def test_an_image_split_over_variables_is_put_together_or_said_to_be_unread(tmp_
     assert states == {"unknown"}
 
 
+def test_a_repository_without_a_folder_or_with_a_template_is_not_dropped(tmp_path):
+    digest = DIGEST[1:]
+    role(
+        tmp_path,
+        f'a_repository: nats\na_tag: "2.15"\na_digest: "{digest}"\n'
+        f'b_repository: "{{{{ reg }}}}/library/redis"\nb_tag: "7"\nb_digest: "{digest}"\n'
+        f'c_repository: "{{{{ reg }}}}/suite"\nc_tag: "3"\nc_digests:\n  api: "{digest}"\n'
+        'd_repository: main\nd_tag: "1"\n'  # a package repository
+        "e_repository: \"{{ f_image.split(':')[0] }}\"\ne_tag: \"{{ f_image.split(':')[1] }}\"\n",
+    )
+    found = eol.pins(tmp_path)
+    assert found.images == {"docker.io/library/nats": {"2.15"}}
+    assert sorted(w.split(": ")[1] for w, _ in found.unread) == ["b_repository", "c_repository"]
+
+
 def test_compose_files_are_read(tmp_path):
     folder = tmp_path / "compose" / "stack"
     folder.mkdir(parents=True)
