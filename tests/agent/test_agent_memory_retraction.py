@@ -659,15 +659,17 @@ def test_the_cli_is_operator_only_and_a_dry_run_by_default(reader, tmp_path, cap
     code, out, _ = _cli(["retract", uid(1), "--reason", "bad", *common], capsys)
     dry = json.loads(out)
     assert code == 0 and dry["dry_run"] is True and state_file.read_bytes() == before
-    code, _, err = _cli(["retract", uid(1), "--reason", "bad", "--apply", *common], capsys)
+    code, _, err = _cli(
+        ["retract", uid(1), "--reason", "bad", "--apply", "--no-index", *common], capsys
+    )
     assert code == 1 and "confirm does not match" in err
-    code, out, _ = _cli(["retract", uid(1), "--reason", "bad", "--apply", "--confirm",
+    code, out, _ = _cli(["retract", uid(1), "--reason", "bad", "--apply", "--no-index", "--confirm",
                          dry["confirm"], *common], capsys)  # fmt: skip
     assert code == 0 and json.loads(out)["retired"][0]["key"] == "a"
     for cmd in (["lift", uid(1)], ["purge", "*", digest(5)], ["restamp", reader["id"]]):
         code, out, _ = _cli([*cmd, "--reason", "r", *common], capsys)
         assert code == 0 and json.loads(out)["dry_run"] is True
-    code, _, err = _cli(["restamp", reader["id"], "--reason", "r", "--apply", "--expect-now",
+    code, _, err = _cli(["restamp", reader["id"], "--reason", "r", "--apply", "--no-index", "--expect-now",
                          "yesterday", *common], capsys)  # fmt: skip
     assert code == 1 and "ISO 8601" in err
     monkeypatch.setattr(cli, "_owner", lambda path: os.stat(path).st_uid)
@@ -732,7 +734,7 @@ def test_an_operator_write_keeps_the_runtimes_ownership(reader, tmp_path, capsys
     lock.unlink()  # a lock the operator run creates is the runtime's too
     code, out, err = _cli(["dependents", uid(1), *common], capsys)
     assert code == 0, err
-    code, out, _ = _cli(["retract", uid(1), "--reason", "bad", "--apply", "--confirm",
+    code, out, _ = _cli(["retract", uid(1), "--reason", "bad", "--apply", "--no-index", "--confirm",
                          json.loads(out)["confirm"], *common], capsys)  # fmt: skip
     assert code == 0 and json.loads(out)["retired"][0]["key"] == "a"
     for f in (state_file, lock):

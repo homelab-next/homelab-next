@@ -124,6 +124,18 @@ argument_specs:
         type: dict
         description: Publisher name to its domain list; a sentence that names one and cites none of them is counted in the record.
         default: {}
+      cti_research_pages_enabled:
+        type: bool
+        description: Fetch the pages each report cites and match its sentences to them (marks only).
+        default: false
+      cti_research_pages_max:
+        type: int
+        description: At most this many pages of one report are fetched.
+        default: 400
+      cti_research_pages_max_run_s:
+        type: int
+        description: Seconds the page reader may take over one report's pages.
+        default: 1800
       cti_research_poll_interval_s:
         type: int
         description: Seconds between the driver's status polls of one research.

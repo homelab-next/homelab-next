@@ -80,8 +80,10 @@ def default_tlp_of(doc: Document) -> _tlp.Label:
     ``tlp_of`` (a source's declared label); the conservative default is for the strictest marker,
     never the first.
     """
-    found = _tlp.markers([doc.title, doc.content])
-    return _tlp.strictest(found) if found else _tlp.Label.RED
+    text = [doc.title, doc.content]
+    if not _tlp.markers(text, fields=False):
+        return _tlp.Label.RED  # unlabelled: a field, or an example of one, does not label it
+    return _tlp.strictest(_tlp.markers(text))  # beside a marker a field can only raise
 
 
 @dataclass(frozen=True)

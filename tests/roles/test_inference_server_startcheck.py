@@ -33,19 +33,19 @@ GOOD = [
     "main: loading model",
     "llm_load: model loaded, splits = 1",
     "clip_load: projector loaded, splits = 1",
-    "main: server is listening on the guest's own address",
+    "srv  server_on_li: listening on unix:///run/engine.sock",
 ]
 # the known-bad case: the language model is loaded in two pieces, the projector in one
 BAD = [
     "main: loading model",
     "llm_load: model loaded, splits = 2",
     "clip_load: projector loaded, splits = 1",
-    "main: server is listening on the guest's own address",
+    "srv  server_on_li: listening on unix:///run/engine.sock",
 ]
 CHECK = {"line": "splits = [0-9]+", "every_match": r"splits = 1\b", "timeout_s": 5}
 
 
-def _lab(tmp_path: Path, journal=None, checks=None, until="server is listening") -> Path:
+def _lab(tmp_path: Path, journal=None, checks=None, until="listening on (http|unix)://") -> Path:
     """A fake journalctl (it serves ``journal-<invocation id>.txt`` and logs its arguments) and the
     check's configuration; returns the configuration path."""
     (tmp_path / "journal-now.txt").write_text(

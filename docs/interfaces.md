@@ -533,7 +533,7 @@ change until its ADR is accepted):
 | `conform/target` | 1.1 | `schemas/conform/target.schema.json` | stable |
 | `events/agent.activity` | 1.3 | `schemas/events/agent.activity.schema.json` | stable |
 | `events/agent.handoff.requested` | 1.2 | `schemas/events/agent.handoff.requested.schema.json` | draft |
-| `events/agent.honeytoken.seen` | 1.0 | `schemas/events/agent.honeytoken.seen.schema.json` | stable |
+| `events/agent.honeytoken.seen` | 1.1 | `schemas/events/agent.honeytoken.seen.schema.json` | stable |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
 | `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
 | `events/agent.job.finished` | 1.3 | `schemas/events/agent.job.finished.schema.json` | stable |
@@ -594,6 +594,7 @@ change until its ADR is accepted):
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
+| `records/cti-research-match` | 1.0 | `schemas/records/cti_research_match.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
 | `registers/adr_index` | 1.0 | `schemas/registers/adr_index.schema.json` | draft |
 | `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |

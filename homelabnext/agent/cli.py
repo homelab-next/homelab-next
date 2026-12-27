@@ -70,6 +70,7 @@ from .access import start_session
 from .compiler import (
     CeilingPolicy,
     PartsLibrary,
+    UnverifiedProfile,
     compile_profile,
     lock_from_mapping,
     verified_profile,
@@ -144,6 +145,31 @@ def _lock(path: str) -> dict[str, str]:
     return lock_from_mapping(_load(path), source=path)
 
 
+def _reindex(
+    args: argparse.Namespace, profile: dict, policy: CeilingPolicy | None, classes: Any
+) -> None:
+    """After a recompile: the index file for the new digest, only when the profile verifies
+    against the policy and the reviewed lock; else the old file is removed."""
+    from .memory import FileBackend, MemoryStore
+    from .memory_index import IndexFiles
+
+    if not (args.index_state and args.index_deny and policy and args.lock):
+        raise AgentError("--index-dir needs --index-state, --index-deny, --policy and --lock")
+    files = IndexFiles(args.index_dir)
+    try:
+        verified = verified_profile(profile, policy=policy, lock=_lock(args.lock), classes=classes)
+    except UnverifiedProfile:
+        files.remove(profile["id"])
+        print(
+            f"hnx agent compile: {profile['id']} is not reviewed yet (the lock): no memory "
+            "index until `hnx agent memory index render`",
+            file=sys.stderr,
+        )
+        return
+    backend = FileBackend(args.index_state, deny_path=args.index_deny, quarantine=False)
+    files.renew(verified, MemoryStore(backend))
+
+
 def _emit(doc: dict, out: str | None) -> None:
     text = json.dumps(doc, indent=2, sort_keys=True) + "\n"
     if out:
@@ -213,6 +239,9 @@ def main(argv: list[str]) -> int:
     c.add_argument(
         "--policy", help="ceiling policy file (without it the spec's own ceiling is used)"
     )
+    c.add_argument("--lock", help="reviewed digests, for --index-dir")
+    for name in ("--index-dir", "--index-state", "--index-deny"):
+        c.add_argument(name, help="with the others: re-render the profile's memory index")
     v = sub.add_parser("verify", help="check a compiled profile against a ceiling policy")
     v.add_argument("profile")
     v.add_argument("--policy", required=True)
@@ -341,6 +370,8 @@ def main(argv: list[str]) -> int:
             )
             _emit(profile, args.out)
             print(f"compiled {profile['id']} {profile['digest']}", file=sys.stderr)
+            if args.index_dir:
+                _reindex(args, profile, policy, classes)
             return 0
         if args.cmd == "verify":
             lock = _lock(args.lock) if args.lock else None

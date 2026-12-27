@@ -1,6 +1,6 @@
 ---
 summary: 'Honeytokens: decoys planted where agents read and caught on their way out of the lab; how to plant one, what a trip does, how to retire it.'
-summary_of: outline:sha256:dbd378fc1a8b9019
+summary_of: outline:sha256:ebe6747c61534c1a
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Honeytokens
@@ -106,7 +106,72 @@ inspection), a value that was encoded or split by the sender, and an embedding i
 numbers. The Sigma rules `det:honeytoken-hostname-lookup` and `det:honeytoken-hostname-request` see a
 canary name in resolver and egress logs; a site copies them with its own zone.
 
-The lake query is not built yet.
+The lake is looked at by its own job, below.
+
+## In the lake
+
+`hnx honeytokens lake` is one read-only pass over declared columns of declared tables. A planted
+value anywhere but the columns it was planted in files one `agent.honeytoken.seen` for each token
+and table (component `svc:lake-query`, `action` the table), and pages once for each token and table.
+
+Before you switch the job on, put the event intake on `agent.honeytoken.seen` 1.1: an intake on 1.0
+rejects these events, and each then needs `hnx events requeue --state FILE` after the upgrade.
+
+For a token planted in the lake, the record's `planted_in` is
+`{type: lake-row, ref: "namespace.table:column"}`; further columns follow with `:` and further places
+after a space. A reference without `:` is refused.
+The raw archive keeps a copy of every ingested row, so a token planted on the way in is there too:
+name that column as well, as in `ref: "soc.contacts:email:name soc.raw_archive:message"`, and know
+that a later copy into a named column is not seen.
+
+Make its own digest set and key (the set also holds the fields of `record` decoys):
+
+```bash
+hnx honeytokens digests --placements placements.yml --verifier lake \
+  --digest-key secret:honeytokens/lake-digest-key --out lake.digests.json
+```
+
+Settings, then one pass:
+
+```yaml
+enabled: true                    # without it nothing is read
+lake: {domain: example.com, warehouse: lab, catalog: lake, credential_file: /etc/hnx/lake-password}
+canary_zone: canary.example.com
+digest_key: secret:honeytokens/lake-digest-key
+digests: lake.digests.json       # or secret:NAME
+placements: placements.yml
+tables:
+  - {table: soc.detection_finding, columns: [finding_title, message]}   # time_column: time
+max_values: 100000               # distinct values of one column
+max_chars: 65536                 # of one value
+overlap_s: 3600                  # read again this far back, for late rows
+```
+
+```bash
+hnx honeytokens lake --config lake.yml --forwarder https://events.example.com/ingest \
+  --state honeytokens-lake.json --notify-config notify.yml --since-s 86400
+```
+
+**Where the hashing happens.** In the job, not in the lake. Trino keeps the text of every statement
+and may keep a prepared statement's parameters, so asking it for `hmac_sha256` would hand the digest
+key and the digests to whoever reads the query history. A statement names a table, a column and a
+time window only; the distinct values come back and are digested in the process. So the job reads
+that data: give it its own account.
+
+**Read rights a site gives** (none is granted here): `SELECT` on the declared tables only, the
+placements file, and the secret store references of the digest key (and of the set, when it is
+stored there). Nothing schedules it: add a timer. A find is filed once, however often it is read.
+
+**What a run reads.** For each table, from where its last whole read ended, less `overlap_s`, because
+a row can reach the lake late. The state file holds that mark; without one the read starts
+`--since-s` back (default a day), and says so. A table left unread for longer than that has a gap,
+which the run names and counts as not clean. A table that could not be read whole keeps its mark.
+Runs on one state file wait for each other.
+
+Exit 0: everything declared was read whole. 100: not clean and not proof of anything missing, because
+the job is off, a column could not be read, a bound cut the read, or there is a gap. 1: an event is still owed, or
+the settings are wrong. Only declared columns are looked at, and a value that was encoded or split
+is not found.
 
 ## Prove it works
 
@@ -115,6 +180,7 @@ cd orchestrator && go build -o /tmp/llm-gateway ./cmd/gateway && cd ..
 hnx honeytokens drill --gateway-binary /tmp/llm-gateway --evidence evidence.json
 ```
 
-It makes throw-away tokens, sends each across every gateway boundary in front of a fake model and
-into the parameters of a broker action, and writes a row for each of the two to the evidence file.
+It makes throw-away tokens, sends each across every gateway boundary in front of a fake model 
+into the parameters of a broker action, plants them in a fake lake, and writes a row for each of the
+three to the evidence file.
 It needs no lab and no secret store.

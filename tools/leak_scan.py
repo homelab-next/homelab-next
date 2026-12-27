@@ -30,11 +30,13 @@ files that are not ignored); elsewhere, a directory walk that skips ``build``, `
 environments only at the top of the scanned directory, and caches and ``node_modules`` at any
 depth.  ``--walk`` always walks, even inside a work tree, and prunes nothing but ``.git``, so
 git-ignored files are scanned too (a guest's ``/etc`` under etckeeper is a work tree whose
-``.gitignore`` hides ``*.dpkg-old`` and friends).  A file or directory that cannot be scanned
+``.gitignore`` hides ``*.dpkg-old`` and friends); each ``.git`` and each link to a folder outside
+the scanned ones is then reported as not scanned.  A file or directory that cannot be scanned
 (binary, larger than 5 MB, unreadable, or a socket, FIFO or device) is reported and fails the run
 unless ``--allow-skip GLOB`` names it.  A symbolic link is never followed: its target path is
 scanned as text.  A control character in a printed path is escaped (``\\n``, ``\\x01``), so one
-output line is always one hit.
+output line is always one hit.  With ``--walk`` the folder is not taken for a checkout: no list
+is read from it (``tools/published_media.json``), so nothing it holds lowers what is reported.
 
 ``--history RANGE`` scans the lines each commit in ``RANGE`` added (``git log -p``), by default
 with the network and identity groups and the deny-list, so a value that was committed and later
@@ -84,6 +86,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -114,8 +117,10 @@ SPECIAL_FILE = "special file (socket, FIFO or device)"
 # A control character in a printed path could start a forged output line, so it is escaped.
 _CONTROL = {c: f"\\x{c:02x}" for c in [*range(32), 127]} | {9: "\\t", 10: "\\n", 13: "\\r"}
 # The marker must end the line; the reason is a few plain words (so a value cannot hide in it).
+# the whitespace after the reason is taken whole (``*+``): two runs of it beside an optional closer
+# were tried every way, cubic in a long run of spaces
 SUPPRESS_RE = re.compile(
-    r"scrub-allow:[ \t]*(?P<reason>[A-Za-z][A-Za-z0-9 ,;()'_-]{2,79}?)[ \t]*(?:-->|\*/)?[ \t]*$"
+    r"scrub-allow:[ \t]*(?P<reason>[A-Za-z][A-Za-z0-9 ,;()'_-]{2,79}?)[ \t]*+(?:(?:-->|\*/)[ \t]*+)?$"
 )
 DEFAULT_HISTORY_GROUPS = ("network", "identity")
 
@@ -168,6 +173,11 @@ class Pattern:
     redact: bool = False
     # (match, line, path) -> True when it IS a hit; path is the scanned file's ('' for stdin)
     accept: Callable[[re.Match[str], str, str], bool] | None = None
+    # ``regex.finditer``'s own matches, found without its cost on a long line
+    find: Callable[[re.Pattern[str], str], Iterable[re.Match[str]]] | None = None
+
+    def matches(self, line: str) -> Iterable[re.Match[str]]:
+        return self.find(self.regex, line) if self.find else self.regex.finditer(line)
 
 
 @dataclass(frozen=True)
@@ -223,6 +233,31 @@ def _is_hit_rule_number(m: re.Match[str], _line: str, _path: str = "") -> bool:
 VERSION_CONTEXT_RE = shapes.VERSION_CONTEXT_RE
 
 
+def _version_before(line: str, end: int) -> bool:
+    """``VERSION_CONTEXT_RE`` over ``line[:end]``, from just before its trailing space only: the
+    rest of a long line would be read once for every address in it."""
+    at = end
+    while at and line[at - 1].isspace():
+        at -= 1
+    return bool(VERSION_CONTEXT_RE.search(line, max(0, at - 16), end))
+
+
+@lru_cache(maxsize=1)
+def _keyed(line: str) -> bool:
+    """``KEYED_RE`` found in the line: looked for once a line, not once a match."""
+    return bool(KEYED_RE.search(line))
+
+
+@lru_cache(maxsize=1)
+def _digest_context(line: str) -> bool:
+    return bool(DIGEST_CONTEXT_RE.search(line))
+
+
+@lru_cache(maxsize=1)
+def _go_sum_line(line: str) -> re.Match[str] | None:
+    return GO_SUM_LINE_RE.match(line)
+
+
 def _is_hit_public_ipv4(m: re.Match[str], line: str, _path: str = "") -> bool:
     text = m.group(0)
     try:
@@ -233,7 +268,7 @@ def _is_hit_public_ipv4(m: re.Match[str], line: str, _path: str = "") -> bool:
         return False  # private / documentation / special-purpose (RFC 6890) or a public resolver
     if any(len(o) > 1 and o.startswith("0") for o in text.split(".")):
         return False  # zero-padded octets: a date or version, not an address
-    return not VERSION_CONTEXT_RE.search(line[: m.start()])
+    return not _version_before(line, m.start())
 
 
 def _is_hit_ipv6_compressed(m: re.Match[str], _line: str, _path: str = "") -> bool:
@@ -299,16 +334,14 @@ def _is_assignment_of_plain_value(token: str, line: str) -> bool:
         return False
     digits = len(re.findall(r"\d", value))
     letters = len(re.findall(r"[a-z]", value))
-    random_like = (
-        digits >= 4 and letters >= 4 and _entropy(value) >= (3.8 if KEYED_RE.search(line) else 4.2)
-    )
+    random_like = digits >= 4 and letters >= 4 and _entropy(value) >= (3.8 if _keyed(line) else 4.2)
     return not random_like
 
 
 def _is_hit_entropy(m: re.Match[str], line: str, path: str = "") -> bool:
     if SESSION_TRAILER_RE.match(line):
         return False
-    go_sum = GO_SUM_LINE_RE.match(line) if path.rsplit("/", 1)[-1] == "go.sum" else None
+    go_sum = _go_sum_line(line) if path.rsplit("/", 1)[-1] == "go.sum" else None
     if go_sum and go_sum.start("hash") == m.start("tok") and go_sum.end("hash") == m.end("tok"):
         return False
     token = m.group("tok")
@@ -324,13 +357,16 @@ def _is_hit_entropy(m: re.Match[str], line: str, path: str = "") -> bool:
         return False
     if not (re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and re.search(r"\d", token)):
         return False
-    return _entropy(token) >= (4.0 if KEYED_RE.search(line) else 4.5)
+    return _entropy(token) >= (4.0 if _keyed(line) else 4.5)
+
+
+_PROSE_ELLIPSIS_RE = re.compile(r"\s*(?:\.{3}|\u2026)")
 
 
 def _is_hit_private_key(m: re.Match[str], line: str, _path: str = "") -> bool:
     # a header followed on its own line by ``...`` is prose about a key, not a key: a real block
     # carries its base64 body after the header (next line, or the same line after an escaped newline)
-    return not re.match(r"\s*(?:\.{3}|\u2026)", line[m.end() :])
+    return not _PROSE_ELLIPSIS_RE.match(line, m.end())
 
 
 # An age recipient (``age1`` and 58 characters, the last six a checksum) is a public key: a
@@ -364,7 +400,7 @@ def _is_hit_lower_entropy(m: re.Match[str], line: str, _path: str = "") -> bool:
         return False
     if len(re.findall(r"\d", token)) < 4 or len(re.findall(r"[a-z]", token)) < 4:
         return False
-    return _entropy(token) >= (3.8 if KEYED_RE.search(line) else 4.2)
+    return _entropy(token) >= (3.8 if _keyed(line) else 4.2)
 
 
 # A hex run is a credential only next to a credential word and never next to a digest word.
@@ -372,7 +408,7 @@ DIGEST_CONTEXT_RE = re.compile(r"(?i)sha\d*|digest|checksum|commit|hash|\bref\b|
 
 
 def _is_hit_hex_secret(m: re.Match[str], line: str, _path: str = "") -> bool:
-    if not KEYED_RE.search(line) or DIGEST_CONTEXT_RE.search(line):
+    if not _keyed(line) or _digest_context(line):
         return False
     return _entropy(m.group("tok")) >= 3.0  # rules out 000..., fade/face fillers
 
@@ -573,7 +609,24 @@ def _is_hit_keyed_value(m: re.Match[str], line: str, path: str = "") -> bool:
 
 # Markup and punctuation prose wraps around a value (``<code>max_tokens: 4096</code>.``, a
 # backtick span): taken off the ends before the value is judged, never from inside it.
-VALUE_TRAIL_RE = re.compile(r"(?:</?[A-Za-z][A-Za-z0-9]*>|[`.!?])+$")
+_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*>")
+
+
+def _trim_trail(value: str) -> str:
+    """``value`` without the closing markup and punctuation at its end.  Walked from the end: a
+    pattern ending in ``$`` is tried from every start, quadratic in a long run of dots."""
+    end = len(value)
+    while end:
+        if value[end - 1] in "`.!?":
+            end -= 1
+            continue
+        start = value.rfind("<", 0, end) if value[end - 1] == ">" else -1
+        if start < 0 or not _TAG_RE.fullmatch(value, start, end):
+            break
+        end = start
+    return value[:end]
+
+
 VALUE_LEAD_RE = re.compile(r"^(?:</?[A-Za-z][A-Za-z0-9]*>|`)+")
 # a literal that says "no value": a config flag or an unset field, not a credential
 NO_VALUE_RE = re.compile(r"(?i)^(?:null|none|nil|true|false|yes|no|on|off|~)$")
@@ -585,7 +638,7 @@ def _keyed_value_is_hit(m: re.Match[str], value: str) -> bool:
     quoted = bool(m.group("q"))
     whole = m.group(0)
     if not quoted:  # prose around an unquoted value is not part of it
-        trimmed = VALUE_TRAIL_RE.sub("", VALUE_LEAD_RE.sub("", value))
+        trimmed = _trim_trail(VALUE_LEAD_RE.sub("", value))
         if trimmed != value:
             whole = whole.removesuffix(value) + trimmed
             value = trimmed
@@ -623,6 +676,26 @@ PRODUCT_SECRET_NAMES = frozenset(
 )
 
 
+_EMAIL_LOCAL_RE = re.compile(r"[\w.+-]")
+
+
+def _find_emails(regex: re.Pattern[str], line: str) -> Iterator[re.Match[str]]:
+    """``regex.finditer(line)`` for the e-mail pattern, from each ``@`` instead of each character:
+    the engine reads to the end of a long run of name characters once for every start in it.  The
+    leftmost match of an ``@`` begins where its run of name characters does (or where the last match
+    ended), and whether there is one does not depend on the start."""
+    done = 0
+    at = line.find("@")
+    while at >= 0:
+        start = at
+        while start > done and _EMAIL_LOCAL_RE.match(line, start - 1):
+            start -= 1
+        if start < at and (m := regex.match(line, start)):
+            yield m
+            done = m.end()
+        at = line.find("@", at + 1)
+
+
 def _is_hit_secret_name(m: re.Match[str], _line: str, _path: str = "") -> bool:
     return m.group(0) not in PRODUCT_SECRET_NAMES
 
@@ -636,8 +709,9 @@ def _p(
     redact: bool = False,
     accept: Callable[[re.Match[str], str, str], bool] | None = None,
     flags: int = 0,
+    find: Callable[[re.Pattern[str], str], Iterable[re.Match[str]]] | None = None,
 ) -> Pattern:
-    return Pattern(name, group, re.compile(rx, flags), why, redact, accept)
+    return Pattern(name, group, re.compile(rx, flags), why, redact, accept, find)
 
 
 # NOTE: regexes are written so that this file does not match itself (character classes
@@ -694,6 +768,7 @@ PATTERNS: tuple[Pattern, ...] = (
         shapes.EMAIL,
         "e-mail outside example domains / users.noreply.github.com",
         accept=_is_hit_email,
+        find=_find_emails,
     ),
     _p(
         "private-tld",
@@ -719,7 +794,7 @@ PATTERNS: tuple[Pattern, ...] = (
     _p(
         "keyed-secret",
         "secret",
-        r"(?i)(?<![\w.:/-])[\w-]*(?:passw|secret|token(?!iz))[\w-]*(?P<q1>[\"']?)\s*(?::=|[:=])\s*(?P<q>[\"']?)(?P<val>[^\s\"',;)}\]]{6,})",
+        r"(?i)(?<![\w.:/-])(?=[\w-]*(?:passw|secret|token(?!iz)))[\w-]+(?P<q1>[\"']?)\s*(?::=|[:=])\s*(?P<q>[\"']?)(?P<val>[^\s\"',;)}\]]{6,})",
         "literal value assigned to a password/secret/token key",
         redact=True,
         accept=_is_hit_keyed_value,
@@ -990,7 +1065,7 @@ def _scan_line(
     cut = sup.start() if sup else len(line)
     allowed: list[str] = []
     for pat in pats:
-        for m in pat.regex.finditer(line):
+        for m in pat.matches(line):
             if pat.accept is not None and not pat.accept(m, line, path):
                 continue
             if exemptions and pat.name in EXEMPTION_RULES:
@@ -1086,28 +1161,52 @@ def _is_published(f: Path, root: Path, prefixes: tuple[str, ...]) -> bool:
     return published_media.is_published(rel.as_posix(), prefixes)
 
 
+NOT_SCANNED_GIT = "named .git, never scanned"
+NOT_SCANNED_LINK = "symbolic link to a folder outside what is scanned, not followed"
+NOT_SCANNED_DANGLING = "symbolic link to nothing"
+
+
+def _link_is_scanned(link: Path, roots: list[Path]) -> bool:
+    """Whether the folder ``link`` points at is walked anyway: below a scanned folder, and not
+    in a ``.git``."""
+    target = Path(os.path.realpath(link))
+    return any(
+        target.is_relative_to(r) and ".git" not in target.relative_to(r).parts for r in roots
+    )
+
+
 def iter_files(
     paths: Iterable[str], walk: bool = False, published: bool = False
 ) -> Iterator[Path | Skipped]:
     """Files to scan under ``paths``, and each directory that could not be listed.
 
-    ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.  Published
-    media (tools/published_media.json of the directory, or of the working directory for a file
-    named on its own) is left out; with ``published`` it is all that is yielded (the second pass,
-    which holds it to the secret group and the deny-list only).
+    Without ``walk`` the paths are a checkout: its published media (tools/published_media.json of
+    the directory, or of the working directory for a file named on its own) is left out, and with
+    ``published`` it is all that is yielded (the second pass, which holds it to the secret group
+    less PUBLISHED_PROSE_RULES and the deny-list).  ``walk`` is for folders that are not: it
+    ignores git (and so its ignore rules), prunes nothing but ``.git`` and reads no list from them.
+    What it leaves out under them is yielded as :class:`Skipped`: each ``.git``, and each link to a
+    folder that is not scanned anyway.  A link the caller names is resolved, not read as text.
     """
     cwd_media: tuple[str, ...] | None = None
+    paths = list(paths)
+    roots = [Path(os.path.realpath(p)) for p in paths if Path(p).is_dir()]
     for raw in paths:
         p = Path(raw)
         if not p.exists() and not p.is_symlink():
             raise ConfigError(f"path does not exist: {raw}")
-        if not p.is_dir() or p.is_symlink():
+        if p.is_symlink() and not p.exists():
+            yield Skipped(str(p), NOT_SCANNED_DANGLING)
+            continue
+        if not p.is_dir():
+            if p.is_symlink():
+                p = p.resolve()
             if cwd_media is None:
-                cwd_media = published_prefixes(Path.cwd())
+                cwd_media = () if walk else published_prefixes(Path.cwd())
             if _is_published(p, Path.cwd(), cwd_media) == published:
                 yield p
             continue
-        media = published_prefixes(p)
+        media = () if walk else published_prefixes(p)
         tracked = None if walk else _git_files(p)
         if tracked is not None:
             for f in tracked:
@@ -1126,6 +1225,13 @@ def iter_files(
             yield from unlisted
             unlisted.clear()
             at_root = Path(root) == p
+            if walk:
+                for name in sorted([*dirs, *files]):
+                    entry = Path(root) / name
+                    if name == ".git":
+                        yield Skipped(str(entry), NOT_SCANNED_GIT)
+                    elif name in dirs and entry.is_symlink() and not _link_is_scanned(entry, roots):
+                        yield Skipped(str(entry), NOT_SCANNED_LINK)
             dirs[:] = sorted(
                 d
                 for d in dirs
@@ -1183,8 +1289,10 @@ def read_text_file(path: Path) -> str | Skipped:
 
 
 def printable_path(path: str) -> str:
-    """``path`` with its control characters escaped, so that it prints as one line."""
-    return path.translate(_CONTROL)
+    """``path`` with its control characters escaped, so that it prints as one line, and ``": ["``
+    broken, so that a name cannot read as the ``path:line: [pattern]`` or ``path: [not-scanned]``
+    that follows it."""
+    return path.translate(_CONTROL).replace(": [", ": \\x5b")
 
 
 def _allowed_skip(path: str, globs: Iterable[str]) -> bool:
@@ -1306,7 +1414,7 @@ def check_authors(rev_range: str, cwd: Path | None = None) -> list[str]:
 
 def _say_published(args: argparse.Namespace) -> None:
     """Say that published media was not scanned (path and --history scans), never silently."""
-    if args.stdin or args.check_authors:
+    if args.stdin or args.check_authors or args.walk:  # none of these skips anything
         return
     roots = (
         [Path.cwd()] if args.history else [Path(p) for p in args.paths or ["."] if Path(p).is_dir()]

@@ -10,6 +10,13 @@ cti_research_lane_user:
   real: "hnx-{{ cti_research_logical_id }}-real"
   shadow: "hnx-{{ cti_research_logical_id }}-shadow"
 cti_research_lane_dirs: [out, state, consumed]
+# the page reader and the matcher (cti_research_pages_enabled)
+cti_research_pages_script: "{{ cti_research_bin_dir }}/hnx-cti-research-pages"
+cti_research_pages_user: "hnx-{{ cti_research_logical_id }}-pages"
+cti_research_pages_group: "hnx-{{ cti_research_logical_id }}-pages"
+cti_research_pages_root: "{{ cti_research_data_root }}/pages"
+# the slice of host role `reader`, whose egress policy is the reader's (homelabnext.modules.limits)
+cti_research_pages_slice: hnx-cti_research-reader.slice
 cti_research_report_types: [brief]
 cti_research_tlps: [clear, green, amber, amber+strict, red]
 cti_research_shipped_lists: [cti, dimefil]

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Secrets from the store (control secrets-from-store, applied per guest) is VERIFIED here. The
-# repository's own leak scanner (tools/leak_scan.py with homelabnext/shapes.py, copied from the
+# repository's own leak scanner (tools/leak_scan.py and what it imports, copied from the
 # controller's checkout for the run and removed after, never forked) runs on the guest with its
 # "secret" patterns only over config_leak_scan_paths, and every hit outside
 # config_leak_scan_accepted fails health. (The role is not named after the control because
@@ -9,8 +9,10 @@
 # Files that must hold key material on disk by design (host keys, TLS private keys, password
 # hashes) are accepted by path; files the scanner cannot read as text (binaries) are skipped.
 # The scanner walks the directories itself (--walk), so files a git work tree ignores (etckeeper's
-# /etc/.gitignore hides *.dpkg-old, *.dpkg-dist, ...) are scanned too; .git is never scanned.
-# A file that is unreadable or larger than the scanner's limit fails health unless a glob in
+# /etc/.gitignore hides *.dpkg-old, *.dpkg-dist, ...) are scanned too; .git is never scanned, and is
+# reported as not scanned (name it in config_leak_scan_unscanned_accepted: /etc/.git under etckeeper).
+# Anything unreadable or larger than the scanner's limit, and each link to a folder outside the paths,
+# fails health too unless a glob in
 # config_leak_scan_unscanned_accepted names it.
 config_leak_scan_accepted:
   - /etc/ssh/ssh_host_*_key

@@ -102,9 +102,9 @@ llamacpp_generate_only_args: [batch_size, ubatch_size, kv_unified, cache_type_k,
 # none (the default) leaves the flag out. spec_draft_n_max is 1 to 8 (the engine's default is 3).
 llamacpp_spec_types: [none, draft-mtp]
 llamacpp_spec_draft_n_max_max: 8
-# The long-context settings. The KV cache's element types: b12033 accepts f32, f16, bf16, q8_0,
-# q4_0, q4_1, iq4_nl, q5_0 and q5_1 (common/arg.cpp kv_cache_types); the role allows the three a
-# placement is sized with (f16 is the engine's default). A quantized type needs flash attention
+# The long-context settings. The KV cache's element types: b13235 accepts f32, f16, bf16, f8_e4m3,
+# q8_0, q4_0, q4_1, iq4_nl, q5_0 and q5_1 (common/arg.cpp kv_cache_types); the role allows the three
+# a placement is sized with (f16 is the engine's default). A quantized type needs flash attention
 # set to on: the engine refuses a quantized V cache with it off, and with auto it fails at load
 # when the backend cannot run it, so the role asks for the explicit setting before a file exists.
 llamacpp_cache_types: [f16, q8_0, q4_0]

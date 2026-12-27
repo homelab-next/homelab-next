@@ -240,7 +240,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         lambda a: importlib.import_module("homelabnext.fleet_stop").main(a),
     ),
     "honeytokens": (
-        "decoys planted where agents read: new|digests|key-check|check|collect|drill (ADR-0047 decision 10, docs/honeytokens.md)",
+        "decoys planted where agents read: new|digests|key-check|check|collect|lake|drill (ADR-0047 decision 10, docs/honeytokens.md)",
         lambda a: importlib.import_module("homelabnext.honeytokens.cli").main(a),
     ),
     "decommission": (
@@ -257,13 +257,15 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "agent": (
         "agent profiles, packs, prompts: compile|verify|lint|pack|terms|keyring|prompts|injection"
-        "|memory (the operator's retraction tools)",
+        "|memory (the operator's retraction tools; memory index render|check)",
         # `agent memory` is the operator's MemoryAdmin, which homelabnext.agent never imports
         # (ADR-0037 decision 12), so it is routed here rather than by the agent CLI (the agent
         # CLI first: the graph reads this command's package from the first import here)
         lambda a: (
             importlib.import_module("homelabnext.agent.cli").main(a)
             if a[:1] != ["memory"]
+            else importlib.import_module("homelabnext.agent.memory_index").main(a[2:])
+            if a[1:2] == ["index"]
             else importlib.import_module("homelabnext.memory_admin.cli").main(a[1:])
         ),
     ),

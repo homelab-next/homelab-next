@@ -969,7 +969,7 @@ def test_review_end_to_end_through_the_command(tmp_path, monkeypatch, capsys):
     wanted = f"{row['scope']}/{row['key']}@{row['rev']}={row['value_digest']}"
     code, out = call("--approve", wanted)  # without --apply it decides nothing
     assert code == 0 and json.loads(out.out)["dry_run"] and w.shown() == {}
-    code, out = call("--approve", wanted, "--apply")
+    code, out = call("--approve", wanted, "--apply", "--no-index")
     assert code == 0 and json.loads(out.out)["pending"] == [] and w.shown() == {"a": "A"}
-    code, out = call("--approve", wanted, "--apply")
+    code, out = call("--approve", wanted, "--apply", "--no-index")
     assert code == 1 and "does not match" in out.err

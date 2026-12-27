@@ -17,7 +17,7 @@ SUITE = Suite(
     "lake-query",
     "SQL (portable subset) over the OCSF tables with bound named parameters",
     "conformance.protocols.lake:LakeClient",
-    version="1.0.1",
+    version="1.0.2",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)

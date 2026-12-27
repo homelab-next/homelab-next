@@ -20,7 +20,7 @@
     msg: "config_leak_scan: {{ config_leak_scan_hits | map(attribute='path') | unique | join(', ') }} hold secret-looking values; fetch them from the secrets store at run time instead"
   when: config_leak_scan_hits | length > 0
 
-- name: Report the files that could not be scanned (the health hook fails on them)
+- name: Report what was not scanned (the health hook fails on it)
   ansible.builtin.debug:
-    msg: "config_leak_scan: {{ config_leak_scan_unscanned | map(attribute='path') | join(', ') }} could not be scanned (unreadable or oversized)"
+    msg: "config_leak_scan: {{ config_leak_scan_unscanned | map(attribute='path') | join(', ') }} were not scanned (unreadable, too large, a .git or a link leading outside: report.json says which)"
   when: config_leak_scan_unscanned | length > 0

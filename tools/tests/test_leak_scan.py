@@ -6,6 +6,8 @@ Planted values are assembled at run time so this file itself stays clean under t
 
 from __future__ import annotations
 
+import random
+import re
 import subprocess
 import sys
 import time
@@ -449,6 +451,7 @@ def test_walk_scans_git_ignored_files_but_never_dot_git(tmp_path: Path):
     r = run_scan("--groups", "secret", "--walk", str(tmp_path))
     assert r.returncode == 1 and "app.conf.dpkg-old:1: [aws-access-key]" in r.stdout
     assert ".git" + "/" not in r.stdout  # .git stays excluded
+    assert f"{tmp_path}/.git: [not-scanned] named .git" in r.stdout
 
 
 def test_walk_applies_to_path_scans_only():
@@ -573,6 +576,37 @@ def test_symlink_is_not_followed(tmp_path: Path):
     tree.mkdir()
     (tree / "link.txt").symlink_to(outside)
     assert run_scan(str(tree)).returncode == 0
+
+
+def test_a_walk_says_what_it_does_not_scan(tmp_path: Path):
+    outside, tree = tmp_path / "outside", tmp_path / "tree"
+    for folder in (outside, tree / "real", tree / "sub" / ".git"):
+        folder.mkdir(parents=True)
+    (outside / "creds").write_text(PLANTED["aws-access-key"] + "\n")
+    (tree / "sub" / ".git" / "creds").write_text(PLANTED["aws-access-key"] + "\n")
+    (tree / "away").symlink_to(outside)
+    (tree / "near").symlink_to(tree / "real")  # walked anyway: nothing to say
+    (tree / "into-git").symlink_to(tree / "sub" / ".git")
+    r = run_scan("--groups", "secret", "--walk", str(tree))
+    said = sorted(x.split(": [not-scanned]")[0] for x in r.stdout.splitlines() if "[not-" in x)
+    assert said == [f"{tree}/away", f"{tree}/into-git", f"{tree}/sub/.git"], r.stdout
+    assert r.returncode == 1 and "0 hit(s), 3 unscanned" in r.stderr
+    allow = [a for x in said for a in ("--allow-skip", x)]
+    assert run_scan("--groups", "secret", "--walk", *allow, str(tree)).returncode == 0
+
+
+@pytest.mark.parametrize("walk", [["--walk"], []], ids=["walk", "checkout"])
+def test_a_link_the_caller_names_is_scanned_not_read_as_text(tmp_path: Path, walk):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "creds").write_text(PLANTED["aws-access-key"] + "\n")
+    (tmp_path / "folder").symlink_to(tmp_path / "real")
+    (tmp_path / "file").symlink_to(tmp_path / "real" / "creds")
+    for named in ("folder", "file"):
+        r = run_scan("--groups", "secret", *walk, str(tmp_path / named))
+        assert r.returncode == 1 and "[aws-access-key]" in r.stdout, (named, r.stdout)
+    (tmp_path / "nothing").symlink_to(tmp_path / "gone")
+    r = run_scan(*walk, str(tmp_path / "nothing"))
+    assert r.returncode == 1 and "symbolic link to nothing" in r.stdout, r.stdout
 
 
 def test_unscannable_files_fail_unless_allowed(tmp_path: Path):
@@ -1468,3 +1502,113 @@ def test_ignored_files_stay_ignored_inside_a_git_hook(tmp_path, monkeypatch):
     (sub / "left.cache").write_text("ignored\n")
     monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
     assert leak_scan._git_files(sub) == [sub / "kept.txt"]
+
+
+# ---- long lines: the linear forms find what the forms they replaced found ------------------------
+#
+# Each pattern below took quadratic time or worse on one long line.  The old form is kept here and
+# both are run over made-up lines: nothing may be found by one and not the other.
+
+_WORD = "tok" + "en"
+_OLD_KEYED = re.compile(
+    r"(?i)(?<![\w.:/-])[\w-]*(?:pass" + "w|sec" + r"ret|" + _WORD + r"(?!iz))[\w-]*(?P<q1>[\"']?)"
+    r"\s*(?::=|[:=])\s*(?P<q>[\"']?)(?P<val>[^\s\"',;)}\]]{6,})"
+)
+_OLD_SUPPRESS = re.compile(
+    r"scrub-allow:[ \t]*(?P<reason>[A-Za-z][A-Za-z0-9 ,;()'_-]{2,79}?)[ \t]*(?:-->|\*/)?[ \t]*$"
+)
+_OLD_TRAIL = re.compile(r"(?:</?[A-Za-z][A-Za-z0-9]*>|[`.!?])+$")
+
+
+def _made_up_lines(pieces: list[str], count: int = 4000):
+    rnd = random.Random(20261227)
+    for _ in range(count):
+        yield "".join(rnd.choice(pieces) for _ in range(rnd.randint(1, 14)))
+
+
+def _spans(matches) -> list:
+    return [(m.span(), m.groupdict()) for m in matches]
+
+
+def _pattern(name: str):
+    return next(p for p in leak_scan.PATTERNS if p.name == name)
+
+
+def test_the_email_search_finds_what_finditer_finds():
+    pieces = [
+        "a",
+        "B1",
+        "é",
+        ".",
+        "+",
+        "-",
+        "_",
+        "@",
+        "@@",
+        "bb.cc",
+        ".co",
+        " ",
+        ":",
+        "x.example.com",
+    ]
+    rule, found = _pattern("email"), 0
+    for line in _made_up_lines(pieces, 20000):
+        new = _spans(rule.matches(line))
+        assert new == _spans(rule.regex.finditer(line)), line
+        found += len(new)
+    assert found > 500  # the lines do hold addresses
+
+
+def test_the_keyed_value_pattern_matches_what_it_matched():
+    pieces = [_WORD, _WORD + "izer", "pass" + "word", "SEC" + "RET", "my", "-", "_", ".", "/", ":",
+              "=", ":=", " ", '"', "'", "Zq8vT2Kp", "4mW9", ",", ")", "x"]  # fmt: skip
+    rule, found = _pattern("keyed-secret"), 0
+    for line in _made_up_lines(pieces, 20000):
+        new = _spans(rule.regex.finditer(line))
+        assert new == _spans(_OLD_KEYED.finditer(line)), line
+        found += len(new)
+    assert found > 500
+
+
+def test_the_marker_and_the_trimmed_value_are_what_they_were():
+    pieces = ["scrub-allow:", " ", "  ", "\t", "a", "ok", "-", "--", ">", "-->", "*/", "*", "(", "é",
+              "a reason here", "x" * 40]  # fmt: skip
+    found = 0
+    for line in _made_up_lines(pieces, 30000):
+        old, new = _OLD_SUPPRESS.search(line), leak_scan.SUPPRESS_RE.search(line)
+        assert (old and (old.span(), old["reason"])) == (new and (new.span(), new["reason"])), line
+        found += bool(new)
+    assert found > 500
+    pieces = ["a", ".", "!", "?", "`", "<b>", "</code>", "<", ">", "/", "<1>", "<a<b>"]
+    for value in _made_up_lines(pieces, 20000):
+        assert leak_scan._trim_trail(value) == _OLD_TRAIL.sub("", value), value
+
+
+def test_the_version_context_is_read_as_over_the_whole_prefix():
+    pieces = ["v", "ver", "version", "oid", " ", "      " * 4, ":", "=", "==", "@", "~", "server",
+              " : ", "x", ".", "-"]  # fmt: skip
+    found = 0
+    for prefix in _made_up_lines(pieces, 20000):
+        old = bool(leak_scan.VERSION_CONTEXT_RE.search(prefix))
+        assert leak_scan._version_before(prefix + "end", len(prefix)) == old, prefix
+        found += old
+    assert found > 500
+
+
+_LONG = {
+    "name characters": lambda n: "a" * n,
+    "key words": lambda n: _WORD * (n // 5),
+    "spaces after a marker": lambda n: "scrub-allow: ab" + " " * n + "x",
+    "dots in a value": lambda n: _WORD + " = " + "." * n + "x",
+    "addresses": lambda n: (dot(8, 8, 4, 5) + " ") * (n // 8),
+    "random strings": lambda n: ("aB3xK9mQ2pL7" + "vN4rT8wY1zC5 ") * (n // 25),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_LONG))
+def test_one_long_line_takes_linear_time(shape):
+    for size in (100_000, 200_000):
+        line = _LONG[shape](size)
+        start = time.monotonic()
+        leak_scan.scan_text(line, "long.txt")
+        assert time.monotonic() - start < 20, size  # under 1 s here; minutes to hours before

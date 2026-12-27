@@ -11,3 +11,6 @@
 
 - name: Write the driver, the data files, the job table, the credentials and the units
   ansible.builtin.include_tasks: config.yml
+
+- name: Install the page reader and the matcher, or remove them when pages are off
+  ansible.builtin.include_tasks: pages.yml

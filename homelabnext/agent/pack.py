@@ -121,6 +121,7 @@ uid, knowledge by id, memory entries by count only), present only when something
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -135,7 +136,7 @@ from .compiler import VerifiedProfile, require_verified
 from .deny import DenySet, mem_ref
 from .digest import canonical_json, digest_of, sha256_text
 from .errors import SpecError
-from .readers import stable_input_problems
+from .readers import receive_ceiling, stable_input_problems
 from .resolved import DIGEST, UID, ResolvedUids
 from .schemas import schema_error_shapes
 from .screen import Screener, screen_config
@@ -153,6 +154,10 @@ ESCAPE_PREFIX = "[escaped] "
 
 #: the pair a quarantined required section pages with (:func:`quarantine_page`)
 QUARANTINE_TITLE, QUARANTINE_CLEARED = AGENT_PACK_QUARANTINED
+log = logging.getLogger(__name__)
+
+#: the pack section that carries the memory index
+INDEX_SECTION = "memory-index"
 #: the purpose of a memory-consolidation pass's pack (ADR-0050 decision 2)
 PURPOSE_CONSOLIDATE = "consolidate"
 #: the most identifiers one pack may render (ADR-0037 decision 9)
@@ -524,6 +529,7 @@ def assemble_pack(
     ledger: Any = None,
     purpose: str | None = None,
     transcripts: Any = None,
+    memory_index: Mapping[str, Any] | None = None,
 ) -> tuple[dict, str]:
     """Return ``(pack, hash)``.  Does no I/O and does not mutate its arguments; the only clock
     is ``now`` (below).
@@ -564,6 +570,10 @@ def assemble_pack(
     rendered}`` (``pack_id`` the hash of the pack that run ran on) and optionally ``memory`` and
     ``pairs``, the last three being what that pack rendered.
     Recorded as the pack's ``transcripts`` block, never rendered into its text.
+    ``memory_index``: the profile's index file (``memory_index.load``; ADR-0050 decision 6).  Its
+    text becomes the ``memory-index`` section and its rows join the memory block.  An index over
+    the profile's cap, for another profile, digest or ceiling, or showing a retracted revision is
+    left out whole (``omitted``, a logged notice), never cut.
     """
     if now is not None and not callable(now):
         raise SpecError("now must be a callable returning a timezone-aware datetime")
@@ -597,6 +607,25 @@ def assemble_pack(
         raise SpecError(f"purpose is {PURPOSE_CONSOLIDATE!r} or absent")
     if transcripts is not None and (purpose is None or profile is None):
         raise SpecError("transcripts= needs purpose= and profile=")
+    index, index_rows = None, set()
+    if memory_index is not None:
+        if profile is None or not profile.get("memory_index"):
+            raise SpecError("memory_index= needs a profile= that sets memory_index")
+        if INDEX_SECTION in names:
+            raise SpecError(f"the section name {INDEX_SECTION!r} is the memory index's")
+        why = _index_problem(memory_index, profile)
+        if why is None and memory_index["text"]:
+            index = memory_index
+            shown = {(e["scope"], e["key"]) for e in memory or ()}
+            rows = [r for r in index["memory"] if (r["scope"], r["key"]) not in shown]
+            _, gone = _memory_block(rows, profile, denyset)
+            if gone:  # one entry's line cannot be cut out of the text
+                why, index = "it shows a retracted revision", None
+            else:
+                memory = [*(memory or ()), *rows]
+                index_rows = {(r["scope"], r["key"]) for r in rows}
+        if why is not None:
+            log.warning("the memory index of %s is left out: %s", profile["id"], why)
     count = rendered_count(inputs, knowledge)
     if count > MAX_RENDERED:
         raise SpecError(
@@ -688,6 +717,12 @@ def assemble_pack(
             continue
         keep = ("name", "tier", "max_chars", "required", "source")
         items.append({**{k: s[k] for k in keep}, "text": text})
+    if index is not None:
+        static_labels[INDEX_SECTION] = str(tlp.read_stored(index["tlp"]))
+        items.append({"name": INDEX_SECTION, "tier": "session", "max_chars": 1 << 30,
+                      "required": False, "source": "memory-index", "text": index["text"]})  # fmt: skip
+    elif memory_index is not None and memory_index.get("text") != "":
+        omitted.append(INDEX_SECTION)
     denied_knowledge: list[str] = []
     if knowledge is not None:
         dropped = {
@@ -764,6 +799,8 @@ def assemble_pack(
     if total > limit:
         deferred.append(f"stable context ({total} chars) exceeds budget_chars={limit}")
     items = [i for i in items if i["text"] or not i["truncated"]]
+    if index_rows and not any(i["name"] == INDEX_SECTION for i in items):
+        block = [e for e in block if (e["scope"], e["key"]) not in index_rows] or None
     touched = sorted({t["tier"] for t in truncations}, key=_RANK.get)
 
     sections = [
@@ -935,7 +972,7 @@ def _provenance(
             if found:  # markers in the text can only raise it (decision 8)
                 found += tlp.markers(supplied.get(name) or "")
             label = str(max(found)) if found else _RED
-        elif source == "static":
+        elif source in ("static", "memory-index"):
             label = static_labels[name]
         else:  # a pre-gate verdict is lab data (ADR-0033 decision 2)
             label = _RED
@@ -976,6 +1013,28 @@ def live_identifiers(pack: Mapping[str, Any]) -> frozenset[str]:
     prov = pack.get("provenance")
     items = (prov.get("inputs") or ()) if isinstance(prov, Mapping) else ()
     return frozenset(i[k] for i in items if i.get("live") for k in ("uid", "digest"))
+
+
+def _index_problem(doc: Any, profile: VerifiedProfile) -> str | None:
+    """Why an index document may not go into ``profile``'s pack, or None."""
+    block = profile["memory_index"]
+    try:
+        text, rows = doc["text"], doc["memory"]
+        named = (doc["profile"], doc["profile_digest"], doc["ceiling"])
+        if sha256_text(text) != doc["text_digest"]:
+            return "its text does not have its digest"
+        size = len(text.encode("utf-8"))
+        count = len(rows)
+        {(r["scope"], r["key"]) for r in rows}
+        tlp.read_stored(doc["tlp"])
+    except (KeyError, TypeError, AttributeError):
+        return "it is not an index document"
+    ceiling = str(receive_ceiling(profile.get("tlp_ceiling"), profile.get("data_tier")))
+    if named != (profile["id"], profile["digest"], ceiling):
+        return "it names another profile, digest or ceiling"
+    if size > block["max_bytes"] or count > block["max_entries"]:
+        return "it is over the profile's cap"
+    return None
 
 
 def pack_label(pack: Mapping[str, Any]) -> str:

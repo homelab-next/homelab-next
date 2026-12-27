@@ -2599,7 +2599,8 @@ def _first(tmp_path):
     (etc / ".gitignore").write_text("*.dpkg-old\n")
     (etc / "app" / "app.conf.dpkg-old").write_text("old = 1\n" + PEM)
     (etc / ".git" / "description").write_text(PEM)  # .git itself is never scanned
-    v = leak_vars(etc, tmp_path)
+    v = leak_vars(etc, tmp_path, config_leak_scan_unscanned_accepted=[f"{etc}/.git"])
+    (etc / "vendor" / ".git").mkdir(parents=True)  # not accepted: it is reported
     return {
         "role": "config_leak_scan",
         "tasks_from": "main",
@@ -2617,7 +2618,10 @@ def test_config_leak_scan_walks_the_files_a_git_work_tree_ignores(first):
     assert report["hits"] == [
         {"path": f"{etc}/app/app.conf.dpkg-old", "line": 2, "pattern": "private-key-block"}
     ]
-    assert report["unscanned"] == []  # the binary is skipped, not a gap
+    # the binary is skipped, not a gap; a .git nothing accepts is one
+    assert report["unscanned"] == [
+        {"path": f"{etc}/vendor/.git", "reason": "named .git, never scanned"}
+    ]
     # Documents the argv; the asserts above already fail when --walk is dropped or --allow-skip
     # comes back, so rewrap this check freely if the argv line is reformatted.
     scan = (ROOT / "ansible/roles/config_leak_scan/tasks/scan.yml").read_text()
@@ -2627,6 +2631,7 @@ def test_config_leak_scan_walks_the_files_a_git_work_tree_ignores(first):
 def _first(tmp_path):
     etc = leak_tree(tmp_path)
     (etc / "app" / "huge.conf").write_text("x" * (5 * 1024 * 1024 + 1))
+    (etc / ".git").mkdir()
     v = leak_vars(etc, tmp_path)
     return {
         "role": "config_leak_scan",
@@ -2641,8 +2646,13 @@ def test_config_leak_scan_health_fails_on_a_file_it_could_not_scan_unless_accept
     r, tmp_path = first
     etc = first.setup["etc"]
     assert r.returncode != 0, r.stdout + r.stderr
-    assert f"not scanned: {etc}/app/huge.conf (larger than 5 MB)" in r.stdout
-    v = dict(first.setup["v"], config_leak_scan_unscanned_accepted=[f"{etc}/app/*.conf"])
+    assert f"{etc}/app/huge.conf (larger than 5 MB)" in r.stdout
+    assert (
+        f"{etc}/.git (never scanned; if that is known and accepted, add {etc}/.git to "
+        "config_leak_scan_unscanned_accepted (its history stays unchecked))" in r.stdout
+    )
+    accepted = [f"{etc}/app/*.conf", f"{etc}/.git"]
+    v = dict(first.setup["v"], config_leak_scan_unscanned_accepted=accepted)
     ok = run_role(tmp_path, "config_leak_scan", "health", v)
     assert ok.returncode == 0, ok.stdout + ok.stderr
 
@@ -2685,6 +2695,11 @@ def _first(tmp_path):
     forged = Path(f"{etc}/x\n{etc}/ssh")
     forged.mkdir(parents=True)
     (forged / "ssh_host_ed25519_key").write_text(PEM)
+    # names that read as the scanner's own line: one as a hit of an accepted key, one as a binary
+    posing = etc / "ssh" / "ssh_host_a_key:1: [x]"
+    posing.mkdir(parents=True)
+    (posing / "creds").write_text(PEM)
+    (etc / "y: [not-scanned] binary z" / ".git").mkdir(parents=True)
     v = leak_vars(etc, tmp_path)
     return {
         "role": "config_leak_scan",
@@ -2700,12 +2715,13 @@ def test_config_leak_scan_a_crafted_file_name_cannot_pass_as_an_accepted_path(fi
     etc = first.setup["etc"]
     assert r.returncode == 0, r.stdout + r.stderr
     report = json.loads((tmp_path / "state" / "report.json").read_text())
-    assert report["hits"] == [
-        {
-            "path": f"{etc}/x\\n{etc}/ssh/ssh_host_ed25519_key",
-            "line": 1,
-            "pattern": "private-key-block",
-        }
+    pem = {"line": 1, "pattern": "private-key-block"}
+    assert sorted(report["hits"], key=lambda h: h["path"]) == [
+        {"path": f"{etc}/ssh/ssh_host_a_key:1: \\x5bx]/creds", **pem},
+        {"path": f"{etc}/x\\n{etc}/ssh/ssh_host_ed25519_key", **pem},
+    ]
+    assert report["unscanned"] == [
+        {"path": f"{etc}/y: \\x5bnot-scanned] binary z/.git", "reason": "named .git, never scanned"}
     ]
 
 
