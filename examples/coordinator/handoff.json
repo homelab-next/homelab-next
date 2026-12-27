@@ -41,7 +41,7 @@
       },
       "ledger_keys": {
         "type": "array",
-        "maxItems": 20,
+        "maxItems": 10,
         "items": {
           "type": "string",
           "maxLength": 64,
@@ -50,7 +50,7 @@
       },
       "report_digests": {
         "type": "array",
-        "maxItems": 20,
+        "maxItems": 10,
         "items": {"type": "string", "maxLength": 71, "pattern": "^sha256:[0-9a-f]{64}$"}
       }
     }

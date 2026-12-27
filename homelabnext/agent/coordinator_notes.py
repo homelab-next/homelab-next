@@ -8,6 +8,7 @@ only names a pattern its pack showed; its words stand in no request, only the di
 A pattern is one kind of kept exception of one profile, :data:`PATTERN_THRESHOLD` times or more.
 It is **due** in the cycle whose new entries take it to the threshold: the entries learned before
 the last cycle were fewer. So the next cycle does not show it again, and nothing is stored for it.
+It can be due twice when the clock went back, or when a rollup took entries away and new ones came.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ __all__ = [
 PATTERN_THRESHOLD = 3
 #: the most patterns a cycle shows, and the most keys one of them names
 PATTERN_MAX = 5
+#: the most patterns past those that the journal note names; the rest it counts
+UNSHOWN_MAX = 20
 _BY_STATUS = {
     "failed": "repeated-failure",
     "timeout": "repeated-timeout",
@@ -97,7 +100,7 @@ def lessons(
             f"- entries: {p['count']}",
             f"- reader's report: {report_digest}",
             *(f"- ledger key: {k}" for k in p["keys"]),
-            *(f"- report digest: {d}" for d in cited["report_digests"]),
+            f"- report digests: {len(cited['report_digests'])}, in provenance.inputs",
         ]
         out.append((slug, {"note": note, "body": "\n".join(body) + "\n", "slug": slug}))
     return out
@@ -116,7 +119,8 @@ def journal(
     shown once only, so a report that made the reader pass over it must not make it vanish."""
     at = cited["at"]
     due = [(p, p in cited["patterns"]) for p in cited["due"]]
-    missed = sum(not named for _, named in due) + cited["unshown"]
+    unshown = cited["unshown"]
+    missed = sum(not named for _, named in due) + len(unshown)
     asked = [
         f"dispatch {r['params']['agent_key']}" if r["action"] == "agent.job.submit" else ""
         for r in requests
@@ -148,8 +152,12 @@ def journal(
             + ("proposed" if named else "NOT proposed: " + " ".join(p["keys"]))
             for p, named in due
         ),
-        *([f"- {cited['unshown']} more did not fit the pack"] if cited["unshown"] else []),
-        *([] if due or cited["unshown"] else ["none"]),
+        *(
+            f"- {p['kind']}, {p['profile']}, {p['count']} entries: NOT shown to the reader"
+            for p in unshown[:UNSHOWN_MAX]
+        ),
+        *([f"- {len(unshown) - UNSHOWN_MAX} more"] if len(unshown) > UNSHOWN_MAX else []),
+        *([] if due or unshown else ["none"]),
         "",
         "## Requests",
         *([f"- {r['action']} {r['request_id']}" for r in requests] or ["none"]),

@@ -800,7 +800,7 @@ def assemble_pack(
             "at": ledger.at,
             "keys": sorted(keys.union(*(p["keys"] for p in patterns))),
             "patterns": patterns,
-            "patterns_unshown": ledger.patterns_due - len(patterns),
+            "patterns_unshown": [dict(p) for p in ledger.patterns_due if p not in patterns],
             "digests": sorted(d for d in ledger.digests if d in shown),
         }
     if denied_inputs or denied_knowledge or memory_left_out:

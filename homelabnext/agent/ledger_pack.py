@@ -65,8 +65,8 @@ class Rendered:
     at: str
     #: each due pattern and the line that shows it
     patterns: tuple[tuple[Mapping[str, Any], str], ...] = ()
-    #: how many are due, those past the most a cycle shows included
-    patterns_due: int = 0
+    #: every due pattern, those past the most a cycle shows included
+    patterns_due: tuple[Mapping[str, Any], ...] = ()
 
 
 def _when(t: datetime, name: str) -> str:
@@ -186,12 +186,12 @@ def render(
     ]
     if behind:
         head.append("the clock is behind the last cycle's time: everything counts as changed")
+    known = {"-", *profiles}
+    due = [{**p, "profile": p["profile"] if p["profile"] in known else "unknown"} for p in due]
     patterns = []
     for p in due[:PATTERN_MAX]:
-        who = p["profile"] if p["profile"] in {"-", *profiles} else "unknown"
-        line = f"pattern kind={p['kind']} profile={who} count={p['count']} keys: "
-        line += " ".join(p["keys"]) + " ."
-        patterns.append(({**p, "profile": who}, line))
+        line = f"pattern kind={p['kind']} profile={p['profile']} count={p['count']} keys: "
+        patterns.append((p, line + " ".join(p["keys"]) + " ."))
     head += [line for _, line in patterns]
     if len(due) > PATTERN_MAX:
         head.append(f"patterns left out: {len(due) - PATTERN_MAX}")
@@ -242,5 +242,5 @@ def render(
         unknown_profiles=unknown,
         at=present,
         patterns=tuple(patterns),
-        patterns_due=len(due),
+        patterns_due=tuple(due),
     )

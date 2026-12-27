@@ -19,7 +19,7 @@ from homelabnext import paths
 from homelabnext.agent import assemble_pack, ledger
 from homelabnext.agent.access import session_problems
 from homelabnext.agent.compiler import PartsLibrary, compile_profile, verify_profile
-from homelabnext.agent.coordinator_notes import journal
+from homelabnext.agent.coordinator_notes import journal, lessons
 from homelabnext.agent.errors import AgentError, ReaderViolation
 from homelabnext.agent.handoff import (
     Handoff,
@@ -640,16 +640,49 @@ def test_a_due_pattern_that_did_not_fit_is_counted_in_the_note(reader, actor):
     entries = ledger.entries(_cancelled(reader, 1, 2, 3), reader)
     rendered = dataclasses.replace(_rendered(entries), patterns=())
     pack, pack_hash = _pack(reader, rendered)
-    assert pack["ledger"]["patterns_unshown"] == 1
+    assert [p["kind"] for p in pack["ledger"]["patterns_unshown"]] == [PATTERN]
     got = _accept(_decl(), _report(pack_hash, dispatch=False), pack, pack_hash, reader, actor)
     text = requests_of(got)[-1]["params"]["content"]
-    assert "- 1 more did not fit the pack" in text and "not proposed: 1." in text
+    assert f"- {PATTERN}, -, 3 entries: NOT shown to the reader" in text
+    assert "not proposed: 1." in text
+
+
+def test_the_most_a_cycle_can_ask_for_fits_the_actors_prompt():
+    decl = _decl()
+    most = decl["output_schema"]["properties"]
+    keys = [
+        f"warm-task-{uid(n)}"[:64].ljust(64, "x") for n in range(most["ledger_keys"]["maxItems"])
+    ]
+    patterns = [
+        {
+            "kind": "repeated-failure",
+            "profile": f"profile:{'p' * 40}-{n}",
+            "count": 99,
+            "keys": keys[:5],
+        }
+        for n in range(most["patterns"]["maxItems"])
+    ]
+    digests = [digest(n) for n in range(most["report_digests"]["maxItems"])]
+    cited = {"at": STAMP, "ledger_keys": keys, "report_digests": digests, "patterns": patterns,
+             "due": patterns, "unshown": []}  # fmt: skip
+    asked = [
+        {"action": "proposal.file", "request_id": "ho-" + "0" * 40, "params": params}
+        for _, params in lessons(cited, digest(99), "profile:coordinator-actor")
+    ]
+    asked.append({"action": "agent.job.submit", "request_id": "ho-" + "0" * 40,
+                  "params": decl["actions"][0]["params"] | {"agent_key": "a" * 64}})  # fmt: skip
+    note = journal(cited, digest(99), "red", asked)
+    asked.append({"action": "finding.write", "request_id": "ho-" + "0" * 40, "params": note})
+    prompt = yaml.safe_load((EXAMPLE / "coordinator-actor.prompt.yml").read_text())
+    (slot,) = [s for s in prompt["slots"] if s["name"] == "requests"]
+    size = len(json.dumps(asked))
+    assert size <= slot["max_chars"] <= prompt["budget_chars"] - 1000, size
 
 
 @pytest.mark.parametrize("agent_key", ["a" * 300, "x\ny"], ids=["too-long", "two-lines"])
 def test_the_summary_line_always_passes_the_rules(agent_key):
     cited = {"at": STAMP, "ledger_keys": [], "report_digests": [], "patterns": [], "due": [],
-             "unshown": 10**6}  # fmt: skip
+             "unshown": []}  # fmt: skip
     asked = [{"action": "agent.job.submit", "request_id": "r", "params": {"agent_key": agent_key}}]
     for requests, word in ((asked, "made 1 requests"), ([], "asked for nothing")):
         content = journal(cited, digest(1), "red", requests)["content"]

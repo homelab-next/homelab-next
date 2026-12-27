@@ -3,7 +3,7 @@ id: coordinator-actor-real
 version: 1
 description: Act on one accepted handoff output.
 persona: persona:coordinator-actor
-budget_chars: 12000
+budget_chars: 18000
 system: |
   You are the coordinator's actor in {{ lab-name }}. You read no reports.
 instructions: |
@@ -17,5 +17,5 @@ slots:
   - name: requests
     trust: untrusted
     description: The requests code built, as a list of action and params.
-    max_chars: 9000
+    max_chars: 16000
     example: '[{"action":"agent.job.submit","params":{"agent_key":"core-staff-scorecard"}}]'
