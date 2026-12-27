@@ -126,6 +126,9 @@ rows:
       - target: orchestrator/internal/gateway:FuzzJSONScan
         covers:
           - orchestrator/internal/gateway/jsonscan.go:topLevel
+      - target: orchestrator/internal/gateway:FuzzNamesModel
+        covers:
+          - orchestrator/internal/gateway/replymodel.go:namesModel
       - target: orchestrator/internal/gateway:FuzzSSE
         covers:
           - orchestrator/internal/gateway/sse.go:newSSEReaderSize
