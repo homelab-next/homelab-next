@@ -153,6 +153,16 @@ is not guaranteed to give the same digest; the pin is the digest the operator bu
 | `restore` | one script, two passes, run as root. **Check** (nothing written): the source and each file opened without following a link, owned by root or the container's user and writable by no one else; a listing naming exactly `usage.jsonl`; a single-link regular file of the listed size, sha256 and line count whose every line is a record. **Apply** (gateway stopped): staged beside the live file, hashed again, renamed into place as the container's user (0600); the gateway is started again whatever happened |
 | `upgrade` | refuses a target not pinned by tag and digest, with the tag `latest`, or from another repository, then records the bump (`compose_app` upgrade) |
 
+## The prompt check
+
+A request for a role that leaves the lab is checked for secrets, private addresses and raw logs
+before it is sent ([how](../../docs/llm-gateway.md#the-prompt-check-on-model-requests)). It enforces
+without any setting. `gateway_prompt_check` changes it (`mode: observe`, `denylist`, `allow`,
+`max_bytes`). `gateway_prompt_check_operator_uids` (for example `[0]`) keeps refused prompts under
+`<data root>/prompts/held`, in clear, and lets those users release one:
+`hnx prompt-check release <sha256> --by NAME --settings <data root>/config/prompt-check.json`.
+Both need an image built from a commit that has the check.
+
 ## Using it in a site
 
 The overlay carries every real value ([selection](../../docs/modules/selection.md),

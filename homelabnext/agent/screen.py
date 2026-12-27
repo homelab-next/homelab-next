@@ -465,8 +465,11 @@ class Screener:
         redact_private_ips: bool = True,
         denylist: Iterable[str] | None = None,
         types: Iterable[str] | None = None,
+        private_ips_only: bool = False,
     ) -> None:
         self.redact_private_ips = bool(redact_private_ips)
+        #: report no public address at all (the prompt check: what must not leave the lab)
+        self.private_ips_only = bool(private_ips_only)
         lines = list(denylist or [])
         self._deny = [rx for _, rx in shapes.compile_denylist(lines)]
         self.denylist_terms = len(self._deny)
@@ -589,6 +592,8 @@ class Screener:
             if all(g.isalpha() for g in groups):
                 return  # Foo::Bar, dead::beef style text
         if not self.redact_private_ips and _private(addr):
+            return
+        if self.private_ips_only and not _private(addr):
             return
         add("ip", m.start(), m.end(), str(addr))
 

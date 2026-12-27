@@ -884,3 +884,46 @@ def test_main_refuses_a_container_address_that_is_not_a_host_of_the_pinned_netwo
     r, _ = main(tmp_path, **over)
     assert r.returncode != 0
     assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def test_a_site_that_sets_nothing_gets_the_built_in_prompt_check(tmp_path):
+    r, _ = main(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "-prompt-check" not in compose(tmp_path)["services"]["gateway"]["command"]
+    assert not (tmp_path / "data" / "config" / "prompt-check.json").exists()
+    assert not (tmp_path / "data" / "prompts").exists()
+
+
+def test_the_prompt_check_settings_reach_the_container(tmp_path):
+    r, v = main(
+        tmp_path,
+        gateway_prompt_check={"mode": "observe", "denylist": ["amber-orchard"]},
+        gateway_prompt_check_operator_uids=[os.getuid()],
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    svc = compose(tmp_path)["services"]["gateway"]
+    cmd = svc["command"]
+    assert cmd[cmd.index("-prompt-check") + 1] == "/etc/llm-gateway/prompt-check.json"
+    held, release = f"{tmp_path}/data/prompts/held", f"{tmp_path}/data/prompts/release"
+    assert svc["volumes"][2:] == [f"{held}:{held}", f"{release}:{release}:ro"]
+    config = tmp_path / "data" / "config" / "prompt-check.json"
+    assert json.loads(config.read_text()) == {
+        "mode": "observe",
+        "denylist": ["amber-orchard"],
+        "hold_dir": held,
+        "release_dir": release,
+        "operator_uids": [os.getuid()],
+    }
+    assert oct(config.stat().st_mode & 0o777) == "0o640" and "amber-orchard" not in r.stdout
+    assert oct(Path(held).stat().st_mode & 0o777) == "0o700"
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+@pytest.mark.parametrize(
+    "bad", [{"mode": "off"}, {"hold_dir": "/tmp/elsewhere"}, {"mdoe": "observe"}]
+)
+def test_main_refuses_prompt_check_settings_it_does_not_take(tmp_path, bad):
+    r, _ = main(tmp_path, gateway_prompt_check=bad)
+    assert r.returncode != 0
+    assert not (tmp_path / "data" / "config" / "prompt-check.json").exists()

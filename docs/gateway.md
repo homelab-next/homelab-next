@@ -75,6 +75,7 @@ build/bin/llm-gateway -config gateway.json -check
 | `-reserve-tokens` | `4096` | output tokens a call reserves on token and cost limits when neither its `max_tokens` nor the role's `max_context_tokens` bounds it |
 | `-tls-cert`, `-tls-key` | none | serve TLS |
 | `-allow-plaintext` | off | allow a non-loopback listen without TLS. Bearer tokens and prompts then cross that segment in clear: use it only behind the lab's TLS edge on a trusted segment |
+| `-prompt-check` | none (built-in: enforce) | settings file of the [prompt check](llm-gateway.md#the-prompt-check-on-model-requests) on roles that leave the lab |
 | `-upstream-proxy` | none | an http(s) proxy for **cloud** deployments only |
 | `-conformance` | off | serve a config rendered with `"conformance_only": true` (a test rendering); loopback listen only |
 | `-check` | off | load config and environment, report, exit |
@@ -151,7 +152,8 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   consumes no limit and writes no usage record (refusals are logged at most once a second).
 - **Evaluation order** (ADR-0038 decision 4, with R15 and R16): auth (401), in-flight caps (429
   `concurrency_limited`), body and exact `model` match (400), key scope (403 `model_not_allowed`),
-  TLP (403 `tlp_refused`), a reservation larger than a whole max (400
+  TLP (403 `tlp_refused`), on a role that leaves the lab the
+  [prompt check](llm-gateway.md#the-prompt-check-on-model-requests) (403 `prompt_refused`), a reservation larger than a whole max (400
   `reservation_exceeds_limit`), key limit then role limit (429). A refused request
   consumes no limit. `model` is matched byte for byte, and a role outside the key is refused,
   never substituted.

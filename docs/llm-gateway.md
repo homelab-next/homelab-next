@@ -1,6 +1,6 @@
 ---
-summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, the locality rule, TLP labels on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:c0031224f90d3cb8
+summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
+summary_of: outline:sha256:17e2d3c51c634972
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -226,8 +226,48 @@ a request's label. So the rule is also held where no gateway code is needed:
   rule and is its call site (ADR-0038 decision 5).
 
 What this does not do: a gateway judges the label a caller claims, so a caller that mislabels its
-context is bounded only by its key's ceiling (decision 11's higher-of rule). The egress content
-checks of decision 13 on gateway requests are a later step.
+context is bounded only by its key's ceiling (decision 11's higher-of rule). The content of a
+request is checked next.
+
+## The prompt check on model requests
+
+A request for a role that leaves the lab has its text checked after the TLP admission and before any
+limit is used or anything is sent ([ADR-0061](adr/0061-ai-answers-are-grounded-checked-before-they-leave-and-name-their-source.md)
+decisions 4 to 9). A role that stays in the lab is not read at all. The rule is the one of
+`hnx prompt-check` ([the classes](modules/egress.md#prompt-check-model-requests)), written again in
+Go (`orchestrator/internal/promptegress`); both pass
+`conformance/fixtures/prompt_egress_vectors.json`.
+
+**What is read.** The body as it would be sent (on `/v1/messages`, after translation), before
+credential masking: every name and value at any depth, so system and developer text, messages,
+content parts, names, tool definitions, tool results, tool call arguments (JSON inside a string is
+decoded), `stop`, and any field the gateway does not know. The raw-log count looks at string values
+only. Not judged as prompt text: the `model` alias (it must equal a configured role) and the
+protocol's own `role` and `type` words. Not read: HTTP headers (the gateway forwards none of the
+caller's) and fields the Messages translation drops (they are not sent).
+
+**Refused whatever it says:** content that is not text (image, audio or file parts, a base64
+`data:` URL, embedding input given as token numbers), invalid UTF-8 and a lone `\u` surrogate
+(`unscannable`); a repeated key in any object or nesting over 64 levels (`call-shape`); a body over
+`max_bytes` (default 1,000,000 bytes, `unscannable`); a fault or a check over 30 s (`error`).
+
+**The answer** is 403 `permission_error`, code `prompt_refused`, with the class names and the
+SHA-256 of the body, and nothing that was found. It uses no limit and no other role answers instead.
+Each decision on a leaving role is one log line (`prompt check`: request id, caller, role, verdict,
+classes with counts, digest, size, rule version), never text.
+
+**Settings** are `-prompt-check FILE`, the same JSON file `hnx prompt-check` reads. Without the flag
+the built-in settings apply: `enforce`, nothing held. A file that cannot be used stops the gateway.
+`mode: observe` logs what it would refuse and sends it (credentials are still masked). A `re:`
+deny-list term that uses `\b`, look-arounds or back references is refused at start.
+
+**Holding and release** work as for the guard. With `hold_dir`, a refused body is kept (0600, in
+clear; the newest `hold_max_items`). With `release_dir` and `operator_uids` too, an operator runs
+`hnx prompt-check held`, `show` and `release <sha256> --by NAME` with `--settings` on that file; the
+same bytes then pass once. The gateway still masks credentials in what it sends. `call-shape` and
+`error` cannot be released. The module sets this up with `gateway_prompt_check_operator_uids`.
+
+The check costs about 0.5 to 1.5 s for 1 MB of text on a server CPU, and grows with size.
 
 ## Lab-in-a-box
 

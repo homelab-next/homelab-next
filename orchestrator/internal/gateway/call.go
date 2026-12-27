@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gatewaytag"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
 
 // call is one model request on its way through admission and routing.
@@ -30,14 +32,18 @@ type call struct {
 	includeUsage bool
 	tlpFields    []string
 	tag          *string
-	bodyBytes    int          // the request body's size: the input estimate (ADR-0038 R16)
-	res          *Reservation // what admission reserved on the limit windows
-	refused      bool         // refused at admission (scope, TLP, limit): an aggregated record
-	called       bool         // a request was sent to some deployment
-	unsupported  *apiError    // the first deployment that could not take the request said why
-	urlParts     *string      // urlPart, computed once
-	discarded    []spent      // attempts whose 2xx reply the gateway threw away
-	masked       int          // credential values masked in the request body (never the values)
+	bodyBytes    int // the request body's size: the input estimate (ADR-0038 R16)
+	// raw is the body as posted and data as it will be sent (the same bytes but on the Messages
+	// route), before masking: what the prompt check reads. Set for a role that leaves the lab only.
+	raw, data   []byte
+	ctx         context.Context // the caller's request
+	res         *Reservation    // what admission reserved on the limit windows
+	refused     bool            // refused at admission (scope, TLP, limit): an aggregated record
+	called      bool            // a request was sent to some deployment
+	unsupported *apiError       // the first deployment that could not take the request said why
+	urlParts    *string         // urlPart, computed once
+	discarded   []spent         // attempts whose 2xx reply the gateway threw away
+	masked      int             // credential values masked in the request body (never the values)
 
 	// outcome, for the usage record
 	status     int
@@ -80,7 +86,8 @@ func (u tokenUsage) total() int {
 }
 
 // modelCall runs the contract's evaluation order (ADR-0038 d4): auth (done by the caller), body and exact
-// model (400), key scope (403), TLP (403), key then role limit (429), routing. Every decision
+// model (400), key scope (403), TLP (403), the prompt check on a role that leaves the lab (403,
+// ADR-0061), key then role limit (429), routing. Every decision
 // past the 400 step writes one usage record (ADR-0038 d6).
 func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, kind string) {
 	s.modelCallWith(w, r, c, kind, nil)
@@ -118,6 +125,7 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 		_ = http.NewResponseController(w).Flush()
 		s.record(cl)
 	}()
+	cl.ctx = r.Context()
 	if err := s.admit(cl); err != nil {
 		cl.status, cl.errorCode, cl.refused = err.status, err.code, true
 		err.write(w)
@@ -129,7 +137,8 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 // parseCall is the 400 step: the body is a JSON object whose model names a role of this kind
 // byte for byte, stream is a boolean, and X-HNX-Tag (optional, one field) is a tag.
 func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, kind string, xlate func([]byte) ([]byte, *apiError)) (*call, *apiError) {
-	body, size, apiErr := readBody(w, r, xlate)
+	body, raw, data, apiErr := readBody(w, r, xlate)
+	size := len(data)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -153,6 +162,9 @@ func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 	}
 	cl := &call{id: newRequestID(), start: s.now(), caller: c, kind: kind, alias: model, role: role,
 		body: body, bodyBytes: size, tlpFields: r.Header.Values("X-HNX-TLP"), masked: masked}
+	if role.LeavesLab {
+		cl.raw, cl.data = raw, data
+	}
 	if masked > 0 {
 		// the count only, never a value
 		s.log.Info("credentials masked", "request_id", cl.id, "caller", c.alias(), "model", model, "masked", masked)
@@ -200,8 +212,9 @@ func (s *Server) parseCall(w http.ResponseWriter, r *http.Request, c *caller, ki
 	return cl, nil
 }
 
-// admit applies scope, TLP and limits, in that order; only a request that passes all of them is
-// counted. A TLP refusal of the requested role is final: it never leads to a fallback (ADR-0038 d5).
+// admit applies scope, TLP, the prompt check and limits, in that order; only a request that passes
+// all of them is counted. A TLP or prompt refusal of the requested role is final: it never leads to
+// a fallback (ADR-0038 d5, ADR-0061 d6).
 func (s *Server) admit(cl *call) *apiError {
 	c, role := cl.caller, cl.role
 	switch {
@@ -216,6 +229,14 @@ func (s *Server) admit(cl *call) *apiError {
 	if !a.Allowed {
 		return tlpRefused(cl.alias, a, role.ceiling)
 	}
+	var check *promptDecision
+	if role.LeavesLab {
+		d := s.checkPrompt(cl.ctx, cl)
+		if d.verdict.Verdict == promptegress.Refused && d.release == nil {
+			return s.refusePrompt(cl, d)
+		}
+		check = &d
+	}
 	est := s.estimate(cl, role)
 	if scope, limit, over := s.limits.Exceeds(cl.keyAlias(), cl.alias, est); over {
 		return reservationTooLarge(scope, limit, cl.alias, est)
@@ -223,6 +244,20 @@ func (s *Server) admit(cl *call) *apiError {
 	res, scope, after, ok := s.limits.Admit(cl.keyAlias(), cl.alias, est)
 	if !ok {
 		return rateLimited(scope, after)
+	}
+	if check != nil {
+		// a release is used only by a call that is about to be sent, and by one call only
+		switch {
+		case check.release == nil:
+			s.logPrompt(cl, *check, check.verdict.Verdict)
+		case check.release.Spend():
+			s.logPrompt(cl, *check, promptegress.Allowed, "release_id", check.release.ID, "released_by", check.release.By)
+		default:
+			s.limits.Cancel(res)
+			check.ignored = "no-marker"
+			return s.refusePrompt(cl, *check)
+		}
+		cl.raw, cl.data = nil, nil
 	}
 	cl.res = res
 	return nil
@@ -542,26 +577,29 @@ func (s *Server) tlpAdmit(cl *call, role *Role) Admission {
 	return Admit(role.ceiling, role.LeavesLab, cl.caller.sender(), cl.tlpFields)
 }
 
-func readBody(w http.ResponseWriter, r *http.Request, xlate func([]byte) ([]byte, *apiError)) (map[string]json.RawMessage, int, *apiError) {
+// readBody reads and decodes the body. raw is the bytes posted, data the OpenAI body they stand
+// for (raw itself without xlate).
+func readBody(w http.ResponseWriter, r *http.Request, xlate func([]byte) ([]byte, *apiError)) (body map[string]json.RawMessage, raw, data []byte, _ *apiError) {
 	if r.ContentLength > MaxBodyBytes {
-		return nil, 0, errTooLarge
+		return nil, nil, nil, errTooLarge
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		return nil, 0, errTooLarge
+		return nil, nil, nil, errTooLarge
 	}
 	if err != nil {
-		return nil, 0, badRequest("invalid_request", "the request body could not be read")
+		return nil, nil, nil, badRequest("invalid_request", "the request body could not be read")
 	}
+	raw = data
 	if xlate != nil {
 		var xerr *apiError
 		if data, xerr = xlate(data); xerr != nil {
-			return nil, 0, xerr
+			return nil, nil, nil, xerr
 		}
 	}
 	body, apiErr := decodeBody(data)
-	return body, len(data), apiErr
+	return body, raw, data, apiErr
 }
 
 // decodeBody reads the body's top-level object key by key. A key given twice is refused (the

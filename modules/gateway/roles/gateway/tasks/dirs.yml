@@ -17,3 +17,21 @@
   loop_control:
     label: "{{ item.path }}"
   tags: [backup, export, restore]
+
+# the held prompts are the container's to write and hold what was refused, in clear; releases are the
+# operator's to write, and the container only reads them
+- name: Create the prompt check's hold and release folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ gateway_data_root }}/prompts", owner: "{{ gateway_owner }}", group: "{{ gateway_group }}", mode: "0750"}
+    - {path: "{{ gateway_prompt_check_hold_dir }}", owner: "{{ gateway_uid | int }}", group: "{{ gateway_gid | int }}", mode: "0700"}
+    - {path: "{{ gateway_prompt_check_release_dir }}", owner: "{{ gateway_owner }}", group: "{{ gateway_group }}", mode: "0755"}
+  loop_control:
+    label: "{{ item.path }}"
+  when: gateway_prompt_check_operator_uids | length > 0
+  tags: [backup, export, restore]

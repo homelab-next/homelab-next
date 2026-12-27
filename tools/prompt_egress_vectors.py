@@ -3,11 +3,11 @@
 # hnx-script:
 #   id: prompt-egress-vectors
 #   kind: check
-#   purpose: Write the shared test vectors of the prompt check, or fail when the file, this table and the rule disagree.
+#   purpose: Write the shared test vectors of the prompt check and the gateway's folding table, or fail when they, this table and the rule disagree.
 #   owner: maintainers
 #   trigger: [make:gates]
-#   inputs: the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress
-#   outputs: the vectors file (--write); one line per disagreement (--check)
+#   inputs: the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress; Python's Unicode tables
+#   outputs: the vectors file and orchestrator/internal/promptegress/fold.json (--write); one line per disagreement (--check)
 #   input_args: [--file]
 #   exit:
 #     "0": written, or the file, the table and the rule agree
@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,9 +42,18 @@ sys.path.insert(0, str(ROOT))
 from homelabnext import prompt_egress as pe  # noqa: E402
 
 FIXTURE = ROOT / "conformance" / "fixtures" / "prompt_egress_vectors.json"
+#: the gateway's copy of the tables the screener folds text with (Go has no NFKC of its own)
+FOLD = ROOT / "orchestrator" / "internal" / "promptegress" / "fold.json"
 
 
-def _v(cls: str, name: str, refused: bool, prompt: list[str] | bytes, **settings) -> dict:
+def _v(
+    cls: str,
+    name: str,
+    refused: bool,
+    prompt: list[str] | bytes,
+    found: tuple[str, ...] = (),
+    **settings,
+) -> dict:
     out: dict = {"name": name, "class": cls}
     if isinstance(prompt, bytes):
         out["hex"] = prompt.hex()
@@ -52,7 +62,7 @@ def _v(cls: str, name: str, refused: bool, prompt: list[str] | bytes, **settings
     if settings:
         out["settings"] = settings
     out["verdict"] = pe.REFUSED if refused else pe.ALLOWED
-    out["classes"] = [cls] if refused else []
+    out["classes"] = sorted(found or (cls,)) if refused else []
     return out
 
 
@@ -147,6 +157,163 @@ VECTORS = (
     _v("unscannable", "one byte over the bound", True, ["abcdefghi"], max_bytes=8),
     _v("unscannable", "exactly the bound", False, ["abcdefgh"], max_bytes=8),
     _v("unscannable", "UTF-8 beyond ASCII", False, ["caf\u00e9 \u2014 \u6771\u4eac\n"]),
+    # where the two languages' regular expressions, Unicode tables and decoders differ
+    _v("unscannable", "a surrogate written as bytes", True, b"a\xed\xa0\x80b"),
+    _v("secret", "a dotless i in the key word", True, ["ap\u0131_key=", "Zq8xK2mVp9Lr4Tn\n"]),
+    _v("secret", "a long s in the key word", True, ["pa\u017f\u017fword: ", "Zq8xK2mVp9\n"]),
+    _v("secret", "a Kelvin sign in the key word", True, ["to\u212aen=", "Zq8xK2mVp9\n"]),
+    _v("secret", "no-break spaces round the sign", True, ["password\u00a0=\u00a0", "Zq8xK2mVp9\n"]),
+    _v("secret", "a vertical tab after the key", True, ["pass", "word:\u000b", "Zq8xK2mVp9\n"]),
+    _v(
+        "secret",
+        "a full-width key and sign",
+        True,
+        ["\uff50\uff41\uff53\uff53word\uff1d", "Zq8xK2mVp9\n"],
+    ),
+    _v("secret", "a quoted value with spaces", True, ['db_password = "', 'two words here"\n']),
+    _v(
+        "secret",
+        "a quoted value inside encoded text",
+        True,
+        ['{\\"pass', 'word\\": \\"', 'ab cd\\"}\n'],
+    ),
+    _v(
+        "secret",
+        "a key with no value but its length",
+        False,
+        ["password_len", "gth=12 max_tok", "ens=4096\n"],
+    ),
+    _v(
+        "secret",
+        "a placeholder value",
+        False,
+        ["password=${DB_PASSWORD} token=<token> api_key=null\n"],
+    ),
+    _v("secret", "a word that only contains pass", False, ["bypass=enabled compass: north\n"]),
+    _v("secret", "a password flag", True, ["run --pass", "word 'open sesame' now\n"]),
+    _v(
+        "secret", "a password in a URL", True, ["redis://:", "Zq8xK2mVp9", "@cache.example.com/0\n"]
+    ),
+    _v("secret", "a cookie header", True, ["Cookie: sid=", "Zq8xK2mVp9\n"]),
+    _v("secret", "a password said in prose", True, ["the password is ", "Zq8xK2mVp9.\n"]),
+    _v(
+        "secret", "prose about a changed password", False, ["the password was changed yesterday.\n"]
+    ),
+    _v("secret", "an escape that stays literal", False, ["pass\\u0077ord=", "Zq8xK2mVp9\n"]),
+    _v(
+        "token",
+        "a token cut by a zero-width space",
+        True,
+        ["gh", "p_Ab1Cd2Ef3Gh4Ij5Kl6", "\u200b", "Mn7Op8Qr9St0Uv1Wx2\n"],
+    ),
+    _v(
+        "token",
+        "a token glued to a letter of another script",
+        True,
+        ["\u7528\u6237AK", "IAQ7WXM3RT5YKP2NBV\u5df2\n"],
+    ),
+    _v("token", "an authorization header", True, ["Authorization: Bear", "er abc.def-ghi\n"]),
+    _v(
+        "token",
+        "a token given as a password is a token only",
+        True,
+        ["password=gh", "p_Ab1Cd2Ef3Gh4Ij", "5Kl6Mn7Op8Qr9St0Uv1Wx2\n"],
+    ),
+    _v(
+        "denylist",
+        "a term in another case and with other separators",
+        True,
+        ["see Amber_Orchard today\n"],
+        denylist=["amber-orchard"],
+    ),
+    _v(
+        "denylist",
+        "a term inside a longer word",
+        False,
+        ["the hamberorchards grow\n"],
+        denylist=["amber-orchard"],
+    ),
+    _v("denylist", "a term outside ASCII", True, ["CAF\u00c9 NORD\n"], denylist=["caf\u00e9 nord"]),
+    _v("denylist", "a term with a dotted capital I", True, ["m\u0130rage\n"], denylist=["mirage"]),
+    _v(
+        "denylist",
+        "a regex term over non-ASCII digits and spaces",
+        True,
+        ["unit\u3000\u0664\u0662\n"],
+        denylist=["re:unit\\s\\d{2}"],
+    ),
+    _v(
+        "denylist",
+        "a regex term that does not match",
+        False,
+        ["unit seven\n"],
+        denylist=["re:unit\\s\\d{2}"],
+    ),
+    _v(
+        "private-address",
+        "a full-width address",
+        True,
+        ["host \uff11\uff10.20", ".30.40\n"],
+    ),
+    _v(
+        "private-address",
+        "an address beside one that folds into a public one",
+        True,
+        ["10", ".0.0.1 and \u00b2::", "1\n"],
+    ),
+    _v("private-address", "an address after a superscript digit", True, ["\u00b210", ".0.0.1\n"]),
+    _v(
+        "secret",
+        "a colon that is the value said in prose",
+        True,
+        ["the password is : ", "-----x, y\n"],
+    ),
+    _v(
+        "private-address",
+        "an IPv4 address inside IPv6",
+        True,
+        ["from ::ff", "ff:192", ".168.1", ".9\n"],
+    ),
+    _v("private-address", "a link-local IPv6 address", True, ["on fe80", "::1%eth0\n"]),
+    _v(
+        "private-address",
+        "a version number",
+        False,
+        ["version 10", ".2.3", ".4 and v10", ".0.0.1\n"],
+    ),
+    _v(
+        "private-address",
+        "padded octets and names with colons",
+        False,
+        ["10", ".01.02.03 Foo::Bar dead::beef\n"],
+    ),
+    _v(
+        "private-address",
+        "an address the site allows",
+        False,
+        ["peer 127", ".0.0", ".1\n"],
+        allow=[".".join(("127", "0", "0", "1"))],
+    ),
+    _v(
+        "raw-log",
+        "syslog lines with non-ASCII digits and spaces",
+        True,
+        ["Mar\u00a0\u0661 10:00:00 host-a sshd closed\n"] * 6,
+    ),
+    _v(
+        "raw-log",
+        "lines dense in key=value",
+        True,
+        ['a=1 b=2 c="x y" d=4\n'] * 6,
+    ),
+    _v("raw-log", "JSON lines with a time", True, ['{"ts": 1, "m": "x"}\r\n'] * 6),
+    _v("raw-log", "three pairs a line", False, ["a=1 b=2 c=3\n"] * 6),
+    _v(
+        "raw-log",
+        "a key glued to a letter outside ASCII is no pair",
+        False,
+        ["\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n"] * 6,
+    ),
 )
 
 
@@ -183,18 +350,54 @@ def render() -> str:
     return json.dumps(doc, indent=2) + "\n"
 
 
+def fold_table() -> dict:
+    """The format characters (dropped) and every other non-ASCII character NFKC changes, from
+    this Python's Unicode tables."""
+    ranges: list[list[int]] = []
+    nfkc: dict[str, str] = {}
+    for code in range(0x80, sys.maxunicode + 1):
+        char = chr(code)
+        category = unicodedata.category(char)
+        if category == "Cf":
+            if ranges and ranges[-1][1] == code - 1:
+                ranges[-1][1] = code
+            else:
+                ranges.append([code, code])
+        elif category != "Cs" and (to := unicodedata.normalize("NFKC", char)) != char:
+            nfkc[f"{code:x}"] = to
+    return {"unidata_version": unicodedata.unidata_version, "format": ranges, "nfkc": nfkc}
+
+
+def fold_problems(path: Path) -> list[str]:
+    """The committed table must agree with this Python's: whole with the same Unicode version,
+    else on every character this Python folds that the table also names (Unicode only adds)."""
+    try:
+        have = json.loads(path.read_text(encoding="utf-8"))
+        want = fold_table()
+        if have["unidata_version"] == want["unidata_version"]:
+            same = have == want
+        else:
+            same = all(have["nfkc"].get(k, v) == v for k, v in want["nfkc"].items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return [f"{path.name} cannot be read ({type(exc).__name__})"]
+    return [] if same else [f"{path.name} is not this Python's table: run with --write"]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     how = ap.add_mutually_exclusive_group(required=True)
-    how.add_argument("--write", action="store_true", help="write the vectors file")
+    how.add_argument("--write", action="store_true", help="write the vectors file and the table")
     how.add_argument("--check", action="store_true", help="fail when anything disagrees")
     ap.add_argument("--file", type=Path, default=FIXTURE, help="the vectors file")
+    ap.add_argument("--fold", type=Path, default=FOLD, help="the folding table")
     args = ap.parse_args(argv)
 
     problems = disagreements(VECTORS)
     if args.write:
         if not problems:
             args.file.write_text(render(), encoding="utf-8")
+            table = json.dumps(fold_table(), separators=(",", ":"), sort_keys=True)
+            args.fold.write_text(table + "\n", encoding="utf-8")
     else:
         try:
             text = args.file.read_text(encoding="utf-8")
@@ -204,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
             problems.append(f"{args.file.name} cannot be read ({type(exc).__name__})")
         if text != render():
             problems.append(f"{args.file.name} is not what this tool writes: run with --write")
+        problems += fold_problems(args.fold)
     for line in problems:
         print(f"prompt-egress-vectors: {line}", file=sys.stderr)
     return 1 if problems else 0

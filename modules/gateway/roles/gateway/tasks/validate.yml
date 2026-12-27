@@ -44,12 +44,18 @@
       - gateway_key_refs_extra is sequence and gateway_key_refs_extra is not string
       - gateway_key_refs_extra | reject('string') | list | length == 0
       - gateway_key_refs_extra | reject('match', gateway_ref_pattern) | list | length == 0
+      - gateway_prompt_check is mapping
+      - gateway_prompt_check.keys() | difference(gateway_prompt_check_keys) | list | length == 0
+      - gateway_prompt_check.mode | default('enforce') in ['enforce', 'observe']
+      - gateway_prompt_check_operator_uids is sequence and gateway_prompt_check_operator_uids is not string
+      - gateway_prompt_check_operator_uids | reject('match', '^[0-9]+\Z') | list | length == 0
     fail_msg: >-
       gateway: gateway_container_address needs gateway_network_subnet (the address is a host of it); a registry id, an image pinned by tag and digest (never latest), the guest's IPv4
       address to publish on (not all interfaces), a port, a container uid and gid of 1000 or more,
       absolute canonical directories, an absolute spec path and (when given) the spec's checkout root as one, positive limits (per key at most the
       total), a duration like 120s and a memory limit like 512m, host names for the allowed cloud
-      hosts and the refused hosts (no scheme or path), and secret: references
+      hosts and the refused hosts (no scheme or path), secret: references, a prompt check mapping of
+      mode (enforce or observe) and the settings listed in defaults, and numeric operator user ids
   tags: [health, backup, restore, export, upgrade, readiness]
 
 - name: Judge the pinned network subnet with compose_app's rules

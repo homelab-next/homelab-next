@@ -261,6 +261,542 @@
       ],
       "verdict": "allowed",
       "classes": []
+    },
+    {
+      "name": "a surrogate written as bytes",
+      "class": "unscannable",
+      "hex": "61eda08062",
+      "verdict": "refused",
+      "classes": [
+        "unscannable"
+      ]
+    },
+    {
+      "name": "a dotless i in the key word",
+      "class": "secret",
+      "parts": [
+        "ap\u0131_key=",
+        "Zq8xK2mVp9Lr4Tn\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a long s in the key word",
+      "class": "secret",
+      "parts": [
+        "pa\u017f\u017fword: ",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a Kelvin sign in the key word",
+      "class": "secret",
+      "parts": [
+        "to\u212aen=",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "no-break spaces round the sign",
+      "class": "secret",
+      "parts": [
+        "password\u00a0=\u00a0",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a vertical tab after the key",
+      "class": "secret",
+      "parts": [
+        "pass",
+        "word:\u000b",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a full-width key and sign",
+      "class": "secret",
+      "parts": [
+        "\uff50\uff41\uff53\uff53word\uff1d",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a quoted value with spaces",
+      "class": "secret",
+      "parts": [
+        "db_password = \"",
+        "two words here\"\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a quoted value inside encoded text",
+      "class": "secret",
+      "parts": [
+        "{\\\"pass",
+        "word\\\": \\\"",
+        "ab cd\\\"}\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a key with no value but its length",
+      "class": "secret",
+      "parts": [
+        "password_len",
+        "gth=12 max_tok",
+        "ens=4096\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a placeholder value",
+      "class": "secret",
+      "parts": [
+        "password=${DB_PASSWORD} token=<token> api_key=null\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a word that only contains pass",
+      "class": "secret",
+      "parts": [
+        "bypass=enabled compass: north\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a password flag",
+      "class": "secret",
+      "parts": [
+        "run --pass",
+        "word 'open sesame' now\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a password in a URL",
+      "class": "secret",
+      "parts": [
+        "redis://:",
+        "Zq8xK2mVp9",
+        "@cache.example.com/0\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a cookie header",
+      "class": "secret",
+      "parts": [
+        "Cookie: sid=",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "a password said in prose",
+      "class": "secret",
+      "parts": [
+        "the password is ",
+        "Zq8xK2mVp9.\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "prose about a changed password",
+      "class": "secret",
+      "parts": [
+        "the password was changed yesterday.\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "an escape that stays literal",
+      "class": "secret",
+      "parts": [
+        "pass\\u0077ord=",
+        "Zq8xK2mVp9\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a token cut by a zero-width space",
+      "class": "token",
+      "parts": [
+        "gh",
+        "p_Ab1Cd2Ef3Gh4Ij5Kl6",
+        "\u200b",
+        "Mn7Op8Qr9St0Uv1Wx2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
+      "name": "a token glued to a letter of another script",
+      "class": "token",
+      "parts": [
+        "\u7528\u6237AK",
+        "IAQ7WXM3RT5YKP2NBV\u5df2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
+      "name": "an authorization header",
+      "class": "token",
+      "parts": [
+        "Authorization: Bear",
+        "er abc.def-ghi\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
+      "name": "a token given as a password is a token only",
+      "class": "token",
+      "parts": [
+        "password=gh",
+        "p_Ab1Cd2Ef3Gh4Ij",
+        "5Kl6Mn7Op8Qr9St0Uv1Wx2\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "token"
+      ]
+    },
+    {
+      "name": "a term in another case and with other separators",
+      "class": "denylist",
+      "parts": [
+        "see Amber_Orchard today\n"
+      ],
+      "settings": {
+        "denylist": [
+          "amber-orchard"
+        ]
+      },
+      "verdict": "refused",
+      "classes": [
+        "denylist"
+      ]
+    },
+    {
+      "name": "a term inside a longer word",
+      "class": "denylist",
+      "parts": [
+        "the hamberorchards grow\n"
+      ],
+      "settings": {
+        "denylist": [
+          "amber-orchard"
+        ]
+      },
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a term outside ASCII",
+      "class": "denylist",
+      "parts": [
+        "CAF\u00c9 NORD\n"
+      ],
+      "settings": {
+        "denylist": [
+          "caf\u00e9 nord"
+        ]
+      },
+      "verdict": "refused",
+      "classes": [
+        "denylist"
+      ]
+    },
+    {
+      "name": "a term with a dotted capital I",
+      "class": "denylist",
+      "parts": [
+        "m\u0130rage\n"
+      ],
+      "settings": {
+        "denylist": [
+          "mirage"
+        ]
+      },
+      "verdict": "refused",
+      "classes": [
+        "denylist"
+      ]
+    },
+    {
+      "name": "a regex term over non-ASCII digits and spaces",
+      "class": "denylist",
+      "parts": [
+        "unit\u3000\u0664\u0662\n"
+      ],
+      "settings": {
+        "denylist": [
+          "re:unit\\s\\d{2}"
+        ]
+      },
+      "verdict": "refused",
+      "classes": [
+        "denylist"
+      ]
+    },
+    {
+      "name": "a regex term that does not match",
+      "class": "denylist",
+      "parts": [
+        "unit seven\n"
+      ],
+      "settings": {
+        "denylist": [
+          "re:unit\\s\\d{2}"
+        ]
+      },
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a full-width address",
+      "class": "private-address",
+      "parts": [
+        "host \uff11\uff10.20",
+        ".30.40\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "an address beside one that folds into a public one",
+      "class": "private-address",
+      "parts": [
+        "10",
+        ".0.0.1 and \u00b2::",
+        "1\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "an address after a superscript digit",
+      "class": "private-address",
+      "parts": [
+        "\u00b210",
+        ".0.0.1\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "a colon that is the value said in prose",
+      "class": "secret",
+      "parts": [
+        "the password is : ",
+        "-----x, y\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "secret"
+      ]
+    },
+    {
+      "name": "an IPv4 address inside IPv6",
+      "class": "private-address",
+      "parts": [
+        "from ::ff",
+        "ff:192",
+        ".168.1",
+        ".9\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "a link-local IPv6 address",
+      "class": "private-address",
+      "parts": [
+        "on fe80",
+        "::1%eth0\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "private-address"
+      ]
+    },
+    {
+      "name": "a version number",
+      "class": "private-address",
+      "parts": [
+        "version 10",
+        ".2.3",
+        ".4 and v10",
+        ".0.0.1\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "padded octets and names with colons",
+      "class": "private-address",
+      "parts": [
+        "10",
+        ".01.02.03 Foo::Bar dead::beef\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "an address the site allows",
+      "class": "private-address",
+      "parts": [
+        "peer 127",
+        ".0.0",
+        ".1\n"
+      ],
+      "settings": {
+        "allow": [
+          "127.0.0.1"
+        ]
+      },
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "syslog lines with non-ASCII digits and spaces",
+      "class": "raw-log",
+      "parts": [
+        "Mar\u00a0\u0661 10:00:00 host-a sshd closed\n",
+        "Mar\u00a0\u0661 10:00:00 host-a sshd closed\n",
+        "Mar\u00a0\u0661 10:00:00 host-a sshd closed\n",
+        "Mar\u00a0\u0661 10:00:00 host-a sshd closed\n",
+        "Mar\u00a0\u0661 10:00:00 host-a sshd closed\n",
+        "Mar\u00a0\u0661 10:00:00 host-a sshd closed\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "raw-log"
+      ]
+    },
+    {
+      "name": "lines dense in key=value",
+      "class": "raw-log",
+      "parts": [
+        "a=1 b=2 c=\"x y\" d=4\n",
+        "a=1 b=2 c=\"x y\" d=4\n",
+        "a=1 b=2 c=\"x y\" d=4\n",
+        "a=1 b=2 c=\"x y\" d=4\n",
+        "a=1 b=2 c=\"x y\" d=4\n",
+        "a=1 b=2 c=\"x y\" d=4\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "raw-log"
+      ]
+    },
+    {
+      "name": "JSON lines with a time",
+      "class": "raw-log",
+      "parts": [
+        "{\"ts\": 1, \"m\": \"x\"}\r\n",
+        "{\"ts\": 1, \"m\": \"x\"}\r\n",
+        "{\"ts\": 1, \"m\": \"x\"}\r\n",
+        "{\"ts\": 1, \"m\": \"x\"}\r\n",
+        "{\"ts\": 1, \"m\": \"x\"}\r\n",
+        "{\"ts\": 1, \"m\": \"x\"}\r\n"
+      ],
+      "verdict": "refused",
+      "classes": [
+        "raw-log"
+      ]
+    },
+    {
+      "name": "three pairs a line",
+      "class": "raw-log",
+      "parts": [
+        "a=1 b=2 c=3\n",
+        "a=1 b=2 c=3\n",
+        "a=1 b=2 c=3\n",
+        "a=1 b=2 c=3\n",
+        "a=1 b=2 c=3\n",
+        "a=1 b=2 c=3\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
+    },
+    {
+      "name": "a key glued to a letter outside ASCII is no pair",
+      "class": "raw-log",
+      "parts": [
+        "\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n",
+        "\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n",
+        "\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n",
+        "\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n",
+        "\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n",
+        "\u00e9a=1 \u00e9b=2 \u00e9c=3 \u00e9d=4\n"
+      ],
+      "verdict": "allowed",
+      "classes": []
     }
   ]
 }

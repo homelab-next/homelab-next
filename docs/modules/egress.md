@@ -218,8 +218,8 @@ class or `unscannable` as `<hold_dir>/<sha256>` (0600). A release needs `release
 ids, writable by no other, naming that digest; its used marker is written before the client starts.
 `call-shape` and `error` are never released. The marker is the guard account's own, so "one use"
 does not hold against a hostile job ([cti-pipeline's
-settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). Not built: a notice of a
-refusal, and the gateway door (Go), which waits for the first cloud binding.
+settings](../../modules/cti-pipeline/README.md#releasing-a-held-prompt)). The gateway applies the
+same rule to roles that leave the lab ([LLM gateway](../llm-gateway.md#the-prompt-check-on-model-requests)). Not built: a notice of a refusal.
 
 ### Developer follow-ups
 

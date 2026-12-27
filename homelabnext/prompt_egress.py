@@ -269,15 +269,12 @@ def _detect_screen(text: str, settings: Settings, starts: list[int]) -> Hits:
 
 
 def _detect_private_address(text: str, settings: Settings, starts: list[int]) -> Hits:
-    every = Screener(types=["ip"], redact_private_ips=True).find(text)
-    public = {
-        (s, e) for s, e, _t, _v in Screener(types=["ip"], redact_private_ips=False).find(text)
-    }
+    # private addresses only, before spans are merged: the folded view of "<superscript 2>::1" is
+    # a public address, and must not cancel the private one in the text as given
+    found = Screener(types=["ip"], private_ips_only=True).find(text)
     allow = set(settings.allow)
     lines = [
-        _line_of(starts, s)
-        for s, e, _t, v in every
-        if (s, e) not in public and text[s:e] not in allow and v not in allow
+        _line_of(starts, s) for s, e, _t, v in found if text[s:e] not in allow and v not in allow
     ]
     return {"private-address": lines} if lines else {}
 

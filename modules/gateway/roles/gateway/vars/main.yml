@@ -6,6 +6,19 @@ gateway_container_config_dir: /etc/llm-gateway
 gateway_container_state_dir: /var/lib/llm-gateway
 gateway_container_port: 4100
 gateway_config_file: gateway.json
+gateway_prompt_check_file: prompt-check.json
+gateway_prompt_check_keys: [mode, max_bytes, raw_log_max_lines, raw_log_max_share, raw_log_share_min_lines, denylist, allow, hold_max_items]
+# the hold and release folders are mounted at their host paths, so one settings file serves the
+# gateway and the operator's "hnx prompt-check" commands on the guest
+gateway_prompt_check_hold_dir: "{{ gateway_data_root }}/prompts/held"
+gateway_prompt_check_release_dir: "{{ gateway_data_root }}/prompts/release"
+gateway_prompt_check_on: "{{ gateway_prompt_check | length > 0 or gateway_prompt_check_operator_uids | length > 0 }}"
+gateway_prompt_check_settings: >-
+  {{ gateway_prompt_check
+     | combine({'hold_dir': gateway_prompt_check_hold_dir,
+                'release_dir': gateway_prompt_check_release_dir,
+                'operator_uids': gateway_prompt_check_operator_uids}
+               if gateway_prompt_check_operator_uids | length > 0 else {}) }}
 gateway_usage_file: usage.jsonl
 gateway_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
 # a caller's or the admin's key: what the gateway accepts (32 bytes or more) in the characters a
