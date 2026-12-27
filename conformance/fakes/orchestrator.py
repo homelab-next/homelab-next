@@ -880,8 +880,9 @@ class PortableOrchestrator(TreePortable, FakeOrchestrator):
                 "wanted": False,
                 "backend": None,
             }
-            if key is not None:
-                keys[(row["name"], key)] = run_id
+            if not isinstance(key, str) or not key or (row["name"], key) in keys:
+                raise ValueError("every run has a key of its own")
+            keys[(row["name"], key)] = run_id
         if len(runs) != fleet["runs"]:
             raise ValueError("runs.jsonl does not hold as many runs as fleet.json says")
         submitted = int(fleet["submitted"])

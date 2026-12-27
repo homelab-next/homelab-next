@@ -143,9 +143,11 @@ That is every message it keeps, in order with its `msg_id`, and every durable co
 its subject and `max_deliver`, what it has still to get with the attempts made, and its
 dead letters.  A delivery not yet settled at the export is delivered again after the import,
 as after a consumer's restart; one that had no attempt left is a dead letter.  `import_`
-makes the bus hold what the export holds, except that no dead letter runs again: a message that
-says the same (subject, data and `msg_id`) as one a durable has dead-lettered in the store
-is a dead letter of that durable, whatever its number.  A message acked since the export is
+makes the bus hold what the export holds, except that no dead letter runs again: a message a
+durable has dead-lettered in the store stays one of its dead letters.  Where the export holds
+another message under that number, or none, one export message that says the same (subject,
+data and `msg_id`) takes its place, one for one: an equal message that did not fail is
+still delivered.  A message acked since the export is
 delivered again, as at-least-once delivery allows: stop consumers before the last export.
 Running it twice changes nothing more.
 It verifies the whole tree first and raises

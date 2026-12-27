@@ -325,6 +325,11 @@ _EXPORT_SCHEMA = "homelabnext.idp-export/1"
 _EXPORT_FILE = "idp.sealed"
 
 
+#: what ``revoke`` keeps of a token it cannot verify: an id of this form, and so many at most
+_UNVERIFIED_ID = re.compile(r"[A-Za-z0-9._~-]{1,128}")
+MAX_UNVERIFIED = 1000
+
+
 class PortableIdentityProvider(TreePortable, FakeIdentityProvider):
     """The identity fake with ``json`` export/import: one file, sealed for a named recipient,
     holding the signing key and the revoked token ids.  Each instance has its own key.
@@ -345,6 +350,7 @@ class PortableIdentityProvider(TreePortable, FakeIdentityProvider):
         sealer: Any = None,
     ) -> None:
         super().__init__(key or secrets.token_bytes(32), clock)
+        self._unverified: set[str] = set()
         self._sealer = sealer if sealer is not None else ToySealer()
 
     def _token_id(self) -> str:
@@ -354,11 +360,16 @@ class PortableIdentityProvider(TreePortable, FakeIdentityProvider):
         """A token this provider cannot verify yet, issued by the one it is to import, is
         remembered by the id it claims."""
         try:
-            jti = self._decode(token)["jti"]
+            self._revoked.add(self._decode(token)["jti"])
+            return
         except InvalidToken:
             jti = self._claimed_id(token)
-        if jti:
-            self._revoked.add(jti)
+        if not jti or jti in self._revoked:
+            return
+        if len(self._unverified) >= MAX_UNVERIFIED:
+            raise ValueError("not revoked: too many tokens that cannot be verified are held")
+        self._unverified.add(jti)
+        self._revoked.add(jti)
 
     def _claimed_id(self, token):
         """The id a token of this form says it has, unverified, or None."""
@@ -367,9 +378,9 @@ class PortableIdentityProvider(TreePortable, FakeIdentityProvider):
             return None
         try:
             jti = self._parse(parts[1]).get("jti")
-        except (InvalidToken, AttributeError):
+        except (InvalidToken, AttributeError, RecursionError):
             return None
-        return jti if isinstance(jti, str) else None
+        return jti if isinstance(jti, str) and _UNVERIFIED_ID.fullmatch(jti) else None
 
     def revoked_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._revoked))

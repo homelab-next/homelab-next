@@ -144,7 +144,9 @@ key in place of the held one: where the two differ, tokens issued with the held 
 verify.  Where a store's key was changed on purpose, to end every token of the old one, do not
 import an export that holds the old key: those tokens would verify again, and this contract
 cannot see why a key changed.  A revocation made in the new provider before the import holds
-too: `revoke` keeps the id of a token it cannot verify yet.  Sealing hides an export but
+too: `revoke` keeps the id of a token it cannot verify yet.  Only a short plain id is kept,
+and only so many: when full, `revoke` of another such token is refused with ValueError,
+and nothing already held is dropped.  Sealing hides an export but
 proves no origin: anyone with the public key can seal one, so import an `idp` export only
 from a source you trust.  It verifies the whole tree first and raises
 `homelabnext.modules.importcheck.ImportRefused`, having changed nothing.

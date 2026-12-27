@@ -1449,7 +1449,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "5b0f002c64630997d075bfe9b288fc79c442e42b90d6d1ee3eec072d615d92ca",
+          "suite_digest": "12b847250248f25fc7fe3db4c571f5aedf3fd8ef655d43ba92baf66e458663c5",
           "closure": [
             "conformance.fakes.orchestrator",
             "conformance.fakes.portable_defects",

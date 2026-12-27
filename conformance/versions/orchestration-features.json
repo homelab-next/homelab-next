@@ -1335,7 +1335,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "75923bd9c640d0bdb56e9e14c2193a5c457123fc998c94f9d312c47f99949e4c",
+          "suite_digest": "d38b68c14c07489483e05681413fd70d48fd903adc56210801f7430e16e3a774",
           "closure": [
             "conformance.fakes.orchestrator",
             "conformance.fakes.portable_defects",

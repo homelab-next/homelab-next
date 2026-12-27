@@ -4,13 +4,14 @@ refuse a malformed export without changing anything."""
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from pathlib import Path
 
 import pytest
 
-from conformance.fakes import portable
+from conformance.fakes import identity, portable
 from conformance.fakes.detection_target import PortableDetectionTarget
 from conformance.fakes.dns_zone import PortableDnsZone
 from conformance.fakes.event_bus import PortableEventBus
@@ -537,3 +538,98 @@ def test_no_order_of_export_change_and_import_runs_a_dead_letter_again(
             assert not got, "a dead letter runs again"
             if exported != "absent":
                 assert [d.data for d in _worker(target).dead_letters()] == [b"run me"]
+
+
+@pytest.mark.parametrize("same", [True, False])
+@pytest.mark.parametrize("export_after_failure", [False, True])
+@pytest.mark.parametrize("twin_after_failure", [False, True])
+def test_of_two_equal_messages_only_the_failed_one_stays_dead(
+    tmp_path, twin_after_failure, export_after_failure, same
+):
+    def fail_the_first(bus, twin_first):
+        _worker(bus)
+        bus.publish("a.job", b"run me")
+        if twin_first:
+            bus.publish("a.job", b"run me")
+        yield
+        _worker(bus).fetch(1)[0].term()
+        yield
+
+    source = PortableEventBus()
+    target = source if same else PortableEventBus()
+    steps = fail_the_first(source, not twin_after_failure)
+    next(steps)
+    exported = not export_after_failure
+    if exported:
+        source.export(tmp_path, "jsonl")
+    if same or export_after_failure:
+        next(steps)
+    if same and twin_after_failure:
+        source.publish("a.job", b"run me")
+    if not exported:
+        source.export(tmp_path, "jsonl")
+    if not same:
+        for n in range(3):
+            target.publish("b.filler", bytes([n]))
+        there = fail_the_first(target, not twin_after_failure)
+        next(there), next(there)
+        if twin_after_failure:
+            target.publish("a.job", b"run me")
+    manifest = build_manifest(tmp_path, "events", "jsonl")
+    copies = (tmp_path / "messages.jsonl").read_bytes().count(b"\n")
+    for _ in range(2):
+        target.import_(tmp_path, manifest)
+        got = _worker(target).fetch(10)
+        assert len([d for d in got if d.subject == "a.job"]) == copies - 1
+        assert len(_worker(target).dead_letters()) == 1
+
+
+@pytest.mark.parametrize("claimed", ["x" * 129, "x" * 5_000_000, "\ud800", "a b", "", 7, None])
+def test_an_unverifiable_token_with_a_strange_id_is_not_kept(tmp_path, claimed):
+    other, p = PortableIdentityProvider(), PortableIdentityProvider()
+    head, _, sig = other.issue("u", ["read"], 60).split(".")
+    body = base64.urlsafe_b64encode(json.dumps({"jti": claimed}).encode()).decode().rstrip("=")
+    p.revoke(f"{head}.{body}.{sig}")
+    assert p.revoked_ids() == ()
+    p.export(tmp_path, "json", recipient=p.export_recipient())
+
+
+def test_revoking_deeply_nested_json_is_not_an_error():
+    p = PortableIdentityProvider()
+    head = p.issue("u", ["read"], 60).split(".")[0]
+    body = base64.urlsafe_b64encode(b"[" * 200_000).decode().rstrip("=")
+    p.revoke(f"{head}.{body}.x")
+    assert p.revoked_ids() == ()
+
+
+def test_unverifiable_revocations_are_bounded_and_none_is_dropped():
+    p = PortableIdentityProvider()
+    tokens = [PortableIdentityProvider().issue("u", ["read"], 60) for _ in range(3)]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(identity, "MAX_UNVERIFIED", 2)
+        p.revoke(tokens[0])
+        p.revoke(tokens[1])
+        held = p.revoked_ids()
+        p.revoke(tokens[0])  # held already: no error
+        with pytest.raises(ValueError, match="not revoked"):
+            p.revoke(tokens[2])
+    assert p.revoked_ids() == held and len(held) == 2
+
+
+@pytest.mark.parametrize("damage", ["two runs under one key", "a run with no key"])
+@pytest.mark.parametrize("state", ["queued", "cancelled"])
+def test_runs_without_a_key_of_their_own_are_refused(tmp_path, state, damage):
+    source, target = PortableOrchestrator(), PortableOrchestrator()
+    source.define("walk", dict)
+    for key in ("a", "b"):
+        run = source.submit("walk", {}, idempotency_key=key)
+        if state == "cancelled":
+            source.cancel(run)
+    source.export(tmp_path, "jsonl")
+    path = tmp_path / "runs.jsonl"
+    rows = [json.loads(x) for x in path.read_text().splitlines()]
+    rows[1]["idempotency_key"] = "a" if damage == "two runs under one key" else None
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    with pytest.raises(ImportRefused):
+        target.import_(tmp_path, build_manifest(tmp_path, "orchestration", "jsonl"))
+    assert target.inventory()["runs"] == []

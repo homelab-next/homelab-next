@@ -112,6 +112,8 @@ def _(store):  # the subject: any implementation of the Protocol
   default.  The look alone is no protection: a contract does not list all a product can hold.  The
   other checks of a suite do write into any store they are given, beside what is there.  A factory
   that cannot make a second such store leaves the two-store checks not proved.
+* **A manifest is not a signature.**  It and an export's index catch damage (a file cut, changed
+  or missing), not a person who rewrites both.
 * Each suite has 6 to 24 checks, at least six of them `must`: one check per clause of the
   Protocol docstring, so a suite says something and a failure names what broke.  The ceiling
   keeps a suite one readable file and a run against a real service short; a contract with more

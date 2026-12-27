@@ -447,30 +447,44 @@ class PortableEventBus(TreePortable, FakeEventBus):
         self._log, self._ids, self._consumers = loaded
 
     def _keep_dead(self, loaded):
-        """No dead letter runs again.  A message of the export that says what a dead letter held
-        here says, whatever its number, is a dead letter of that durable where it was still to be
-        got."""
+        """No dead letter runs again.  A dead letter held here stays one: at its own number where
+        the export holds that message there, else as one export message that says the same, one
+        for one, so that an equal message which did not fail is still got."""
         log, _, consumers = loaded
         for name, c in consumers.items():
             held = self._consumers.get(name)
             if held is None:
                 continue
+            claimed, moved = set(), []
             for seq, attempt in self._durable(held)["dead"]:
                 said = _said(self._log[seq - 1])
-                for msg in [m for m in log if _said(m) == said]:
+                if seq <= len(log) and _said(log[seq - 1]) == said:
+                    claimed.add(seq)
+                    self._dead_letter_again(log, c, log[seq - 1], attempt)
+                else:
+                    moved.append((said, attempt))
+            for said, attempt in moved:
+                free = [m for m in log if m.seq not in claimed and _said(m) == said]
+                if free:
+                    msg = min(free, key=lambda m: (self._standing(c, m), m.seq))
+                    claimed.add(msg.seq)
                     self._dead_letter_again(log, c, msg, attempt)
+
+    def _standing(self, c, msg):
+        """Which equal message takes a dead letter's place first: one the export has dead, then
+        one still to be got, then one acked."""
+        if any(d.seq == msg.seq for d in c._dead):
+            return 0
+        waiting = any(m.seq == msg.seq for m in c._redeliver)
+        return 1 if waiting or c._cursor <= msg.seq else 2
 
     def _dead_letter_again(self, log, c, msg, attempt):
         if any(d.seq == msg.seq for d in c._dead):
             return
-        waiting = any(m.seq == msg.seq for m in c._redeliver)
-        fresh = c._cursor <= msg.seq and subject_matches(c.pattern, msg.subject)
-        if fresh:  # not handed out yet: what is before it stays to be got
-            before = log[c._cursor - 1 : msg.seq - 1]
+        if c._cursor <= msg.seq and subject_matches(c.pattern, msg.subject):
+            before = log[c._cursor - 1 : msg.seq - 1]  # not handed out yet: still to be got
             c._redeliver += [m for m in before if subject_matches(c.pattern, m.subject)]
             c._cursor = msg.seq + 1
-        elif not waiting and any(_said(d) == _said(msg) for d in c._dead):
-            return  # acked at the export, and its dead letter is kept already
         c._redeliver = [m for m in c._redeliver if m.seq != msg.seq]
         c._dead.append(Delivery(msg.seq, msg.subject, msg.data, msg.msg_id, attempt))
 

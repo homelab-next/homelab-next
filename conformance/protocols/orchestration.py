@@ -383,7 +383,9 @@ class OrchestrationPortability(Migratable, Protocol):
 
     A stop that arrives by import does not stop a worker that is already executing, as ``stop``
     would.  A run the store got after the export and has not started is dropped with its key: stop
-    writes before the last export.  Running it twice changes nothing more.
+    writes before the last export.  A new product that has taken a submit of its own can clash
+    with a later import (the same ``run-N``) and is then refused: make the last import before
+    the new product takes submits.  Running it twice changes nothing more.
     It verifies
     the whole tree first and raises ``homelabnext.modules.importcheck.ImportRefused``, having
     changed nothing.
