@@ -10,6 +10,10 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
+    - name: Refuse a target older than the version that runs
+      ansible.builtin.import_tasks: running.yml
+      vars:
+        media_wanted_tag: "{{ media_target_image.split('@')[0].rsplit(':', 1)[1] }}"
     - name: Validate and record the bump (compose_app upgrade)
       ansible.builtin.include_role:
         name: compose_app

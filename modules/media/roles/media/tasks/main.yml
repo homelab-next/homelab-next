@@ -12,27 +12,36 @@
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
-- name: Point the server's transcoding at the tmpfs (encoding.xml)
-  ansible.builtin.include_tasks: encoding.yml
+# before anything edits the config or the new image starts
+- name: Copy the config before a newer server first opens it
+  ansible.builtin.include_tasks: before_newer.yml
 
-- name: Set the realtime monitor of the libraries (options.xml)
-  ansible.builtin.include_tasks: libraries.yml
-  when: media_realtime_monitor != 'keep'
+- name: Configure, render and start
+  block:
+    - name: Point the server's transcoding at the tmpfs (encoding.xml)
+      ansible.builtin.include_tasks: encoding.yml
 
-- name: Render and start the media server
-  ansible.builtin.include_role:
-    name: compose_app
-  vars:
-    compose_app_name: "{{ media_app.compose_app_name }}"
-    compose_app_dir: "{{ media_app.compose_app_dir }}"
-    compose_app_data_dir: "{{ media_app.compose_app_data_dir }}"
-    compose_app_export_dir: "{{ media_app.compose_app_export_dir }}"
-    compose_app_owner: "{{ media_app.compose_app_owner }}"
-    compose_app_group: "{{ media_app.compose_app_group }}"
-    compose_app_start: "{{ media_app.compose_app_start }}"
-    compose_app_validate_with_docker: "{{ media_app.compose_app_validate_with_docker }}"
-    compose_app_bind_extra: "{{ media_app.compose_app_bind_extra }}"
-    compose_app_spec: "{{ media_app.compose_app_spec }}"
+    - name: Set the realtime monitor of the libraries (options.xml)
+      ansible.builtin.include_tasks: libraries.yml
+      when: media_realtime_monitor != 'keep'
+
+    - name: Render and start the media server
+      ansible.builtin.include_role:
+        name: compose_app
+      vars:
+        compose_app_name: "{{ media_app.compose_app_name }}"
+        compose_app_dir: "{{ media_app.compose_app_dir }}"
+        compose_app_data_dir: "{{ media_app.compose_app_data_dir }}"
+        compose_app_export_dir: "{{ media_app.compose_app_export_dir }}"
+        compose_app_owner: "{{ media_app.compose_app_owner }}"
+        compose_app_group: "{{ media_app.compose_app_group }}"
+        compose_app_start: "{{ media_app.compose_app_start }}"
+        compose_app_validate_with_docker: "{{ media_app.compose_app_validate_with_docker }}"
+        compose_app_bind_extra: "{{ media_app.compose_app_bind_extra }}"
+        compose_app_spec: "{{ media_app.compose_app_spec }}"
+  rescue:
+    - name: Say how this run leaves the server
+      ansible.builtin.include_tasks: after_copy_failed.yml
 
 - name: The hourly new-file check, installed when it is on and removed when it is not
   ansible.builtin.include_tasks: "{{ 'new_files' if media_health_new_files_hours | int > 0 else 'new_files_remove' }}.yml"

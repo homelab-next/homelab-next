@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Upgrade: validate and record a pinned image bump (media_target_image, tag and digest), export the
-# config first (a newer server migrates its own databases on first start, and cannot be undone by
-# an older one), then converge with the new pin (set media_image to the target in the overlay).
+# Upgrade: validate and record a pinned image bump (media_target_image, tag and digest), then
+# converge with the new pin (set media_image to the target in the overlay). The converge itself
+# copies the config before the new image starts (tasks/before_newer.yml).
 #   ansible-playbook -i <inventory> modules/media/playbooks/upgrade.yml -e media_target_image=<ref>
 - name: Upgrade the media server
   hosts: mod_media_server
@@ -11,10 +11,6 @@
       ansible.builtin.include_role:
         name: media
         tasks_from: upgrade
-    - name: Export the config before the new image opens the databases
-      ansible.builtin.include_role:
-        name: media
-        tasks_from: export
     - name: Converge on the new pin
       ansible.builtin.include_role:
         name: media
