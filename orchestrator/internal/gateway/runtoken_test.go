@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -512,6 +513,9 @@ func TestRunTokenConfigRefusals(t *testing.T) {
 		{"a caller's env", "already used", func(c map[string]any) { c["run_token_keys"] = map[string]any{"k1": "HNX_SECRET_AGENT"} }},
 		{"two kids, one env", "already used", func(c map[string]any) { c["run_token_keys"].(map[string]any)["k2"] = "HNX_SECRET_RUN1" }},
 		{"a date", "is not a date", func(c map[string]any) { c["run_binding_required_from"] = "2026-02-30" }},
+		{"Go's zero date", "is before 2020-01-01", func(c map[string]any) { c["run_binding_required_from"] = "0001-01-01" }},
+		{"an early date", "is before 2020-01-01", func(c map[string]any) { c["run_binding_required_from"] = "2019-12-31" }},
+		{"a provider's env", "already used", func(c map[string]any) { c["run_token_keys"] = map[string]any{"k1": "HNX_SECRET_PROVIDER"} }},
 		{"a null date", "null is not allowed", func(c map[string]any) { c["run_binding_required_from"] = nil }},
 		{"a binding", "is not required, optional or none", func(c map[string]any) {
 			c["keys"].([]any)[0].(map[string]any)["run_binding"] = ""
@@ -548,5 +552,136 @@ func TestRunTokenKeyRefusals(t *testing.T) {
 		} else if value != "" && strings.Contains(err.Error(), value) {
 			t.Errorf("%s: the error holds the value", name)
 		}
+	}
+}
+
+// What differs between two merged refusals is left out, and only two verified ones are verified.
+func TestMergedTraceFields(t *testing.T) {
+	str := func(s string) *string { return &s }
+	a := &TraceFields{TraceID: str(runTraceID), SpanID: str("a1"), ParentSpanID: str(callerSpan), TraceVerified: true}
+	other := *a
+	other.TraceID = str(otherTrace)
+	if m := a.merged(&other); m.TraceID != nil || m.TraceVerified || m.ParentSpanID == nil {
+		t.Errorf("differing trace ids: %+v", m)
+	}
+	other = *a
+	other.ParentSpanID = str("b7ad6b7169203331")
+	if m := a.merged(&other); m.ParentSpanID != nil || m.TraceID == nil || !m.TraceVerified {
+		t.Errorf("differing parent spans: %+v", m)
+	}
+	other = *a
+	other.TraceVerified = false
+	if m := a.merged(&other); m.TraceVerified || m.TraceID == nil {
+		t.Errorf("one of the two unverified: %+v", m)
+	}
+}
+
+// Past the distinct records a key may hold, its refusals fold into one record, whatever their
+// traces: that record claims none of them.
+func TestOverflowRefusalsOfDifferentTraces(t *testing.T) {
+	f := newFixture(t, bound(""))
+	call := func(tag, traceID, span string) {
+		t.Helper()
+		r := f.chat(agentKey, "cloud", "X-HNX-Tag", tag, trace.Header, "00-"+traceID+"-"+span+"-01",
+			trace.RunTokenHeader, f.token(mint{traceID: traceID}))
+		if r.status != http.StatusForbidden {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+	}
+	for i := range MaxHeldRefusalsPerKey {
+		call(fmt.Sprintf("run-%d", i), runTraceID, callerSpan)
+	}
+	call("over-a", runTraceID, callerSpan)
+	call("over-b", otherTrace, "b7ad6b7169203331")
+	for _, rec := range f.records() {
+		if rec["aggregated_overflow"] == true {
+			if rec["count"] != float64(2) || rec["trace_id"] != nil || rec["trace_verified"] != false ||
+				rec["parent_span_id"] != nil {
+				t.Errorf("overflow record %v", rec)
+			}
+			return
+		}
+	}
+	t.Error("no overflow record")
+}
+
+// The calls a stream had made are recorded when it breaks off.
+func TestToolCallsOfABrokenStream(t *testing.T) {
+	f := newFixture(t, bound(""))
+	f.up1.set(func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a"},{"index":1,"id":"b"}]}}]}`+"\n\n")
+	})
+	f.do("POST", "/v1/chat/completions", agentKey, chatBody("chat-a", "stream", true),
+		trace.RunTokenHeader, f.token(mint{}), trace.Header, parentHdr)
+	recs := f.records()
+	if len(recs) != 1 || recs[0]["tool_calls"] != float64(2) || recs[0]["status"] == float64(200) {
+		t.Errorf("records %v", recs)
+	}
+}
+
+// What a stream makes the gateway keep is bounded, and past the bound the count goes on.
+func TestStreamToolSlotsAreBounded(t *testing.T) {
+	var st streamTools
+	for i := range 3 * maxToolSlots {
+		st.see(toolSlot{0, i}, strings.Repeat("x", 100))
+	}
+	if len(st.ids) != maxToolSlots || st.n != 3*maxToolSlots {
+		t.Errorf("%d slots, %d calls", len(st.ids), st.n)
+	}
+	st.see(toolSlot{0, 3*maxToolSlots - 1}, "") // one that is not remembered
+	st.see(toolSlot{0, 0}, "")                  // one that is
+	if st.n != 3*maxToolSlots+1 {
+		t.Errorf("%d calls", st.n)
+	}
+}
+
+// A call that is not bound is not counted, so nothing of its stream is kept.
+func TestUnboundStreamKeepsNoToolSlots(t *testing.T) {
+	chunk := `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]}`
+	for _, run := range []*runTrace{nil, {}} {
+		st := &openAIStream{cl: &call{run: run}}
+		if _, _, ok := st.chunk(chunk); !ok {
+			t.Fatal("chunk refused")
+		}
+		if (st.tools.n == 1) != (run != nil) || (st.tools.ids == nil) != (run == nil) {
+			t.Errorf("run %v: %d calls", run, st.tools.n)
+		}
+	}
+}
+
+// One line a second for each key and code, each with its own count; the end of a burst comes out
+// with the next refusal or at shutdown.
+func TestRunRefusalLog(t *testing.T) {
+	var logs safeBuffer
+	f := newFixtureOpts(t, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&logs, nil)) }, bound("2020-01-01"))
+	lines := func() []string {
+		var out []string
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if i := strings.Index(l, "key="); i >= 0 && strings.Contains(l, "run token") {
+				out = append(out, l[i:])
+			}
+		}
+		return out
+	}
+	for range 100 {
+		f.chat(agentKey, "chat-a")
+	}
+	f.clock.Advance(time.Second)
+	f.chat(localKey, "chat-b")
+	f.chat(localKey, "chat-b")
+	want := []string{
+		"key=agent-a code=run_token_required refused=1",
+		"key=agent-a code=run_token_required refused=99",
+		"key=local-b code=run_token_required refused=1",
+	}
+	if got := lines(); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	f.server.LogPendingRefusals()
+	f.server.LogPendingRefusals()
+	want = append(want, "key=local-b code=run_token_required refused=1")
+	if got := lines(); !slices.Equal(got, want) {
+		t.Errorf("after shutdown got %q, want %q", got, want)
 	}
 }

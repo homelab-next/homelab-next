@@ -48,7 +48,8 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 		done, gone       bool
 		stopReason       string
 		answered         bool
-		toolNames        []string
+		toolNames        nameList
+		toolUses         int
 	)
 	chunk := func(delta map[string]any, finish any) []byte {
 		return mustJSON(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created,
@@ -89,7 +90,8 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 			gone = !r.hold(chunk(map[string]any{"role": "assistant", "content": ""}, nil))
 		case "content_block_start":
 			if ev.ContentBlock.Type == "tool_use" {
-				toolNames = append(toolNames, ev.ContentBlock.Name)
+				toolUses++
+				toolNames.append(ev.ContentBlock.Name)
 			}
 		case "content_block_delta":
 			if ev.Delta.Type != "text_delta" || ev.Delta.Text == "" {
@@ -123,9 +125,9 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 	if !haveUsage {
 		u = estimateUsage(cl, contentBytes)
 	}
-	cl.emitted, cl.names = len(toolNames), toolNames
+	cl.emitted, cl.names = toolUses, toolNames.taken()
 	res := r.end(why, gone || at.callerGone(), u)
 	res.lengthStop = lengthStop(finishReason(stopReason), answered)
-	res.toolCalls = len(toolNames)
+	res.toolCalls = toolUses
 	return res
 }

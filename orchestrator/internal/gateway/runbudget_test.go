@@ -427,6 +427,85 @@ func TestRunBudgetWrapUpViolationEndsWrapUp(t *testing.T) {
 	}
 }
 
+// slots streams one tool call in each of n slots, then extra more deltas of the last one.
+func slots(name string, n, extra int) func(http.ResponseWriter, *http.Request, map[string]any) {
+	return func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := range n + extra {
+			c := map[string]any{"index": i, "id": fmt.Sprint("call-", i), "function": map[string]any{"name": name}}
+			if i >= n {
+				c = map[string]any{"index": n - 1, "function": map[string]any{"arguments": "x"}}
+			}
+			fmt.Fprintf(w, "data: %s\n\n", mustJSON(map[string]any{"choices": []any{
+				map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{c}}}}}))
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}
+}
+
+// Past the bound on remembered slots the count errs upwards: the budget is then spent, never more.
+func TestRunBudgetCountPastTheSlotBoundSpendsTheBudget(t *testing.T) {
+	f := newFixture(t, one()...)
+	f.up1.set(slots("lake.query", maxToolSlots+4, 30))
+	tok := f.budgeted(runTraceID, "agent-a", toolBudget(maxToolSlots+20))
+	served(t, f.ask(tok, "tools", agentTools, "stream", true))
+	f.up1.set(calling())
+	served(t, f.ask(tok, "tools", agentTools))
+	if names, _, _ := f.sentTools(); !slices.Equal(names, []string{"finding.file", "recall.ack"}) {
+		t.Errorf("after a count past the bound: tools %v", names)
+	}
+}
+
+// What one stream makes the gateway remember of names is bounded, and past a bound the names are
+// [""]. (A token cannot list a name past the bound, so a long one is a violation either way.)
+func TestRunBudgetStreamNamesAreBounded(t *testing.T) {
+	var many, grown streamNames
+	for i := range maxToolNames + 50 {
+		many.see(toolSlot{0, i}, "id", "a")
+	}
+	for range 100 {
+		grown.see(toolSlot{0, 0}, "", "ab")
+		grown.see(toolSlot{0, 0}, "", "cd")
+	}
+	for name, sn := range map[string]*streamNames{"slots": &many, "name": &grown} {
+		if !slices.Equal(sn.taken(), []string{""}) || len(sn.ids) > maxToolNames || len(sn.names) > maxToolNames {
+			t.Errorf("%s: %d slots, names %q", name, len(sn.ids), sn.taken())
+		}
+		for _, n := range sn.names {
+			if len(n) > maxToolNameBytes {
+				t.Errorf("%s: a name of %d bytes is kept", name, len(n))
+			}
+		}
+	}
+}
+
+// A wrap-up reply with more calls than the gateway keeps names of is a violation.
+func TestRunBudgetWrapUpNamesPastTheBoundAreAViolation(t *testing.T) {
+	many := int64(10 * maxToolNames)
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprint("stream ", stream), func(t *testing.T) {
+			f := newFixture(t, one()...)
+			if stream {
+				f.up1.set(slots("finding.file", maxToolNames+1, 0))
+			} else {
+				names := make([]string, maxToolNames+1)
+				for i := range names {
+					names[i] = "finding.file"
+				}
+				f.up1.set(calling(names...))
+			}
+			tok := f.budgeted(runTraceID, "agent-a", roomy(func(b *trace.Budgets) {
+				b.MaxToolCalls, b.WrapUpCalls = 0, &many
+			}))
+			served(t, f.ask(tok, "tools", agentTools, "stream", stream))
+			exhausted(t, f.ask(tok, "tools", agentTools), "tool_calls")
+			if rec := f.records()[0]; rec["wrap_up_violation"] != true {
+				t.Errorf("record %v", rec)
+			}
+		})
+	}
+}
+
 // Token budgets keep a reserve back: a call that would eat into it is served in wrap-up.
 func TestRunBudgetReserveIsWrapUp(t *testing.T) {
 	f := newFixture(t, one()...) // the default reserve, 4096

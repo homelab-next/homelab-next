@@ -291,7 +291,9 @@ func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
 		u = estimateUsage(cl, replyContentBytes(last(data, vals["choices"])))
 	}
 	cl.markServed(w)
-	cl.emitted = replyToolCalls(last(data, vals["choices"]))
+	if cl.run != nil { // only a bound call's record says how many
+		cl.emitted = replyToolCalls(last(data, vals["choices"]))
+	}
 	if cl.wrapping() {
 		cl.names = replyToolNames(last(data, vals["choices"]))
 	}

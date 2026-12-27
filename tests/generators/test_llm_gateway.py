@@ -1849,6 +1849,10 @@ def test_the_wrap_up_settings_are_rendered_only_when_the_spec_sets_them(tmp_path
         ({"run_tokens": {**RUN_TOKENS, "wrap_up": 1}}, "all three"),
         ({"run_tokens": {**RUN_TOKENS, "required_from": "2099-02-30"}}, "must be a date"),
         ({"run_tokens": {**RUN_TOKENS, "keys": {}}}, "one kid, or two"),
+        ({"run_tokens": None}, "all three"),
+        ({"run_tokens": {}}, "all three"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "0001-01-01"}}, "or later"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "2019-12-31"}}, "or later"),
         ({"run_tokens": {**RUN_TOKENS, "keys": {"k1": "a-literal"}}}, "secret:<name> reference"),
         (
             {"run_tokens": {**RUN_TOKENS, "keys": {"k1": "secret:llm-gateway/admin-key"}}},

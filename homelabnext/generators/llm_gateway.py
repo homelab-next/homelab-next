@@ -308,12 +308,17 @@ def _wrap_up(raw: Any, problems: list[str]) -> dict[str, int]:
     return out
 
 
-def _run_tokens(raw: Any, problems: list[str]) -> tuple[dict[str, str], str, str]:
+#: the earliest ``required_from`` taken (the gateway refuses an earlier one too)
+MIN_REQUIRED_FROM = datetime.date(2020, 1, 1)
+
+
+def _run_tokens(doc: Mapping[str, Any], problems: list[str]) -> tuple[dict[str, str], str, str]:
     """The ``run_tokens`` block as ``(kid -> secret reference, required_from, profile_keys)``;
-    all empty without one."""
+    all empty without one.  A block that is there and empty is refused, never read as off."""
     off: tuple[dict[str, str], str, str] = ({}, "", "")
-    if raw is None:
+    if "run_tokens" not in doc:
         return off
+    raw = doc["run_tokens"]
     wanted = {"keys", "required_from", "profile_keys"}
     if not isinstance(raw, Mapping) or not wanted <= set(raw) <= wanted | set(WRAP_UP_SETTINGS):
         problems.append(
@@ -339,6 +344,8 @@ def _run_tokens(raw: Any, problems: list[str]) -> tuple[dict[str, str], str, str
     except ValueError:
         problems.append("run_tokens.required_from must be a date, YYYY-MM-DD")
         day = ""
+    if day and datetime.date.fromisoformat(day) < MIN_REQUIRED_FROM:
+        problems.append(f"run_tokens.required_from must be {MIN_REQUIRED_FROM} or later")
     profile = raw["profile_keys"]
     if profile not in ("required", "optional"):
         problems.append(
@@ -748,7 +755,7 @@ def spec_from_dict(
 
     problems += leaves_lab_problems(raw_roles, backends, roles_path)
 
-    run_keys, required_from, profile_binding = _run_tokens(doc.get("run_tokens"), problems)
+    run_keys, required_from, profile_binding = _run_tokens(doc, problems)
     wrap_up = _wrap_up(doc.get("run_tokens"), problems)
 
     local_only: dict[str, str] = {}
@@ -813,7 +820,7 @@ def spec_from_dict(
         if "run_binding" in k and binding not in RUN_BINDINGS:
             problems.append(f"{where}: run_binding must be one of {RUN_BINDINGS}")
             binding = ""
-        if binding and doc.get("run_tokens") is None:
+        if binding and "run_tokens" not in doc:
             problems.append(f"{where}: run_binding needs the run_tokens block")
         for rn in rs:
             if tier == "local-only":

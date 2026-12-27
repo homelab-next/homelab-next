@@ -267,9 +267,7 @@ func (s *Server) admit(cl *call) *apiError {
 		cl.remaining = remaining
 		if refusal != nil {
 			if refusal == errRunBudgetsFull {
-				if n := s.runsFull.count(time.Now()); n > 0 {
-					s.log.Warn("calls refused: the run budget store is full", "refused", n)
-				}
+				s.logRunsFull(s.runsFull.count(s.now(), refusalKind{cl.keyAlias(), refusal.code}))
 			}
 			return refusal
 		}

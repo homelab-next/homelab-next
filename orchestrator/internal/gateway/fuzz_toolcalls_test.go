@@ -69,8 +69,8 @@ func namesOfChoices(choices []json.RawMessage) []string {
 }
 
 // replyToolCallsProperty: on a reply that is a JSON object, the scanner counts the calls the
-// reference finds, and names them in order; past maxToolNames the names hold one that is in no
-// list.
+// reference finds, and names them in order; past the bounds on names they are [""], which is in
+// no list.
 func replyToolCallsProperty(ref toolCallsRef, data []byte) error {
 	vals, _, ok := topLevel(data, "choices")
 	if !ok {
@@ -81,9 +81,9 @@ func replyToolCallsProperty(ref toolCallsRef, data []byte) error {
 	if n := replyToolCalls(choices); n != len(want) {
 		return fmt.Errorf("replyToolCalls(%q) = %d, the reply holds %d", data, n, len(want))
 	}
-	if len(want) > maxToolNames {
-		want = want[:maxToolNames]
-		want[0] = ""
+	long := slices.ContainsFunc(want, func(n string) bool { return len(n) > maxToolNameBytes })
+	if len(want) > maxToolNames || long {
+		want = []string{""}
 	}
 	if got := replyToolNames(choices); !slices.Equal(got, want) {
 		return fmt.Errorf("replyToolNames(%q) = %q, the reply names %q", data, got, want)

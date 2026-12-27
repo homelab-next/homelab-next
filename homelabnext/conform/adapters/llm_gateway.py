@@ -59,7 +59,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from conformance.protocols.inference import BudgetedCall, TracedCall, budget_request
+from conformance.protocols.inference import (
+    TWO_TOOL_CALLS,
+    BudgetedCall,
+    TracedCall,
+    budget_request,
+)
 from homelabnext._http import safe_urlopen
 from homelabnext.orchestration.trace import AUDIENCE_GATEWAY, mint_run_token
 from homelabnext.registry.model import secret_env_name
@@ -325,7 +330,9 @@ class GatewayTarget(OpenAICompat):
         ) as resp:
             return json.loads(resp.read(1 << 20))["requests"]
 
-    def trace_call(self, binding, fields, *, leaving: bool = False) -> TracedCall:
+    def trace_call(
+        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
+    ) -> TracedCall:
         run = self._runs()
         if leaving and self._tlp is None:
             raise AdapterConfigError("feature trace-context needs tlp_model")
@@ -333,7 +340,8 @@ class GatewayTarget(OpenAICompat):
         source = self._usage_source()
         mark = secrets.token_hex(8)
         tag = f"hnx-conform-{mark}"
-        prompt = [{"role": "user", "content": f"Say hello. {tag}"}]
+        ask = f"Look up two things. {TWO_TOOL_CALLS}" if two_tool_calls else "Say hello."
+        prompt = [{"role": "user", "content": f"{ask} {tag}"}]
         start = math.floor(self._clock())
         self._keyed(run.callers[binding][0]).chat_fields(
             model, prompt, [*fields, ("X-HNX-Tag", tag)]

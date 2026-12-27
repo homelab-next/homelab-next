@@ -2,27 +2,47 @@
 
 package gateway
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"hash/maphash"
+)
 
 // The names of a wrap-up reply's tool calls (ADR-0047 decision 7), read only for a call served
 // in wrap-up. How many calls a reply emitted is toolcalls.go's to say.
 
-// maxToolNames bounds the names kept of one reply; past it the reply holds a call without a name,
-// which is in no list.
-const maxToolNames = 128
+// The bounds on the names kept of one reply: how many calls, and how long a name. Past either
+// the names are [""] alone, which is in no wrap-up list, so the reply is a wrap-up violation.
+const (
+	maxToolNames     = 128
+	maxToolNameBytes = 128
+)
+
+// nameList is the names of one reply's tool calls, within those bounds.
+type nameList struct {
+	names []string
+	over  bool
+}
+
+func (l *nameList) append(name string) {
+	if len(l.names) >= maxToolNames || len(name) > maxToolNameBytes {
+		l.over = true
+	}
+	if !l.over {
+		l.names = append(l.names, name)
+	}
+}
+
+func (l *nameList) taken() []string {
+	if l.over {
+		return []string{""}
+	}
+	return l.names
+}
 
 // replyToolNames are the names of the tool calls of a whole OpenAI reply's choices ("" for one
 // without a name), read where replyToolCalls counts them.
 func replyToolNames(choices json.RawMessage) []string {
-	var names []string
-	add := func(name string) {
-		switch {
-		case len(names) < maxToolNames:
-			names = append(names, name)
-		default:
-			names[0] = ""
-		}
-	}
+	var names nameList
 	eachElement(choices, func(choice []byte) {
 		vals, _, ok := topLevel(choice, "message")
 		if !ok {
@@ -40,13 +60,13 @@ func replyToolNames(choices json.RawMessage) []string {
 			if name == "" {
 				name = calledName(members["custom"])
 			}
-			add(name)
+			names.append(name)
 		})
 		if f := last(message, fields["function_call"]); filled(f) {
-			add(calledName(f))
+			names.append(calledName(f))
 		}
 	})
-	return names
+	return names.taken()
 }
 
 // calledName is the name member of a call's function (or custom) object, by its exact key.
@@ -60,11 +80,12 @@ func calledName(raw json.RawMessage) string {
 }
 
 // streamNames keeps the names of a stream's tool calls: one per slot (toolSlot), and one more
-// when a slot is given another id.
+// when a slot is given another id.  It remembers at most maxToolNames slots, each with a hash of
+// its id and a bounded name.
 type streamNames struct {
-	ids   map[toolSlot]string
-	at    map[toolSlot]int // the slot's call in names
-	names []string
+	ids map[toolSlot]uint64
+	at  map[toolSlot]int // the slot's call in the list
+	nameList
 }
 
 func (sn *streamNames) add(choice int, delta map[string]json.RawMessage) {
@@ -90,28 +111,35 @@ func (sn *streamNames) add(choice int, delta map[string]json.RawMessage) {
 // see takes one piece of the call in slot. A name may come in pieces; an engine that repeats the
 // whole name in every piece says it once.
 func (sn *streamNames) see(slot toolSlot, id, name string) {
+	if sn.over {
+		return
+	}
 	if sn.ids == nil {
-		sn.ids, sn.at = map[toolSlot]string{}, map[toolSlot]int{}
+		sn.ids, sn.at = map[toolSlot]uint64{}, map[toolSlot]int{}
+	}
+	var hash uint64
+	if id != "" {
+		hash = max(maphash.String(toolIDSeed, id), 1)
 	}
 	had, seen := sn.ids[slot]
 	switch {
-	case !seen, id != "" && had != "" && id != had:
-		if len(sn.names) >= maxToolNames {
-			sn.names[0] = ""
+	case !seen, hash != 0 && had != 0 && hash != had:
+		n := len(sn.names)
+		if sn.append(name); sn.over {
 			return
 		}
-		sn.at[slot] = len(sn.names)
-		sn.names = append(sn.names, name)
+		sn.at[slot] = n
 	default:
-		if i := sn.at[slot]; name != sn.names[i] && len(sn.names[i]) <= maxToolNameBytes {
+		if i := sn.at[slot]; name != sn.names[i] {
+			if len(sn.names[i])+len(name) > maxToolNameBytes {
+				sn.over = true
+				return
+			}
 			sn.names[i] += name
 		}
-		if id == "" {
+		if hash == 0 {
 			return
 		}
 	}
-	sn.ids[slot] = id
+	sn.ids[slot] = hash
 }
-
-// maxToolNameBytes stops a name that keeps growing: it is longer than any name a token lists.
-const maxToolNameBytes = 128

@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 from conformance.fakes.openai_server import FakeOpenAIServer, Rule, directions, label_rule
 from conformance.protocols.inference import (
     TURN_FIELDS,
+    TWO_TOOL_CALLS,
     BudgetedCall,
     TracedCall,
     budget_request,
@@ -92,6 +93,7 @@ class TlpGatewayServer(FakeOpenAIServer):
     narrows = True
     marks_violation = True
     budgets_unverified = False
+    counts_tool_calls = True
 
     def __init__(
         self,
@@ -248,6 +250,8 @@ class TlpGatewayServer(FakeOpenAIServer):
             sent = (f"00-{trace['trace_id']}-{trace['span_id']}-01",)
         self.upstream_log.append(sent)
         row = dict.fromkeys(TURN_FIELDS) | trace
+        asked = TWO_TOOL_CALLS in json.dumps(self.requests[-1]["body"])
+        row["tool_calls"] = 2 if asked and self.counts_tool_calls else 0
         row |= {"turn_id": f"run-{len(self.turn_log)}", "status": "success",
                 "gateway_tag": headers.get("X-HNX-Tag") or "run-untagged",
                 "started_at": iso(time.time())}  # fmt: skip
@@ -330,11 +334,14 @@ class FakeInferenceClient(OpenAICompat):
     def messages_tlp(self) -> tuple[MessagesClient, str, str]:
         return MessagesClient(self.server.url, key=lambda: SENDER_KEY), CLOUD_ROLE, MODEL
 
-    def trace_call(self, binding, fields, *, leaving: bool = False) -> TracedCall:
+    def trace_call(
+        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
+    ) -> TracedCall:
         client = self.with_key(RUN_KEYS[binding][0])
         turns, upstream = len(self.server.turn_log), len(self.server.upstream_log)
         model = CLOUD_ROLE if leaving else MODEL
-        client.chat_fields(model, [{"role": "user", "content": "Say hello."}], fields)
+        ask = f"Look up two things. {TWO_TOOL_CALLS}" if two_tool_calls else "Say hello."
+        client.chat_fields(model, [{"role": "user", "content": ask}], fields)
         return TracedCall(
             tuple(self.server.upstream_log[upstream:]), tuple(self.server.turn_log[turns:])
         )
@@ -556,3 +563,4 @@ BudgetParallelKeptClient = _trace_mutant("BudgetParallelKept", stops_parallel=Fa
 BudgetToolsKeptClient = _trace_mutant("BudgetToolsKept", narrows=False)
 BudgetViolationIgnoredClient = _trace_mutant("BudgetViolationIgnored", marks_violation=False)
 BudgetUnverifiedClient = _trace_mutant("BudgetUnverified", budgets_unverified=True)
+TraceNoToolCountClient = _trace_mutant("TraceNoToolCount", counts_tool_calls=False)

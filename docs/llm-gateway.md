@@ -153,7 +153,7 @@ before.
 ```yaml
 run_tokens:
   keys: {k1: secret:llm-gateway/run-token-1}   # kid -> secret; two entries during a rotation
-  required_from: 2099-12-31                    # UTC day
+  required_from: 2099-12-31                    # UTC day, 2020-01-01 or later
   profile_keys: optional                       # or required: every agent profile's key
 keys:
   - name: a-service
@@ -178,11 +178,12 @@ and before the body is read or a slot is taken. The listing, usage and metrics r
 | `run_token_mismatch` | 403 | a genuine token for another key, or for another trace id than the request's `traceparent` |
 
 A token only adds refusals: scope, limits, TLP and the prompt check judge an admitted call as
-before. A refusal here writes no usage record; it is logged at most once a second with the key
-alias and the code. The token itself is never logged, recorded or sent on.
+before. A refusal here writes no usage record; it is logged with the key alias, the code and a
+count, at most once a second for each, and what is still counted is written at shutdown. The token itself is never logged, recorded or sent on.
 
 Records of a bound key carry `trace_id`, `span_id`, `parent_span_id`, `trace_verified` and
-`tool_calls` (the tool calls the returned reply emitted). On an `optional` key without a token
+`tool_calls` (the tool calls the returned reply emitted; past 256 calls in one stream the count
+may be higher than what was emitted, never lower). On an `optional` key without a token
 the ids are what the caller's `traceparent` says (null without one) and `trace_verified` is false.
 For a verified call, and only to a deployment with `locality: local`, the gateway sends its own
 fresh `traceparent`; the caller's is never forwarded.

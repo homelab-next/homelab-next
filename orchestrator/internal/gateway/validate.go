@@ -295,6 +295,9 @@ func (c *Config) validateKeys(p *problems) {
 	}
 }
 
+// minRequiredFrom is the earliest run_binding_required_from taken.
+var minRequiredFrom = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // validateRunTokens is the run token part of the contract (ADR-0047 decision 5).
 func (c *Config) validateRunTokens(p *problems) {
 	envs := map[string]string{c.AdminKeyEnv: "admin_key_env"}
@@ -338,6 +341,10 @@ func (c *Config) validateRunTokens(p *problems) {
 		day, err := time.Parse("2006-01-02", *c.RunBindingRequiredFrom)
 		if err != nil {
 			p.add("run_binding_required_from %q is not a date (YYYY-MM-DD)", *c.RunBindingRequiredFrom)
+		} else if day.Before(minRequiredFrom) {
+			// Go's zero time means "no date": nothing near it is taken for one
+			p.add("run_binding_required_from %q is before %s", *c.RunBindingRequiredFrom,
+				minRequiredFrom.Format("2006-01-02"))
 		}
 		c.requiredFrom = day
 	}

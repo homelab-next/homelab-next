@@ -193,18 +193,20 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 		return failed("the reply is not a Messages reply")
 	}
 	var text strings.Builder
-	var toolNames []string // every tool_use block's name
+	var toolNames nameList // every tool_use block's name
+	toolUses := 0
 	for _, b := range m.Content {
 		switch b.Type {
 		case "text":
 			text.WriteString(b.Text)
 		case "tool_use":
-			toolNames = append(toolNames, b.Name)
+			toolUses++
+			toolNames.append(b.Name)
 		}
 	}
 	u := m.Usage.tokens()
 	cl.markServed(w)
-	cl.emitted, cl.names = len(toolNames), toolNames
+	cl.emitted, cl.names = toolUses, toolNames.taken()
 	cl.replying(u)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": m.ID, "object": "chat.completion", "created": s.now().Unix(), "model": cl.alias,
@@ -212,6 +214,6 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 			"message": map[string]any{"role": "assistant", "content": text.String()}}},
 		"usage": openAIUsageObject(u),
 	})
-	return result{answered: true, status: http.StatusOK, usage: u, toolCalls: len(toolNames),
+	return result{answered: true, status: http.StatusOK, usage: u, toolCalls: toolUses,
 		lengthStop: lengthStop(finishReason(m.StopReason), strings.TrimSpace(text.String()) != "")}
 }

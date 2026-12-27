@@ -2,7 +2,10 @@
 
 package gateway
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"hash/maphash"
+)
 
 // How many tool calls a reply emitted (ADR-0047 decision 6): every one, parallel calls and every
 // choice counted.
@@ -47,10 +50,16 @@ func eachElement(array []byte, f func([]byte)) {
 // legacy function_call).
 type toolSlot struct{ choice, index int }
 
+// maxToolSlots bounds what one stream makes the gateway remember: the upstream numbers the calls.
+const maxToolSlots = 256
+
+var toolIDSeed = maphash.MakeSeed()
+
 // streamTools counts the tool calls of an OpenAI stream: one per slot, and one more when a slot
-// is given another id (an engine that numbers every call 0).
+// is given another id (an engine that numbers every call 0). Past maxToolSlots a delta of a slot
+// that is not remembered counts each time: the count errs upwards and never stops.
 type streamTools struct {
-	ids map[toolSlot]string
+	ids map[toolSlot]uint64 // a hash of the slot's id, 0 while it has none
 	n   int
 }
 
@@ -70,16 +79,23 @@ func (st *streamTools) add(choice int, delta map[string]json.RawMessage) {
 
 func (st *streamTools) see(slot toolSlot, id string) {
 	if st.ids == nil {
-		st.ids = map[toolSlot]string{}
+		st.ids = map[toolSlot]uint64{}
+	}
+	var hash uint64
+	if id != "" {
+		hash = max(maphash.String(toolIDSeed, id), 1)
 	}
 	had, seen := st.ids[slot]
 	switch {
 	case !seen:
 		st.n++
-	case id != "" && had != "" && id != had:
-		st.n++
-	case id == "":
+		if len(st.ids) >= maxToolSlots {
+			return
+		}
+	case hash == 0:
 		return
+	case had != 0 && hash != had:
+		st.n++
 	}
-	st.ids[slot] = id
+	st.ids[slot] = hash
 }

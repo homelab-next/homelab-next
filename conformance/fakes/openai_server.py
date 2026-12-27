@@ -136,6 +136,11 @@ MESSAGES_ERROR_TYPES = {
 TOOL_ARGUMENTS = {"city": "Paris"}
 
 
+#: a chat request whose last user message holds this is answered with two tool calls
+#: (``TWO_TOOL_CALLS`` of conformance.protocols.inference; this file runs on its own)
+TWO_TOOL_CALLS = "hnx-two-tool-calls"
+
+
 def _tool_turn(req: dict) -> str | None:
     """The name of the tool a chat request makes the fake call, or None: the first tool, once, while
     the conversation holds no tool result."""
@@ -158,6 +163,8 @@ def directions(req: dict) -> tuple[tuple[str, ...], tuple[int, int] | None]:
     found = dict(_DIRECTION.findall(last))
     calls = tuple(n for n in found.get("calls", "").split(",") if n)
     used = found.get("usage", "").split(",")
+    if TWO_TOOL_CALLS in last:
+        calls = ("lookup", "lookup")
     ok = len(used) == 2 and all(v.isascii() and v.isdigit() and len(v) < 16 for v in used)
     return calls, (int(used[0]), int(used[1])) if ok else None
 

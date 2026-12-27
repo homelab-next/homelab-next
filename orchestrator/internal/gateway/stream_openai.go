@@ -53,9 +53,11 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 			st.content = st.content || (k != "role" && filled(v))
 		}
 		st.content = st.content || filled(c.Text)
-		st.tools.add(c.Index, c.Delta)
-		if st.cl.wrapping() {
-			st.names.add(c.Index, c.Delta)
+		if st.cl.run != nil { // only a bound call's record says how many
+			st.tools.add(c.Index, c.Delta)
+			if st.cl.wrapping() {
+				st.names.add(c.Index, c.Delta)
+			}
 		}
 		st.answered = st.answered || hasAnswer(c.Delta) || filled(c.Text)
 		st.cut = st.cut || c.Finish == "length"
@@ -132,7 +134,7 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 	if !st.haveUsage {
 		u = estimateUsage(cl, st.contentBytes)
 	}
-	cl.emitted, cl.names = st.tools.n, st.names.names
+	cl.emitted, cl.names = st.tools.n, st.names.taken()
 	res := r.end(why, gone || at.callerGone(), u)
 	res.toolCalls = st.tools.n
 	if st.cut {

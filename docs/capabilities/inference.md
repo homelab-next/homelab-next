@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias.**
 
 - Contract: [`conformance.protocols.inference`](../../conformance/protocols/inference.py) (`conformance.protocols.inference:InferenceClient`)
-- Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (45 checks: 43 MUST, 2 SHOULD)
+- Conformance suite: [`conformance.suites.inference`](../../conformance/suites/inference.py) (46 checks: 44 MUST, 2 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -951,6 +951,7 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `budget-wrap-up-narrows-tools` | MUST | 1.1 |  | a run out of tool calls is still served to file its finding, offered only the wrap-up tools with tool_choice auto and recorded so; after the wrap-up turns the call is refused | `gateway`, `trace-context`, `run-budgets` |
 | `budget-wrap-up-violation` | MUST | 1.1 |  | a wrap-up reply that calls another tool ends wrap-up: the turn is marked wrap_up_violation and the next call is refused | `gateway`, `trace-context`, `run-budgets` |
 | `budget-unverified-untouched` | MUST | 1.1 |  | a call with no run token on an optional key has no budget: its tools and parallel_tool_calls reach the inference server as sent, and no reply names what is left | `gateway`, `trace-context`, `run-budgets` |
+| `trace-context-tool-calls` | MUST | 1.1 |  | the turn record of a verified call counts the two tool calls its reply emitted | `gateway`, `trace-context` |
 
 ### Features an adapter may declare
 
@@ -959,12 +960,12 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `anthropic-messages` | product feature (checks skip without it) | `messages-returns-message`, `messages-accepts-both-key-headers`, `messages-system-and-sampling-accepted`, `messages-stream-event-sequence`, `messages-error-envelope`, `messages-rejects-bad-key`, `messages-tlp-refused-as-chat`, `messages-tool-use-round-trip`, `messages-tool-use-stream` |
 | `anthropic-tools` | product feature (checks skip without it) | `messages-tool-use-round-trip`, `messages-tool-use-stream` |
 | `embeddings` | product feature (checks skip without it) | `embeddings-fixed-dimension`, `embeddings-deterministic-and-distinct` |
-| `gateway` | product feature (checks skip without it) | `gateway-rejects-bad-key`, `gateway-limit-throttles`, `gateway-models-match-roles`, `gateway-refuses-role-above-key-ceiling`, `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped`, `trace-context-verified-turn`, `trace-context-token-required`, `trace-context-invalid-token-refused`, `trace-context-mismatch-refused`, `trace-context-optional-unverified`, `trace-context-traceparent-local-only`, `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched` |
+| `gateway` | product feature (checks skip without it) | `gateway-rejects-bad-key`, `gateway-limit-throttles`, `gateway-models-match-roles`, `gateway-refuses-role-above-key-ceiling`, `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped`, `trace-context-verified-turn`, `trace-context-token-required`, `trace-context-invalid-token-refused`, `trace-context-mismatch-refused`, `trace-context-optional-unverified`, `trace-context-traceparent-local-only`, `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched`, `trace-context-tool-calls` |
 | `run-budgets` | product feature (checks skip without it) | `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched` |
 | `streaming` | product feature (checks skip without it) | `stream-matches-completion` |
 | `tlp-admit` | product feature (checks skip without it) | `tlp-admit-unlabelled-refused`, `tlp-admit-within-ceiling-served`, `tlp-admit-above-ceiling-refused`, `tlp-admit-judged-at-key-ceiling`, `tlp-admit-empty-field-is-red`, `tlp-admit-two-fields-are-red`, `fallback-refused-at-admission-skipped`, `messages-tlp-refused-as-chat` |
 | `tlp-ceiling` | product feature (checks skip without it) | `gateway-refuses-role-above-key-ceiling` |
-| `trace-context` | product feature (checks skip without it) | `trace-context-verified-turn`, `trace-context-token-required`, `trace-context-invalid-token-refused`, `trace-context-mismatch-refused`, `trace-context-optional-unverified`, `trace-context-traceparent-local-only`, `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched` |
+| `trace-context` | product feature (checks skip without it) | `trace-context-verified-turn`, `trace-context-token-required`, `trace-context-invalid-token-refused`, `trace-context-mismatch-refused`, `trace-context-optional-unverified`, `trace-context-traceparent-local-only`, `budget-exhausted-is-403`, `budget-counts-tool-calls`, `budget-parallel-tool-calls-off`, `budget-wrap-up-narrows-tools`, `budget-wrap-up-violation`, `budget-unverified-untouched`, `trace-context-tool-calls` |
 | `turn-records` | product feature (checks skip without it) | `turn-records-are-neutral`, `turn-records-only-the-asked-tags`, `turn-records-in-the-window`, `turn-records-stable-ids` |
 
 ### Defects the suite is proven to catch
@@ -992,6 +993,7 @@ Each is a deliberately broken fake (`hnx conform run inference --target broken:<
 | `trace-id-unbound` | `trace-context-mismatch-refused` | a run token is not held to the traceparent's trace id |
 | `trace-optional-ignores-bad-token` | `trace-context-optional-unverified` | a bad token on an optional key is served as if absent |
 | `trace-token-not-required` | `trace-context-token-required` | a key that requires a run token is served without one |
+| `trace-tool-calls-uncounted` | `trace-context-tool-calls` | a reply's tool calls are never counted |
 | `trace-traceparent-leaves` | `trace-context-traceparent-local-only` | a role that leaves the lab is sent the traceparent too |
 | `trace-unrecorded` | `trace-context-verified-turn` | a verified call's turn record says the trace is unverified |
 
@@ -1237,4 +1239,4 @@ Depended on by: [llm-gateway](../systems/llm-gateway.md) ([[systems/llm-gateway|
    hnx conform run inference --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (43) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (44) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
