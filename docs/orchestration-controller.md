@@ -122,8 +122,11 @@ queue. Reads, cancels and the admin routes keep working.
 0755, never emptied by a deploy and read-only to the unit) and the stop flag in the controller's
 database. Both are read on every submit and on every scheduler pass, at most a second apart. A
 switch that cannot be read, a missing directory of the stop file included, reads as stopped. A
-restart stays stopped. Restoring a database backup taken before a stop restores a clear flag; a
-stop file is not affected.
+restart stays stopped. A database from before a stop has a clear flag: the role's `restore`
+refuses to install one while the flag is set, unless the stop file is there (a copy put back by
+hand is not checked). The role also refuses a run that would move or drop `fleet_stop_file` while
+that file exists. A release without the fleet stop knows neither switch: rolling back to one
+starts the fleet.
 
 **Routes.** `POST /admin/fleet/stop` and `GET /admin/fleet` need the `stop` scope (or `admin`);
 `POST /admin/fleet/start` needs `admin`. A `stop` token can never start. With API authentication

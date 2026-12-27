@@ -22,12 +22,15 @@ class Stub:
         self.flag = False
         self.stop_file = False
         self.broken_stop = False
+        self.unstored = False
         self.requests: list[tuple[str, str]] = []
 
     def state(self) -> dict:
         held = [{"switch": "stop-file", "reason": "set"}] if self.stop_file else []
         if self.flag:
             held.append({"switch": "stop-flag", "reason": "set"})
+        elif self.unstored:
+            held.append({"switch": "stop-flag", "reason": "the stop could not be stored"})
         return {"status": "ok", "fleet_stopped": bool(held), "held_by": held}
 
 
@@ -167,3 +170,19 @@ def test_a_configuration_that_could_drop_a_point_is_refused(tmp_path, capsys, do
     path.write_text(doc, encoding="utf-8")
     code, text = run(capsys, "stop", "--config", str(path))
     assert code == 2 and "sudo touch" in text
+
+
+@pytest.mark.parametrize("file_too", [False, True])
+def test_a_stop_that_was_not_stored_fails_unless_another_switch_is_set(tmp_path, capsys, file_too):
+    """A full disk: the POST answers 500 and the point is stopped until it restarts."""
+    stub = Stub()
+    stub.broken_stop = True
+    stub.unstored = True
+    stub.stop_file = file_too
+    with serve(stub) as url:
+        code, text = run(capsys, "stop", "--config", config(tmp_path, url))
+    if file_too:
+        assert code == 0 and "stop-file: set" in text
+    else:
+        assert code == 1 and "NOT STORED" in text
+        assert "sudo touch /etc/hnx/fleet-stop/stop" in text

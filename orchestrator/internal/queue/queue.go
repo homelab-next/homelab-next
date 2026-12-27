@@ -171,6 +171,8 @@ type Scheduler struct {
 // runExec is one executor's entry in execs; its address identifies the executor.
 type runExec struct {
 	cancel context.CancelCauseFunc
+	// byStop: the fleet stop cancelled this run.
+	byStop atomic.Bool
 }
 
 // New checks cfg and returns its scheduler.
@@ -383,8 +385,11 @@ func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error
 		if sch.free() <= 0 || stop.Err() != nil {
 			break
 		}
-		var err error
-		if sch.unlessStopped(func() { err = sch.admitOne(ctx, wg, job, newest) }) {
+		if sch.stopped() {
+			break
+		}
+		err := sch.admitOne(ctx, wg, job, newest)
+		if errors.Is(err, errFleetStopped) {
 			break
 		}
 		if err != nil {
@@ -406,25 +411,40 @@ func (sch *Scheduler) admitOne(ctx context.Context, wg *sync.WaitGroup, job *sto
 	}
 	if !ok {
 		if sch.heldForHealth(prof) && newest[keyOf(job)].After(job.CreatedAt) {
-			sch.supersede(job)
+			sch.unlessStopped(func() { sch.supersede(job) })
 			return nil
 		}
 		sch.noteWaitCause(job.RunID, sch.waitCause(job, prof))
 		return nil
 	}
-	if err := sch.cfg.Store.UpdateState(job.RunID, job.State, store.StateAdmitted); err != nil {
+	// The fleet stop is checked again here, after the reservation's probes, which run outside its
+	// lock: a stop never waits on a network. The row moves and the run is listed as live under it.
+	var err error
+	var jobCtx context.Context
+	var cancel context.CancelCauseFunc
+	var entry *runExec
+	stopped := sch.unlessStopped(func() {
+		if err = sch.cfg.Store.UpdateState(job.RunID, job.State, store.StateAdmitted); err != nil {
+			return
+		}
+		sch.counters.admit()
+		jobCtx, cancel = context.WithCancelCause(ctx)
+		entry = &runExec{cancel: cancel}
+		// The one place running grows, and only under admitMu: that, and the free() check above
+		// under mu, is what makes Concurrency a hard cap. A second increment site would break it.
+		sch.mu.Lock()
+		sch.running++
+		sch.execs[job.RunID] = entry
+		sch.mu.Unlock()
+	})
+	if stopped {
+		sch.release(reserved, job.RunID)
+		return errFleetStopped
+	}
+	if err != nil {
 		sch.release(reserved, job.RunID)
 		return fmt.Errorf("admit %s: %w", job.RunID, err)
 	}
-	sch.counters.admit()
-	jobCtx, cancel := context.WithCancelCause(ctx)
-	entry := &runExec{cancel: cancel}
-	// The one place running grows, and only under admitMu: that, and the free() check above
-	// under mu, is what makes Concurrency a hard cap. A second increment site would break it.
-	sch.mu.Lock()
-	sch.running++
-	sch.execs[job.RunID] = entry
-	sch.mu.Unlock()
 
 	wg.Add(1)
 	go func(j *store.Job, reserved string) {
@@ -516,8 +536,18 @@ func (sch *Scheduler) RunAdmitting(admit, jobs context.Context, interval time.Du
 	for {
 		select {
 		case <-admit.Done():
-			ticks.Wait()
-			return
+			// No more passes, but the fleet stop is enforced until the last job has ended: a
+			// stop file made during a shutdown's drain still ends the sessions.
+			ended := make(chan struct{})
+			go func() { ticks.Wait(); close(ended) }()
+			for {
+				select {
+				case <-ended:
+					return
+				case <-ticker.C:
+					sch.enforceStop()
+				}
+			}
 		case <-ticker.C:
 			if admit.Err() != nil {
 				continue
@@ -695,7 +725,9 @@ func (c *counters) admit() {
 	c.mu.Unlock()
 }
 
-func (c *counters) record(agent string, s store.State, attempts int) {
+// record counts one outcome; keepLast leaves the agent's latest outcome as it was (a run the
+// fleet stop ended says nothing about the agent, and must not hide an earlier failure).
+func (c *counters) record(agent string, s store.State, attempts int, keepLast bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.finished == nil {
@@ -705,7 +737,9 @@ func (c *counters) record(agent string, s store.State, attempts int) {
 	if c.last == nil {
 		c.last = map[string]LastFinish{}
 	}
-	c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
+	if !keepLast {
+		c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
+	}
 	if s == store.StateFailed {
 		if c.failed == nil {
 			c.failed = map[string]uint64{}

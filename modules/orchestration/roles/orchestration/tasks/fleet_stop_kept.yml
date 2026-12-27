@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# A stop file the running configuration names holds the fleet stopped. A run that would move or
+# drop fleet_stop_file while that file is there would start the fleet again, so it stops here.
+- name: Look for the configuration in place
+  ansible.builtin.stat:
+    path: "{{ orchestration_config_dir }}/controller.yaml"
+  register: orchestration_old_config_stat
+
+- name: Read the configuration in place
+  ansible.builtin.slurp:
+    src: "{{ orchestration_config_dir }}/controller.yaml"
+  register: orchestration_old_config
+  when: orchestration_old_config_stat.stat.exists
+
+- name: Note the stop file the configuration in place names
+  ansible.builtin.set_fact:
+    orchestration_old_stop_file: >-
+      {{ (orchestration_old_config.content | b64decode | from_yaml).fleet_stop_file | default('')
+         if orchestration_old_config_stat.stat.exists else '' }}
+
+- name: Look for that stop file
+  ansible.builtin.stat:
+    path: "{{ orchestration_old_stop_file }}"
+    follow: false
+  register: orchestration_old_stop
+  when: orchestration_old_stop_file != ''
+
+- name: Refuse to leave a stop file that holds the fleet
+  ansible.builtin.assert:
+    that: not orchestration_old_stop.stat.exists
+    quiet: true
+    fail_msg: >-
+      orchestration: the fleet is stopped by {{ orchestration_old_stop_file }}, and this run would
+      configure the controller without that file (orchestration_fleet_stop_dir), which starts the
+      fleet again. Remove the file as root if the fleet may start, or keep the setting.
+  when:
+    - orchestration_old_stop_file != ''
+    - orchestration_old_stop_file != orchestration_fleet_stop_file

@@ -182,12 +182,16 @@ def _stop(point: Point) -> bool:
     except ValueError as exc:
         problem = str(exc)
     doc, state = _health(point)
-    if doc is not None and doc["fleet_stopped"]:
-        _say(
-            f"{point.name}: {state}" + (f"; the stop request failed: {problem}" if problem else "")
-        )
+    stopped = doc is not None and doc["fleet_stopped"]
+    failed = f"; the stop request failed: {problem}" if problem else ""
+    # stopped is not enough: a flag that was not stored does not hold over a restart
+    if stopped and any(reason == "set" for _, reason in _held(doc or {})):
+        _say(f"{point.name}: {state}{failed}")
         return True
-    _say(f"{point.name}: NOT STOPPED: {problem or state}")
+    if stopped:
+        _say(f"{point.name}: NOT STORED: {state}; a restart would start the fleet again{failed}")
+    else:
+        _say(f"{point.name}: NOT STOPPED: {problem or state}")
     _say(f"  stop it by hand on {point.where}:  sudo touch {shlex.quote(point.stop_file)}")
     return False
 

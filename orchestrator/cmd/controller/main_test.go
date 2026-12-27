@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -956,5 +957,39 @@ func TestCheck_AcceptanceDir(t *testing.T) {
 	cfg, _ := siteConfig(t, func(s string) string { return s + "acceptance_dir: /nonexistent-acceptance\n" })
 	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitUsage || !strings.Contains(out+errs, "acceptance_dir") {
 		t.Fatalf("a missing directory = %d\n%s%s", code, out, errs)
+	}
+}
+
+// The served controller has the fleet stop wired: the routes, the scheduler's switch with the
+// configured stop file, and the refusal of a submit.
+func TestServe_TheFleetStopIsWired(t *testing.T) {
+	var stop string
+	cfg, _ := siteConfig(t, func(body string) string {
+		stop = filepath.Join(t.TempDir(), "stop")
+		return body + "fleet_stop_file: " + stop + "\n"
+	})
+	base, _, _, _, _ := serveSite(t, cfg)
+	if code := get(t, base+"/admin/fleet", "token-one"); code != http.StatusOK {
+		t.Fatalf("GET /admin/fleet: %d", code)
+	}
+	health := func() string {
+		t.Helper()
+		resp, err := http.Get(base + "/health")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	if got := health(); !strings.Contains(got, `"fleet_stopped":false`) {
+		t.Fatalf("health at the start: %s", got)
+	}
+	writeFile(t, stop, "", 0o600)
+	if got := health(); !strings.Contains(got, `"stop-file"`) {
+		t.Fatalf("health with the stop file: %s", got)
 	}
 }
