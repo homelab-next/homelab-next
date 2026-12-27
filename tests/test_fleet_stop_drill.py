@@ -138,6 +138,24 @@ def test_nothing_of_the_drill_is_left_after_a_green_or_a_red_run(
         assert re.search(rf"^{status}\s+{name}$", out, re.M), name
 
 
+def test_a_drill_that_is_ended_from_outside_ends_what_it_started(work, monkeypatch):
+    started = []
+
+    def run_checks(self):
+        self.work.mkdir(parents=True)
+        self.spawn("gateway", [sys.executable, "-c", "import time; time.sleep(60)"])
+        started.append(self.procs["gateway"])
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+
+    monkeypatch.setattr(drill.Drill, "run_checks", run_checks)
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(SystemExit) as end:
+        drill.main(["run", "--controller", "c", "--gateway", "g", "--work", str(work)])
+    assert end.value.code == 143 and started[0].returncode == -signal.SIGKILL
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
 def test_a_process_left_behind_turns_the_run_red(work, monkeypatch):
     monkeypatch.setattr(
         drill.Drill, "run_checks", lambda self: dict.fromkeys(drill.CHECKS, (drill.PASS, ""))
