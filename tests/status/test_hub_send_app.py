@@ -199,3 +199,22 @@ def test_a_lost_network_does_not_forget_the_press(rig):  # noqa: F811
     seen = drive(given, *on_the_step(["click", SEND], ["tick", 5000], ["answers", before],
                  ["click", "Try again"], ["tick", 700], "look"), url=VIEW)[-1]  # fmt: skip
     assert "The answer was lost." in seen["view"] and len(seen["posted"]) == 1
+
+
+@in_jsdom
+def test_a_second_send_says_again_and_posts_the_run_it_follows(rig):  # noqa: F811
+    rig.send()
+    rig.jobs.append({"run_id": "run-0", "outcome": "error"})
+    before = answers(rig)
+    given = {**before, DISPATCH: {"fail": True, "then": before}}
+    home, step, done = drive(
+        given, "look", ["click", "=Send an agent again"], "look", ["tick", 700], ["click", SEND],
+        ["tick", 60000], "look", url=VIEW,
+    )[-3:]  # fmt: skip
+    assert "Send an agent again" in home["buttons"]
+    assert step["h1"] == ["Send an agent again"]
+    assert f"{AGENT} gave up or failed. Sent by you" in step["view"]
+    (post,) = done["posted"]
+    assert post["fields"]["after"] == "run-0"
+    # the end of the first job that still stands there is not what this press did
+    assert "The lab has nothing recorded for this." in done["view"]

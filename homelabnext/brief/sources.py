@@ -9,7 +9,7 @@ raises :class:`SourceError` with a short reason that holds no address and no cre
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -24,9 +24,12 @@ from .settings import FiredConfig
 
 __all__ = [
     "DAYS",
+    "PER_RULE",
+    "Alert",
     "FiredRow",
     "FiredWindow",
     "SourceError",
+    "read_alerts",
     "read_fired",
     "read_senders",
     "windows",
@@ -34,6 +37,10 @@ __all__ = [
 
 #: today's window and the seven before it
 DAYS = 8
+#: the newest alerts of one rule that are read for its opened card
+PER_RULE = 20
+#: a title is read one longer than it is shown, never whole: it is text from an event
+_TITLE_READ = 501
 
 _GRANT = RedGrant(
     "daily-brief",
@@ -58,6 +65,13 @@ class FiredRow:
     last: datetime
     techniques: tuple[str, ...]
     title: str
+
+
+@dataclass(frozen=True)
+class Alert:
+    host: str
+    time: datetime
+    title: str  # "" for a private host: the engine never gives its title
 
 
 @dataclass(frozen=True)
@@ -169,6 +183,66 @@ def read_fired(
     newest = _time(below[0].get("newest")) if below else None
     times = [r.last for r in out] + ([newest] if newest else [])
     return FiredWindow(out, left_out, max(times) if times else None)
+
+
+def alerts_sql(dialect: str, space: str, rules: int, private: int) -> str:
+    """The newest :data:`PER_RULE` alerts of each of ``rules`` rules, each with the count of the
+    rule's different titles; values ``:since``, ``:until``, ``:bar``, ``:p0``/``:u0``... for the
+    rules and ``:h0``... for the lower-case names of the private hosts."""
+    table = _table(space, "detection_finding")
+    host, product, uid, time, title, _hour = finding_columns(dialect)
+    host, product, uid, title = (f"coalesce({x}, '')" for x in (host, product, uid, title))
+    if private:
+        names = ", ".join(f":h{i}" for i in range(private))
+        title = f"CASE WHEN lower({host}) IN ({names}) THEN '' ELSE {title} END"
+    wanted = " OR ".join(f"({product} = :p{i} AND {uid} = :u{i})" for i in range(rules))
+    by = "PARTITION BY product, uid"
+    return (
+        f"SELECT product, uid, host, t, substr(title, 1, {_TITLE_READ}) AS title, titles FROM ("
+        f"SELECT product, uid, host, t, title, rn, max(dr) OVER ({by}) - "
+        f"CASE WHEN min(title) OVER ({by}) = '' THEN 1 ELSE 0 END AS titles FROM ("
+        f"SELECT product, uid, host, t, title, "
+        f"row_number() OVER ({by} ORDER BY t DESC, host, title) AS rn, "
+        f"dense_rank() OVER ({by} ORDER BY title) AS dr FROM ("
+        f"SELECT {host} AS host, {product} AS product, {uid} AS uid, {time} AS t, "
+        f"{title} AS title FROM {table} "
+        f'WHERE {time} >= :since AND {time} < :until AND "severity_id" >= :bar AND ({wanted})'
+        f") AS a) AS b) AS c WHERE rn <= {PER_RULE} "
+        f"ORDER BY product, uid, rn LIMIT {int(rules) * PER_RULE + 1}"
+    )
+
+
+def read_alerts(
+    lake: Any,
+    space: str,
+    window: tuple[datetime, datetime],
+    cfg: FiredConfig,
+    rules: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[tuple[Alert, ...], int]]:
+    """``(product, uid)`` -> (its newest alerts, newest first; how many different titles it has),
+    for the rules named.  One statement, none without a rule."""
+    if not rules:
+        return {}
+    private = sorted({h.lower() for h in cfg.private_hosts})
+    params: dict[str, Any] = {"since": window[0], "until": window[1], "bar": cfg.bar}
+    params |= {f"h{i}": name for i, name in enumerate(private)}
+    for i, (product, uid) in enumerate(rules):
+        params |= {f"p{i}": product, f"u{i}": uid}
+    sql = alerts_sql(dialect_of(lake), space, len(rules), len(private))
+    rows = _query(lake, sql, params, "alerts")
+    if len(rows) > len(rules) * PER_RULE:
+        raise SourceError("more alerts than asked for: refusing a partial read")
+    found: dict[tuple[str, str], list[Alert]] = {}
+    titles: dict[tuple[str, str], int] = {}
+    for r in rows:
+        key = (str(r.get("product") or ""), str(r.get("uid") or ""))
+        when = _time(r.get("t"))
+        if when is None:
+            raise SourceError("the lake returned an alert with no time")
+        alert = Alert(str(r.get("host") or ""), when, str(r.get("title") or ""))
+        found.setdefault(key, []).append(alert)
+        titles[key] = int(r.get("titles") or 0)
+    return {key: (tuple(alerts), titles[key]) for key, alerts in found.items()}
 
 
 def senders_sql(space: str, limit: int) -> str:

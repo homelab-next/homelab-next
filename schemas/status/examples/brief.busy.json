@@ -51,7 +51,18 @@
             "T1110"
           ],
           "reading": "new",
-          "trend": ""
+          "trend": "",
+          "host_names": [
+            "host-a"
+          ],
+          "titles": 1,
+          "alerts": [
+            {
+              "time": "2026-03-10T11:00:00Z",
+              "host": "host-a",
+              "title": "New service installed"
+            }
+          ]
         },
         {
           "rule": "siem:rule-1",
@@ -67,7 +78,24 @@
             "T1110"
           ],
           "reading": "chronic",
-          "trend": "steady"
+          "trend": "steady",
+          "host_names": [
+            "host-a",
+            "host-b"
+          ],
+          "titles": 2,
+          "alerts": [
+            {
+              "time": "2026-03-10T11:00:00Z",
+              "host": "host-b",
+              "title": "a title"
+            },
+            {
+              "time": "2026-03-10T11:00:00Z",
+              "host": "host-a",
+              "title": "File changed: /srv/example.com/shared/projects/2026/quarterly/attachments/archive/very-long-name-of-a-file-with-no-space.tar"
+            }
+          ]
         }
       ],
       "more": 0,

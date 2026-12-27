@@ -6,16 +6,21 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homelabnext.lake.dialect import JSON_TEXT, day_expr, field_expr
 from homelabnext.lake.readonly import select_only
 from homelabnext.lake.sqlparams import quote_table
 
-__all__ = ["FINDINGS_TABLE", "Statement", "observable_sql", "technique_sql", "window_sql"]
+__all__ = [
+    "ENRICHMENT_TABLE", "FINDINGS_TABLE", "Statement", "observable_sql", "own_lookups_sql",
+    "technique_sql", "window_sql",
+]  # fmt: skip
 
 FINDINGS_TABLE = "detection_finding"
+#: what our own enrichment was asked about, and when: (namespace, table)
+ENRICHMENT_TABLE = ("cti", "enrichment")
 LIST_COLUMNS = frozenset({"answers", "attack_techniques"})
 
 
@@ -31,25 +36,29 @@ def _member(dialect: str, column: str, mark: str) -> str:
     return f"contains({column}, :{mark})"
 
 
-def _predicate(dialect: str, column: str, how: str, value: str) -> tuple[str, dict[str, str]]:
-    """One column against the value; the names ``v``/``p`` are shared by a read's columns."""
+def _predicate(
+    dialect: str, column: str, how: str, value: str, mark: str = ""
+) -> tuple[str, dict[str, str]]:
+    """One column against the value; the names ``v``/``p`` are shared by a read's columns, and
+    ``mark`` keeps the names of one read apart from another's in one statement."""
     col = field_expr(dialect, column.split("."))
     low = value.lower()
     like = low.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    v, vd, p, pd = f"v{mark}", f"vd{mark}", f"p{mark}", f"pd{mark}"
     if how == "equals":
-        return f"{col} = :v", {"v": value}
+        return f"{col} = :{v}", {v: value}
     if how == "equals_ci":
-        return f"lower({col}) = :v", {"v": low}
+        return f"lower({col}) = :{v}", {v: low}
     if how == "contains":
-        return f"lower({col}) LIKE :p ESCAPE '\\'", {"p": f"%{like}%"}
+        return f"lower({col}) LIKE :{p} ESCAPE '\\'", {p: f"%{like}%"}
     if how == "suffix":  # a name may be stored with its root dot
         return (
-            f"(lower({col}) = :v OR lower({col}) = :vd OR lower({col}) LIKE :p ESCAPE '\\' "
-            f"OR lower({col}) LIKE :pd ESCAPE '\\')",
-            {"v": low, "vd": f"{low}.", "p": f"%.{like}", "pd": f"%.{like}."},
+            f"(lower({col}) = :{v} OR lower({col}) = :{vd} OR lower({col}) LIKE :{p} ESCAPE '\\' "
+            f"OR lower({col}) LIKE :{pd} ESCAPE '\\')",
+            {v: low, vd: f"{low}.", p: f"%.{like}", pd: f"%.{like}."},
         )
     if how == "member":
-        return _member(dialect, col, "v"), {"v": value}
+        return _member(dialect, col, v), {v: value}
     raise ValueError(f"not a way to match: {how!r}")
 
 
@@ -202,3 +211,68 @@ def observable_sql(
         f"WHERE {t} >= :since AND {t} < :until AND ({' OR '.join(parts)})",
         params,
     )
+
+
+def own_lookups_sql(
+    reads: Sequence[dict[str, Any]],
+    *,
+    sources: Sequence[str],
+    before: timedelta,
+    within: timedelta,
+    dialect: str,
+    catalog: str,
+    namespace: str,
+    since: datetime,
+    until: datetime,
+    max_rows: int,
+) -> Statement:
+    """What tells our own lookups from another's, for the domain ``reads`` of one table, in one
+    statement so that the counts agree with each other.  Per read (``i``, its index): the matching
+    rows that one of ``sources`` asked, per minute (``own_minute``) and ``name``, and all others
+    together (``own_minute`` null; ``unsourced`` of them have no source address).  Then (``i`` -1)
+    each enrichment of one of the domains or a name below it: ``name`` and its time.  One row more
+    than the limit, so that a cut answer is seen."""
+    t = field_expr(dialect, ["time"])
+    src = field_expr(dialect, ["src_endpoint", "ip"])
+    key = f"lower({field_expr(dialect, ['ioc_key'])})"
+    for spelled in ("[.]", "(.)", "{.}", "[dot]"):  # the ways a report defangs a dot
+        key = f"replace({key}, '{spelled}', '.')"
+    at = field_expr(dialect, ["enriched_at"])
+    ours = {f"s{i}": v for i, v in enumerate(sources)}
+    marks = ", ".join(f":{k}" for k in ours)
+    params: dict[str, Any] = {
+        "since": since, "until": until, **ours,
+        "e_since": since - within, "e_until": until + before,
+    }  # fmt: skip
+    parts, names = [], []
+    for i, read in enumerate(reads):
+        terms = []
+        for column in read["columns"]:
+            text, bound = _predicate(dialect, column, read["how"], read["value"], str(i))
+            terms.append(text)
+            params.update(bound)
+        mine = f"CASE WHEN {src} IN ({marks}) THEN"
+        host = field_expr(dialect, read["columns"][0].split("."))
+        parts.append(
+            f"SELECT {i} AS i, own_minute, name, count(*) AS n, min(t) AS first_seen, "
+            f"max(t) AS last_seen, count(CASE WHEN src IS NULL THEN 1 END) AS unsourced FROM "
+            f"(SELECT {mine} substr(CAST({t} AS VARCHAR), 1, 16) END AS own_minute, "
+            f"{mine} lower({host}) END AS name, {t} AS t, {src} AS src "
+            f"FROM {_from(catalog, namespace, read['table'])} "
+            f"WHERE {t} >= :since AND {t} < :until AND ({' OR '.join(terms)})) x "
+            "GROUP BY own_minute, name"
+        )
+        key_of, bound = _predicate(dialect, "name", "suffix", f"domain:{read['value']}", f"e{i}")
+        # a key starts with its kind, so a name below the domain stands behind "domain:" too
+        low = bound[f"pe{i}"].removeprefix("%.domain:")
+        bound[f"pe{i}"], bound[f"pde{i}"] = f"domain:%.{low}", f"domain:%.{low}."
+        names.append(key_of)
+        params.update(bound)
+    parts.append(
+        "SELECT -1 AS i, '' AS own_minute, name, 0 AS n, seen AS first_seen, seen AS last_seen, "
+        "0 AS unsourced FROM "
+        f"(SELECT {key} AS name, {at} AS seen FROM {_from(catalog, *ENRICHMENT_TABLE)} "
+        f"WHERE {at} >= :e_since AND {at} < :e_until) e "
+        f"WHERE {' OR '.join(names)} GROUP BY name, seen"
+    )
+    return _statement(f"{' UNION ALL '.join(parts)} LIMIT {int(max_rows) + 1}", params)

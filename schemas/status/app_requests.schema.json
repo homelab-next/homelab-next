@@ -3,7 +3,7 @@
   "$id": "https://schemas.example.internal/homelabnext/status/app_requests/1.0",
   "x-draft": "ADR-0013 (amendment proposed): the signed-in hub as data for the phone app; not frozen until the owner has decided the amendment and the app reads it",
   "title": "Phone app: the requests",
-  "description": "GET /app/requests.json (docs/status.md, \"The hub's data for the phone app\"): the requests on the Approvals page, without their text and without a token. Every string is plain text. 502 with requests null when the broker does not answer.",
+  "description": "GET /app/requests.json (docs/status.md, \"The hub's data for the phone app\"): the requests on the Approvals page, without their text, with what a card needs to decide one. Every string is plain text. 502 with requests null when the broker does not answer.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -78,7 +78,13 @@
               "verdict",
               "grounding",
               "approval_state",
-              "can_decide"
+              "can_decide",
+              "action",
+              "target",
+              "not_shown",
+              "not_shown_why",
+              "more",
+              "token"
             ],
             "properties": {
               "id": {
@@ -142,9 +148,69 @@
               "can_decide": {
                 "type": "boolean",
                 "description": "Whether this person may decide it now."
+              },
+              "action": {
+                "type": "string",
+                "description": "What the program asks to do; empty for a filed text."
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "not_shown": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Parts that cannot be shown; with any the request cannot be approved."
+              },
+              "not_shown_why": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "more": {
+                "type": "boolean",
+                "description": "Whether the request holds more text than its card."
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[0-9]{1,12}\\.[0-9a-f]{64}$(?!\\n)",
+                "description": "The form token of POST /approvals/decide for this request, digest and person; null for one who may not decide."
               }
             },
             "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "can_decide": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "token": {
+                      "type": "null"
+                    }
+                  }
+                }
+              },
               {
                 "if": {
                   "required": [
