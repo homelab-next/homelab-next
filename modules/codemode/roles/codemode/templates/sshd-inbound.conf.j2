@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module codemode); local changes are overwritten.
+# The inbound login: no forwarding of any kind, no TTY, and the one command. A Match block in an
+# included file ends with the file, so nothing here reaches any other account.
+Match User {{ codemode_inbound_user }}
+    DisableForwarding yes
+    PermitListen none
+    PermitTTY no
+    PermitTunnel no
+    PermitUserRC no
+    PasswordAuthentication no
+    ForceCommand {{ codemode_forced_command }}

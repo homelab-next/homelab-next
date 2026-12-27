@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Upgrade: the service is code in the runtime release, so this proves the installed release has it,
+# records it, converges and checks health.
+#   ansible-playbook -i <inventory> modules/codemode/playbooks/upgrade.yml
+- name: Upgrade the Code Mode sandbox host
+  hosts: mod_codemode_server
+  become: true
+  tasks:
+    - name: Prove the release and record it
+      ansible.builtin.include_role:
+        name: codemode
+        tasks_from: upgrade
+    - name: Converge
+      ansible.builtin.include_role:
+        name: codemode
+    - name: Health
+      ansible.builtin.include_role:
+        name: codemode
+        tasks_from: health
