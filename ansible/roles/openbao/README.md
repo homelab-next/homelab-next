@@ -118,9 +118,11 @@ refused) and its TTL is at most 900 seconds; it refuses it equal to the snapshot
 message names only `hnx-restore` and `default` and counts any other policy, so a hostile server
 cannot have a token (or anything else) echoed into the logs. A snapshot is only as readable as the unseal keys of the cluster that wrote
 it. After the restore of another cluster's snapshot the server seals itself **a moment after** it
-has answered: wait until `bao status` shows `Sealed true` before anyone enters a share (one entered
-in that moment is thrown away, and `health` run in it still passes), then unseal with the original
-shares.
+has answered: wait until `bao status` shows `Sealed true` (`health` run in that moment still
+passes). Then **restart the server** (`systemctl restart openbao`): until then it keeps the share
+numbers it was initialised with, and after `-key-shares=1` it refuses the original shares.
+`bao status` must show the original cluster's `Total Shares` and `Threshold` before anyone enters
+a share. The hook does not restart it.
 
 **Handing in a token** (`openbao_restore_token`, `openbao_snapshot_token`): never as
 `-e name=value`, which puts it in the controller's process list (`ps`) and the shell's history.
@@ -213,15 +215,25 @@ and restore into that:
 3. Initialise a **throwaway** cluster (`bao operator init -key-shares=1 -key-threshold=1`, its share
    and root token in `/dev/shm` only), unseal it with that share, and from its root token create
    the two policies (`hnx-snapshot`, and `hnx-restore` with `snapshot-force`) and mint **two
-   distinct** tokens: one for `openbao_snapshot_token` (the pre-restore copy of the empty cluster)
-   and one `-orphan -ttl=15m -use-limit=2` token for `openbao_restore_token` (without `-ttl` the
-   token lives too long and the hook refuses it).
+   distinct** tokens, into one file in memory. Name the policy each time: a token made from a root
+   token without `-policy` **is a root token** (the hook refuses one as `openbao_restore_token`,
+   but takes whatever it is given as `openbao_snapshot_token`):
+
+   ```sh
+   umask 077
+   bao token create -policy=hnx-snapshot -ttl=15m -orphan -field=token \
+     | sed 's/^/openbao_snapshot_token: /' > /dev/shm/hnx-restore.yml   # the pre-restore copy
+   bao token create -policy=hnx-restore -ttl=15m -orphan -use-limit=2 -field=token \
+     | sed 's/^/openbao_restore_token: /' >> /dev/shm/hnx-restore.yml
+   ```
 4. Run the `restore` hook on `pre-upgrade-<old version>.snap` with `openbao_restore_force: true`
    and the two tokens (handed in as above).
-5. The server now holds the original cluster's data and is sealed with the **original** keys
-   (it seals a moment after the restore answers: wait for `Sealed true`):
-   unseal it with the original shares (threshold times), run `health`, and destroy the throwaway
-   share and tokens (they belonged to the cluster the restore replaced).
+5. The server now holds the original cluster's data and is sealed with the **original** keys.
+   Wait for `Sealed true` (it seals a moment after the restore answers), then **restart it**
+   (`systemctl restart openbao`): until then it still counts one share and refuses the originals.
+   `bao status` must show the original `Total Shares` and `Threshold`. Unseal it with the original
+   shares (threshold times), run `health`, and destroy the throwaway share and tokens (they
+   belonged to the cluster the restore replaced).
 
 **Leaving this product (export).** Role interface v1 asks `export` for an open-format exit copy
 (ADR-0008 decisions 1 and 4). This role does not provide one: the export is a raft snapshot,
@@ -433,17 +445,26 @@ and repeat. Then, on the host, with the shares at the console (never through an 
 S=/run/openbao/admin.sock
 sudo curl -s --unix-socket $S -X PUT http://local/v1/sys/generate-root/attempt \
   -d '{}'                       # the response holds the nonce and an "otp"; keep both
-sudo curl -s --unix-socket $S -X PUT http://local/v1/sys/generate-root/update \
-  -d '{"key": "<one share>", "nonce": "<nonce>"}'   # once per share; the last answers
-                                                     # with "complete": true and "encoded_token"
 ```
 
-Decode locally (the CLI's `-decode` contacts the server and is useless without a token): the
-`encoded_token` is base64 (no padding) of the root token XOR the OTP, byte for byte:
+Then once per share. The share is typed at a hidden prompt and goes to `curl` on standard input,
+so it is on no command line (`sudo` logs those):
 
 ```sh
-python3 -c 'import base64,sys; e,o=sys.argv[1:]; t=base64.b64decode(e+"="*(-len(e)%4)); \
-print("".join(chr(a^b) for a,b in zip(t,o.encode())))' "<encoded_token>" "<otp>"
+S=/run/openbao/admin.sock NONCE=<nonce>
+read -rsp 'share: ' SHARE; echo; \
+  printf '{"key":"%s","nonce":"%s"}' "$SHARE" "$NONCE" |
+  sudo curl -s --unix-socket $S -X PUT http://local/v1/sys/generate-root/update -d @-; unset SHARE
+```
+
+The last answer has `"complete": true` and an `encoded_token`. Decode it locally (the CLI's
+`-decode` contacts the server and is useless without a token): it is base64 (no padding) of the
+root token XOR the OTP, byte for byte.
+
+```sh
+read -rsp 'encoded_token: ' E; echo; read -rsp 'otp: ' O; echo; \
+  printf '%s %s\n' "$E" "$O" |
+  python3 -c 'import base64,sys; e,o=sys.stdin.read().split(); print("".join(chr(a^b) for a,b in zip(base64.b64decode(e+"="*(-len(e)%4)),o.encode())))'; unset E O
 ```
 
 Use the token, then `bao token revoke -self`, then turn the socket off.

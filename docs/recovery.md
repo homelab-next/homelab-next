@@ -28,6 +28,15 @@ Two rules apply to every procedure here:
 
 These all sit in the same custody. The overlay says who holds which and where.
 
+Every `bao` command below needs to know which server to speak to and how to trust it:
+
+```sh
+export BAO_ADDR=https://<secret store>:8200 BAO_CACERT=ca.pem   # with an ACME certificate, leave BAO_CACERT unset
+```
+
+`ca.pem` is the authority that signed the server's certificate. In procedure 4 the address is the
+new instance's.
+
 ## 1. Unseal after a cold start
 
 The secret store starts sealed. It does not unseal itself, by design.
@@ -119,15 +128,24 @@ Never leave a root token in a file, a variable or shell history.
 ## 3. Rekey
 
 Rekey when a holder leaves or loses a share, and at least once a year (the shares have a
-`max_age` of 365 days, ADR-0045 decision 11).
+`max_age` of 365 days, ADR-0045 decision 11). It needs a token: a root token (procedure 2), or
+one whose policy grants `read` and `update` on `sys/rotate/root/*`. The older operator command,
+`rekey`, does not work: the server answers `unsupported operation`.
 
-1. Start: `bao operator rekey -init -key-shares=N -key-threshold=T`. Note the nonce.
-2. `T` holders each enter a current share: `bao operator rekey -nonce=NONCE`.
-3. The new shares print once. Hand each to its holder at the console; do not copy them anywhere
-   else.
-4. Test the new set: seal and unseal once with `T` of the new shares (procedure 1).
-5. Destroy the old shares, paper and password-manager entries. The old shares no longer work.
-6. Update the overlay's record of who holds which share, and record the exercise.
+1. Set the token on the console: `read -rs BAO_TOKEN; export BAO_TOKEN`.
+2. Start: `bao operator rotate-keys -init -key-shares=N -key-threshold=T`. Note the nonce.
+3. `T` holders each run `bao operator rotate-keys -nonce=NONCE`, with the token set, and enter a
+   current share at the hidden prompt.
+4. The new shares print once, after the last one. Hand each to its holder at the console; do not
+   copy them anywhere else.
+5. Test the new set: `bao operator seal`, then `bao operator unseal` once per holder with `T` of
+   the new shares (procedure 1). The old shares no longer open this store.
+6. Revoke the token: `bao token revoke -self`. It outlives the rotation, so it is live until you
+   do.
+7. **Keep the old shares** until a snapshot newer than the rotation exists and was checked
+   (procedure 4, with the new shares): an older snapshot opens only with the old ones. Then
+   destroy them, paper and password-manager entries.
+8. Update the overlay's record of who holds which share, and record the exercise.
 
 ## 4. Restore a snapshot
 
@@ -141,18 +159,20 @@ principal can read the snapshot path only.
    `restore` hook checks it itself.)
 3. Start the instance. A server that was never initialised takes no restore (it answers
    `Vault is sealed`). Initialise it with one share
-   (`bao operator init -key-shares=1 -key-threshold=1`) and unseal it. This share and root token
-   are throw-away ones: keep them nowhere.
+   (`bao operator init -key-shares=1 -key-threshold=1`) and unseal it (`bao operator unseal`).
+   This share and root token are throw-away ones: keep them nowhere.
 4. With that root token (`read -rs BAO_TOKEN; export BAO_TOKEN`), run
    `bao operator raft snapshot restore -force FILE`.
 5. The instance now seals itself, a moment after the command returns. Wait until `bao status`
    shows `Sealed true`. The throw-away share and token no longer work.
-6. Unseal with the shares that were current when the snapshot was taken (procedure 1). A
-   snapshot taken before a rekey needs the old shares; keep them until the newest snapshot is
-   newer than the rekey.
-7. Read back a few secrets you know, with a login the snapshot holds or a root token from those
+6. **Restart the server** (`systemctl restart openbao` on a host the role set up). Until then it
+   keeps the throw-away's share numbers and refuses your shares. `bao status` must show your `N`
+   as `Total Shares` and your `T` as `Threshold` before anyone enters a share.
+7. Unseal with the shares that were current when the snapshot was taken (procedure 1). For a
+   snapshot older than the last rekey that is the old set (procedure 3, step 7).
+8. Read back a few secrets you know, with a login the snapshot holds or a root token from those
    shares (procedure 2). If they read, the restore worked.
-8. When this is only an exercise: revoke any root token made during it, then destroy the
+9. When this is only an exercise: revoke any root token made during it, then destroy the
    instance.
 
 ## 5. The break-glass SSH key
@@ -209,11 +229,12 @@ The exercise on the real lab includes a restored snapshot unsealed in the restor
 the real shares (procedure 4). That instance is destroyed afterwards.
 
 Every night CI rehearses, on throw-away servers of the pinned release, with throw-away shares:
-a root token from the shares (procedure 2); and the snapshot-only principal's snapshot restored
+a root token from the shares (procedure 2, the role README's commands); new shares (procedure 3,
+the commands above); and the snapshot-only principal's snapshot restored
 into a rebuilt server, which then answers to the old shares only and holds the same data
 (procedure 4, over the API the role's tasks use). It does not try your own host's snapshot, your
-shares in your holders' hands, the role's run on a host or the `bao` commands above, and it does
-not replace the exercise.
+shares in your holders' hands, the role's run on a host or the `bao` commands of procedures 1
+and 4, and it does not replace the exercise.
 
 ## Checking the dumps and the drills
 
