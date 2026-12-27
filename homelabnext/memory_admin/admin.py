@@ -71,6 +71,7 @@ from homelabnext.agent.memory import (
     CLOCK_SKEW,
     TRANSCRIPT_PREFIX,
     MemoryBackend,
+    MemoryStore,
     Record,
     ReviewError,
     Stored,
@@ -90,6 +91,7 @@ from homelabnext.agent.memory import (
     stored_of,
     utcnow,
 )
+from homelabnext.agent.memory_index import IndexFiles
 from homelabnext.agent.pack import node_uid
 from homelabnext.agent.resolved import DIGEST, UID
 
@@ -286,9 +288,15 @@ class MemoryAdmin:
     aware UTC ``datetime``), as for ``MemoryStore``.  Never constructed by the agent runtime."""
 
     def __init__(
-        self, backend: MemoryBackend, *, now: Callable[[], datetime] | None = None
+        self,
+        backend: MemoryBackend,
+        *,
+        now: Callable[[], datetime] | None = None,
+        index: IndexFiles | None = None,
     ) -> None:
         self._backend = backend
+        #: the memory index files to bring up to date after a change (ADR-0050 decision 6)
+        self._index = index
         self._now = now if now is not None else utcnow
 
     # ------------------------------------------------------------ reading
@@ -511,6 +519,8 @@ class MemoryAdmin:
             raise MemoryAdminError(
                 f"retraction {deny_id} was lifted while it ran: it stopped there"
             ) from None
+        finally:  # the deny records stand even if the walk stopped
+            self._reindex(self._backend.owners())
         out = {
             "deny_id": deny_id,
             "aliases": names,
@@ -660,7 +670,24 @@ class MemoryAdmin:
             self._backend.transact(owner, fn)
         except ReviewError as exc:
             raise MemoryAdminError("; ".join(exc.problems)) from None
+        self._reindex([owner])
         return {"owner": owner, "pending": left, "decided": decided}
+
+    def _reindex(self, owners: Iterable[str]) -> None:
+        if self._index is None:
+            return
+        store = MemoryStore(self._backend, now=self._now)
+        failed = []
+        for owner in sorted(set(owners)):
+            try:
+                self._index.changed(owner, store)
+            except Exception as exc:  # the others are still brought up to date
+                failed.append(f"{owner}: {exc}")
+        if failed:
+            raise MemoryAdminError(
+                "the change to memory stands, but these memory index files could not be brought "
+                "up to date (look at each and remove it if it stays): " + "; ".join(failed)
+            )
 
     # ------------------------------------------------------------ lift
     def lift(self, source: str, reason: str, *, by: Any, dry_run: bool = False) -> dict[str, Any]:
@@ -673,6 +700,8 @@ class MemoryAdmin:
         ids = [d for d, recs in active_retractions(self._backend.load_deny()["log"]).items()
                if recs[0].get("source") == source]  # fmt: skip
         if dry_run or not ids:
+            if not dry_run:  # a rerun after a failed render still brings the files up to date
+                self._reindex(self._backend.owners())
             return {"lifted": [], "active": ids, "dry_run": dry_run}
         at = stamp(self._now())
         got: list[str] = []
@@ -688,6 +717,7 @@ class MemoryAdmin:
             return deny
 
         self._backend.transact_deny(add)
+        self._reindex(self._backend.owners())
         return {"lifted": list(got), "active": [], "dry_run": False}
 
     # ------------------------------------------------------------ purge
@@ -713,19 +743,23 @@ class MemoryAdmin:
             owners = [owner]
         token = _PURGED + secrets.token_hex(16)  # one token per purged value, never its digest
         done: list[dict[str, Any]] = []
-        for o in owners:
+        try:
+            for o in owners:
 
-            def fn(raw: Any, deny: Any, o: str = o) -> Stored:
-                now = stamp(self._now())
-                stored = stored_of(raw, now)
-                hits = _purge(stored, target, rev_target, now, reason, who, o, dry_run, token)
-                done.extend({"owner": o, **h} for h in hits)
-                if dry_run or not hits:
-                    raise _NoChange
-                return stored
+                def fn(raw: Any, deny: Any, o: str = o) -> Stored:
+                    now = stamp(self._now())
+                    stored = stored_of(raw, now)
+                    hits = _purge(stored, target, rev_target, now, reason, who, o, dry_run, token)
+                    done.extend({"owner": o, **h} for h in hits)
+                    if dry_run or not hits:
+                        raise _NoChange
+                    return stored
 
-            with contextlib.suppress(_NoChange):
-                self._backend.transact(o, fn)
+                with contextlib.suppress(_NoChange):
+                    self._backend.transact(o, fn)
+        finally:  # every target, hit or not: an owner may be purged when a later one fails
+            if not dry_run:
+                self._reindex(owners)
         return {"purged": done, "dry_run": dry_run}
 
     # ------------------------------------------------------------ restamp
@@ -785,6 +819,8 @@ class MemoryAdmin:
 
         with contextlib.suppress(_NoChange):
             self._backend.transact(owner, fn)
+        if not dry_run:
+            self._reindex([owner])
         return {
             "restamped": count[0],
             "changes": changes,

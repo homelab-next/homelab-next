@@ -2,7 +2,7 @@
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
 summary_of: outline:sha256:597ab90217001f40
 build: partly
-build_done: 3
+build_done: 4
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -289,8 +289,9 @@ So decision 7 measures both hypotheses per profile, and both parts switch off pe
      - `tail`: `off` by default, or `keys`.
 
      The ceiling policy caps the two numbers at 65,536 and 512. The compiler carries the block
-     into `orchestrator_profile.prompt_context.memory_index`.
-   - **The fill.** The renderer writes, in order, and stops at the cap:
+     into `orchestrator_profile.prompt_context.memory_index` (from step 5, with the loader).
+   - **The fill.** The renderer writes, in order, and stops at the first entry that would pass a
+     cap:
      1. approved `index` facts, value in full;
      2. approved topics, summary line only;
      3. with `tail: keys`, the keys of entries written since the last pass, under a heading saying
@@ -303,7 +304,9 @@ So decision 7 measures both hypotheses per profile, and both parts switch off pe
      live-only entries (below) are never rendered.
    - **The file.** `hnx agent memory index render` writes one file per profile:
      - **When:** after every applied report, after every pass and approval, on deploy and on
-       every recompile of the profile.
+       every recompile of the profile. The store and the operator's tools do this when they are
+       given the index files; a file that cannot be brought up to date is removed. A recompile
+       renders only a digest the lock already covers, else it removes the old file.
      - **What:** the text; a memory block row (`{scope, key, rev, value_digest, tlp, closure}`)
        for each index entry and none for tail keys, which cannot be cited; the profile's id,
        compiled digest and ceiling; and the text's digest.
@@ -318,7 +321,7 @@ So decision 7 measures both hypotheses per profile, and both parts switch off pe
      ceiling, and anything the state-file rules refuse (`safefs`, no link, a regular file only).
      The digest detects corruption, not tampering: tampering is prevented by ownership alone.
    - **Never cut.** The cap holds in three places: the renderer never writes over it,
-     `assemble_pack` refuses an index section over it, and `Build` refuses a file over it. A
+     `assemble_pack` leaves out an index over it, and `Build` refuses a file over it. A
      refused index is left out with a logged notice and never cut, as `MaxPromptBytes` is never
      cut.
    - **Quoted as data.** The block sits behind the framing line the state blocks use. `Build`'s
@@ -632,7 +635,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 1. This ADR | Built |
 | 2. Contracts | Built: `agent/profile` 1.9, `report_result` 1.3, `context_manifest` 1.4, the draft event. `prompt_context.memory_index` moved to step 5 |
 | 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
-| 4. The renderer and the index file | Not built |
+| 4. The renderer and the index file | Built. No deploy role calls `render` yet |
 | 5. The controller's blocks | Not built |
 | 6. The pass | Not built |
 | 7. Counting and the replay | Not built |
@@ -681,3 +684,13 @@ Where step 3 differs from the text above:
 - **A verifying run does not confirm.** Its pack is on the entry's record, like a writing run's.
 - **The limit of the expiry check.** It covers one jump of the clock. A clock that stays wrong for
   over an hour while the store is written to does expire entries, and nothing brings them back.
+
+Where step 4 differs from the text above:
+
+- **Hooks, not a service.** `MemoryStore(index=...)` and `MemoryAdmin(index=...)` take the index
+  files. The operator commands take `--index-dir`, and `memory review` `--profile`, `--policy` and
+  `--lock`; without the profile a changed profile's file is removed until the next render.
+- **The file's form and bound** are `memory_index.render` and `size_bound`, held by the golden files
+  in `tests/agent/fixtures/memory_index/`, for step 5 to be tested against. The bound is twice
+  `max_bytes` (the text is JSON-escaped), 10,240 bytes a row and 4,096.
+- **A retracted revision** in a pack's index leaves the whole index out: one line cannot be cut.

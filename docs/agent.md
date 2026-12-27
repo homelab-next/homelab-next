@@ -1087,8 +1087,9 @@ scopes, no keys, no retire, no schema. It is a scratch-notes lane, not a path in
 decision.
 ### Consolidation (ADR-0050): what is there
 
-Offline consolidation of memory is being built in steps. The store is built. No pass runs yet:
-nothing builds a pass's pack, calls a model or renders an index.
+Offline consolidation of memory is being built in steps. The store and the memory index file are
+built. No pass runs yet: nothing builds a pass's pack or calls a model, and the controller does not
+inject the index.
 
 A profile opts in with `memory_consolidation`, and may then state `memory_index`:
 
@@ -1140,6 +1141,28 @@ In an opted-in profile's own scopes:
 - **What may be shown.** `MemoryStore.index_entries` returns approved index entries only.
 - **Retraction** follows the transcripts a pass cited, and undoes a retirement that rested on a
   retracted one where the old value is still held and clean.
+
+**The index file.** For a profile with `memory_index` the platform writes one file,
+`<profile-id>.json` with `:` as `-`: approved facts in full, then each topic's first line, then
+with `tail: keys` the unconfirmed keys, cut off before the first entry that passes a cap.
+
+```
+hnx agent memory index render --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json --out DIR
+hnx agent memory index check DIR [FILE ...] [--owner MEMORY_USER]
+```
+
+A deploy runs `render`; it renders every profile it is given and fails if one of them did, leaving
+no file for that one. Writers hold a lock on the directory from the read of memory to the rename, so
+an older render cannot put a purged value back, and a render reads memory again after its rename.
+A writer that cannot get the lock removes the file without it and fails, saying that a render was
+running: run `render` and check. Every `--apply` of `hnx agent memory` (`retract`, `review`,
+`lift`, `purge`, `restamp`) needs `--index-dir DIR` or `--no-index`. `MemoryStore(index=IndexFiles(DIR))` renders after an applied report and an
+expiry; `hnx agent memory review|retract|lift|purge|restamp --index-dir DIR` after the operator's change
+(`review` also takes `--profile`, `--policy`, `--lock`; without them the changed file is removed);
+`hnx agent compile --index-dir DIR --index-state S --index-deny D --lock L` after a recompile the
+lock covers. `assemble_pack(..., memory_index=load(path, profile))` puts it in a pack, or leaves it
+out with a logged notice; it is never cut. `check` wants the file and every directory above it
+owned by root or the memory user and writable by no group or other.
 
 A pass report is applied with `MemoryStore.apply_report` like any other. Its pack also records,
 for each transcript, that run's pack hash and what it had rendered
