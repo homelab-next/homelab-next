@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Alerts, dismissal with a reason, promotion to cases, notes and the status machine.**
 
 - Contract: [`conformance.protocols.cases`](../../conformance/protocols/cases.py) (`conformance.protocols.cases:CaseStore`)
-- Conformance suite: [`conformance.suites.cases`](../../conformance/suites/cases.py) (16 checks: 16 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.cases`](../../conformance/suites/cases.py) (18 checks: 18 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -188,6 +188,10 @@ decision 6).  A provider without it claims the contract all the same.
 running it twice changes nothing more.  It verifies the whole tree first and raises
 `homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
 
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  A store that
+already holds something is not written to, and the check fails as not proved.
+
 #### `CasePortability.export`
 
 ```python
@@ -299,15 +303,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `unknown-ids-raise-not-found` | MUST | 1.0 |  | missing alerts and cases raise NotFound |  |
 | `list-filters-by-status` | MUST | 1.0 |  | list_alerts(status) returns only that status |  |
 | `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
 | `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
 | `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 | `import-keeps-ids-taken` | MUST | 1.1 |  | an alert created after an import gets an id no imported record has | `portable` |
 
 ### Features an adapter may declare
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
-| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-keeps-ids-taken` |
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `import-keeps-ids-taken` |
 
 ### Defects the suite is proven to catch
 
@@ -317,9 +323,14 @@ Each is a deliberately broken fake (`hnx conform run cases --target broken:<muta
 |---|---|---|
 | `dismiss-without-reason` | `dismiss-requires-reason` | alerts can be dismissed with no reason |
 | `export-loses-a-record` | `import-restores-every-record` | the export leaves the newest alert out |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
 | `import-changes-ids` | `import-restores-every-record` | imported alerts get new ids |
 | `import-doubles` | `import-twice-adds-nothing` | an import adds the records it already holds again |
 | `import-drops-links` | `import-restores-every-record` | imported cases forget their alerts |
+| `import-forgets-dedup-keys` | `import-restores-every-record` | open alerts no longer collapse |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
 
 ## Implementations
 
@@ -408,6 +419,8 @@ No service in `examples/services.yml` declares `capability: cases`.
        - portable
    ```
 
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. A store that already holds something is not written to, and the check fails as not proved.
+
 4. **Prove it:**
 
    ```
@@ -415,4 +428,4 @@ No service in `examples/services.yml` declares `capability: cases`.
    hnx conform run cases --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (16) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (18) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

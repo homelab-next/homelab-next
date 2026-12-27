@@ -4,24 +4,24 @@ $ORIGIN svc.example.internal.
 $TTL 60
 @ IN SOA dns.svc.example.internal. hostmaster.example.internal. ( 1 3600 600 86400 60 )
 @ IN NS dns.svc.example.internal.
-dns IN A 192.0.2.5 ; hnx-module=hnx:site
-edge-proxy IN A 198.51.100.10 ; hnx-module=hnx:site
-events IN A 192.0.2.71 ; hnx-module=hnx:site
-idp IN A 192.0.2.6 ; hnx-module=hnx:site
-inference IN A 192.0.2.140 ; hnx-module=hnx:site
-object-store IN A 192.0.2.70 ; hnx-module=hnx:site
-router-console IN A 192.0.2.1 ; hnx-module=hnx:site
-_dns._udp IN SRV 0 0 53 dns.svc.example.internal. ; hnx-module=hnx:site
-_dns._udp IN TXT "scheme=dns" ; hnx-module=hnx:site
-_edge-proxy._tcp IN SRV 0 0 443 edge-proxy.svc.example.internal. ; hnx-module=hnx:site
-_edge-proxy._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_events._tcp IN SRV 0 0 4222 events.svc.example.internal. ; hnx-module=hnx:site
-_events._tcp IN TXT "scheme=nats" ; hnx-module=hnx:site
-_idp._tcp IN SRV 0 0 9443 idp.svc.example.internal. ; hnx-module=hnx:site
-_idp._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_inference._tcp IN SRV 0 0 8000 inference.svc.example.internal. ; hnx-module=hnx:site
-_inference._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_object-store._tcp IN SRV 0 0 9000 object-store.svc.example.internal. ; hnx-module=hnx:site
-_object-store._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_router-console._tcp IN SRV 0 0 443 router-console.svc.example.internal. ; hnx-module=hnx:site
-_router-console._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
+dns IN A 192.0.2.5
+edge-proxy IN A 198.51.100.10
+events IN A 192.0.2.71
+idp IN A 192.0.2.6
+inference IN A 192.0.2.140
+object-store IN A 192.0.2.70
+router-console IN A 192.0.2.1
+_dns._udp IN SRV 0 0 53 dns.svc.example.internal.
+_dns._udp IN TXT "scheme=dns"
+_edge-proxy._tcp IN SRV 0 0 443 edge-proxy.svc.example.internal.
+_edge-proxy._tcp IN TXT "scheme=https"
+_events._tcp IN SRV 0 0 4222 events.svc.example.internal.
+_events._tcp IN TXT "scheme=nats"
+_idp._tcp IN SRV 0 0 9443 idp.svc.example.internal.
+_idp._tcp IN TXT "scheme=https"
+_inference._tcp IN SRV 0 0 8000 inference.svc.example.internal.
+_inference._tcp IN TXT "scheme=http"
+_object-store._tcp IN SRV 0 0 9000 object-store.svc.example.internal.
+_object-store._tcp IN TXT "scheme=https"
+_router-console._tcp IN SRV 0 0 443 router-console.svc.example.internal.
+_router-console._tcp IN TXT "scheme=https"

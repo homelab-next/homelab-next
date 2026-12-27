@@ -109,13 +109,17 @@ def _dependants(reg: Registry) -> dict[str, list[Service]]:
     options=("module_rows",),
 )
 def dns_zone(reg: Registry, module_rows=None) -> dict[str, str]:
-    """Each record of a row, and each host record, ends in the ownership marker as its comment
-    (ADR-0040 decision 3): ``hnx-module=<id>`` for a row ``module_rows`` says a module
-    contributes, else ``hnx-module=hnx:site``.  The zone's own SOA and NS carry none."""
+    """A record ends in the ownership marker as its comment (ADR-0040 decision 3).  A host record
+    is the site's.  A row's records say ``hnx-module=<id>`` for a row ``module_rows`` says a
+    module contributes and ``hnx-module=hnx:site`` for any other; without ``module_rows`` the
+    generator does not know whose a row is and leaves its records unmarked.  The zone's own SOA
+    and NS carry none."""
     owners = _module_rows(reg, module_rows)
     key = module_labels.CARRIERS["dns_records"].key
 
     def marker(s: Service | None = None) -> str:
+        if s is not None and module_rows is None:
+            return ""
         return f" ; {key}={module_labels.owner_value(owners.get(s.name) if s else None)}"
 
     zone = reg.alias_zone
@@ -1369,8 +1373,11 @@ def _module_rows(reg: Registry, module_rows) -> dict[str, str]:
     """``module_rows`` checked: a mapping of existing row names to module ids."""
     if module_rows is None:
         return {}
+    # the id goes into generated files (a zone comment, a label): only the repository's own
+    # module id pattern, so it cannot end a line and start a record of its own
     if not isinstance(module_rows, Mapping) or not all(
-        isinstance(k, str) and isinstance(v, str) and v for k, v in module_rows.items()
+        isinstance(k, str) and isinstance(v, str) and module_labels.is_module_id(v)
+        for k, v in module_rows.items()
     ):
         raise GeneratorRefusal("module_rows maps a row name to a module id")
     unknown = sorted(set(module_rows) - set(reg.services))

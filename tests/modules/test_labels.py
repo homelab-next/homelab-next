@@ -110,9 +110,26 @@ def test_every_record_but_the_zones_own_carries_a_marker_and_a_modules_row_its_i
     assert any(ln.startswith(f"_{capability}._") and " IN SRV " in ln for ln in mine), mine
 
 
-def test_without_module_rows_every_record_is_the_sites():
-    marks = {ln.rsplit(" ; ", 1)[1] for ln in _records() if " ; " in ln}
-    assert marks == {f"hnx-module={labels.RESERVED_SITE}"}
+def test_without_module_rows_only_the_hosts_are_claimed_for_the_site():
+    lines = _records()
+    hosts = {f"{name} " for name in REG.hosts}
+    for ln in lines:
+        marked = " ; hnx-module=" in ln
+        assert marked is (ln[: ln.index(" ") + 1] in hosts), ln
+    assert {ln.rsplit(" ; ", 1)[1] for ln in lines if " ; " in ln} == {
+        f"hnx-module={labels.RESERVED_SITE}"
+    }
+    # a mapping that was given, and names no row, says every row is the site's
+    assert all(" ; hnx-module=" in ln for ln in _records(module_rows={}) if " A " in ln)
+
+
+@pytest.mark.parametrize(
+    "bad", ["x\nevil IN TXT planted", "Upper", "a b", "site", "x-shadow", "a" * 49]
+)
+def test_a_module_row_takes_only_a_module_id(bad):
+    for name in ("dns_zone", "idp_realm"):
+        with pytest.raises(GeneratorRefusal, match="module id"):
+            generate(REG, [name], {"module_rows": {"dashboards": bad}})
 
 
 # ----------------------------------------------------------------------------- secrets

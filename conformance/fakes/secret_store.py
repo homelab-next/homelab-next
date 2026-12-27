@@ -3,12 +3,19 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from conformance.fakes.portable_defects import (
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+)
 from conformance.fakes.toy_sealer import ToySealer
 from conformance.protocols.secrets import (
     InvalidPath,
@@ -412,3 +419,50 @@ class UnnamedRecipientSecretStore(PortableSecretStore):
 
     def export(self, dest, fmt, *, recipient=""):
         return super().export(dest, fmt, recipient=recipient or self.export_recipient())
+
+
+class _SecretState:
+    def _state(self):
+        return copy.deepcopy(self._v)
+
+    def _set(self, state):
+        self._v = copy.deepcopy(state)
+
+    def _keep(self, held, new):
+        return {k: held.get(k, v) for k, v in new.items()}
+
+
+class MemorySecretStore(ImportsFromMemory, _SecretState, PortableSecretStore):
+    pass
+
+
+class KeepingSecretStore(KeepsHeldRecords, _SecretState, PortableSecretStore):
+    pass
+
+
+class HalfSecretStore(ImportsBeforeRefusing, _SecretState, PortableSecretStore):
+    pass
+
+
+class SlotlessSecretStore(IgnoresTheSlot, PortableSecretStore):
+    pass
+
+
+class SelfSealingSecretStore(PortableSecretStore):
+    """Defect: a recipient must be named, but the store seals for itself whoever is named."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        if recipient:
+            self._sealer.seal(b"", recipient)  # refuses what is no recipient
+            recipient = self.export_recipient()
+        return super().export(dest, fmt, recipient=recipient)
+
+
+class OlderVersionsClearSecretStore(PortableSecretStore):
+    """Defect: the sealed file is followed by every version but the latest, readable."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        super().export(dest, fmt, recipient=recipient)
+        older = [data for versions in self._v.values() for data in versions[:-1]]
+        (Path(dest) / "history.json").write_text(json.dumps(older), encoding="utf-8")
+        return build_manifest(Path(dest), self.slot, fmt, Limits(max_files=2, max_bytes=1 << 24))

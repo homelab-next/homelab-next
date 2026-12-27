@@ -356,9 +356,33 @@
             "severity_since": null
           },
           {
+            "id": "import-refuses-another-slots-manifest",
+            "severity": "must",
+            "summary": "an export whose manifest names another slot is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "import-restores-every-record",
             "severity": "must",
             "summary": "after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-into-a-second-store",
+            "severity": "must",
+            "summary": "an export imported into another, empty store of the same kind arrives whole",
             "requires": [
               "portable"
             ],
@@ -507,10 +531,11 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "de66e0d6dece3f79ec447ac2b2a7b395158f5ce65bf516a008b230ce4bf58e73",
+          "suite_digest": "74a88d32136acb85f8e203df91874a3f1c1069c008b7972494250fe846efa107",
           "closure": [
             "conformance.fakes.case_store",
             "conformance.fakes.portable",
+            "conformance.fakes.portable_defects",
             "conformance.fakes.project_store",
             "conformance.fakes.records_target",
             "conformance.protocols",

@@ -140,6 +140,34 @@ def test_the_secrets_suite_passes_over_age(age):
     assert failed == []
 
 
+def test_age_refuses_every_damaged_file(tmp_path):
+    """The real program only (the stand-in's toy cryptography says nothing about it)."""
+    for name in ("age", "age-keygen"):
+        require_tool(name)
+    key = tmp_path / "key.txt"
+    subprocess.run(["age-keygen", "-o", str(key)], check=True, capture_output=True)
+    sealer = AgeSealer(key)
+    data = b"x" * 200_000  # several chunks of age's 64 KiB
+    sealed = sealer.seal(data, sealer.recipient())
+    assert sealer.open(sealed) == data
+    last = 200_000 % 65_536 + 16  # the last chunk and its tag
+    damaged = {
+        "one byte short": sealed[:-1],
+        "without its last chunk": sealed[:-last],
+        "twice": sealed + sealed,
+        "one byte added": sealed + b"x",
+        "one byte changed": sealed[:-100] + bytes([sealed[-100] ^ 1]) + sealed[-99:],
+    }
+    opened = []
+    for what, given in damaged.items():
+        try:
+            sealer.open(given)
+        except SealError:
+            continue
+        opened.append(what)
+    assert opened == []
+
+
 def test_a_private_or_odd_recipient_is_refused_without_quoting_it():
     private = "AGE-SECRET-KEY-1" + "Q" * 58
     for given in ("", private, "age1short", None):

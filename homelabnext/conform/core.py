@@ -35,8 +35,10 @@ does not fail the capability unless ``--strict`` is given.  A ``must`` check can
 
 from __future__ import annotations
 
+import contextlib
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -49,6 +51,7 @@ __all__ = [
     "Mutant",
     "Skip",
     "Suite",
+    "another_subject",
     "run_checks",
     "validate_selection",
 ]
@@ -392,6 +395,25 @@ def validate_selection(
                 )
 
 
+#: The factory of the run in progress, for :func:`another_subject`.
+_FACTORY: ContextVar[Callable[[], Any] | None] = ContextVar("hnx_conform_factory", default=None)
+
+
+@contextlib.contextmanager
+def another_subject(first: Any) -> Iterator[Any]:
+    """A second subject from the factory that built ``first``, for a check about two of them;
+    closed on exit.  None when the check was bound without a factory (only :func:`run_checks`
+    has one).  A factory that hands out one object returns ``first`` again: the check must look."""
+    make = _FACTORY.get()
+    other = None if make is None else make()
+    try:
+        yield other
+    finally:
+        close = None if other is first else getattr(other, "close", None)
+        if callable(close):
+            close()
+
+
 def run_checks(
     suite: Suite,
     make_subject: Callable[[], Any],
@@ -422,9 +444,11 @@ def run_checks(
             results.append(CheckResult(spec.id, True, f"waived: {waive[spec.id]}", sev, "waived"))
             continue
         subject = make_subject()
+        token = _FACTORY.set(make_subject)
         try:
             results.append(suite.bind(spec.id, features, contract_version)(subject))
         finally:
+            _FACTORY.reset(token)
             close = getattr(subject, "close", None)
             if callable(close):
                 close()

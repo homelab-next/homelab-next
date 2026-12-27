@@ -121,7 +121,11 @@ class SecretPortability(Migratable, Protocol):
 
     ``import_`` makes the store hold exactly what the export holds, ids and links unchanged, so
     running it twice changes nothing more.  It verifies the whole tree first and raises
-    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing."""
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  A store that
+    already holds something is not written to, and the check fails as not proved."""
 
     def export_recipient(self) -> str:
         """The name other stores export to when this one is to import: a public key, never a

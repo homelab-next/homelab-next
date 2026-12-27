@@ -14,15 +14,21 @@ from conformance.fakes.secret_store import (
     CoercingVersionSecretStore,
     DeletesLatestOnlySecretStore,
     DoublingSecretStore,
+    HalfSecretStore,
+    KeepingSecretStore,
     LeakyErrorSecretStore,
     LeaseAliasingSecretStore,
     ListsDeletedSecretStore,
     LostSecretVersionStore,
+    MemorySecretStore,
     NegativeTtlSecretStore,
     NegativeVersionSecretStore,
     NeverExpiringSecretStore,
     NonFiniteLeaseSecretStore,
+    OlderVersionsClearSecretStore,
     PortableSecretStore,
+    SelfSealingSecretStore,
+    SlotlessSecretStore,
     TombstoneSecretStore,
     UnknownLeaseValidSecretStore,
     UnnamedRecipientSecretStore,
@@ -36,6 +42,7 @@ from conformance.protocols.secrets import (
     SecretNotFound,
 )
 from homelabnext.conform.core import Mutant, Suite
+from homelabnext.modules.importcheck import ImportRefused
 
 from . import _portable
 from ._util import exc_text, expires, raises, uniq
@@ -254,10 +261,16 @@ def _(s):
     assert not s.lease_valid(lease.id), "lease valid after revoke"
 
 
+#: every value the portable checks write, but the ones ``_change`` adds after an export
+_SEEDED = ("0ld-value-DO-NOT-LEAK", VALUE, "0ther-value-DO-NOT-LEAK")
+
+
 def _seed(s):
-    p = _path(s)
-    s.put(p, {"password": uniq("old")})
-    s.put(p, {"password": VALUE})
+    p, q = _path(s), _path(s)
+    s.put(p, {"password": _SEEDED[0]})
+    s.put(p, {"password": _SEEDED[1]})
+    s.put(q, {"password": _SEEDED[2]})
+    return p, q
 
 
 def _held(s):
@@ -270,13 +283,18 @@ def _held(s):
     return out
 
 
-def _change(s):
+def _change(s, made):
+    p, q = made
+    s.put(p, {"password": uniq("newer")})
+    s.delete(q)  # a path the check wrote itself
     s.put(_path(s), {"k": "added"})
-    for path in list(s.list(""))[:1]:
-        s.delete(path)
 
 
-_portable.register(SUITE, _seed, _held, _change)
+def _empty(s):
+    return not s.list("")
+
+
+_fill = _portable.register(SUITE, _seed, _held, _change, _empty)
 
 
 @SUITE.check(
@@ -287,7 +305,7 @@ _portable.register(SUITE, _seed, _held, _change)
     since=_portable.SINCE,
 )
 def _(s):
-    _seed(s)
+    _fill(s)
     fmt = s.export_formats[0]
     private = "AGE-SECRET-KEY-1" + "Q" * 58  # the shape of a private key, belonging to nobody
     for given in ({}, {"recipient": ""}, {"recipient": private}, {"recipient": "nobody"}):
@@ -299,23 +317,46 @@ def _(s):
                 text = exc_text(exc)
             assert text, "an export without a proper recipient was not refused"
             assert not list(d.iterdir()), "a refused export wrote something"
-            assert private not in text and VALUE not in text, "the error quotes a key or a value"
+            quoted = private in text or any(v in text for v in _SEEDED)
+            assert not quoted, "the error quotes a key or a value"
 
 
 @SUITE.check(
-    "export-holds-no-clear-value",
-    "no byte of an export or its manifest shows a value, as it is, in base64 or in hex",
+    "export-opens-only-for-its-recipient",
+    "an export for another store cannot be imported by the one that wrote it",
     requires=_portable.FEATURE,
     since=_portable.SINCE,
 )
 def _(s):
-    _seed(s)
+    made = _fill(s)
+    with _portable.second(s, _empty) as other, _portable.tmp() as d:
+        same = other.export_recipient() == s.export_recipient()
+        assert not same, "not proved: both stores have one recipient"
+        manifest = _portable.export(s, d, to=other)
+        _change(s, made)
+        before = _held(s)
+        raises(lambda: s.import_(d, manifest), "an export sealed for another", ImportRefused)
+        assert _held(s) == before, "a refused import changed the data"
+
+
+@SUITE.check(
+    "export-holds-no-clear-value",
+    "no byte of an export or its manifest shows a value of any version of any secret, as it is, "
+    "in base64 or in hex",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(s):
+    _fill(s)
     with _portable.tmp() as d:
         manifest = _portable.export(s, d)
         written = [p.read_bytes() for p in d.rglob("*") if p.is_file()]
     written.append(repr(manifest).encode())
-    raw = VALUE.encode()
-    forms = (raw, base64.b64encode(raw).rstrip(b"="), raw.hex().encode())
+    forms = [
+        form
+        for raw in (v.encode() for v in _SEEDED)
+        for form in (raw, base64.b64encode(raw).rstrip(b"="), raw.hex().encode())
+    ]
     found = any(form in blob for form in forms for blob in written)
     assert not found, "a secret value stands in clear in an export"
 
@@ -426,6 +467,42 @@ MUTANTS = {
         UnnamedRecipientSecretStore,
         "export-needs-a-named-recipient",
         "with no recipient named the store seals for itself",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemorySecretStore,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingSecretStore,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfSecretStore,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessSecretStore,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
+    ),
+    "export-seals-for-itself": Mutant(
+        SelfSealingSecretStore,
+        "export-opens-only-for-its-recipient",
+        "whoever is named, only this store can open it",
+        features=_portable.FEATURE,
+    ),
+    "export-shows-older-versions": Mutant(
+        OlderVersionsClearSecretStore,
+        "export-holds-no-clear-value",
+        "older versions are written readable",
         features=_portable.FEATURE,
     ),
 }

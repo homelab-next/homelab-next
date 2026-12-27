@@ -179,7 +179,7 @@ def test_index_is_the_tool_choice_matrix(pages):
     index = pages["README.md"]
     row = next(line for line in index.splitlines() if line.startswith("| [secrets]"))
     cells = [c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]]
-    assert cells[2:5] == ["10", "20", "0"]  # operations, MUST, SHOULD
+    assert cells[2:5] == ["10", "23", "0"]  # operations, MUST, SHOULD
     assert cells[5] == "`openbao`"
     assert "| [dns](../systems/dns.md)" in index and "no conformance suite" in index
 

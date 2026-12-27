@@ -290,17 +290,19 @@ def _seed(s):
     s.link(a.uid, _record(s), "supports")
     s.link(a.uid, b.uid, "blocks")
     s.create("task", uniq("Task"), assignee="profile:responder", external_key=uniq("ext"))
+    return a.uid
 
 
 def _held(s):
     return {i.uid: i for i in s.list()}
 
 
-def _change(s):
+def _change(s, uid):
+    s.update(uid, s.get(uid).version, title=uniq("Renamed"))
     s.create("task", uniq("Task"))
 
 
-_portable.register(SUITE, _seed, _held, _change)
+_portable.register(SUITE, _seed, _held, _change, lambda s: not s.list())
 
 
 def make_fake():
@@ -364,6 +366,30 @@ MUTANTS = {
         portable.DoublingProjectStore,
         "import-twice-adds-nothing",
         "an import adds copies of the items it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        portable.MemoryProjectStore,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        portable.KeepingProjectStore,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        portable.HalfProjectStore,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        portable.SlotlessProjectStore,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
         features=_portable.FEATURE,
     ),
 }

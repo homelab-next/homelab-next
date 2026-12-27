@@ -4,66 +4,66 @@ $ORIGIN svc.example.internal.
 $TTL 60
 @ IN SOA dns.svc.example.internal. hostmaster.example.internal. ( 1 3600 600 86400 60 )
 @ IN NS dns.svc.example.internal.
-agent-audit IN A 192.0.2.20 ; hnx-module=hnx:site
-auth-proxy IN A 203.0.113.10 ; hnx-module=hnx:site
-automation IN A 198.51.100.140 ; hnx-module=hnx:site
-dashboards IN A 192.0.2.20 ; hnx-module=hnx:site
-dataflow IN A 198.51.100.40 ; hnx-module=hnx:site
-dns IN A 192.0.2.5 ; hnx-module=hnx:site
-edge-proxy IN A 203.0.113.10 ; hnx-module=hnx:site
-events IN A 198.51.100.50 ; hnx-module=hnx:site
-idp IN A 192.0.2.30 ; hnx-module=hnx:site
-inference IN A 198.51.100.130 ; hnx-module=hnx:site
-lake-catalog IN A 198.51.100.40 ; hnx-module=hnx:site
-lake-query IN A 198.51.100.40 ; hnx-module=hnx:site
-llm-gateway IN A 198.51.100.130 ; hnx-module=hnx:site
-metrics IN A 192.0.2.20 ; hnx-module=hnx:site
-notify IN A 192.0.2.20 ; hnx-module=hnx:site
-object-store IN A 198.51.100.40 ; hnx-module=hnx:site
-orchestration IN A 198.51.100.140 ; hnx-module=hnx:site
-records-db IN A 198.51.100.40 ; hnx-module=hnx:site
-secrets IN A 192.0.2.31 ; hnx-module=hnx:site
-status-hub IN A 192.0.2.20 ; hnx-module=hnx:site
-uptime IN A 192.0.2.20 ; hnx-module=hnx:site
-_agent-audit._tcp IN SRV 0 0 8000 agent-audit.svc.example.internal. ; hnx-module=hnx:site
-_agent-audit._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_auth-proxy._tcp IN SRV 0 0 4180 auth-proxy.svc.example.internal. ; hnx-module=hnx:site
-_auth-proxy._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_automation._tcp IN SRV 0 0 443 automation.svc.example.internal. ; hnx-module=hnx:site
-_automation._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_dashboards._tcp IN SRV 0 0 3000 dashboards.svc.example.internal. ; hnx-module=hnx:site
-_dashboards._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_dataflow._tcp IN SRV 0 0 9443 dataflow.svc.example.internal. ; hnx-module=hnx:site
-_dataflow._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_dns._udp IN SRV 0 0 53 dns.svc.example.internal. ; hnx-module=hnx:site
-_dns._udp IN TXT "scheme=dns" ; hnx-module=hnx:site
-_edge-proxy._tcp IN SRV 0 0 443 edge-proxy.svc.example.internal. ; hnx-module=hnx:site
-_edge-proxy._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_events._tcp IN SRV 0 0 4222 events.svc.example.internal. ; hnx-module=hnx:site
-_events._tcp IN TXT "scheme=nats" ; hnx-module=hnx:site
-_idp._tcp IN SRV 0 0 8443 idp.svc.example.internal. ; hnx-module=hnx:site
-_idp._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_inference._tcp IN SRV 0 0 8000 inference.svc.example.internal. ; hnx-module=hnx:site
-_inference._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_lake-catalog._tcp IN SRV 0 0 8181 lake-catalog.svc.example.internal. ; hnx-module=hnx:site
-_lake-catalog._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_lake-query._tcp IN SRV 0 0 8443 lake-query.svc.example.internal. ; hnx-module=hnx:site
-_lake-query._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_llm-gateway._tcp IN SRV 0 0 4000 llm-gateway.svc.example.internal. ; hnx-module=hnx:site
-_llm-gateway._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_metrics._tcp IN SRV 0 0 9090 metrics.svc.example.internal. ; hnx-module=hnx:site
-_metrics._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_notify._tcp IN SRV 0 0 8080 notify.svc.example.internal. ; hnx-module=hnx:site
-_notify._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_object-store._tcp IN SRV 0 0 9000 object-store.svc.example.internal. ; hnx-module=hnx:site
-_object-store._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_orchestration._tcp IN SRV 0 0 8088 orchestration.svc.example.internal. ; hnx-module=hnx:site
-_orchestration._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_records-db._tcp IN SRV 0 0 5432 records-db.svc.example.internal. ; hnx-module=hnx:site
-_records-db._tcp IN TXT "scheme=postgres" ; hnx-module=hnx:site
-_secrets._tcp IN SRV 0 0 8200 secrets.svc.example.internal. ; hnx-module=hnx:site
-_secrets._tcp IN TXT "scheme=https" ; hnx-module=hnx:site
-_status-hub._tcp IN SRV 0 0 8099 status-hub.svc.example.internal. ; hnx-module=hnx:site
-_status-hub._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
-_uptime._tcp IN SRV 0 0 3001 uptime.svc.example.internal. ; hnx-module=hnx:site
-_uptime._tcp IN TXT "scheme=http" ; hnx-module=hnx:site
+agent-audit IN A 192.0.2.20
+auth-proxy IN A 203.0.113.10
+automation IN A 198.51.100.140
+dashboards IN A 192.0.2.20
+dataflow IN A 198.51.100.40
+dns IN A 192.0.2.5
+edge-proxy IN A 203.0.113.10
+events IN A 198.51.100.50
+idp IN A 192.0.2.30
+inference IN A 198.51.100.130
+lake-catalog IN A 198.51.100.40
+lake-query IN A 198.51.100.40
+llm-gateway IN A 198.51.100.130
+metrics IN A 192.0.2.20
+notify IN A 192.0.2.20
+object-store IN A 198.51.100.40
+orchestration IN A 198.51.100.140
+records-db IN A 198.51.100.40
+secrets IN A 192.0.2.31
+status-hub IN A 192.0.2.20
+uptime IN A 192.0.2.20
+_agent-audit._tcp IN SRV 0 0 8000 agent-audit.svc.example.internal.
+_agent-audit._tcp IN TXT "scheme=http"
+_auth-proxy._tcp IN SRV 0 0 4180 auth-proxy.svc.example.internal.
+_auth-proxy._tcp IN TXT "scheme=http"
+_automation._tcp IN SRV 0 0 443 automation.svc.example.internal.
+_automation._tcp IN TXT "scheme=https"
+_dashboards._tcp IN SRV 0 0 3000 dashboards.svc.example.internal.
+_dashboards._tcp IN TXT "scheme=http"
+_dataflow._tcp IN SRV 0 0 9443 dataflow.svc.example.internal.
+_dataflow._tcp IN TXT "scheme=https"
+_dns._udp IN SRV 0 0 53 dns.svc.example.internal.
+_dns._udp IN TXT "scheme=dns"
+_edge-proxy._tcp IN SRV 0 0 443 edge-proxy.svc.example.internal.
+_edge-proxy._tcp IN TXT "scheme=https"
+_events._tcp IN SRV 0 0 4222 events.svc.example.internal.
+_events._tcp IN TXT "scheme=nats"
+_idp._tcp IN SRV 0 0 8443 idp.svc.example.internal.
+_idp._tcp IN TXT "scheme=https"
+_inference._tcp IN SRV 0 0 8000 inference.svc.example.internal.
+_inference._tcp IN TXT "scheme=http"
+_lake-catalog._tcp IN SRV 0 0 8181 lake-catalog.svc.example.internal.
+_lake-catalog._tcp IN TXT "scheme=https"
+_lake-query._tcp IN SRV 0 0 8443 lake-query.svc.example.internal.
+_lake-query._tcp IN TXT "scheme=https"
+_llm-gateway._tcp IN SRV 0 0 4000 llm-gateway.svc.example.internal.
+_llm-gateway._tcp IN TXT "scheme=http"
+_metrics._tcp IN SRV 0 0 9090 metrics.svc.example.internal.
+_metrics._tcp IN TXT "scheme=http"
+_notify._tcp IN SRV 0 0 8080 notify.svc.example.internal.
+_notify._tcp IN TXT "scheme=http"
+_object-store._tcp IN SRV 0 0 9000 object-store.svc.example.internal.
+_object-store._tcp IN TXT "scheme=https"
+_orchestration._tcp IN SRV 0 0 8088 orchestration.svc.example.internal.
+_orchestration._tcp IN TXT "scheme=http"
+_records-db._tcp IN SRV 0 0 5432 records-db.svc.example.internal.
+_records-db._tcp IN TXT "scheme=postgres"
+_secrets._tcp IN SRV 0 0 8200 secrets.svc.example.internal.
+_secrets._tcp IN TXT "scheme=https"
+_status-hub._tcp IN SRV 0 0 8099 status-hub.svc.example.internal.
+_status-hub._tcp IN TXT "scheme=http"
+_uptime._tcp IN SRV 0 0 3001 uptime.svc.example.internal.
+_uptime._tcp IN TXT "scheme=http"

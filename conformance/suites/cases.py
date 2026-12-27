@@ -6,9 +6,14 @@ from __future__ import annotations
 from conformance.fakes.case_store import NoReasonCaseStore
 from conformance.fakes.portable import (
     DoublingCaseStore,
+    ForgettingCaseStore,
+    HalfCaseStore,
+    KeepingCaseStore,
     LostCaseStore,
+    MemoryCaseStore,
     PortableCaseStore,
     RenumberingCaseStore,
+    SlotlessCaseStore,
     UnlinkingCaseStore,
 )
 from conformance.protocols.cases import CaseClosed, InvalidTransition, NotFound
@@ -145,6 +150,8 @@ def _seed(s):
     case = s.promote(linked.id)
     s.add_note(case.id, "analyst-a", "triage started")
     s.dismiss(_alert(s).id, "noise")
+    key = uniq("dk-open")
+    return _alert(s, dedup_key=key).id, key
 
 
 def _held(s):
@@ -153,14 +160,22 @@ def _held(s):
     return alerts, {a.case_id: s.get_case(a.case_id) for a in alerts.values() if a.case_id}
 
 
-def _change(s):
+def _change(s, made):
     _alert(s)
+    _alert(s, dedup_key=made[1])  # bumps the count of a held alert
     for case in _held(s)[1].values():
         if case.status != "closed":
             s.add_note(case.id, "analyst-b", uniq("later"))
 
 
-_portable.register(SUITE, _seed, _held, _change)
+def _dedup_survives(s, made):
+    alert_id, key = made
+    assert _alert(s, dedup_key=key).id == alert_id, "an open alert lost its dedup key"
+
+
+_fill = _portable.register(
+    SUITE, _seed, _held, _change, lambda s: not s.list_alerts(), probe=_dedup_survives
+)
 
 
 @SUITE.check(
@@ -170,7 +185,7 @@ _portable.register(SUITE, _seed, _held, _change)
     since=_portable.SINCE,
 )
 def _(s):
-    _seed(s)
+    _fill(s)
     with _portable.tmp() as d:
         s.import_(d, _portable.export(s, d))
     alerts, cases = _held(s)
@@ -209,6 +224,36 @@ MUTANTS = {
         DoublingCaseStore,
         "import-twice-adds-nothing",
         "an import adds the records it already holds again",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryCaseStore,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingCaseStore,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfCaseStore,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessCaseStore,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
+    ),
+    "import-forgets-dedup-keys": Mutant(
+        ForgettingCaseStore,
+        "import-restores-every-record",
+        "open alerts no longer collapse",
         features=_portable.FEATURE,
     ),
 }

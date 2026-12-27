@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Versioned key-value secrets with leases and redacted errors.**
 
 - Contract: [`conformance.protocols.secrets`](../../conformance/protocols/secrets.py) (`conformance.protocols.secrets:SecretStore`)
-- Conformance suite: [`conformance.suites.secrets`](../../conformance/suites/secrets.py) (20 checks: 20 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.secrets`](../../conformance/suites/secrets.py) (23 checks: 23 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -184,6 +184,10 @@ decision 6).  A provider without it claims the contract all the same.
 running it twice changes nothing more.  It verifies the whole tree first and raises
 `homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
 
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  A store that
+already holds something is not written to, and the check fails as not proved.
+
 #### `SecretPortability.export_recipient`
 
 ```python
@@ -296,16 +300,19 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `unknown-lease-invalid` | MUST | 1.0 |  | a lease id the store never issued is not valid |  |
 | `revoke-ends-lease` | MUST | 1.0 |  | a revoked lease is invalid; revoking twice is harmless |  |
 | `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
 | `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
 | `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 | `export-needs-a-named-recipient` | MUST | 1.1 |  | with no recipient, or something that is not one, the export is refused, nothing is written and the error does not quote what was given | `portable` |
-| `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a value, as it is, in base64 or in hex | `portable` |
+| `export-opens-only-for-its-recipient` | MUST | 1.1 |  | an export for another store cannot be imported by the one that wrote it | `portable` |
+| `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a value of any version of any secret, as it is, in base64 or in hex | `portable` |
 
 ### Features an adapter may declare
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
-| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `export-needs-a-named-recipient`, `export-holds-no-clear-value` |
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `export-needs-a-named-recipient`, `export-opens-only-for-its-recipient`, `export-holds-no-clear-value` |
 
 ### Defects the suite is proven to catch
 
@@ -319,8 +326,14 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 | `error-leaks-value` | `errors-never-contain-values` | the invalid-path error echoes the submitted values |
 | `export-in-clear` | `export-holds-no-clear-value` | a readable copy is written beside the sealed file |
 | `export-loses-versions` | `import-restores-every-record` | only the latest version of each secret is exported |
+| `export-seals-for-itself` | `export-opens-only-for-its-recipient` | whoever is named, only this store can open it |
+| `export-shows-older-versions` | `export-holds-no-clear-value` | older versions are written readable |
 | `export-without-recipient` | `export-needs-a-named-recipient` | with no recipient named the store seals for itself |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
 | `import-doubles-versions` | `import-twice-adds-nothing` | an import appends the versions it already holds again |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
 | `lease-cached-per-path` | `stored-data-is-a-copy` | one cached lease per path is handed to every holder |
 | `lease-never-expires` | `lease-expires` | lease_valid ignores the expiry time |
 | `lease-shares-stored-mapping` | `stored-data-is-a-copy` | lease hands back the stored mapping, so changing lease.data rewrites the secret |
@@ -447,6 +460,8 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
        - portable
    ```
 
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. A store that already holds something is not written to, and the check fails as not proved.
+
 4. **Prove it:**
 
    ```
@@ -454,4 +469,4 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
    hnx conform run secrets --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (20) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (23) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

@@ -22,15 +22,23 @@ slots; it is out of scope here.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import json
 import os
 import shutil
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
 from conformance.fakes.case_store import FakeCaseStore
+from conformance.fakes.portable_defects import (
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+)
 from conformance.fakes.project_store import FakeProjectStore
 from conformance.fakes.records_target import FakeRecordsTarget
 from conformance.protocols.cases import Alert, Case
@@ -41,6 +49,9 @@ from homelabnext.modules.importcheck import (
     copy_tree,
     read_tree,
 )
+from homelabnext.projects.store import item_of
+from homelabnext.records.notes import ALL_LANES as _NOTE_DIRS
+from homelabnext.records.notes import parse_note, validate_note
 
 __all__ = [
     "DoublingCaseStore",
@@ -146,9 +157,9 @@ class PortableCaseStore(FakeCaseStore):
     reader streams them in and recreates the records.  A ``markdown-tree`` export is left for a
     follow-up (`ADR-0040 decision 6`).
 
-    Loss documented (ADR-0008 decision 4): dedup keys live only inside the running process; the
-    export is of the final alert states, so a de-duplicated alert history (every raw submission)
-    is not recoverable from the dump.
+    Loss documented (ADR-0008 decision 4): the export is of the final alert states and the open
+    dedup keys, so a de-duplicated alert history (every raw submission) is not recoverable from
+    the dump.
     """
 
     features = frozenset({"portable"})
@@ -179,15 +190,47 @@ class PortableCaseStore(FakeCaseStore):
 
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
         staged = _stage(self, src, manifest, limits)
-        alerts = _parse_jsonl(staged.get("alerts.jsonl", b""))
-        cases = _parse_jsonl(staged.get("cases.jsonl", b""))
-        meta = json.loads(staged.get("meta.json", b"{}").decode("utf-8"))
+        _require_files(staged, {"alerts.jsonl", "cases.jsonl", "meta.json"})
+        with _parsing("cases"):
+            alerts = {a["id"]: _mkalert(a) for a in _parse_jsonl(staged["alerts.jsonl"])}
+            cases = {c["id"]: _mkcase(c) for c in _parse_jsonl(staged["cases.jsonl"])}
+            meta = json.loads(staged["meta.json"].decode("utf-8"))
+            dedup, counter = dict(meta["dedup"]), int(meta["id_counter"])
         # swap state after everything parses
-        self._alerts = {a["id"]: _mkalert(a) for a in alerts}
-        self._cases = {c["id"]: _mkcase(c) for c in cases}
-        self._dedup = dict(meta.get("dedup", {}))
-        self._n = int(meta.get("id_counter", 0))
+        self._alerts, self._cases, self._dedup, self._n = alerts, cases, dedup, counter
         return len(manifest["files"])
+
+
+@contextlib.contextmanager
+def _parsing(what: str) -> Iterator[None]:
+    """Whatever goes wrong while reading an export is a refusal, raised before anything changes;
+    the parser's own message, which may quote the file, is dropped."""
+    problem = ""
+    try:
+        yield
+    except Exception:
+        problem = f"the export does not hold {what}"
+    if problem:
+        raise ImportRefused([problem])
+
+
+def _require_files(staged: Mapping[str, bytes], names: set[str]) -> None:
+    if set(staged) != names:
+        raise ImportRefused([f"the export is the files {', '.join(sorted(names))}"])
+
+
+def _check_notes(tree: Path) -> None:
+    """Every file of a records export is a valid note in one of the lanes, or the decision
+    record the decider leaves beside a decided one."""
+    with _parsing("records"):
+        for path in tree.rglob("*"):
+            if path.is_file():
+                assert path.parent.relative_to(tree).as_posix() in _NOTE_DIRS
+                text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+                if path.name.endswith(".md.decision.json"):
+                    assert isinstance(json.loads(text), dict)
+                else:
+                    validate_note(parse_note(text)[0])
 
 
 def _parse_jsonl(body: bytes) -> list[dict]:
@@ -251,12 +294,16 @@ class PortableProjectStore(FakeProjectStore):
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
         staged = _stage(self, src, manifest, limits)
         docs: dict[str, dict] = {}
-        for path, body in staged.items():
-            if not path.startswith("items/") or not path.endswith(".json"):
-                continue
-            doc = json.loads(body.decode("utf-8"))
-            uid = doc.get("uid") or Path(path).stem
-            docs[uid] = doc
+        with _parsing("work items"):
+            meta = json.loads(staged["meta.json"].decode("utf-8"))
+            assert meta["schema"] == "homelabnext.projects/1"
+            for path, body in staged.items():
+                if path == "meta.json":
+                    continue
+                doc = json.loads(body.decode("utf-8"))
+                assert path == f"items/{item_of(doc).uid}.json"
+                docs[doc["uid"]] = doc
+            assert len(docs) == meta["uid_count"]
         # atomic swap; the change journal is of the replaced data, so its cursors end
         self.backend._docs = docs
         self.backend._journal = []
@@ -300,6 +347,11 @@ class PortableRecordsTarget(FakeRecordsTarget):
             slot=self.slot,
             formats=self.export_formats,
         )
+        try:
+            _check_notes(staging)
+        except ImportRefused:
+            shutil.rmtree(staging)
+            raise
         # Replace the live tree. The library's own atomic-copy guarantees nothing was partial.
         old = self._dir.parent / f".{self._dir.name}.old"
         if old.exists():
@@ -498,3 +550,105 @@ PORTABLE_FACTORIES = {
     "projects": lambda: _seed_projects(PortableProjectStore()),
     "records": lambda: _seed_records(PortableRecordsTarget()),
 }
+
+
+class _CaseState:
+    def _state(self):
+        return dict(self._alerts), dict(self._cases), dict(self._dedup), self._n
+
+    def _set(self, state):
+        a, c, d, self._n = state
+        self._alerts, self._cases, self._dedup = dict(a), dict(c), dict(d)
+
+    def _keep(self, held, new):
+        alerts = {k: held[0].get(k, v) for k, v in new[0].items()}
+        cases = {k: held[1].get(k, v) for k, v in new[1].items()}
+        return alerts, cases, new[2], new[3]
+
+
+class _ProjectState:
+    def _state(self):
+        return copy.deepcopy(self.backend._docs)
+
+    def _set(self, state):
+        self.backend._docs = copy.deepcopy(state)
+
+    def _keep(self, held, new):
+        return {k: held.get(k, v) for k, v in new.items()}
+
+
+class _RecordState:
+    def _state(self):
+        root = Path(self._dir)
+        return {
+            p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()
+        }
+
+    def _set(self, state):
+        root = Path(self._dir)
+        for rel in self._state():
+            (root / rel).unlink()
+        for rel, body in state.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(body)
+
+    def _keep(self, held, new):
+        by_name = {rel.rsplit("/", 1)[-1]: (rel, body) for rel, body in held.items()}
+        return dict(by_name.get(rel.rsplit("/", 1)[-1], (rel, body)) for rel, body in new.items())
+
+
+class MemoryCaseStore(ImportsFromMemory, _CaseState, PortableCaseStore):
+    pass
+
+
+class KeepingCaseStore(KeepsHeldRecords, _CaseState, PortableCaseStore):
+    pass
+
+
+class HalfCaseStore(ImportsBeforeRefusing, _CaseState, PortableCaseStore):
+    pass
+
+
+class SlotlessCaseStore(IgnoresTheSlot, PortableCaseStore):
+    pass
+
+
+class ForgettingCaseStore(PortableCaseStore):
+    """Defect: the open dedup keys are not imported."""
+
+    def import_(self, src, manifest, limits=None):
+        n = super().import_(src, manifest, limits)
+        self._dedup = {}
+        return n
+
+
+class MemoryProjectStore(ImportsFromMemory, _ProjectState, PortableProjectStore):
+    pass
+
+
+class KeepingProjectStore(KeepsHeldRecords, _ProjectState, PortableProjectStore):
+    pass
+
+
+class HalfProjectStore(ImportsBeforeRefusing, _ProjectState, PortableProjectStore):
+    pass
+
+
+class SlotlessProjectStore(IgnoresTheSlot, PortableProjectStore):
+    pass
+
+
+class MemoryRecordsTarget(ImportsFromMemory, _RecordState, PortableRecordsTarget):
+    pass
+
+
+class KeepingRecordsTarget(KeepsHeldRecords, _RecordState, PortableRecordsTarget):
+    pass
+
+
+class HalfRecordsTarget(ImportsBeforeRefusing, _RecordState, PortableRecordsTarget):
+    pass
+
+
+class SlotlessRecordsTarget(IgnoresTheSlot, PortableRecordsTarget):
+    pass
