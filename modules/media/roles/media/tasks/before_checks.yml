@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# What restore.yml would refuse in the copy. Reads only, so --check runs it too.
+- name: Look for links and special files the copy would take
+  ansible.builtin.command:
+    argv: "{{ ['python3', '-I', '-c', media_config_links_script, media_data_root ~ '/config'] + media_export_excludes }}"
+  register: media_config_links
+  changed_when: false
+  check_mode: false
+
+- name: Refuse them (restore would not take the copy)
+  ansible.builtin.assert:
+    that: media_config_links.stdout | from_json | length == 0
+    fail_msg: >-
+      media: the new version is not started: {{ media_config_links.stdout | from_json | length }} path(s)
+      under {{ media_data_root }}/config are links, special files or hard links of one another, which
+      restore refuses in a copy. The first ten at most:
+      {{ (media_config_links.stdout | from_json)[:10] | join(', ') }}. Replace each with a real file or
+      directory of its own (or remove it if nothing needs it) and run again.
+
+- name: Look for the server id
+  ansible.builtin.stat:
+    path: "{{ media_data_root }}/config/data/device.txt"
+  register: media_config_id
+
+- name: Refuse a database without a server id (restore would not take the copy)
+  ansible.builtin.assert:
+    that: media_config_id.stat.exists or not media_database.stat.exists
+    fail_msg: >-
+      media: the new version is not started: {{ media_data_root }}/config/data holds jellyfin.db and
+      no device.txt (the server id), and restore refuses a copy without it. Put the server's
+      device.txt back (a backup has it) and run again.

@@ -1,9 +1,9 @@
 {
-  "product_version": "12.1",
+  "product_version": "12.4",
   "source": {
     "repository": "https://github.com/jellyfin/jellyfin.git",
-    "tag": "v12.1",
-    "commit": "ee91c75e777da41a9c4f4855e70adc604fbf2ef8",
+    "tag": "v12.4",
+    "commit": "83d0d0e7f76e23e2e085c8ff67d28b772d35967d",
     "releases": [
       "v10.0.0",
       "v10.0.1",
@@ -120,7 +120,10 @@
       "v12.0-rc6",
       "v12.0-rc7",
       "v12.0",
-      "v12.1"
+      "v12.1",
+      "v12.2",
+      "v12.3",
+      "v12.4"
     ]
   },
   "database": [
@@ -178,7 +181,8 @@
     ["20260728170000", "AddPeopleNameLowerIndex"],
     ["20260728182152", "AddPeopleItemMapCoveringIndex"],
     ["20260812050902", "AddMediaStreamFilterIndex"],
-    ["20260815063607", "RemoveOrphanedUserPermissionsAndPreferences"]
+    ["20260815063607", "RemoveOrphanedUserPermissionsAndPreferences"],
+    ["20261002210711", "MakeOwnerIdIndexesPartial"]
   ],
   "code": [
     ["20250420000000", "CreateNetworkConfiguration"],
@@ -231,6 +235,9 @@
     ["20260831100000", "EnableLocalSimilarityProviders"],
     ["20260908120000", "RepairAlternateVersionLinks"],
     ["20260910120000", "MigrateRatingLevels"],
-    ["20260911120000", "StripEmbeddedLinkedChildren"]
+    ["20260911120000", "StripEmbeddedLinkedChildren"],
+    ["20260912120000", "HarmonizeConflictingUserData"],
+    ["20260915104305", "FixNullEncoderPreset"],
+    ["20260915120000", "MigrateRatingLevels"]
   ]
 }

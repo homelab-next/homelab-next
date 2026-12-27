@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Jellyfin, the media provider (modules/media): one container, local accounts, a read-only library,
 # CPU transcoding. media_logical_id (required): the instance's registry id, e.g. media
-media_image: "docker.io/jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e"
+media_image: "docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
 # published on the guest's own address (the inventory's ansible_host), never all interfaces; the
 # guest firewall admits the edge and the TV clients' zone
 media_bind: "{{ ansible_host }}"

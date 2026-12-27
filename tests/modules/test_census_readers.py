@@ -158,9 +158,14 @@ def test_the_census_policy_reads_no_data_path():
 
 # --------------------------------------------------------------------------- the ruleset
 
-firewall = _load(
-    ROOT / "ansible" / "roles" / "module_census" / "library" / "firewall_labels.py", "firewall_t"
-)
+
+@pytest.fixture(scope="module")
+def firewall():
+    pytest.importorskip("ansible.module_utils.basic")  # the test floor has no ansible-core
+    return _load(
+        ROOT / "ansible" / "roles" / "module_census" / "library" / "firewall_labels.py",
+        "firewall_t",
+    )
 
 
 def _rule(chain, handle, comment=None, jump=None, table="hnx_egress"):
@@ -182,7 +187,7 @@ def _ruleset(*items, chains=()):
     }
 
 
-def test_the_ruleset_reader_lists_module_chains_and_labelled_rules():
+def test_the_ruleset_reader_lists_module_chains_and_labelled_rules(firewall):
     doc = _ruleset(
         _rule("output", 1, "hnx:some-module", jump="m_some_module__web"),
         _rule("output", 2, "hnx:other", jump="m_some_module__db"),  # not that chain's module
@@ -207,7 +212,7 @@ def test_the_ruleset_reader_lists_module_chains_and_labelled_rules():
     }
 
 
-def test_the_ruleset_reader_reads_what_the_egress_generator_writes():
+def test_the_ruleset_reader_reads_what_the_egress_generator_writes(firewall):
     # the generator's chain name and comment for one role, as nft lists them back
     from homelabnext.modules import egress, labels
 
@@ -223,12 +228,12 @@ def test_the_ruleset_reader_reads_what_the_egress_generator_writes():
     "doc",
     [{}, {"nftables": []}, {"nftables": [{"table": {}}]}, _ruleset(chains=("a\nb",))],
 )
-def test_the_ruleset_reader_never_takes_another_answer_for_an_empty_ruleset(doc):
+def test_the_ruleset_reader_never_takes_another_answer_for_an_empty_ruleset(doc, firewall):
     with pytest.raises((ValueError, KeyError)):
         firewall.labelled(doc, "h")
 
 
-def test_a_host_with_no_labelled_rule_reads_as_none():
+def test_a_host_with_no_labelled_rule_reads_as_none(firewall):
     assert firewall.labelled(_ruleset(), "h") == []
 
 
