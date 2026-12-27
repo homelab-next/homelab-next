@@ -281,6 +281,10 @@ argument_specs:
         type: str
         description: How long ContainerUnhealthy must hold (a container failing its healthcheck).
         default: 10m
+      prometheus_alert_siem_index_reader: &alert_siem_index_reader
+        type: bool
+        description: "A site whose SIEM runs the index reader sets true: its six SiemIndexReader rules are added (README, \"SIEM index reader alerts\")."
+        default: false
       prometheus_alert_siem_delivery_expected: &alert_siem_delivery_expected
         type: bool
         description: "A site with a SIEM forwarding to a case store sets true: SiemAlertDeliveryStalled then also fires when there is no siem_alert_outbox_files or siem_manager_check_timestamp_seconds series at all."
@@ -777,6 +781,7 @@ argument_specs:
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
+      prometheus_alert_siem_index_reader: *alert_siem_index_reader
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
       prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
@@ -926,6 +931,7 @@ argument_specs:
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
+      prometheus_alert_siem_index_reader: *alert_siem_index_reader
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
       prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
@@ -1073,6 +1079,7 @@ argument_specs:
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
+      prometheus_alert_siem_index_reader: *alert_siem_index_reader
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
       prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for
@@ -1225,6 +1232,7 @@ argument_specs:
       prometheus_alert_container_down_for: *alert_container_down_for
       prometheus_alert_container_unhealthy_for: *alert_container_unhealthy_for
       prometheus_alert_siem_delivery_expected: *alert_siem_delivery_expected
+      prometheus_alert_siem_index_reader: *alert_siem_index_reader
       prometheus_alert_intel_ingest_expected: *alert_intel_ingest_expected
       prometheus_alert_broker_gate: *alert_broker_gate
       prometheus_alert_job_failed_for: *alert_job_failed_for

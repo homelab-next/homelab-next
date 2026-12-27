@@ -53,6 +53,9 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		return
 	}
 	e := upstreamExhausted(credsRefused)
+	if cl.wrongModel != "" && !cl.otherFailure {
+		e = upstreamWrongModel(cl.alias)
+	}
 	if !cl.called && cl.unsupported != nil {
 		// no deployment could take the request: that is the caller's error, not the upstream's
 		e = cl.unsupported
@@ -182,6 +185,12 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	s.counters.attempt(role.alias, d.ID, res.answered)
 	s.streamOutcome(cl, role, d, res)
+	switch {
+	case res.wrongModel:
+		s.refusedModel(cl, role, d, res)
+	case !res.answered && res.unsupported == nil:
+		cl.otherFailure = true
+	}
 	if res.emptyStream {
 		cl.streamEr = clip("deployment "+d.ID+": "+res.reason, 2*maxExcerptBytes)
 	}

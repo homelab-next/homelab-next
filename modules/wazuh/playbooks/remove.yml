@@ -32,6 +32,27 @@
             path: "{{ item }}"
             state: absent
           loop: [/etc/systemd/system/hnx-wazuh-alert-sender.service, /etc/hnx-wazuh-alert-sender]
+    - name: Is the index reader installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/hnx-wazuh-index-reader.service
+      register: wazuh_remove_reader
+    - name: Stop the index reader and delete its unit and its credential
+      when: wazuh_remove_reader.stat.exists
+      block:
+        - name: Stop and disable the index reader
+          ansible.builtin.command:
+            argv: [systemctl, disable, --now, hnx-wazuh-index-reader.service]
+          changed_when: true
+        - name: Delete the index reader's unit and its credential
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/systemd/system/hnx-wazuh-index-reader.service
+            - /etc/hnx-wazuh-index-reader
+            # its figures too: left behind, they would read as a reader that stopped
+            - "{{ wazuh_textfile_dir | default('/var/lib/homelabnext-textfile') }}/siem_index_reader.prom"
+            - "{{ wazuh_index_reader_metrics_dir | default('/var/lib/hnx-wazuh-index-reader-metrics') }}"
     - name: Delete the credentials the containers were given
       ansible.builtin.file:
         path: "{{ item }}"

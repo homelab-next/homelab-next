@@ -1,0 +1,63 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role wazuh); local changes are overwritten.
+[Unit]
+Description=homelabnext SIEM index reader: writes alerts.json and archives.json from the indexer (role wazuh)
+After=network-online.target docker.service
+Wants=network-online.target
+# it does not end when the indexer is away. Ten starts in ten minutes is a fault of its own: it then stays failed,
+# and its figures grow old
+StartLimitBurst=10
+StartLimitIntervalSec=600
+
+[Service]
+Type=exec
+User={{ wazuh_index_reader_user }}
+Group={{ wazuh_index_reader_user }}
+# the two folders belong to this user; their group (set-group-id) is the manager's, which the alert sender and the log
+# pipeline join. Bound to paths of the unit's own, because the module's data root lets no other account through
+BindPaths={{ wazuh_index_reader_out }}/alerts:/run/hnx-wazuh-index-reader/out/alerts
+BindPaths={{ wazuh_index_reader_out }}/archives:/run/hnx-wazuh-index-reader/out/archives
+RuntimeDirectory=hnx-wazuh-index-reader
+StateDirectory=hnx-wazuh-index-reader
+StateDirectoryMode=0700
+LoadCredential=indexer-auth:{{ wazuh_index_reader_dir }}/indexer-auth
+LoadCredential=indexer-ca:{{ wazuh_data_root }}/certs/root-ca.pem
+ExecStart={{ wazuh_runtime_python }} -I {{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader --url {{ wazuh_index_reader_url }} --connect {{ wazuh_bind }} --auth-file %d/indexer-auth --ca-file %d/indexer-ca --out /run/hnx-wazuh-index-reader/out --state %S/hnx-wazuh-index-reader/position.json{% if wazuh_index_reader_rules_file != '' %} --rules {{ wazuh_index_reader_libexec }}/hnx-wazuh-index-reader-rules.json{% endif %} --metrics-file {{ wazuh_index_reader_metrics_dir }}/siem_index_reader.prom --limit-mb {{ wazuh_index_reader_limit_mb | int }} --keep {{ wazuh_index_reader_keep | int }}
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=60
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+# one place to reach: the indexer. A connection from this host to the published port is rewritten to the container's
+# address before this filter sees it, so the stack's own network is allowed beside the published address
+IPAddressDeny=any
+IPAddressAllow={{ wazuh_bind }} {{ wazuh_network_subnet }}
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+InaccessiblePaths=-/var/log -/run/log
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadWritePaths={{ wazuh_index_reader_metrics_dir }}
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

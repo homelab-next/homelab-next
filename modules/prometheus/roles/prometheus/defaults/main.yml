@@ -254,6 +254,9 @@ prometheus_alert_container_unhealthy_for: 10m
 # SiemAlertDeliveryStalled (README "SIEM alert delivery"): true in a site that has a SIEM forwarding to a
 # case store, so that no siem_alert_* series at all (the guest, its textfile or its timer gone) pages too.
 prometheus_alert_siem_delivery_expected: false
+# SiemIndexReader* (README "SIEM index reader alerts"): true in a site whose SIEM runs the index reader (textfile
+# metrics siem_index_reader_*)
+prometheus_alert_siem_index_reader: false
 # IntelIngestStale (README "Indicator ingest alerts"): true in a site that runs module intel-ingest, so that
 # no hnx_intel_ingest_* series at all (never ran, textfile not served) pages too.
 prometheus_alert_intel_ingest_expected: false

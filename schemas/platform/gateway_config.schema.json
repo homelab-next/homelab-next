@@ -213,6 +213,30 @@
           ],
           "minimum": 0
         }
+      },
+      "if": {
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "enum": [
+              "embedding",
+              "decision"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "deployments": {
+            "items": {
+              "properties": {
+                "check_reply_model": {
+                  "const": false
+                }
+              }
+            }
+          }
+        }
       }
     },
     "deployment": {
@@ -280,6 +304,10 @@
           "description": "optional: this backend's engine reads thinking_budget_tokens (llama-server does), so a key's budget is sent to it. A local openai deployment only. Rendered only for a backend whose spec sets it",
           "type": "boolean"
         },
+        "check_reply_model": {
+          "description": "optional: the reply's model must be exactly this deployment's model (llama-server writes its --alias there), else the attempt fails. A local openai deployment of a chat role only. Rendered only for a backend whose spec sets it",
+          "type": "boolean"
+        },
         "api_key_env": {
           "description": "the environment variable holding the upstream key, or null (no auth header)",
           "oneOf": [
@@ -295,24 +323,48 @@
           ]
         }
       },
-      "if": {
-        "required": ["thinking_budget"],
-        "properties": {
-          "thinking_budget": {
-            "const": true
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "locality": {
-            "const": "local"
+      "allOf": [
+        {
+          "if": {
+            "required": ["thinking_budget"],
+            "properties": {
+              "thinking_budget": {
+                "const": true
+              }
+            }
           },
-          "protocol": {
-            "const": "openai"
+          "then": {
+            "properties": {
+              "locality": {
+                "const": "local"
+              },
+              "protocol": {
+                "const": "openai"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["check_reply_model"],
+            "properties": {
+              "check_reply_model": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "locality": {
+                "const": "local"
+              },
+              "protocol": {
+                "const": "openai"
+              }
+            }
           }
         }
-      }
+      ]
     },
     "role_limits": {
       "type": "object",

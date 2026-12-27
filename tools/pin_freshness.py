@@ -319,8 +319,9 @@ SOURCES: dict[str, tuple[str, str]] = {
     "role:prometheus/prometheus_snmp_image": ("github", "prometheus/snmp_exporter"),
     "role:stackstorm/stackstorm_mongo_image": (
         "none",
-        "the Docker official image (docker.io/library/mongo), held on the 4.4 line the pinned "
-        "StackStorm release supports: compare its 4.4 tags by hand",
+        "the Docker official image (docker.io/library/mongo), held on the 7.0 line (the newest the "
+        "pinned StackStorm release names): compare its 7.0 tags by hand, and the passing 5.0 and 6.0 "
+        "tags in vars/main.yml",
     ),
     "role:stackstorm/stackstorm_rabbitmq_image": (
         "none",
@@ -765,8 +766,8 @@ NOTES: dict[str, str] = {
         "an image (modules/openproject): bump the tag and its digest together"
     ),
     "role:stackstorm/stackstorm_mongo_image": (
-        "an image (modules/stackstorm): the tag and its digest together, within 4.4 (a data format "
-        "change is a dump and a restore)"
+        "an image (modules/stackstorm): the tag and its digest together, within 7.0 (a newer line "
+        "needs a walk in tasks/mongo_lines.yml)"
     ),
     "role:stackstorm/stackstorm_rabbitmq_image": (
         "an image (modules/stackstorm): the tag and its digest together, within the minor line "

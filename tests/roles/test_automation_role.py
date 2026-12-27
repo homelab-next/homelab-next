@@ -27,6 +27,9 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -212,6 +215,7 @@ def test_main_renders_the_stack_pinned_contained_and_without_a_secret_in_the_com
     assert [n for n, s in svc.items() if s.get("ports")] == [FRONT]  # nothing else has a port
     assert set(svc[FRONT]["cap_add"]) == {"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"}
     assert not any(s.get("cap_add") for n, s in svc.items() if n != FRONT)
+    assert svc["mongo"]["image"].split("@")[0].endswith(":7.0.50")  # a fresh install is on 7.0
     # nothing secret in the compose file: the databases get theirs from owner-only env files
     for value in SECRET_VALUES.values():
         assert value.strip() not in text
@@ -458,6 +462,7 @@ def test_main_refuses_an_unset_secret_naming_every_missing_reference_and_writes_
 
 BAD_INPUTS = [
     {v("release_tag"): "latest"},
+    {v("mongo_data_line"): "four"},
     {v("mongo_image"): "docker.io/library/mongo:4.4.30"},  # a tag without a digest
     {v("python_version"): "3.10.12"},  # homelabnext needs 3.11
     {v("bind"): "automation.example.internal"},
@@ -876,17 +881,104 @@ def test_restore_refuses_a_source_that_is_not_what_its_listing_says_before_touch
 
 FAKE_DOCKER = r"""
 import os, sys
+import json
 args = sys.argv[1:]
 log = LOG
 open(log, "a").write(" ".join(args) + "\n")
 text = " ".join(args)
-if "mongodump" in text:
+# a stopped database answers no dump
+down = os.path.exists(STACK) and json.load(open(STACK))["state"] != "running"
+if "mongodump" in text and not down:
     n = sum(1 for l in open(log) if "mongodump" in l)
     open(PARTIAL, "wb").write((b"gen%d" % n).ljust(1024, b"."))
 if "mongorestore" in text and os.path.exists(FAILS):
     sys.stderr.write("mongorestore: simulated failure\n")
     sys.exit(1)
+if not os.path.exists(STACK):
+    sys.exit(0)
+# A stack is played: which image the database runs and what its featureCompatibilityVersion is, with
+# the server's own rules (one line at a time, `confirm` from 7.0, no older binary on newer data).
+import re, yaml
+st = json.load(open(STACK))
+ORDER = ["4.4", "5.0", "6.0", "7.0"]
+def tag(image):
+    return image.split("@")[0].rsplit(":", 1)[1]
+def line(image):
+    return ".".join(tag(image).split(".")[:2])
+def end(code, event=None):
+    if event:
+        open(EVENTS, "a").write(event + "\n")
+    json.dump(st, open(STACK, "w"))
+    sys.exit(code)
+if args[0] == "pull":
+    end(0, "pull " + tag(args[1]))
+if args[0] != "compose":
+    end(0)
+sub, rest = args[3], args[4:]  # compose -f <file> <subcommand>
+doc = yaml.safe_load(open(args[2]))
+image = doc["services"]["mongo"]["image"]
+if sub == "up":
+    named = [a for a in rest if not a.startswith("-") and not a.isdigit()]
+    if named and "mongo" not in named:
+        end(0)
+    if named != ["mongo"]:
+        st["down"] = False
+    if st["state"] == "running" and st["running"] == image:
+        end(0)
+    if st.get("fail_up") == line(image):
+        st["state"] = "exited"
+        end(1, "up-failed " + tag(image))
+    if ORDER.index(line(image)) < ORDER.index(st["opened"]):
+        end(1, "OLDER-BINARY " + tag(image))
+    if st["fcv"] in ORDER and ORDER.index(line(image)) - ORDER.index(st["fcv"]) > 1:
+        end(62, "UPGRADE-PROBLEM " + tag(image))
+    st.update(running=image, state="running", opened=line(image))
+    end(0, "up " + tag(image))
+if sub == "stop":
+    if "mongo" in rest:
+        st["state"] = "exited"
+        end(0, "stop mongo")
+    if rest[-1] == "rabbitmq":
+        end(0, "stop rabbitmq")
+    st["down"] = True
+    end(0, "stop services")
+if sub == "ps":
+    if "--services" in rest:
+        print("\n".join(["mongo", "rabbitmq", "redis"] if st.get("down") else doc["services"]))
+    elif rest[-1] == "mongo":
+        print(json.dumps({"Service": "mongo", "State": st["state"], "ExitCode": st.get("stop_exit", 0)}))
+    else:
+        for name in doc["services"]:
+            print(json.dumps({"Service": name, "State": "running", "Health": "healthy"}))
+    end(0)
+if "list_queues" in rest:
+    print(st["queues"])
+    end(0, "read queues")
+if sub == "exec" and rest[1] == "mongo":
+    if st["state"] != "running":
+        end(1)
+    if "mongodump" in text:
+        end(0, "dump " + tag(st["running"]))
+    asked = re.search(r'setFeatureCompatibilityVersion: "([0-9.]+)"', text)
+    if asked:
+        want, confirm = asked.group(1), "confirm: true" in text
+        if confirm != (want >= "7.0") or line(st["running"]) != want:
+            end(1, "fcv-refused " + want)
+        st["fcv"] = want
+        end(0, "fcv " + want + (" confirm" if confirm else ""))
+    print(json.dumps({"version": tag(st["running"]), "fcv": st["fcv"], "target": ""}))
+end(0)
 """
+
+
+def _fake_body(tmp_path: Path, body: str = FAKE_DOCKER) -> str:
+    return (
+        body.replace("LOG", repr(str(tmp_path / "docker.log")))
+        .replace("PARTIAL", repr(str(tmp_path / "data/export/mongo" / f".{ARCHIVE}.partial")))
+        .replace("FAILS", repr(str(tmp_path / "restore.fails")))
+        .replace("STACK", repr(str(tmp_path / "stack.json")))
+        .replace("EVENTS", repr(str(tmp_path / "events.log")))
+    )
 
 
 def _fake_docker(tmp_path: Path) -> dict:
@@ -894,12 +986,7 @@ def _fake_docker(tmp_path: Path) -> dict:
     mongodump would and fails mongorestore while ``restore.fails`` exists."""
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir(exist_ok=True)
-    body = (
-        FAKE_DOCKER.replace("LOG", repr(str(tmp_path / "docker.log")))
-        .replace("PARTIAL", repr(str(tmp_path / "data/export/mongo" / f".{ARCHIVE}.partial")))
-        .replace("FAILS", repr(str(tmp_path / "restore.fails")))
-    )
-    fake(bin_dir / "docker", body)
+    fake(bin_dir / "docker", _fake_body(tmp_path))
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
@@ -978,12 +1065,7 @@ def test_the_export_keeps_the_previous_archive_and_refuses_an_empty_new_one(tmp_
     (tmp_path / "docker.log").write_text("mongodump\n" * 5)
     short = FAKE_DOCKER.replace('(b"gen%d" % n).ljust(1024, b".")', 'b"x"')
     assert short != FAKE_DOCKER
-    body = (
-        short.replace("LOG", repr(str(tmp_path / "docker.log")))
-        .replace("PARTIAL", repr(str(mongo / f".{ARCHIVE}.partial")))
-        .replace("FAILS", repr(str(tmp_path / "restore.fails")))
-    )
-    fake(tmp_path / "fakebin" / "docker", body)
+    fake(tmp_path / "fakebin" / "docker", _fake_body(tmp_path, short))
     r = run_role(tmp_path, ROLE, "export", kw, env=env)
     assert r.returncode != 0 and "untouched" in r.stdout + r.stderr
     assert (mongo / ARCHIVE).read_bytes().startswith(b"gen2")
@@ -1072,6 +1154,7 @@ def _broker(tmp_path: Path) -> Broker:
         MQ,
         FIXED[v(f"{MQ}_producers")],
         FIXED[v(f"{MQ}_consumers")],
+        {"mongo": {"image": NEW_IMAGE}},  # on its pin: another line is refused before the broker
     )
 
 
@@ -1285,6 +1368,399 @@ def test_main_does_not_step_a_broker_it_will_not_start(tmp_path, start, check):
     assert not [c for c in broker.calls() if "list_queues" in c or " stop " in c]
 
 
+# ----------------------------------------------------------------------------- moving the database a line
+
+NEW_IMAGE = DEFAULTS[v("mongo_image")]
+REPO = NEW_IMAGE.split("@")[0].rsplit(":", 1)[0]
+OLD_IMAGE = f"{REPO}:4.4.30@sha256:{'4' * 64}"
+PASSING = {line: FIXED[v(f"mongo_passing_{line[0]}_image")] for line in ("5.0", "6.0")}
+T5, T6, T7 = (
+    x.split("@")[0].rsplit(":", 1)[-1] for x in (PASSING["5.0"], PASSING["6.0"], NEW_IMAGE)
+)
+OLD_TEST = """test: ["CMD", "mongo", "--quiet", "--eval", "db.adminCommand('ping').ok"]"""
+
+# a stand-in tar that records the copy and its check, and can fail the check
+FAKE_TAR = r"""
+import os, sys
+args = sys.argv[1:]
+if "-cf" in args:
+    open(EVENTS, "a").write("copy\n")
+if "--compare" in args:
+    open(EVENTS, "a").write("compare\n")
+    if os.path.exists(FAILS):
+        sys.stderr.write("tar: simulated difference\n")
+        sys.exit(1)
+os.execv(REAL, [REAL, *args])
+"""
+
+
+# records which folder is written to disk
+FAKE_SYNC = r"""
+import os, sys
+open(EVENTS, "a").write("sync " + os.path.basename(sys.argv[-1]) + "\n")
+os.execv(REAL, [REAL, *sys.argv[1:]])
+"""
+
+
+class _Api(BaseHTTPRequestHandler):
+    """What the install and the health hook ask the service over HTTP."""
+
+    noop = "succeeded"
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, code, doc=None):
+        body = json.dumps(doc if doc is not None else {}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _api_key(self):
+        return next((x for k, x in self.headers.items() if k.lower().endswith("-api-key")), None)
+
+    def do_GET(self):
+        key = self._api_key()
+        if key:
+            allowed = key == SECRET_VALUES["status-token"] and "executions" in self.path
+            return self._send(200 if allowed else 403, [])
+        if "/packs/" in self.path:
+            meta = yaml.safe_load((PACK_SRC / "homelabnext" / "pack.yaml").read_text())
+            return self._send(200, {"version": meta["version"]})
+        if "/rules?" in self.path:
+            names = [p.stem for p in (PACK_SRC / "homelabnext" / "rules").glob("*.yaml")]
+            return self._send(200, [{"name": n, "enabled": False} for n in names])
+        if "/executions/" in self.path:
+            return self._send(200, {"status": self.server.noop})
+        if "/keys/" in self.path:
+            return self._send(404)
+        return self._send(200, [])
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self._api_key():
+            return self._send(403)
+        return self._send(201, {"token": "t", "id": "1"})
+
+    do_PUT = do_POST
+
+
+@contextmanager
+def site_on(tmp_path: Path, image: str = OLD_IMAGE, pins: dict | None = None, **stack):
+    """A site installed on ``image`` with data in its database folder, the stand-in stack running it
+    and the service's HTTP answers: yields ``(vars for a bump to the default pin, env, server)``."""
+    first = pv(tmp_path, **{v("mongo_image"): image, **(pins or {})})
+    r = run_role(tmp_path, ROLE, "main", first, env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rendered = tmp_path / "app" / "docker-compose.yml"
+    if image == OLD_IMAGE:  # as the previous release of the role rendered it
+        text = re.sub(r"(?m)test: .*adminCommand.*$", OLD_TEST, rendered.read_text())
+        assert OLD_TEST in text
+        rendered.write_text(text)
+    data = tmp_path / "data"
+    (data / "mongo" / "WiredTiger").write_text("x" * 4096)
+    (data / "python").mkdir(exist_ok=True)
+    (data / "python" / f".installed-{DEFAULTS[v('python_version')]}").write_text("x")
+    (data / "virtualenvs" / "homelabnext").mkdir()
+    env = SECRETS | _fake_docker(tmp_path)
+    body = FAKE_TAR.replace("EVENTS", repr(str(tmp_path / "events.log")))
+    body = body.replace("FAILS", repr(str(tmp_path / "compare.fails")))
+    fake(tmp_path / "fakebin" / "tar", body.replace("REAL", repr(shutil.which("tar"))))
+    body = FAKE_SYNC.replace("EVENTS", repr(str(tmp_path / "events.log")))
+    fake(tmp_path / "fakebin" / "sync", body.replace("REAL", repr(shutil.which("sync"))))
+    line = ".".join(image.split("@")[0].rsplit(":", 1)[1].split(".")[:2])
+    state = {"running": image, "state": "running", "opened": line, "fcv": line, **stack}
+    (tmp_path / "stack.json").write_text(json.dumps(state))
+    (tmp_path / "cpuinfo").write_text("flags\t\t: fpu sse4_2 avx avx2\n")
+    server = ThreadingHTTPServer(("127.0.0" + ".1", 0), _Api)
+    server.noop = "succeeded"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    bump = pv(tmp_path, **{
+        v("start"): True, v("port"): server.server_address[1],
+        v("cpuinfo_path"): str(tmp_path / "cpuinfo"),
+        v("target_service"): "mongo", v("target_image"): NEW_IMAGE,
+    })  # fmt: skip
+    try:
+        yield bump, env, server
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def events(tmp_path: Path) -> list[str]:
+    log = tmp_path / "events.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def state(tmp_path: Path, **change) -> dict:
+    path = tmp_path / "stack.json"
+    doc = json.loads(path.read_text()) | change
+    path.write_text(json.dumps(doc))
+    return doc
+
+
+def bump_database(tmp_path: Path, bump: dict, env: dict):
+    """The playbook's database step on its own (it checks its inputs itself), with a fresh event log."""
+    (tmp_path / "events.log").unlink(missing_ok=True)
+    return run_role(tmp_path, ROLE, "mongo_lines", bump, env=env)
+
+
+def _said(r) -> str:
+    return r.stdout + r.stderr
+
+
+def _tree(tmp_path: Path) -> dict:
+    return {
+        str(p): (p.stat().st_mtime_ns, p.stat().st_size)
+        for root in ("app", "data")
+        for p in (tmp_path / root).rglob("*")
+    }
+
+
+WALK = [
+    f"pull {T5}", f"pull {T6}", f"pull {T7}",
+    "stop services", "stop mongo", "copy", "compare", "sync mongo-before-7.0.partial", "sync export",
+    f"up {T5}", "fcv 5.0", "stop mongo",
+    f"up {T6}", "fcv 6.0", "stop mongo",
+    f"up {T7}", "fcv 7.0 confirm", f"dump {T7}",
+]  # fmt: skip
+
+
+def test_the_walk_copies_before_the_first_new_binary_and_goes_one_line_at_a_time(tmp_path):
+    with site_on(tmp_path) as (bump, env, _):
+        r = bump_database(tmp_path, bump, env)
+        assert r.returncode == 0, _said(r)
+    got = events(tmp_path)
+    assert got == WALK
+    order = ["stop services", "stop mongo", "copy", "compare", f"up {T5}", "fcv 5.0"]
+    assert [got.index(x) for x in order] == sorted(got.index(x) for x in order)
+    svc = compose(tmp_path)["services"]["mongo"]
+    assert svc["image"] == NEW_IMAGE and svc["healthcheck"]["test"][:2] == ["CMD", "sh"]
+    stops = [c for c in _docker_calls(tmp_path) if c.endswith(" stop --timeout 120 mongo")]
+    assert len(stops) == 3
+    copy = tmp_path / "data" / "export" / "mongo-before-7.0"
+    row = json.loads((copy / "listing.jsonl").read_text())
+    tar = (copy / row["key"]).read_bytes()
+    assert row["image"] == OLD_IMAGE
+    assert row["size"] == len(tar) and row["sha256"] == hashlib.sha256(tar).hexdigest()
+    assert copy.stat().st_mode & 0o777 == 0o700
+    assert (copy / row["key"]).stat().st_mode & 0o777 == 0o600
+    assert OLD_IMAGE in (copy / "docker-compose.yml").read_text()
+    # the walk left what a normal install renders
+    again = run_role(
+        tmp_path, ROLE, "main", pv(tmp_path, **{v("port"): bump[v("port")]}), env=SECRETS
+    )
+    assert again.returncode == 0 and "changed=0" in again.stdout, _said(again)
+    # included on its own, the step never goes down a line
+    down = run_role(
+        tmp_path, ROLE, "mongo_lines", bump | {v("target_image"): OLD_IMAGE}, env=SECRETS
+    )
+    assert down.returncode != 0 and "up through" in " ".join(_said(down).split()), _said(down)
+
+
+def test_an_install_refuses_the_old_data_names_the_next_step_and_writes_nothing(tmp_path):
+    assert run_role(
+        tmp_path, ROLE, "main", pv(tmp_path, **{v("mongo_image"): OLD_IMAGE}), env=SECRETS
+    ).returncode == 0  # fmt: skip
+    before = _tree(tmp_path)
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path), env=SECRETS | _fake_docker(tmp_path))
+    out = " ".join(_said(r).split())
+    assert r.returncode != 0
+    for part in (
+        "data is on MongoDB 4.4",
+        "7.0 was asked for",
+        "next step is 5.0",
+        f"-e {v('target_service')}=mongo -e {v('target_image')}={NEW_IMAGE}",
+    ):
+        assert part in out, part
+    assert _tree(tmp_path) == before and not (tmp_path / "docker.log").exists()
+    # the upgrade hook alike: a bump of something else would converge on the new pin, and a database
+    # target that is not the site's pin would leave a jump behind it
+    redis = DEFAULTS[v("redis_image")].split("@")[0].rsplit(":", 1)[0]
+    six = PASSING["6.0"]
+    results = run_cases(tmp_path, ROLE, "upgrade", pv(tmp_path), [
+        {v("target_service"): "redis", v("target_image"): f"{redis}:7.2.99@sha256:{'c' * 64}"},
+        {v("target_service"): "mongo", v("target_image"): six},
+        {v("target_service"): "mongo", v("target_image"): NEW_IMAGE, v("mongo_image"): OLD_IMAGE},
+    ], env=SECRETS | _fake_docker(tmp_path))  # fmt: skip
+    assert [failed for failed, _ in results] == [True, True, True]
+    assert "next step is 5.0" in " ".join(results[0][1].split())
+    assert _tree(tmp_path) == before and not (tmp_path / "docker.log").exists()
+
+
+def test_data_without_a_compose_file_needs_its_line_and_no_jump_passes(tmp_path):
+    (tmp_path / "data" / "mongo").mkdir(parents=True)
+    (tmp_path / "data" / "mongo" / "WiredTiger").write_text("x")
+    five, four = PASSING["5.0"], OLD_IMAGE
+    line = v("mongo_data_line")
+    cases = [
+        ({}, "to say which MongoDB line"),
+        ({line: "4.4"}, "First install"),
+        ({line: "5.0"}, "next step is 6.0"),
+        ({line: "4.4", v("mongo_image"): five}, "next step is 5.0"),
+        ({line: "7.0", v("mongo_image"): four}, "older binary"),
+        ({line: "4.2"}, "by hand"),
+        ({line: "7.0"}, ""),
+    ]
+    results = run_cases(tmp_path, ROLE, "mongo_guard", pv(tmp_path), [c for c, _ in cases])
+    for (case, part), (failed, msg) in zip(cases, results, strict=True):
+        assert failed is bool(part) and part in " ".join(msg.split()), (case, msg)
+
+
+@pytest.mark.parametrize(
+    ("broken", "says"),
+    [
+        ("avx", "no avx flag"),
+        ("fcv", "featureCompatibilityVersion 4.2"),
+        ("space", "2.5 times"),
+        ("partial", "a copy that was cut off"),
+        ("start", f"leave {v('start')} on"),
+    ],
+)
+def test_a_walk_that_cannot_succeed_is_refused_before_anything_stops(tmp_path, broken, says):
+    with site_on(tmp_path, **({"fcv": "4.2"} if broken == "fcv" else {})) as (bump, env, _):
+        if broken == "avx":
+            (tmp_path / "cpuinfo").write_text("flags\t\t: fpu sse4_2\n")
+        if broken == "space":
+            fake(tmp_path / "fakebin" / "df", "print('h')\nprint('fs 10 9 1 90% /')\n")
+        if broken == "partial":
+            (tmp_path / "data" / "export" / "mongo-before-7.0.partial").mkdir(parents=True)
+        if broken == "start":
+            bump = bump | {v("start"): False}
+        r = bump_database(tmp_path, bump, env)
+    assert r.returncode != 0 and says in " ".join(_said(r).split()), _said(r)
+    assert events(tmp_path) == []
+    assert compose(tmp_path)["services"]["mongo"]["image"] == OLD_IMAGE
+
+
+@pytest.mark.parametrize("broken", ["stop", "compare"])
+def test_a_failed_stop_or_copy_starts_the_old_stack_again(tmp_path, broken):
+    with site_on(tmp_path, **({"stop_exit": 137} if broken == "stop" else {})) as (bump, env, _):
+        if broken == "compare":
+            (tmp_path / "compare.fails").write_text("")
+        r = bump_database(tmp_path, bump, env)
+    assert r.returncode != 0 and "was not upgraded" in " ".join(_said(r).split()), _said(r)
+    got = events(tmp_path)
+    assert got[-1] == "up 4.4.30"
+    # nothing is left under a copy's name, finished or not
+    assert not list((tmp_path / "data" / "export").glob("mongo-before-*"))
+    if broken == "compare":
+        # the closing message carries what tar said
+        assert "simulated difference" in _said(r).split("was not upgraded:", 1)[1]
+    assert not [e for e in got if e.startswith(("up 5", "up 6", "up 7", "fcv"))]
+    assert compose(tmp_path)["services"]["mongo"]["image"] == OLD_IMAGE
+
+
+@pytest.mark.parametrize("line_", ["image", "health check"])
+def test_a_compose_file_the_walk_cannot_rewrite_starts_no_new_binary(tmp_path, line_):
+    with site_on(tmp_path) as (bump, env, _):
+        rendered = tmp_path / "app" / "docker-compose.yml"
+        text = rendered.read_text()
+        if line_ == "image":  # the same value to YAML, another text
+            edited = text.replace("4.4.30@sha256", "4.4.30\\x40sha256")
+        else:  # the same list, written over several lines
+            test = yaml.safe_load(text)["services"]["mongo"]["healthcheck"]["test"]
+            edited = text.replace(OLD_TEST, f"test: [{json.dumps(test)[1:-1]}\n        ]")
+        assert edited != text
+        rendered.write_text(edited)
+        r = bump_database(tmp_path, bump, env)
+    out = " ".join(_said(r).split())
+    assert r.returncode != 0 and "it was not started" in out, _said(r)
+    assert "started again on MongoDB 4.4" in out
+    got = events(tmp_path)
+    assert got[-1] == "up 4.4.30"
+    assert not [e for e in got if e.startswith(("up 5", "up 6", "up 7", "fcv"))]
+    assert rendered.read_text() == edited
+
+
+def test_a_walk_broken_at_a_line_never_goes_back_and_goes_on_when_started_again(tmp_path):
+    with site_on(tmp_path, fail_up="6.0") as (bump, env, _):
+        r = bump_database(tmp_path, bump, env)
+        out = " ".join(_said(r).split())
+        assert r.returncode != 0 and "compose file now names MongoDB 6.0" in out, _said(r)
+        got = events(tmp_path)
+        assert got[got.index(f"up-failed {T6}") + 1 :] == ["stop services"]
+        assert compose(tmp_path)["services"]["mongo"]["image"].startswith(f"{REPO}:{T6}@")
+        state(tmp_path, fail_up=None)
+        r = bump_database(tmp_path, bump, env)
+        assert r.returncode == 0, _said(r)
+    assert events(tmp_path) == [
+        f"up {T6}", f"pull {T7}", "stop services", "stop mongo", "copy", "compare",
+        "sync mongo-before-7.0.partial", "sync export", f"up {T6}", "fcv 6.0", "stop mongo", f"up {T7}", "fcv 7.0 confirm", f"dump {T7}",
+    ]  # fmt: skip
+    export = tmp_path / "data" / "export"
+    images = {p.name: json.loads((p / "listing.jsonl").read_text())["image"].split("@")[0]
+              for p in export.glob("mongo-before-*")}  # fmt: skip
+    assert images == {"mongo-before-7.0": f"{REPO}:4.4.30", "mongo-before-7.0.2": f"{REPO}:{T6}"}
+
+
+@pytest.mark.parametrize("hook", ["export", "backup"])
+def test_export_and_backup_start_a_stopped_database(tmp_path, hook):
+    with site_on(tmp_path) as (bump, env, _):
+        state(tmp_path, state="exited")
+        r = run_role(tmp_path, ROLE, hook, bump, env=env)
+        assert r.returncode == 0, _said(r)
+    assert events(tmp_path) == ["up 4.4.30", "dump 4.4.30"]
+
+
+def test_the_last_step_waits_for_health(tmp_path):
+    with site_on(tmp_path) as (bump, env, server):
+        server.noop = "failed"
+        r = bump_database(tmp_path, bump, env)
+        assert r.returncode != 0 and "The data is on MongoDB 7.0" in " ".join(_said(r).split())
+        assert state(tmp_path)["fcv"] == "6.0" and events(tmp_path)[-1] == "stop services"
+        server.noop = "succeeded"
+        # a normal health run shows the half finished upgrade
+        health = run_role(tmp_path, ROLE, "health", bump, env=env)
+        assert health.returncode != 0 and "the pin is 7.0" in " ".join(_said(health).split())
+        r = bump_database(tmp_path, bump, env)
+        assert r.returncode == 0, _said(r)
+    assert state(tmp_path)["fcv"] == "7.0" and events(tmp_path)[-2:] == [
+        "fcv 7.0 confirm",
+        f"dump {T7}",
+    ]
+    assert not [e for e in events(tmp_path) if e.startswith("pull")]
+
+
+def test_a_site_whose_broker_is_old_too_moves_both_and_a_full_queue_only_holds_it_up(tmp_path):
+    broker = _broker(tmp_path)
+    old = {v(f"{MQ}_image"): broker.image("3.12.14")}
+    with site_on(tmp_path, pins=old, queues=queues(("tasks", 2, True))) as (bump, env, _):
+        rendered = tmp_path / "app" / "docker-compose.yml"
+        # the previous release gave the broker no hostname
+        text, dropped = re.subn(rf'(?m)^ *hostname: "?{MQ}"?\n', "", rendered.read_text())
+        assert dropped == 1
+        rendered.write_text(text)
+        bump = bump | _fast()
+        # neither an install nor a bump of the broker gets past the database, and nothing is stopped
+        target = {v("target_service"): MQ, v("target_image"): broker.pin}
+        for hook, over in (("main", {}), ("upgrade", target)):
+            r = run_role(tmp_path, ROLE, hook, bump | over, env=env)
+            assert r.returncode != 0 and "next step is 5.0" in " ".join(_said(r).split()), _said(r)
+        assert events(tmp_path) == [] and broker.calls() == []
+
+        r = bump_database(tmp_path, bump, env)
+        out = " ".join(_said(r).split())
+        assert r.returncode != 0 and "(tasks: 2)" in out, _said(r)
+        assert "The data is on MongoDB 7.0" in out and "To go on:" in out
+        assert events(tmp_path)[-1] == "stop services" and state(tmp_path)["fcv"] == "6.0"
+        services = compose(tmp_path)["services"]
+        assert services["mongo"]["image"] == NEW_IMAGE
+        assert services[MQ]["image"] == broker.image("3.12.14")
+        assert not list(broker.copies.glob("*"))
+
+        state(tmp_path, queues=EMPTY)
+        r = bump_database(tmp_path, bump, env)
+        assert r.returncode == 0, _said(r)
+    got = events(tmp_path)
+    assert got.index("read queues") < got.index("stop rabbitmq") < got.index("fcv 7.0 confirm")
+    assert state(tmp_path)["fcv"] == "7.0"
+    assert compose(tmp_path)["services"][MQ]["image"] == broker.pin
+    assert (broker.copies / f"{MQ}-3.12.14.tar").stat().st_size > 0
+
+
 # ----------------------------------------------------------------------------- lint and shape
 
 
@@ -1371,3 +1847,52 @@ def test_the_export_folder_lets_the_database_user_reach_its_own_folders():
     rows = {r["path"]: r for r in tasks[0]["loop"]}
     top = rows[f"{{{{ {ID}_data_root }}}}/export"]
     assert (top["group"], top["mode"]) == (f"{{{{ {ID}_mongo_gid | int }}}}", "0710")
+
+
+#: the upgrade playbook converges on the site's pin, so tests/modules/test_upgrade_playbooks.py does not list it:
+#: it runs here with the real role against the stand-in stack, once for each kind of database bump
+DATABASE_BUMPS = {
+    "a newer line": (OLD_IMAGE, NEW_IMAGE),
+    "a patch of the line": (
+        NEW_IMAGE,
+        f"{REPO}:7.0.99@sha256:{'9' * 64}",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", DATABASE_BUMPS)
+def test_the_upgrade_playbook_runs_to_the_end_for_the_database(tmp_path, kind):
+    have, target = DATABASE_BUMPS[kind]
+    with site_on(tmp_path, have) as (bump, env, _):
+        given = bump | {
+            v("mongo_image"): target,
+            v("target_image"): target,
+            "hnx_registry_file": str(ROOT / "ansible/inventory/example/registry.yml"),
+            "ansible_become": False,
+            "ansible_python_interpreter": sys.executable,
+        }
+        (tmp_path / "inv.ini").write_text(
+            f"[mod_{ID}_server]\nlocalhost ansible_connection=local\n"
+        )
+        (tmp_path / "vars.json").write_text(json.dumps(given))
+        run_env = dict(
+            os.environ,
+            ANSIBLE_CONFIG=str(ROOT / "ansible" / "ansible.cfg"),
+            ANSIBLE_ROLES_PATH=f"{ROLE_DIR.parent}:{ROOT / 'ansible' / 'roles'}",
+            ANSIBLE_HOME=str(tmp_path / ".ansible"),
+            ANSIBLE_NOCOLOR="1",
+            **env,
+        )
+        playbook = MODULE / "playbooks" / "upgrade.yml"
+        r = subprocess.run(
+            ["ansible-playbook", "-i", "inv.ini", "-e", "@vars.json", str(playbook)],
+            capture_output=True, text=True, env=run_env, cwd=tmp_path,
+        )  # fmt: skip
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]
+    assert compose(tmp_path)["services"]["mongo"]["image"] == target
+    seen = events(tmp_path)
+    if kind == "a newer line":
+        assert seen == ["dump 4.4.30", *WALK]  # the playbook's own export comes first
+    else:  # no copy and no featureCompatibilityVersion step: the install recreates the container
+        assert seen == ["dump 7.0.50", "up 7.0.99"]
+    assert state(tmp_path)["fcv"] == "7.0"

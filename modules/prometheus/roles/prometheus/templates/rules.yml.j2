@@ -299,6 +299,66 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} the SIEM's alert sender met a line it could not read or lost its place in the alert stream: an alert may be missing in the case store; its journal says which"
 {% endraw %}
+{% if prometheus_alert_siem_index_reader | bool %}
+  # The SIEM's index reader (the SIEM module's service for a manager that writes no alert stream itself, textfile
+  # metrics siem_index_reader_*). A site turns these on where it runs one.
+  - name: hnx-siem-index-reader
+    rules:
+      - alert: SiemIndexReaderStopped
+        expr: time() - siem_index_reader_checked_timestamp_seconds > 600 or absent(siem_index_reader_checked_timestamp_seconds)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the SIEM's index reader has not looked at the indexer for over 10 minutes, or reports nothing at all: nothing reaches the alert sender or the log pipeline; look at the journal of its service"
+{% endraw %}
+      - alert: SiemIndexReaderNoNewEvent
+        expr: time() - siem_index_reader_last_event_timestamp_seconds > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the SIEM's index reader has written no new line for over 15 minutes although it looks: the stream stands still"
+{% endraw %}
+      - alert: SiemIndexReaderCountingRulesSilent
+        expr: increase(siem_index_reader_alerts_unavailable_total[15m]) > 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the SIEM's index reader cannot read the monitors' alerts: every counting rule is silent; its journal says why"
+{% endraw %}
+      - alert: SiemIndexReaderLost
+        expr: increase(siem_index_reader_lost_total[1d]) > 0 or increase(siem_index_reader_lost_unknown_total[1d]) > 0
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the indexer deleted events before the SIEM's index reader had read them, or it cannot tell: they do not come back; its journal says which index"
+{% endraw %}
+      - alert: SiemIndexReaderIndexerUnanswered
+        expr: increase(siem_index_reader_unavailable_total[15m]) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the indexer keeps failing to answer the SIEM's index reader: one index may stand still while the rest is read; its journal says which"
+{% endraw %}
+      - alert: SiemIndexReaderOddData
+        # the second half catches a counter that is above 0 when first seen, which increase() does not
+        expr: >-
+          increase(siem_index_reader_not_converted_total[1h]) > 0 or (siem_index_reader_not_converted_total > 0 unless siem_index_reader_not_converted_total offset 1h) or increase(siem_index_reader_read_again_total[1h]) > 0 or (siem_index_reader_read_again_total > 0 unless siem_index_reader_read_again_total offset 1h) or increase(siem_index_reader_monitor_errors_total[1h]) > 0 or (siem_index_reader_monitor_errors_total > 0 unless siem_index_reader_monitor_errors_total offset 1h) or increase(siem_index_reader_write_errors_total[1h]) > 0 or (siem_index_reader_write_errors_total > 0 unless siem_index_reader_write_errors_total offset 1h)
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} the SIEM's index reader wrote a document without its text, read an index again, met a monitor in error or could not write to disk; its journal says which"
+{% endraw %}
+{% endif %}
   # Retro hunt (module retro-hunt, textfile metrics hnx_retro_*): a value that became known late was found in what
   # already happened. A thing to look at, not caught at the time; a site decides who hears it (seat-only alerts).
   - name: hnx-retro-hunt

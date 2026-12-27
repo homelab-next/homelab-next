@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Raise the FCV to stackstorm_mongo_raise_to and read it back. This step cannot be undone. From 7.0 the
+# server wants `confirm`; older ones refuse the field.
+- name: "Raise the featureCompatibilityVersion to {{ stackstorm_mongo_raise_to }}"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - -f
+      - "{{ stackstorm_dir }}/docker-compose.yml"
+      - exec
+      - -T
+      - mongo
+      - sh
+      - -c
+      - "{{ stackstorm_mongo_shell_run }}"
+      - sh
+      - >-
+        {{ stackstorm_mongo_auth_js }}
+        var r = admin.runCommand({setFeatureCompatibilityVersion: "{{ stackstorm_mongo_raise_to }}"{{
+        ', confirm: true' if stackstorm_mongo_raise_to is version('7.0', '>=') else '' }}});
+        if (!r.ok) { throw new Error(JSON.stringify(r)); }
+  changed_when: true
+
+- name: Read it back
+  ansible.builtin.include_tasks: mongo_probe.yml
+
+- name: The featureCompatibilityVersion is the one asked for
+  ansible.builtin.assert:
+    that:
+      - stackstorm_mongo_fcv == stackstorm_mongo_raise_to
+      - stackstorm_mongo_fcv_target == ''
+    fail_msg: "stackstorm: the featureCompatibilityVersion reads {{ stackstorm_mongo_fcv }}, not {{ stackstorm_mongo_raise_to }}"

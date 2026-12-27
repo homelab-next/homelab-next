@@ -20,6 +20,19 @@
         compose_app_name: stackstorm
         compose_app_dir: "{{ stackstorm_app.compose_app_dir }}"
         compose_app_spec: "{{ stackstorm_app.compose_app_spec }}"
+    - name: Ask MongoDB its version and featureCompatibilityVersion
+      ansible.builtin.include_tasks: mongo_probe.yml
+    - name: MongoDB runs the pin's line and its featureCompatibilityVersion matches (an upgrade is complete)
+      vars:
+        _line: "{{ stackstorm_mongo_image.split('@')[0].rsplit(':', 1)[1].split('.')[:2] | join('.') }}"
+      ansible.builtin.assert:
+        that:
+          - stackstorm_mongo_running == _line
+          - stackstorm_mongo_fcv == (stackstorm_health_mongo_fcv or _line)
+          - stackstorm_mongo_fcv_target == ''
+        fail_msg: >-
+          stackstorm: MongoDB runs {{ stackstorm_mongo_running }} with featureCompatibilityVersion
+          {{ stackstorm_mongo_fcv }} and the pin is {{ _line }}: see the module README, "Moving MongoDB from 4.4"
     - name: Read the rendered pack (what should be registered)
       ansible.builtin.set_fact:
         stackstorm_provenance: "{{ lookup('ansible.builtin.file', stackstorm_pack_src ~ '/provenance.json') | from_json }}"

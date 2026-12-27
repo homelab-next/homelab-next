@@ -21,6 +21,9 @@ type openAIStream struct {
 	cut          bool         // some choice stopped at its output limit
 	open         map[int]bool // choices seen and not yet finished
 	failed       bool         // the last chunk reports an error
+	want         string       // the model every chunk must name (CheckReplyModel), else ""
+	mismatch     bool         // the last chunk names another; foundModel is what it named
+	foundModel   string
 	tools        streamTools
 	names        streamNames // wrap-up only
 }
@@ -33,8 +36,19 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 	if err := json.Unmarshal([]byte(data), &obj); err != nil || obj == nil {
 		return nil, false, false
 	}
-	obj["model"] = mustJSON(st.cl.alias)
 	st.failed = filled(obj["error"])
+	// an error event keeps its own reason; a chunk that names another model is read no further,
+	// so that none of its content or usage is counted. obj holds only the last of a repeated key,
+	// so the check reads the chunk's bytes
+	if st.want != "" && !st.failed {
+		raw := []byte(data)
+		vals, _, _ := topLevel(raw, "model")
+		if found, same := namesModel(raw, vals["model"], st.want); !same {
+			st.mismatch, st.foundModel = true, found
+			return nil, false, true
+		}
+	}
+	obj["model"] = mustJSON(st.cl.alias)
 	var choices []struct {
 		Index  int                        `json:"index"`
 		Delta  map[string]json.RawMessage `json:"delta"`
@@ -87,10 +101,14 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 func (st *openAIStream) whole() bool { return st.finish != "" && len(st.open) == 0 }
 
 // relayOpenAIStream passes an SSE stream through, rewriting model in every chunk and flushing
-// each. Nothing is sent before the first content (stream.go). secret is the upstream's key.
-func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, cl *call, at *attemptTimer, secret string) result {
+// each. Nothing is sent before the first content (stream.go). secret is the upstream's key. With
+// d.CheckReplyModel the stream ends, unread, at the first chunk that names another model.
+func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, cl *call, d *Deployment, at *attemptTimer, secret string) result {
 	rd := newSSEReader(resp.Body)
 	st := &openAIStream{cl: cl}
+	if d.CheckReplyModel {
+		st.want = d.Model
+	}
 	r := &relay{s: s, w: w, cl: cl}
 	var (
 		why        string
@@ -114,6 +132,14 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 			continue
 		}
 		data, keep, ok := st.chunk(ev.data)
+		if st.mismatch && ev.event != "error" {
+			if r.out == nil {
+				// nothing reached the caller: whatever is held goes nowhere
+				return wrongModel(st.foundModel)
+			}
+			why = reasonWrongModel
+			continue
+		}
 		r.whole = r.whole || ok && st.whole()
 		switch {
 		case ev.event == "error" || (ok && st.failed):
@@ -137,6 +163,9 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 	u.partial = !st.haveUsage || !st.whole()
 	cl.emitted, cl.names = st.tools.n, st.names.taken()
 	res := r.end(why, gone || at.callerGone(), u)
+	if why == reasonWrongModel {
+		res.wrongModel, res.foundModel = true, st.foundModel
+	}
 	res.toolCalls = st.tools.n
 	if st.cut {
 		res.lengthStop = lengthStop("length", st.answered)

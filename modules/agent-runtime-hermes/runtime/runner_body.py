@@ -64,8 +64,8 @@ to be discarded (stdout) or left to the unit's journal (stderr), so a failed run
 controller as an exit status with no message: a gateway 400 whose cause was a request field, a
 runtime that wrote a traceback and died. When the turn does not complete the body writes a short
 diagnostic (the runtime's exit status, the last gateway error's status, code and the upstream's
-type, code and param that the gateway names, and the last ``DIAG_TAIL`` bytes of the runtime's
-stdout and of its stderr, each with the gateway key and the run token removed and control
+type, code and param that the gateway names, and the end of the runtime's stdout and of its
+stderr, ``DIAG_MAX`` bytes in all, with the gateway key and the run token removed and control
 characters dropped) to its own stderr and to ``$HNX_RUN_DIR/body.log``, which the unit launcher
 reads into the run's error text. It is advisory: nothing classifies from it (the ``end`` record is
 still typed signals only), and a run that completes writes none.
@@ -140,8 +140,12 @@ STALL_S = 180
 #: the socket read timeout of a call, between two bytes: only the outer bound behind the stall window,
 #: so it must stay above it (a reply that streams is never near it)
 GATEWAY_TIMEOUT_S = 900
-#: bytes of the runtime's stdout and of its stderr a failed turn's diagnostic keeps (the last ones)
+#: bytes of the runtime's stdout and of its stderr a failed turn's diagnostic reads (the last ones)
 DIAG_TAIL = 2048
+#: bytes of the whole diagnostic. The controller keeps the last 2048 bytes of what the body wrote
+#: (maxErrorExcerpt, orchestrator/internal/runner/agent): a longer diagnostic loses its first
+#: lines, the ones that say why. The difference is room for a line the body writes after it.
+DIAG_MAX = 1792
 #: the file in the run directory the launcher reads the diagnostic from
 DIAG_FILE = "body.log"
 #: the runtime's own levels for ``agent.reasoning_effort`` (``--reasoning-effort``); a model's chat
@@ -425,7 +429,15 @@ def _text(raw: bytes, secrets: list[str]) -> str:
     for secret in secrets:
         if len(secret) >= 8:
             text = text.replace(secret, "[redacted]")
+            if len(raw) >= DIAG_TAIL:  # the cut may have left the end of one at the front
+                ends = (n for n in range(len(secret) - 1, 0, -1) if text.startswith(secret[-n:]))
+                text = text[next(ends, 0) :]
     return "".join(c for c in text if c in "\n\t" or (c >= " " and c != "\x7f")).strip()
+
+
+def _end(text: str, size: int) -> str:
+    """The last ``size`` bytes of ``text``, at a character boundary."""
+    return text.encode()[-size:].decode("utf-8", "ignore") if size > 0 else ""
 
 
 def diagnostics(
@@ -437,7 +449,8 @@ def diagnostics(
     secrets: list[str],
 ) -> str:
     """Why a turn did not complete, for the run's error text: the runtime's exit status, the last
-    typed gateway error, and the tails of the runtime's output. Advisory, bounded, no secret."""
+    typed gateway error, and the tails of the runtime's output in what is left of ``DIAG_MAX``
+    (each half of it, stdout also what stderr leaves). Advisory, bounded, no secret."""
     lines = [
         f"runner_body: the turn did not complete (runtime exit status {rc}, answer: {answered})"
     ]
@@ -454,10 +467,16 @@ def diagnostics(
             f"runner_body: the last model call failed: status {e.get('status')}, "
             f"reason {e.get('reason')}, type {e.get('error_type')}"
         )
-    for name, raw in (("stderr", stderr), ("stdout", stdout)):
-        text = _text(raw, secrets)
-        if text:
-            lines.append(f"runner_body: runtime {name} (last {DIAG_TAIL} bytes at most):\n{text}")
+    tails = [(n, _text(raw, secrets)) for n, raw in (("stderr", stderr), ("stdout", stdout))]
+    tails = [(n, text) for n, text in tails if text]
+    # an error's fields come from JSON, which can hold what UTF-8 cannot
+    lines = [line.encode("utf-8", "replace").decode() for line in lines]
+    room = DIAG_MAX - len("\n".join(lines).encode())
+    for left, (name, text) in zip(range(len(tails), 0, -1), tails, strict=True):
+        label = f"runner_body: runtime {name} (its end):\n"
+        tail = label + _end(text, room // left - len(label) - 1)
+        lines.append(tail)
+        room -= len(tail.encode()) + 1
     return "\n".join(lines)
 
 
