@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The check scripts the units' criteria name, as `hnx invariants units` wrote them (<units_src>.checks, with
-# files.manifest): root's, read by every unit and written by none. A file under modules/ the manifest no longer
-# names is removed, each by its own path.
+# files.manifest): root's, read by every unit and written by none. Each host role on a machine has its own
+# installed list (manifests/<host role>.manifest); a file under modules/ no installed list names is removed,
+# each by its own path.
 - name: The files the units need (files.manifest)
   ansible.builtin.set_fact:
     criteria_runner_check_files: >-
@@ -12,6 +13,7 @@
     that:
       - criteria_runner_checks_dir is match('^/[A-Za-z0-9._/-]+\Z') and '..' not in criteria_runner_checks_dir
       - not (criteria_runner_checks_dir ~ '/').startswith(criteria_runner_data_dir ~ '/')
+      - criteria_runner_host_role is match('^[A-Za-z0-9_-]+\Z')
       - criteria_runner_check_files | reject('match', '^modules/[a-z0-9-]+/[A-Za-z0-9._/-]+\Z') | list | length == 0
       - criteria_runner_check_files | select('search', '(^|/)[.][.](/|$)') | list | length == 0
     fail_msg: "criteria_runner: the checks directory or files.manifest is not what hnx invariants units writes"
@@ -24,7 +26,7 @@
     group: "{{ criteria_runner_owner_group }}"
     mode: "0755"
   loop: >-
-    {{ [criteria_runner_checks_dir, criteria_runner_checks_dir ~ '/modules']
+    {{ [criteria_runner_checks_dir, criteria_runner_checks_dir ~ '/modules', criteria_runner_checks_dir ~ '/manifests']
        + (criteria_runner_check_files | map('dirname') | unique | sort
           | map('regex_replace', '^', criteria_runner_checks_dir ~ '/') | list) }}
 
@@ -37,6 +39,38 @@
     mode: "0644"
   loop: "{{ criteria_runner_check_files }}"
 
+- name: This host role's installed list
+  ansible.builtin.copy:
+    src: "{{ criteria_runner_checks_src }}/files.manifest"
+    dest: "{{ criteria_runner_checks_dir }}/manifests/{{ criteria_runner_host_role }}.manifest"
+    owner: "{{ criteria_runner_owner }}"
+    group: "{{ criteria_runner_owner_group }}"
+    mode: "0644"
+
+- name: Find the other host roles' lists on this machine
+  ansible.builtin.find:
+    paths: "{{ criteria_runner_checks_dir }}/manifests"
+    patterns: ["*.manifest"]
+  register: criteria_runner_manifests
+  check_mode: false
+
+- name: Read them
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: >-
+    {{ criteria_runner_manifests.files | map(attribute='path')
+       | reject('equalto', criteria_runner_checks_dir ~ '/manifests/' ~ criteria_runner_host_role ~ '.manifest') | list }}
+  register: criteria_runner_others
+  check_mode: false
+
+- name: The files any installed list names
+  ansible.builtin.set_fact:
+    criteria_runner_named: >-
+      {{ (criteria_runner_check_files
+          + (criteria_runner_others.results | map(attribute='content') | map('b64decode')
+             | map('regex_findall', '\S+') | flatten))
+         | select | unique | map('regex_replace', '^', criteria_runner_checks_dir ~ '/') | list }}
+
 - name: List what is installed
   ansible.builtin.find:
     paths: "{{ criteria_runner_checks_dir }}/modules"
@@ -46,11 +80,10 @@
   register: criteria_runner_installed
   check_mode: false
 
-- name: Remove a file no unit names any more
+- name: Remove a file no installed list names
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
   loop: >-
     {{ criteria_runner_installed.files | rejectattr('isdir') | map(attribute='path')
-       | reject('in', criteria_runner_check_files | map('regex_replace', '^', criteria_runner_checks_dir ~ '/') | list)
-       | list }}
+       | reject('in', criteria_runner_named) | list }}

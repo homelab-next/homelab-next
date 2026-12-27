@@ -23,6 +23,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import pathlib
+import re
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any
@@ -54,6 +55,8 @@ CATALOG_SUMMARY = (
 )
 CATALOG_SCHEMA = "homelabnext.scripts.catalog/1"
 SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".py.j2", ".sh.j2")
+#: never a script, whatever its first line says: a document that quotes a header is not one
+DOCUMENT_SUFFIXES = (".md", ".rst", ".txt", ".yml", ".yaml", ".json", ".toml", ".csv", ".html")
 SKIP_DIRS = {
     ".git",
     "build",
@@ -135,7 +138,7 @@ def _head(path: pathlib.Path, n: int = 4096) -> str:
 
 def is_candidate(root: pathlib.Path, rel: str) -> bool:
     """True when ``rel`` is a script by the rule above (before headers pull others in)."""
-    if _excluded(rel):
+    if _excluded(rel) or rel.endswith(DOCUMENT_SUFFIXES):
         return False
     return rel.endswith(SCRIPT_SUFFIXES) or _head(pathlib.Path(root) / rel, 2) == "#!"
 
@@ -202,20 +205,22 @@ def build(root: pathlib.Path, files: list[str] | None = None) -> Catalog:
     return cat
 
 
-def module_checks(mod_dir: pathlib.Path) -> dict[str, dict[str, Any]]:
+def module_checks(mod_dir: pathlib.Path) -> tuple[dict[str, dict[str, Any]], set[str]]:
     """The checks ``hnx scripts run <module>/<id>`` can run from one module's own files, by id,
-    each entry's ``path`` relative to the module."""
+    each entry's ``path`` relative to the module; and the ids two files claim, which run neither."""
     mod_dir = pathlib.Path(mod_dir)
     files = sorted(
         p.relative_to(mod_dir).as_posix()
         for p in mod_dir.rglob("*")
         if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
     )
+    cat = build(mod_dir, files)
+    twice = {m[1] for p in cat.problems if (m := re.search(r"duplicate script id '([^']+)'", p))}
     return {
         e["id"]: e
-        for e in build(mod_dir, files).entries
-        if e["kind"] == "check" and not e["path"].endswith(".j2")
-    }
+        for e in cat.entries
+        if e["kind"] == "check" and not e["path"].endswith(".j2") and e["id"] not in twice
+    }, twice
 
 
 def render_json(cat: Catalog) -> str:

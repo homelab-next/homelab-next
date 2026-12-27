@@ -220,6 +220,15 @@ def recorded_input_option(cat: Catalog, text: str) -> str | None:
     return next((w for w in words for o in options if _gives(w, o)), None)
 
 
+def unmeasured_option(cat: Catalog, text: str, args: list[str]) -> str | None:
+    """The word by which the observable ``text`` (with the check's arguments ``args``) makes its
+    check answer without looking: help, or a recorded input, else None."""
+    for w in args:
+        if w.startswith("-h") or any(_gives(w, o) for o in ("--help", "--control", "--fixture")):
+            return w
+    return recorded_input_option(cat, text)
+
+
 def run(root: pathlib.Path, cat: Catalog, ref: str, args: list[str]) -> int:
     try:
         argv = command(root, resolve(cat, ref), args)

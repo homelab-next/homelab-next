@@ -22,6 +22,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import traceback
 
 import yaml
 
@@ -36,6 +37,7 @@ from . import Context, default_registry, load_directory, load_entry_points, over
 from . import modules as modsel
 from .controls import run_controls
 from .runner import (
+    EXIT_COULD_NOT_MEASURE,
     STANDING_TITLE,
     Ring,
     metrics_text,
@@ -158,7 +160,8 @@ def _units(ns) -> int:
         }
         from_tree = sorted(i for i, f in needs.items() if f is None)
         by_role, skipped = modsel.units(
-            [c for c in reg["criteria"] if c["id"] not in from_tree],
+            reg["criteria"],
+            not_on_host=set(from_tree),
             register=ns.register_path or ns.register,
             state_dir=ns.state_dir,
             results_dir=ns.results_dir,
@@ -190,7 +193,8 @@ def _units(ns) -> int:
         print(f"[invariants] not rendered: {why}", file=sys.stderr)
     for cid in from_tree:
         print(
-            f"[invariants] no unit for {cid}: its check reads the source tree; run it from a checkout",
+            f"[invariants] {cid}: not run on hosts (its check reads the source tree): its unit "
+            "records it as skip; run it from a checkout",
             file=sys.stderr,
         )
     print(
@@ -200,6 +204,17 @@ def _units(ns) -> int:
 
 
 def main(argv=None) -> int:
+    """A crash is exit 100 (could not measure), which a unit counts as failed: 1 means "ran, a
+    criterion is red", which it counts as success."""
+    try:
+        return _main(argv)
+    except Exception as ex:
+        traceback.print_exc()
+        print(f"[invariants] FATAL: could not run: {type(ex).__name__}: {ex}", file=sys.stderr)
+        return EXIT_COULD_NOT_MEASURE
+
+
+def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="hnx invariants")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
@@ -216,6 +231,12 @@ def main(argv=None) -> int:
         help="with --module: the cadence name (hourly, daily, weekly, monthly, every-Nm, every-Nh) "
         "or the exact calendar expression; the default results go to "
         "<register dir>/invariants/<module>.<cadence>.json",
+    )
+    r.add_argument(
+        "--not-on-host",
+        action="append",
+        help="criteria this host cannot run: in the results as skip, by name "
+        "(hnx invariants units writes it)",
     )
     r.add_argument(
         "--skip",
@@ -347,6 +368,9 @@ def main(argv=None) -> int:
             "--notify-cmd (and --ring-cmd) needs a declared TLP ceiling: --notify-ceiling LABEL "
             "(red only for a channel only the operators read)"
         )
+    if not pathlib.Path(ns.root).is_dir():
+        print(f"[invariants] FATAL: --root {ns.root} is not a directory", file=sys.stderr)
+        return 2
     reg_path = pathlib.Path(ns.register)
     # a register that is missing or does not parse is bad input (2), never a failed fleet (1)
     try:
@@ -407,6 +431,7 @@ def main(argv=None) -> int:
         fast=ns.fast,
         previous=previous,
         skip=skip,
+        not_on_host={i for arg in ns.not_on_host or () for i in arg.split(",") if i},
     )
     if ns.module:
         # a scheduled per-module document says when it ran and until when it counts, so a reader

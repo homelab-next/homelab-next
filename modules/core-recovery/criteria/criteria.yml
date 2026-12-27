@@ -3,7 +3,7 @@
 # decision 4: F-10, F-14 and X-07 of the checklist; decision 10: end of life). Exit 0 is a pass, 1 a
 # fail, 100 could not measure. They run from a homelabnext checkout; the role core_recovery installs
 # all but the last on the backup host, where the drill records are. The last reads the pins of a source tree, so it
-# runs from a checkout only (weekly, the workflow end-of-life) and no host unit is rendered for it (its script says
+# runs from a checkout only (weekly, the workflow end-of-life) and a host unit records it as not run (its script says
 # source_tree). Anywhere else is "could not measure", never a pass.
 criteria:
   - id: core-recovery/restores-proven

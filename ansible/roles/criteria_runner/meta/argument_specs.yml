@@ -18,6 +18,7 @@ argument_specs:
       criteria_runner_checks_src:
         type: path
         description: "The controller directory of this host role's checks (default: the units directory's name with .checks)."
+      criteria_runner_host_role: {type: str, description: "The host role of these units (default: the units directory's name); one installed list of check files each."}
       criteria_runner_owner: {type: str, description: "Owner of the installed checks.", default: root}
       criteria_runner_owner_group: {type: str, description: "Group of the installed checks.", default: root}
       criteria_runner_users:

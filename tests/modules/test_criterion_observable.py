@@ -86,6 +86,17 @@ def test_a_criterion_that_runs_no_command_is_not_judged(module, evidence):
     assert mr.observable_problems([cr], "m", module) == []
 
 
+@pytest.mark.parametrize(
+    "arg", ["-h", "--help", "--he", "--control=x.json", "--fixture", "--records x", "--rec=x"]
+)
+def test_an_argument_that_answers_without_looking_is_refused(module, arg):
+    header = HEADER.format(sid="good", kind="check") + "#   input_args: [--records]\n"
+    (module / "checks" / "good.py").write_text(header)
+    (problem,) = _problems(module, f"{RUN} m/good {arg}")
+    assert "answers from a help text or a recorded input" in problem
+    assert _problems(module, f"{RUN} m/good --criterion x --hours 3") == []
+
+
 def test_an_allowed_entry_excuses_its_exact_command_only(module):
     allowed = {("m/x", "old-check run")}
     assert _problems(module, "old-check run", allowed=allowed) == []

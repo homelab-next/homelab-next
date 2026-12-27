@@ -62,7 +62,8 @@ site puts what they read, readable by that account:
 | the guests that must have a drill, one id per line | `/etc/hnx-modules/core-recovery/required-guests.txt` |
 | the export manifests | `/var/lib/homelabnext/recovery/manifests` |
 
-`engines-supported` gets no unit: it reads the pins of a source tree, so it runs from a checkout.
+`engines-supported` reads the pins of a source tree: the weekly unit records it as `skip`, "not run on
+hosts", and it runs from a checkout.
 
 Dumps are judged only with `core_recovery_manifests_dir`. Nothing brings the manifests there: the
 site does, readable by the unit's account, one folder per registry host where two hosts run one

@@ -167,6 +167,8 @@ GOVERNANCE = (
     "homelabnext/tlp.py",  # the TLP label type the rules read a dataset's declaration with
     "tools/schema_check.py",  # which re-exports it for the repository's tools
     ".github/workflows/ci.yml",  # the step that runs the check
+    # the module criteria excused from "what a criterion runs" (ADR-0049 decision 7)
+    "tools/criterion_observable.allow.yml",
     # what sets up the interpreter and the packages every CI job runs (the jobs take the change's
     # copies, so a change here steers them)
     ".github/actions/python-deps/action.yml",
@@ -508,6 +510,12 @@ def criterion_changes(old: list, new: list) -> list[Change]:
             if not _same(a.get(f), b.get(f)):
                 why = f"{f} decides what runs on a host and when"
                 out.append(Change(f"{where}.{f}", HUMAN, why))
+        if cid in o and not _same(a.get("plugin"), b.get("plugin")):
+            out.append(Change(f"{where}.plugin", HUMAN, "plugin decides what runs"))
+        scheduled = a.get("cadence") or b.get("cadence")
+        if a.get("evidence") != b.get("evidence") == "plugin" and cid in o and scheduled:
+            why = "a scheduled criterion now runs a plugin"
+            out.append(Change(f"{where}.evidence", HUMAN, why))
         if cid in o and a.get("evidence") != "auto" and b.get("evidence") == "auto":
             why = "its observable becomes a command that runs"
             out.append(Change(f"{where}.evidence", HUMAN, why))

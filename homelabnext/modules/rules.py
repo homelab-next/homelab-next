@@ -32,6 +32,8 @@ from homelabnext.modules.scope import (
     scope_problems,
 )
 from homelabnext.scripts import catalog as script_catalog
+from homelabnext.scripts import run as scripts_run
+from homelabnext.scripts.catalog import Catalog
 
 Doc = dict[str, Any]
 
@@ -1004,7 +1006,7 @@ def observable_problems(
     ``hnx scripts run <module>/<script id> [args]`` for a check the module catalogues.  (A
     ``plugin`` criterion names the module's own entry point: :func:`criterion_problems`.  A
     ``manual`` one runs nothing.)  ``allowed`` is the reviewed list of older forms."""
-    out, checks = [], None
+    out, found = [], None
     for cr in criteria:
         text = str(cr.get("observable") or "")
         if cr.get("evidence") != "auto" or not text or (cr.get("id"), text) in allowed:
@@ -1012,8 +1014,25 @@ def observable_problems(
         match = _SCRIPT_RUN.fullmatch(text.strip())
         component, _, script = match.group(1).partition("/") if match else ("", "", "")
         if component == mid:
-            checks = script_catalog.module_checks(mod_dir) if checks is None else checks
+            checks, twice = found = found or script_catalog.module_checks(mod_dir)
+            if script in twice:
+                out.append(
+                    f"criterion {cr.get('id')}: module {mid} has two files with the script id "
+                    f"{script}, so `scripts run` runs neither: give each its own id"
+                )
+                continue
             if script in checks:
+                # as `scripts run` names them: the option may be written on the check's path
+                entries = [{**e, "path": f"modules/{mid}/{e['path']}"} for e in checks.values()]
+                args = text.split()
+                args = args[args.index(match.group(1)) + 1 :]
+                option = scripts_run.unmeasured_option(Catalog(entries, []), text, args)
+                if option:
+                    out.append(
+                        f"criterion {cr.get('id')}: module {mid} gives its check {option}: it then "
+                        "answers from a help text or a recorded input, green whatever the host "
+                        "looks like; remove it"
+                    )
                 continue
         out.append(
             f"criterion {cr.get('id')}: module {mid} may not run this observable. A module's "

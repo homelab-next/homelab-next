@@ -21,6 +21,7 @@ import yaml
 from rolerun import run_role
 
 from homelabnext.invariants import modules as modsel
+from homelabnext.modules import rules as mr
 from homelabnext.scripts import catalog
 from homelabnext.scripts import run as scripts_run
 
@@ -82,16 +83,21 @@ def _files(top: Path) -> set[str]:
     return {p.relative_to(top).as_posix() for p in top.rglob("*") if p.is_file()}
 
 
-def test_a_units_command_runs_the_installed_check_from_anywhere(tmp_path):
+@pytest.mark.parametrize("form", ["full path", "bare hnx"])
+def test_a_units_command_runs_the_installed_check_from_anywhere(tmp_path, form):
+    """With a unit's PATH, which holds no ``hnx``: the full path (a shim here) and a bare ``hnx``."""
+    assert shutil.which("hnx", path="/usr/bin:/bin") is None
     checks = tmp_path / "installed"
     runner = tmp_path / "hnx"
     runner.write_text(
         f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(ROOT))} exec {shlex.quote(sys.executable)} -m homelabnext.cli "$@"\n'
     )
     runner.chmod(0o755)
-    register, _ = _render(tmp_path, checks, "core-recovery", runner=str(runner))
+    written = str(runner) if form == "full path" else "hnx"
+    register, _ = _render(tmp_path, checks, "core-recovery", runner=written)
     _install(tmp_path, "checks", checks)
     assert _files(checks) == {
+        "manifests/checks.manifest",
         "modules/core-recovery/checks/recovery-drills.py",
         "modules/core-recovery/checks/recovery-dumps.py",
     }
@@ -110,7 +116,8 @@ def test_a_units_command_runs_the_installed_check_from_anywhere(tmp_path):
     (config / "required-guests.txt").write_text("guest:app-01\n")
     shutil.copy(FIXTURES / "no-export" / "services.yml", config / "services.yml")
     env = {
-        **os.environ,
+        "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": str(ROOT),
         "HNX_DRILL_RECORDS": str(records),
         "HNX_RECOVERY_CONFIG": str(config),
     }
@@ -148,25 +155,74 @@ def _date(node, stamp: str) -> None:
             _date(v, stamp)
 
 
-def test_the_role_removes_what_no_unit_names_and_nothing_outside_modules(tmp_path):
+def _role(tmp: Path, checks: Path, role: str, *modules: str) -> Path:
+    """One host role's render (under its own folder) installed into the shared checks folder."""
+    site = tmp / f"render-{len(list(tmp.glob('render-*')))}"
+    site.mkdir()
+    _render(site, checks, *modules)
+    units_dir = site / "out" / role
+    (site / "out" / "checks").rename(units_dir)
+    (site / "out" / "checks.checks").rename(site / "out" / f"{role}.checks")
+    _install(site, role, checks)
+    return checks
+
+
+UPS = "modules/ups/checks/ups-criteria.py"
+DRILLS = "modules/core-recovery/checks/recovery-drills.py"
+
+
+@pytest.mark.parametrize("order", [("one", "two"), ("two", "one")])
+def test_two_host_roles_on_one_machine_keep_each_others_checks(tmp_path, order):
     checks = tmp_path / "installed"
-    _render(tmp_path, checks, "core-recovery", "ups")
-    _install(tmp_path, "checks", checks)
-    assert "modules/ups/checks/ups-criteria.py" in _files(checks)
+    wanted = {"one": "ups", "two": "core-recovery"}
+    for role in order:
+        _role(tmp_path, checks, role, wanted[role])
+    assert {UPS, DRILLS} <= _files(checks)
+    assert {p.name for p in (checks / "manifests").iterdir()} == {"one.manifest", "two.manifest"}
+
+
+def test_a_check_one_role_drops_stays_while_another_names_it(tmp_path):
+    checks = tmp_path / "installed"
+    _role(tmp_path, checks, "one", "ups")
+    _role(tmp_path, checks, "two", "core-recovery", "ups")
     (checks / "keep.txt").write_text("not the role's")
-    shutil.rmtree(tmp_path / "out")
-    _render(tmp_path, checks, "core-recovery")
-    _install(tmp_path, "checks", checks)
+    _role(tmp_path, checks, "one", "core-recovery")  # one drops ups, two still names it
+    assert {UPS, DRILLS, "keep.txt"} <= _files(checks)
+    _role(tmp_path, checks, "two", "core-recovery")  # nobody names it
     got = _files(checks)
-    assert "modules/ups/checks/ups-criteria.py" not in got and "keep.txt" in got
-    assert "modules/core-recovery/checks/recovery-drills.py" in got
+    assert UPS not in got and {DRILLS, "keep.txt"} <= got
 
 
-def test_a_check_that_reads_the_source_tree_gets_no_unit(tmp_path):
+def test_an_older_render_is_refused_before_anything_is_written(tmp_path):
+    (tmp_path / "old").mkdir()
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "validate",
+        {
+            "criteria_runner_register_src": str(tmp_path / "assembled.yml"),
+            "criteria_runner_units_src": str(tmp_path / "old"),
+        },
+    )
+    assert r.returncode != 0 and "Render the units again" in r.stdout, r.stdout + r.stderr
+    first = yaml.safe_load((Path(ROLE) / "tasks" / "main.yml").read_text())[0]
+    assert first["ansible.builtin.include_tasks"] == "validate.yml"
+
+
+def test_a_check_that_reads_the_source_tree_is_in_the_results_as_not_run(tmp_path):
     _, r = _render(tmp_path, tmp_path / "installed", "core-recovery")
-    assert "no unit for core-recovery/engines-supported" in r.stderr
-    assert not list((tmp_path / "out").rglob("*weekly*"))
+    assert "core-recovery/engines-supported: not run on hosts" in r.stderr
     assert not list((tmp_path / "out").rglob("end-of-life*"))
+    unit = (tmp_path / "out" / "checks" / "hnx-inv-core-recovery-weekly.service").read_text()
+    (line,) = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
+    argv = shlex.split(line.removeprefix("ExecStart="))[1:]
+    (tmp_path / "installed").mkdir()
+    (tmp_path / "results").mkdir()
+    r = _hnx(*argv, cwd=tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads((tmp_path / "results" / "core-recovery.weekly.json").read_text())
+    got = doc["results"]["core-recovery/engines-supported"]
+    assert got["status"] == "skip" and "not run on hosts" in got["evidence"]
 
 
 def test_end_of_life_without_pins_could_not_measure(tmp_path):
@@ -205,6 +261,23 @@ def _criterion(ref: str) -> dict:
 def test_rendering_refuses_what_the_module_does_not_have(tmp_path, ref, extra, why):
     with pytest.raises(modsel.CadenceError, match=why):
         modsel.check_files(_criterion(ref), [_module(tmp_path, extra)])
+
+
+def test_two_files_with_one_script_id_run_neither(tmp_path):
+    top = _module(tmp_path)
+    one = top / "m" / "checks" / "one.py"
+    # a document that quotes the header is no script, whatever its first line says
+    (top / "m" / "README.md").write_text(one.read_text())
+    assert list(modsel.check_files(_criterion("m/one"), [top])) == ["modules/m/checks/one.py"]
+    assert mr.observable_problems([_criterion("m/one")], "m", top / "m") == []
+    (top / "m" / "checks" / "zz.py").write_text(one.read_text())
+    with pytest.raises(modsel.CadenceError, match="two files"):
+        modsel.check_files(_criterion("m/one"), [top])
+    (problem,) = mr.observable_problems([_criterion("m/one")], "m", top / "m")
+    assert "two files with the script id one" in problem
+    shutil.copytree(top, tmp_path / "root" / "modules")
+    r = _hnx("scripts", "--root", str(tmp_path / "root"), "run", "m/one", cwd=tmp_path)
+    assert r.returncode == 100 and "ambiguous" in r.stderr, r.stdout + r.stderr
 
 
 def test_a_named_data_file_is_installed_beside_its_check(tmp_path):

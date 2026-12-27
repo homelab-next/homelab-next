@@ -169,7 +169,12 @@ def check_files(
     mdir = next((d / module for d in map(pathlib.Path, module_dirs) if (d / module).is_dir()), None)
     if not _NAME.fullmatch(module) or mdir is None:
         raise CadenceError(f"{cid}: {parsed[0]}: no module {module!r} in the module directories")
-    entry = script_catalog.module_checks(mdir).get(script)
+    checks, twice = script_catalog.module_checks(mdir)
+    if script in twice:
+        raise CadenceError(
+            f"{cid}: {parsed[0]}: two files of the module have the script id {script}"
+        )
+    entry = checks.get(script)
     if entry is None:
         raise CadenceError(f"{cid}: {parsed[0]}: the module has no such check")
     if entry.get("source_tree"):
@@ -235,6 +240,7 @@ def units(
     users: dict[str, str] | None = None,
     runner: str = "/opt/hnx/bin/hnx",
     checks_dir: str = CHECKS_DIR,
+    not_on_host: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[dict[str, list[dict]], list[str]]:
     """({host role: fleet_units entries}, skipped reasons).
 
@@ -277,6 +283,8 @@ def units(
             else f" --notify-cmd {notify_cmd} --notify-ceiling {notify_ceiling}"
         )
         user = (users or {}).get(mod, f"hnx-{mod}")
+        if away := [i for i in slot["ids"] if i in not_on_host]:
+            exec_ += f" --not-on-host {','.join(away)}"
         entry = {
             "name": f"{UNIT_PREFIX}{mod}-{cad}",
             "description": f"Criteria of {mod} ({cad}): {', '.join(slot['ids'])}"[:200],

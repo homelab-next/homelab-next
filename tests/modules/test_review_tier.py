@@ -1060,6 +1060,26 @@ def test_a_criterion_new_removed_or_made_to_run_and_a_label_moved():
     assert [c.tier for c in rt.criterion_changes([], [CRIT, CRIT])] == [rt.HUMAN]
 
 
+def test_a_changed_plugin_and_a_scheduled_criterion_turned_to_a_plugin():
+    plugin = {"id": "x/y", "evidence": "plugin", "plugin": "p", "cadence": "*-*-* 07:00:00 UTC"}
+    got = rt.criterion_changes([plugin], [{**plugin, "plugin": "q"}])
+    assert [(c.field, c.tier) for c in got] == [("criteria.x/y.plugin", rt.HUMAN)]
+    manual = {**plugin, "evidence": "manual"}
+    got = rt.criterion_changes([manual], [plugin])
+    assert [(c.field, c.tier) for c in got] == [("criteria.x/y.evidence", rt.HUMAN)]
+    unscheduled = {k: v for k, v in manual.items() if k != "cadence"}
+    after = {k: v for k, v in plugin.items() if k != "cadence"}
+    assert rt.criterion_changes([unscheduled], [after]) == []
+
+
+def test_the_excused_criteria_list_is_human_approve(repo, capsys):
+    f = repo / "tools" / "criterion_observable.allow.yml"
+    f.parent.mkdir()
+    f.write_text("allow: []\n")
+    _, out = _run(repo, capsys)
+    assert _by_path(out) == {"tools/criterion_observable.allow.yml": rt.HUMAN}
+
+
 def _criteria_file(root: Path) -> Path:
     return root / "modules" / "external-collector" / "invariants" / "criteria.yml"
 
