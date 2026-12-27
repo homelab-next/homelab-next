@@ -49,6 +49,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--placements", required=True, help=placements)
     p.add_argument("--tree", type=Path, help="a git checkout that must hold no value")
     p.add_argument("--digests", type=Path, action="append", default=[], help="a digest set file")
+    p.add_argument("--digest-key", metavar="secret:NAME", help="the key of those sets")
     p = sub.add_parser("collect", help="publish and page the gateway's trips (one pass)")
     p.add_argument("--gateway-url", help="default: HNX_ENDPOINT_LLM_GATEWAY")
     p.add_argument("--forwarder", required=True, help="the event bus intake URL")
@@ -132,7 +133,13 @@ def _check(a: argparse.Namespace, clock: Callable[[], float]) -> int:
         except ValueError:
             raise ht.HoneytokenError(f"{path}: not a digest set") from None
     today = datetime.datetime.fromtimestamp(clock(), datetime.UTC).date()
-    problems, warnings = ht.check(records, _store(), today=today, tree=a.tree, digest_sets=sets)
+    if sets and not a.digest_key:
+        raise ht.HoneytokenError("--digests needs --digest-key: a set of another key finds nothing")
+    store = _store()
+    key = store.read(a.digest_key.removeprefix("secret:")).encode() if sets else None
+    problems, warnings = ht.check(
+        records, store, today=today, tree=a.tree, digest_sets=sets, digest_key=key
+    )
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     for p in problems:
@@ -186,11 +193,24 @@ def _collect(a: argparse.Namespace, clock: Callable[[], float]) -> int:
     publisher = Publisher(_forwarder(a), state, clock=clock)
     notifier = _notifier(a.notify_config, state) if a.notify_config else None
     try:
-        publisher.flush()
+        flushed = publisher.flush()
         reader = UsageReader(url, DEFAULT_KEY)
         done = collect(reader.records(start, now, ""), publisher.publish, notifier, records)
     except UsageError as exc:
         raise ht.HoneytokenError(str(exc)) from None
-    state.put("honeytokens/read_to", now)
-    print(f"honeytokens: {done['events']} event(s), {done['paged']} page(s)")
-    return 0
+    # never past a record whose event was not accepted: the next run reads it again
+    held = done["held"]
+    state.put("honeytokens/read_to", now if held is None else min(now, int(held)))
+    print(
+        f"honeytokens: {done['events']} event(s), {done['accepted']} accepted, "
+        f"{done['paged']} page(s)"
+    )
+    rejected = sorted({*done["rejected"], *(r.id for r in flushed if r.status == "rejected")})
+    if done["pending"]:
+        print(
+            f"honeytokens: {done['pending']} event(s) not accepted; they are read again next run",
+            file=sys.stderr,
+        )
+    if rejected:
+        print(f"honeytokens: rejected for good: {', '.join(rejected)}", file=sys.stderr)
+    return 1 if done["pending"] or rejected else 0

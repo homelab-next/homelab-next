@@ -5,6 +5,11 @@ The gateway opens no new network path: a trip is a field of the usage record it 
 read here over ``GET /v1/usage`` with the telemetry reader's key (ADR-0047 decision 10).  An event's
 id comes from the record, so reading a window twice publishes nothing twice.  A token pages once,
 until a placements file says it is retired.
+
+A read moves on only past what the forwarder took.  An event is rejected **for good** when the
+forwarder refuses that event itself (the publisher's ``rejected``, its ``PermanentError``) or the
+record cannot make a valid event: it is reported and passed, so that one bad record does not hold
+the file.  Everything else (unreachable, misconfigured) holds the read at that record.
 """
 
 from __future__ import annotations
@@ -12,7 +17,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from homelabnext.events.envelope import build_event
+from homelabnext.conform.adapters.gateway_usage import parse_ts
+from homelabnext.events.envelope import EventError, build_event
 from homelabnext.notify import Message, Notifier
 
 SOURCE = "svc:llm-gateway"
@@ -87,16 +93,52 @@ def collect(
     publish: Callable[[dict[str, Any]], Any],
     notifier: Notifier | None = None,
     placements: Sequence[Mapping[str, Any]] = (),
-) -> dict[str, int]:
-    """Publish the events of ``records`` and page each token not yet paged."""
+) -> dict[str, Any]:
+    """Publish the events of ``records`` and page each token not yet paged.
+
+    ``publish`` answers as :meth:`~homelabnext.events.publisher.Publisher.publish` does.  After
+    the first event it could not deliver nothing more is sent: ``held`` is then the earliest
+    start of a record still owed (else None), ``pending`` how many events are owed, ``rejected``
+    what will never be taken."""
     if notifier is not None:
         notifier.register_pair(PROBLEM, RECOVERY)
         retire(notifier, placements)
-    events = paged = 0
+    events = accepted = pending = paged = 0
+    rejected: list[str] = []
+    held: float | None = None
+    down = False
     for record in records:
-        for event in events_of(record):
-            publish(event)
+        try:
+            built = events_of(record)
+        except EventError:
+            rejected.append(f"record {record.get('turn_id')}")
+            continue
+        for event in built:
             events += 1
+            status = "pending"
+            if not down:
+                try:
+                    status = publish(event).status
+                except EventError:
+                    status = "rejected"
+            if status in ("sent", "duplicate"):
+                accepted += 1
+            elif status == "rejected":
+                rejected.append(event["id"])
+            else:
+                down = True
+                pending += 1
+                at = parse_ts(record.get("ts"))
+                at = 0.0 if at is None else at
+                held = at if held is None else min(held, at)
+            # a page does not wait for the bus
             if notifier is not None and page(notifier, event):
                 paged += 1
-    return {"events": events, "paged": paged}
+    return {
+        "events": events,
+        "accepted": accepted,
+        "pending": pending,
+        "rejected": rejected,
+        "held": held,
+        "paged": paged,
+    }

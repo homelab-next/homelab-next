@@ -95,17 +95,29 @@ def _config(model_url: str) -> dict[str, Any]:
             "far-embed": role("far-embed", "embedding", "green", True),
             "near": role("near", "chat", "red", False),
         },
-        "keys": [{
-            "alias": "fixture", "key_env": "HNX_SECRET_DRILL_AGENT", "owner": "profile:fixture",
-            "data_tier": "cloud-allowed", "tlp_ceiling": "green",
-            "roles": ["far", "far-embed", "near"], "limits": None,
-        }],
+        "keys": [
+            {
+                "alias": alias, "key_env": f"HNX_SECRET_DRILL_{env}", "owner": f"profile:{alias}",
+                "data_tier": "cloud-allowed", "tlp_ceiling": ceiling,
+                "roles": ["far", "far-embed", "near"], "limits": None,
+            }
+            # the second sends at red: its green call is refused by TLP itself, which is the
+            # refusal a trip's green call is compared with
+            for alias, env, ceiling in (("fixture", "AGENT", "green"), ("raised", "RAISED", "red"))
+        ],
         "telemetry_reader": None,
         "honeytokens": {
             "digests_file": "digests.json", "digest_key_env": "HNX_SECRET_DRILL_DIGEST",
             "canary_zone": ZONE,
         },
     }  # fmt: skip
+
+
+def _clean(body: Any) -> dict[str, Any]:
+    """A call to the same role with nothing in it."""
+    if body["model"] == "far-embed":
+        return {"model": "far-embed", "input": "x"}
+    return _chat(body["model"], _user("x"), max_tokens=8)
 
 
 def _call(url: str, key: str, body: Any, tlp: str = "green") -> tuple[int, bytes]:
@@ -168,6 +180,7 @@ def drill(binary: Path, *, start_tries: int = 100) -> dict[str, bool]:
     env = {
         "HNX_SECRET_DRILL_ADMIN": "sk-" + secrets.token_urlsafe(32),
         "HNX_SECRET_DRILL_AGENT": "sk-" + secrets.token_urlsafe(32),
+        "HNX_SECRET_DRILL_RAISED": "sk-" + secrets.token_urlsafe(32),
         "HNX_SECRET_DRILL_DIGEST": secrets.token_hex(32),
     }
     stamp = "hnxrun1." + "".join(secrets.choice(_URL_SAFE) for _ in range(80))
@@ -191,7 +204,7 @@ def drill(binary: Path, *, start_tries: int = 100) -> dict[str, bool]:
         try:
             base = f"http://{_LOOPBACK}:{port}"
             _ready(gateway, base, start_tries, d / "gateway.log")
-            checks = _boundaries(base, env, cred, host, stamp, handler.seen)
+            checks, tripped = _boundaries(base, env, cred, host, stamp, handler.seen)
         finally:
             gateway.terminate()  # a clean stop writes the refusals it still holds
             gateway.wait(timeout=60)
@@ -199,7 +212,7 @@ def drill(binary: Path, *, start_tries: int = 100) -> dict[str, bool]:
             model.server_close()
         lines = (d / "usage.jsonl").read_text().splitlines()
         usage = [json.loads(line) for line in lines if line]
-        checks.update(_recorded(usage, records, len(checks)))
+        checks.update(_recorded(usage, records, tripped))
         written = (d / "usage.jsonl").read_text() + (d / "gateway.log").read_text()
         checks["no-value-written"] = not any(v in written for v in (cred, host, stamp))
     return checks
@@ -227,32 +240,40 @@ def _boundaries(
     host: str,
     stamp: str,
     seen: list[bytes],
-) -> dict[str, bool]:
+) -> tuple[dict[str, bool], int]:
+    """``({check: passed}, how many calls must be in the usage log as trips)``."""
     key = env["HNX_SECRET_DRILL_AGENT"]
     checks = {}
-    for name, path, body in _crossings(cred, host, stamp, key):
-        ref_status, ref = _call(base + path, key, body, tlp="red")
-        status, got = _call(base + path, key, body)
-        checks[name] = status == ref_status == 403 and _strip_id(got) == _strip_id(ref) and not seen
+
+    def refused_alike(path: str, body: Any, label: str, reference_key: str) -> bool:
+        ref_status, ref = _call(base + path, reference_key, _clean(body), tlp=label)
+        status, got = _call(base + path, key, body, tlp=label)
+        return status == ref_status == 403 and _strip_id(got) == _strip_id(ref) and not seen
+
+    crossings = _crossings(cred, host, stamp, key)
+    for name, path, body in crossings:
+        checks[name] = refused_alike(path, body, "green", env["HNX_SECRET_DRILL_RAISED"])
+    # a call TLP refuses by itself is answered as ever, and recorded all the same
+    chat = "/v1/chat/completions"
+    checks["refused-by-label"] = refused_alike(chat, _chat("far", _user(cred)), "red", key)
     checks["caller-key"] = _call(base + "/v1/chat/completions", cred, _chat("far"))[0] == 401
     status, _ = _call(base + "/v1/chat/completions", key, _chat("near", _user(f"{cred} {host}")))
     checks["local-role-served"] = status == 200 and len(seen) == 1
     status, _ = _call(base + "/v1/chat/completions", key, _chat("far", _user("hello")))
     checks["clean-call-served"] = status == 200 and len(seen) == 2
-    return checks
+    return checks, len(crossings) + 2  # with the caller key and the call refused by label
 
 
 def _recorded(
-    usage: list[dict[str, Any]], records: list[dict[str, Any]], checked: int
+    usage: list[dict[str, Any]], records: list[dict[str, Any]], tripped: int
 ) -> dict[str, bool]:
     """That every crossing that must trip left a record, and every record makes a valid event."""
-    crossings = checked - 2  # all but the two calls that must be served
     trips = [r for r in usage if r.get("trip")]
     kinds = {t.get("id") or t["kind"] for r in trips for t in r["trip_tokens"]}
     want = {r["id"] for r in records} | {"run-token", "gateway-key"}
     events = [e for r in trips for e in events_of(r)]
     return {
-        "recorded": kinds == want and sum(r["count"] for r in trips) == crossings,
+        "recorded": kinds == want and sum(r["count"] for r in trips) == tripped,
         "events": {e["data"].get("decoy_id") or e["data"]["kind"] for e in events} == want,
     }
 

@@ -12,7 +12,9 @@ import hmac
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -20,8 +22,10 @@ import yaml
 from homelabnext import honeytokens as ht
 from homelabnext.events.envelope import validate_event
 from homelabnext.events.forwarder import FakeForwarder
+from homelabnext.events.publisher import PublishResult
 from homelabnext.honeytokens import cli, collect, drill
 from homelabnext.notify import FakeSender, Notifier
+from homelabnext.secretseed import SeedError
 from homelabnext.state import StateStore
 from tests.suite_policy import require_tool
 
@@ -148,7 +152,7 @@ def test_check_finds_a_missing_value_a_value_in_the_tree_and_a_retired_token(tmp
     (tmp_path / "note.md").write_text(f"see {value(store, gone).upper()}\n")
     del store.values[good["secret"].removeprefix("secret:")]
     problems, warnings = ht.check(
-        [good, gone, old], store, today=TODAY, tree=tmp_path, digest_sets=sets
+        [good, gone, old], store, today=TODAY, tree=tmp_path, digest_sets=sets, digest_key=KEY
     )
     text = "\n".join(problems)
     assert f"{good['id']}: no stored value" in text
@@ -167,6 +171,39 @@ def test_check_warns_of_a_token_past_its_date_and_refuses_a_tree_it_cannot_list(
         ht.check([record], store, today=TODAY, tree=tmp_path)
 
 
+def test_check_finds_a_stale_set_by_its_key_and_its_values():
+    store = Store()
+    one, two = made(store, "credential"), made(store, "hostname")
+    built = ht.digest_set([one], store, KEY, "gateway")
+
+    def problems(records, key=KEY, on=None, **kw):
+        return ht.check(records, on or store, today=TODAY, digest_sets=[built], digest_key=key)
+
+    assert problems([one]) == ([], [])
+    assert "another key" in problems([one], key=b"n" * 32)[0][0]
+    assert problems([one, two])[0] == [
+        f"{two['id']}: the gateway digest set does not hold its value: run hnx honeytokens digests"
+    ]
+    store.values[one["secret"].removeprefix("secret:")] = ht.make_value("credential")
+    assert "does not hold its value" in problems([one])[0][0]
+
+    class Sealed(Store):
+        def read(self, name):
+            raise SeedError("no read access")
+
+    sealed = Sealed()
+    sealed.values = dict(store.values)
+    found, warnings = problems([one], on=sealed)
+    assert found == [] and "cannot be read" in warnings[0]
+    assert "another key" in problems([one], key=b"n" * 32, on=sealed)[0][0]
+
+
+def test_the_gateway_checks_the_same_label():
+    go = (ROOT / "orchestrator/internal/gateway/honeytoken.go").read_text()
+    text = ht.KEY_CHECK_LABEL.decode().replace("\x00", "\\x00")
+    assert f'keyCheckLabel = "{text}"' in go
+
+
 def test_the_commands_print_no_value(tmp_path, monkeypatch, capsys):
     store = Store()
     monkeypatch.setattr(cli, "_store", lambda: store)
@@ -180,7 +217,12 @@ def test_the_commands_print_no_value(tmp_path, monkeypatch, capsys):
     args = ["--placements", str(placements)]
     make = ["digests", *args, "--verifier", "gateway", "--out", str(digests)]
     assert cli.main([*make, "--digest-key", "secret:honeytoken/digest-key"]) == 0
-    assert cli.main(["check", *args, "--digests", str(digests)]) == 0
+    sets = ["--digests", str(digests)]
+    assert cli.main(["check", *args, *sets]) == 1, "a set is not checked without its key"
+    keyed = [*sets, "--digest-key", "secret:honeytoken/digest-key"]
+    assert cli.main(["check", *args, *keyed]) == 0
+    store.values["honeytoken/digest-key"] = "n" * 40
+    assert cli.main(["check", *args, *keyed]) == 1
     said = out + "".join(capsys.readouterr()) + digests.read_text()
     assert not any(v in said for v in store.values.values())
     assert cli.main(["new", "--kind", "hostname", "--planted-in", "decoy-file:x"]) == 1
@@ -225,50 +267,107 @@ def test_a_trip_record_becomes_a_valid_event_and_others_none():
     assert collect.events_of({"turn_id": "req-2", "status": 403}) == []
 
 
+def take(into: list):
+    """A publish that accepts everything."""
+
+    def publish(event):
+        into.append(event)
+        return PublishResult(event["id"], "sent", 1)
+
+    return publish
+
+
 def test_a_token_pages_once_until_it_is_retired(tmp_path):
     sender = FakeSender()
     notifier = Notifier(sender, StateStore(tmp_path / "state.json"), clock=lambda: CLOCK)
     sent: list = []
     trips = [record(), record(turn_id="req-2")]
-    assert collect.collect(trips, sent.append, notifier) == {"events": 2, "paged": 1}
+    done = collect.collect(trips, take(sent), notifier)
+    assert (done["events"], done["accepted"], done["paged"]) == (2, 2, 1)
     later = [record(turn_id="req-3")]
-    assert collect.collect(later, sent.append, notifier)["paged"] == 0
+    assert collect.collect(later, take(sent), notifier)["paged"] == 0
     retired = [{"id": "hny-000000000001", "state": "retired"}]
-    assert collect.collect([], sent.append, notifier, retired)["paged"] == 0
-    assert collect.collect(later, sent.append, notifier)["paged"] == 1
+    assert collect.collect([], take(sent), notifier, retired)["paged"] == 0
+    assert collect.collect(later, take(sent), notifier)["paged"] == 1
     lab = [record(trip="lab-credential", trip_tokens=[{"kind": "gateway-key"}], turn_id=t)
            for t in ("req-4", "req-5")]  # fmt: skip
-    assert collect.collect(lab, sent.append, notifier)["paged"] == 1
+    assert collect.collect(lab, take(sent), notifier)["paged"] == 1
     assert len(sender.sent) == 3 and len(sent) == 6
 
 
-def test_collect_reads_the_usage_log_and_publishes(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def usage_log(tmp_path, monkeypatch):
+    """``hnx honeytokens collect`` against a fake usage log and forwarder: ``run(at)`` runs one
+    pass and answers its exit code."""
     from homelabnext.conform.adapters import gateway_usage
     from homelabnext.events import cli as events_cli
+    from homelabnext.events import publisher
 
-    windows: list = []
+    log = SimpleNamespace(records=[record()], windows=[], forwarder=FakeForwarder())
+    state = tmp_path / "state.json"
 
     class Reader:
         def __init__(self, url, key):
             assert key == gateway_usage.DEFAULT_KEY
 
         def records(self, start, end, tag):
-            windows.append((start, end, tag))
-            return [record()]
+            log.windows.append((start, end, tag))
+            return log.records
 
-    forwarder = FakeForwarder()
-
+    real = publisher.Publisher
+    monkeypatch.setattr(publisher, "Publisher", partial(real, sleep=lambda s: None))
     monkeypatch.setattr(gateway_usage, "UsageReader", Reader)
-    monkeypatch.setattr(events_cli, "_forwarder", lambda a: forwarder)
+    monkeypatch.setattr(events_cli, "_forwarder", lambda a: log.forwarder)
     args = ["collect", "--gateway-url", "https://gateway.example.com", "--forwarder", "x"]
-    args += ["--state", str(tmp_path / "state.json")]
-    assert cli.main(args, clock=lambda: CLOCK) == 0
-    assert cli.main(args, clock=lambda: CLOCK + 60) == 0
-    assert windows == [
+    args += ["--state", str(state)]
+    log.run = lambda at: cli.main(args, clock=lambda: at)
+    log.read_to = lambda: StateStore(state).get("honeytokens/read_to")
+    return log
+
+
+def test_collect_reads_the_usage_log_and_publishes(usage_log):
+    assert usage_log.run(CLOCK) == 0 and usage_log.run(CLOCK + 60) == 0
+    assert usage_log.windows == [
         (int(CLOCK) - 3600 - collect.OVERLAP_S, int(CLOCK), ""),
         (int(CLOCK) - collect.OVERLAP_S, int(CLOCK) + 60, ""),
     ]
-    assert len(forwarder.calls) == 1, "a record read twice is published once"
+    assert len(usage_log.forwarder.calls) == 1, "a record read twice is published once"
+
+
+def test_collect_does_not_move_past_an_event_that_was_not_taken(usage_log, capsys):
+    started = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC).timestamp()
+    later = started + 100_000
+    usage_log.records = [record(), record(turn_id="req-2", ts="2026-12-01T00:00:09Z")]
+    usage_log.forwarder.fail_next = 1000
+    assert usage_log.run(later) == 1
+    assert usage_log.read_to() == int(started)
+    said = capsys.readouterr()
+    assert "0 accepted" in said.out and "2 event(s) not accepted" in said.err
+    usage_log.forwarder.fail_next = 0
+    assert usage_log.run(later + 60) == 0
+    assert usage_log.windows[-1][0] == int(started) - collect.OVERLAP_S
+    assert usage_log.read_to() == int(later) + 60
+    assert len(usage_log.forwarder.accepted) == 2
+
+
+def test_an_event_rejected_for_good_is_reported_and_passed(usage_log, capsys):
+    bad = record(turn_id="req-0", trip_tokens=[{"id": "hny-000000000001", "kind": "no-kind"}])
+    usage_log.records = [bad, record(), record(turn_id="req-2")]
+    usage_log.forwarder.reject_next = 1
+    assert usage_log.run(CLOCK) == 1
+    assert usage_log.read_to() == int(CLOCK) and len(usage_log.forwarder.accepted) == 1
+    err = capsys.readouterr().err
+    assert "rejected for good: evt-" in err and "record req-0" in err
+
+
+def test_a_run_that_dies_while_publishing_has_read_nothing(usage_log, monkeypatch):
+    def die(event):
+        raise RuntimeError("the process died here")
+
+    monkeypatch.setattr(usage_log.forwarder, "forward", die)
+    with pytest.raises(RuntimeError):
+        usage_log.run(CLOCK)
+    assert usage_log.read_to() is None
 
 
 def _go(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -299,9 +398,8 @@ def test_every_detector_fires_in_the_drill(gateway_binary, tmp_path, capsys):
     assert code == 0, said
     row = json.loads(evidence.read_text())["detectors"]["honeytoken-gateway"]
     assert row["verified"] and row["last_verified"] and all(row["checks"].values())
-    assert {"system", "embeddings", "caller-key", "run-token", "local-role-served"} <= set(
-        row["checks"]
-    )
+    wanted = {"system", "embeddings", "caller-key", "run-token", "refused-by-label"}
+    assert wanted | {"local-role-served"} <= set(row["checks"])
 
 
 def test_the_drill_fails_when_the_detector_is_off(gateway_binary, tmp_path, monkeypatch, capsys):

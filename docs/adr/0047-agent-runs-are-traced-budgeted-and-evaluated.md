@@ -13,8 +13,8 @@ build_total: 13
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
   token admission, trace fields and `traceparent`; step 4; of step 9 the controller's and the
   gateway's and the broker's part of the fleet stop, the broker suite's `fleet-stop` feature and
-  the drill; step 5; step 10; and of step 11 the gateway's half. Not in: steps 6 to 8, the rest of step 9, the broker's and the lake's part
-  of step 11, and steps 12 and 13)
+  the drill; step 5; step 10; and of step 11 the gateway's half. Not in: steps 6 to 8, the rest
+  of step 9, the broker's and the lake's part of step 11, and steps 12 and 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints

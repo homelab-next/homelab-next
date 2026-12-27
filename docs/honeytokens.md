@@ -14,7 +14,8 @@ detection** ([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md
 hnx honeytokens new --kind credential --planted-in decoy-file:agents/reader/.env >> placements.yml
 hnx honeytokens digests --placements placements.yml --verifier gateway \
   --digest-key secret:llm-gateway/honeytoken-digest-key --out gateway.digests.json
-hnx honeytokens check --placements placements.yml --tree . --digests gateway.digests.json
+hnx honeytokens check --placements placements.yml --tree . --digests gateway.digests.json \
+  --digest-key secret:llm-gateway/honeytoken-digest-key
 ```
 
 `new` prints a placement record without the value. Read the value from the secret store (the
@@ -33,13 +34,19 @@ honeytokens:
 ## When one trips
 
 The gateway answers as it answers a TLP refusal: 403 `tlp_refused` (401 when the token was used as
-a key). Only the usage record and the event say why. `hnx honeytokens collect` turns the records
+a key). Only the usage record and the event say why. A refusal of a call whose label would have
+been allowed is itself a signal to whoever sent it; that cannot be avoided. `hnx honeytokens collect` turns the records
 into `agent.honeytoken.seen` events and pages once per token. Run it on a timer:
 
 ```bash
 hnx honeytokens collect --forwarder https://events.example.com/ingest --state honeytokens.json \
   --placements placements.yml --notify-config notify.yml
 ```
+
+A run exits non-zero when the bus did not take an event. It then reads from that record again. An
+event the bus refuses for itself is reported and passed: the usage log still holds its record.
+
+After a new digest key, run `digests` again: the gateway does not start with a set of another key.
 
 Follow the event's trace id to the run.
 
