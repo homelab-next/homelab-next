@@ -16,6 +16,7 @@ What the app is called, and what it says when it cannot reach the hub, is the si
 from __future__ import annotations
 
 import json
+import re
 from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -62,6 +63,37 @@ HEAD = (
     '<meta name="apple-mobile-web-app-capable" content="yes">'
     '<meta name="apple-mobile-web-app-status-bar-style" content="black">'
 )
+
+#: the way from a page of the website back to the phone app.  An installed app has no browser bar,
+#: so without it a page reached from the app has no way home
+BACK_LINK = '<a class="backapp" href="/app">Back to the app</a>'
+#: its style, part of the hub's stylesheet (so of its hash) and of the agent board's own.  Shown in
+#: an installed app and in a narrow window, fixed at the top; what else is pinned there moves down
+BACK_CSS = """
+.backapp{display:none}
+@media (display-mode:standalone),(display-mode:fullscreen),(display-mode:minimal-ui),(max-width:700px){
+body:has(>.backapp){--backh:calc(44px + env(safe-area-inset-top,0px));padding-top:var(--backh)}
+html:has(>body>.backapp){scroll-padding-top:calc(44px + env(safe-area-inset-top,0px))}
+body>.backapp{display:flex;align-items:center;position:fixed;top:0;left:0;right:0;z-index:400;
+height:var(--backh);padding:env(safe-area-inset-top,0px) 1rem 0;background:var(--panel,#0e0e11);
+color:var(--ink,#fafafa);border-bottom:1px solid var(--line,#27272a);
+font:600 15px/1.2 system-ui,sans-serif;text-decoration:underline}
+body:has(>.backapp) .hx-bar{top:var(--backh)}
+body:has(>.backapp) #detail-panel{top:var(--backh);height:calc(100% - var(--backh))}
+body:has(>.backapp) #picture{top:var(--backh)}
+@media (max-width:1000px){body:has(>.backapp) #large{top:var(--backh)}}
+}
+"""
+_BODY = re.compile(rb"<body[^>]*>")
+
+
+def way_back(page: bytes) -> bytes:
+    """``page`` with :data:`BACK_LINK` first in its body, when it is a signed-in page (it links
+    the manifest, :data:`HEAD`); else as it is.  For a hub that serves the phone app: the caller
+    knows that."""
+    if HEAD.encode() not in page:
+        return page
+    return _BODY.sub(lambda m: m[0] + BACK_LINK.encode(), page, count=1)
 
 
 def manifest(app: bool = False, names: AppNames | None = None) -> bytes:

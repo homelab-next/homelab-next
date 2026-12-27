@@ -7,6 +7,7 @@ from __future__ import annotations
 from functools import cache
 from pathlib import Path
 
+from ..webapp import BACK_CSS
 from .board import EVENTS, RUNS
 
 PAGE = "/board"
@@ -104,4 +105,7 @@ def handle(route: str) -> tuple[int, str, bytes, dict[str, str]] | None:
     name = ROUTES.get(route)
     if name is None:
         return 404, _TEXT, b"not found\n", {}
-    return 200, FILES[name], _read(name), {"Content-Security-Policy": CSP}
+    body = _read(name)
+    if name == "app/own.css":  # the board's frame is its own: the way back to the phone app
+        body += BACK_CSS.encode()
+    return 200, FILES[name], body, {"Content-Security-Policy": CSP}
