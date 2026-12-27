@@ -189,7 +189,14 @@ def _item(i: H.Item, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     r = ctx.readings.get(i.key) if i.kind == "status" else None
     # an item that is a source nobody could read carries its last try there, its last read here
     read = i.since if i.kind == "source" else i.observed_at
-    send = _send(r.key, i.send, sending) if r is not None else None
+    may = bool(sending and sending[1])
+    sent, why = H.card_send(ctx, i)
+    if r is not None:
+        send = _send(r.key, i.send, sending)
+    else:  # the form names the card, or the one source
+        send = _send(i.id if i.kind == "group" else i.key, sent, sending)
+    # one reading has a page of its own that says it
+    found = _found(sent, ctx, sending) if r is None else None
     return {
         "id": i.id,
         "kind": i.kind,
@@ -207,7 +214,48 @@ def _item(i: H.Item, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
         "links": [{"said": said, "href": href} for said, href in words.links],
         # absent where no agent can be or was sent: the answer of a hub without the sender
         **({"send": send} if send else {}),
+        # absent where there is nothing to say, and for a person who may not send
+        **({"send_why": why} if why and may else {}),
+        **({"found": found} if found else {}),
+        # absent on the card of one reading
+        **({} if i.kind == "status" else {"members": _members(i, ctx, sending)}),
     }
+
+
+def _members(i: H.Item, ctx: H.Ctx, sending: Sending) -> list[dict[str, Any]]:
+    """What a card stands for, one line each: its readings, or the sources that cannot be read,
+    each of which has its own send when there are several."""
+    out = []
+    if i.kind == "group":
+        for key in list(dict.fromkeys(i.of))[: H.LIST_CAP]:
+            if (r := ctx.readings.get(key)) is not None:
+                out.append(
+                    {
+                        "reading": {"source": r.source, "item": r.item},
+                        "name": r.name,
+                        **_tag(r.state),
+                        "sentence": r.sentence,
+                    }
+                )
+        return out
+    may = bool(sending and sending[1])
+    for s in ctx.sources:
+        sid = str(s["id"])
+        if sid not in i.of:
+            continue
+        card = H._one_source(ctx, sid, s, 0)
+        one = {"reading": None, "name": card.title, **_tag(card.state), "sentence": card.sentence}
+        if len(i.of) > 1:  # one source alone: the card's own send is its
+            key = f"{sid}/_source"
+            sent = ctx.sent(key) if ctx.sent else None
+            if send := _send(key, sent, sending):
+                one["send"] = send
+                if found := _found(sent, ctx, sending):
+                    one["found"] = found
+            elif sent is None and may and ctx.can_send and not ctx.agent_of(sid):
+                one["send_why"] = H.NO_AGENT
+        out.append(one)
+    return out[: H.LIST_CAP]
 
 
 def _lane(
@@ -266,8 +314,11 @@ def _told(t: H.Told, ctx: H.Ctx, sending: Sending = None) -> dict[str, Any]:
     sent = ctx.sent(r.key) if ctx.sent else None
     send = _send(r.key, sent, sending)
     found = _found(sent, ctx, sending)
+    may = bool(sending and sending[1])
+    unnamed = sent is None and may and ctx.can_send and r.state != "ok" and not ctx.agent_of(r.key)
     return {
         **({"send": send} if send else {}),
+        **({"send_why": H.NO_AGENT} if unnamed else {}),
         # absent where nothing is said of an answer: the answer of a hub that gets none
         **({"found": found} if found else {}),
         "id": r.key,

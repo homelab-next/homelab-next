@@ -1,0 +1,6 @@
+{
+  "schema": "homelabnext.agent_answers/1",
+  "agents": ["host-health", "net-watch"],
+  "read_at": "2026-09-21T14:12:00Z",
+  "answers": [{"run_id": "run-0001", "state": "none"}]
+}

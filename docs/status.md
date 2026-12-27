@@ -517,6 +517,14 @@ link none of it. Its name and the word under its icon are the hub's own (`app` i
 [the phone app](#the-phone-app)). Installing on Android makes the browser build a small package
 through its vendor, so assume the app's name, icon and address leave the device; no hub data does.
 
+An installed app has no browser bar. So on a hub with the phone app, every page a signed-in person
+reaches starts with **Back to the app** (`/app`), fixed at the top, shown only in an installed app
+(or full screen) and in a window of at most 700px; no script is involved. A bare error that a
+browser would show as its whole window (a refused form, an address that is gone) is put into the
+hub's page for such a reader, so it has the link too. The public page, written files and a hub
+without the phone app have none. Data and file addresses (`/status.json`, the exports) are as they
+were: the phone's own Back leaves them.
+
 ## 5. Events and the graph
 
 `homelabnext.status.observed` (`schemas/events/status.observed.schema.json`) carries one
@@ -1946,18 +1954,32 @@ ADR-0065 decision 6. A person asks that an agent looks at one item that is not O
 relays approvals never starts work, so a second small service does: `hnx status sender`, a user of
 its own, on a Unix socket that answers the hub's user alone (`SO_PEERCRED`).
 
-**The button** stands on the page of a reading (`/hud/list?source=&item=`, no script needed), on its
-card on the home page, and in the phone app on that reading, its card under "Needs you now" and its
-line under "The lab is on it", when the reading is not OK, its source names an agent, none is on it,
-the person is an approver and the sender's socket is there. One press opens a confirm
-step that names the agent, says that it gets no new rights for this and that a repair comes as a
-request, and how many are sent an hour; a `GET` never sends. A card that stands for many readings has no button.
+**The button** stands on every card of something that is not OK, and on that card's page, when its
+source names an agent, none is on it, the person is an approver and the sender's socket is there: on
+the website's home page and lists, and in the phone app under all three lanes. One press opens a
+confirm step that names the agent, says that it gets no new rights for this and that a repair comes
+as a request, and how many are sent an hour; a `GET` never sends. Where the source names no agent, the
+card and the page say so, to a person who may send.
+
+| The card stands for | Its page | What one press sends |
+|---|---|---|
+| one reading | `/hud/list?source=&item=`, `/app/reading` | one job for that reading |
+| several readings (more than five of one source and state, or several that say the same sentence) | `/hud/list?card=`, `/app/group?card=`: every reading, each a way to its own page | **one** job for all of them. No button when their sources do not all name one and the same agent (the card says so), or for more than 300 |
+| one source that cannot be read | `/hud/list?card=`, `/app/group?card=` | one job for the source, whose task says that the hub cannot read it and gives the error |
+| several sources that cannot be read | the same, with each source | each source has its own button on that page; the card has none, because each may name another agent |
+
+No button, though something is wrong: the sender is off or its socket is missing; the sender's ledger
+or the item store cannot be read (said); an agent is on it, or was sent for this occurrence and
+ended; what became of it cannot be read.
 
 **`POST /item/dispatch`** passes the door of every write ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
 `homelabnext.status.door`): the fields are `token`, `item`, `occurrence` and `note`, and the person
-is the signed-in name. Without `--sender-socket` the route answers `405` like any unserved write;
+is the signed-in name. For a card of several readings `item` is the card's id and `occurrence` a
+digest of what it holds: the hub works the card out again from its own state, and answers `changed`,
+sending nothing, when the digest differs. So a browser never says what a job is about. Without
+`--sender-socket` the route answers `405` like any unserved write;
 with it and the socket missing it answers `405` and says that nothing was sent. A send without the
-script answers `303` to the reading with the sender's sentence.
+script answers `303` to the reading, the source or the card with the sender's sentence.
 
 **What a page says afterwards** comes from the sender's ledger, which the hub reads through the
 sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
@@ -1986,7 +2008,7 @@ if nothing had been found:
 | no answer was written for this run; that does not mean nothing is wrong | the run ended without a note, or was refused or cancelled before it began |
 | whose answer that is cannot be said | it wrote while another run of the same agent was at work |
 | it wrote an answer that cannot be read here | the note has another form, is too large, or is not of the time its file says |
-| it cannot be shown, and why | the record is missing, unreadable or of another agent, or does not name the run |
+| it cannot be shown, and why | the record is missing, unreadable or not of this agent, does not name the run, or its host could not read the agent's folder |
 | it cannot be shown, the record has not been renewed since | the record is older than half an hour and does not name the run, or has it still at work |
 
 An answer, and a final reason why there is none, is shown from a record of any age.
@@ -1995,14 +2017,20 @@ The title and the text are an agent's words: escaped, cut at 300 and 12000 chara
 link, with every unseen character written as its code. Nothing reads them to act. The page of a
 reading that its source no longer lists says that the item is solved, without the answer.
 
-**Request**, one JSON line, exactly these four strings (at most 8192 bytes):
+**Request**, one JSON line. For one item exactly these four strings (at most 8192 bytes), as an
+older release sends it too:
 
 | Key | Value |
 |---|---|
-| `item` | the reading's key in the state file, `source/module/item` |
-| `occurrence` | `homelabnext.status.dispatch.occurrence_of`: when the item left OK, or `<item id>.<episode>` from a hub with an item store |
+| `item` | the reading's key in the state file, `source/module/item`, or `source/_source` for a source that cannot be read |
+| `occurrence` | `homelabnext.status.dispatch.occurrence_of`: when the item left OK, or `<item id>.<episode>` from a hub with an item store; of a source, the time of its last good read, or `never` |
 | `person` | the signed-in person the hub authenticated |
 | `note` | their words, at most 500 characters, may be empty |
+
+For several readings it is `{items, person, note}`, `items` being `[[item, occurrence], ...]` (2 to
+300). The sender checks each one as it checks a single item. A reading that is OK again, or that an
+agent is already on, is left out; with none left the answer is `not-needed` or `recent`. A sender of an
+older release answers `bad-request` to this form and sends nothing.
 
 **Answer**, one JSON line: `ok`, `code`, `message` (one sentence for the page) and, when a job
 exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.send` does both.
@@ -2012,6 +2040,7 @@ exists, `agent`, `run_id`, `sent_by`, `sent_at`. `homelabnext.status.dispatch.se
 | `sent`, `already-sent` | true | the job is queued; a second post answers with the first job |
 | `recent` | false | the item was sent to within the hold time, under another occurrence; `sent_by`, `sent_at` and, when known, `run_id` are that job's |
 | `changed`, `unknown-item`, `not-needed`, `no-agent` | false | the page is old, the item is gone or OK, or its source names no agent |
+| `mixed-agents` | false | the readings do not name one and the same agent |
 | `cap`, `queue-full`, `refused`, `broker-down` | false | nothing was queued |
 | `sender-away` | false | the sender's socket could not be connected to: nothing left the hub |
 | `unconfirmed`, `sender-down` | false | not known; trying again makes no second job |
@@ -2022,6 +2051,15 @@ The task holds the item's facts; everything a reading carried from outside stand
 untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+
+**One job for several readings.** The task holds each source's facts once, then one line per reading
+(name, state, since, summary) inside the untrusted-data envelope, as many as 4000 characters hold,
+then "and N more, listed on the hub"; it asks for one common cause first, then for what has a cause of
+its own. The ledger holds one row per reading, written in one step, with the same `run_id` and, as
+`job`, the job's key: the hash of the sorted items and occurrences, so the same group gives the same
+job. The hourly limit counts jobs, not rows. While the agent works the readings stay one card, and
+when it asks, needs hands or fails that card is back under "Needs you now". Each reading's own page
+says who is on it.
 Where the page shows the answer (`--answers-shown`, set by the role with `status_hub_agent_answers_dir`), the
 task says so and asks for a title that says in one plain sentence what is wrong, and for no person's name.
 
@@ -2143,7 +2181,7 @@ state, word and count comes from the function the page draws from.
 | Route | What it says |
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
-| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`); `found` when there is something to say of what that agent found |
+| `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`, where a card of several readings or of sources that cannot be read also lists them as `members`, and `send_why` says why there is no button); `found` when there is something to say of what that agent found |
 | `/app/requests.json` | the requests on the Approvals page, without their text, with what a card needs to decide one (the form token for an approver, what cannot be shown); `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
@@ -2204,6 +2242,7 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | `/app/requests`, `/app/requests?request=` | the requests with their buttons, and one in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
+| `/app/group?card=` | what a card of several readings, or of sources that cannot be read, stands for, with [Send an agent](#send-an-agent) |
 | `/app/projects`, `/app/projects?project=`, `/app/projects?decision=` | the unfinished work by whose turn it is, one project with its steps, one design decision with what is built |
 | `/app/more`, `/app/brief` | the website's wide pages and who is signed in; the daily brief |
 | `/app/hubs` | this hub's name, its address and who is signed in, with a code another phone's camera can read: the address of the app and, if it fits, the hub's name (`#v=1&name=`), nothing of a sign-in |

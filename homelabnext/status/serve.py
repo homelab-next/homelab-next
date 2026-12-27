@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import html
 import ipaddress
 import json
 import os
@@ -86,7 +87,7 @@ from homelabnext.edge_identity import IDENTITY_HEADERS
 from . import appshell, webapp
 from .agents import boardpage
 from .release import ReleaseError
-from .render import render_html, style_hash
+from .render import render_html, shell_html, style_hash
 from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, TLSSettings
 from .views import dumps, public_status, route_ceiling, withheld_route
 
@@ -622,7 +623,13 @@ def make_server(
 
         writers[door.NOTIFY] = (lambda *a: settings.refuse(*a), notify)
     if sender is not None:
-        writers[door.DISPATCH] = (sender.refuse, sender.write)
+        from .hud import SendCards
+
+        def dispatch_item(client: str | None, headers: Any, read: Callable[[int], bytes]) -> Any:
+            cards = SendCards(hud, document) if hud is not None else None
+            return sender.write(client, headers, read, cards)
+
+        writers[door.DISPATCH] = (sender.refuse, dispatch_item)
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 
@@ -637,6 +644,11 @@ def make_server(
         timeout = 30  # a client that stops mid-request (a form body) cannot hold a thread
 
         def _reply(self, code: int, ctype: str, body: bytes, extra: dict | None = None) -> None:
+            # a hub with the phone app: every page a signed-in person can reach leads back to it
+            if app is not None and not appshell.is_page(self.path.partition("?")[0]):
+                ctype, body = self._dead_end(code, ctype, body)
+                if ctype.startswith("text/html"):
+                    body = webapp.way_back(body)
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -648,6 +660,23 @@ def make_server(
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
+
+        def _dead_end(self, code: int, ctype: str, body: bytes) -> tuple[str, bytes]:
+            """A bare error (a refused form, an address that is gone) a signed-in reader's browser
+            would show as its whole window, put into the hub's page so that it has the way back.
+            Every other reply, and what a script asked for, stays as it is."""
+            if (
+                code < 400
+                or not ctype.startswith(("text/plain", "text/html"))
+                or b"<body" in body
+                or (self.headers.get("Sec-Fetch-Mode") or "").strip().lower() != "navigate"
+                or not agents
+                or not agents.authorize(self._client(), self.headers).allowed
+            ):
+                return ctype, body
+            said = html.escape(body.decode("utf-8", "replace").strip())
+            page = shell_html({}, "Not done", f"<p>{said}</p>", nav="")
+            return "text/html; charset=utf-8", page.encode("utf-8")
 
         def _client(self) -> str | None:
             """The source address the front door judges, after dropping every identity header
