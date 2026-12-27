@@ -19,14 +19,14 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_lines_skipped": n, "replies_overloaded": n, "usage_written_through": "<time>"}` (status is always `ok` while it serves; the last field is the watermark, under "Usage records") |
+| `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_last_dropped": "<time>", "usage_lines_skipped": n, "replies_overloaded": n, "usage_written_through": "<time>"}` (status is always `ok` while it serves; `usage_last_dropped`, when a record was last lost, is there only after a loss; the last field is the watermark, under "Usage records") |
 | `GET /v1/models` | any key (telemetry: 403) | the role aliases the key may call (admin: all); in the Messages listing's shape (chat roles) when the request carries `anthropic-version` |
 | `POST /v1/chat/completions` | any key (telemetry: 403) | chat, `stream: true` included |
 | `POST /v1/messages` | any key (telemetry: 403) | chat in the Anthropic Messages protocol, `stream: true` included (below, ADR-0058) |
 | `POST /v1/messages/count_tokens` | any key | 501 `not_implemented`, in the Messages error shape |
 | `POST /v1/embeddings` | any key (telemetry: 403) | embeddings |
 | `POST /v1/systemone` | any key (telemetry: 403) | a decision model's noul questions (role kind `decision`, below) |
-| `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range |
+| `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range: `records`, `truncated` when more matched, and `lines_skipped`, how many unreadable lines of the log may be records of that range |
 | `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`), the stream failure series (below, "Streaming failover") and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
 
 Everything else is a 404. The code is `orchestrator/internal/gateway`, standard library only. It
@@ -349,7 +349,10 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
     and returns the **earliest** 10000 matching records by `ts`, in `ts` order, with
     `"truncated": true` when more matched. Page by time: ask again from the last record's second,
     and de-duplicate by `turn_id` where pages meet. A malformed or over-1-MiB line is skipped and
-    logged, never an error; `usage_lines_skipped` on `/healthz` counts them (once per read).
+    logged, never an error; `usage_lines_skipped` on `/healthz` counts them all (once per read).
+    The reply's `lines_skipped` counts those that may belong to its range: records are written as
+    their calls end, so a bad line is left out when the next good record's call ended more than a
+    minute before the range began; one with nothing after it counts for every range.
   - **The watermark** (`usage_written_through` on `/healthz`, RFC 3339): every call whose reply was
     complete before that time has its record readable on `/v1/usage`, so before it the absence of a
     record means something (the agent runner's corroboration and `progress` liveness,

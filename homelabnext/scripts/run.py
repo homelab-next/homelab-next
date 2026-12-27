@@ -38,7 +38,10 @@ EXIT_REFUSED = 100
 _OPERATORS = set("();<>|&")
 #: the ``hnx`` commands a criterion may run that take a recorded input instead of the live system:
 #: what a script header's ``fixture_arg`` says, for a command that is no catalogued script
-PLATFORM_FIXTURE_ARGS = {("lake", "source-census"): "--control"}
+PLATFORM_FIXTURE_ARGS = {
+    ("lake", "source-census"): "--control",
+    ("agent-ops", "check"): "--control",
+}
 #: other options of those commands that also replace the live system with a recorded input
 _PLATFORM_OTHER_INPUTS = {("lake", "source-census"): ("--fixture",)}
 

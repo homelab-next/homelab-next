@@ -418,7 +418,7 @@
   },
   "homelabnext/conform/adapters/lake.py": {
    "iceberg": 1,
-   "trino": 10
+   "trino": 8
   },
   "homelabnext/conform/adapters/ntfy.py": {
    "ntfy": 14

@@ -7,14 +7,11 @@ build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
-- **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
-  and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
-  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
-  step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; step 4; step 6; step 7; of step 9 the controller's and
-  the gateway's part of the fleet stop; step 10; and of step 11 the gateway's half. Not in: the
-  broker's `request` and `audit` minors, steps 5 and 8, the broker's part of step 9, the
-  broker's and the lake's part of step 11, and steps 12 and 13)
+- **Status:** accepted (by the operator, 2026-12-08; steps 1, 3, 4, 6, 7 and 10 are in, of step 2
+  all but the broker's minors, of step 8 the module without tool-call spans and trace view, of
+  step 9 the controller's and the gateway's part, and of step 11 the gateway's half. Not in: steps
+  5 and 12, and of step 13 rows G-20 and R-11 and the acceptance; "Status of the build" has the
+  detail)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -731,14 +728,14 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; the controller mints the tokens (step 6) |
 | 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. The controller mints the tokens (step 6) |
 | 5 Broker | Not built |
-| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles, and the prompt's facts block names no budgets (decision 7) |
-| 7 Runner contract | Built: the agent-runner contract, its launchers and both runner bodies carry the trace and the run token, report each tool call and `budget_exhausted`; `trace-propagation` fails both `_meta` mutants. `tests/conform/test_run_token_end_to_end.py` runs controller, launcher, reference body and gateway together. The Hermes body is not in that test, and `X-HNX-Budget-Remaining` reaches no runtime |
-| 8 The `agent-ops` module | Not built |
+| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. The prompt's `[run-budgets]` block names the budgets the profile sets (decision 7). Profile files stay the site's: `hnx mcp catalog render --client orchestrator` refuses a profile whose `budgets` differ from the compiled agent profile's, writes none, and only notes a profile that has none |
+| 7 Runner contract | Built: the agent-runner contract, its launchers and both runner bodies carry the trace and the run token, report each tool call and `budget_exhausted`; `trace-propagation` fails both `_meta` mutants. `tests/conform/test_run_token_end_to_end.py` runs controller, launcher, reference body and gateway together. The Hermes body is not in that test, and of the two bodies only the reference body passes `X-HNX-Budget-Remaining` on, at the end of the last tool result of the next turn: the Hermes runtime's hooks give a plugin no reply headers, and the runtime is not patched for it |
+| 8 The `agent-ops` module | Part: the module, the table `agent_ops.spans`, the collector (run, model-call and broker-request spans) and the two invariants, off until a site selects it. Missing: tool-call spans (no read route gives the runner's entries) and the hub's trace view. As built, the budget invariant allows what the controller's backstop allows (two of the run's largest replies, and wrap-up's), not one call's reservation: it reads usage records, which carry no reservation, and must not page on what the controller lets run |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`; the gateway (stop file, stop flag, stop key, routes, role, `--scope all`, `inference` feature). Missing: the broker |
 | 10 Task evals | Built: `hnx evals run` and `check`, the `harness` mode, a suite for every module agent and the check in `make check`. The `runner` mode follows step 7; the `honeytoken` grader follows step 11 |
 | 11 Honeytokens | Part: the placement schema, `hnx honeytokens` (`new`, `digests`, `check`, `collect`, `drill`), the gateway's detector and lab-credential scan with `gateway.FuzzHoneytokenScan`, the gateway role's digest set, the event `agent.honeytoken.seen` 1.0 and the canary Sigma rules. Off unless the gateway spec has `honeytokens`. Missing: the broker's detector, the lake query |
 | 12 The recall wake | Not built |
-| 13 Checklist and acceptance | Not built |
+| 13 Checklist and acceptance | Part: the rows G-17, G-18, G-19, G-21 and R-10 and their criteria (G-21 and R-10 are the lab's to run, as the `agent-ops` criteria). G-17 and G-19 decide the gateway's side only. Missing: G-20, R-11 (with step 12), and acceptance, which waits for steps 2 to 12 and the lab's two drills |
 
 ## Alternatives
 

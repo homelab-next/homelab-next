@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module agent-ops): on the calendar, never an interval.
+[Unit]
+Description=Agent ops collector
+
+[Timer]
+OnCalendar={{ agent_ops_oncalendar }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

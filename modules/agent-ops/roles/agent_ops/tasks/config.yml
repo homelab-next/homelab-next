@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# the module's checks run as this user too, never as root (homelabnext/invariants/modules.py)
+- name: The secrets, readable by the collector's user alone
+  ansible.builtin.template:
+    src: secrets.env.j2
+    dest: "{{ agent_ops_env_file }}"
+    owner: "{{ agent_ops_user }}"
+    group: "{{ agent_ops_group }}"
+    mode: "0400"
+  no_log: true
+
+- name: The table's schema
+  ansible.builtin.copy:
+    src: schemas/spans.v1.json
+    dest: "{{ agent_ops_schema_dir }}/spans.v1.json"
+    owner: "{{ agent_ops_root_owner }}"
+    group: "{{ agent_ops_group }}"
+    mode: "0640"
+
+# budgets and key aliases are read from them; a profile removed at the source stays until the module is removed
+- name: The controller's profile files
+  ansible.builtin.copy:
+    src: "{{ agent_ops_profiles_src }}/"
+    dest: "{{ agent_ops_profiles_dir }}/"
+    owner: "{{ agent_ops_root_owner }}"
+    group: "{{ agent_ops_group }}"
+    mode: "0640"
+
+- name: The settings (checked by the command before they replace the live file)
+  ansible.builtin.template:
+    src: agent-ops.yml.j2
+    dest: "{{ agent_ops_config_file }}"
+    owner: "{{ agent_ops_root_owner }}"
+    group: "{{ agent_ops_group }}"
+    mode: "0640"
+    validate: "{{ agent_ops_hnx_bin }} agent-ops validate --config %s"

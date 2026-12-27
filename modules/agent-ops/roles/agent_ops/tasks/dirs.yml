@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared by every module on the host: the broker's user must be able to pass through it.
+- name: The modules' settings parent can be passed through
+  ansible.builtin.file:
+    path: "{{ agent_ops_config_dir | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: The settings directories (the collector writes to none of them)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ agent_ops_root_owner }}"
+    group: "{{ agent_ops_group }}"
+    mode: "0750"
+  loop: ["{{ agent_ops_config_dir }}", "{{ agent_ops_profiles_dir }}", "{{ agent_ops_schema_dir }}"]

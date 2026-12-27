@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/agent-ops/spans/1.0",
+  "title": "Agent run spans",
+  "description": "The columns of table:agent_ops.spans: agent_span 1.0 (schemas/telemetry), which every row is held to before it is written. Names and numbers only. Not an OCSF class.",
+  "x-lake": {
+    "table": "spans",
+    "ocsf_class": "agent_span",
+    "ocsf_class_uid": 0,
+    "ocsf_version": "1.3.0",
+    "key": [
+      "trace_id",
+      "span_id"
+    ],
+    "time_column": "started_at",
+    "partition": "day(started_at)"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id",
+    "span_id",
+    "started_at",
+    "kind",
+    "tlp"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string",
+      "description": "The run's trace, 32 lower-case hex."
+    },
+    "parent_trace_id": {
+      "type": "string",
+      "description": "The retried run's trace."
+    },
+    "span_id": {
+      "type": "string",
+      "description": "The span, 16 lower-case hex."
+    },
+    "parent_span_id": {
+      "type": "string",
+      "description": "The caller's span."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "run",
+        "attempt",
+        "model-call",
+        "tool-call",
+        "broker-request"
+      ]
+    },
+    "component": {
+      "type": "string"
+    },
+    "profile": {
+      "type": "string"
+    },
+    "run_id": {
+      "type": "string",
+      "description": "null for a call whose trace no run has (an orphan)"
+    },
+    "name": {
+      "type": "string",
+      "description": "a role alias, tool name or action name only"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "duration_ms": {
+      "type": "integer"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "refused",
+        "error",
+        "cancelled"
+      ]
+    },
+    "code": {
+      "type": "string",
+      "description": "a refusal or error code, never its text"
+    },
+    "input_tokens": {
+      "type": "integer"
+    },
+    "output_tokens": {
+      "type": "integer"
+    },
+    "cost_usd": {
+      "type": "number"
+    },
+    "tool_calls": {
+      "type": "integer"
+    },
+    "verified": {
+      "type": "boolean",
+      "description": "the component bound the trace to the run by its token; false is asserted only"
+    },
+    "tlp": {
+      "type": "string",
+      "enum": [
+        "clear",
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ]
+    }
+  }
+}
