@@ -191,7 +191,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
         _ids,
     ),
     "decide": (
-        "decision specs and cascade: eval|scan|lint|safety|questions|audit",
+        "decision specs and cascade: eval|scan|lint|safety|questions|ask|audit",
         lambda a: importlib.import_module("homelabnext.decide.cli").main(a),
     ),
     "models": (

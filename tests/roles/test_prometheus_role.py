@@ -777,6 +777,33 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations: {summary: "a retro hunt: 3 sighting(s) in the last run; read retro.sighting in the lake (found later, not caught at the time)"}
+  - name: a gate that fails open fires, also on its first count; a quiet one does not
+    interval: 1m
+    input_series:
+      - {series: 'hnx_decide_asks_total{instance="a", question="q", result="let_through"}', values: '0x5 1x10'}
+      - {series: 'hnx_decide_asks_total{instance="b", question="q", result="let_through"}', values: '0x15'}
+      - {series: 'hnx_decide_asks_total{instance="c", question="q", result="let_through"}', values: '_x5 1x10'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DecideGateFailedOpen
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, question: q, result: let_through}
+            exp_annotations: {summary: "a decision question q failed open: an item went through with no answer (hnx_decide_fallthrough_total has the reason)"}
+          - exp_labels: {severity: warning, instance: c, question: q, result: let_through}
+            exp_annotations: {summary: "c decision question q failed open: an item went through with no answer (hnx_decide_fallthrough_total has the reason)"}
+  - name: a question mostly answered by the fallback fires; one mostly answered fast does not
+    interval: 5m
+    input_series:
+      - {series: 'hnx_decide_asks_total{instance="a", question="q", result="fallback"}', values: '0+2x40'}
+      - {series: 'hnx_decide_asks_total{instance="a", question="q", result="fast"}', values: '0+1x40'}
+      - {series: 'hnx_decide_asks_total{instance="b", question="q", result="fallback"}', values: '0+1x40'}
+      - {series: 'hnx_decide_asks_total{instance="b", question="q", result="fast"}', values: '0+2x40'}
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: DecideGateMostlyFallback
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a, question: q}
+            exp_annotations: {summary: "a decision question q: most answers of the last day came from the fallback role (hnx_decide_fallthrough_total has the reason)"}
   - name: a reboot pending for over the window fires, a cleared one does not, and a host that flipped back to 0 recently does not
     interval: 1m
     input_series:

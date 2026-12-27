@@ -1,6 +1,6 @@
 ---
 summary: The decision cascade (floor to a human), its model roles, the ai_answer record of who answered, the grounding check of an answer and the grounded tier.
-summary_of: outline:sha256:73d03b794a67b825
+summary_of: outline:sha256:0fb18e398c730991
 ---
 # Decisions and models
 
@@ -29,6 +29,41 @@ than `escalate`, or `human`. `ModelTier` and a workflow's decide fixtures use th
 
 The safety-spec fakes (`fake_tiers` in each case file) prove the specs and the cascade's raise-only
 rules, not that a real model classifies well: the keyword floor is real, the model tiers are not.
+
+## Asking a registered question
+
+`hnx decide ask QUESTION --input FILE --base-url URL --metrics FILE.prom` asks one question of the
+[registry](adr/0055-clef-decision-questions-and-distillation.md) now and prints one JSON answer
+(library: `homelabnext.decide.ask.ask_question`). The input file is the request's `state`: text,
+or a JSON object when the question's `input.state` is `object`. The key is read from
+`HNX_DECIDE_KEY` or `--key-file`.
+
+The fast role (`model_role`) answers first. An answer under `min_confidence`, an error, a timeout
+or a label outside `--usable` asks `fallback_role` the same question with the same definitions.
+`skipped_fast` and `misses` say why the fast role did not give the answer. The judged text is
+sent only as input, and only an exact label of the question is an answer.
+
+| `result` | Exit | Meaning |
+|---|---|---|
+| `answered` | 0 | `label`, `confidence` and the `tier` (`fast` or `fallback`) that gave it |
+| `person` | 10 | a fail-closed question has no confident answer: a person decides; no label |
+| `let_through` | 11 | a fail-open question has no confident answer: the caller goes on unjudged; no label |
+| (no JSON) | 2 | could not ask: bad input, question, settings or key |
+
+The fast role is used only for a `clef` question of status `live` whose `measured` result is
+within `pass_bar`. `--report FILE` (the output of `questions eval`) bars it too unless the report
+passed for this version. Every other question is asked of `fallback_role` alone.
+
+Each call's timeout is the question's `pass_bar.latency_p95_ms`, and a later answer does not
+count. `--fallback-timeout-ms` gives a slower fallback role longer.
+
+The counts go to `--metrics` for the node exporter's textfile collector, with the totals in
+`FILE.prom.state.json` beside it: `hnx_decide_asks_total{question,result}` (`fast`, `fallback`,
+`fallback_only`, `person`, `let_through`) and
+`hnx_decide_fallthrough_total{question,tier,reason}` (`low-confidence`, `error`, `timeout`,
+`unusable-label`). They hold no input text. The rules `DecideGateFailedOpen` and
+`DecideGateMostlyFallback` of module `prometheus` alert on them. If they cannot be written, the
+answer says `counted: false`.
 
 ## Model roles
 
