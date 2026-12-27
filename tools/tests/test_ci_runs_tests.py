@@ -1221,6 +1221,8 @@ def _recovery_steps():
         ("ansible/roles/store/defaults/main.yml", "true"),
         ("ansible/roles/store/tasks/main.yml", "true"),
         ("tests/roles/test_secret_store_recovery.py", "true"),
+        ("tests/roles/test_secret_store_restore.py", "true"),
+        ("tests/roles/secret_store_support.py", "true"),
         ("tests/suite_policy.py", "true"),
         (".github/workflows/ci.yml", "true"),
         ("ansible/roles/other/defaults/main.yml", "false"),
@@ -1273,6 +1275,25 @@ def test_the_recovery_rehearsal_runs_when_the_role_the_test_or_the_job_changes(
         ["bash", "-c", decide["run"]], cwd=repo, env=env, check=True, capture_output=True
     )
     assert out.read_text() == f"affected={affected}\n"
+
+
+def test_the_nightly_runs_the_recovery_rehearsals_and_none_may_skip():
+    """ADR-0042 step 5: the pull request job's steps, without the decision, every night; every
+    rehearsal file is named, so a new one cannot be left out."""
+    nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = nightly["jobs"]["secret-store-recovery"]
+    assert "if" not in job and "needs" not in job
+    steps = _recovery_steps()
+    after = steps.index(next(s for s in steps if s.get("id") == "decide")) + 1
+    assert job["steps"][1:] == [{k: v for k, v in s.items() if k != "if"} for s in steps[after:]]
+    run = job["steps"][-1]
+    assert run["env"]["HNX_REQUIRE_TOOLS"] == "bao" and 'skipped="0"' in run["run"]
+    rehearsals = sorted(
+        f"tests/roles/{name}"
+        for name in os.listdir(ROOT / "tests/roles")
+        if name.startswith("test_secret_store_")
+    )
+    assert sorted(run["env"]["RECOVERY_TESTS"].split()) == rehearsals
 
 
 def test_the_recovery_rehearsal_fetches_the_roles_pin_and_gates_every_step_on_the_decision():
