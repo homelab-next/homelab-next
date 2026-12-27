@@ -1,0 +1,117 @@
+{
+  "schema": "hnx-cti-research-match/1",
+  "note": "A passage exists in a cited source. It does not show that the claim reads it correctly.",
+  "run_id": "example-run",
+  "job": "weekly-brief",
+  "lane": "shadow",
+  "tlp": "green",
+  "report_sha256": "648aed8ad27d67435e467689441e471ae1fd464de2a3b5ba086578bd2238f380",
+  "counts": {
+    "claims": 4,
+    "not-judged": 0,
+    "source-unreadable": 3,
+    "not-found": 0,
+    "weak": 0,
+    "matched": 1,
+    "quotes_missing": 0,
+    "pages": {
+      "ok": 1
+    },
+    "snippet_only": 0
+  },
+  "marked": {
+    "not-judged": [],
+    "source-unreadable": [
+      2,
+      3,
+      4
+    ],
+    "not-found": [],
+    "weak": []
+  },
+  "sources": [
+    {
+      "url": "https://agency.example.com/bulletin",
+      "numbers": [
+        1
+      ],
+      "kind": "page",
+      "status": "ok",
+      "sha256": "04cd8206522ed215639cda136dba2c58a81b9ff5f2f67ce7e8e1af790e490fd9"
+    }
+  ],
+  "claims": [
+    {
+      "claim": "The Example Group copied mail from 14 servers of the Northern Port Authority [1]",
+      "numbers": [
+        1
+      ],
+      "part": "",
+      "outcome": "matched",
+      "why": "",
+      "score": 1.0,
+      "source": 0,
+      "start": 24,
+      "end": 115,
+      "passage": "The Example Group copied mail from 14 servers of the Northern Port Authority in March 2026.",
+      "sha256": "04cd8206522ed215639cda136dba2c58a81b9ff5f2f67ce7e8e1af790e490fd9",
+      "quotes": 0,
+      "quotes_missing": 0,
+      "quotes_unchecked": 0
+    },
+    {
+      "claim": "The group sold the data on a forum [2]",
+      "numbers": [
+        2
+      ],
+      "part": "",
+      "outcome": "source-unreadable",
+      "why": "no cited source could be read",
+      "score": 0.0,
+      "source": null,
+      "start": 0,
+      "end": 0,
+      "passage": "",
+      "sha256": "",
+      "quotes": 0,
+      "quotes_missing": 0,
+      "quotes_unchecked": 0
+    },
+    {
+      "claim": "Internal notes agree [3]",
+      "numbers": [
+        3
+      ],
+      "part": "",
+      "outcome": "source-unreadable",
+      "why": "no cited source could be read",
+      "score": 0.0,
+      "source": null,
+      "start": 0,
+      "end": 0,
+      "passage": "",
+      "sha256": "",
+      "quotes": 0,
+      "quotes_missing": 0,
+      "quotes_unchecked": 0
+    },
+    {
+      "claim": "A library digest agrees [4]",
+      "numbers": [
+        4
+      ],
+      "part": "",
+      "outcome": "source-unreadable",
+      "why": "no cited source could be read",
+      "score": 0.0,
+      "source": null,
+      "start": 0,
+      "end": 0,
+      "passage": "",
+      "sha256": "",
+      "quotes": 0,
+      "quotes_missing": 0,
+      "quotes_unchecked": 0
+    }
+  ]
+}

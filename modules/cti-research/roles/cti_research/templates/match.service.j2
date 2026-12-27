@@ -1,0 +1,44 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ cti_research_marker }}, service {{ cti_research_logical_id }}); local changes are overwritten.
+# The {{ item }} lane's matcher: each cited sentence against the text the reader left. No network,
+# no credentials; it writes its lane's root only.
+[Unit]
+Description=cti-research {{ cti_research_logical_id }} sentence match, {{ item }} lane
+
+[Service]
+Type=oneshot
+User={{ cti_research_lane_user[item] }}
+Group={{ cti_research_group }}
+ExecStart=/usr/bin/python3 -I {{ cti_research_script }} match --data-root {{ cti_research_data_root }} --lane {{ item }}
+TimeoutStartSec=900
+{% if hnx_module_slice | default('') %}
+Slice={{ hnx_module_slice }}
+{% endif %}
+MemoryMax={{ cti_research_memory_max }}
+TasksMax=32
+UMask=0077
+ReadWritePaths={{ cti_research_data_root }}/{{ item }}
+PrivateNetwork=yes
+IPAddressDeny=any
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX

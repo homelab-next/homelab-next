@@ -10,9 +10,9 @@ intelligence work, as a record file. Ids, paths, units and variables all say `ct
 | Owns | the job table, the source lists (CTI, DIMEFIL), the prompt templates, the driver, the run records, the floors that judge a report |
 | Does not own | the research itself (the research service: search, read, summarise, cite, model calls), the schedule and admission (orchestration), the feeds and the public site (`cti-pipeline`) |
 | Slots | requires `secrets`, `research` (provisional), `orchestration`; prefers `notify` (without it a status is logged, not sent) |
-| Host role | `worker`: kind `vm`, baseline `base`, 0.5 vCPU, 1 GB, 2 GB |
+| Host roles | `worker`: kind `vm`, baseline `base`, 0.5 vCPU, 1 GB, 2 GB. `reader`: 0.2 vCPU, 256 MB, 1 GB, **on the worker's host** (the page reader's slice and egress) |
 | Role | `cti_research` (role interface v1); the driver is `hnx_cti_research.py` (stdlib, Python 3.11+) |
-| Egress | the research service only, by registry id. No internet: the service fetches the pages |
+| Egress | job units: the research service only, by registry id. Page reader (optional, off by default): internet |
 | Schedule | none. The module ships **no timer**; orchestration starts `hnx-<id>@<job>-<lane>.service` (lanes `real`, `shadow`) |
 | Release 1 | files only: no lake write, no overlay placement, no screens |
 
@@ -38,6 +38,12 @@ never retried, or the service not answering); `no-result` (only general encyclop
 source list holds something that is not public, or the report names something of the site's own: read the
 record before another run); `failed` (the research was ok but an alert post was
 refused). Only `ok` exits 0.
+
+**The sentence match** (off by default, `cti_research_pages_enabled`): each cited claim is shown the
+passage of its source it rests on. It shows that a passage exists, **not that the claim reads it
+correctly**. It marks; it never changes a run's status. To turn it on: grant `grants.egress.cti-research.reader:
+[internet]`, set the variable. `hnx-cti-research match-show RECORD` prints each claim, outcome, passage
+and address.
 
 **Not in release 1:** lake tables, the overlay placement (it waits for the pin to move), moving any job
 out of `cti-pipeline`, the hub screens.
@@ -102,6 +108,58 @@ from those). Facts in a record are kept only when they are in the report text an
 ids, ATT&CK technique ids (`T` and four digits, optionally `.` and three), and DIMEFIL instruments
 found as section headings with real content (a "not found" section is not tagged). No model writes a tag.
 
+### The sentence match
+
+**Three programs, three sets of rights.**
+
+| Step | Who | Network | Credentials |
+|---|---|---|---|
+| the job writes `pages/<lane>/in/<run_id>.json`: the cited addresses and each result's search snippet | the job unit (it gets that one directory, nothing more) | the research service | the account |
+| `hnx-<id>-pages.path` starts the reader: text and sha256 per page in `pages/<lane>/got/` | `hnx-<id>-pages`, slice of host role `reader` | internet | none |
+| `hnx-<id>-match-<lane>.path` starts the matcher: `<run_id>.match.json` beside the record | the lane's user | none | none |
+
+Path units, not `OnSuccess=` of the job: a record that is not `ok` needs its pages too, and the job unit
+starts nothing. A list that arrives while a unit runs is taken by its last look; one that arrives while
+the path unit is down waits for the next one.
+
+- **Listed:** the addresses cited in the prose, in order, at most `cti_research_pages_max` (400). Never a
+  private address, a library address, the site's own domains or ranges, or anything of a `private-source` record.
+- **Reader:** ports 80 and 443; the name is resolved, every address must be global, the connection goes to
+  the checked address, and again on each redirect (at most 5). 5 MB a page, 30 s to fetch a page and 30 s to read it, 2 s between
+  requests to a host, `cti_research_pages_max_run_s` for one research run's pages. No cookie, no script. Statuses: `ok`,
+  `http-error`, `blocked` (401, 403, 429, 451, or a short page that is an access wall), `too-large`, `not-text`, `empty` (under 200 characters:
+  a consent wall or a script page), `refused-address`. **A PDF is `not-text`** (a later step). Text past 200,000
+  characters is cut and the manifest says so (`cut`). A page's own word for its character set counts only for the usual ones.
+- **Matcher:** plain code, the same inputs give the same file. A **claim** is what a sentence says up to a
+  group of citations, so a sentence that names a source for each of its parts is judged part by part; what
+  follows the last citations is judged by itself.
+  Names, numbers, dates, CVE, ATT&CK and hash ids and rare words of a claim are looked for in passages of
+  at most 300 characters.
+
+  | Outcome | When |
+  |---|---|
+  | `matched` | a passage of a cited source holds the numbers, ids, dates and most of the words |
+  | `weak` | part of the claim only; a number, date or count stands elsewhere on the page; a negation on one side only; the parts are spread over several sources; or only a search snippet or a teaser (a page under 1000 characters) to go by |
+  | `not-found` | every cited page was read, and quoted words or a number or id are on none of them, or no passage says enough of the claim |
+  | `source-unreadable` | no cited page could be read, or what is missing may stand on one that could not, or past the cut of a long one |
+  | `not-judged` | the report's own words: advice, a listing of who or how without a number or date, a comment after the last citation without a number or quotation, or too few words to look for |
+
+  Quoted words (three or more) must stand in their order; capitals, punctuation and quotation marks do not
+  count, and "..." or "[...]" may stand for words left out. Numbers are compared by value ("$2.1M" is 2,100,000). Offsets are characters into the saved text
+  whose sha256 the row names. A page that changed after the report (a live counter) is `not-found`: the row
+  shows what stands there now.
+- **A run that is killed** (time, memory) goes last at the next start, and after three tries its pages count as
+  not read: the unit fails that once, so that health shows it, and the other runs go on.
+- **Kept:** page text and lists under `pages/`, as long as the records (no pruning), with the report's TLP in
+  each list and manifest. **Not exported** and not restored; the match files, which hold the short passages
+  and are exported with the records, need no page text to be read. A backup of the data root holds both.
+- **Counts:** in the match file and `<lane root>/state/<job>.match.json` (`status` shows it beside the last
+  run). The record and its hash are never rewritten. The file is `hnx-cti-research-match/1`
+  (`schemas/records/cti_research_match.schema.json`).
+- **Replay:** `match-replay --config-dir D --data-root D RECORD...` (as the lane's user) lists the pages of
+  records that have none (the reader then runs; replay again), matches the rest, and `--sample N --seed S`
+  prints N matched and N marked claims for reading by hand. A replayed record has no snippets.
+
 ### Data files
 
 In the role's `files/`: `sources/cti.yml` and `sources/dimefil.yml` (id, title, optional
@@ -121,6 +179,7 @@ prompts (`cti_research_prompts`). The role renders them as JSON under the config
   `alerts_failed` 0, matches its recorded hash and is younger than the job's `max_age_s`. Each lane is
   judged as its own user. A job that has not run yet is **unhealthy** by default (as `cti-pipeline`'s
   freshness check judges it); `cti_research_health_allow_no_run: true` tolerates it until the first run.
+  With pages on, the path units of the reader and the matcher must be waiting and their last runs not failed.
 - **backup / export / restore / upgrade**: records and summaries are exported as a tree under
   `export/<stamp>/<lane>/`; restore refuses a lane that holds records unless forced, and a running job;
   upgrade validates and re-converges (the driver ships with the role).

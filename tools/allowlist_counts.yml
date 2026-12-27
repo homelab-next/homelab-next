@@ -8,7 +8,7 @@
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
   product-names-allow: 152
-  no-raw-endpoints-allow: 94
+  no-raw-endpoints-allow: 95
   scripts-allow: 46
   caddy-lint-allow: 4
   credential-headers-allow: 1
@@ -23,15 +23,15 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 51
-  codeql-baseline: 44
+  codeql-baseline: 46
   in-house-waivers: 51
   in-house-ledger: 1
-  scrub-allow-markers: 94
+  scrub-allow-markers: 102
   no-raw-endpoint-markers: 432
   rl009-floating-markers: 7
 digests:
   product-names-allow: sha256:56a09fb9f4700902971e09afb7539e203d77b260b29b79218184a138e9be59fc
-  no-raw-endpoints-allow: sha256:65414e59ec8a7678d55f2ff96afb192062c28f4afa569b36604f4ef3204d1e70
+  no-raw-endpoints-allow: sha256:8fc84db07aacee6d47766bb5ec27424d666666f5691dcf9b42f842b26e38e0df
   scripts-allow: sha256:fae0cdc5232a0f6db7db3cef2307dd6f868222acd54497f578066bcf725de05a
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
@@ -46,6 +46,6 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:388154541b15647ec1ee61f7577d16de8239ee71335d36f7e1e4a1b79a1473fb
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
-  codeql-baseline: sha256:61a2a9a5f94d5c9c1440eed3b0acdf33164efa5591685622aad4723391107d12
+  codeql-baseline: sha256:a5d1d436ffebba7bd10168043bd8bef96bedc1c8db82c34d075f0d3110851dcb
   in-house-waivers: sha256:bbd7e138e6d64fb02a9be00c98f3dfe613cb8858845b9b319b30f26dec80b4e4
   in-house-ledger: sha256:298d483b305cc92175fbaf897c69b7ffa843aa166f3fba224b74cf008f28e1d3

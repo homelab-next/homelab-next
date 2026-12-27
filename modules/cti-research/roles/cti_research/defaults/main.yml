@@ -67,6 +67,13 @@ cti_research_private_networks: []
 cti_research_publishers: {}
 cti_research_poll_interval_s: 15
 
+# the sentence match (off by default): after a record, the pages its report cites are fetched by a
+# reader unit of its own user (no credentials, host role `reader`'s egress) and matched by a unit with
+# no network. At most pages_max pages of a report, and pages_max_run_s of the reader over them.
+cti_research_pages_enabled: false
+cti_research_pages_max: 400
+cti_research_pages_max_run_s: 1800
+
 # health: a job with no run yet right after an install is unhealthy (as cti-pipeline's freshness
 # check judges it); true tolerates it until the first run
 cti_research_health_allow_no_run: false
