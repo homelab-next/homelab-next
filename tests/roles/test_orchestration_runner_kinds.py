@@ -106,11 +106,13 @@ def normalised(tmp: Path, path: Path) -> str:
 def test_a_controller_configured_as_before_renders_the_same_configuration(tmp_path, case):
     """The golden files are the template's output before ``orchestration_runner_kind`` existed
     (the exec runner alone: the smoke session, and job units behind the dispatcher with a gateway
-    and events). Neither case sets a new variable, and each must still match byte for byte."""
+    and events). Neither case sets a new variable but the fleet stop's directory, the one setting
+    since then that is on by default: without it each must still match byte for byte, and with it
+    only the lines about it are new."""
     binary = fake_binary(tmp_path)
-    kw = {}
+    kw = {"orchestration_fleet_stop_dir": ""}
     if case == "exec-dispatch":
-        kw = dispatch_vars(tmp_path)
+        kw |= dispatch_vars(tmp_path)
         site_profiles(tmp_path, JOB_AGENTS)
     v = vars_for(tmp_path, binary, **kw)
     r = run_role(tmp_path, ROLE, "main", v, env=ENV)
@@ -127,6 +129,17 @@ def test_a_controller_configured_as_before_renders_the_same_configuration(tmp_pa
         if os.environ.get("HNX_WRITE_GOLDEN") == "orchestration":
             golden.write_text(got)
         assert got == golden.read_text(), f"{name} differs from {golden.name}"
+    stop_dir = tmp_path / "etc" / "fleet-stop"
+    r = run_role(
+        tmp_path, ROLE, "main", v | {"orchestration_fleet_stop_dir": str(stop_dir)}, env=ENV
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    old = (GOLDEN / f"orchestration.{case}.controller.yaml").read_text().splitlines()
+    new = normalised(tmp_path, etc / "controller.yaml").splitlines()
+    assert [line for line in new if line not in old] == [
+        'fleet_stop_file: "/T/etc/fleet-stop/stop"'
+    ]
+    assert [line for line in new if line in old] == old
 
 
 # ------------------------------------------------------------- the runner chosen per profile
