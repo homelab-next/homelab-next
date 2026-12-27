@@ -88,7 +88,6 @@ tests/swap/scenario.py
 tools/tests/test_adr_log.py
 tools/tests/test_brand_assets.py
 tools/tests/test_changelog_compile.py
-tools/tests/test_ci_runs_tests.py
 tools/tests/test_doc_facts.py
 tools/tests/test_docs_lane.py
 tools/tests/test_experimental.py

@@ -123,7 +123,7 @@ def test_the_readme_commands_mint_a_root_token_with_no_share_on_a_command_line(s
 def test_new_unseal_shares_with_the_commands_of_the_recovery_guide(server, tmp_path):
     guide = section(ROOT / "docs/recovery.md", "3. Rekey")
     commands = [" ".join(c.split()) for c in re.findall(r"`(bao [^`]+)`", guide)]
-    start, give, seal, open_, revoke = commands
+    start, cancel, give, seal, open_, revoke = commands
 
     keys, first_root = init(server.sock)
     unseal(server.sock, keys)
@@ -145,7 +145,12 @@ def test_new_unseal_shares_with_the_commands_of_the_recovery_guide(server, tmp_p
     old = bao("bao operator rekey -init -key-shares=3 -key-threshold=2")
     assert old.returncode != 0 and "unsupported operation" in old.stderr
 
-    started = bao(start.replace("=N", "=3").replace("=T", "=2"))
+    start = start.replace("=N", "=3").replace("=T", "=2")
+    assert bao(start).returncode == 0
+    again = bao(start)  # one left unfinished stands in the way until it is cancelled
+    assert again.returncode != 0 and "rotation already in progress" in again.stderr
+    assert bao(cancel).returncode == 0
+    started = bao(start)
     assert started.returncode == 0, started.stderr
     give = argv(give.replace("NONCE", re.search(r"^Nonce\s+(\S+)", started.stdout, re.M).group(1)))
     # a holder's command without a token is refused
@@ -167,9 +172,20 @@ def test_new_unseal_shares_with_the_commands_of_the_recovery_guide(server, tmp_p
         assert code == 0, f"unseal with a new share exited {code}"
     wait_active(server.sock)
 
-    # the token outlives the rotation, until it is revoked
-    ok(server.sock, "GET", "auth/token/lookup-self", token=root)
-    assert bao(revoke).returncode == 0
+    # the token outlives the rotation, until it is revoked, which procedure 2 says how to see:
+    # without the token set the same words come back and the token stays live
+    guide = section(ROOT / "docs/recovery.md", "2. A root token")
+    lookup, revoke_too, after = re.findall(r"`(bao token [^`]+)`", guide)
+    assert (revoke_too, after) == (revoke, lookup)
+    for command in (revoke, lookup):
+        bare = subprocess.run(argv(command), env=env, capture_output=True, text=True, timeout=30)
+        assert bare.returncode != 0 and "permission denied" in bare.stderr
+    shown = bao(lookup)
+    assert shown.returncode == 0 and re.search(r"^policies\s+\[root\]$", shown.stdout, re.M)
+    done = bao(revoke)
+    assert done.returncode == 0 and "Success" in done.stdout
+    gone = bao(lookup)
+    assert gone.returncode != 0 and "permission denied" in gone.stderr
     assert call(server.sock, "GET", "auth/token/lookup-self", token=root)[0] == 403
 
 

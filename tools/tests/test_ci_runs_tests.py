@@ -1317,8 +1317,11 @@ def test_a_red_recovery_night_keeps_one_issue(tmp_path, result, nodes, want):
     (step,) = report["steps"]
     assert step["env"]["RESULT"] == "${{ needs.secret-store-recovery.result }}"
     body = "<!-- hnx:secret-store-recovery -->\nold"
-    listed = [{"number": 4, "body": body, "author": {"login": who, "__typename": kind}}
-              for who, kind in nodes]  # fmt: skip
+    # first another workflow's issue, which has not the marker and must never be touched
+    bot = {"login": "github-actions", "__typename": "Bot"}
+    listed = [{"number": 3, "body": "<!-- hnx:other -->", "author": bot}]
+    listed += [{"number": 4, "body": body, "author": {"login": who, "__typename": kind}}
+               for who, kind in nodes]  # fmt: skip
     gh = tmp_path / "gh"
     gh.write_text(
         f"#!{sys.executable}\n"
