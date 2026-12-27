@@ -300,10 +300,13 @@ def test_a_lead_with_nothing_concrete_has_no_observable_read():
     assert c["plan"]["observable_reads"] == []
 
 
-def test_a_technique_with_no_id_is_listed():
+def test_an_entry_with_no_id_claims_no_technique_and_what_it_names_is_still_listed():
     t = lead()["attack_techniques"]
-    c = card(attack_techniques=[*t, {"behavior": "adds a task"}])
-    assert any("(none)" in x for x in c["not_hunted"])
+    c = card(attack_techniques=[*t, {"behavior": "adds a task with addtask.exe"}])
+    assert not any("ATT&CK" in x for x in c["not_hunted"] + c["dropped"])
+    assert any(x.startswith("addtask.exe:") for x in c["not_hunted"])
+    broken = card(attack_techniques=[*t, "T1059.001"])  # not an entry at all: that is said
+    assert any("not a known ATT&CK id" in x for x in broken["dropped"])
 
 
 def test_past_the_techniques_a_card_holds_is_listed():
@@ -379,10 +382,72 @@ def test_numbers_and_keys_inside_a_lead_are_read(over, named):
     assert any(named in line for line in card(**over)["not_hunted"])
 
 
+def test_a_lead_with_every_column_of_the_lake_table_names_only_what_it_reports():
+    """cti.threat_lead as the producer writes it: how the lead was picked and matched is not hunted."""
+    c = card(
+        topic_key="cve:CVE-2026-90001",
+        category="mass-exploitation",
+        family="product:browsers",
+        status="ok",
+        review_state="proposed",
+        selection_score=12.6,
+        selection_reasons=[
+            "+2.1 EPSS percentile 0.70",
+            "+3.0 our own scanner (cti.cve.in_our_stack)",
+        ],
+        stack_matches=[
+            {"item": "gitea", "version": "28.4.0", "exposure": "internal", "why": "forge@build-01"}
+        ],
+        inventory_source="inventory/2026-01-01.json",
+        ldr_research_id="1b2c3d4e-0000-4000-8000-000000000001",
+        ldr_duration_s=1234,
+        matches_our_stack=True,
+        exposure_fix="update to 28.5.0",
+        exploitation_status="reported",
+        actor_type=None,
+        initial_access_vector="writes to AppData/Roaming and Library/LaunchAgents",
+        affected_products=[{"product": "example-app", "versions": "before 7.2.1"}],
+        detection_gap="look under etc/cron.d and custom/public/assets",
+        mitigation=[],
+        attack_techniques=[
+            {"technique_id": "T1059.001", "technique_name": "PowerShell", "behavior": "x"},
+            {"technique_id": None, "technique_name": None, "behavior": "writes dropper.exe"},
+            {"technique_id": "(none)", "technique_name": "", "behavior": "nothing more"},
+            {"technique_id": "T9999", "technique_name": "made up", "behavior": "y"},
+        ],
+    )
+    said = "\n".join(c["not_hunted"])
+    for ours in (
+        "12.6",
+        "0.70",
+        "in_our_stack",
+        "browsers",
+        "90001",
+        "28.4.0",
+        "forge@",
+        "inventory/",
+        "1b2c3d4e",
+        "1234",
+        "(none)",
+    ):
+        assert ours not in said, said
+    for named in (
+        "7.2.1",
+        "AppData/Roaming",
+        "Library/LaunchAgents",
+        "etc/cron.d",
+        "custom/public/assets",
+        "dropper.exe",
+        "T9999",
+    ):
+        assert named in said, said
+    assert c["dropped"][0].startswith("technique T9999") and "(none)" not in "".join(c["dropped"])
+
+
 def test_bare_numbers_share_one_line_and_field_names_are_no_things():
     c = card(
         detection_logic=["seen 15 times on port 4444, +2.1, 0.70 and 90%"],
-        selection_score=9.5,
+        severity=9.5,
         affected_products=[{"product_name": "x", "fixed_in": "build 7.x"}],
     )
     said = c["not_hunted"]
@@ -390,7 +455,7 @@ def test_bare_numbers_share_one_line_and_field_names_are_no_things():
     for number in ("15", "4444", "+2.1", "0.70", "90%", "9.5"):
         assert number in line
     assert sum("4444" in x for x in said) == 1
-    assert not any(name in x for x in said for name in ("selection_score", "product_name"))
+    assert not any(name in x for x in said for name in ("severity", "product_name"))
     assert any(x.startswith("7.x:") for x in said)
     many = card(detection_logic=[" ".join(str(n) for n in range(100, 150))])["not_hunted"]
     assert any("and 30 more)" in x for x in many)

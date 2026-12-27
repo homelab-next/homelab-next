@@ -28,8 +28,13 @@ _LISTS = ("attack_techniques", "detection_logic", "telemetry_needed", "source_ur
 #: lead fields that name nothing to search for (``cves`` and the sources are read on their own)
 _NOT_TEXT = frozenset(
     {"lead_id", "category", "cves", "matches_our_stack", "exposure_fix", "source_urls",
-     "source_count", "confidence", "coverage", "already_checked", "generated_at", "status"}
+     "source_count", "confidence", "coverage", "already_checked", "generated_at", "status",
+     # how the lead was picked, made and matched to this site: about the lead, not from it
+     "topic_key", "family", "selection_score", "selection_reasons", "stack_matches",
+     "inventory_source", "review_state", "ldr_research_id", "ldr_duration_s"}
 )  # fmt: skip
+#: what a producer writes in the place of a technique id when it has none
+_NO_ID = frozenset({"", "-", "none", "(none)", "null", "n/a", "unknown"})
 #: the lead's own fields; another field's name is read as a text of the lead too
 _LEAD_KEYS = frozenset(
     {"topic", "summary", "attack_techniques", "detection_logic", "telemetry_needed"}
@@ -158,6 +163,8 @@ def _techniques(
     for t in lead.get("attack_techniques") or []:
         raw = t.get("technique_id") if isinstance(t, Mapping) else None
         tid = str(raw or "").strip().upper()
+        if isinstance(t, Mapping) and tid.lower() in _NO_ID:
+            continue  # it claims no technique; what it describes is read by _unread
         if model._TECHNIQUE.match(tid) and known.knows(tid):
             kept[tid] = None
         else:
