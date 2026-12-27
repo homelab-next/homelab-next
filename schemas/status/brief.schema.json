@@ -250,6 +250,48 @@
                           "falling",
                           ""
                         ]
+                      },
+                      "host_names": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": {
+                          "type": "string",
+                          "maxLength": 253
+                        }
+                      },
+                      "titles": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "alerts": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "time",
+                            "host",
+                            "title"
+                          ],
+                          "properties": {
+                            "time": {
+                              "type": "string",
+                              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"
+                            },
+                            "host": {
+                              "type": "string",
+                              "maxLength": 253
+                            },
+                            "title": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "withheld": {
+                              "const": true
+                            }
+                          }
+                        }
                       }
                     }
                   }

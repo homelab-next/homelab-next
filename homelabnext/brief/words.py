@@ -4,20 +4,30 @@ whether a day was quiet, so no adjective says so."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 __all__ = [
     "NAMES",
     "NO_SOURCE_TEXT",
     "SEVERITY",
+    "WITHHELD",
+    "WITHHELD_TITLE",
+    "more_text",
     "needs_text",
     "reading_text",
+    "rule_text",
     "summary",
+    "titles_text",
     "where_text",
 ]
 
 SEVERITY = {0: "Unknown", 1: "Info", 2: "Low", 3: "Medium", 4: "High", 5: "Critical", 6: "Fatal"}
+
+#: a card none of whose titles may be copied: it names the setting that says so
+WITHHELD_TITLE = "Title withheld by the setting fired.private_hosts"
+#: one opened alert of such a host, on a card that does show a title
+WITHHELD = "title withheld (fired.private_hosts)"
 
 #: the sections' headings, in the page's order after "Needs you"
 NAMES = {
@@ -42,8 +52,29 @@ def _n(count: int, one: str, many: str | None = None) -> str:
     return f"{count:,} {one if count == 1 else many or one + 's'}"
 
 
-def where_text(hosts: int, host: str) -> str:
-    return (host or "(no name)") if hosts == 1 else _n(hosts, "host")
+def where_text(hosts: int, host: str, names: Sequence[str] = ()) -> str:
+    """``names``: the first of them; a file of an earlier release has none."""
+    if hosts == 1:
+        return host or "(no name)"
+    if not names:
+        return _n(hosts, "host")
+    more = hosts - len(names)
+    return ", ".join(names) + (f" and {more:,} more" if more > 0 else "")
+
+
+def titles_text(titles: int) -> str:
+    """What a closed card says beside its one title; empty when there is no other."""
+    return f"and {_n(titles - 1, 'other title')}" if titles > 1 else ""
+
+
+def more_text(count: int) -> str:
+    return f"and {count:,} more not shown" if count > 0 else ""
+
+
+def rule_text(rule: str, techniques: Sequence[str]) -> str:
+    """``rule``: ``product:number``."""
+    number = rule.partition(":")[2] or "(no number)"
+    return " · ".join([f"Rule {number}", *([", ".join(techniques)] if techniques else [])])
 
 
 def reading_text(reading: str, trend: str, first_in_window: str) -> str:

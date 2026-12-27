@@ -68,6 +68,8 @@ class Row(NamedTuple):
     title: str
     said: str
     meta: str
+    also: str = ""  # said under the title of a closed card
+    opens: dict[str, Any] | None = None  # what the card shows when it is opened
 
 
 #: what the page says before a day has a brief
@@ -103,6 +105,26 @@ def _href(route: str, **params: str) -> str:
     return f"{route}?{q}" if q else route
 
 
+def _opens(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The alerts behind one card; None for a card of a file that holds none."""
+    alerts = row.get("alerts")
+    if not alerts:
+        return None
+    note = "" if row["title"] == words.WITHHELD_TITLE else words.WITHHELD
+    return {
+        "id": row["rule"],
+        "alerts": [
+            {
+                "where": f"{_when(a['time'])} UTC · {a['host'] or '(no name)'}",
+                "title": note if a.get("withheld") else a["title"],
+            }
+            for a in alerts
+        ],
+        "more": words.more_text(row["count_24h"] - len(alerts)),
+        "rule": words.rule_text(row["rule"], row["techniques"]),
+    }
+
+
 def _fired_rows(section: Mapping[str, Any]) -> list[Row]:
     return [
         Row(
@@ -110,8 +132,10 @@ def _fired_rows(section: Mapping[str, Any]) -> list[Row]:
             words.SEVERITY[row["severity_id"]],
             row["title"] or row["rule"],
             words.reading_text(row["reading"], row["trend"], row["first_in_window"]),
-            f"{words.where_text(row['hosts'], row['host'])} · {row['count_24h']:,} in 24 h · "
-            f"{row['count_8d']:,} in 8 days",
+            f"{words.where_text(row['hosts'], row['host'], row.get('host_names', ()))} · "
+            f"{row['count_24h']:,} in 24 h · {row['count_8d']:,} in 8 days",
+            words.titles_text(row.get("titles", 0)),
+            _opens(row),
         )
         for row in section["rows"]
     ]
@@ -126,16 +150,38 @@ def _fired_notes(section: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _opened(opens: Mapping[str, Any]) -> str:
+    alerts = []
+    for a in opens["alerts"]:
+        title = f"<span>{esc(a['title'])}</span>" if a["title"] else ""
+        alerts.append(f'<p class="al"><span class="meta">{esc(a["where"])}</span>{title}</p>')
+    if opens["more"]:
+        alerts.append(f'<p class="muted">{esc(opens["more"])}</p>')
+    rule = f'<p class="meta">{esc(opens["rule"])}</p>'
+    return f'<div class="als">{"".join(alerts)}{rule}</div>'
+
+
+def _fired_card(row: Row, techniques: str) -> str:
+    """A card that has alerts is a ``<details>``: it opens without a script."""
+    tag = (
+        f'<span class="k"><span class="s {row.look or "unknown"}">{esc(row.tag)}</span>'
+        f"<span>{esc(techniques)}</span></span>"
+    )
+    title = f'<b class="t">{esc(row.title)}</b>'
+    also = f'<span class="l muted">{esc(row.also)}</span>' if row.also else ""
+    if row.opens is None:
+        said, meta = f"<p>{esc(row.said)}</p>", f'<p class="meta">{esc(row.meta)}</p>'
+        return _card(row.look, tag, title, also, said, meta)
+    return (
+        f'<details class="hcard bc {row.look}"><summary>{tag}{title}{also}'
+        f'<span class="l">{esc(row.said)}</span><span class="l meta">{esc(row.meta)}</span>'
+        f"</summary>{_opened(row.opens)}</details>"
+    )
+
+
 def _fired_cards(section: Mapping[str, Any]) -> str:
     cards = "".join(
-        _card(
-            row.look,
-            f'<span class="k"><span class="s {row.look or "unknown"}">{esc(row.tag)}</span>'
-            f"<span>{esc(', '.join(raw['techniques']))}</span></span>",
-            f'<b class="t">{esc(row.title)}</b>',
-            f"<p>{esc(row.said)}</p>",
-            f'<p class="meta">{esc(row.meta)}</p>',
-        )
+        _fired_card(row, ", ".join(raw["techniques"]))
         for row, raw in zip(_fired_rows(section), section["rows"], strict=True)
     )
     return cards + "".join(f'<p class="muted">{esc(n)}</p>' for n in _fired_notes(section))

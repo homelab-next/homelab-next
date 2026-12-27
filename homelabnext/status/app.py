@@ -777,7 +777,12 @@ class AppSite:
         sections = []
         for name, title_ in B.words.NAMES.items():
             look, tag, said, rows = B.section_words(name, doc["sections"][name])
-            cards = [{**r._asdict(), "look": r.look or "unknown"} for r in rows]
+            cards = [
+                # a field a card does not have is left out, not sent empty
+                {k: v for k, v in r._asdict().items() if v or k not in ("also", "opens")}
+                | {"look": r.look or "unknown"}
+                for r in rows
+            ]
             sections.append(
                 {
                     "id": name,

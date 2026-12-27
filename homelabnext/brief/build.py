@@ -11,16 +11,19 @@ mean of those days; at least 1.5 times it is ``rising``, at most half ``falling`
 
 from __future__ import annotations
 
+import json
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import words
 from .settings import BlindConfig, FiredConfig
-from .sources import DAYS, FiredRow, FiredWindow
+from .sources import DAYS, PER_RULE, Alert, FiredRow, FiredWindow
 
 __all__ = [
+    "MAX_ALERT_BYTES",
     "MAX_SILENT",
     "NO_SOURCE",
     "blind_section",
@@ -29,11 +32,16 @@ __all__ = [
     "fired_section",
     "iso",
     "needs_you",
+    "rules_shown",
+    "with_alerts",
     "written_by_code",
 ]
 
 NO_SOURCE: Mapping[str, str] = {"status": "no_source"}
 MAX_SILENT = 50
+#: what the alerts of all cards together may add to the file (the store writes 1 MiB at most)
+MAX_ALERT_BYTES = 500_000
+MAX_HOST_NAMES = 3
 _TECHNIQUE = re.compile(r"T\d{4}(\.\d{3})?")
 
 
@@ -51,7 +59,19 @@ def _written_by_operator() -> dict[str, Any]:
 
 
 def _cut(text: str, limit: int) -> str:
-    return " ".join(text.split())[:limit]
+    """One line of at most ``limit`` characters, without control or formatting characters."""
+    line = " ".join(text.split())
+    return "".join(c for c in line if unicodedata.category(c)[0] != "C")[:limit]
+
+
+def _rule_key(product: str, uid: str) -> str:
+    return _cut(f"{product}:{uid}", 200)
+
+
+def _names(hosts: Sequence[str]) -> list[str]:
+    """The first names, a host that has none last."""
+    ordered = sorted(hosts, key=lambda h: (not h, h))
+    return [_cut(h, 253) or "(no name)" for h in ordered[:MAX_HOST_NAMES]]
 
 
 def failed(reason: str) -> dict[str, Any]:
@@ -95,7 +115,7 @@ def fired_section(
     def rules(window: FiredWindow) -> dict[str, list[FiredRow]]:
         out: dict[str, list[FiredRow]] = {}
         for r in window.rows:
-            out.setdefault(_cut(f"{r.product}:{r.uid}", 200), []).append(r)
+            out.setdefault(_rule_key(r.product, r.uid), []).append(r)
         return out
 
     private = {h.casefold() for h in cfg.private_hosts}
@@ -103,7 +123,7 @@ def fired_section(
     def title(found: list[FiredRow]) -> str:
         shared = [r.title for r in found if r.title and r.host.casefold() not in private]
         if not shared and any(r.host.casefold() in private for r in found):
-            return "Title withheld (private host)"
+            return words.WITHHELD_TITLE
         return _cut(min(shared, default=""), 300)
 
     before = [rules(w) for w in held]
@@ -122,6 +142,7 @@ def fired_section(
                 "severity_id": min(max(max(r.sev for r in found), 0), 6),
                 "hosts": len(hosts),
                 "host": _cut(hosts[0], 253) if len(hosts) == 1 else "",
+                "host_names": _names(hosts),
                 "count_24h": count,
                 "count_8d": total,
                 "days_seen": seen + 1,
@@ -142,6 +163,57 @@ def fired_section(
         # counted over every row, before the list is cut to what is shown
         "new_high": sum(1 for r in rows if r["reading"] == "new" and r["severity_id"] >= 4),
     }
+
+
+def rules_shown(section: Mapping[str, Any], today: FiredWindow) -> list[tuple[str, str]]:
+    """The ``(product, uid)`` of each rule that has a card: what the alerts are read for."""
+    shown = {row["rule"] for row in section["rows"]}
+    pairs = {(r.product, r.uid) for r in today.rows if _rule_key(r.product, r.uid) in shown}
+    return sorted(pairs)
+
+
+def with_alerts(
+    section: Mapping[str, Any],
+    found: Mapping[tuple[str, str], tuple[Sequence[Alert], int]],
+    cfg: FiredConfig,
+) -> dict[str, Any]:
+    """The section with each card's alerts, newest first, and its count of different titles.
+    Every card gets its newest before any gets its next, until the file's share is used up."""
+    private = {h.casefold() for h in cfg.private_hosts}
+    per_rule: dict[str, list[Alert]] = {}
+    titles: dict[str, int] = {}
+    for (product, uid), (alerts, count) in found.items():
+        key = _rule_key(product, uid)
+        per_rule.setdefault(key, []).extend(alerts)
+        titles[key] = titles.get(key, 0) + count
+
+    def stored(alert: Alert) -> dict[str, Any]:
+        hidden = alert.host.casefold() in private
+        out: dict[str, Any] = {
+            "time": iso(alert.time),
+            "host": _cut(alert.host, 253),
+            "title": "" if hidden else _cut(alert.title, 500),
+        }
+        if hidden:
+            out["withheld"] = True
+        return out
+
+    rows = [dict(row) for row in section["rows"]]
+    waiting = []
+    for row in rows:
+        newest = sorted(per_rule.get(row["rule"], ()), key=lambda a: a.time, reverse=True)
+        row["alerts"], row["titles"] = [], titles.get(row["rule"], 0)
+        waiting.append([stored(a) for a in newest[:PER_RULE]])
+    spent = 0
+    for i in range(PER_RULE):
+        for row, alerts in zip(rows, waiting, strict=True):
+            if i < len(alerts):
+                # 60: what the indented file adds to one alert
+                spent += len(json.dumps(alerts[i], ensure_ascii=False).encode()) + 60
+                if spent > MAX_ALERT_BYTES:
+                    return {**section, "rows": rows}
+                row["alerts"].append(alerts[i])
+    return {**section, "rows": rows}
 
 
 def blind_section(

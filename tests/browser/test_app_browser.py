@@ -381,6 +381,16 @@ def views(got):
         assert v["cut"] == [] or name.startswith("hostile"), name
 
 
+def brief_card(got):
+    """A card of the brief opens by the keyboard, stays open, and its long path wraps."""
+    assert sorted(got["cards"]) == ["360", "400"]
+    for width, v in got["cards"].items():
+        assert v["open"] and "very-long-name-of-a-file-with-no-space.tar" in v["text"], width
+        fits = v["fits"]
+        assert fits["wide"] == [] and fits["small"] == [] and fits["page"] <= int(width), width
+        assert fits["csp"] == [], width
+
+
 def drawing(got):
     assert got["tags"] and all(abs(off) <= 1 for off in got["tags"]), got["tags"]
     text, room = got["text"]
@@ -519,6 +529,7 @@ JUDGES = {
     "deciding": deciding,
     "errors": no_errors,
     "views": views,
+    "brief-card": brief_card,
     "drawing": drawing,
     "states": states,
     "service-worker": service_worker,

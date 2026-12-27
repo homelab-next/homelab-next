@@ -1586,6 +1586,17 @@
       el("span", "m", s.short))))));
   }
 
+  /** A card of the daily brief.  One that has alerts opens in place, and stays open over a new answer. */
+  function briefCard(c) {
+    const head = [c.tag ? tag(c.tag, c.look) : null, el("div", "t", c.title), c.also ? el("p", "m", c.also) : null,
+      c.said ? el("p", "", c.said) : null, c.meta ? el("p", "m", c.meta) : null];
+    const o = c.opens;
+    if (!o) return el("div", "card", head);
+    return keyed("brief " + o.id, el("details", "card bc", el("summary", "", head),
+      el("div", "als", o.alerts.map((a) => el("div", "al", el("p", "m", a.where), a.title ? el("p", "", a.title) : null)),
+        o.more ? el("p", "m", o.more) : null, el("p", "m", o.rule))));
+  }
+
   const RISK_CLASS = Object.fromEntries(RISKS.map((r) => [r, r]));
   // a hub that was put back to an older version sends no `broker`
   const byBroker = (r) => Boolean(r.broker) && r.broker.risk_by === "broker"; // else the filer's own word, or nobody's
@@ -1925,8 +1936,7 @@
           el("p", "gap", said.summary), heading("What waits for you", said.needs.length),
           said.needs.length ? rows(said.needs.map((x) => row(null, x.said, null, tag(x.tag, x.look)))) : el("div", "card", el("p", "", said.calm)),
           said.sections.map((s) => [el("h2", "", el("span", "", s.title), tag(s.tag, s.look)), s.said.map((x) => el("p", "", x)),
-            s.cards.map((c) => el("div", "card", c.tag ? tag(c.tag, c.look) : null, el("div", "t", c.title), c.said ? el("p", "", c.said) : null,
-              c.meta ? el("p", "m", c.meta) : null))]),
+            s.cards.map(briefCard)]),
           el("p", "m", said.written_by)],
       };
     },

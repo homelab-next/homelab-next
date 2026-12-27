@@ -242,6 +242,12 @@ border-radius:.6rem;padding:.65rem .75rem;margin:0 0 .6rem;text-decoration:none}
 .hcard .k,.cpc .h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.25rem;font-size:.72rem;
 letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}.cpc .h i{font-style:normal}
 .hcard .meta{color:var(--mute);font-size:.78rem}.hcard details{margin-top:.35rem;font-size:.8rem;color:var(--mute)}
+.hcard.bc{padding:0}.hcard.bc>summary{display:block;min-height:44px;padding:.65rem .75rem;list-style:none}
+.hcard.bc>summary::-webkit-details-marker{display:none}.hcard.bc .l{display:block;margin:.25rem 0;overflow-wrap:anywhere}
+.hcard.bc>summary::after{content:"\\25B8  Show the alerts";display:block;color:var(--link);font-size:.85rem}
+.hcard.bc[open]>summary::after{content:"\\25BE  Hide the alerts"}
+.hcard.bc .als{padding:0 .75rem .65rem;user-select:text}
+.hcard.bc .al{border-top:1px solid var(--line);padding-top:.35rem}.hcard.bc .al span{display:block}
 .hcard.ok,.cpc.ok,.hchip.ok{border-left-color:var(--ok)}.hcard.warn,.cpc.warn,.hchip.warn{border-left-color:var(--warn)}
 .hcard.fail,.cpc.fail,.hchip.fail{border-left-color:var(--fail)}.hcard.stale,.cpc.stale,.hchip.stale{border-left-color:var(--stale)}
 .cpc:hover,.hchip:hover,.stn:hover b{text-decoration:underline}

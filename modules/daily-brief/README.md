@@ -13,6 +13,7 @@ The command, the document and the reading rules: [docs/brief.md](../../docs/brie
 * The engine login `daily-brief` with `SELECT` on `soc.detection_finding` and `soc.raw_archive`
   only, and `secret:daily-brief/reader-password` in the secret store.
 * `daily_brief_private_hosts` for a machine whose alert titles must not be copied (a person's PC).
+  Its alert cards still give the time and the host, and say that this setting hides the titles.
 * Optionally `daily_brief_not_covered` (the operator's lines) and `daily_brief_reader_group` (the
   status hub's group, so it can read the briefs).
   Set it at the first install: briefs written before it is set keep their old group.

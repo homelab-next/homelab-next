@@ -28,7 +28,7 @@ from homelabnext.lake.errors import LakeError
 
 from . import build, store, words
 from .settings import BriefSettings, SettingsError, load_settings
-from .sources import SourceError, read_fired, read_senders, windows
+from .sources import SourceError, read_alerts, read_fired, read_senders, windows
 
 __all__ = ["main", "make_document"]
 
@@ -65,7 +65,10 @@ def make_document(
     sections: dict[str, Any] = {}
     try:
         found = [read_fired(lake, space, w, settings.fired) for w in spans]
-        sections["fired"] = build.fired_section(found, end, settings.fired)
+        fired = build.fired_section(found, end, settings.fired)
+        shown = build.rules_shown(fired, found[0])
+        alerts = read_alerts(lake, space, spans[0], settings.fired, shown)
+        sections["fired"] = build.with_alerts(fired, alerts, settings.fired)
     except (SourceError, LakeError) as exc:
         sections["fired"] = build.failed(str(exc))
     try:
@@ -87,7 +90,8 @@ def _text(doc: dict[str, Any]) -> str:
         for row in section.get("rows", ()):
             out.append(
                 f"- {words.SEVERITY[row['severity_id']]} {row['title']} on "
-                f"{words.where_text(row['hosts'], row['host'])}: {row['count_24h']} in 24 h, "
+                f"{words.where_text(row['hosts'], row['host'], row.get('host_names', ()))}: "
+                f"{row['count_24h']} in 24 h, "
                 f"{words.reading_text(row['reading'], row['trend'], row['first_in_window'])}"
             )
         for gone in section.get("silent", ()):

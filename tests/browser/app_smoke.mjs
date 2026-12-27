@@ -645,5 +645,28 @@ await step("asking", async (opened) => {
   out.asked = steps.map((n) => n - steps[0]);
 });
 
+// ── a card of the daily brief: opened by the keyboard, it stays open over a new answer ──
+out.cards = {};
+await step("brief-card", async (opened) => {
+  for (const [width, colorScheme] of [[360, "dark"], [400, "light"]]) {
+    const page = await opened(width, { serviceWorkers: "block", colorScheme });
+    await edge(page, "busy");
+    await page.clock.install();
+    await go(page, "/app/brief");
+    const card = page.locator("#view details.bc").nth(1);
+    await card.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    const answer = page.waitForResponse((r) => r.url().includes("brief.json"));
+    await page.clock.runFor(30000);
+    await (await answer).finished();
+    await page.waitForTimeout(200);
+    const open = await card.evaluate((n) => n.open);
+    const text = await card.innerText();
+    const fits = await page.evaluate(fit);
+    await picture(page, "brief-card-" + width);
+    out.cards[width] = { open, text, fits };
+  }
+});
+
 await browser.close();
 console.log(JSON.stringify(out));

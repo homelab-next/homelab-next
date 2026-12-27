@@ -1007,6 +1007,8 @@ needs you, then every section with its state as a word: WORKING, STALE, EMPTY, F
 CONNECTED. `/brief/archive` lists every day, newest first, and names a day with no brief. When the
 newest brief ends more than 36 hours ago the page says so. A missing, oversized or malformed file
 is a banner on its page. It is made for a narrow screen: cards, no wide table, no script, no form.
+A card of "What fired" opens in place (`<details>`, in the phone app too) to its alerts, the rule's
+number and its ATT&CK techniques; a brief of an earlier release has none and its cards stay closed.
 
 ### What changed page
 

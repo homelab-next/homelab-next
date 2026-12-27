@@ -279,6 +279,17 @@ def test_the_brief_says_its_page(lab):
 
 
 @in_jsdom
+def test_a_card_of_the_brief_opens_to_its_alerts(lab):
+    answers = told(lab)
+    (fired,) = [s for s in answers[BRIEF]["doc"]["page"]["sections"] if s["id"] == "fired"]
+    seen = one(answers, url="/app/brief")
+    for card in fired["cards"]:
+        for alert in card["opens"]["alerts"]:
+            assert alert["where"] in seen["view"] and alert["title"] in seen["view"]
+        assert card["opens"]["rule"] in seen["view"] and card.get("also", "") in seen["view"]
+
+
+@in_jsdom
 def test_a_reading_has_its_facts_what_to_do_and_its_trend(lab):
     answers = told(lab)
     (r,) = answers[FLOW]["doc"]["readings"]
