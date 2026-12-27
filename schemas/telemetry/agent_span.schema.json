@@ -3,7 +3,7 @@
   "$id": "https://schemas.example.internal/homelabnext/telemetry/agent_span/1.0",
   "title": "Agent span (one row of table:agent_ops.spans)",
   "description": "One span of a run's trace (ADR-0047 decision 4): names and numbers only, never a prompt, a task, tool input or output, or model text. The object is closed. Every key is present; null means unknown, which is not 0. Lab telemetry: its label is never clear and it is never released to a public view.",
-  "x-draft": "ADR-0047 step 2: no runtime code reads it yet (step 8 adds the table and the collector); may change until a reviewed change freezes it",
+  "x-draft": "ADR-0047 step 8: the agent-ops collector holds every row to it; may change until a reviewed change freezes it",
   "type": "object",
   "additionalProperties": false,
   "properties": {

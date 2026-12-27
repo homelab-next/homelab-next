@@ -1,0 +1,362 @@
+{
+  "capability": "cti-graph",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "a-broken-off-reply-is-an-error",
+            "severity": "must",
+            "summary": "a reply that stops before its end is never an answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-long-node-is-counted",
+            "severity": "must",
+            "summary": "a node too long to hold is left out and counted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-node-is-there-once",
+            "severity": "must",
+            "summary": "a node the platform gives twice is answered once",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "another-error-is-no-proof",
+            "severity": "must",
+            "summary": "a probe the platform fails for another reason does not show read-only",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "bounds-are-refused",
+            "severity": "must",
+            "summary": "a call outside the bounds is a ValueError and is not sent",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "broken-query-is-an-error",
+            "severity": "must",
+            "summary": "a query the platform cannot read is an error that does not quote it, never an empty answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "bytes-cut-is-said",
+            "severity": "must",
+            "summary": "an answer past the byte bound is cut and says so",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-is-marked-stix",
+            "severity": "must",
+            "summary": "the export is STIX 2.1 with a TLP marking on every indicator",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "labels-are-current",
+            "severity": "must",
+            "summary": "a label is what the platform says at the time of the call",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "labels-are-not-loosened",
+            "severity": "must",
+            "summary": "a node with no label or a looser one takes the declared label; a sighted one is red",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "query-answers",
+            "severity": "must",
+            "summary": "a query returns the nodes it selects, whole, and says so",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "read-only-is-confirmed-each-call",
+            "severity": "must",
+            "summary": "a platform that stops enforcing read-only between two calls is seen at the next",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "rows-cut-is-said",
+            "severity": "must",
+            "summary": "an answer past its row bound is cut and says so",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "stricter-labels-are-kept",
+            "severity": "must",
+            "summary": "a node's stricter label counts, an unknown one is red; a looser one only where honoured",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "time-cut-is-said",
+            "severity": "must",
+            "summary": "a slow answer ends at its time bound and says so",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unconfirmed-read-only-is-refused",
+            "severity": "must",
+            "summary": "once the platform stops enforcing read-only, no query is sent to it",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "writes-are-refused",
+            "severity": "must",
+            "summary": "a query that writes is refused and writes nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "CtiGraph.export_stix",
+            "kind": "method",
+            "signature": "def export_stix(text: str, *, rows: int = 100, seconds: int = 30) -> GraphExport",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "CtiGraph.query",
+            "kind": "method",
+            "signature": "def query(text: str, *, rows: int = 100, seconds: int = 30) -> Answer",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Answer",
+            "kind": "dataclass",
+            "module": "conformance.protocols.cti_graph",
+            "fields": [
+              {
+                "name": "nodes",
+                "type": "tuple[Node, ...]",
+                "default": "required"
+              },
+              {
+                "name": "cut",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "left_out",
+                "type": "int",
+                "default": "`0`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "CtiGraphError",
+            "kind": "exception",
+            "module": "conformance.protocols.cti_graph",
+            "base": "Exception"
+          },
+          {
+            "name": "GraphExport",
+            "kind": "dataclass",
+            "module": "conformance.protocols.cti_graph",
+            "fields": [
+              {
+                "name": "bundle",
+                "type": "dict[str, Any]",
+                "default": "required"
+              },
+              {
+                "name": "cut",
+                "type": "str | None",
+                "default": "`None`"
+              },
+              {
+                "name": "skipped",
+                "type": "int",
+                "default": "`0`"
+              },
+              {
+                "name": "left_out",
+                "type": "int",
+                "default": "`0`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Node",
+            "kind": "dataclass",
+            "module": "conformance.protocols.cti_graph",
+            "fields": [
+              {
+                "name": "id",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "form",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "value",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "type",
+                "type": "str | None",
+                "default": "required"
+              },
+              {
+                "name": "changed",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "tlp",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "deleted",
+                "type": "bool",
+                "default": "`False`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "QueryRefused",
+            "kind": "exception",
+            "module": "conformance.protocols.cti_graph",
+            "base": "CtiGraphError"
+          },
+          {
+            "name": "ReadOnlyUnconfirmed",
+            "kind": "exception",
+            "module": "conformance.protocols.cti_graph",
+            "base": "CtiGraphError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "CUTS",
+            "value": "('rows', 'bytes', 'time')"
+          },
+          {
+            "name": "MAX_BYTES",
+            "value": "8388608"
+          },
+          {
+            "name": "MAX_QUERY",
+            "value": "4096"
+          },
+          {
+            "name": "MAX_ROWS",
+            "value": "1000"
+          },
+          {
+            "name": "MAX_SECONDS",
+            "value": "60"
+          },
+          {
+            "name": "MAX_VALUE",
+            "value": "2048"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "fc2b4f751694bd4fa420f7bfed8e8202d056ef2f590c858577883a16ed0c5369",
+          "closure": [
+            "conformance.fakes.cti_graph",
+            "conformance.protocols",
+            "conformance.protocols.cti_graph",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.cti_graph",
+            "homelabnext",
+            "homelabnext.stix",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

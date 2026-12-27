@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remove: stop and disable the timer, delete the units and the settings. The lake table and its rows
+# are kept, and nothing of the broker is touched.
+- name: Remove the agent run traces
+  hosts: mod_agent_ops_collector
+  become: true
+  tasks:
+    - name: Stop and disable the timer (a no-op when there never was one)
+      ansible.builtin.systemd_service:
+        name: hnx-agent-ops.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+    - name: Remove the units and the settings
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/hnx-agent-ops.timer
+        - /etc/systemd/system/hnx-agent-ops.service
+        - /etc/hnx-modules/agent-ops/agent-ops.yml
+        - /etc/hnx-modules/agent-ops/secrets.env
+        - /etc/hnx-modules/agent-ops/profiles
+        - /etc/hnx-modules/agent-ops/schemas
+    - name: Reload systemd
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      changed_when: true

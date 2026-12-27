@@ -21,6 +21,15 @@
     "export_formats": {
       "$ref": "#/$defs/export_formats"
     },
+    "import_mode": {
+      "enum": ["merge"],
+      "description": "the slot's import can merge into data that is already there, so a rollback keeps the writes made since the switch (ADR-0040 decision 5 step 7); only with merge_test"
+    },
+    "merge_test": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./-]*$(?!\\n)",
+      "description": "the committed test of the merge's conflict rule, a path in the public checkout"
+    },
     "required_in_core": {
       "$ref": "#/$defs/flag"
     },

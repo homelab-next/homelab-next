@@ -250,6 +250,44 @@
       },
       "description": "starting the incoming provider empty, as a recorded decision instead of a migration"
     },
+    "switch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "cut", "base", "promotion"],
+      "properties": {
+        "on": {"$ref": "#/$defs/day"},
+        "cut": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$(?!\\n)"},
+        "base": {"type": "string", "pattern": "^[0-9a-f]{40,64}$(?!\\n)"},
+        "promotion": {"type": "object"},
+        "holds_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$(?!\\n)"}
+      },
+      "description": "the switch as written (ADR-0040 decision 5 step 6): its date, when the outgoing provider stopped taking writes, the commit it was planned on, the registry's standing promotion (plan_promote, recomputed and compared, never applied as given) and the digest of what both held"
+    },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "writes"],
+      "properties": {
+        "on": {"$ref": "#/$defs/day"},
+        "writes": {"enum": ["merged", "lost", "none"]},
+        "loss": {"type": "string", "minLength": 10, "maxLength": 1000},
+        "approved_by": {"type": "string", "pattern": "^[a-z][a-z0-9._:-]{0,63}$(?!\\n)"}
+      },
+      "if": {"properties": {"writes": {"const": "lost"}}},
+      "then": {"required": ["loss", "approved_by"]},
+      "description": "the reverse change (step 7): what became of the incoming provider's writes, and who approved a loss"
+    },
+    "close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "ledger", "registry_row"],
+      "properties": {
+        "on": {"$ref": "#/$defs/day"},
+        "ledger": {"type": "string", "maxLength": 64},
+        "registry_row": {"type": "string", "maxLength": 64}
+      },
+      "description": "the outgoing module marked retired (step 9): the cutover ledger row and the promoted registry row"
+    },
     "credentials_revoked": {
       "type": "array",
       "uniqueItems": true,
@@ -286,6 +324,7 @@
     ]
   },
   "$defs": {
+    "day": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$(?!\\n)"},
     "module_id": {
       "type": "string",
       "maxLength": 48,

@@ -68,7 +68,7 @@ from .compiler import VerifiedProfile
 from .digest import canonical_json, digest_of
 from .errors import AgentError
 from .ledger_tiers import Caps, Plan, retention, source_of
-from .memory import MAX_UPDATES, MemoryStore
+from .memory import LEDGER_SCOPE, MAX_UPDATES, MemoryStore
 
 __all__ = [
     "FIELDS",
@@ -83,7 +83,7 @@ __all__ = [
     "fold",
 ]
 
-SCOPE = "fleet-ledger"
+SCOPE = LEDGER_SCOPE
 #: the most records of one source a fold should be given: two such pages fit a batch when each
 #: item takes two updates, as a close does
 PAGE_RECORDS = 15

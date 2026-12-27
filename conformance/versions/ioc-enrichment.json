@@ -1,0 +1,450 @@
+{
+  "capability": "ioc-enrichment",
+  "versions": {
+    "1.0": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "a-missing-report-is-failed",
+            "severity": "must",
+            "summary": "an analyzer that ran and left no report is failed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "a-refused-job-is-said",
+            "severity": "must",
+            "summary": "a request the platform refuses is JobRefused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "above-maximum-is-refused",
+            "severity": "must",
+            "summary": "a job no analyzer's maximum admits raises and no request for analysis leaves",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "an-unasked-analyzer-is-an-error",
+            "severity": "must",
+            "summary": "a job in which another analyzer ran raises",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "analyses",
+            "severity": "must",
+            "summary": "a finished job returns one report for each analyzer asked",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "another-job-is-an-error",
+            "severity": "must",
+            "summary": "a reply about another observable is not the answer",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "bounds-are-refused",
+            "severity": "must",
+            "summary": "a call outside the bounds is a ValueError and sends nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-floors-the-label",
+            "severity": "must",
+            "summary": "another client's job is exported no looser than its markers and the submitter's ceiling",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-in-part-is-refused",
+            "severity": "must",
+            "summary": "a list of jobs that came in part is never exported",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-round-trips",
+            "severity": "must",
+            "summary": "the JSON lines read back as the results, labels and all, and are whole or refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "failed-analyzer-is-said",
+            "severity": "must",
+            "summary": "a report that failed says so",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "maxima-are-current",
+            "severity": "must",
+            "summary": "a maximum lowered on the platform holds at the next call",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-connector-runs",
+            "severity": "must",
+            "summary": "a connector the platform has configured is not asked for",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "no-maximum-is-asked-nothing",
+            "severity": "must",
+            "summary": "an analyzer with no declared maximum is not asked",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "only-admitting-analyzers-are-asked",
+            "severity": "must",
+            "summary": "an analyzer whose maximum is below the job is not asked, and is named",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "pivots-are-said",
+            "severity": "must",
+            "summary": "follow-up jobs the platform tells of are named in the result",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "report-markers-raise-the-label",
+            "severity": "must",
+            "summary": "a TLP marker in a report's data, in text or as a field, raises its label",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "results-take-the-declared-label",
+            "severity": "must",
+            "summary": "a report takes its analyzer's declared label (red by default), never below the job's",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "sent-as-the-platform-keeps-it",
+            "severity": "must",
+            "summary": "an observable is trimmed, and a name or hash lower-cased, before it is sent",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "submitter-ceiling-raises-the-job",
+            "severity": "must",
+            "summary": "a job is at least the submitter's ceiling, which is red until declared",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "the-platform-is-told-no-looser",
+            "severity": "must",
+            "summary": "the platform is told a label no looser than the job's",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "the-platforms-label-tightens",
+            "severity": "must",
+            "summary": "a job the platform calls stricter than asked reads so",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unfinished-job-is-an-error",
+            "severity": "must",
+            "summary": "a job not finished in time raises its own error, not a result",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unreadable-labels-are-red",
+            "severity": "must",
+            "summary": "a label that cannot be read, or a red marker in the observable, sends nothing external",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "IocEnrichment.analyse",
+            "kind": "method",
+            "signature": "def analyse(observable: str, kind: str, *, tlp: object, seconds: int = 120) -> Result",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "IocEnrichment.export_jsonl",
+            "kind": "method",
+            "signature": "def export_jsonl(*, limit: int = 1000) -> Export",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "AboveMaximum",
+            "kind": "exception",
+            "module": "conformance.protocols.ioc_enrichment",
+            "base": "EnrichmentError"
+          },
+          {
+            "name": "EnrichmentError",
+            "kind": "exception",
+            "module": "conformance.protocols.ioc_enrichment",
+            "base": "Exception"
+          },
+          {
+            "name": "Export",
+            "kind": "dataclass",
+            "module": "conformance.protocols.ioc_enrichment",
+            "fields": [
+              {
+                "name": "text",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "records",
+                "type": "int",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "JobNotFinished",
+            "kind": "exception",
+            "module": "conformance.protocols.ioc_enrichment",
+            "base": "EnrichmentError"
+          },
+          {
+            "name": "JobRefused",
+            "kind": "exception",
+            "module": "conformance.protocols.ioc_enrichment",
+            "base": "EnrichmentError"
+          },
+          {
+            "name": "Report",
+            "kind": "dataclass",
+            "module": "conformance.protocols.ioc_enrichment",
+            "fields": [
+              {
+                "name": "analyzer",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "status",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "tlp",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "data",
+                "type": "Any",
+                "default": "required"
+              },
+              {
+                "name": "errors",
+                "type": "int",
+                "default": "`0`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Result",
+            "kind": "dataclass",
+            "module": "conformance.protocols.ioc_enrichment",
+            "fields": [
+              {
+                "name": "job",
+                "type": "int",
+                "default": "required"
+              },
+              {
+                "name": "observable",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "kind",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "job_tlp",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "tlp",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "reports",
+                "type": "tuple[Report, ...]",
+                "default": "required"
+              },
+              {
+                "name": "withheld",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "not_run",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              },
+              {
+                "name": "pivots",
+                "type": "tuple[str, ...]",
+                "default": "`()`"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "TooMany",
+            "kind": "exception",
+            "module": "conformance.protocols.ioc_enrichment",
+            "base": "EnrichmentError"
+          }
+        ],
+        "constants": [
+          {
+            "name": "KINDS",
+            "value": "('ip', 'url', 'domain', 'hash', 'generic')"
+          },
+          {
+            "name": "MAX_EXPORT",
+            "value": "1000"
+          },
+          {
+            "name": "MAX_OBSERVABLE",
+            "value": "2048"
+          },
+          {
+            "name": "MAX_SCAN",
+            "value": "1048576"
+          },
+          {
+            "name": "MAX_SECONDS",
+            "value": "600"
+          }
+        ],
+        "features": [],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "436bed83a03f7d89d0f14884fe1c59011d4544f7d8edd7d6732a9c3af4f7a91f",
+          "closure": [
+            "conformance.fakes.ioc_enrichment",
+            "conformance.protocols",
+            "conformance.protocols.ioc_enrichment",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.ioc_enrichment",
+            "homelabnext",
+            "homelabnext.tlp",
+            "homelabnext.tlp_egress"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
+        }
+      ]
+    }
+  }
+}

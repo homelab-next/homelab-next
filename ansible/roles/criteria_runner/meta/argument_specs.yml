@@ -11,6 +11,16 @@ argument_specs:
         type: path
         description: "The controller directory of this host role's rendered units (hnx invariants units --out DIR writes DIR/<host role>/)."
         required: true
+      criteria_runner_checks_dir:
+        type: path
+        description: "Where the check scripts are installed; the units run from it (hnx invariants units --checks-dir)."
+        default: /usr/local/share/homelabnext/criteria
+      criteria_runner_checks_src:
+        type: path
+        description: "The controller directory of this host role's checks (default: the units directory's name with .checks)."
+      criteria_runner_host_role: {type: str, description: "The host role of these units (default: the units directory's name); one installed list of check files each."}
+      criteria_runner_owner: {type: str, description: "Owner of the installed checks.", default: root}
+      criteria_runner_owner_group: {type: str, description: "Group of the installed checks.", default: root}
       criteria_runner_users:
         type: list
         elements: str

@@ -192,6 +192,7 @@ type UsageLog struct {
 
 	dropped     atomic.Uint64
 	skipped     atomic.Uint64 // lines /v1/usage reads skipped, counted on every read
+	lastDrop    atomic.Int64  // unix ns of the last lost record, 0 for none
 	dropMu      sync.Mutex
 	dropLogged  time.Time
 	dropLastSum uint64
@@ -408,6 +409,7 @@ func (u *UsageLog) releaseRefusals(all bool) {
 
 // drop counts n lost records and logs it, at most once a second. Called with u.mu held or not.
 func (u *UsageLog) drop(n uint64, why string) {
+	u.lastDrop.Store(time.Now().UnixNano()) // before the count, so a counted loss has its time
 	total := u.dropped.Add(n)
 	u.dropMu.Lock()
 	defer u.dropMu.Unlock()
@@ -424,6 +426,12 @@ func (u *UsageLog) Skipped() uint64 { return u.skipped.Load() }
 
 // Dropped is how many records were lost since the log opened (a full queue or a write error).
 func (u *UsageLog) Dropped() uint64 { return u.dropped.Load() }
+
+// LastDropped is when a record was last lost, and false while none was.
+func (u *UsageLog) LastDropped() (time.Time, bool) {
+	ns := u.lastDrop.Load()
+	return time.Unix(0, ns), ns != 0
+}
 
 // writer writes queued records in groups, one fsync per group, from both lanes, until both
 // queues are closed.
@@ -543,35 +551,49 @@ func (u *UsageLog) Close() error {
 // maxUsageLine is the longest usage line Range reads; a longer one is skipped.
 const maxUsageLine = 1 << 20
 
+// usageWriteLag is how long after its call ended (ts + duration_ms) a record may still not have
+// been written: a refusal's aggregation hold and the writer's queue.
+const usageWriteLag = time.Minute
+
 // Range returns the records whose ts is within [start, end) (end exclusive) and, when tag is
 // not empty, whose gateway_tag is tag: the earliest MaxUsageRecords of them by ts, in ts order
 // (ties in file order), and whether more matched (callers page by time, and de-duplicate by
 // turn_id where pages meet). A line that is malformed or longer than 1 MiB is skipped, counted
 // and logged; it never fails the read.
-func (u *UsageLog) Range(start, end time.Time, tag string) ([]UsageRecord, bool, error) {
+//
+// The third result is how many skipped lines may be records of this window. Records are written
+// as their calls end, so a bad line's call ended no later than that of the next good record: it
+// counts unless that one ended (usageWriteLag allowed) before start. A bad line with no good
+// record after it, a torn last one among them, counts for every window; at the head of the file
+// the same rule holds. end excludes none: a line written long after it may be a long call that
+// began inside the window. An overlong line is a bad line like any other.
+func (u *UsageLog) Range(start, end time.Time, tag string) ([]UsageRecord, bool, int, error) {
 	if !u.Flush(5 * time.Second) {
 		u.log.Warn("usage read: the writer is behind; the reply may miss the newest records")
 	}
 	f, err := os.Open(u.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return []UsageRecord{}, false, nil
+		return []UsageRecord{}, false, 0, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	defer f.Close()
 	h := &usageHeap{}
 	truncated, skipped := false, 0
+	// bad lines since the last good record, and those that may be of this window
+	pending, ofWindow := 0, 0
 	rd := bufio.NewReaderSize(f, maxUsageLine)
 	for seq := 0; ; seq++ {
 		line, err := rd.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			skipped++
+			pending++
 			for errors.Is(err, bufio.ErrBufferFull) { // the rest of the overlong line
 				_, err = rd.ReadSlice('\n')
 			}
 			if err != nil && !errors.Is(err, io.EOF) {
-				return nil, false, err
+				return nil, false, 0, err
 			}
 			if err != nil {
 				break
@@ -579,7 +601,7 @@ func (u *UsageLog) Range(start, end time.Time, tag string) ([]UsageRecord, bool,
 			continue
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, false, err
+			return nil, false, 0, err
 		}
 		if t := bytes.TrimSpace(line); len(t) > 0 {
 			var r UsageRecord
@@ -587,9 +609,17 @@ func (u *UsageLog) Range(start, end time.Time, tag string) ([]UsageRecord, bool,
 			if perr == nil {
 				ts, perr = time.Parse(time.RFC3339Nano, r.TS)
 			}
+			if perr == nil && pending > 0 {
+				done := ts.Add(time.Duration(r.DurationMS) * time.Millisecond)
+				if !done.Add(usageWriteLag).Before(start) {
+					ofWindow += pending
+				}
+				pending = 0
+			}
 			switch {
 			case perr != nil:
 				skipped++
+				pending++
 			case ts.Before(start) || !ts.Before(end):
 			case tag != "" && (r.GatewayTag == nil || *r.GatewayTag != tag):
 			default:
@@ -623,7 +653,7 @@ func (u *UsageLog) Range(start, end time.Time, tag string) ([]UsageRecord, bool,
 	for i, e := range entries {
 		out[i] = e.rec
 	}
-	return out, truncated, nil
+	return out, truncated, ofWindow + pending, nil
 }
 
 type usageEntry struct {

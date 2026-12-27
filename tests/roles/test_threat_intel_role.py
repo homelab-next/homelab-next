@@ -1313,7 +1313,7 @@ def test_no_script_the_role_runs_in_a_container_puts_a_key_in_an_argument():
         assert "-K -" in script and "Authorization: %s" in script and '"$HNX_KEY"' in script
         assert script.count("$HNX_KEY") == 1 and "curl" in script
     for name in ("check", "set"):  # the password: standard input only
-        script = VARS[P + f"{name}_password_script"]
+        script = VARS[P + f"{name}_admin_script"]
         assert "stream_get_contents(STDIN)" in script and "getenv" not in script
     for task in ("password.yml",):
         for t in yaml.safe_load((ROLE_DIR / "tasks" / task).read_text()):

@@ -1,0 +1,17 @@
+{
+  "about": "What a run spent and the first budget it is past, shared by orchestrator/internal/runspend (Go) and homelabnext/agent_ops/spend.py (ADR-0047 decision 8).",
+  "cases": [
+    {"name": "within", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "input_tokens": 900, "output_tokens": 10, "tool_calls": 1}], "budgets": {"max_input_tokens": 1000, "max_output_tokens": 100, "max_tool_calls": 5}, "over": ""},
+    {"name": "two largest replies are allowed", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "input_tokens": 400}, {"turn_id": "b", "trace_id": "t", "trace_verified": true, "input_tokens": 400}], "budgets": {"max_input_tokens": 400}, "over": ""},
+    {"name": "past the replies in flight", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "input_tokens": 400}, {"turn_id": "b", "trace_id": "t", "trace_verified": true, "input_tokens": 401}], "budgets": {"max_input_tokens": 400}, "over": "input_tokens"},
+    {"name": "one reply buys no more than the limit", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "output_tokens": 201}], "budgets": {"max_output_tokens": 100}, "over": "output_tokens"},
+    {"name": "wrap-up adds the reserve", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "input_tokens": 400}, {"turn_id": "b", "trace_id": "t", "trace_verified": true, "input_tokens": 400}, {"turn_id": "c", "trace_id": "t", "trace_verified": true, "input_tokens": 401, "budget_phase": "wrap-up"}], "budgets": {"max_input_tokens": 400}, "over": ""},
+    {"name": "a zero tool budget", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 1}], "budgets": {"max_tool_calls": 0}, "over": "tool_calls"},
+    {"name": "wrap-up calls", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 2, "budget_phase": "wrap-up"}], "budgets": {"max_tool_calls": 0, "wrap_up_calls": 2}, "over": ""},
+    {"name": "cost", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "cost_usd": 3.5}], "budgets": {"max_cost_usd": 1.0}, "over": "cost_usd"},
+    {"name": "an unverified record of another key counts nothing", "records": [{"turn_id": "a", "trace_id": "t", "key": "other", "input_tokens": 9000}], "budgets": {"max_input_tokens": 100}, "over": ""},
+    {"name": "the profile's key counts by tag", "records": [{"turn_id": "a", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 9000}], "budgets": {"max_input_tokens": 100}, "over": "input_tokens"},
+    {"name": "a turn counts once", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}, {"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}, {"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}], "budgets": {"max_tool_calls": 3}, "over": ""},
+    {"name": "an unverified wrap-up adds nothing", "records": [{"turn_id": "a", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 400}, {"turn_id": "b", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 400}, {"turn_id": "c", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 401, "budget_phase": "wrap-up"}], "budgets": {"max_input_tokens": 400}, "over": "input_tokens"}
+  ]
+}

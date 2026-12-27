@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Conformance target (docs/conformance.md, Targets) for this provider: the cti-graph suite through
+# the adapter on a hand-made stand-in of the product's API (conformance/fakes/cti_graph_api.py), a
+# fresh instance per check:
+#   hnx conform run cti-graph --strict --target modules/synapse-cortex/conformance/target.yml
+# A live instance is not a target: the suite puts nodes into the graph, and the adapter writes
+# nothing.
+name: synapse-cortex
+capabilities:
+  cti-graph:
+    versions: ["1.0"]
+    adapter: homelabnext.conform.adapters.cti_graph:make
+    config: {recorded_fake: true}

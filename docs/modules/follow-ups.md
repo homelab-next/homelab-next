@@ -55,7 +55,7 @@ summary_of: outline:sha256:88e7a9c112c56143
 | `orchestration` | Neutral JSONL job records (a superset of the job-finished record), neutral session fields. |
 | `agent-runtime` | New slot: dispatch with prompt, tool grant and deadline; usage, exit reason, session id. |
 | every suite | A MUST that tests field **meanings** in the boundary format; semantic differences become features a dependant can require. |
-| provisional slots | `metrics`, `siem-source`, `hot-index`, `soar`, `threat-intel`, `ioc-enrichment`, `remote-admin`, `exposure-management`, `static-hosting`, `tunnel`, `network-sensor`, `compute`, `network`, `status`, `mcp-catalog`, `agent-runtime`: start from Prometheus, OCSF, STIX/TAXII, SARIF. |
+| provisional slots | `metrics`, `siem-source`, `hot-index`, `soar`, `ioc-enrichment`, `remote-admin`, `exposure-management`, `static-hosting`, `tunnel`, `network-sensor`, `compute`, `network`, `status`, `mcp-catalog`, `agent-runtime`: start from Prometheus, OCSF, STIX/TAXII, SARIF. |
 
 Out of scope here: merging the several "product store" MCP servers into one mechanism (one
 mechanism, one server) belongs to the MCP catalog.
@@ -209,7 +209,7 @@ Still open:
   moving them (their clients, the lake adapter's `trino_catalog`, and the rules denying them the
   writable catalog) is open, with the writers and the maintenance user keeping `iceberg`.
 - **ADR-0049, accepted with parts not built** (2026-12-19): decision 7's criterion mechanism
-  (`hnx modules render`, the loader's refusal of other observable forms, the human review tier for `cadence`, `runs_on`, `observable` and a low `evidence_tlp`); positive controls for the module criteria in `tools/positive_control.allow.yml`; the three intel
+  (the criteria in `tools/criterion_observable.allow.yml` move to `hnx scripts run` or an own plugin); positive controls for the module criteria in `tools/positive_control.allow.yml`; the three intel
   contracts of step 11; the family-by-family port of step 14; a criterion that runs the manager
   error burst clusterer; criteria from the sensor modules; the move of the SIEM agent role, the
   sensor enroll role and the SIEM backend out of the core into their modules (steps 6a and 10);

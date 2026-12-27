@@ -1355,6 +1355,9 @@
       ]
     },
     {
+      "data": [
+        "data/end-of-life.yml"
+      ],
       "exit": {
         "0": "every pinned engine is supported (a warning is named in the output)",
         "1": "an engine is past its end of support, or a pinned image is unclassified",
@@ -1377,6 +1380,7 @@
       "owner": "platform",
       "path": "modules/core-recovery/checks/end-of-life.py",
       "purpose": "Fail when a pinned data engine is past its end of support or no row of the table names it.",
+      "source_tree": true,
       "status": "active",
       "trigger": [
         "manual"
@@ -2528,6 +2532,7 @@
       "status": "active",
       "trigger": [
         "role:last_run",
+        "timer:agent_ops/agent-ops",
         "timer:agent_watch/agent-watch",
         "timer:aide/scan",
         "timer:assemblyline/hnx-assemblyline-handoff",
@@ -2564,6 +2569,7 @@
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
         "timer:misp/hnx-misp-audit-export",
+        "timer:misp/hnx-misp-indicators",
         "timer:needrestart/check",
         "timer:needrestart/reboot",
         "timer:ntfy/deadman",
@@ -2984,6 +2990,27 @@
       "status": "active",
       "trigger": [
         "timer:misp/hnx-misp-audit-export",
+        "role:misp"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the pages of this run are committed",
+        "1": "the platform or the lake failed, or the saved mark was refused (run with --from-start)",
+        "2": "refused before anything was read (a missing or malformed setting)"
+      },
+      "id": "misp-indicators",
+      "inputs": "run [--from-start]; environment HNX_MI_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_THREAT_INTEL, HNX_ENDPOINT_LAKE_QUERY and HNX_ENDPOINT_LAKE_CATALOG; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-misp-indicators",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rows written through LakeClient.write_batch; the mark in the state directory; one JSON line of counts on stdout, never a value, a key or a reply's text",
+      "owner": "platform",
+      "path": "modules/misp/roles/misp/files/hnx_misp_indicators.py",
+      "purpose": "Append the threat-intel platform's indicators changed since the saved mark to threat_intel.indicators, through the threat-intel adapter and the lake library, commit then checkpoint.",
+      "status": "active",
+      "trigger": [
+        "timer:misp/hnx-misp-indicators",
         "role:misp"
       ]
     },

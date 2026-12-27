@@ -6,17 +6,23 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shlex
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from homelabnext import cli as hnx
 from homelabnext.generators import fleet_units
+from homelabnext.invariants import Context, runner
+from homelabnext.invariants import __main__ as invariants_main
 from homelabnext.invariants import modules as mods
-from homelabnext.invariants import runner
 from homelabnext.invariants.__main__ import main
+from homelabnext.invariants.runner import run_criteria
 from homelabnext.registers.schema import RegisterError, validate_invariants
+from homelabnext.scripts import cli as scripts_cli
 from homelabnext.status.mapping import MappingError, apply_mapping
 from homelabnext.status.model import parse_iso
 
@@ -390,7 +396,7 @@ def test_one_unit_per_module_cadence_and_host_role(register, tmp_path):
     ]
     svc = (out / "checker/hnx-inv-demo-hourly.service").read_text()
     assert (
-        "ExecStart=/opt/hnx/bin/hnx invariants run /etc/hnx-criteria/assembled.yml --module demo --cadence hourly "
+        "ExecStart=/opt/hnx/bin/hnx invariants run /etc/hnx-criteria/assembled.yml --root /usr/local/share/homelabnext/criteria --module demo --cadence hourly "
         "--out /var/lib/hnx-criteria/results/demo.hourly.json --state /var/lib/hnx-criteria/state/demo.hourly.json "
         "--notify-cmd /usr/local/bin/page --notify-ceiling red"
     ) in svc
@@ -477,3 +483,53 @@ def test_assemble_leaves_out_what_is_named_without(tmp_path):
     ids = [c["id"] for c in yaml.safe_load(out.read_text())["criteria"]]
     assert "core-recovery/restores-proven" not in ids and "core-recovery/engines-supported" in ids
     assert main([*argv, "core-recovery/none"]) == 2
+
+
+def test_a_root_that_is_no_directory_is_refused_never_red(register, tmp_path, capsys):
+    out = tmp_path / "r.json"
+    rc = main(["run", str(register), "--root", str(tmp_path / "gone"), "--out", str(out)])
+    assert rc == 2 and "is not a directory" in capsys.readouterr().err and not out.exists()
+
+
+def test_a_crash_of_the_runner_is_not_the_exit_of_a_red_criterion(register, tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("disk")
+
+    monkeypatch.setattr(invariants_main, "run_criteria", boom)
+    assert main(["run", str(register), "--out", str(tmp_path / "r.json")]) == 100
+
+
+def test_a_criterion_that_cannot_start_could_not_measure(tmp_path):
+    def boom(argv, timeout):
+        raise FileNotFoundError("bash")
+
+    crit = {"id": "a/b", "evidence": "auto", "observable": "true"}
+    doc = run_criteria([crit], Context(tmp_path, run=boom))
+    got = doc["results"]["a/b"]
+    assert got["status"] == "error" and "FileNotFoundError" in got["evidence"]
+
+
+def test_a_bare_hnx_runs_this_very_hnx(tmp_path):
+    seen = []
+    ctx = Context(tmp_path, run=lambda argv, t: (seen.append(argv[-1]), (0, ""))[1])
+    crit = [
+        {"id": "a/b", "evidence": "auto", "observable": "hnx scripts run a/c"},
+        {"id": "a/d", "evidence": "auto", "observable": "/opt/hnx/bin/hnx x"},
+    ]
+    run_criteria(crit, ctx)
+    assert seen[0].endswith(" -P -m homelabnext.cli scripts run a/c")
+    assert shlex.split(seen[0])[0] == sys.executable and seen[1] == "/opt/hnx/bin/hnx x"
+
+
+def test_a_runner_that_cannot_be_imported_is_not_the_exit_of_a_red_criterion(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "homelabnext.invariants.__main__", None)
+    assert hnx.main(["invariants", "run", "x.yml"]) == 100
+    assert "could not run" in capsys.readouterr().err
+
+
+def test_scripts_run_that_cannot_read_its_catalog_could_not_measure(tmp_path, monkeypatch):
+    def boom(*a):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(scripts_cli, "build", boom)
+    assert scripts_cli.main(["--root", str(tmp_path), "run", "a/b"]) == 100
