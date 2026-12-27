@@ -104,11 +104,12 @@ rows:
   - id: gateway-scanners
     paths:
       - orchestrator/internal/gateway/jsonscan.go
+      - orchestrator/internal/gateway/replymodel.go
       - orchestrator/internal/gateway/sse.go
       - orchestrator/internal/gateway/toolcalls.go
       - orchestrator/internal/gateway/toolnames.go
-    does: Finds top-level keys of a JSON body without decoding it, reads upstream event streams, and
-      counts and names the tool calls of a reply.
+    does: Finds top-level keys of a JSON body without decoding it, reads upstream event streams,
+      counts and names the tool calls of a reply, and compares the model a reply names.
     owner: '@PeteSampras'
     why: A request body is forwarded with a few values replaced, and a stream is relayed with a bound
       on each line.
@@ -117,6 +118,7 @@ rows:
       looked_at: the Go standard library's encoding/json, which decodes a whole document
     entrypoints:
       - orchestrator/internal/gateway/jsonscan.go:topLevel
+      - orchestrator/internal/gateway/replymodel.go:namesModel
       - orchestrator/internal/gateway/sse.go:newSSEReaderSize
       - orchestrator/internal/gateway/toolcalls.go:replyToolCalls
       - orchestrator/internal/gateway/toolnames.go:replyToolNames
