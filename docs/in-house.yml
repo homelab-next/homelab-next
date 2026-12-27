@@ -331,9 +331,9 @@ rows:
     owner: '@PeteSampras'
     why: A switch that cannot be read has to read as stopped, in every service in the same way.
     alternative:
-      name: Stopping the services with the service manager
-      lacks: it takes the health and status answers down too, does not say which switch holds, and a redeploy starts
-        them again
+      name: A kill switch by revoking keys
+      lacks: it is a config change and a restart, it leaves the controller admitting work, and a redeploy from the
+        same config undoes it (ADR-0047's alternatives)
     entrypoints:
       - orchestrator/internal/fleetstop/fleetstop.go:New
       - homelabnext/fleet_stop.py:main
