@@ -12,6 +12,44 @@ dfir_iris_container_pgdata: /var/lib/postgresql/data
 dfir_iris_container_export: /var/lib/postgresql/export
 dfir_iris_container_broker_data: /var/lib/rabbitmq
 dfir_iris_container_certs: /www/certs
+# the broker's step to a new image (tasks/broker_step.yml): 60 tries, 5 s apart, for the queues and for the worker
+dfir_iris_broker_hostname: broker
+dfir_iris_broker_compose: [docker, compose, -f, "{{ dfir_iris_dir }}/docker-compose.yml"]
+# nginx is the only way in, so stopping it stops new work. The app stays up with the worker: the worker's
+# entrypoint waits for the app before it takes anything from the queues. Both stop after the first reading; the
+# worker runs its own scheduler and can publish, which the second reading covers
+dfir_iris_broker_producers: [nginx]
+dfir_iris_broker_consumers: [app, worker]
+# brings up the database too (their dependency), never a producer
+dfir_iris_broker_drain_up: [up, -d, --no-recreate, broker, app, worker]
+# what the step may start (db is the app's dependency), in the order to stop it
+dfir_iris_broker_started_here: [worker, app, broker, db]
+dfir_iris_broker_was_up: >-
+  {{ dfir_iris_broker_running.stdout_lines
+     | select('in', dfir_iris_broker_producers + dfir_iris_broker_consumers) | list | length > 0 }}
+# the reading of the queues, and whether it shows them empty (an unreadable one does not)
+dfir_iris_broker_list_queues: >-
+  {{ dfir_iris_broker_compose + ['exec', '-T', 'broker', 'rabbitmqctl', '-q', 'list_queues', '--timeout', '30',
+     'name', 'messages', 'durable', '--formatter', 'json'] }}
+dfir_iris_broker_drained: >-
+  {{ dfir_iris_broker_queues.rc == 0 and dfir_iris_broker_queues.stdout | trim | length > 0
+     and dfir_iris_broker_queues.stdout | from_json is sequence
+     and dfir_iris_broker_queues.stdout | from_json is not mapping
+     and dfir_iris_broker_queues.stdout | from_json is not string
+     and dfir_iris_broker_queues.stdout | from_json | rejectattr('durable', 'defined') | list | length == 0
+     and dfir_iris_broker_queues.stdout | from_json | selectattr('durable') | rejectattr('messages', 'defined') | list | length == 0
+     and dfir_iris_broker_queues.stdout | from_json | selectattr('durable') | map(attribute='messages') | sum == 0 }}
+# idle: at least one worker answered and none lists a task
+dfir_iris_broker_idle: >-
+  {{ dfir_iris_broker_active.rc == 0 and dfir_iris_broker_active.stdout | trim | length > 0
+     and dfir_iris_broker_active.stdout | from_json is mapping
+     and dfir_iris_broker_active.stdout | from_json | length > 0
+     and dfir_iris_broker_active.stdout | from_json | dict2items | map(attribute='value') | reject('equalto', []) | list | length == 0 }}
+dfir_iris_broker_readings: [Wait for the durable queues to empty, Read the queues once more, Refuse what was published since]
+# a worker that was stopped first waits for the app
+dfir_iris_broker_drain_retries: 60
+dfir_iris_broker_drain_delay: 5
+dfir_iris_broker_copy_dir: "{{ dfir_iris_data_root }}/export/broker-before-{{ dfir_iris_broker_tag }}"
 dfir_iris_cert_file: chain.pem
 dfir_iris_key_file: server.key
 dfir_iris_ca_file: ca.pem

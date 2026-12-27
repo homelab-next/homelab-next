@@ -30,7 +30,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
@@ -255,7 +255,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
@@ -479,7 +479,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
@@ -704,7 +704,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
@@ -928,7 +928,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
@@ -1153,7 +1153,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
@@ -1381,7 +1381,7 @@ argument_specs:
         type: str
         description: repository:tag@sha256:<digest> of the message broker image the worker takes its tasks
           from.
-        default: docker.io/library/rabbitmq:3.12.14@sha256:4dc5d5a5076f7c458b7f3468e2282f329a8911cc3c31c4ed4aefcedb27917da2
+        default: docker.io/library/rabbitmq:3.13.7@sha256:87178a0ee3e2f52980ba356d38646ed1056705ff2d5ff281f8965456eaa0c1e3
       dfir_iris_bind:
         type: str
         description: The guest's own IPv4 address the front is published on (never all interfaces).
