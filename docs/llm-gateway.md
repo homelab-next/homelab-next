@@ -1,6 +1,6 @@
 ---
 summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:8e938c3008dc63b4
+summary_of: outline:sha256:692fedad29067095
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -190,6 +190,44 @@ fresh `traceparent`; the caller's is never forwarded.
 
 **Rotation:** add the new kid beside the old one, restart, switch the minter, wait past the longest
 run, remove the old kid, restart. A token of a removed kid is `run_token_invalid`.
+
+## Run budgets
+
+A verified run is held to the budgets its token carries (ADR-0047 decisions 6 and 7): input
+tokens, output tokens, cost and the tool calls the model emits. A call without a verified token
+has no budget and is served as before.
+
+- **One count per trace.** All its calls, attempts and fallbacks spend it. A call reserves its
+  estimate at admission and is settled on the reply. An upstream error status costs nothing. A
+  reply that was thrown away for a fallback is charged its tokens but not its tool calls: the run
+  never receives them and cannot execute them.
+- **Refusal.** 403 `run_budget_exhausted`, naming `budget` (`input_tokens`, `output_tokens`,
+  `cost_usd` or `tool_calls`), `limit` and `used`. Never 429: waiting does not help. Every model
+  call of a run carries `X-HNX-Budget-Remaining`, for example
+  `input_tokens=900, output_tokens=64, tool_calls=3, cost_usd=1.25` (cost only with a cost budget).
+- **Overshoot.** With fewer than 4 tool calls left, `parallel_tool_calls: false` is sent, so a run
+  passes its tool budget by at most one reply for each call in flight. Further from the limit a
+  reply may hold several calls. Token counts can pass a limit by what one reply used beyond its
+  reservation.
+- **Output limit.** A call without `max_tokens` reserves the role's whole context. A verified run
+  with less room than that reserves what it has, outside the wrap-up reserve (inside it in
+  wrap-up), and sends it upstream as `max_tokens`, unless the smallest context window declared for
+  the role ends the reply before that.
+- **Unknown usage.** A reply without its final usage (a broken or abandoned stream, no `usage`)
+  is charged at least what it reserved.
+- **Calls in flight.** A call that only their reservations leave no room for is served in
+  wrap-up and takes no turn, or is refused with a message that says so.
+- **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
+  `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
+  (`finding.file`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
+  all. Their records say `budget_phase: wrap-up`. A call of another tool, or one too many, ends it
+  and is recorded `wrap_up_violation`, and the run is refused. Once the turns are taken, a call that
+  needs wrap-up is refused; a smaller one that fits outside the reserve is still served.
+- **The reserve** is `run_wrap_up_reserve_tokens` (4096), at most a quarter of each budget. A role without `cost_per_1k_tokens` costs nothing.
+- **The spec** may set `wrap_up_turns` (0 to 16) and `wrap_up_reserve_tokens` in `run_tokens`.
+- **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what
+  holds then. At most 65536 runs are held. When full, only runs whose token has expired are
+  forgotten; a new run is otherwise refused with a 503 `run_budget_unavailable`.
 
 ## The locality rule
 

@@ -71,6 +71,18 @@
       "format": "date",
       "pattern": "^(20[2-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})-[0-9]{2}-[0-9]{2}$(?!\\n)"
     },
+    "run_wrap_up_turns": {
+      "description": "optional: how many model calls of a run are served in wrap-up (ADR-0047 decision 7); 2 when absent. Rendered only for a spec with run_tokens that sets it",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16
+    },
+    "run_wrap_up_reserve_tokens": {
+      "description": "optional: the tokens a run's token budgets (and their cost) keep back for wrap-up; 4096 when absent. Rendered only for a spec with run_tokens that sets it",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1048576
+    },
     "conformance_only": {
       "description": "true only in a config rendered with the renderer's test-only option (a conformance run against a fake); the gateway refuses to start on it unless run in conformance mode on loopback, and a lab render never carries it (omitted when false)",
       "type": "boolean"

@@ -30,6 +30,7 @@ type anthropicMessage struct {
 type anthropicBlock struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+	Name string `json:"name,omitempty"` // of a reply's tool_use block; never sent
 }
 
 type anthropicUsage struct {
@@ -192,23 +193,35 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 		return failed("the reply is not a Messages reply")
 	}
 	var text strings.Builder
-	toolCalls := 0
+	var toolNames nameList // every tool_use block's name
+	toolUses := 0
 	for _, b := range m.Content {
 		switch b.Type {
 		case "text":
 			text.WriteString(b.Text)
 		case "tool_use":
-			toolCalls++
+			toolUses++
+			toolNames.append(b.Name)
 		}
 	}
 	u := m.Usage.tokens()
+	var given struct {
+		Usage struct {
+			In  *int `json:"input_tokens"`
+			Out *int `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(data, &given)
+	u.partial = given.Usage.In == nil || given.Usage.Out == nil
 	cl.markServed(w)
+	cl.emitted, cl.names = toolUses, toolNames.taken()
+	cl.replying(u)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": m.ID, "object": "chat.completion", "created": s.now().Unix(), "model": cl.alias,
 		"choices": []any{map[string]any{"index": 0, "finish_reason": finishReason(m.StopReason),
 			"message": map[string]any{"role": "assistant", "content": text.String()}}},
 		"usage": openAIUsageObject(u),
 	})
-	return result{answered: true, status: http.StatusOK, usage: u, toolCalls: toolCalls,
+	return result{answered: true, status: http.StatusOK, usage: u, toolCalls: toolUses,
 		lengthStop: lengthStop(finishReason(m.StopReason), strings.TrimSpace(text.String()) != "")}
 }

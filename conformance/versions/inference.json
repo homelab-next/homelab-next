@@ -1121,6 +1121,90 @@
       "surface": {
         "checks": [
           {
+            "id": "budget-counts-tool-calls",
+            "severity": "must",
+            "summary": "the tool calls a run's replies emit are counted, parallel and streamed ones included, and once they reach max_tool_calls the next call is served in wrap-up",
+            "requires": [
+              "gateway",
+              "run-budgets",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-exhausted-is-403",
+            "severity": "must",
+            "summary": "a call of a run that has spent a budget is a 403 run_budget_exhausted naming the budget, its limit and what was used, never a 429; every model call says what is left",
+            "requires": [
+              "gateway",
+              "run-budgets",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-parallel-tool-calls-off",
+            "severity": "must",
+            "summary": "with fewer than 4 tool calls left the inference server is sent parallel_tool_calls false, and not before",
+            "requires": [
+              "gateway",
+              "run-budgets",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-unverified-untouched",
+            "severity": "must",
+            "summary": "a call with no run token on an optional key has no budget: its tools and parallel_tool_calls reach the inference server as sent, and no reply names what is left",
+            "requires": [
+              "gateway",
+              "run-budgets",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-wrap-up-narrows-tools",
+            "severity": "must",
+            "summary": "a run out of tool calls is still served to file its finding, offered only the wrap-up tools with tool_choice auto and recorded so; after the wrap-up turns the call is refused",
+            "requires": [
+              "gateway",
+              "run-budgets",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "budget-wrap-up-violation",
+            "severity": "must",
+            "summary": "a wrap-up reply that calls another tool ends wrap-up: the turn is marked wrap_up_violation and the next call is refused",
+            "requires": [
+              "gateway",
+              "run-budgets",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "chat-echoes-requested-model",
             "severity": "must",
             "summary": "the reply names the model that was asked for",
@@ -1985,6 +2069,7 @@
           "anthropic-tools",
           "embeddings",
           "gateway",
+          "run-budgets",
           "streaming",
           "tlp-admit",
           "tlp-ceiling",
@@ -1998,7 +2083,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "946fbf807c8db1cf1a366ca4273c7b280d3e580e919d026e5ff560bee1b04266",
+          "suite_digest": "fb729b304461ad5615e190a85200db69ba05616cae12d46bca186c2d35c8e000",
           "closure": [
             "conformance.fakes.inference_target",
             "conformance.fakes.openai_server",

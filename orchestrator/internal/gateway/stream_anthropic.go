@@ -24,6 +24,7 @@ type anthropicEvent struct {
 	} `json:"delta"`
 	ContentBlock struct {
 		Type string `json:"type"`
+		Name string `json:"name"`
 	} `json:"content_block"`
 	Usage *struct {
 		OutputTokens int `json:"output_tokens"`
@@ -41,13 +42,15 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 		created          int64
 		usage            anthropicUsage
 		haveUsage        bool
+		lastUsage        bool // message_delta gave the output count
 		contentBytes     int
 		started, stopped bool // message_start and a stop_reason were read
 		why              string
 		done, gone       bool
 		stopReason       string
 		answered         bool
-		toolCalls        int
+		toolNames        nameList
+		toolUses         int
 	)
 	chunk := func(delta map[string]any, finish any) []byte {
 		return mustJSON(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created,
@@ -88,7 +91,8 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 			gone = !r.hold(chunk(map[string]any{"role": "assistant", "content": ""}, nil))
 		case "content_block_start":
 			if ev.ContentBlock.Type == "tool_use" {
-				toolCalls++
+				toolUses++
+				toolNames.append(ev.ContentBlock.Name)
 			}
 		case "content_block_delta":
 			if ev.Delta.Type != "text_delta" || ev.Delta.Text == "" {
@@ -99,7 +103,7 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 			gone = !r.send(chunk(map[string]any{"content": ev.Delta.Text}, nil))
 		case "message_delta":
 			if ev.Usage != nil {
-				usage.OutputTokens = ev.Usage.OutputTokens
+				usage.OutputTokens, lastUsage = ev.Usage.OutputTokens, true
 			}
 			if ev.Delta.StopReason == "" {
 				continue
@@ -122,8 +126,10 @@ func (s *Server) relayAnthropicStream(w http.ResponseWriter, resp *http.Response
 	if !haveUsage {
 		u = estimateUsage(cl, contentBytes)
 	}
+	u.partial = !lastUsage || usage.InputTokens <= 0
+	cl.emitted, cl.names = toolUses, toolNames.taken()
 	res := r.end(why, gone || at.callerGone(), u)
 	res.lengthStop = lengthStop(finishReason(stopReason), answered)
-	res.toolCalls = toolCalls
+	res.toolCalls = toolUses
 	return res
 }

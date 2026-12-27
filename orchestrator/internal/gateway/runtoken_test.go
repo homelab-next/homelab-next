@@ -79,7 +79,7 @@ func (f *fixture) token(m mint) string {
 	now := f.clock.Now()
 	tok, err := trace.MintRunToken(key, trace.Claims{Audience: m.audience, KeyID: m.kid, KeyAlias: m.alias,
 		TraceID: m.traceID, RunID: "run-1", Profile: "profile:agent-a",
-		Budgets: trace.Budgets{MaxInputTokens: 1000, MaxOutputTokens: 1000, MaxRuntimeS: 600, MaxToolCalls: 5}},
+		Budgets: trace.Budgets{MaxInputTokens: 1_000_000, MaxOutputTokens: 1_000_000, MaxRuntimeS: 600, MaxToolCalls: 50}},
 		now, now.Add(m.deadline))
 	if err != nil {
 		f.t.Fatal(err)

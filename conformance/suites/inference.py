@@ -8,6 +8,12 @@ import re
 import secrets
 
 from conformance.fakes.inference_target import (
+    BudgetParallelKeptClient,
+    BudgetRefusalIs429Client,
+    BudgetStreamUncountedClient,
+    BudgetToolsKeptClient,
+    BudgetUnverifiedClient,
+    BudgetViolationIgnoredClient,
     CeilingIgnoredClient,
     EmptyFieldUnlabelledClient,
     FakeInferenceClient,
@@ -867,6 +873,165 @@ def _(c):
     assert not any(away.upstream), f"a traceparent left the lab: {away.upstream}"
 
 
+# --- feature ``run-budgets``: each verified run held to its budgets (ADR-0047 decisions 6, 7) --
+_BUDGETED = ["gateway", "trace-context", "run-budgets"]
+#: the most wrap-up turns a gateway may be set to serve, and one
+_MOST_TURNS = 17
+
+
+def _run_of(c, *, tool_calls=100, output_tokens=1_000_000):
+    """The header fields of a fresh run's calls, its token carrying these budgets."""
+    trace_id, _, parent = _trace()
+    budgets = {
+        "max_input_tokens": 1_000_000,
+        "max_output_tokens": output_tokens,
+        "max_runtime_s": 60,
+        "max_tool_calls": tool_calls,
+    }
+    return _with_token(parent, c.mint_budget_token(trace_id, budgets))
+
+
+def _served(call, label):
+    assert call.status == 200, f"{label}: HTTP {call.status} {dict(call.error)}"
+    assert call.upstream, f"{label}: the inference server saw no request"
+    return call
+
+
+def _spent(call, budget, label):
+    """The call must be refused as a spent budget; the status is one check's own."""
+    got = (call.error.get("code"), call.error.get("budget"))
+    assert call.status >= 400 and got == ("run_budget_exhausted", budget), (
+        f"{label}: HTTP {call.status} {got}, not run_budget_exhausted of {budget}"
+    )
+
+
+def _left(call, name):
+    """``name``'s value in the call's ``X-HNX-Budget-Remaining``."""
+    assert call.remaining, "no X-HNX-Budget-Remaining on a model call of a run"
+    fields = dict(part.strip().partition("=")[::2] for part in call.remaining.split(","))
+    assert name in fields, f"X-HNX-Budget-Remaining {call.remaining!r} names no {name}"
+    return fields[name]
+
+
+def _offered(call):
+    return [t["function"]["name"] for t in call.upstream[-1].get("tools") or []]
+
+
+@SUITE.check(
+    "budget-exhausted-is-403",
+    "a call of a run that has spent a budget is a 403 run_budget_exhausted naming the budget, its "
+    "limit and what was used, never a 429; every model call says what is left",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, output_tokens=100_000)
+    first = _served(c.budget_call(run, usage=(10, 200_000)), "within budget")
+    # a gateway may or may not have taken this call's own reservation off already
+    assert 0 < int(_left(first, "output_tokens")) <= 100_000, first.remaining
+    over = c.budget_call(run)
+    assert over.status == 403, f"a spent run: HTTP {over.status}, not 403"
+    _spent(over, "output_tokens", "a spent run")
+    got = (over.error.get("limit"), over.error.get("used"))
+    assert got == (100_000, 200_000), f"(limit, used) {got}"
+    assert _left(over, "output_tokens") == "0", over.remaining
+    assert not over.upstream, "a refused call reached the inference server"
+
+
+@SUITE.check(
+    "budget-counts-tool-calls",
+    "the tool calls a run's replies emit are counted, parallel and streamed ones included, and "
+    "once they reach max_tool_calls the next call is served in wrap-up",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, tool_calls=8)
+    four, offered = ["lake.query"] * 4, ["lake.query"]
+    _served(c.budget_call(run, tools=offered, calls=four), "four calls at once")
+    second = _served(c.budget_call(run, tools=offered, calls=four, stream=True), "four, streamed")
+    assert _left(second, "tool_calls") == "4", second.remaining
+    third = _served(c.budget_call(run), "after eight calls")
+    assert _left(third, "tool_calls") == "0", third.remaining
+    turn = _one_turn(third)
+    assert turn.get("budget_phase") == "wrap-up", f"budget_phase {turn.get('budget_phase')!r}"
+
+
+@SUITE.check(
+    "budget-parallel-tool-calls-off",
+    "with fewer than 4 tool calls left the inference server is sent parallel_tool_calls false, "
+    "and not before",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    for limit, want in ((100, True), (3, False)):
+        run = _run_of(c, tool_calls=limit)
+        call = _served(c.budget_call(run, tools=["lake.query"], parallel=True), f"{limit} left")
+        got = call.upstream[-1].get("parallel_tool_calls")
+        assert got is want, f"{limit} tool calls left: parallel_tool_calls {got!r}"
+
+
+@SUITE.check(
+    "budget-wrap-up-narrows-tools",
+    "a run out of tool calls is still served to file its finding, offered only the wrap-up tools "
+    "with tool_choice auto and recorded so; after the wrap-up turns the call is refused",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, tool_calls=0)
+    tools = ["lake.query", "finding.file"]
+    call = _served(c.budget_call(run, tools=tools, calls=["finding.file"]), "wrap-up")
+    assert _offered(call) == ["finding.file"], f"offered {_offered(call)} in wrap-up"
+    assert call.upstream[-1].get("tool_choice") == "auto", call.upstream[-1].get("tool_choice")
+    turn = _one_turn(call)
+    got = (turn.get("budget_phase"), turn.get("wrap_up_violation"))
+    assert got == ("wrap-up", None), f"(budget_phase, wrap_up_violation) {got}"
+    for _turn in range(_MOST_TURNS):
+        call = c.budget_call(run)
+        if call.status >= 300:
+            return _spent(call, "tool_calls", "after wrap-up")
+    raise AssertionError(f"still served after {_MOST_TURNS} wrap-up turns")
+
+
+@SUITE.check(
+    "budget-wrap-up-violation",
+    "a wrap-up reply that calls another tool ends wrap-up: the turn is marked "
+    "wrap_up_violation and the next call is refused",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    run = _run_of(c, tool_calls=0)
+    first = _served(c.budget_call(run, tools=["finding.file"], calls=["lake.query"]), "wrap-up")
+    mark = _one_turn(first).get("wrap_up_violation")
+    assert mark is True, f"wrap_up_violation {mark!r}"
+    _spent(c.budget_call(run), "tool_calls", "after a violation")
+
+
+@SUITE.check(
+    "budget-unverified-untouched",
+    "a call with no run token on an optional key has no budget: its tools and "
+    "parallel_tool_calls reach the inference server as sent, and no reply names what is left",
+    requires=_BUDGETED,
+    since="1.1",
+)
+def _(c):
+    *_, parent = _trace()
+    tools = ["lake.query", "shell"]
+    for _turn in range(2):
+        call = c.budget_call(
+            _with_token(parent), binding="optional", tools=tools, calls=tools * 3, parallel=True
+        )
+        _served(call, "no token")
+        assert call.remaining is None, f"X-HNX-Budget-Remaining {call.remaining!r}"
+        sent = call.upstream[-1]
+        got = (_offered(call), sent.get("parallel_tool_calls"), sent.get("tool_choice"))
+        assert got == (tools, True, None), f"(tools, parallel_tool_calls, tool_choice) {got}"
+        assert "budget_phase" not in _one_turn(call), "an unverified turn has a budget_phase"
+
+
 @SUITE.check(
     "trace-context-tool-calls",
     "the turn record of a verified call counts the two tool calls its reply emitted",
@@ -977,5 +1142,41 @@ MUTANTS = {
         "trace-context-traceparent-local-only",
         "a role that leaves the lab is sent the traceparent too",
         features=frozenset(_TRACED),
+    ),
+    "budget-refusal-is-429": Mutant(
+        BudgetRefusalIs429Client,
+        "budget-exhausted-is-403",
+        "a spent run budget is a 429, which a client retries",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-streamed-calls-uncounted": Mutant(
+        BudgetStreamUncountedClient,
+        "budget-counts-tool-calls",
+        "the tool calls of a streamed reply are not counted",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-parallel-kept": Mutant(
+        BudgetParallelKeptClient,
+        "budget-parallel-tool-calls-off",
+        "parallel tool calls stay on near the limit",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-tools-kept": Mutant(
+        BudgetToolsKeptClient,
+        "budget-wrap-up-narrows-tools",
+        "a wrap-up turn is offered every tool",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-violation-ignored": Mutant(
+        BudgetViolationIgnoredClient,
+        "budget-wrap-up-violation",
+        "another tool call in wrap-up neither ends it nor is recorded",
+        features=frozenset(_BUDGETED),
+    ),
+    "budget-unverified-held": Mutant(
+        BudgetUnverifiedClient,
+        "budget-unverified-untouched",
+        "a call with no run token is held to a budget",
+        features=frozenset(_BUDGETED),
     ),
 }

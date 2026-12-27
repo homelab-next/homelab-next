@@ -151,6 +151,24 @@ def _tool_turn(req: dict) -> str | None:
     return str((first.get("function") or first).get("name") or "tool")
 
 
+#: what a test writes in a chat prompt to direct the reply: ``[fake-calls:a,b]`` answers with a
+#: tool call of each name (whatever tools were offered), ``[fake-usage:in,out]`` reports those
+_DIRECTION = re.compile(r"\[fake-(calls|usage):([^\]\s]*)\]")
+
+
+def directions(req: dict) -> tuple[tuple[str, ...], tuple[int, int] | None]:
+    """``(tool names, (input, output) tokens or None)`` of the last user message's directions."""
+    msgs = req.get("messages") or []
+    last = next((str(m.get("content", "")) for m in reversed(msgs) if m.get("role") == "user"), "")
+    found = dict(_DIRECTION.findall(last))
+    calls = tuple(n for n in found.get("calls", "").split(",") if n)
+    used = found.get("usage", "").split(",")
+    if TWO_TOOL_CALLS in last:
+        calls = ("lookup", "lookup")
+    ok = len(used) == 2 and all(v.isascii() and v.isdigit() and len(v) < 16 for v in used)
+    return calls, (int(used[0]), int(used[1])) if ok else None
+
+
 class FakeOpenAIServer:
     #: Messages-route behaviour a test subclass breaks on purpose (the conformance mutants)
     messages_stop_reason = "end_turn"
@@ -272,6 +290,13 @@ class FakeOpenAIServer:
         header fields (``headers.get_all(name)``).  The server itself admits everything."""
         return None
 
+    def account(self, headers: Any, path: str, req: dict) -> tuple[tuple[int, dict] | None, dict]:
+        """``(refusal, reply header fields)`` of an admitted chat call: a hook for a subclass that
+        models a gateway's per-run budgets.  It may change ``req``, which is what the inference
+        server behind the gateway would receive; a refusal is ``(status, error object)``.  The
+        server itself keeps none."""
+        return None, {}
+
     def _find_fault(self, path: str, model: str | None) -> Fault | None:
         with self._lock:
             for f in self.faults:
@@ -291,10 +316,15 @@ class FakeOpenAIServer:
             def _send(self, status: int, body: Any, raw: bytes | None = None) -> None:
                 data = raw if raw is not None else json.dumps(body).encode("utf-8")
                 self.send_response(status)
+                self._send_extra()
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            def _send_extra(self) -> None:
+                for name, value in self.extra.items():
+                    self.send_header(name, value)
 
             def _on_messages(self) -> bool:
                 return self.path.split("?")[0].startswith("/v1/messages")
@@ -319,6 +349,7 @@ class FakeOpenAIServer:
                 self._send(status, {"error": {"message": message, "type": etype}})
 
             def do_GET(self) -> None:
+                self.extra = {}
                 path = self.path.split("?")[0]
                 server.requests.append({"method": "GET", "path": path})
                 if server.latency_ms:
@@ -341,12 +372,12 @@ class FakeOpenAIServer:
                             entry["max_model_len"] = server.context_of(m)
                         data.append(entry)
                     self._send(200, {"object": "list", "data": data})
-                elif path == "/_fake/traceparents":
-                    # what each POST whose body holds ``marker`` carried: for a check of a
-                    # gateway in front of this server (ADR-0047)
+                elif path in ("/_fake/traceparents", "/_fake/requests"):
+                    # what each POST whose body holds ``marker`` carried (its traceparent, or the
+                    # body itself): for a check of a gateway in front of this server (ADR-0047)
                     marker = self.path.partition("?marker=")[2]
                     seen = [
-                        r.get("traceparent", [])
+                        r.get("traceparent", []) if path == "/_fake/traceparents" else r["body"]
                         for r in list(server.requests)
                         if marker and r["method"] == "POST" and marker in json.dumps(r["body"])
                     ]
@@ -399,6 +430,7 @@ class FakeOpenAIServer:
                 return False
 
             def do_POST(self) -> None:
+                self.extra = {}
                 path = self.path.split("?")[0]
                 raw = (self.headers.get("Content-Length") or "0").strip()
                 # str.isdigit() alone accepts "²", which int() refuses
@@ -503,39 +535,37 @@ class FakeOpenAIServer:
                         },
                     )
                     return
+                refusal, self.extra = server.account(self.headers, path, req)
+                if refusal:
+                    self._send(refusal[0], {"error": refusal[1]})
+                    return
                 msgs = req.get("messages") or []
                 last_user = next(
                     (str(m.get("content", "")) for m in reversed(msgs) if m.get("role") == "user"),
                     "",
                 )
                 text, lp = server.reply_for(last_user, req)
-                tool = _tool_turn(req)
+                calls, used = directions(req)
+                if not calls and (first := _tool_turn(req)):
+                    calls = (first,)
                 if req.get("stream"):
-                    self._stream(model, text, tool)
+                    self._stream(model, text, calls)
                     return
                 choice: dict[str, Any] = {
                     "index": 0,
                     "message": {"role": "assistant", "content": text},
                     "finish_reason": "stop",
                 }
-                if tool:
-                    call = {
-                        "id": "call_fake_1",
-                        "type": "function",
-                        "function": {"name": tool, "arguments": json.dumps(TOOL_ARGUMENTS)},
-                    }
-                    choice["message"] = {"role": "assistant", "content": None, "tool_calls": [call]}
-                    choice["finish_reason"] = "tool_calls"
-                if TWO_TOOL_CALLS in last_user:
-                    calls = [
+                if calls:
+                    made = [
                         {
-                            "id": f"call_fake_{n}",
+                            "id": f"call_fake_{i}",
                             "type": "function",
-                            "function": {"name": "lookup", "arguments": "{}"},
+                            "function": {"name": n, "arguments": json.dumps(TOOL_ARGUMENTS)},
                         }
-                        for n in (1, 2)
+                        for i, n in enumerate(calls, 1)
                     ]
-                    choice["message"] = {"role": "assistant", "content": None, "tool_calls": calls}
+                    choice["message"] = {"role": "assistant", "content": None, "tool_calls": made}
                     choice["finish_reason"] = "tool_calls"
                 if req.get("logprobs") and lp is not None:
                     toks = text.split() or [text]
@@ -549,7 +579,13 @@ class FakeOpenAIServer:
                         "object": "chat.completion",
                         "model": model,
                         "choices": [choice],
-                        "usage": _usage(last_user, text),
+                        "usage": _usage(last_user, text)
+                        if used is None
+                        else {
+                            "prompt_tokens": used[0],
+                            "completion_tokens": used[1],
+                            "total_tokens": sum(used),
+                        },
                     },
                 )
 
@@ -626,25 +662,26 @@ class FakeOpenAIServer:
                 emit({"type": "message_stop"})
                 self.close_connection = True
 
-            def _stream(self, model: str, text: str, tool: str | None = None) -> None:
+            def _stream(self, model: str, text: str, calls: tuple[str, ...] = ()) -> None:
                 self.send_response(200)
+                self._send_extra()
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Connection", "close")
                 self.end_headers()
-                if tool:
-                    args = json.dumps(TOOL_ARGUMENTS)
-                    first = {"index": 0, "id": "call_fake_1", "type": "function",
-                             "function": {"name": tool, "arguments": ""}}  # fmt: skip
+                args = json.dumps(TOOL_ARGUMENTS)
+                for i, name in enumerate(calls):
+                    first = {"index": i, "id": f"call_fake_{i + 1}", "type": "function",
+                             "function": {"name": name, "arguments": ""}}  # fmt: skip
                     for part in (
                         first,
-                        *({"index": 0, "function": {"arguments": a}} for a in (args[:6], args[6:])),
+                        *({"index": i, "function": {"arguments": a}} for a in (args[:6], args[6:])),
                     ):
                         ch = {"choices": [{"index": 0, "delta": {"tool_calls": [part]}}]}
                         self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode())
-                for piece in [] if tool else text.split(" ") or [text]:
+                for piece in [] if calls else text.split(" ") or [text]:
                     ch = {"choices": [{"index": 0, "delta": {"content": piece + " "}}]}
                     self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode())
-                stop = "tool_calls" if tool else "stop"
+                stop = "tool_calls" if calls else "stop"
                 done = {"choices": [{"index": 0, "delta": {}, "finish_reason": stop}]}
                 self.wfile.write(f"data: {json.dumps(done)}\n\ndata: [DONE]\n\n".encode())
                 self.close_connection = True

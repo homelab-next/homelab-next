@@ -9,10 +9,16 @@ import secrets
 import time
 from collections.abc import Collection, Mapping
 from dataclasses import replace
-from typing import ClassVar
+from typing import Any, ClassVar
 
-from conformance.fakes.openai_server import FakeOpenAIServer, Rule, label_rule
-from conformance.protocols.inference import TURN_FIELDS, TWO_TOOL_CALLS, TracedCall
+from conformance.fakes.openai_server import FakeOpenAIServer, Rule, directions, label_rule
+from conformance.protocols.inference import (
+    TURN_FIELDS,
+    TWO_TOOL_CALLS,
+    BudgetedCall,
+    TracedCall,
+    budget_request,
+)
 from homelabnext import tlp
 from homelabnext.conform.adapters.anthropic_messages import MessagesClient
 from homelabnext.conform.adapters.openai_classifier import OpenAIClassifier
@@ -80,6 +86,13 @@ class TlpGatewayServer(FakeOpenAIServer):
     binds_trace = True
     refuses_bad_optional = True
     local_only = True
+    #: what the run budget mutants change (ADR-0047 decisions 6 and 7)
+    refusal_status = 403
+    counts_streamed = True
+    stops_parallel = True
+    narrows = True
+    marks_violation = True
+    budgets_unverified = False
     counts_tool_calls = True
 
     def __init__(
@@ -94,6 +107,8 @@ class TlpGatewayServer(FakeOpenAIServer):
         self.key_ceilings = dict(KEY_CEILINGS if key_ceilings is None else key_ceilings)
         self.turn_log: list[dict] = []
         self.upstream_log: list[tuple[str, ...]] = []
+        #: what each run has spent, by trace id
+        self.runs: dict[str, dict[str, Any]] = {}
 
     def judge(self, fields: list[str], leaves: bool, sender: tlp.Label) -> tlp.Label:
         label = tlp.read(fields[0]) if len(fields) == 1 else tlp.Label.RED
@@ -164,6 +179,70 @@ class TlpGatewayServer(FakeOpenAIServer):
             return refused
         return {**unverified, "trace_verified": self.records_verified}
 
+    def account(self, headers, path, req):
+        """The run budgets of a chat call of a run key, as the lab's gateway holds them; the turn
+        record is the one :meth:`gate` just added."""
+        token = (headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+        if path != "/v1/chat/completions" or token not in (k for k, _ in RUN_KEYS.values()):
+            return None, {}
+        row = self.turn_log[-1]
+        if row["trace_verified"]:
+            payload = headers.get(RUN_TOKEN_HEADER).split(".")[1]
+            budgets = json.loads(base64.urlsafe_b64decode(payload + "=="))["budgets"]
+        elif self.budgets_unverified:
+            budgets = dict.fromkeys(("max_input_tokens", "max_output_tokens"), 1 << 30)
+            budgets["max_tool_calls"] = 0
+        else:
+            return None, {}
+        run = self.runs.setdefault(
+            row["trace_id"], {"in": 0, "out": 0, "calls": 0, "turns": 0, "closed": False}
+        )
+        allowed = budgets.get("wrap_up_tools", ["finding.file", "recall.ack"])
+        wrap = run["calls"] >= budgets["max_tool_calls"]
+        over = next(
+            (
+                (name, budgets[f"max_{name}"], run[key])
+                for name, key, asked in (
+                    ("input_tokens", "in", 1),
+                    ("output_tokens", "out", req.get("max_tokens") or 0),
+                )
+                if run[key] + asked > budgets[f"max_{name}"]
+            ),
+            None,
+        )
+        left = (
+            f"input_tokens={max(budgets['max_input_tokens'] - run['in'], 0)}, "
+            f"output_tokens={max(budgets['max_output_tokens'] - run['out'], 0)}, "
+            f"tool_calls={max(budgets['max_tool_calls'] - run['calls'], 0)}"
+        )
+        fields = {"X-HNX-Budget-Remaining": left}
+        if over or run["closed"] or (wrap and run["turns"] >= 2):
+            name, limit, used = over or ("tool_calls", budgets["max_tool_calls"], run["calls"])
+            row["status"] = "failure"
+            return (self.refusal_status, {
+                "message": f"run_budget_exhausted: budget {name}, limit {limit}, used {used}",
+                "type": "permission_error", "code": "run_budget_exhausted",
+                "budget": name, "limit": limit, "used": used,
+            }), fields  # fmt: skip
+        calls, used_tokens = directions(req)
+        tools = req.get("tools")
+        if wrap:
+            run["turns"] += 1
+            row["budget_phase"] = "wrap-up"
+            if tools and self.narrows:
+                req["tools"] = [t for t in tools if t["function"]["name"] in allowed]
+                req["tool_choice"] = "auto"
+            if self.marks_violation and any(n not in allowed for n in calls):
+                run["closed"] = row["wrap_up_violation"] = True
+        elif tools and self.stops_parallel and budgets["max_tool_calls"] - run["calls"] < 4:
+            req["parallel_tool_calls"] = False
+        used_in, used_out = used_tokens or (1, 1)
+        run["in"] += used_in
+        run["out"] += used_out
+        if self.counts_streamed or not req.get("stream"):
+            run["calls"] += len(calls)
+        return None, fields
+
     def record(self, trace: dict, headers, leaves: bool) -> None:
         sent: tuple[str, ...] = ()
         verified = trace["trace_verified"] or not self.records_verified
@@ -222,7 +301,7 @@ class FakeInferenceClient(OpenAICompat):
             auth=lambda: f"Bearer {GATEWAY_KEY}",
             features=(
                 "embeddings", "streaming", "gateway", "tlp-ceiling", "tlp-admit", "turn-records",
-                "anthropic-messages", "anthropic-tools", "trace-context",
+                "anthropic-messages", "anthropic-tools", "trace-context", "run-budgets",
             ),
         )  # fmt: skip
         self.model = MODEL
@@ -267,8 +346,41 @@ class FakeInferenceClient(OpenAICompat):
             tuple(self.server.upstream_log[upstream:]), tuple(self.server.turn_log[turns:])
         )
 
+    def budget_call(self, fields, *, binding: str = "required", **request) -> BudgetedCall:
+        client = self.with_key(RUN_KEYS[binding][0])
+        tag = f"run-budget-{secrets.token_hex(8)}"
+        turns = len(self.server.turn_log)
+        status, headers, raw = client.post_fields(
+            "/v1/chat/completions",
+            budget_request(MODEL, tag, **request),
+            [*fields, ("X-HNX-Tag", tag)],
+        )
+        upstream = [
+            r["body"] for r in list(self.server.requests) if tag in json.dumps(r.get("body"))
+        ]
+        error = json.loads(raw)["error"] if status >= 300 else {}
+        return BudgetedCall(
+            status,
+            error,
+            headers.get("X-HNX-Budget-Remaining"),
+            () if error else tuple(upstream),
+            tuple(self.server.turn_log[turns:]),
+        )
+
+    def mint_budget_token(self, trace_id: str, budgets) -> str:
+        return self._mint("required", trace_id, budgets, time.time())
+
     def mint_token(self, binding: str, trace_id: str, *, expired: bool = False) -> str:
         now = time.time() - (3600 if expired else 0)
+        budgets = {
+            "max_input_tokens": 100_000,
+            "max_output_tokens": 100_000,
+            "max_runtime_s": 60,
+            "max_tool_calls": 50,
+        }
+        return self._mint(binding, trace_id, budgets, now)
+
+    def _mint(self, binding: str, trace_id: str, budgets, now: float) -> str:
         return mint_run_token(
             key=RUN_KEY,
             kid=RUN_KID,
@@ -276,12 +388,7 @@ class FakeInferenceClient(OpenAICompat):
             trace_id=trace_id,
             run_id="run-conformance",
             profile="profile:conformance",
-            budgets={
-                "max_input_tokens": 1000,
-                "max_output_tokens": 1000,
-                "max_runtime_s": 60,
-                "max_tool_calls": 5,
-            },
+            budgets=dict(budgets),
             deadline=now + 60,
             now=now,
             key_alias=RUN_KEYS[binding][1],
@@ -450,4 +557,10 @@ TraceFirstTokenClient = _trace_mutant("TraceFirstToken", refuses_twice=False)
 TraceAnyTraceClient = _trace_mutant("TraceAnyTrace", binds_trace=False)
 TraceLenientOptionalClient = _trace_mutant("TraceLenientOptional", refuses_bad_optional=False)
 TraceLeakingClient = _trace_mutant("TraceLeaking", local_only=False)
+BudgetRefusalIs429Client = _trace_mutant("BudgetRefusalIs429", refusal_status=429)
+BudgetStreamUncountedClient = _trace_mutant("BudgetStreamUncounted", counts_streamed=False)
+BudgetParallelKeptClient = _trace_mutant("BudgetParallelKept", stops_parallel=False)
+BudgetToolsKeptClient = _trace_mutant("BudgetToolsKept", narrows=False)
+BudgetViolationIgnoredClient = _trace_mutant("BudgetViolationIgnored", marks_violation=False)
+BudgetUnverifiedClient = _trace_mutant("BudgetUnverified", budgets_unverified=True)
 TraceNoToolCountClient = _trace_mutant("TraceNoToolCount", counts_tool_calls=False)

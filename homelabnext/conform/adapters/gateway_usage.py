@@ -350,6 +350,11 @@ def _trace(rec: Mapping[str, Any]) -> dict[str, Any]:
         out[key] = v if ok and set(v) != {"0"} else None
     out["trace_verified"] = rec.get("trace_verified") is True and out["trace_id"] is not None
     out["tool_calls"] = count(rec.get("tool_calls"))
+    # a run budget's marks, each only when it applies (ADR-0047 decision 7)
+    if rec.get("budget_phase") == "wrap-up":
+        out["budget_phase"] = "wrap-up"
+    if rec.get("wrap_up_violation") is True:
+        out["wrap_up_violation"] = True
     return out
 
 

@@ -1825,11 +1825,28 @@ def test_the_binding_of_a_profile_key_is_the_one_the_spec_states(tmp_path, bindi
     assert gw.audit(gw.render(spec), spec) == []
 
 
+def test_the_wrap_up_settings_are_rendered_only_when_the_spec_sets_them(tmp_path):
+    plain, _ = keys_of(run_token_spec(tmp_path))
+    assert not {"run_wrap_up_turns", "run_wrap_up_reserve_tokens"} & set(plain)
+    path = run_token_spec(tmp_path, {**RUN_TOKENS, "wrap_up_turns": 3, "wrap_up_reserve_tokens": 0})
+    doc, _ = keys_of(path)
+    assert (doc["run_wrap_up_turns"], doc["run_wrap_up_reserve_tokens"]) == (3, 0)
+    spec = gw.load_spec(path)
+    assert gw.audit(gw.render(spec), spec) == []
+    files = dict(gw.render(spec))
+    files[gw.NEUTRAL] = json.dumps({**doc, "run_wrap_up_turns": 16})
+    del files[gw.NEUTRAL_MARKER]
+    assert [p for p in gw.audit(files, spec) if "run_wrap_up_turns" in p]
+
+
 @pytest.mark.parametrize(
     "over, words",
     [
         ({"run_tokens": {"keys": RUN_TOKENS["keys"], "required_from": "2099-12-31"}}, "all three"),
         ({"run_tokens": {**RUN_TOKENS, "profile_keys": "yes"}}, "required or optional"),
+        ({"run_tokens": {**RUN_TOKENS, "wrap_up_turns": 17}}, "from 0 to 16"),
+        ({"run_tokens": {**RUN_TOKENS, "wrap_up_reserve_tokens": True}}, "from 0 to 1048576"),
+        ({"run_tokens": {**RUN_TOKENS, "wrap_up": 1}}, "all three"),
         ({"run_tokens": {**RUN_TOKENS, "required_from": "2099-02-30"}}, "must be a date"),
         ({"run_tokens": {**RUN_TOKENS, "keys": {}}}, "one kid, or two"),
         ({"run_tokens": None}, "all three"),

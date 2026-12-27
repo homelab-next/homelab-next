@@ -49,7 +49,13 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		// no deployment could take the request: that is the caller's error, not the upstream's
 		e = cl.unsupported
 	}
+	if cl.hold != nil {
+		if spent := cl.runs.refusalAfter(cl.hold); spent != nil {
+			e = spent
+		}
+	}
 	cl.status, cl.errorCode, cl.upstreamEr = e.status, e.code, cl.streamEr
+	cl.unserved()
 	e.write(w)
 }
 
@@ -138,6 +144,15 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	if r.Context().Err() != nil {
 		return false
 	}
+	if cl.hold != nil {
+		cl.price = s.price(role.alias)
+		in, out := s.attemptParts(cl, role)
+		if !cl.runs.cover(cl.hold, spendOf(in, out, cl.price), cl.price) {
+			s.log.Info("deployment skipped: run budget", "request_id", cl.id, "deployment", d.ID)
+			return false
+		}
+		cl.emitted, cl.names = 0, nil
+	}
 	d.inflight.Add(1)
 	res := s.attempt(w, r, cl, d)
 	d.inflight.Add(-1)
@@ -148,9 +163,16 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	}
 	if res.upstreamOK && (!res.answered || res.code == errOverloaded.code) {
 		// the reply was discarded: charge the attempt what it reserved (settled in record)
-		tokens := s.estimate(cl, role)
+		in, out := s.attemptParts(cl, role)
+		tokens := in + out
 		if res.hungUp {
 			tokens = res.usage.total()
+			if cl.hold != nil {
+				in, out = cl.hold.charge(res.usage)
+			}
+		}
+		if cl.hold != nil {
+			cl.runs.charge(cl.hold, spendOf(in, out, cl.price))
 		}
 		cl.discarded = append(cl.discarded, spent{role: role.alias, tokens: tokens})
 	}

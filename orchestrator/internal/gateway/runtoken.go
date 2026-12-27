@@ -18,7 +18,8 @@ import (
 // optional is held to the token of a run, checked after authentication and before the in-flight
 // cap and the body. A key without one (and the admin and telemetry keys) is not looked at: its
 // calls, headers and records are what they are without run tokens at all. Neither the token nor
-// its claims go into a log, an error, a record or an upstream request.
+// its claims go into a log, an error, a record or an upstream request (the run's budget limits
+// are named to the run itself, runbudget.go).
 
 // The values of a key's run_binding.
 const (
@@ -45,6 +46,9 @@ type runTrace struct {
 	TraceID, ParentSpanID, SpanID string
 	Flags                         byte
 	Verified                      bool
+	// what a verified token says of the run's budget (runbudget.go)
+	Budgets trace.Budgets
+	Expires time.Time
 }
 
 // traceparent is the gateway's own, for a verified trace; "" otherwise.
@@ -85,7 +89,7 @@ func (s *Server) admitRun(c *caller, h http.Header) (*runTrace, *apiError) {
 	case len(tokens) > 1:
 		return nil, errRunInvalid
 	default:
-		_, err := trace.VerifyRunToken(tokens[0], trace.Verification{Keys: s.secrets.runKeys,
+		claims, err := trace.VerifyRunToken(tokens[0], trace.Verification{Keys: s.secrets.runKeys,
 			Audience: trace.AudienceGateway, Now: now, TraceID: parent.TraceID, KeyAlias: c.key.Alias})
 		if err != nil {
 			var refusal *trace.Error
@@ -95,6 +99,7 @@ func (s *Server) admitRun(c *caller, h http.Header) (*runTrace, *apiError) {
 			return nil, errRunInvalid
 		}
 		t.Verified = true
+		t.Budgets, t.Expires = claims.Budgets, time.Unix(claims.Expires, 0)
 	}
 	if t.TraceID != "" {
 		// a failed read of the random source leaves the call without a span, never refused
@@ -173,8 +178,17 @@ func (s *Server) logRunRefusals(lines []refusalLine) {
 	}
 }
 
-// LogPendingRefusals writes the run-token refusals counted and not yet logged; for a shutdown.
-func (s *Server) LogPendingRefusals() { s.logRunRefusals(s.runRefusals.rest()) }
+func (s *Server) logRunsFull(lines []refusalLine) {
+	for _, l := range lines {
+		s.log.Warn("calls refused: the run budget store is full", "key", l.key, "code", l.code, "refused", l.n)
+	}
+}
+
+// LogPendingRefusals writes the run refusals counted and not yet logged; for a shutdown.
+func (s *Server) LogPendingRefusals() {
+	s.logRunRefusals(s.runRefusals.rest())
+	s.logRunsFull(s.runsFull.rest())
+}
 
 // admitRunOrRefuse is admitRun with the refusal written and logged.
 func (s *Server) admitRunOrRefuse(w http.ResponseWriter, r *http.Request, c *caller) (*runTrace, bool) {

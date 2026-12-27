@@ -174,6 +174,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		excerpt := uerr.excerpt(s.secrets.upstreamKey(d))
 		s.log.Warn("upstream rejected the request", "request_id", cl.id, "deployment", d.ID,
 			"upstream_status", st, "upstream_error", excerpt)
+		cl.unserved() // an upstream error status costs nothing
 		e.write(w)
 		return result{answered: true, status: st, code: e.code, upstreamErr: excerpt}
 	case st < 200 || st >= 300:
@@ -201,6 +202,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 	case errors.Is(rerr, errOverBudget):
 		// the gateway is holding as many reply bytes as it may: the caller is told so, at once
 		s.log.Warn("reply refused: the in-flight reply budget is spent", "request_id", cl.id, "deployment", d.ID)
+		cl.unserved() // the discarded reply is charged by the caller of this attempt
 		errOverloaded.write(w)
 		return result{answered: true, status: errOverloaded.status, code: errOverloaded.code}
 	case rerr != nil:
@@ -288,14 +290,17 @@ func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
 	if !ok {
 		u = estimateUsage(cl, replyContentBytes(last(data, vals["choices"])))
 	}
-	toolCalls := 0
-	if cl.run != nil { // only a bound call's record says how many
-		toolCalls = replyToolCalls(last(data, vals["choices"]))
-	}
 	cl.markServed(w)
+	if cl.run != nil { // only a bound call's record says how many
+		cl.emitted = replyToolCalls(last(data, vals["choices"]))
+	}
+	if cl.wrapping() {
+		cl.names = replyToolNames(last(data, vals["choices"]))
+	}
+	cl.replying(u)
 	writeParts(w, http.StatusOK, replaceValues(data, vals["model"], open, "model", mustJSON(cl.alias))...)
 	return result{answered: true, status: http.StatusOK, usage: u,
-		lengthStop: replyLengthStop(last(data, vals["choices"])), toolCalls: toolCalls}
+		lengthStop: replyLengthStop(last(data, vals["choices"])), toolCalls: cl.emitted}
 }
 
 // relayDecisionReply returns a decision backend's reply unchanged (it names no model: there is
@@ -319,6 +324,7 @@ func relayDecisionReply(w http.ResponseWriter, data []byte, cl *call) result {
 		}
 	}
 	cl.markServed(w)
+	cl.replying(u)
 	writeParts(w, http.StatusOK, data)
 	return result{answered: true, status: http.StatusOK, usage: u}
 }

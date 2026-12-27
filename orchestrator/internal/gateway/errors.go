@@ -17,15 +17,18 @@ type apiError struct {
 	typ        string
 	code       string
 	retryAfter time.Duration
+	extra      map[string]any // further members of the error object (a run budget's names and counts)
 }
 
 func (e *apiError) write(w http.ResponseWriter) {
 	if e.retryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retrySeconds(e.retryAfter)))
 	}
-	writeJSON(w, e.status, map[string]any{
-		"error": map[string]any{"message": e.message, "type": e.typ, "code": e.code},
-	})
+	body := map[string]any{"message": e.message, "type": e.typ, "code": e.code}
+	for k, v := range e.extra {
+		body[k] = v
+	}
+	writeJSON(w, e.status, map[string]any{"error": body})
 }
 
 func retrySeconds(d time.Duration) int {

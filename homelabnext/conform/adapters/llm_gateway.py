@@ -54,11 +54,17 @@ import secrets
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from conformance.protocols.inference import TWO_TOOL_CALLS, TracedCall
+from conformance.protocols.inference import (
+    TWO_TOOL_CALLS,
+    BudgetedCall,
+    TracedCall,
+    budget_request,
+)
 from homelabnext._http import safe_urlopen
 from homelabnext.orchestration.trace import AUDIENCE_GATEWAY, mint_run_token
 from homelabnext.registry.model import secret_env_name
@@ -80,6 +86,26 @@ class RunKeys:
     kid: str
     callers: dict[str, tuple[str, str]]  # binding -> (key variable, alias)
     upstream_url: str
+
+
+#: the budgets of the run tokens the trace-context checks mint: nothing they do reaches one
+TRACE_BUDGETS = {
+    "max_input_tokens": 100_000,
+    "max_output_tokens": 100_000,
+    "max_runtime_s": 60,
+    "max_tool_calls": 50,
+}
+
+
+def error_object(status: int, raw: bytes) -> dict[str, Any]:
+    """The error object of a refusal's body, empty for a served reply or one without."""
+    if status < 300:
+        return {}
+    try:
+        error = json.loads(raw)["error"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return error if isinstance(error, dict) else {}
 
 
 class GatewayTarget(OpenAICompat):
@@ -243,33 +269,50 @@ class GatewayTarget(OpenAICompat):
             )
         return self._run
 
-    def mint_token(self, binding: str, trace_id: str, *, expired: bool = False) -> str:
+    def mint_budget_token(self, trace_id: str, budgets: Mapping[str, Any]) -> str:
+        return self._mint("required", trace_id, budgets, self._clock())
+
+    def _mint(self, binding, trace_id, budgets, now: float) -> str:
         run = self._runs()
-        now = self._clock() - (3600 if expired else 0)
         return mint_run_token(
             key=env_secret(run.signing_env)().encode(),
             kid=run.kid,
             aud=AUDIENCE_GATEWAY,
             trace_id=trace_id,
-            run_id=f"conform-{run_token()}",
+            run_id=f"conform-{run_token()}-{secrets.token_hex(4)}",
             profile="profile:conformance",
-            budgets={"max_input_tokens": 1000, "max_output_tokens": 1000, "max_runtime_s": 60,
-                     "max_tool_calls": 5},
+            budgets=dict(budgets),
             deadline=now + 60,
             now=now,
             key_alias=run.callers[binding][1],
-        )  # fmt: skip
+        )
 
-    def trace_call(
-        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
-    ) -> TracedCall:
+    def mint_token(self, binding: str, trace_id: str, *, expired: bool = False) -> str:
+        now = self._clock() - (3600 if expired else 0)
+        return self._mint(binding, trace_id, TRACE_BUDGETS, now)
+
+    def budget_call(self, fields, *, binding: str = "required", **request: Any) -> BudgetedCall:
+        run = self._runs()
+        tag = f"hnx-conform-{secrets.token_hex(8)}"
+        source, start = self._usage_source(), math.floor(self._clock())
+        status, headers, raw = self._keyed(run.callers[binding][0]).post_fields(
+            "/v1/chat/completions",
+            budget_request(self._turn_model, tag, **request),
+            [*fields, ("X-HNX-Tag", tag)],
+        )
+        turns = source.turns(float(start), float(math.ceil(self._clock()) + 1), [tag])
+        return BudgetedCall(
+            status,
+            error_object(status, raw),
+            headers.get("X-HNX-Budget-Remaining"),
+            tuple(self._upstream(tag, "requests")),
+            tuple(turns),
+        )
+
+    def _usage_source(self):
         from .gateway_usage import UsageReader, UsageTurnSource
 
-        run = self._runs()
-        if leaving and self._tlp is None:
-            raise AdapterConfigError("feature trace-context needs tlp_model")
-        model = self._tlp[1] if leaving else self._turn_model
-        source = UsageTurnSource(
+        return UsageTurnSource(
             UsageReader(
                 self._url,
                 self._telemetry,
@@ -277,6 +320,24 @@ class GatewayTarget(OpenAICompat):
                 allow_plaintext=self._plaintext,
             )
         )
+
+    def _upstream(self, marker: str, what: str) -> list:
+        """What the fake inference server behind the gateway saw of the call with ``marker``."""
+        query = urllib.parse.urlencode({"marker": marker})
+        with safe_urlopen(
+            urllib.request.Request(f"{self._runs().upstream_url}/_fake/{what}?{query}"),
+            timeout=self._timeout,
+        ) as resp:
+            return json.loads(resp.read(1 << 20))["requests"]
+
+    def trace_call(
+        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
+    ) -> TracedCall:
+        run = self._runs()
+        if leaving and self._tlp is None:
+            raise AdapterConfigError("feature trace-context needs tlp_model")
+        model = self._tlp[1] if leaving else self._turn_model
+        source = self._usage_source()
         mark = secrets.token_hex(8)
         tag = f"hnx-conform-{mark}"
         ask = f"Look up two things. {TWO_TOOL_CALLS}" if two_tool_calls else "Say hello."
@@ -286,12 +347,7 @@ class GatewayTarget(OpenAICompat):
             model, prompt, [*fields, ("X-HNX-Tag", tag)]
         )
         turns = source.turns(float(start), float(math.ceil(self._clock()) + 1), [tag])
-        query = urllib.parse.urlencode({"marker": tag})
-        with safe_urlopen(
-            urllib.request.Request(f"{run.upstream_url}/_fake/traceparents?{query}"),
-            timeout=self._timeout,
-        ) as resp:
-            seen = json.loads(resp.read(1 << 20))["requests"]
+        seen = self._upstream(tag, "traceparents")
         return TracedCall(tuple(tuple(v) for v in seen), tuple(turns))
 
     def _keyed(self, env: str) -> OpenAICompat:
