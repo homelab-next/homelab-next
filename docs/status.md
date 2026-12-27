@@ -1967,12 +1967,22 @@ card and the page say so, to a person who may send.
 | several sources that cannot be read | the same, with each source | each source has its own button on that page; the card has none, because each may name another agent |
 
 No button, though something is wrong: the sender is off or its socket is missing; the sender's ledger
-or the item store cannot be read (said); an agent is on it, or was sent for this occurrence and
-ended; what became of it cannot be read.
+or the item store cannot be read (said); an agent is on it; a request of the agent that was sent waits
+for an approval (that request is decided first); what became of the agent cannot be read.
+
+**A second send.** When the job for this occurrence has ended and left the item with you (it needs
+your hands, or the agent gave up or failed), the button says **Send an agent again**, on a reading, a
+source that cannot be read and a card of several readings. The confirm step says who was sent before
+and how it ended. There is no limit on how often this repeats beyond the hourly one, and each send is
+for a person to press. An agent that no report was heard of for six hours reads as given up, so it can
+be followed too.
 
 **`POST /item/dispatch`** passes the door of every write ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
-`homelabnext.status.door`): the fields are `token`, `item`, `occurrence` and `note`, and the person
-is the signed-in name. For a card of several readings `item` is the card's id and `occurrence` a
+`homelabnext.status.door`): the fields are `token`, `item`, `occurrence`, `note` and, for a second
+send, `after` (the run it follows, bound into the token like the others), and the person is the
+signed-in name. The hub checks `after` against its own reading at the time of the press: a different
+or missing run id, or a job that has not ended, answers `changed` and sends nothing. The same form a
+second time goes on to the sender, which answers `already-sent`. For a card of several readings `item` is the card's id and `occurrence` a
 digest of what it holds: the hub works the card out again from its own state, and answers `changed`,
 sending nothing, when the digest differs. So a browser never says what a job is about. Without
 `--sender-socket` the route answers `405` like any unserved write;
@@ -1982,7 +1992,8 @@ script answers `303` to the reading, the source or the card with the sender's se
 **What a page says afterwards** comes from the sender's ledger, which the hub reads through the
 sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
 person's note nowhere. Who sent the agent is named; to that person it says "Sent by you". While the agent works the item stands under "The lab is on it". When it asks
-for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". "Solved"
+for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". After a
+second send all of this, "What it found" too, speaks of the new run. "Solved"
 is said for a day, only when the reading itself is OK. A ledger that cannot be read is said so, and
 no button is drawn. The ledger of a stopped sender is still read. When the waiting requests or the
 agent reports cannot be read, the page says so and the item is with you. A request that is approved
@@ -2025,6 +2036,12 @@ older release sends it too:
 | `person` | the signed-in person the hub authenticated |
 | `note` | their words, at most 500 characters, may be empty |
 
+A second send adds one string, `after`: the run id of the job that ended. A request without it is the
+same, byte for byte, as before the key existed. The sender accepts `after` only when its ledger's row
+for that item and occurrence (for several readings: every row) has that run id, and answers `changed`
+otherwise. An older sender answers `bad-request` to the key and sends nothing; an older hub never
+sends it, so update the two together to get the button to work.
+
 For several readings it is `{items, person, note}`, `items` being `[[item, occurrence], ...]` (2 to
 300). The sender checks each one as it checks a single item. A reading that is OK again, or that an
 agent is already on, is left out; with none left the answer is `not-needed` or `recent`. A sender of an
@@ -2049,6 +2066,19 @@ The task holds the item's facts; everything a reading carried from outside stand
 untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+
+**The job of a second send** has the hash of the same input and the run id it follows as its key, so
+a repeated press or an unconfirmed send asked again makes no further job. Its task says, in the hub's
+own words, that an agent was sent for this same failure before, with that run's id and how long ago,
+that it ended with the item still not OK, and asks to read that finding first and not to repeat the
+same steps. Nothing the earlier agent wrote goes into the task.
+
+**The ledger** holds one row per item and occurrence: `item`, `occurrence`, `person`, `agent`, `at`,
+`run_id` (null while unsure) and, where they apply, `job` (the job's key when it is not the row's),
+`after` and `after_at` (the run a second send followed and when that one was sent) and `earlier`
+(`[job key, time]` of the last hour's jobs whose rows later ones replaced, so that the hourly limit
+still counts them). A second send's row takes the place of the first. A send that is surely refused
+puts the earlier row back.
 
 **One job for several readings.** The task holds each source's facts once, then one line per reading
 (name, state, since, summary) inside the untrusted-data envelope, as many as 4000 characters hold,

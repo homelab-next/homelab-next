@@ -1302,6 +1302,9 @@
     asked = { url: key, note: "", fresh: false };
   }
 
+  /** What the button to the confirm step says. */
+  const sendWords = (send) => (send.ask.after ? "Send an agent again" : "Send an agent");
+
   /** The button of a card: the confirm step opens on the card's own page. */
   function askButton(item) {
     const key = item.reading ? readingData(item.reading.source, item.reading.item) : cardKey(item.send.ask.item);
@@ -1309,7 +1312,7 @@
       askAgent(key);
       asked.fresh = true;
       go(inApp(item));
-    }, "Send an agent");
+    }, sendWords(item.send));
   }
 
   const whyNone = (why) => (why ? el("p", "m", why) : null);
@@ -1321,7 +1324,7 @@
   async function sendAgent(url, send) {
     const step = send.ask;
     const note = asked.note.slice(0, MAX_NOTE);
-    const sent = { phase: "sending", said: "", lost: false };
+    const sent = { phase: "sending", said: "", lost: false, after: step.after };
     dispatched.set(url, sent);
     asked = null;
     discard();
@@ -1329,7 +1332,9 @@
     let status = 0;
     try {
       await patient(async (signal) => {
-        const answer = await write(DISPATCH, { token: step.token, item: step.item, occurrence: step.occurrence, note }, signal);
+        const fields = { token: step.token, item: step.item, occurrence: step.occurrence };
+        if (step.after) fields.after = step.after; // a second send: the run it follows
+        const answer = await write(DISPATCH, { ...fields, note }, signal);
         status = answer.type === "opaqueredirect" ? 401 : answer.status;
         if (status === 401) return;
         const text = await answer.text();
@@ -1373,7 +1378,9 @@
   function pressed(url, send) {
     const sent = dispatched.get(url);
     if (!sent || sent.phase !== "done") return null;
-    const recorded = send && send.state !== "offer";
+    // after a second send, the end of the first one that still stands there is nothing new
+    const recorded = send && send.state !== "offer"
+      && !(sent.after && send.state !== "unsure" && send.ask && send.ask.after === sent.after);
     const said = sent.lost ? "The answer was lost. " + (recorded ? "What the lab has recorded is below."
       : "The lab has nothing recorded for this. Asking again does not make a second job.") : sent.said;
     return said ? keyed("pressed", set(el("div", "say", said), { role: "status" })) : null;
@@ -1407,8 +1414,9 @@
     });
     const sendIt = button("btn pri", () => sendAgent(url, one.send), "Send " + one.send.agent);
     return {
-      title: "Send an agent", tab: back, back,
-      main: [el("h2", "t top", one.name), whyNone(one.all), el("h2", "", "Who goes"),
+      title: sendWords(one.send), tab: back, back,
+      main: [el("h2", "t top", one.name), whyNone(one.all),
+        one.send.ask.after ? el("p", "", one.send.said) : null, el("h2", "", "Who goes"),
         el("div", "card", el("b", "", one.send.agent), el("p", "m", "The hub picks the agent that knows this part.")),
         el("h2", "", "What it may do"), el("p", "", one.send.ask.confirm),
         set(el("label", "", "Anything it should know? You can leave it empty."), { for: "agentnote" }),
@@ -1985,14 +1993,14 @@
       const asking = () => set(el("p", "hint busy", "Asking the lab\u2026"), { role: "status" });
       const send = found.send;
       const key = send && send.ask ? cardKey(send.ask.item) : cardKey(found.id);
-      const bar = busy(key) ? asking() : send && send.ask ? button("btn pri wide", open(send), "Send an agent") : null;
+      const bar = busy(key) ? asking() : send && send.ask ? button("btn pri wide", open(send), sendWords(send)) : null;
       const members = found.members.map((m) => {
         if (m.reading) return keyed(m.reading.source + " " + m.reading.item,
           row(way(address("/app/reading", m.reading)), m.name, m.sentence, tag(m.tag, m.state)));
         const own = m.send && m.send.ask ? cardKey(m.send.ask.item) : null;
         return found.members.length < 2 ? null : keyed("source " + m.name, el("div", "card", tag(m.tag, m.state),
           el("div", "t", m.name), el("p", "", m.sentence), own ? pressed(own, m.send) : null, sentBox(m.send), foundBox(m.found, now), whyNone(m.send_why),
-          own ? el("div", "btns", busy(own) ? asking() : button("btn", open(m.send), "Send an agent")) : null));
+          own ? el("div", "btns", busy(own) ? asking() : button("btn", open(m.send), sendWords(m.send))) : null));
       });
       const listed = found.members.filter((m) => m.reading);
       const more = found.kind === "group" ? found.stands_for - found.members.length : 0;
@@ -2028,7 +2036,7 @@
         : send && send.ask ? button("btn pri wide", () => {
           askAgent(url);
           show();
-        }, "Send an agent") : null;
+        }, sendWords(send)) : null;
       const data = readingData(here.source, here.item);
       return { ...page, bar, main: [doc.why ? el("div", "card", el("p", "", doc.why)) : null, pressed(url, send),
         sentBox(send), send ? readRequest(send, "btn wide") : null, list.map((r) => whyNone(r.send_why)),

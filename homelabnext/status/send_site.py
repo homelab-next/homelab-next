@@ -37,7 +37,7 @@ VIEW = "item-dispatch"
 #: the HUD's page of one reading (:data:`.hud.LIST`, which imports this module)
 READING_PAGE = "/hud/list"
 MAX_FORM_BYTES = 16384
-FIELDS = frozenset({"token", "item", "occurrence", "note"})
+FIELDS = frozenset({"token", "item", "occurrence", "note", "after"})
 REQUIRED = frozenset({"token", "item", "occurrence"})
 #: how long the page of a reading that is OK again still says that an agent was sent
 SOLVED_SHOWN_S = 86400
@@ -46,6 +46,9 @@ REQUESTS_TTL_S = 10.0
 SEND_TIMEOUT_S = 50.0
 #: the states of a send that put the item back on the person's list
 BACK_WITH_YOU = frozenset({"asks-approval", "needs-hands", "failed", "report-unreadable"})
+#: the ends after which a second agent can be sent: not while a request of the first one waits,
+#: and not where what became of it cannot be read
+SEND_AGAIN = frozenset({"needs-hands", "failed"})
 UNREADABLE = "What was already sent cannot be read, so no agent can be sent from here."
 NO_EPISODE = "The hub's item store cannot be read, so no agent can be sent from here."
 _END_WORDS = {
@@ -82,8 +85,17 @@ class Sent:
     #: Empty in every other state, also when it is not known what became of the agent.
     turn: str = ""
     back: str = ""  # with a turn: what is said to a person whose dismissal it ended
-    #: the job's key when one job went to several readings, which one card then stands for
+    #: the job's key when one job went to several readings (which one card then stands for), and
+    #: of a second send
     job: str = ""
+    #: of an offer that is a second send, the run it follows
+    after: str = ""
+    to: str = ""  # with ``after``: the agent who goes now, ``agent`` being the one who went
+
+    @property
+    def goes(self) -> str:
+        """The agent a press sends."""
+        return self.to or self.agent
 
 
 def confirm_words(agent: str, max_per_hour: int) -> str:
@@ -105,8 +117,9 @@ def said_of(code: str) -> str:
 class Cards(Protocol):
     """The hub's cards, as the route asks for them (:class:`.hud.SendCards`)."""
 
-    def pairs(self, card: str) -> list[tuple[str, str]]:
-        """``(reading key, occurrence)`` of what one press on the card sends to; empty for none."""
+    def pairs(self, card: str) -> tuple[list[tuple[str, str]], str]:
+        """``(reading key, occurrence)`` of what one press on the card sends to, empty for none,
+        and the run a second send follows, else empty."""
 
     def holding(self, key: str) -> str:
         """The id of the card that holds the reading, or the source, ``key`` now; empty for
@@ -288,7 +301,17 @@ class SendReader:
             if row["occurrence"] != occurrence:
                 return offer
             words = f"It is not known whether {who} got this job. Trying again will not make a second one. {sent}"
-            return Sent("unsure", who, words, occurrence, offer=ready and bool(agent), job=job)
+            after = str(row.get("after") or "")
+            return Sent(
+                "unsure",
+                who,
+                words,
+                occurrence,
+                offer=ready and bool(agent),
+                job=job,
+                after=after,
+                to=agent if after else "",
+            )
         requests = once("the waiting requests", lambda: self._waiting(now), None)
         jobs = once("the job reports", self.jobs, None) if self.jobs else []
         read = self.sessions
@@ -341,6 +364,7 @@ class SendReader:
             return Sent(end, who, words, occurrence, job=job, **(run if same else {}))
         ids = [str(r.get("request_id") or "") for r in asked] if end == "asks-approval" else []
         turns = sorted(f"{end}:{i}" for i in ids or [row["run_id"]])
+        again = end in SEND_AGAIN and ready and bool(agent)
         return Sent(
             end,
             who,
@@ -350,6 +374,9 @@ class SendReader:
             turn=" ".join(turns),
             back=f"{_BACK_WORDS[end].format(agent=who)} {sent}",
             job=job,
+            offer=again,
+            after=str(row["run_id"]) if again else "",
+            to=agent if again else "",
             **run,
         )
 
@@ -398,8 +425,8 @@ class SendSite(SendReader):
         """The body of the ``405`` while the socket is missing."""
         return "text/plain; charset=utf-8", f"{dispatch.UNSENT['message']}\n".encode()
 
-    def token(self, key: str, occurrence: str, user: str) -> str:
-        return self.approvals.door().item_token(door.DISPATCH, key, occurrence, user)
+    def token(self, key: str, occurrence: str, user: str, after: str = "") -> str:
+        return self.approvals.door().item_token(door.DISPATCH, key, occurrence, user, after)
 
     # ---------------------------------------------------------------- POST /item/dispatch
     def _stale(self, key: str, occurrence: str) -> Mapping[str, Any] | None:
@@ -427,6 +454,30 @@ class SendSite(SendReader):
             return None
         return {"ok": False, "code": "changed"}
 
+    def _not_due(
+        self, key: str, occurrence: str, after: str, user: str
+    ) -> Mapping[str, Any] | None:
+        """A form names the run it follows exactly when the hub's own reading, now, says that a
+        second send of it is due: the answer that keeps it from the sender, else None.  A form
+        that was sent already goes on, for the sender to say so."""
+        try:
+            sent = self.look(self.approvals.clock(), user)(key)
+            if after == (sent.after if sent is not None and sent.offer else ""):
+                return None
+            if after and any(
+                (r.get("item"), r.get("occurrence"), r.get("after")) == (key, occurrence, after)
+                for r in self._ledger_rows()
+            ):
+                return None
+        except Exception as exc:
+            print(
+                f"hnx status serve: send an agent: what was sent cannot be read "
+                f"({type(exc).__name__})",
+                file=sys.stderr,
+            )
+            return {"ok": False, "code": "state-unreadable"}
+        return {"ok": False, "code": "changed"}
+
     def refuse(self, client: str | None, headers: Any, code: int, reason: str) -> door.Response:
         return self.approvals.door().refuse_host(client, headers, VIEW, code, reason)
 
@@ -446,23 +497,39 @@ class SendSite(SendReader):
         if not isinstance(f, dict):
             return f
         key, occurrence, note = f["item"], f["occurrence"], f.get("note", "")
-        if not gate.item_token_ok(f["token"], door.DISPATCH, key, occurrence, attempt.user):
+        after = f.get("after", "")
+        if not gate.item_token_ok(f["token"], door.DISPATCH, key, occurrence, attempt.user, after):
             return attempt.refuse(403, VIEW, door.STALE_FORM)
         if len(note) > dispatch.MAX_NOTE:
             return attempt.refuse(400, VIEW, f"a note has at most {dispatch.MAX_NOTE} characters")
         group = "/" not in key  # a card's id: what it holds is the hub's word, never the form's
         pairs: list[tuple[str, str]] = []
         if group:
-            pairs = cards.pairs(key) if cards is not None else []
-            if not pairs or dispatch.group_occurrence(pairs) != occurrence:
+            pairs, due = cards.pairs(key) if cards is not None else ([], "")
+            if not pairs or dispatch.group_occurrence(pairs) != occurrence or after != due:
                 answer: Mapping[str, Any] = {"ok": False, "code": "changed"}
             else:
                 answer = dispatch.send_many(
-                    self.socket, pairs, attempt.user, note, timeout_s=SEND_TIMEOUT_S
+                    self.socket,
+                    pairs,
+                    attempt.user,
+                    note,
+                    after=after,
+                    timeout_s=SEND_TIMEOUT_S,
                 )
         else:
-            answer = self._stale(key, occurrence) or dispatch.send(
-                self.socket, key, occurrence, attempt.user, note, timeout_s=SEND_TIMEOUT_S
+            answer = (
+                self._stale(key, occurrence)
+                or self._not_due(key, occurrence, after, attempt.user)
+                or dispatch.send(
+                    self.socket,
+                    key,
+                    occurrence,
+                    attempt.user,
+                    note,
+                    after=after,
+                    timeout_s=SEND_TIMEOUT_S,
+                )
             )
         code = str(answer.get("code"))
         self.approvals.access_log.append(attempt.user, VIEW, outcome=code, item=key[:512])

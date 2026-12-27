@@ -7,6 +7,7 @@ from __future__ import annotations
 import html
 import json
 import re
+from dataclasses import replace
 
 import pytest
 import yaml
@@ -154,7 +155,90 @@ def test_when_it_ends_the_same_card_is_back_with_the_person(rig, outcome, words)
     assert card["id"] == at_work["id"]  # the page a person waits on stays
     assert (card["kind"], card["lane"], card["stands_for"]) == ("group", "now", 7)
     assert card["send"]["said"].startswith(f"{AGENT}") and words in card["send"]["said"]
-    assert card["send"]["ask"] is None
+    assert card["send"]["ask"]["after"] == "run-0"
+
+
+# ---------------------------------------------------------------- a second send
+AGAIN = "Send an agent again"
+
+
+def end(rig, run="run-0", outcome="error"):  # noqa: F811
+    rig.jobs.append({"run_id": run, "outcome": outcome, "finished_at": "2099-01-01T00:00:00Z"})
+
+
+def test_the_card_of_many_sends_one_more_agent(rig):  # noqa: F811
+    seven(rig)
+    rig.post(the_form(rig)[0])
+    end(rig)
+    (card,) = cards(rig)
+    link = f'href="/hud/list?card={card["id"]}&amp;send=1">{AGAIN}</a>'
+    assert link in rig.now_page() and link in card_page(rig, card["id"])
+    step = card_page(rig, card["id"], "&send=1")
+    assert f"<b>{AGAIN}</b><p>{AGENT} gave up or failed. Sent by you," in step
+    form = fields(step)
+    assert form["after"] == "run-0"
+    # without the run, or with another one, nothing is sent
+    for after in ("", "run-7"):
+        token = rig.site.token(card["id"], form["occurrence"], "operator", after)
+        other = {**form, "token": token, "after": after}
+        if not after:
+            del other["after"]
+        assert rig.post(other)[1]["Location"].endswith("&said=changed")
+    assert len(rig.queue.asked) == 1
+    code, head, _body = rig.post(form)
+    assert code == 303 and head["Location"].endswith("&said=sent")
+    assert "sent for this same failure before: run run-0" in told_tasks(rig)[1]
+    (card,) = cards(rig)
+    assert card["stands_for"] == 7 and card["send"]["ask"] is None
+    assert f"{AGENT} is on it" in card["send"]["said"]
+    end(rig, "run-1")
+    (card,) = cards(rig)
+    assert card["send"]["ask"]["after"] == "run-1"
+
+
+def test_readings_of_one_card_that_followed_different_runs_have_no_one_button(rig):  # noqa: F811
+    seven(rig)
+    rig.post(the_form(rig)[0])
+    end(rig)
+    ctx = rig.lab.ctx()
+    ctx.sent, ctx.can_send = rig.site.look(rig.lab.clock(), "operator"), True
+    (card,) = [c for c in hud.items(ctx) if c.kind == "group"]
+    real = ctx.sent
+    ctx.sent = lambda k: replace(real(k), after="run-9") if k.endswith(ITEM_ID) else real(k)
+    assert hud.group_pairs(ctx, card) == ([], "")
+    sent, _why = hud.card_send(ctx, card)
+    assert not sent.offer
+
+
+def test_a_silent_source_sends_one_more_agent(rig):  # noqa: F811
+    silent(rig)
+    card = source_card(rig)
+    rig.post(fields(card_page(rig, card["id"], f"&send={OTHER}")))
+    end(rig)
+    card = source_card(rig)
+    assert card["send"]["ask"]["after"] == "run-0"
+    assert f'send={OTHER}">{AGAIN}</a>' in card_page(rig, card["id"])
+    code, head, _body = rig.post(fields(card_page(rig, card["id"], f"&send={OTHER}")))
+    assert code == 303 and head["Location"].endswith("&said=sent")
+    assert "the source still cannot be read" in told_tasks(rig)[1]
+
+
+@in_jsdom
+def test_the_phone_sends_one_more_agent_from_the_card_of_many(rig):  # noqa: F811
+    seven(rig)
+    rig.post(the_form(rig)[0])
+    end(rig)
+    before = answers(rig)
+    (card,) = cards(rig)
+    ok = {"status": 200, "doc": {"ok": True, "code": "sent", "said": "ok"}}
+    _home, page, step, done = drive(
+        {**before, "/item/dispatch": ok}, "look", ["click", card["title"]], "look",
+        ["click", f"={AGAIN}"], ["tick", 700], "look", ["click", SEND], ["tick", 700], "look",
+    )[-4:]  # fmt: skip
+    assert AGAIN in page["buttons"]
+    assert step["h1"] == [AGAIN] and card["send"]["said"] in step["view"]
+    (post,) = done["posted"]
+    assert post["fields"]["after"] == "run-0" and post["fields"]["item"] == card["id"]
 
 
 def test_an_unsure_group_stays_one_card_and_can_be_asked_again(rig):  # noqa: F811
@@ -231,7 +315,7 @@ def test_mixed_agents_are_said_on_the_card():
     ctx = hud.Ctx([], [], {}, {}, 0.0, words={"sources": {"a": {"agent": "one"}}})
     ctx.sent, ctx.can_send = lambda key: None, True
     assert hud.card_send(ctx, card) == (None, hud.MIXED)
-    assert hud.group_pairs(ctx, card) == []
+    assert hud.group_pairs(ctx, card) == ([], "")
 
 
 # ---------------------------------------------------------------- dismissals

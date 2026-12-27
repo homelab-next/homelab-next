@@ -1014,3 +1014,194 @@ def test_one_pair_is_sent_in_the_shape_of_an_older_release(short, monkeypatch):
     dispatch.send_many("s", [(ITEM, SINCE), (_name(1), SINCE)], "approver-one")
     assert seen[0] == {"item": ITEM, "occurrence": SINCE, "person": "approver-one", "note": "n"}
     assert set(seen[1]) == {"items", "person", "note"}
+
+
+# -- a second send -------------------------------------------------------------------------------
+
+
+def _again(sender: Sender, after, item=ITEM, occurrence=SINCE, person="approver-one") -> dict:
+    body = {"item": item, "occurrence": occurrence, "person": person, "note": "", "after": after}
+    return sender.handle(json.dumps(body).encode())
+
+
+def _press_again(sender: Sender, pairs, after) -> dict:
+    body = {"items": [list(p) for p in pairs], "person": "approver-one", "note": "", "after": after}
+    return sender.handle(json.dumps(body).encode())
+
+
+def _later(tmp: Path, broker, after_s=600, **kw) -> Sender:
+    return _sender(tmp, broker.path, clock=lambda: NOW + after_s, **kw)
+
+
+def _fresh_record(tmp: Path) -> None:
+    """The reading stays readable for the whole test."""
+    _write_state(tmp, _record(expires_at=iso(NOW + 9000)))
+
+
+def test_a_second_send_is_a_second_job_and_takes_the_row(short, broker, ready):
+    _fresh_record(short)
+    first = dispatch.sent_key(ITEM, SINCE)
+    assert _post(ready)["run_id"] == "run-0"
+    out = _again(_later(short, broker), "run-0", person="approver-two")
+    assert (out["code"], out["run_id"], out["sent_by"]) == ("sent", "run-1", "approver-two")
+    key = "hub-" + hashlib.sha256(f"{ITEM}\n{SINCE}\nrun-0".encode()).hexdigest()
+    assert dispatch.SENT_KEY.fullmatch(key)
+    assert [j["idempotency_key"] for j in _jobs(short)] == [first, key]
+    assert _rows(short) == {
+        first: {
+            "item": ITEM, "occurrence": SINCE, "person": "approver-two", "agent": "host-health",
+            "at": NOW + 600, "run_id": "run-1", "job": key, "after": "run-0", "after_at": NOW,
+            "earlier": [[first, NOW]],
+        }
+    }  # fmt: skip
+    old, new = (j["task_description"] for j in _jobs(short))
+    said = (
+        "An agent was sent for this same failure before: run run-0, sent 10m ago. It ended and "
+        "what it was sent for is still not OK. Read what it found first, if you can, and do not "
+        "repeat the same steps."
+    )
+    assert said in new and "sent for this same failure" not in old
+    # a second press, also without the field, as an older hub asks: the job there is
+    for again in (_again(_later(short, broker), "run-0"), _post(_later(short, broker))):
+        assert (again["code"], again["run_id"]) == ("already-sent", "run-1")
+    assert len(_jobs(short)) == 2
+    # and a third one follows the second
+    assert _again(_later(short, broker), "run-1")["run_id"] == "run-2"
+    assert _again(_later(short, broker), "run-0")["code"] == "changed"
+    assert len(_jobs(short)) == 3
+
+
+def test_a_second_send_follows_only_the_run_in_the_ledger(short, ready):
+    assert _again(ready, "run-0")["code"] == "changed"  # no row at all
+    assert not (short / "sent.json").exists()
+    assert _post(ready)["run_id"] == "run-0"
+    before = _rows(short)
+    assert _again(ready, "run-7")["code"] == "changed"
+    assert _again(ready, "run-0", occurrence="2026-03-01T09:00:00Z")["code"] == "changed"
+    assert _rows(short) == before and len(_jobs(short)) == 1
+
+
+@pytest.mark.parametrize("after", ["", None, 1, ["run-0"], "a\nb", "x" * 513])
+def test_an_after_that_is_no_run_id(short, ready, after):
+    assert _again(ready, after)["code"] == "bad-request" and _jobs(short) == []
+
+
+def test_nothing_of_a_second_send_for_an_item_that_reads_ok(short, ready):
+    assert _post(ready)["run_id"] == "run-0"
+    _write_state(short, _record(state="ok"))
+    assert _again(ready, "run-0")["code"] == "not-needed" and len(_jobs(short)) == 1
+
+
+def test_an_unsure_second_send_is_asked_again_as_the_same_job(short, broker, ready):
+    _fresh_record(short)
+    assert _post(ready)["run_id"] == "run-0"
+    (short / "answer").write_text("fail")
+    assert _again(_later(short, broker), "run-0")["code"] == "unconfirmed"
+    (row,) = _rows(short).values()
+    assert (row["run_id"], row["after"], row["after_at"]) == (None, "run-0", NOW)
+    assert _again(_later(short, broker), "run-0")["code"] == "unconfirmed"
+    (short / "answer").unlink()
+    # also from a hub that sends no `after`, and more than an hour later
+    assert _post(_later(short, broker, 4300))["run_id"] == "run-1"
+    (row,) = _rows(short).values()
+    assert (row["run_id"], row["after"], row["after_at"]) == ("run-1", "run-0", NOW)
+    jobs = _jobs(short)
+    assert jobs[1]["idempotency_key"] == dispatch.sent_key(ITEM, SINCE, "run-0") == row["job"]
+    assert "sent 1h 11m ago" in jobs[1]["task_description"] and len(jobs) == 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [('{"skipped": true}', "queue-full"), ('{"refused": true}', "refused")],
+)
+def test_a_refused_second_send_leaves_the_earlier_row(short, broker, ready, answer, code):
+    assert _post(ready)["run_id"] == "run-0"
+    before = _rows(short)
+    (short / "answer").write_text(answer)
+    assert _again(ready, "run-0")["code"] == code
+    assert _rows(short) == before
+
+
+def test_the_cap_counts_the_job_whose_row_was_replaced(short, broker, ready):
+    _fresh_record(short)
+    _write_state(short, item="metrics-alerts/metrics/x1")
+    assert _post(ready)["run_id"] == "run-0"
+    two = _later(short, broker, 60, max_per_hour=2)
+    assert _again(two, "run-0")["run_id"] == "run-1"
+    for sender in (two, _later(short, broker, 60, max_per_hour=2)):  # also over a restart
+        assert _again(sender, "run-1")["code"] == "cap"
+        assert _post(sender, item="metrics-alerts/metrics/x1")["code"] == "cap"
+    three = _later(short, broker, 120, max_per_hour=3)
+    assert _again(three, "run-1")["run_id"] == "run-2"  # the replaced row is replaced again
+    assert _again(three, "run-2")["code"] == "cap"
+    (row,) = _rows(short).values()
+    assert sorted(at for _job_key, at in row["earlier"]) == [NOW, NOW + 60]
+    # an hour after the first one there is room again, and it is no longer kept
+    last = _later(short, broker, 3630, max_per_hour=3)
+    assert _again(last, "run-2")["run_id"] == "run-3"
+    (row,) = _rows(short).values()
+    assert sorted(at for _job_key, at in row["earlier"]) == [NOW + 60, NOW + 120]
+
+
+def test_a_second_send_for_a_group(short, broker, ready):
+    pairs = _many(short, 3)
+    assert _press(ready, pairs)["run_id"] == "run-0"
+    out = _press_again(ready, pairs, "run-0")
+    assert (out["code"], out["run_id"]) == ("sent", "run-1")
+    key = dispatch.group_key(pairs, "run-0")
+    assert key != dispatch.group_key(pairs) and dispatch.SENT_KEY.fullmatch(key)
+    assert _jobs(short)[1]["idempotency_key"] == key
+    task = _jobs(short)[1]["task_description"]
+    assert "sent for this same failure before: run run-0" in task and len(task) <= MAX_TASK
+    rows = _rows(short).values()
+    assert {(r["run_id"], r["job"], r["after"]) for r in rows} == {("run-1", key, "run-0")}
+    assert _press_again(ready, pairs[::-1], "run-0")["code"] == "already-sent"
+    # one of them is sent on by itself: the rest no longer share one run
+    assert _again(ready, "run-1", item=_name(0))["run_id"] == "run-2"
+    before = _rows(short)
+    assert _press_again(ready, pairs, "run-1")["code"] == "changed"
+    assert _press_again(ready, [*pairs[1:], (_name(9), SINCE)], "run-1")["code"] == "unknown-item"
+    assert _rows(short) == before and len(_jobs(short)) == 3
+    assert _press_again(ready, pairs[1:], "run-1")["run_id"] == "run-3"
+
+
+def test_an_unsure_and_a_refused_second_send_for_a_group(short, ready):
+    pairs = _many(short, 3)
+    assert _press(ready, pairs)["run_id"] == "run-0"
+    before = _rows(short)
+    (short / "answer").write_text('{"refused": true}')
+    assert _press_again(ready, pairs, "run-0")["code"] == "refused"
+    assert _rows(short) == before
+    (short / "answer").write_text("fail")
+    assert _press_again(ready, pairs, "run-0")["code"] == "unconfirmed"
+    (short / "answer").unlink()
+    _recover(short, 0)  # a smaller set of the same job: still that job
+    assert _press_again(ready, pairs, "run-0")["run_id"] == "run-1"
+    assert _jobs(short)[1]["idempotency_key"] == dispatch.group_key(pairs, "run-0")
+
+
+def test_the_request_has_after_only_where_there_is_one(short):
+    """An older sender takes the request without it byte for byte as it always was."""
+    path, got = short / "s.sock", []
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        listener.listen(4)
+
+        def take():
+            for _ in range(3):
+                conn, _ = listener.accept()
+                with conn:
+                    got.append(conn.recv(4096))
+                    conn.sendall(b'{"ok": false}\n')
+
+        thread = threading.Thread(target=take, daemon=True)
+        thread.start()
+        send(path, ITEM, SINCE, "approver-one", "n", timeout_s=5)
+        send(path, ITEM, SINCE, "approver-one", "n", after="", timeout_s=5)
+        send(path, ITEM, SINCE, "approver-one", "n", after="run-0", timeout_s=5)
+        thread.join(5)
+    plain = json.dumps(
+        {"item": ITEM, "occurrence": SINCE, "person": "approver-one", "note": "n"}
+    ).encode() + b"\n"  # fmt: skip
+    assert got[:2] == [plain, plain]
+    assert got[2] == plain[:-2] + b', "after": "run-0"}\n'
