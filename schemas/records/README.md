@@ -24,3 +24,6 @@ the `requesting_agent` slug.
 Lanes (documented here, enforced by the records library): `inbox/` is the only agent-writable lane;
 `decided/approved|denied|completed/` belong to the decision maker. Completing an item is a note of
 type `completion-request` whose `related` lists the approved files.
+
+`cti_research_match.schema.json` (1.0) is another record: the claim match of one cti-research record
+(modules/cti-research), JSON, written by code beside the record it reads.

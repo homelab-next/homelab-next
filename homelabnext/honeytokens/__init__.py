@@ -38,7 +38,7 @@ def _formats() -> dict[str, dict[str, Any]]:
 
 FORMATS: Mapping[str, Mapping[str, Any]] = _formats()
 KINDS = ("credential", "hostname", "record")
-VERIFIERS = ("gateway", "broker")
+VERIFIERS = ("gateway", "broker", "lake")
 #: the shortest digest key a verifier takes (the gateway's loader holds the same)
 MIN_KEY_BYTES = 32
 #: what a digest set's ``key_check`` is the HMAC of (the gateway's ``keyCheckLabel``): a set made
@@ -228,7 +228,7 @@ def digest_set(
     records: Sequence[Mapping[str, Any]], store: Store, key: bytes, verifier: str
 ) -> dict[str, Any]:
     """The digests of the ACTIVE tokens a verifier detects: the gateway credentials and hostnames,
-    the broker also each field of a record decoy.  No value is in it."""
+    the broker and the lake query also each field of a record decoy.  No value is in it."""
     if verifier not in VERIFIERS:
         raise HoneytokenError(f"verifier is one of {', '.join(VERIFIERS)}")
     if len(key) < MIN_KEY_BYTES:

@@ -35,6 +35,18 @@
         that: lookup('hnx_registry', item, field='url') is match('^https?://')
         fail_msg: "cti-research: {{ item }} is not a service of the registry"
       loop: "{{ [cti_research_research_id, cti_research_notify_id] | select | list }}"
+    # the reader's egress policy hangs on its slice, which the limits play installs on the host
+    # that host role `reader` is placed on: it must be this one
+    - name: Look for the page reader's slice
+      ansible.builtin.stat:
+        path: "{{ cti_research_unit_dir }}/{{ cti_research_pages_slice }}"
+      register: cti_research_pages_slice_stat
+      when: cti_research_pages_enabled | bool and hnx_module_slice | default('') != ''
+    - name: Host role reader is placed on the same host as the worker
+      ansible.builtin.assert:
+        that: cti_research_pages_slice_stat.stat.exists
+        fail_msg: "cti-research: {{ cti_research_pages_slice }} is not on this host: place host role `reader` on the worker's host"
+      when: cti_research_pages_enabled | bool and hnx_module_slice | default('') != ''
     - name: The research service accepts a connection
       ansible.builtin.wait_for:
         host: "{{ lookup('hnx_registry', cti_research_research_id, field='host') }}"

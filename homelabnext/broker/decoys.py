@@ -113,7 +113,9 @@ def _strings(value: Any) -> Iterable[str]:
             todo += v
 
 
-def _parse_set(data: bytes, key: bytes, path: Path) -> dict[str, dict[str, str]]:
+def _parse_set(
+    data: bytes, key: bytes, path: Path, verifier: str = "broker"
+) -> dict[str, dict[str, str]]:
     def bad(why: str) -> ManifestError:
         return ManifestError([f"honeytokens: the digest set {path} {why}"])
 
@@ -125,10 +127,10 @@ def _parse_set(data: bytes, key: bytes, path: Path) -> dict[str, dict[str, str]]
         not isinstance(doc, dict)
         or set(doc) - {"version", "verifier", "key_check", "digests"}
         or doc.get("version") != 1
-        or doc.get("verifier") != "broker"
+        or doc.get("verifier") != verifier
         or not isinstance(doc.get("digests"), list)
     ):
-        raise bad("is not a version 1 digest set for the broker")
+        raise bad(f"is not a version 1 digest set for the {verifier}")
     check = doc.get("key_check")
     if not isinstance(check, str) or not _HEX.fullmatch(check):
         raise bad("has no key_check: run hnx honeytokens digests")

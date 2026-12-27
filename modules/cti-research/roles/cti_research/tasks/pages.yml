@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# The sentence match (README "The sentence match"): the page reader's program and unit, the matcher's
+# unit per lane, and the path units that start them when a list or its pages arrive. The job unit
+# starts neither and gets no new right. With pages off the units go; the page text already read stays.
+- name: Install the page reader and the matcher
+  when: cti_research_pages_enabled | bool
+  block:
+    - name: Install the page reader
+      ansible.builtin.copy:
+        src: hnx_cti_research_pages.py
+        dest: "{{ cti_research_pages_script }}"
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_owner_group }}"
+        mode: "0755"
+    - name: Write the reader's service unit
+      ansible.builtin.template:
+        src: pages.service.j2
+        dest: "{{ cti_research_unit_dir }}/hnx-{{ cti_research_logical_id }}-pages.service"
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_owner_group }}"
+        mode: "0644"
+      register: cti_research_reader_service
+    - name: Write the reader's path unit
+      ansible.builtin.template:
+        src: pages.path.j2
+        dest: "{{ cti_research_unit_dir }}/hnx-{{ cti_research_logical_id }}-pages.path"
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_owner_group }}"
+        mode: "0644"
+      register: cti_research_reader_path
+    - name: Write each lane's matcher service unit
+      ansible.builtin.template:
+        src: match.service.j2
+        dest: "{{ cti_research_unit_dir }}/hnx-{{ cti_research_logical_id }}-match-{{ item }}.service"
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_owner_group }}"
+        mode: "0644"
+      loop: "{{ cti_research_lanes }}"
+      register: cti_research_match_service
+    - name: Write each lane's matcher path unit
+      ansible.builtin.template:
+        src: match.path.j2
+        dest: "{{ cti_research_unit_dir }}/hnx-{{ cti_research_logical_id }}-match-{{ item }}.path"
+        owner: "{{ cti_research_owner }}"
+        group: "{{ cti_research_owner_group }}"
+        mode: "0644"
+      loop: "{{ cti_research_lanes }}"
+      register: cti_research_match_path
+    - name: Reload systemd when one of them changed
+      ansible.builtin.command:
+        argv: ["{{ cti_research_systemctl_cli }}", daemon-reload]
+      changed_when: true
+      when: >-
+        cti_research_reload_systemd | bool and
+        (cti_research_reader_service is changed or cti_research_reader_path is changed or
+         cti_research_match_service is changed or cti_research_match_path is changed)
+    - name: Enable and start the path units
+      ansible.builtin.command:
+        argv: ["{{ cti_research_systemctl_cli }}", enable, --now, "{{ item }}"]
+      changed_when: false
+      when: cti_research_reload_systemd | bool
+      loop: >-
+        {{ ['hnx-' ~ cti_research_logical_id ~ '-pages.path']
+           + (cti_research_lanes | map('regex_replace', '^(.*)$', 'hnx-' ~ cti_research_logical_id ~ '-match-\\1.path') | list) }}
+
+- name: Remove them when pages are off
+  when: not (cti_research_pages_enabled | bool)
+  block:
+    - name: Find the reader's and the matcher's units
+      ansible.builtin.find:
+        paths: "{{ cti_research_unit_dir }}"
+        patterns: ["hnx-{{ cti_research_logical_id }}-pages.*", "hnx-{{ cti_research_logical_id }}-match-*"]
+      register: cti_research_pages_old
+    - name: Disable and stop their path units
+      ansible.builtin.command:
+        argv: ["{{ cti_research_systemctl_cli }}", disable, --now, "{{ item | basename }}"]
+      changed_when: true
+      loop: "{{ cti_research_pages_old.files | map(attribute='path') | select('search', '[.]path$') | list }}"
+      when: cti_research_reload_systemd | bool
+    - name: Remove the units and the page reader
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ (cti_research_pages_old.files | map(attribute='path') | list) + [cti_research_pages_script] }}"
+    - name: Reload systemd when a unit was removed
+      ansible.builtin.command:
+        argv: ["{{ cti_research_systemctl_cli }}", daemon-reload]
+      changed_when: true
+      when: cti_research_reload_systemd | bool and cti_research_pages_old.files | length > 0

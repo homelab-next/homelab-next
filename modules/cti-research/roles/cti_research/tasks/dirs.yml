@@ -21,6 +21,24 @@
   when: cti_research_manage_accounts | bool
   tags: [backup, export, restore, upgrade]
 
+- name: Create the page reader's group
+  ansible.builtin.group:
+    name: "{{ cti_research_pages_group }}"
+    system: true
+  when: cti_research_pages_enabled | bool and cti_research_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create the page reader's user (no home, no shell, none of the module's secrets)
+  ansible.builtin.user:
+    name: "{{ cti_research_pages_user }}"
+    group: "{{ cti_research_pages_group }}"
+    system: true
+    create_home: false
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+  when: cti_research_pages_enabled | bool and cti_research_manage_accounts | bool
+  tags: [backup, export, restore, upgrade]
+
 - name: Create the data root (root's, read by the module's group) and the export directory (root's)
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -46,4 +64,31 @@
   loop: "{{ cti_research_lanes | product(['.'] + cti_research_lane_dirs) | list }}"
   loop_control:
     label: "{{ item.0 }}/{{ item.1 }}"
+  tags: [backup, export, restore, upgrade]
+
+# pages/<lane> is closed to the other lane: its lane user owns it and only the reader's group enters.
+# in/ is written by the job and read by the reader, got/ the other way round (setgid keeps the group).
+- name: Create the page root (root's, read by the module's group)
+  ansible.builtin.file:
+    path: "{{ cti_research_pages_root }}"
+    state: directory
+    follow: false
+    owner: "{{ cti_research_owner }}"
+    group: "{{ cti_research_group }}"
+    mode: "0750"
+  when: cti_research_pages_enabled | bool
+  tags: [backup, export, restore, upgrade]
+
+- name: Create each lane's page directories
+  ansible.builtin.file:
+    path: "{{ cti_research_pages_root }}/{{ item.0 }}{{ '' if item.1 == '.' else '/' ~ item.1 }}"
+    state: directory
+    follow: false
+    owner: "{{ cti_research_pages_user if item.1 == 'got' else cti_research_lane_user[item.0] }}"
+    group: "{{ cti_research_group if item.1 == 'got' else cti_research_pages_group }}"
+    mode: "{{ '0750' if item.1 == '.' else '2750' }}"
+  loop: "{{ cti_research_lanes | product(['.', 'in', 'got']) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"
+  when: cti_research_pages_enabled | bool
   tags: [backup, export, restore, upgrade]

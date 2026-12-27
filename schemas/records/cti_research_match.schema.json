@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/records/cti-research-match/1.0",
+  "title": "Claim match of a cti-research record",
+  "description": "hnx-cti-research-match/1 (modules/cti-research): each cited claim of one record's report (what a sentence says up to a group of citations), its outcome and the passage of a cited source, copied by code from the saved text. Written beside the record as <run_id>.match.json. A passage shows that the words exist, not that the claim reads them correctly.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "note",
+    "run_id",
+    "job",
+    "lane",
+    "tlp",
+    "report_sha256",
+    "counts",
+    "marked",
+    "sources",
+    "claims"
+  ],
+  "properties": {
+    "schema": {
+      "const": "hnx-cti-research-match/1"
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "run_id": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "job": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "lane": {
+      "enum": [
+        "real",
+        "shadow"
+      ]
+    },
+    "tlp": {
+      "enum": [
+        "clear",
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ]
+    },
+    "report_sha256": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$(?!\\n)"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claims",
+        "matched",
+        "weak",
+        "not-found",
+        "source-unreadable",
+        "not-judged",
+        "quotes_missing",
+        "snippet_only",
+        "pages"
+      ],
+      "properties": {
+        "claims": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "weak": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not-found": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source-unreadable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quotes_missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snippet_only": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pages": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "not-judged": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "marked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "weak",
+        "not-found",
+        "source-unreadable",
+        "not-judged"
+      ],
+      "properties": {
+        "weak": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxItems": 100000
+        },
+        "not-found": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxItems": 100000
+        },
+        "source-unreadable": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxItems": 100000
+        },
+        "not-judged": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxItems": 100000
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "numbers",
+          "kind",
+          "status",
+          "sha256"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 8192
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxItems": 100000
+          },
+          "kind": {
+            "enum": [
+              "page",
+              "snippet"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{64})?$(?!\\n)"
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "numbers",
+          "part",
+          "outcome",
+          "why",
+          "score",
+          "source",
+          "start",
+          "end",
+          "passage",
+          "sha256",
+          "quotes",
+          "quotes_missing",
+          "quotes_unchecked"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxItems": 100000
+          },
+          "outcome": {
+            "enum": [
+              "matched",
+              "weak",
+              "not-found",
+              "source-unreadable",
+              "not-judged"
+            ]
+          },
+          "why": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "source": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "passage": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{64})?$(?!\\n)"
+          },
+          "quotes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quotes_missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quotes_unchecked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "part": {
+            "enum": [
+              "",
+              "advice",
+              "listing",
+              "after"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
