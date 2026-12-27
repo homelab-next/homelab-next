@@ -21,6 +21,7 @@ type openAIStream struct {
 	cut          bool         // some choice stopped at its output limit
 	open         map[int]bool // choices seen and not yet finished
 	failed       bool         // the last chunk reports an error
+	tools        streamTools
 }
 
 // chunk rewrites one upstream chunk: model is the role alias. keep is false for the usage-only
@@ -51,6 +52,7 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 			st.content = st.content || (k != "role" && filled(v))
 		}
 		st.content = st.content || filled(c.Text)
+		st.tools.add(c.Index, c.Delta)
 		st.answered = st.answered || hasAnswer(c.Delta) || filled(c.Text)
 		st.cut = st.cut || c.Finish == "length"
 		switch c.Finish {
@@ -127,6 +129,7 @@ func (s *Server) relayOpenAIStream(w http.ResponseWriter, resp *http.Response, c
 		u = estimateUsage(cl, st.contentBytes)
 	}
 	res := r.end(why, gone || at.callerGone(), u)
+	res.toolCalls = st.tools.n
 	if st.cut {
 		res.lengthStop = lengthStop("length", st.answered)
 	}

@@ -3,17 +3,29 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import secrets
+import time
 from collections.abc import Collection, Mapping
 from dataclasses import replace
 from typing import ClassVar
 
 from conformance.fakes.openai_server import FakeOpenAIServer, Rule, label_rule
-from conformance.protocols.inference import TURN_FIELDS
+from conformance.protocols.inference import TURN_FIELDS, TracedCall
 from homelabnext import tlp
 from homelabnext.conform.adapters.anthropic_messages import MessagesClient
 from homelabnext.conform.adapters.openai_classifier import OpenAIClassifier
 from homelabnext.conform.adapters.openai_compat import ChatResult, OpenAICompat
+from homelabnext.orchestration.trace import (
+    AUDIENCE_GATEWAY,
+    MISMATCH_CODES,
+    RUN_TOKEN_HEADER,
+    TraceError,
+    mint_run_token,
+    parse_traceparent,
+    verify_run_token,
+)
 from homelabnext.status.model import iso, parse_iso
 
 MODEL = "example-chat-4b"
@@ -30,12 +42,20 @@ SENDER_KEY = "sk-fake-clear-sender-key-0000"
 EMBED_MODEL = "example-embed"
 #: a role whose deployments fail and whose first fallback is refused: a later fallback serves it
 FAILOVER_ROLE = "example-failover"
+#: the keys that carry run tokens (feature ``trace-context``): alias and binding
+RUN_KEYS = {
+    "required": ("sk-fake-run-required-key-0000", "run-required"),
+    "optional": ("sk-fake-run-optional-key-0000", "run-optional"),
+}
+RUN_KID = "k1"
+RUN_KEY = b"conformance-fake-run-token-key-0000000000"
 #: each key's sending TLP ceiling (the admin key's is always red)
 KEY_CEILINGS = {
     GATEWAY_KEY: tlp.Label.RED,
     THROTTLE_KEY: tlp.Label.RED,
     OVER_KEY: tlp.Label.AMBER,
     SENDER_KEY: tlp.Label.CLEAR,
+    RUN_KEYS["required"][0]: tlp.Label.CLEAR,
 }
 #: the roles that leave the lab and their ceilings (every other role stays in it, ceiling red)
 LEAVING = {CLOUD_ROLE: tlp.Label.CLEAR}
@@ -47,7 +67,19 @@ class TlpGatewayServer(FakeOpenAIServer):
     ``X-HNX-TLP`` field is red (``unlabelled``), one field is ``tlp.read``, more than one is red; a
     role that leaves the lab judges at the higher of the label and the key's sending ceiling.
     ``leaving`` (role -> ceiling) and ``key_ceilings`` (key -> sending ceiling) default to this
-    module's :data:`LEAVING` and :data:`KEY_CEILINGS`."""
+    module's :data:`LEAVING` and :data:`KEY_CEILINGS`.
+
+    A call on a key of :data:`RUN_KEYS` is first judged by its run token (ADR-0047 decision 5);
+    a served one adds a turn record to ``turn_log`` and, to ``upstream_log``, the ``traceparent``
+    an inference server behind the gateway would have received."""
+
+    #: what the mutants change
+    records_verified = True
+    requires_token = True
+    refuses_twice = True
+    binds_trace = True
+    refuses_bad_optional = True
+    local_only = True
 
     def __init__(
         self,
@@ -59,6 +91,8 @@ class TlpGatewayServer(FakeOpenAIServer):
         super().__init__(*args, **kw)
         self.leaving = dict(LEAVING if leaving is None else leaving)
         self.key_ceilings = dict(KEY_CEILINGS if key_ceilings is None else key_ceilings)
+        self.turn_log: list[dict] = []
+        self.upstream_log: list[tuple[str, ...]] = []
 
     def judge(self, fields: list[str], leaves: bool, sender: tlp.Label) -> tlp.Label:
         label = tlp.read(fields[0]) if len(fields) == 1 else tlp.Label.RED
@@ -74,13 +108,72 @@ class TlpGatewayServer(FakeOpenAIServer):
             .removeprefix("Bearer ")
             .strip()
         )
+        run = next(((b, a) for b, (k, a) in RUN_KEYS.items() if k == token), None)
+        trace = None
+        if run is not None:
+            trace = self.admit_run(headers, *run)
+            if isinstance(trace, tuple):
+                return trace
         ceiling = self.leaving.get(model, tlp.Label.RED)
         sender = self.key_ceilings.get(token, tlp.Label.RED)
         label = self.judge(fields, model in self.leaving, sender)
         if label <= ceiling:
+            if trace is not None:
+                self.record(trace, headers, model in self.leaving)
             return None
         reason = "unlabelled" if self.unlabelled(fields) else "above-ceiling"
         return 403, f"tlp refused ({reason}): judged at {label}, above the ceiling {ceiling}"
+
+    def admit_run(self, headers, binding: str, alias: str):
+        """The trace of the call, or ``(status, message)``."""
+        sent = headers.get_all(RUN_TOKEN_HEADER) or []
+        try:
+            parent = parse_traceparent(headers.get("traceparent") or "")
+        except TraceError:
+            parent = None
+        asserted = {
+            "trace_id": parent.trace_id if parent else None,
+            "parent_span_id": parent.span_id if parent else None,
+            "span_id": secrets.token_hex(8) if parent else None,
+        }
+        unverified = {**asserted, "trace_verified": False, "tool_calls": 0}
+        if not sent:
+            if binding == "required" and self.requires_token:
+                return 401, "run_token_required: this key carries a run token"
+            return unverified
+        refused = 401, "run_token_invalid: the run token is refused"
+        if len(sent) > 1 and self.refuses_twice:
+            return refused
+        try:
+            trace_id = parent.trace_id if parent else None
+            if not self.binds_trace:  # take the token's own word for it
+                payload = sent[0].split(".")[1]
+                trace_id = json.loads(base64.urlsafe_b64decode(payload + "=="))["trace_id"]
+            verify_run_token(
+                sent[0], keys={RUN_KID: RUN_KEY}, audience=AUDIENCE_GATEWAY, now=time.time(),
+                trace_id=trace_id, key_alias=alias,
+            )  # fmt: skip
+        except TraceError as exc:
+            if exc.code in MISMATCH_CODES:
+                return 403, "run_token_mismatch: the run token is for another key or trace"
+            if binding == "optional" and not self.refuses_bad_optional:
+                return unverified
+            return refused
+        except (IndexError, KeyError, ValueError):
+            return refused
+        return {**unverified, "trace_verified": self.records_verified}
+
+    def record(self, trace: dict, headers, leaves: bool) -> None:
+        sent: tuple[str, ...] = ()
+        verified = trace["trace_verified"] or not self.records_verified
+        if verified and trace["span_id"] and not (leaves and self.local_only):
+            sent = (f"00-{trace['trace_id']}-{trace['span_id']}-01",)
+        self.upstream_log.append(sent)
+        row = dict.fromkeys(TURN_FIELDS) | trace
+        row |= {"turn_id": f"run-{len(self.turn_log)}", "status": "success",
+                "gateway_tag": headers.get("X-HNX-Tag") or "run-untagged",
+                "started_at": iso(time.time())}  # fmt: skip
+        self.turn_log.append(row)
 
 
 #: the fake gateway's per-call log: two jobs' tags, three calls, in one hour
@@ -111,7 +204,13 @@ class FakeInferenceClient(OpenAICompat):
         self.server = self.SERVER(
             models=self.declared_models(),
             default_reply="This is a canned reply.",
-            api_keys=[GATEWAY_KEY, THROTTLE_KEY, OVER_KEY, SENDER_KEY],
+            api_keys=[
+                GATEWAY_KEY,
+                THROTTLE_KEY,
+                OVER_KEY,
+                SENDER_KEY,
+                *(key for key, _ in RUN_KEYS.values()),
+            ],
             key_limits={THROTTLE_KEY: THROTTLE_N},
             key_models=dict(self.KEY_MODELS),
         ).start()
@@ -120,7 +219,7 @@ class FakeInferenceClient(OpenAICompat):
             auth=lambda: f"Bearer {GATEWAY_KEY}",
             features=(
                 "embeddings", "streaming", "gateway", "tlp-ceiling", "tlp-admit", "turn-records",
-                "anthropic-messages", "anthropic-tools",
+                "anthropic-messages", "anthropic-tools", "trace-context",
             ),
         )  # fmt: skip
         self.model = MODEL
@@ -152,6 +251,35 @@ class FakeInferenceClient(OpenAICompat):
 
     def messages_tlp(self) -> tuple[MessagesClient, str, str]:
         return MessagesClient(self.server.url, key=lambda: SENDER_KEY), CLOUD_ROLE, MODEL
+
+    def trace_call(self, binding, fields, *, leaving: bool = False) -> TracedCall:
+        client = self.with_key(RUN_KEYS[binding][0])
+        turns, upstream = len(self.server.turn_log), len(self.server.upstream_log)
+        model = CLOUD_ROLE if leaving else MODEL
+        client.chat_fields(model, [{"role": "user", "content": "Say hello."}], fields)
+        return TracedCall(
+            tuple(self.server.upstream_log[upstream:]), tuple(self.server.turn_log[turns:])
+        )
+
+    def mint_token(self, binding: str, trace_id: str, *, expired: bool = False) -> str:
+        now = time.time() - (3600 if expired else 0)
+        return mint_run_token(
+            key=RUN_KEY,
+            kid=RUN_KID,
+            aud=AUDIENCE_GATEWAY,
+            trace_id=trace_id,
+            run_id="run-conformance",
+            profile="profile:conformance",
+            budgets={
+                "max_input_tokens": 1000,
+                "max_output_tokens": 1000,
+                "max_runtime_s": 60,
+                "max_tool_calls": 5,
+            },
+            deadline=now + 60,
+            now=now,
+            key_alias=RUN_KEYS[binding][1],
+        )
 
     def turn_records(self) -> tuple[FakeTurnSource, float, float, list[str]]:
         return FakeTurnSource(fake_turns()), *TURN_WINDOW, list(TURN_TAGS)
@@ -302,3 +430,17 @@ class FakeServerClassifier(OpenAIClassifier):
         client = OpenAICompat(self.server.url)
         client.closers.append(self.server.stop)
         super().__init__(client, MODEL)
+
+
+def _trace_mutant(name: str, **change) -> type[FakeInferenceClient]:
+    """A fake gateway with one rule of the run token admission changed."""
+    server = type(f"_{name}Server", (TlpGatewayServer,), change)
+    return type(name, (FakeInferenceClient,), {"SERVER": server})
+
+
+TraceUnverifiedClient = _trace_mutant("TraceUnverified", records_verified=False)
+TraceTokenNotRequiredClient = _trace_mutant("TraceTokenNotRequired", requires_token=False)
+TraceFirstTokenClient = _trace_mutant("TraceFirstToken", refuses_twice=False)
+TraceAnyTraceClient = _trace_mutant("TraceAnyTrace", binds_trace=False)
+TraceLenientOptionalClient = _trace_mutant("TraceLenientOptional", refuses_bad_optional=False)
+TraceLeakingClient = _trace_mutant("TraceLeaking", local_only=False)

@@ -71,6 +71,41 @@ type UsageRecord struct {
 	// MaxHeldRefusalsPerKey distinct kinds held at once: count is per key and error_code only,
 	// gateway_tag is null, and its other fields are those of the first refusal folded into it.
 	AggregatedOverflow bool `json:"aggregated_overflow"`
+	// TraceFields are the call's trace (ADR-0047 decision 3): all five on a call by a key bound
+	// to run tokens, none on any other.
+	*TraceFields
+}
+
+// TraceFields are the trace fields of the neutral turn record. TraceVerified says a run token
+// bound the trace; without it the ids are only what the caller said. ParentSpanID is the
+// caller's span, SpanID the gateway's.
+type TraceFields struct {
+	TraceID       *string `json:"trace_id"`
+	SpanID        *string `json:"span_id"`
+	ParentSpanID  *string `json:"parent_span_id"`
+	TraceVerified bool    `json:"trace_verified"`
+	ToolCalls     int     `json:"tool_calls"`
+}
+
+// merged is the trace fields of one record that counts a and b: what differs between them is
+// left out, so the record says nothing that is not true of both.
+func (a *TraceFields) merged(b *TraceFields) *TraceFields {
+	if a == nil || b == nil {
+		return nil
+	}
+	m := *a
+	same := func(x, y *string) bool { return x == y || x != nil && y != nil && *x == *y }
+	if !same(a.TraceID, b.TraceID) {
+		m.TraceID, m.TraceVerified = nil, false
+	}
+	if !same(a.SpanID, b.SpanID) {
+		m.SpanID = nil
+	}
+	if !same(a.ParentSpanID, b.ParentSpanID) {
+		m.ParentSpanID = nil
+	}
+	m.TraceVerified = m.TraceVerified && b.TraceVerified
+	return &m
 }
 
 // The two values of a usage record's length_stop.
@@ -257,9 +292,10 @@ func (u *UsageLog) enqueue(lane int, r UsageRecord, answered time.Time) error {
 	return nil
 }
 
-// merge counts one more refusal into a held record, which is owed from the earliest of them.
-func (h *heldRefusal) merge(answered time.Time) {
+// merge counts one more refusal, r, into a held record, which is owed from the earliest of them.
+func (h *heldRefusal) merge(r UsageRecord, answered time.Time) {
 	h.rec.Count++
+	h.rec.TraceFields = h.rec.TraceFields.merged(r.TraceFields)
 	if answered.Before(h.answered) {
 		h.answered = answered
 	}
@@ -270,6 +306,12 @@ func (h *heldRefusal) merge(answered time.Time) {
 // included), so a merged record says nothing that is not true of every refusal it counts.
 func refusalKey(r UsageRecord) string {
 	r.TS, r.TurnID, r.DurationMS, r.Count = "", "", 0, 0
+	if r.TraceFields != nil {
+		// every call has spans of its own: they would keep a refused run from being aggregated
+		t := *r.TraceFields
+		t.SpanID, t.ParentSpanID = nil, nil
+		r.TraceFields = &t
+	}
 	return string(mustJSON(r))
 }
 
@@ -287,7 +329,7 @@ func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 	u.aggMu.Lock()
 	defer u.aggMu.Unlock()
 	if h := u.agg[k]; h != nil {
-		h.merge(answered)
+		h.merge(r, answered)
 		return
 	}
 	overflow := u.aggPerKy[r.Key] >= MaxHeldRefusalsPerKey
@@ -298,7 +340,7 @@ func (u *UsageLog) appendRefusal(r UsageRecord, answered time.Time) {
 		}
 		k = "overflow\x00" + r.Key + "\x00" + code
 		if h := u.agg[k]; h != nil {
-			h.merge(answered)
+			h.merge(r, answered)
 			return
 		}
 		r.GatewayTag, r.AggregatedOverflow = nil, true

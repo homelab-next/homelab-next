@@ -336,6 +336,16 @@ class FakeOpenAIServer:
                             entry["max_model_len"] = server.context_of(m)
                         data.append(entry)
                     self._send(200, {"object": "list", "data": data})
+                elif path == "/_fake/traceparents":
+                    # what each POST whose body holds ``marker`` carried: for a check of a
+                    # gateway in front of this server (ADR-0047)
+                    marker = self.path.partition("?marker=")[2]
+                    seen = [
+                        r.get("traceparent", [])
+                        for r in list(server.requests)
+                        if marker and r["method"] == "POST" and marker in json.dumps(r["body"])
+                    ]
+                    self._send(200, {"requests": seen})
                 elif path == "/health":
                     self._send(200, {"status": "ok"})
                 else:
@@ -402,7 +412,10 @@ class FakeOpenAIServer:
                     self._error(400, "invalid JSON", "invalid_request_error")
                     return
                 model = req.get("model") if isinstance(req, dict) else None
-                server.requests.append({"method": "POST", "path": path, "body": req})
+                entry = {"method": "POST", "path": path, "body": req}
+                if traced := self.headers.get_all("traceparent"):
+                    entry["traceparent"] = traced
+                server.requests.append(entry)
                 if server.latency_ms:
                     time.sleep(server.latency_ms / 1000)
                 fault = server._find_fault(path, model)

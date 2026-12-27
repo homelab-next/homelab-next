@@ -55,6 +55,10 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 		(&apiError{status: http.StatusNotImplemented, typ: "api_error", code: "not_implemented",
 			message: "token counting is not served by this gateway: the count of a local model is its own tokenizer's, which the gateway does not hold"}).write(aw)
 	default:
+		run, ok := s.admitRunOrRefuse(aw, r, c)
+		if !ok {
+			return
+		}
 		release, ok := s.inflight.acquire(c.alias())
 		if !ok {
 			if n := s.inflight.refusals(s.now()); n > 0 {
@@ -65,7 +69,7 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 		}
 		defer release()
 		aw.translate = true
-		s.modelCallWith(aw, r, c, "chat", func(data []byte) ([]byte, *apiError) {
+		s.modelCallWith(aw, r, c, "chat", run, func(data []byte) ([]byte, *apiError) {
 			aw.reqBytes = len(data)
 			return messagesToChat(data)
 		})

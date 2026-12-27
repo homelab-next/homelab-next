@@ -10,6 +10,8 @@
   "leaves-lab-ceiling": "a cross-field rule of the reader the schema cannot state: a role that leaves the lab has a tlp_ceiling of green or clear",
   "embedding-anthropic": "a cross-field rule of the reader the schema cannot state: an embedding role is never served by an anthropic deployment",
   "fallback": "a cross-field rule of the reader the schema cannot state: a fallback is another role of the same kind, and an in-lab role does not fall back to one that leaves the lab",
+  "run-binding": "a cross-field rule of the reader the schema cannot state: a key with run_binding required or optional needs run_token_keys",
+  "date": "the reader parses run_binding_required_from as a calendar date; JSON Schema's format is an annotation, so the schema takes any four-two-two digits",
   "max-cost": "a cross-field rule of the reader the schema cannot state: a role's max_cost needs its cost_per_1k_tokens",
   "keys-order": "a cross-field rule of the reader the schema cannot state: keys are sorted by alias and each alias is declared once",
   "env-reuse": "a cross-field rule of the reader the schema cannot state: every environment name serves one principal",
@@ -14860,6 +14862,1956 @@
    }
   },
   {
+   "name": "run-tokens",
+   "schema": "accept",
+   "go": "accept",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear",
+      "run_binding": "optional"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red",
+      "run_binding": "required"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "k1": "HNX_SECRET_RUN_1",
+     "k-2.b": "HNX_SECRET_RUN_2"
+    },
+    "run_binding_required_from": "2099-12-31"
+   }
+  },
+  {
+   "name": "run-binding-none-without-keys",
+   "schema": "accept",
+   "go": "accept",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear",
+      "run_binding": "none"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0"
+   }
+  },
+  {
+   "name": "run-binding-unknown",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear",
+      "run_binding": "always"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0"
+   }
+  },
+  {
+   "name": "run-binding-empty",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear",
+      "run_binding": ""
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0"
+   }
+  },
+  {
+   "name": "run-binding-null",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear",
+      "run_binding": null
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0"
+   }
+  },
+  {
+   "name": "run-token-keys-empty",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {}
+   }
+  },
+  {
+   "name": "run-token-keys-null",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": null
+   }
+  },
+  {
+   "name": "run-token-keys-three",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "k1": "HNX_SECRET_RUN_1",
+     "k2": "HNX_SECRET_RUN_2",
+     "k3": "HNX_SECRET_RUN_3"
+    }
+   }
+  },
+  {
+   "name": "run-token-kid",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "-k": "HNX_SECRET_RUN_1"
+    }
+   }
+  },
+  {
+   "name": "run-token-kid-65",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk": "HNX_SECRET_RUN_1"
+    }
+   }
+  },
+  {
+   "name": "run-token-value",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "k1": "a-literal-value"
+    }
+   }
+  },
+  {
+   "name": "run-token-env-null",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "k1": null
+    }
+   }
+  },
+  {
+   "name": "run-binding-date-shape",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_binding_required_from": "31.12.2099"
+   }
+  },
+  {
+   "name": "run-binding-date-null",
+   "schema": "refuse",
+   "go": "refuse",
+   "difference": null,
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_binding_required_from": null
+   }
+  },
+  {
    "name": "thinking-budget-with-fraction",
    "schema": "accept",
    "go": "refuse",
@@ -17060,6 +19012,422 @@
      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
     },
     "version": "1.0"
+   }
+  },
+  {
+   "name": "run-binding-without-keys",
+   "schema": "accept",
+   "go": "refuse",
+   "difference": "run-binding",
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear",
+      "run_binding": "required"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0"
+   }
+  },
+  {
+   "name": "run-binding-not-a-day",
+   "schema": "accept",
+   "go": "refuse",
+   "difference": "date",
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_binding_required_from": "2099-02-30"
+   }
+  },
+  {
+   "name": "run-token-env-reused",
+   "schema": "accept",
+   "go": "refuse",
+   "difference": "env-reuse",
+   "config": {
+    "admin_key_env": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY",
+    "keys": [
+     {
+      "alias": "cloud-tool",
+      "data_tier": "cloud-allowed",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_CLOUD_TOOL",
+      "limits": {
+       "max_requests": 10,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "owner": "cloud-tool",
+      "roles": [
+       "cloud-reasoner"
+      ],
+      "tlp_ceiling": "clear"
+     },
+     {
+      "alias": "local-agent",
+      "data_tier": "local-only",
+      "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_LOCAL_AGENT",
+      "limits": null,
+      "owner": "local-agent",
+      "roles": [
+       "agent-local",
+       "small-local"
+      ],
+      "tlp_ceiling": "red"
+     }
+    ],
+    "name": "local-and-cloud",
+    "roles": {
+     "agent-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-a",
+        "base_url": "http://infer-a.svc.example.internal:8000",
+        "id": "agent-local-1",
+        "locality": "local",
+        "model": "large-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [
+       "small-local"
+      ],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "cloud-reasoner": {
+      "cost_per_1k_tokens": 0.01,
+      "deployments": [
+       {
+        "api_key_env": "HNX_SECRET_LLM_GATEWAY_UPSTREAM_CLOUD",
+        "backend": "cloud",
+        "base_url": "https://api.anthropic.com",
+        "id": "cloud-reasoner-1",
+        "locality": "cloud",
+        "model": "example-cloud-1",
+        "protocol": "anthropic"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": true,
+      "limits": {
+       "max_cost": 2.5,
+       "max_requests": 30,
+       "max_tokens": null,
+       "window_s": 60
+      },
+      "max_context_tokens": 200000,
+      "tlp_ceiling": "clear"
+     },
+     "embedder": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "embedder-1",
+        "locality": "local",
+        "model": "example-embed",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "embedding",
+      "leaves_lab": false,
+      "limits": null,
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     },
+     "small-local": {
+      "cost_per_1k_tokens": null,
+      "deployments": [
+       {
+        "api_key_env": null,
+        "backend": "infer-b",
+        "base_url": "http://infer-b.svc.example.internal:8000",
+        "id": "small-local-1",
+        "locality": "local",
+        "model": "small-model",
+        "protocol": "openai"
+       }
+      ],
+      "fallbacks": [],
+      "kind": "chat",
+      "leaves_lab": false,
+      "limits": {
+       "max_cost": null,
+       "max_requests": 120,
+       "max_tokens": null,
+       "window_s": 3600
+      },
+      "max_context_tokens": null,
+      "tlp_ceiling": "red"
+     }
+    },
+    "telemetry_reader": {
+     "key_env": "HNX_SECRET_LLM_GATEWAY_KEY_TELEMETRY_READER"
+    },
+    "version": "1.0",
+    "run_token_keys": {
+     "k1": "HNX_SECRET_LLM_GATEWAY_ADMIN_KEY"
+    }
    }
   },
   {

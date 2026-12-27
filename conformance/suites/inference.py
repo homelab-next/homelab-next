@@ -16,6 +16,12 @@ from conformance.fakes.inference_target import (
     NoXApiKeyClient,
     OpenAIErrorsClient,
     TlpSubstituteClient,
+    TraceAnyTraceClient,
+    TraceFirstTokenClient,
+    TraceLeakingClient,
+    TraceLenientOptionalClient,
+    TraceTokenNotRequiredClient,
+    TraceUnverifiedClient,
     WrongModelClient,
     WrongStopReasonClient,
 )
@@ -29,7 +35,7 @@ SUITE = Suite(
     "inference",
     "OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias",
     "conformance.protocols.inference:InferenceClient",
-    version="1.0.2",
+    version="1.1.0",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
@@ -725,6 +731,141 @@ def _(c):
     assert again == sorted(ids), f"a second read gave {again}, the first {sorted(ids)}"
 
 
+# --- feature ``trace-context``: run tokens and the trace of each call (ADR-0047) ---------------
+RUN_TOKEN = "X-HNX-Run-Token"
+TRACEPARENT = "traceparent"
+_TRACED = ["gateway", "trace-context"]
+
+
+def _trace():
+    """A fresh ``(trace_id, the caller's span id, its traceparent)``."""
+    trace_id, span = secrets.token_hex(16), secrets.token_hex(8)
+    return trace_id, span, f"00-{trace_id}-{span}-01"
+
+
+def _with_token(parent, *tokens):
+    return [(TRACEPARENT, parent), *((RUN_TOKEN, t) for t in tokens)]
+
+
+def _run_refusal(c, binding, fields, status, code, label):
+    """The call must be refused by the chat route itself with ``status`` and ``code``."""
+    exc = raises(lambda: c.trace_call(binding, fields), label, InferenceError)
+    assert exc.status == status, f"{label}: HTTP {exc.status} ({exc.detail[:160]!r}), not {status}"
+    assert exc.path == CHAT, f"{label}: refused at {exc.path or '?'}, not {CHAT}"
+    assert exc.code == code or code in exc.detail, (
+        f"{label}: {exc.code or '-'} {exc.detail[:160]!r}, not {code}"
+    )
+
+
+def _one_turn(call):
+    assert len(call.turns) == 1, f"{len(call.turns)} turn records for one call"
+    turn = call.turns[0]
+    probs = turn_problems(turn)
+    assert not probs, f"turn record: {probs}"
+    return turn
+
+
+@SUITE.check(
+    "trace-context-verified-turn",
+    "a call with its run token is served and its turn record names the verified trace, the "
+    "caller's span as parent and a span of the gateway's own",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, span, parent = _trace()
+    fields = _with_token(parent, c.mint_token("required", trace_id))
+    turn = _one_turn(c.trace_call("required", fields))
+    got = {k: turn.get(k) for k in ("trace_id", "parent_span_id", "trace_verified", "tool_calls")}
+    want = {"trace_id": trace_id, "parent_span_id": span, "trace_verified": True, "tool_calls": 0}
+    assert got == want, f"{got} != {want}"
+    assert turn.get("span_id") not in (None, span), f"span_id {turn.get('span_id')!r}"
+
+
+@SUITE.check(
+    "trace-context-token-required",
+    "a call with no run token on a key that requires one is a 401 run_token_required",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    *_, parent = _trace()
+    _run_refusal(c, "required", _with_token(parent), 401, "run_token_required", "no token")
+
+
+@SUITE.check(
+    "trace-context-invalid-token-refused",
+    "a forged, expired, empty or twice-sent run token is a 401 run_token_invalid",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    good = c.mint_token("required", trace_id)
+    forged = good[:-8] + ("A" * 8 if not good.endswith("A" * 8) else "B" * 8)
+    for label, tokens in (
+        ("forged", [forged]),
+        ("expired", [c.mint_token("required", trace_id, expired=True)]),
+        ("empty", [""]),
+        ("sent twice", [good, good]),
+    ):
+        fields = _with_token(parent, *tokens)
+        _run_refusal(c, "required", fields, 401, "run_token_invalid", label)
+
+
+@SUITE.check(
+    "trace-context-mismatch-refused",
+    "a genuine run token of another key, or of another trace than the traceparent's, is a 403 "
+    "run_token_mismatch",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    other_key = c.mint_token("optional", trace_id)
+    other_trace = c.mint_token("required", _trace()[0])
+    for label, token in (("another key", other_key), ("another trace", other_trace)):
+        fields = _with_token(parent, token)
+        _run_refusal(c, "required", fields, 403, "run_token_mismatch", label)
+
+
+@SUITE.check(
+    "trace-context-optional-unverified",
+    "on a key whose binding is optional a call with no run token is served and recorded "
+    "unverified, and one with a bad token is refused",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    turn = _one_turn(c.trace_call("optional", _with_token(parent)))
+    got = (turn.get("trace_id"), turn.get("trace_verified"))
+    assert got == (trace_id, False), f"(trace_id, trace_verified) {got}"
+    bad = _with_token(parent, "hnxrun1.not.a-token")
+    _run_refusal(c, "optional", bad, 401, "run_token_invalid", "bad token")
+
+
+@SUITE.check(
+    "trace-context-traceparent-local-only",
+    "the inference server receives a fresh traceparent, its parent the gateway's span, for a "
+    "verified call to a role that stays in the lab, and none for one that leaves it",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, span, parent = _trace()
+    fields = _with_token(parent, c.mint_token("required", trace_id))
+    local = c.trace_call("required", fields)
+    assert local.upstream, "the inference server saw no request for the call"
+    turn = _one_turn(local)
+    want = (f"00-{trace_id}-{turn.get('span_id')}-01",)
+    assert local.upstream[-1] == want, f"upstream got {local.upstream[-1]}, not {want}"
+    assert turn.get("span_id") != span, "the caller's own span was forwarded"
+    away = c.trace_call("required", [*fields, (TLP, "clear")], leaving=True)
+    assert away.upstream, "the inference server saw no request for the call that leaves"
+    assert not any(away.upstream), f"a traceparent left the lab: {away.upstream}"
+
+
 def make_fake():
     return FakeInferenceClient()
 
@@ -780,5 +921,41 @@ MUTANTS = {
         "messages-returns-message",
         "the Messages route reads only Authorization, never x-api-key",
         features=frozenset({"anthropic-messages"}),
+    ),
+    "trace-unrecorded": Mutant(
+        TraceUnverifiedClient,
+        "trace-context-verified-turn",
+        "a verified call's turn record says the trace is unverified",
+        features=frozenset(_TRACED),
+    ),
+    "trace-token-not-required": Mutant(
+        TraceTokenNotRequiredClient,
+        "trace-context-token-required",
+        "a key that requires a run token is served without one",
+        features=frozenset(_TRACED),
+    ),
+    "trace-first-of-two": Mutant(
+        TraceFirstTokenClient,
+        "trace-context-invalid-token-refused",
+        "a run token header sent twice is read as its first field",
+        features=frozenset(_TRACED),
+    ),
+    "trace-id-unbound": Mutant(
+        TraceAnyTraceClient,
+        "trace-context-mismatch-refused",
+        "a run token is not held to the traceparent's trace id",
+        features=frozenset(_TRACED),
+    ),
+    "trace-optional-ignores-bad-token": Mutant(
+        TraceLenientOptionalClient,
+        "trace-context-optional-unverified",
+        "a bad token on an optional key is served as if absent",
+        features=frozenset(_TRACED),
+    ),
+    "trace-traceparent-leaves": Mutant(
+        TraceLeakingClient,
+        "trace-context-traceparent-local-only",
+        "a role that leaves the lab is sent the traceparent too",
+        features=frozenset(_TRACED),
     ),
 }

@@ -192,9 +192,13 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 		return failed("the reply is not a Messages reply")
 	}
 	var text strings.Builder
+	toolCalls := 0
 	for _, b := range m.Content {
-		if b.Type == "text" {
+		switch b.Type {
+		case "text":
 			text.WriteString(b.Text)
+		case "tool_use":
+			toolCalls++
 		}
 	}
 	u := m.Usage.tokens()
@@ -205,6 +209,6 @@ func (s *Server) relayAnthropicReply(w http.ResponseWriter, data []byte, cl *cal
 			"message": map[string]any{"role": "assistant", "content": text.String()}}},
 		"usage": openAIUsageObject(u),
 	})
-	return result{answered: true, status: http.StatusOK, usage: u,
+	return result{answered: true, status: http.StatusOK, usage: u, toolCalls: toolCalls,
 		lengthStop: lengthStop(finishReason(m.StopReason), strings.TrimSpace(text.String()) != "")}
 }

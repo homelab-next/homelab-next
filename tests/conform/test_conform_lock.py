@@ -306,11 +306,14 @@ def test_every_suite_has_a_lock_in_step_with_its_version(cap):
         f"conformance/versions/{cap}.json is missing: hnx conform versions freeze {cap}"
     )
     suite = surface.load_module(cap, ROOT).SUITE
-    entry = lock["versions"]["1.0"]
-    assert list(lock["versions"]) == ["1.0"] and entry["status"] == "live"
-    assert [p["patch"] for p in entry["patches"]] == list(range(len(entry["patches"])))
-    assert f"1.0.{entry['patches'][-1]['patch']}" == suite.version
-    assert entry["surface"] == extract(cap, "1.0", ROOT)
+    held = lock["versions"]
+    assert list(held) == [f"1.{i}" for i in range(len(held))], "one major so far, no minor skipped"
+    for version, entry in held.items():
+        assert entry["status"] == "live"
+        assert [p["patch"] for p in entry["patches"]] == list(range(len(entry["patches"])))
+        assert entry["surface"] == extract(cap, version, ROOT)
+    newest = list(held)[-1]
+    assert f"{newest}.{held[newest]['patches'][-1]['patch']}" == suite.version
 
 
 def test_there_is_one_lock_file_per_capability_and_no_other():

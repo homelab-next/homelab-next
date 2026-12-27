@@ -101,6 +101,7 @@ type Server struct {
 	bodies        *replyBudget
 	counters      *counters
 	open          openCalls // calls whose record is not yet queued (watermark.go)
+	runRefusals   refusalLog
 }
 
 // New builds a Server.
@@ -188,6 +189,10 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		case "GET /metrics":
 			s.metricsPage(w, c)
 		default:
+			run, ok := s.admitRunOrRefuse(w, r, c)
+			if !ok {
+				return
+			}
 			release, ok := s.inflight.acquire(c.alias())
 			if !ok {
 				if n := s.inflight.refusals(time.Now()); n > 0 {
@@ -204,7 +209,7 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			case "POST /v1/systemone":
 				kind = "decision"
 			}
-			s.modelCall(w, r, c, kind)
+			s.modelCall(w, r, c, kind, run)
 		}
 	default:
 		errNotFound.write(w)

@@ -2,7 +2,7 @@
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
 summary_of: outline:sha256:7a47fc64da68e619
 build: partly
-build_done: 2
+build_done: 3
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
@@ -10,9 +10,9 @@ build_total: 13
 - **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
   profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
-  the Go package `orchestrator/internal/trace` with its fuzz targets; and step 10. Not in: the
-  broker's `request` and `audit` minors, the gateway's use of the package (the rest of step 3),
-  steps 4 to 9 and 11 to 13)
+  step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
+  token admission, trace fields and `traceparent`; and step 10. Not in: the broker's `request` and
+  `audit` minors, steps 4 to 9 and 11 to 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -710,7 +710,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 |---|---|
 | 1 This ADR | Built: this file and its row in the ADR index |
 | 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
-| 3 Gateway, trace and run tokens | Not built |
+| 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; nothing mints tokens yet |
 | 4 Gateway, run budgets | Not built in the gateway; the Go runner already classes a `run_budget_exhausted` answer (ADR-0051) |
 | 5 Broker | Not built |
 | 6 Controller | Not built |

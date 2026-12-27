@@ -49,6 +49,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from homelabnext.conform.adapters.anthropic_messages import MessagesClient
@@ -214,7 +215,8 @@ TURN_FIELDS = (
     "cache_hit", "cost_usd",
 )  # fmt: skip
 #: the turn record's trace fields (ADR-0047 decision 3): a record holds all five or none, so a
-#: source that predates them stays valid; no gateway reports them yet (ADR-0047 step 3).
+#: source that predates them stays valid; the lab's gateway sends them on the calls of a key
+#: with ``run_binding``.
 #: ``trace_id`` 32 and ``span_id``, ``parent_span_id`` 16 lower-case hex digits, never all zero;
 #: ``trace_verified`` a boolean; ``tool_calls`` how many tool calls the reply emitted
 _TRACE_FIELDS = ("trace_id", "span_id", "parent_span_id", "trace_verified", "tool_calls")
@@ -305,6 +307,34 @@ class TurnRecordsGateway(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class TracedCall:
+    """What one served chat call left behind, feature ``trace-context``: the ``traceparent``
+    values of each request the inference server behind the gateway received for it, and the turn
+    records of the call."""
+
+    upstream: tuple[tuple[str, ...], ...]
+    turns: tuple[Mapping[str, Any], ...]
+
+
+@runtime_checkable
+class TraceContextGateway(Protocol):
+    """Feature ``trace-context``: a gateway that verifies run tokens (ADR-0047 decision 5), with a
+    key whose ``run_binding`` is ``required`` and one whose is ``optional``."""
+
+    def trace_call(
+        self, binding: str, fields: Sequence[tuple[str, str]], *, leaving: bool = False
+    ) -> TracedCall:
+        """A chat call on the key bound ``binding`` with the extra header ``fields``, to a role
+        that stays in the lab, or with ``leaving`` to one that leaves it.  A refusal raises
+        :class:`InferenceError`."""
+        ...
+
+    def mint_token(self, binding: str, trace_id: str, *, expired: bool = False) -> str:
+        """A run token of that key for ``trace_id``, signed with the gateway's run token key."""
+        ...
+
+
 def _count(v: Any) -> bool:
     return v is None or (isinstance(v, int) and not isinstance(v, bool) and v >= 0)
 
@@ -361,3 +391,10 @@ def turn_problems(turn: Any) -> list[str]:
     ):
         probs.append("cost_usd is not a non-negative number")
     return probs
+
+
+#: members newer than 1.0 (ADR-0041 decision 1)
+SINCE = {
+    "TraceContextGateway.trace_call": "1.1",
+    "TraceContextGateway.mint_token": "1.1",
+}

@@ -46,4 +46,4 @@ digests:
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
   codeql-baseline: sha256:a7f2f75998bd295795b568642630a07ec80d5115a61814b8bf020df2aff26abc
   in-house-waivers: sha256:2b71248278f523adedfa8a34ea89571963cfe95ed702817289d919e9f6131e90
-  in-house-ledger: sha256:fc49631bf9e66b924e3d71f6532750072ef872a1f86ff9c9363a5e7f6f12105a
+  in-house-ledger: sha256:881af9da777e978a32be88809c5943dd582aafaa2d9d0ca92abba334ceb3e98d

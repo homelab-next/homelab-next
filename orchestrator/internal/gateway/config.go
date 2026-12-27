@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Config is gateway/gateway.json. Every field but conformance_only is required (a null is
@@ -31,6 +32,14 @@ type Config struct {
 	// ConformanceOnly marks a config rendered with the renderer's test-only option (ADR-0038 d7): the
 	// gateway serves it only when started with -conformance. The one optional key.
 	ConformanceOnly bool `json:"conformance_only,omitempty"`
+	// RunTokenKeys maps each kid to the environment variable holding its run token key
+	// (ADR-0047 decision 5): two during a rotation. Absent: no key can be bound.
+	RunTokenKeys map[string]string `json:"run_token_keys,omitempty"`
+	// RunBindingRequiredFrom is the day (YYYY-MM-DD, from 00:00 UTC) on and after which an
+	// optional key too is refused without a token (the controller's cutover).
+	RunBindingRequiredFrom *string `json:"run_binding_required_from,omitempty"`
+
+	requiredFrom time.Time
 }
 
 // Role is one role alias.
@@ -102,6 +111,9 @@ type Key struct {
 	// ThinkingBudgetTokens is the most reasoning tokens one chat answer to this key may take on a
 	// deployment with thinking_budget (budget.go). Absent (nil): the request is left as sent.
 	ThinkingBudgetTokens *int `json:"thinking_budget_tokens,omitempty"`
+	// RunBinding says whether the key's model calls carry a run token (runtoken.go): required,
+	// optional or none. Absent is none.
+	RunBinding *string `json:"run_binding,omitempty"`
 
 	ceiling Label
 	roleSet map[string]bool
@@ -247,6 +259,14 @@ func (r *Role) Ceiling() Label { return r.ceiling }
 
 // Ceiling is the key's sending TLP ceiling.
 func (k *Key) Ceiling() Label { return k.ceiling }
+
+// binding is the key's run_binding, none when it has none.
+func (k *Key) binding() string {
+	if k.RunBinding == nil {
+		return bindingNone
+	}
+	return *k.RunBinding
+}
 
 // Allows says whether the key may call the role.
 func (k *Key) Allows(role string) bool { return k.roleSet[role] }

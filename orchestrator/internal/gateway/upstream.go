@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
 // maxReplyBytes bounds a non-streamed upstream reply the gateway reads. The reply is held once
@@ -70,6 +72,7 @@ type result struct {
 	broken      string // why a stream failed after part of it reached the caller
 	lengthStop  string // the usage record's length_stop
 	budget      *int   // the thinking budget the attempt was sent with (budget.go)
+	toolCalls   int    // the tool calls the reply emitted (toolcalls.go)
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -138,6 +141,11 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 		return failed("request: %v", rerr)
 	}
 	s.setUpstreamHeaders(req, d, cl.stream)
+	// the gateway's own span, to an engine in the lab only: a trace id never leaves it
+	// (ADR-0047 decision 2). The caller's header is never forwarded.
+	if tp := cl.run.traceparent(); tp != "" && d.Locality == "local" {
+		req.Header.Set(trace.Header, tp)
+	}
 	client := s.localClient
 	if d.Locality == "cloud" {
 		client = s.cloudClient
@@ -283,7 +291,7 @@ func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
 	cl.markServed(w)
 	writeParts(w, http.StatusOK, replaceValues(data, vals["model"], open, "model", mustJSON(cl.alias))...)
 	return result{answered: true, status: http.StatusOK, usage: u,
-		lengthStop: replyLengthStop(last(data, vals["choices"]))}
+		lengthStop: replyLengthStop(last(data, vals["choices"])), toolCalls: replyToolCalls(last(data, vals["choices"]))}
 }
 
 // relayDecisionReply returns a decision backend's reply unchanged (it names no model: there is

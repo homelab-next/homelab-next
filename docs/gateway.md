@@ -91,6 +91,9 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
 
 ## Behaviour worth knowing
 
+- **Run tokens**, when the config binds a key to them, are judged right after authentication and
+  before anything else of the request ([llm-gateway.md](llm-gateway.md#run-tokens)).
+
 - **Credentials are masked in every request, always.** After the body is read and before admission,
   routing or any deployment sees it, every string in it except `model` (messages of every role, tool
   results, `system`, embedding `input`, extra fields, on `/v1/chat/completions`, `/v1/messages`,

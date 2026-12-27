@@ -44,6 +44,8 @@ type call struct {
 	urlParts    *string         // urlPart, computed once
 	discarded   []spent         // attempts whose 2xx reply the gateway threw away
 	masked      int             // credential values masked in the request body (never the values)
+	run         *runTrace       // the call\'s trace on a key bound to run tokens, else nil
+	toolCalls   int             // the tool calls the reply emitted
 
 	// outcome, for the usage record
 	status     int
@@ -85,17 +87,18 @@ func (u tokenUsage) total() int {
 	return n
 }
 
-// modelCall runs the contract's evaluation order (ADR-0038 d4): auth (done by the caller), body and exact
+// modelCall runs the contract's evaluation order (ADR-0038 d4): auth and the run token (both done by
+// the caller, ADR-0047 decision 5), body and exact
 // model (400), key scope (403), TLP (403), the prompt check on a role that leaves the lab (403,
 // ADR-0061), key then role limit (429), routing. Every decision
 // past the 400 step writes one usage record (ADR-0038 d6).
-func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, kind string) {
-	s.modelCallWith(w, r, c, kind, nil)
+func (s *Server) modelCall(w http.ResponseWriter, r *http.Request, c *caller, kind string, run *runTrace) {
+	s.modelCallWith(w, r, c, kind, run, nil)
 }
 
 // modelCallWith is modelCall for a route whose body is in another protocol: xlate, when not nil,
 // turns the body as read into the OpenAI body the rest of the call reads (the Messages route).
-func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller, kind string, xlate func([]byte) ([]byte, *apiError)) {
+func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller, kind string, run *runTrace, xlate func([]byte) ([]byte, *apiError)) {
 	// the request body's memory is taken from the shared budget before it is read, and given back
 	// when the call ends: a body is held for the whole call, and 256 callers at the body cap
 	// would otherwise hold more than the container has
@@ -114,6 +117,7 @@ func (s *Server) modelCallWith(w http.ResponseWriter, r *http.Request, c *caller
 		return
 	}
 	w.Header().Set("X-Request-Id", cl.id)
+	cl.run = run
 	cl.mark = &answerMark{now: s.now}
 	if dw := deadlineWriterOf(w); dw != nil {
 		dw.mark = cl.mark
@@ -673,6 +677,10 @@ func (s *Server) record(cl *call) {
 		MaskedCredentials: cl.masked, UsageEstimated: cl.usage.estimated, LengthStop: cl.lengthStop,
 		ThinkingBudgetTokens: cl.budget, TLP: cl.tlp, Count: 1,
 	}
+	if t := cl.run; t != nil {
+		rec.TraceFields = &TraceFields{TraceID: optional(t.TraceID), SpanID: optional(t.SpanID),
+			ParentSpanID: optional(t.ParentSpanID), TraceVerified: t.Verified, ToolCalls: cl.toolCalls}
+	}
 	if cl.usage.cacheRead != nil {
 		hit := *cl.usage.cacheRead > 0
 		rec.CacheHit = &hit
@@ -701,6 +709,14 @@ func (s *Server) record(cl *call) {
 	if err := s.usage.append(rec, answered); err != nil {
 		s.log.Error("usage record not written", "request_id", cl.id, "err", err)
 	}
+}
+
+// optional is s, or null for the empty string.
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // maskBody masks credentials in every field of the body but model (a role alias the caller chose):

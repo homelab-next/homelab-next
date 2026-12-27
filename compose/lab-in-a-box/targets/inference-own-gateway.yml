@@ -15,9 +15,9 @@
 name: lab-inference-own-gateway
 capabilities:
   inference:
-    versions: ["1.0"]
+    versions: ["1.1"]
     adapter: homelabnext.conform.adapters.llm_gateway:make
-    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools]
+    features: [streaming, embeddings, gateway, tlp-ceiling, tlp-admit, turn-records, anthropic-messages, anthropic-tools, trace-context]
     config:
       roles: compose/lab-in-a-box/config/llm-gateway-conformance/model_roles.json
       model: fast-classifier
@@ -40,3 +40,11 @@ capabilities:
       failover_served: fast-classifier-1
       # turn-records: tagged calls of this run, read back over GET /v1/usage
       telemetry_key: secret:llm-gateway/key-telemetry-reader
+      # trace-context: run tokens of the two conformance-run keys, and what the fake received
+      run_key: secret:llm-gateway/conformance-run-token
+      run_kid: k1
+      run_required_key: secret:llm-gateway/key-conformance-run
+      run_required_alias: conformance-run
+      run_optional_key: secret:llm-gateway/key-conformance-run-optional
+      run_optional_alias: conformance-run-optional
+      upstream_capability: inference-upstream

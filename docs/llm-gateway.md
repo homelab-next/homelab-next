@@ -1,6 +1,6 @@
 ---
 summary: 'The LLM gateway, where a role becomes a backend and model id: generated config, locality, TLP and prompt checks on requests, lab-in-a-box, conformance.'
-summary_of: outline:sha256:17e2d3c51c634972
+summary_of: outline:sha256:8e938c3008dc63b4
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # LLM gateway
@@ -92,7 +92,9 @@ accepted). It holds:
 - each key's alias, environment name, owner, data tier, sending ceiling, the roles it may call
   (its own and their fallback chains) and its limits;
 - the admin key's environment name (the spec's `admin_key`; its ceiling is always `red`) and the
-  telemetry reader's (it may call `GET /v1/usage` only).
+  telemetry reader's (it may call `GET /v1/usage` only);
+- with `run_tokens` only: the run token keys' environment names, the date and each bound key's
+  `run_binding` ([Run tokens](#run-tokens)).
 
 Only environment names appear, never a value. JSON carries no comment, and the contract allows no
 extra key, so the generated-by line and the digest are in the sibling `gateway/.hnx-generated`,
@@ -140,6 +142,53 @@ hnx gen gateway render SPEC OUT_DIR --conformance [--conformance-host HOST]
 Packaged examples carry `gateway.json` but not its `.hnx-generated` marker: no dotfile goes into a
 wheel (the sdist drops them, and the two wheels must be identical); `hnx` never reads the marker
 from the package.
+
+## Run tokens
+
+The gateway can require a run token on model calls
+([ADR-0047](adr/0047-agent-runs-are-traced-budgeted-and-evaluated.md) decision 5). It is **off**
+unless the spec has a `run_tokens:` block; without one, `gateway.json` and every record are as
+before.
+
+```yaml
+run_tokens:
+  keys: {k1: secret:llm-gateway/run-token-1}   # kid -> secret; two entries during a rotation
+  required_from: 2099-12-31                    # UTC day
+  profile_keys: optional                       # or required: every agent profile's key
+keys:
+  - name: a-service
+    run_binding: optional                      # or required; absent: not looked at
+    # ...
+```
+
+`gateway.json` then carries `run_token_keys` (kid to environment name), `run_binding_required_from`
+and `run_binding` on the bound keys. A run token key is at least 32 bytes and no caller's,
+provider's or other kid's value. `profile_keys` has no default on purpose: **nothing mints run
+tokens yet**, so `required` refuses every one of that profile's model calls at once. Keep
+`optional` and a `required_from` in the future until a controller mints them.
+
+Only model calls are judged (chat, embeddings, decisions, Messages), right after the caller's key
+and before the body is read or a slot is taken. The listing, usage and metrics routes and
+`count_tokens` ask for no token.
+
+| Refusal | Status | When |
+|---|---|---|
+| `run_token_required` | 401 | no `X-HNX-Run-Token` on a `required` key, or on an `optional` one from `required_from` on |
+| `run_token_invalid` | 401 | sent twice, empty, malformed, unknown kid, wrong MAC or audience, expired |
+| `run_token_mismatch` | 403 | a genuine token for another key, or for another trace id than the request's `traceparent` |
+
+A token only adds refusals: scope, limits, TLP and the prompt check judge an admitted call as
+before. A refusal here writes no usage record; it is logged at most once a second with the key
+alias and the code. The token itself is never logged, recorded or sent on.
+
+Records of a bound key carry `trace_id`, `span_id`, `parent_span_id`, `trace_verified` and
+`tool_calls` (the tool calls the returned reply emitted). On an `optional` key without a token
+the ids are what the caller's `traceparent` says (null without one) and `trace_verified` is false.
+For a verified call, and only to a deployment with `locality: local`, the gateway sends its own
+fresh `traceparent`; the caller's is never forwarded.
+
+**Rotation:** add the new kid beside the old one, restart, switch the minter, wait past the longest
+run, remove the old kid, restart. A token of a removed kid is `run_token_invalid`.
 
 ## The locality rule
 
@@ -410,7 +459,9 @@ the conformance gateway spec, the test-only render and a target:
   is committed beside it (`gateway/`), held by `make gateway-check`.
 - `compose/lab-in-a-box/targets/inference-own-gateway.yml`, the target with every feature of the
   acceptance run: `streaming`, `embeddings`, `gateway`, `tlp-ceiling`, `tlp-admit` and
-  `turn-records`. The plain client sends no `X-HNX-TLP`, so `model`, `embed_model` and
+  `turn-records`, the Messages route's and `trace-context` (the two `conformance-run` keys; the
+  suite mints their tokens and asks the fake, at `HNX_ENDPOINT_INFERENCE_UPSTREAM`, what
+  `traceparent` it received). The plain client sends no `X-HNX-TLP`, so `model`, `embed_model` and
   `throttle_model` are roles that stay in the lab.
 
 By hand, on one machine (the fake, the gateway and the suite on loopback; the script does the
@@ -426,10 +477,12 @@ python3 conformance/fakes/openai_server.py --port 8000 \
   --model example-cloud-chat &
 # every *_env the rendered gateway.json names, each client key at least 32 bytes and distinct:
 # HNX_SECRET_LLM_GATEWAY_ADMIN_KEY, ..._KEY_CONFORMANCE_THROTTLE, ..._KEY_CONFORMANCE_CLEAR,
-# ..._KEY_CONFORMANCE_RED, ..._KEY_TELEMETRY_READER, ..._CONFORMANCE_CLOUD_KEY (sent to the fake)
+# ..._KEY_CONFORMANCE_RED, ..._KEY_TELEMETRY_READER, ..._CONFORMANCE_CLOUD_KEY (sent to the fake),
+# ..._KEY_CONFORMANCE_RUN, ..._KEY_CONFORMANCE_RUN_OPTIONAL, ..._CONFORMANCE_RUN_TOKEN
 build/bin/llm-gateway -config "$scratch/gateway/gateway.json" -conformance -listen $lo:4100 \
   -usage "$scratch/usage.jsonl" &
 export HNX_ENDPOINT_LLM_GATEWAY=http://$lo:4100
+export HNX_ENDPOINT_INFERENCE_UPSTREAM=http://$lo:8000   # trace-context reads the fake
 hnx conform run inference --target compose/lab-in-a-box/targets/inference-own-gateway.yml
 ```
 

@@ -336,6 +336,23 @@ def _spends_nothing(v: Any) -> bool:
     return isinstance(v, int | float) and not isinstance(v, bool) and v == 0
 
 
+_TRACE = ("trace_id", "span_id", "parent_span_id", "trace_verified", "tool_calls")
+_TRACE_ID = {"trace_id": 32, "span_id": 16, "parent_span_id": 16}
+
+
+def _trace(rec: Mapping[str, Any]) -> dict[str, Any]:
+    """The five trace fields of a usage record that carries any: a value outside its kind is
+    null (``trace_verified``: only a ``true`` beside a trace id is true)."""
+    out: dict[str, Any] = {}
+    for key, size in _TRACE_ID.items():
+        v = rec.get(key)
+        ok = isinstance(v, str) and len(v) == size and set(v) <= set("0123456789abcdef")
+        out[key] = v if ok and set(v) != {"0"} else None
+    out["trace_verified"] = rec.get("trace_verified") is True and out["trace_id"] is not None
+    out["tool_calls"] = count(rec.get("tool_calls"))
+    return out
+
+
 def turn_from_record(rec: Mapping[str, Any], tags: Iterable[str]) -> list[dict[str, Any]]:
     """The neutral turn records of one usage record: ``count`` of them (module docstring), or
     none when the record carries none of ``tags`` or has no usable turn id, time or status."""
@@ -380,6 +397,8 @@ def turn_from_record(rec: Mapping[str, Any], tags: Iterable[str]) -> list[dict[s
         "cache_hit": hit if isinstance(hit, bool) and cache is not None else None,
         "cost_usd": cost_or_none(cost),
     }
+    if any(k in rec for k in _TRACE):  # all five or none (ADR-0047 decision 3)
+        turn |= _trace(rec)
     out = [turn]
     for n in range(2, times + 1):
         twin = dict(turn, turn_id=f"{rid}.{n}")
