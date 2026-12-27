@@ -540,6 +540,7 @@ def test_a_record_about_someone_else_does_not_take_the_runs_trace(tmp_path):
         ("myfinding.write", "finding.write", False),
         ("finding.write", "findingwrite", False),
         ("finding.write", "Finding.write", False),
+        ("case.evidence.add", "evidence.add", False),  # an action's own name matches whole
         ("write", "finding.write", False),  # the listed name carries the prefix, never the action
     ],
 )

@@ -195,6 +195,17 @@ def _notifier(path: Path, store: Any) -> Any:
     return Notifier(CeilingSender(sender, ceiling), store, rate_limit=limit)
 
 
+def _audit_time(name: str, unknown: int) -> int:
+    """When the audit record of this file name was written; ``unknown`` when it does not say."""
+    from homelabnext.broker.state import AUDIT_STAMP
+
+    try:
+        at = datetime.datetime.strptime(name.partition("-")[0], AUDIT_STAMP)
+    except ValueError:
+        return unknown
+    return int(at.replace(tzinfo=datetime.UTC).timestamp())
+
+
 def _collect(a: argparse.Namespace, clock: Callable[[], float]) -> int:
     import os
 
@@ -221,15 +232,20 @@ def _collect(a: argparse.Namespace, clock: Callable[[], float]) -> int:
         unread: list[str] = []
         if a.broker_audit:
             since = datetime.datetime.fromtimestamp(start, datetime.UTC)
-            found: Any = read_audit(a.broker_audit, since, unread)
+            try:
+                found: Any = read_audit(a.broker_audit, since, unread)
+            except ValueError:
+                raise ht.HoneytokenError(f"{a.broker_audit}: not a file of audit records") from None
         else:
             found = UsageReader(url, DEFAULT_KEY).records(start, now, "")
         done = collect(found, publisher.publish, notifier, records)
     except UsageError as exc:
         raise ht.HoneytokenError(str(exc)) from None
-    # never past a record whose event was not accepted: the next run reads it again
-    held = done["held"]
-    state.put(mark, now if held is None else min(now, int(held)))
+    # never past a record whose event was not accepted, or one that could not be read: the next
+    # run reads it again
+    held = [] if done["held"] is None else [int(done["held"])]
+    held += [_audit_time(name, start + OVERLAP_S) for name in unread]
+    state.put(mark, min([now, *held]))
     print(
         f"honeytokens: {done['events']} event(s), {done['accepted']} accepted, "
         f"{done['paged']} page(s)"

@@ -79,6 +79,7 @@ sandbox's calls too.
 A trip is answered `denied`, `not-granted`: what the same call gets from a caller without the
 grant. ADR-0047 says "the TLP reason"; the broker has no TLP refusal to look like. A call that is
 refused anyway keeps its answer. The audit record holds `trip`, the decoys' ids and no argument.
+An agent's finding that quotes a decoy is refused too: the trip's event and page are its report.
 A request refused before its parameters are read (a stopped fleet, a run token, a peer or a Code
 Mode token that may not ask) is not looked at. Run tokens and keys are not looked for here. A
 decoy split, encoded or sent as a number is not found.

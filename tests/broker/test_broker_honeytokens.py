@@ -21,6 +21,7 @@ from homelabnext import honeytokens as ht
 from homelabnext.broker import service as service_module
 from homelabnext.broker.server import BrokerServer, PeerMap, handle_request
 from homelabnext.broker.service import BrokerService, ManifestError, validate_manifest
+from homelabnext.honeytokens import cli
 from homelabnext.honeytokens.collect import events_of
 
 ZONE = "canary.example.com"
@@ -358,10 +359,10 @@ def test_a_trip_record_is_one_event(tmp_path):
     assert events_of(_records(svc)[-1])[0]["id"] == event["id"]
 
 
-def test_collect_reads_the_brokers_audit_trail(tmp_path, monkeypatch, capsys):
+def _collector(tmp_path, monkeypatch):
+    """What was published, and the arguments of a pass over the broker's audit trail."""
     from homelabnext.events import cli as events_cli
     from homelabnext.events import publisher
-    from homelabnext.honeytokens import cli
 
     sent = []
 
@@ -378,11 +379,43 @@ def test_collect_reads_the_brokers_audit_trail(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(publisher, "Publisher", Publisher)
     monkeypatch.setattr(events_cli, "_forwarder", lambda a: None)
-    _send(_svc(tmp_path), params={"text": CRED})
     args = ["collect", "--broker-audit", str(tmp_path / "state"), "--forwarder", "x"]
-    args += ["--state", str(tmp_path / "read.json")]
+    return sent, [*args, "--state", str(tmp_path / "read.json")]
+
+
+def test_collect_reads_the_brokers_audit_trail(tmp_path, monkeypatch, capsys):
+    sent, args = _collector(tmp_path, monkeypatch)
+    _send(_svc(tmp_path), params={"text": CRED})
     assert cli.main(args, clock=lambda: T0.timestamp() + 60) == 0, capsys.readouterr().err
     assert [e["source"] for e in sent] == ["svc:broker"]
     (tmp_path / "state" / "audit" / "99990101T000000000000Z-broken.json").write_text("{")
     assert cli.main(args, clock=lambda: T0.timestamp() + 90) == 1
     assert "cannot be read" in capsys.readouterr().err
+
+
+def test_a_trip_whose_record_was_unreadable_is_collected_once_it_can_be_read(
+    tmp_path, monkeypatch, capsys
+):
+    sent, args = _collector(tmp_path, monkeypatch)
+    _send(_svc(tmp_path), params={"text": CRED})
+    (record,) = (tmp_path / "state" / "audit").glob("*.json")
+    whole = record.read_text()
+    record.write_text("{")
+    for later in (60, 3600, 7200):
+        assert cli.main(args, clock=lambda at=later: T0.timestamp() + at) == 1
+    record.write_text(whole)
+    assert cli.main(args, clock=lambda: T0.timestamp() + 10_800) == 0, capsys.readouterr().err
+    assert len(sent) == 1
+
+
+def test_a_half_written_file_of_records_is_said_and_moves_nothing(tmp_path, monkeypatch, capsys):
+    _, args = _collector(tmp_path, monkeypatch)
+    records = tmp_path / "audit.jsonl"
+    records.write_text('{"at": "2030')
+    args[2] = str(records)
+    assert cli.main(args, clock=lambda: T0.timestamp()) != 0
+    assert "not a file of audit records" in capsys.readouterr().err
+    assert (
+        not (tmp_path / "read.json").exists()
+        or "read_to" not in (tmp_path / "read.json").read_text()
+    )

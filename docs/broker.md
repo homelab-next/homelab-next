@@ -394,7 +394,7 @@ and invalid ones too; reads and `cancel` do not. A submitted request is not coun
 `wrap_up_tools`, else `finding.file`, `finding.write`, `recall.ack`) count against
 `wrap_up_calls` (else 2) alone. A listed name matches an action when the two are equal with every
 character outside `[A-Za-z0-9]` read as `_`, or the listed one ends with `_` and then the action:
-`mcp__broker__finding_write` lists `finding.write`.
+`mcp__broker__finding_write` lists `finding.write`. A listed action name matches only whole.
 Past either: `run-budget-exhausted`, naming budget, limit and used. A Code Mode token's
 `max_calls` is at most what is left, and its calls count on the run of its `codemode.execute`.
 Counts are kept per trace in `<state>/run-budgets/` over restarts, to a day past the token's `exp`; a

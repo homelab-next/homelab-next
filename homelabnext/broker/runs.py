@@ -64,6 +64,10 @@ DEFAULT_WRAP_UP_CALLS = 2
 KEEP_S = 86_400
 
 
+#: a listed name of this form is an action's own, not one a runtime has put a prefix on
+_ACTION_NAME = re.compile(r"[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+")
+
+
 def _form(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "_", name)
 
@@ -72,9 +76,12 @@ def is_wrap_up(listed: Iterable[str], action: str) -> bool:
     """Whether ``action`` is one of the ``listed`` wrap-up tools.  Every character outside
     ``[A-Za-z0-9]`` reads as ``_``, and a listed name may carry a prefix ending in ``_``: one
     profile list holds tool names as the runtime shows them (``mcp__broker__finding_write``) or
-    action names (``finding.write``)."""
+    action names (``finding.write``), which match whole."""
     own = _form(action)
-    return any(n == own or n.endswith("_" + own) for n in map(_form, listed))
+    return any(
+        _form(n) == own or (not _ACTION_NAME.fullmatch(n) and _form(n).endswith("_" + own))
+        for n in listed
+    )
 
 
 _EARLIEST = date(2020, 1, 1)
