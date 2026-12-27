@@ -2,8 +2,10 @@
 # Never replace a container by an image with an older PHP: a fix that is in the container (by an
 # earlier image, or an upgrade inside it) would be lost. Judged whenever the application's container
 # exists, running or stopped, whether or not this run starts anything (a later `up` uses what this run
-# wrote). A running one: `php -v` in it against `php -v` of the image misp_core_image pins. One whose
-# PHP cannot be read (stopped, restarting): refused, unless that image is the lab's own, which carries
+# wrote). A running one: `php -v` in it against `php -v` of the image misp_core_image pins. A stopped one
+# (a run that failed after stopping it leaves one): the PHP of the image it was created from, unless
+# `docker diff` shows PHP's own files changed inside it. One whose PHP cannot be read (restarting, or
+# stopped and changed): refused, unless the pinned image is the lab's own, which carries
 # the fix. No container (a first install): nothing to compare. misp_allow_older_php true: not judged.
 - name: Find the application container, running or stopped
   ansible.builtin.command:
@@ -23,7 +25,7 @@
     misp_container_id: "{{ (misp_container.stdout_lines | first).split() | first }}"
     misp_container_state: "{{ (misp_container.stdout_lines | first).split() | last }}"
     misp_php_readable: >-
-      {{ misp_php_running.rc | default(1) == 0 and misp_php_running.stdout | default('') is match(misp_php_pattern) }}
+      {{ misp_php_current.rc | default(1) == 0 and misp_php_current.stdout | default('') is match(misp_php_pattern) }}
   block:
     - name: Read the PHP of the running container
       ansible.builtin.command:
@@ -33,11 +35,46 @@
       failed_when: false
       check_mode: false
       when: misp_container_state == 'running'
+    - name: List what was changed inside a stopped container
+      ansible.builtin.command:
+        argv: [docker, diff, "{{ misp_container_id }}"]
+      register: misp_container_diff
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: misp_container_state in ['exited', 'created']
+    - name: Read which image a stopped container was created from
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, "{{ '{{.Image}}' }}", "{{ misp_container_id }}"]
+      register: misp_container_image
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: misp_container_state in ['exited', 'created']
+    - name: Read the PHP of that image
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --network, none, --entrypoint, php, "{{ misp_container_image.stdout | trim }}", -v]
+      register: misp_php_stopped
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: misp_container_state in ['exited', 'created'] and misp_container_image.stdout | default('') | trim | length > 0
+    - name: Take the PHP that was read
+      ansible.builtin.set_fact:
+        misp_php_current: >-
+          {{ misp_php_running if misp_container_state == 'running'
+             else {} if misp_php_changed | bool else misp_php_stopped | default({}) }}
+      vars:
+        # PHP's own files (its binaries, its libraries): the image no longer says what the container
+        # has. A diff that failed says nothing, so it counts as changed
+        misp_php_changed: >-
+          {{ misp_container_diff.rc | default(0) != 0 or misp_container_diff.stdout_lines | default([])
+             | select('match', '^[ACD] /usr/(s?bin/php[^/]*|lib/php(/.*)?)$') | list | length > 0 }}
     - name: Refuse to replace a container whose PHP cannot be read by an image that is not the lab's own
       ansible.builtin.fail:
         msg: >-
           misp: refused to replace the container: it is {{ misp_container_state }} and its PHP could not be
-          read, so an upgrade made inside it may be lost to {{ misp_core_repository }}:{{ misp_core_tag }}. Pin the
+          read (or its PHP files were changed inside it), so an upgrade made inside it may be lost to {{ misp_core_repository }}:{{ misp_core_tag }}. Pin the
           lab's own image (README, "Own image with a newer PHP"), get the container running, or set
           misp_allow_older_php=true to replace it without the comparison.
       when: not (misp_php_readable | bool) and misp_core_repository not in misp_core_build_repositories
@@ -77,10 +114,11 @@
                   - misp_php_target.stdout is match(misp_php_pattern)
                   - >-
                     misp_php_target.stdout.split()[1] | regex_replace('[^0-9.].*', '')
-                    is version(misp_php_running.stdout.split()[1] | regex_replace('[^0-9.].*', ''), '>=')
+                    is version(misp_php_current.stdout.split()[1] | regex_replace('[^0-9.].*', ''), '>=')
                 fail_msg: >-
-                  misp: refused to replace the running container: it runs
-                  {{ misp_php_running.stdout_lines | first }} and the image
+                  misp: refused to replace the {{ 'running container: it runs' if misp_container_state == 'running'
+                  else 'stopped container: its image has' }}
+                  {{ misp_php_current.stdout_lines | first }} and the image
                   {{ misp_core_repository }}:{{ misp_core_tag }} has {{ misp_php_target.stdout_lines | default(['an unreadable PHP']) | first }}.
                   Pin an image with a PHP at least as new (README, "Own image with a newer PHP"), or set
                   misp_allow_older_php=true to go back on purpose.
