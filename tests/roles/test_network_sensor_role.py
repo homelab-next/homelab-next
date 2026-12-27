@@ -89,6 +89,8 @@ def sv(tmp: Path, **kw) -> dict:
         "log_dir": str(tmp / "log"),
         "lib_dir": str(tmp / "lib"),
         "logrotate_dir": str(tmp / "logrotate"),
+        "criteria_config_dir": str(tmp / "modcfg"),
+        "criteria_manage_account": False,  # an account needs root
         "siem_agent_conf": str(tmp / "ossec" / "ossec.conf"),
         "install_packages": False,
         "service_manage": False,
@@ -113,6 +115,14 @@ def prepare(tmp: Path) -> None:
 def case(tmp: Path, hook: str = "main", **kw) -> dict:
     prepare(tmp)
     return {"role": ROLE, "tasks_from": hook, "extra_vars": sv(tmp, **kw), "env": setup_fakes(tmp)}
+
+
+def test_main_finds_the_enroll_role_beside_itself_with_only_the_core_on_the_roles_path(tmp_path):
+    """A site's ansible.cfg names ansible/roles; this role is reached by its path."""
+    kw = case(tmp_path)
+    env = {**kw["env"], "ANSIBLE_ROLES_PATH": str(ROOT / "ansible" / "roles")}
+    r = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def _first_main_renders_the_sensor_and_a_second_run_changes_nothing(tmp_path):
@@ -173,6 +183,12 @@ def test_main_writes_the_rotation_rule_and_starts_nothing(first):
         {"eve_types": ["alert", "nonsense"]},
         {"rule_sources": ["et open"]},
         {"max_drop_ratio": 0},
+        {"criteria_stopped_minutes": 4},
+        {"criteria_drop_minutes": 5, "stats_interval": 200, "eve_max_age_seconds": 600},
+        {"criteria_min_packets": -1},
+        {"criteria_user": "Bad User"},
+        {"criteria_config_dir": "relative"},
+        {"criteria_max_rules_failed": -1},
         {"eve_max_age_seconds": 30, "stats_interval": 60},
         {"package_version": "latest*"},
         {"log_dir": "relative/dir"},

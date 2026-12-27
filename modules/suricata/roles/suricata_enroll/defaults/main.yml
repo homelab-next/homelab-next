@@ -11,3 +11,4 @@ suricata_enroll_groups_file: hnx-address-groups.yaml
 suricata_enroll_suricata_cli: suricata
 suricata_enroll_suricatasc_cli: suricatasc
 suricata_enroll_reload: true
+suricata_enroll_export_dir: /var/backups/hnx-modules/suricata/export

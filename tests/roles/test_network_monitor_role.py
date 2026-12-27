@@ -8,6 +8,7 @@ and drops over the bound; readiness refuses an address on a capture NIC."""
 
 from __future__ import annotations
 
+import grp
 import json
 import os
 from pathlib import Path
@@ -67,6 +68,9 @@ def sv(tmp: Path, **kw) -> dict:
         "log_root": str(tmp / "logs"),
         "unit_dir": str(tmp / "units"),
         "logrotate_dir": str(tmp / "logrotate"),
+        "criteria_config_dir": str(tmp / "modcfg"),
+        "criteria_manage_account": False,  # an account needs root; its group stands for it
+        "criteria_user": grp.getgrgid(os.getgid()).gr_name,
         "docker_cli": str(tmp / "bin" / "engine"),
         "systemctl_cli": str(tmp / "bin" / "systemctl"),
         "siem_agent_conf": str(tmp / "ossec.conf"),  # not the one of the machine the tests run on
@@ -184,6 +188,11 @@ def test_a_capture_restarts_only_when_a_unit_the_script_or_the_image_changed():
         {"stats_interval": 5},
         {"stats_max_age_seconds": 30, "stats_interval": 60},
         {"max_drop_ratio": 0},
+        {"criteria_stopped_minutes": 4},
+        {"criteria_drop_minutes": 5, "stats_interval": 200, "stats_max_age_seconds": 600},
+        {"criteria_min_packets": -1},
+        {"criteria_user": "Bad User"},
+        {"criteria_config_dir": "relative"},
         {"container_memory": "lots"},
         {"log_root": "relative"},
     ],

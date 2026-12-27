@@ -28,6 +28,20 @@ zeek_stats_window: 5
 zeek_stats_max_age_seconds: 300
 zeek_max_drop_ratio: 0.05
 zeek_health_timeout: 20
+# The health criteria (criteria/criteria.yml, checks/zeek-criteria.py). They read each capture's stats.log; this role
+# writes their settings. The drop bound is zeek_max_drop_ratio, as for health.
+zeek_criteria_config_dir: /etc/hnx-modules/zeek
+# the account the criteria units run as, and the group of the log directories; the role creates both unless the
+# site manages them
+zeek_criteria_user: hnx-zeek
+zeek_criteria_manage_account: true
+# no packet processed for this long is a stopped capture. Half an hour: a mirrored home network is never that quiet
+# (ARP, DNS, time sync and chatty devices go on all night), and a restart or an image update is far shorter.
+zeek_criteria_stopped_minutes: 30
+# drops are judged over this window, so one burst between two heartbeats is not a finding
+zeek_criteria_drop_minutes: 60
+# below this many packets in the window the drop share is not judged: a few drops of a few packets say nothing
+zeek_criteria_min_packets: 1000
 # The SIEM agent on this host (its own control) reads each capture's event streams: the localfile
 # block is added when its configuration exists; the unit is restarted when the block changed
 # (empty: the site restarts it). README "Shipping" names the streams; stats, loaded_scripts,

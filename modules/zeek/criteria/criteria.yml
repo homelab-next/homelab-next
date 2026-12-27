@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criteria of the zeek module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0049 step 10). Exit 0 is a
+# pass, 1 a fail, 100 could not measure. They run on the capture host, from each capture's stats.log; the settings
+# in /etc/hnx-modules/zeek/criteria.json are written by role zeek.
+criteria:
+  - id: zeek/capture-running
+    cadence: "*-*-* *:0/15:00 UTC"
+    runs_on: sensor
+    statement: Every capture counted packets in the last stopped_minutes (30) and wrote its heartbeat.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run zeek/zeek-criteria --criterion capture
+    expected: exit 0
+    positive_control: {fixture: modules/zeek/fixtures/stopped-capture}
+    remediation: >-
+      The evidence names the capture. Look from the wire inwards: the switch mirror or tunnel, the capture NIC's
+      counter, then the unit hnx-zeek-<slug> and its journal.
+  - id: zeek/capture-drops
+    cadence: "*-*-* *:20:00 UTC"
+    runs_on: sensor
+    statement: Each capture's drops over the last drop_minutes (60) are at most zeek_max_drop_ratio (5 %) of its packets.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run zeek/zeek-criteria --criterion drops
+    expected: exit 0; below min_packets in the window no share is judged
+    positive_control: {fixture: modules/zeek/fixtures/dropping-capture}
+    remediation: >-
+      The monitor is slower than the traffic: the host's load, the container's memory limit and offloads on the
+      capture NIC.

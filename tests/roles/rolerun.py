@@ -66,6 +66,9 @@ def _invocation(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False,
         # read the remote command lines Ansible prints, which a piped module does not have
         ANSIBLE_PIPELINING="False" if verbose else "True",
     )
+    if not (ANSIBLE / "roles" / role).is_dir():  # a module's role: its folder joins the roles path
+        where = [p.parent for p in ROOT.glob(f"modules/*/roles/{role}")]
+        run_env["ANSIBLE_ROLES_PATH"] = os.pathsep.join(map(str, [ANSIBLE / "roles", *where]))
     run_env.update(env or {})  # after the defaults: a test may set its own pipelining
     cmd = ["ansible-playbook", "-i", "localhost,", "-e", f"@{ev}", str(pb)]
     if verbose:

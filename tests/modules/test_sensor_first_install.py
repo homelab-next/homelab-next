@@ -81,7 +81,7 @@ def _run_placeholder(tmp_path, existing=None):
 @pytest.mark.requires_tool("ansible-playbook")
 def test_the_placeholder_defines_every_standard_group_the_rules_name(tmp_path):
     body = yaml.safe_load(_run_placeholder(tmp_path))
-    std = yaml.safe_load((ROOT / f"ansible/roles/{PFX}_enroll/vars/main.yml").read_text())[
+    std = yaml.safe_load((ROLE.parent / f"{PFX}_enroll/vars/main.yml").read_text())[
         f"{PFX}_enroll_standard_groups"
     ]
     assert set(body) == {"HOME_NET", *std}

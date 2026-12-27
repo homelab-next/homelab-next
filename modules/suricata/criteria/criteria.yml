@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criteria of the suricata module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0049 step 10). Exit 0 is a
+# pass, 1 a fail, 100 could not measure. They run on the capture host, from the eve log's stats records and the
+# rules file; the settings in /etc/hnx-modules/suricata/criteria.json are written by role suricata.
+criteria:
+  - id: suricata/capture-running
+    cadence: "*-*-* *:0/15:00 UTC"
+    runs_on: sensor
+    statement: The sensor counted packets in the last stopped_minutes (30) and wrote its stats heartbeat.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run suricata/suricata-criteria --criterion capture
+    expected: exit 0
+    positive_control: {fixture: modules/suricata/fixtures/stopped-capture}
+    remediation: >-
+      Look from the wire inwards: the switch mirror or tunnel, the capture NIC's counter, then the service and its
+      log. A heartbeat that still counts nothing is a blind sensor that looks healthy.
+  - id: suricata/capture-drops
+    cadence: "*-*-* *:20:00 UTC"
+    runs_on: sensor
+    statement: Kernel drops over the last drop_minutes (60) are at most suricata_max_drop_ratio (5 %) of the packets.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run suricata/suricata-criteria --criterion drops
+    expected: exit 0; below min_packets in the window no share is judged
+    positive_control: {fixture: modules/suricata/fixtures/dropping-capture}
+    remediation: >-
+      The engine is slower than the traffic: look for one long, fast flow (suricata_capture_bpf_filter), then the
+      ring and buffer sizes and the host's load.
+  - id: suricata/rules-current
+    cadence: "*-*-* 12:37:00 UTC"
+    runs_on: sensor
+    statement: The rules were fetched within suricata_rules_max_age_hours (72).
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run suricata/suricata-criteria --criterion rules-age
+    expected: exit 0; not judged while the site has the scheduled fetch off
+    positive_control: {fixture: modules/suricata/fixtures/stopped-capture}
+    remediation: >-
+      Read journalctl -u hnx-suricata-rules.service: the publisher, the egress grant or a ruleset the engine refused.
+  - id: suricata/rules-loaded
+    cadence: "*-*-* *:20:00 UTC"
+    runs_on: sensor
+    statement: The running engine loaded rules and failed to load none (suricata_criteria_max_rules_failed).
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run suricata/suricata-criteria --criterion rules-load
+    expected: exit 0
+    positive_control: {fixture: modules/suricata/fixtures/stopped-capture}
+    remediation: >-
+      suricata -T on the live configuration names the rules that do not load: usually a local rule or a protocol
+      parser the configuration left off.

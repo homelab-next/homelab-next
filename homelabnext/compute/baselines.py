@@ -88,6 +88,9 @@ def role_options(role: str, roles_dir: Path | None) -> dict[str, dict[str, Any]]
     if roles_dir is None:
         return None
     spec = roles_dir / role / "meta" / "argument_specs.yml"
+    if not spec.is_file():  # a module's role: modules/<id>/roles/<role> of the same checkout
+        found = roles_dir.parent.parent.glob(f"modules/*/roles/{role}/meta/argument_specs.yml")
+        spec = next(iter(sorted(found)), spec)
     try:
         doc = yaml.safe_load(spec.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):

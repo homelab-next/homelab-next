@@ -14,7 +14,7 @@ guest. It is not a container: a capture needs the host's NICs and raw sockets, w
 |---|---|
 | Package | `suricata` pinned by exact package version, plus `suricata-update` and `logrotate`. |
 | `suricata.yaml` | `af-packet` on every capture interface; two eve logs; HOME_NET included from the generated file. |
-| HOME_NET | The existing `suricata_enroll` role (called by this role) renders every address of every enrolled guest, extra addresses and IPv6 included, and tests it with the whole configuration before it goes live. |
+| HOME_NET | The module's `suricata_enroll` role (called by this role) renders every address of every enrolled guest, extra addresses and IPv6 included, and tests it with the whole configuration before it goes live. |
 | Deploy gate | A full `suricata -T` of the live configuration and ruleset before any restart (LL-281). A failed gate restores the previous configuration and stops the run; the running sensor is untouched. |
 | Rules | `suricata-update enable-source` for each configured source (it ships with none enabled, so a never-enabled feed loads only the decoder rules and nothing says so), one fetch at install, then daily: the timer `hnx-suricata-rules` runs `suricata-update` (which loads the result with `suricata -T` and keeps the previous rules if that fails) and `suricatasc -c reload-rules`. A source that cannot be downloaded fails the run. A converge fetches at once when the file is past `suricata_rules_max_age_hours` (72). |
 | Thresholds | `threshold.config` rendered from `suricata_thresholds` and tested by the gate; a change alone is applied with `reload-rules` (no restart). The default bounds the per-packet TCP stream-event rules (invalid ack, out of window, retransmission: 2210020/21/29/44/45/46/50/51/53/56/61) to one alert per source per minute (`type limit, track by_src`): once the engine loses one fast flow's sequence state (capture drops, a reassembly memcap) these fire on every packet, ~1,400/s for hours from one SMB backup flow on 2026-12-06. They still alert, bounded, and the `tcp.*` stats still count every event. Handshake and injection events are not bounded. |
@@ -28,8 +28,33 @@ guest. It is not a container: a capture needs the host's NICs and raw sockets, w
 
 * **Hourly rotation check.** Rotation runs with the distribution's daily logrotate; a tighter check
   would need its own catalogued fleet unit.
-* **Absorbing `suricata_enroll`** (moving the role and clearing its product-name baseline entries): this
-  module calls the existing role.
+
+## Criteria
+
+The module contributes four [criteria](criteria/criteria.yml), run on the sensor host (`runs_on: sensor`) by
+`hnx invariants units` and role `criteria_runner`. They read what the engine wrote: the eve log's stats records and
+the rules file. The engine's command socket is root's, and a criterion never runs as root. Exit 100 (could not
+measure) when a file cannot be read or too little is written yet: never a pass.
+
+| Criterion | Red when | Settings (default) |
+|---|---|---|
+| `suricata/capture-running`, every 15 minutes | no stats record for N minutes, or records and not one packet counted in N minutes | `suricata_criteria_stopped_minutes` (30) |
+| `suricata/capture-drops`, hourly | kernel drops over the window above the share | `suricata_criteria_drop_minutes` (60), `suricata_max_drop_ratio` (0.05), `suricata_criteria_min_packets` (1000) |
+| `suricata/rules-current`, daily | no ruleset, or older than the bound | `suricata_rules_max_age_hours` (72); not judged while `suricata_rules_update` is false |
+| `suricata/rules-loaded`, hourly | the engine loaded no rule, or failed to load more than the bound | `suricata_criteria_max_rules_failed` (0) |
+
+A quiet night is not a stopped capture: the heartbeat is written whether or not packets arrive, and a mirrored home
+network still carries ARP, DNS and time sync. Any packet in the window passes.
+
+Not covered: one dead interface of several (the engine's counters are summed), a `reload-rules` that failed (the
+engine keeps its rules; the rule timer's last-run record says it), and whether the logs reach the pipeline.
+
+The role creates the account `hnx-suricata` and writes `/etc/hnx-modules/suricata/criteria.json`. The site adds the
+account to `criteria_runner_users`; the host needs the `hnx` runtime and role `criteria_runner`.
+
+**The enroll role** is this module's, in `modules/suricata/roles/suricata_enroll`. A playbook that names it (the
+baseline playbook's central `network-sensor` play does) needs that `roles` folder on its `roles_path`, beside
+`ansible/roles`.
 
 ## Shipping (who reads what)
 

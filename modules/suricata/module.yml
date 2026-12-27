@@ -2,7 +2,7 @@
 # The network-sensor provider on Suricata (docs/modules.md; README.md beside this file): the
 # intrusion-detection engine installed from the OS package on a capture host (a physical sensor or
 # a guest), one role, no container: a capture needs the host's NICs and raw sockets, which the
-# compose_app guardrails refuse. HOME_NET comes from the site model through the existing
+# compose_app guardrails refuse. HOME_NET comes from the site model through the module's
 # suricata_enroll role (ADR-0049 decision 4); eve output is shipped by the log pipeline and the
 # alert-only file by the SIEM agent. Every real value (the host, the capture NICs, the guest
 # list) is the site's: the overlay's lab/modules.yml, lab/services.yml and secret store.
@@ -18,7 +18,7 @@ owner: operator
 author: agent:claude
 status: draft
 state: git
-version: 0.1.0
+version: 0.2.0
 origin: {kind: in-tree}
 product:
   name: suricata
@@ -49,10 +49,13 @@ egress:
 contributes:
   roles:
     - file: roles/suricata
+    - file: roles/suricata_enroll
   services:
     - file: registry/services.yml
   preflight:
     - {role: role:suricata, hook: readiness}
+  invariants:
+    - file: criteria/criteria.yml
   docs:
     - file: README.md
 lifecycle:

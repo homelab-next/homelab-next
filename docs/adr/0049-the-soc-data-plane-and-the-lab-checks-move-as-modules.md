@@ -2,7 +2,7 @@
 summary: The SIEM manager, log pipeline, lake writer, sensors and case and intel adapters become modules; native rules are tested; each lab check is an owned criterion.
 summary_of: outline:sha256:babcfdeff4190087
 build: partly
-build_done: 6
+build_done: 7
 build_total: 14
 ---
 # ADR-0049: The SOC data plane and the lab's checks move as modules
@@ -631,7 +631,7 @@ means present in homelab-next.
 | 7 Log pipeline and lake writer modules | Built |
 | 8 Source census and burst clusterer | Built |
 | 9 Alert intake and case adapter | Built |
-| 10 Sensor modules and the `network-sensor` slot | Built, with gaps: neither module contributes criteria; the enroll role is still in the core |
+| 10 Sensor modules and the `network-sensor` slot | Built (2026-12-27): `suricata` holds the enroll role and both modules contribute health criteria, each with a fixture control (`tests/modules/test_sensor_criteria.py`). Not yet run on a sensor; no criterion sees whether the logs reach the pipeline |
 | 11 Three intel contracts (slot, contract, fake, suite, adapter each) | Built, with gaps: nothing is switched on or measured on an instance. 11a (2026-12-27): `threat-intel` 1.0 with its fake, suite and the `misp` adapter, and the job to `threat_intel.indicators` (off by default), tested on hand-made replies, never on an instance. 11b (same day): `cti-graph` 1.0 with its fake, suite and the adapter of `synapse-cortex`, which keeps `graph-store` for writes under the one registry row; not measured on an instance. 11c (same day): `ioc-enrichment` 1.0 with its fake, suite and the adapter of `intelowl`, on the egress list, which keeps the provisional `enrichment` slot under the one registry row; the module's backup and restore were already built; not measured on an instance. `honour_item_labels` is a role setting, not yet a manifest field |
 | 12 Endpoint forensics module and slot | Built; the slot is not marked `privileged` as decision text says (a privileged slot needs a contract first) |
 | 13 Overlay content (lab detections, lab invariants, aliases, a ledger row per old timer) | Partly: lab detections exist; the old timers are one ledger row |

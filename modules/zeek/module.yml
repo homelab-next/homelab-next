@@ -18,7 +18,7 @@ owner: operator
 author: agent:claude
 status: draft
 state: git
-version: 0.1.0
+version: 0.2.0
 origin: {kind: in-tree}
 product:
   name: zeek
@@ -51,6 +51,8 @@ contributes:
     - file: roles/zeek
   preflight:
     - {role: role:zeek, hook: readiness}
+  invariants:
+    - file: criteria/criteria.yml
   docs:
     - file: README.md
 lifecycle:
