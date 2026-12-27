@@ -700,6 +700,8 @@ class MemoryAdmin:
         ids = [d for d, recs in active_retractions(self._backend.load_deny()["log"]).items()
                if recs[0].get("source") == source]  # fmt: skip
         if dry_run or not ids:
+            if not dry_run:  # a rerun after a failed render still brings the files up to date
+                self._reindex(self._backend.owners())
             return {"lifted": [], "active": ids, "dry_run": dry_run}
         at = stamp(self._now())
         got: list[str] = []
@@ -817,6 +819,8 @@ class MemoryAdmin:
 
         with contextlib.suppress(_NoChange):
             self._backend.transact(owner, fn)
+        if not dry_run:
+            self._reindex([owner])
         return {
             "restamped": count[0],
             "changes": changes,

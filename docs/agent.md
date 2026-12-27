@@ -1153,9 +1153,11 @@ hnx agent memory index check DIR [FILE ...] [--owner MEMORY_USER]
 
 A deploy runs `render`; it renders every profile it is given and fails if one of them did, leaving
 no file for that one. Writers hold a lock on the directory from the read of memory to the rename, so
-an older render cannot put a purged value back. `purge --apply` needs `--index-dir DIR` or
-`--no-index`. `MemoryStore(index=IndexFiles(DIR))` renders after an applied report and an
-expiry; `hnx agent memory review|retract|lift|purge --index-dir DIR` after the operator's change
+an older render cannot put a purged value back, and a render reads memory again after its rename.
+A writer that cannot get the lock removes the file without it and fails, saying that a render was
+running: run `render` and check. Every `--apply` of `hnx agent memory` (`retract`, `review`,
+`lift`, `purge`, `restamp`) needs `--index-dir DIR` or `--no-index`. `MemoryStore(index=IndexFiles(DIR))` renders after an applied report and an
+expiry; `hnx agent memory review|retract|lift|purge|restamp --index-dir DIR` after the operator's change
 (`review` also takes `--profile`, `--policy`, `--lock`; without them the changed file is removed);
 `hnx agent compile --index-dir DIR --index-state S --index-deny D --lock L` after a recompile the
 lock covers. `assemble_pack(..., memory_index=load(path, profile))` puts it in a pack, or leaves it

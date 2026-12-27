@@ -230,17 +230,31 @@ class IndexFiles:
                 problems = check(self.directory, self.owner)
                 if problems:
                     raise AgentError("the index directory is not trusted: " + "; ".join(problems))
-                doc = render(store or self.store, profile)
-                if doc is None:
-                    self._unlink(name)
-                    return None
-                return atomic_write_text(self.path(name), serialise(doc), mode=FILE_MODE)
+                return self._write(profile, store or self.store)
         except BaseException:
             self._unlink(name)  # even without the lock: no file is safer than a stale one
             raise
 
+    def _write(self, profile: VerifiedProfile, store: MemoryStore) -> Path | None:
+        """Render and rename, then render again: whoever could not get the lock removes the file
+        without it, after changing memory, so a render that stalled must not put back what it
+        read before."""
+        name = profile["id"]
+        for _ in range(3):
+            doc = render(store, profile)
+            if doc is None:
+                self._unlink(name)
+                return None
+            written = atomic_write_text(self.path(name), serialise(doc), mode=FILE_MODE)
+            if render(store, profile) == doc:
+                return written
+            self._unlink(name)
+        raise AgentError("memory kept changing while its index was written")
+
     def remove(self, profile_id: str) -> None:
-        """Remove ``profile_id``'s file; :class:`OSError` when it stays."""
+        """Remove ``profile_id``'s file; :class:`OSError` when it stays, and
+        :class:`AgentError` when a render held the directory (the file is removed all the same,
+        but that render may write it again)."""
         try:
             with directory_lock(self.directory, timeout=LOCK_WAIT):
                 self._sweep(profile_id)
@@ -249,6 +263,10 @@ class IndexFiles:
             pass  # no directory, so no file
         except StateLockBusy:
             self._unlink(profile_id)
+            raise AgentError(
+                f"a render was running: {profile_id}'s index was removed, and that render may "
+                "write it again; run `hnx agent memory index render` and check"
+            ) from None
 
     def _unlink(self, profile_id: str) -> None:
         with contextlib.suppress(FileNotFoundError):

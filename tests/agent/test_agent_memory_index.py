@@ -518,6 +518,60 @@ def two_owners(prof):
     return b
 
 
+def test_a_render_stalled_past_the_wait_cannot_put_a_purged_value_back(tmp_path, monkeypatch):
+    prof = profile()
+    b = backend(prof, [record("a", "SHARED", 1)])
+    st = MemoryStore(b, now=lambda: T0)
+    read, go = threading.Event(), threading.Event()
+    real = memory_index.render
+
+    def stalls_once(s, p):
+        doc = real(s, p)
+        if not read.is_set():  # the first render has read the store and not yet written
+            read.set()
+            go.wait(10)
+        return doc
+
+    monkeypatch.setattr(memory_index, "render", stalls_once)
+    monkeypatch.setattr(memory_index, "LOCK_WAIT", 0.2)
+    stalled = threading.Thread(target=IndexFiles(tmp_path).renew, args=(prof, st))
+    stalled.start()
+    assert read.wait(10)
+    admin = MemoryAdmin(b, now=lambda: T0, index=IndexFiles(tmp_path))
+    with pytest.raises(MemoryAdminError, match="a render was running"):
+        admin.purge(prof["id"], digest("SHARED"), "leak", by=operator(tmp_path))
+    go.set()
+    stalled.join(10)
+    assert "SHARED" not in held(tmp_path).read_text()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["retract", uid(1), "--reason", "r", "--confirm", "x"],
+        ["review", "profile:reader"],
+        ["lift", uid(1), "--reason", "r"],
+        ["restamp", "profile:reader", "--reason", "r"],
+    ],
+    ids=["retract", "review", "lift", "restamp"],
+)
+def test_every_apply_must_say_where_the_index_is(tmp_path, monkeypatch, capsys, command):
+    state = tmp_path / "memory.json"
+    backend(
+        profile(),
+        [record("a", "SHARED", 1)],
+        into=FileBackend(state, deny_path=tmp_path / "memory-deny.json"),
+    )
+    monkeypatch.setattr(cli, "DEFAULT_OPERATORS", str(operators_file(tmp_path)))
+    monkeypatch.setattr(cli, "_owner", lambda path: RUNTIME_UID)
+    monkeypatch.setattr(cli, "check_root_owned", lambda *a, **k: [])
+    before = state.read_bytes()
+    with trusted(tmp_path):
+        got = cli.main([*command, "--state", str(state), "--apply"])
+    assert got == 1 and "--index-dir DIR, or --no-index" in capsys.readouterr().err
+    assert state.read_bytes() == before
+
+
 def test_a_purge_that_fails_part_way_still_renders_what_it_purged(tmp_path, monkeypatch):
     prof = profile()
     b = two_owners(prof)

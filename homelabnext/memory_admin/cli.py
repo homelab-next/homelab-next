@@ -22,10 +22,12 @@ that owner.
                                                 operator's decisions on them: D is
                                                 ``<scope>/<key>@<rev>=sha256:<value digest>``.
 ``lift SOURCE --reason R [--apply]``             lift SOURCE's active retractions.
+
+Every ``--apply`` (``retract``, ``review``, ``lift``, ``purge``, ``restamp``) needs
+``--index-dir DIR`` (the memory index files to bring up to date) or ``--no-index``.
 ``purge OWNER TARGET --reason R [--apply]``      blank a value: TARGET is a ``sha256:`` value
                                                 digest (OWNER ``*`` for every owner holding it) or
-                                                ``<scope>/<key>@<rev>``.  ``--apply`` needs
-                                                ``--index-dir DIR`` or ``--no-index``.
+                                                ``<scope>/<key>@<rev>``.
 ``restamp OWNER --reason R [--apply --expect-now T]``
                                                 re-stamp records stamped in the future (the dry
                                                 run lists from -> to); ``--expect-now`` is the
@@ -121,10 +123,10 @@ def _parser() -> argparse.ArgumentParser:
     rs.add_argument("--expect-now", help="the UTC time you believe it is (needed with --apply)")
     for p in (d, r, rv, lf, pg, rs):
         common(p)
-    for p in (r, rv, lf, pg):
+    for p in (r, rv, lf, pg, rs):
         p.add_argument("--index-dir", help="the memory index files to bring up to date")
-    pg.add_argument("--no-index", action="store_true",
-                    help="there are no memory index files (purge --apply needs this or --index-dir)")  # fmt: skip
+        p.add_argument("--no-index", action="store_true",
+                       help="there are no memory index files (--apply needs this or --index-dir)")  # fmt: skip
     rv.add_argument("--profile", action="append", default=[],
                     help="a compiled profile whose index to re-render (with --policy, --lock)")  # fmt: skip
     rv.add_argument("--policy", help="the ceiling policy that verifies --profile")
@@ -171,9 +173,10 @@ def _index(args: argparse.Namespace, owner: int) -> IndexFiles | None:
     owner's file is removed, so nothing stale stays; the next render writes it again."""
     directory = getattr(args, "index_dir", None)
     none = getattr(args, "no_index", False)
-    if args.cmd == "purge" and args.apply and (directory is None) != none:
+    if getattr(args, "apply", False) and (directory is None) != none:
         raise MemoryAdminError(
-            "a purge must bring the memory index files up to date, else the value stays in them: "
+            "--apply must bring the memory index files up to date, else they go on showing what was "
+            "changed: "
             "give --index-dir DIR, or --no-index where there are none"
         )
     if directory is None:
