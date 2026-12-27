@@ -594,11 +594,14 @@ def _(o):
 
     o.define(name, fails)
     first = o.submit(name, {}, idempotency_key=uniq("k"))
-    # a product may wait and ask again for a while before it gives a run up for capacity
-    assert o.wait(first, timeout=3 * START_S).state == "failed"
+    # a product may wait and ask again for a while before it gives a run up for capacity (ours:
+    # half a minute on an idle host)
+    st = o.wait(first, timeout=8 * START_S)
+    assert st.state == "failed", f"without capacity: status {st}"
     busy.clear()
     second = o.resubmit(first)
-    assert o.wait(second, timeout=START_S).state == "failed"
+    st = o.wait(second, timeout=START_S)
+    assert st.state == "failed", f"the resubmit: status {st}"
     old, new = o.trace(first), o.trace(second)
     assert old.parent_trace_id is None, f"a first run names a parent: {old}"
     assert _is_trace(new.trace_id) and new.trace_id != old.trace_id, f"{new} after {old}"

@@ -278,7 +278,7 @@ def check(
             warnings.append(f"{r['id']}: past expires_on: replace it")
         if store.state(_name(r)) != "present":
             if r["state"] == "active":
-                problems.append(f"{r['id']}: no stored value at {r['secret']}")
+                problems.append(f"{r['id']}: no stored value where its placement says")
             continue
         try:
             values[r["id"]] = _values(store, r)
