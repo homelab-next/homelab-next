@@ -267,7 +267,8 @@ MIGRATION_PROOF = {
     "graph-store": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "enrichment": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "feed-reader": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "threat-intel": "reference: the slot is provisional (no contract), so nothing can add export/import_",
+    "threat-intel": "reference: the contract only reads (STIX export of indicators), so it has no "
+    "import_; the instance itself moves as an object-tree",
     "exposure-management": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "endpoint-forensics": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "media": "reference: the slot is provisional (no contract), so nothing can add export/import_",
