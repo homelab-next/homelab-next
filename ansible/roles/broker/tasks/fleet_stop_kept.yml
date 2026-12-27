@@ -30,6 +30,7 @@
 - name: Look for that stop file's directory
   ansible.builtin.stat:
     path: "{{ broker_old_stop_file | dirname }}"
+    follow: true  # a link to a directory is one
   register: broker_old_stop_dir
   when: broker_old_stop_file != ''
 
