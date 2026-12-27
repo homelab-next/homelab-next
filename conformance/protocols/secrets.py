@@ -124,8 +124,9 @@ class SecretPortability(Migratable, Protocol):
     ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.
 
     **The conformance checks of this feature need a throwaway store of their own**, and a second
-    one from the same factory: they import, which replaces all a store holds.  A store that
-    already holds something is not written to, and the check fails as not proved."""
+    one from the same factory: they import, which replaces all a store holds.  They write only
+    into a store whose adapter has ``disposable = True``, set from the target's settings and never
+    by default, and that shows nothing through this contract; else they fail as not proved."""
 
     def export_recipient(self) -> str:
         """The name other stores export to when this one is to import: a public key, never a

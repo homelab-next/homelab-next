@@ -11,6 +11,7 @@ from conformance.fakes.secret_store import (
     CachedLeaseSecretStore,
     ChainedLeakSecretStore,
     ClearExportSecretStore,
+    ClearPathsSecretStore,
     CoercingVersionSecretStore,
     DeletesLatestOnlySecretStore,
     DoublingSecretStore,
@@ -341,24 +342,24 @@ def _(s):
 
 @SUITE.check(
     "export-holds-no-clear-value",
-    "no byte of an export or its manifest shows a value of any version of any secret, as it is, "
-    "in base64 or in hex",
+    "no byte of an export or its manifest shows a path or a value of any version of any secret, "
+    "as it is, in base64 or in hex",
     requires=_portable.FEATURE,
     since=_portable.SINCE,
 )
 def _(s):
-    _fill(s)
+    paths = _fill(s)
     with _portable.tmp() as d:
         manifest = _portable.export(s, d)
         written = [p.read_bytes() for p in d.rglob("*") if p.is_file()]
     written.append(repr(manifest).encode())
     forms = [
         form
-        for raw in (v.encode() for v in _SEEDED)
+        for raw in (v.encode() for v in (*_SEEDED, *paths))
         for form in (raw, base64.b64encode(raw).rstrip(b"="), raw.hex().encode())
     ]
     found = any(form in blob for form in forms for blob in written)
-    assert not found, "a secret value stands in clear in an export"
+    assert not found, "a secret's value or path stands in clear in an export"
 
 
 def make_fake():
@@ -497,6 +498,12 @@ MUTANTS = {
         SelfSealingSecretStore,
         "export-opens-only-for-its-recipient",
         "whoever is named, only this store can open it",
+        features=_portable.FEATURE,
+    ),
+    "export-shows-paths": Mutant(
+        ClearPathsSecretStore,
+        "export-holds-no-clear-value",
+        "a readable list of the paths is written beside the sealed file",
         features=_portable.FEATURE,
     ),
     "export-shows-older-versions": Mutant(
