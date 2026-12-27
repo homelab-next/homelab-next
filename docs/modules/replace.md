@@ -1,15 +1,15 @@
 ---
-summary: 'Module manifest reference: hnx modules replace, steps 1 to 5, the files it keeps, the evidence it reads and where it stops.'
-summary_of: outline:sha256:58fef4fc127ffad9
+summary: 'Module manifest reference: hnx modules replace, all nine steps, the files it keeps, the evidence it reads and where it stops.'
+summary_of: outline:sha256:4ffb8b26839ad4c4
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: replacing one
 
 > Part of [the module manifest](../modules.md) ([[modules]])
-> ([ADR-0040](../adr/0040-modules-are-replaceable-by-construction.md), decision 5, steps 1 to 5).
+> ([ADR-0040](../adr/0040-modules-are-replaceable-by-construction.md), decision 5).
 
-`hnx modules replace FROM TO` puts TO in shadow beside FROM and checks it. It switches nothing,
-deletes nothing and opens no connection of its own.
+`hnx modules replace FROM TO` puts TO in shadow beside FROM, checks it, and writes the switch. It
+commits, pushes and deploys nothing, deletes nothing and opens no connection of its own.
 
 ```
 hnx modules replace FROM TO --base REV --site site.yml                   # the plan
@@ -61,4 +61,71 @@ HEAD (a public file that differs from it stops the run).
 
 To give up, add `--abandon`: TO goes to [`hnx modules remove`](remove.md) (give `--services`).
 
-Steps 6 to 9 (switch, rollback window, decommission, close) are not built.
+## Steps 6 to 9
+
+Each takes `--run`, the same `--record`, `--services` (the site's registry) and `--ledger DIR`.
+**On today's modules they cannot run**: no role has the hooks below, so they are proved on fakes.
+
+| Flag | What it does |
+|---|---|
+| `--switch` | step 6: stop FROM's writes, carry the rest into TO, write the switch |
+| `--undo` | take back a switch that is not merged; FROM takes writes again |
+| `--rollback` | step 7: write the reverse change, within the window |
+| `--decommission` | step 8: `hnx modules remove FROM`, after the window |
+| `--close` | step 9: FROM `status: retired`, `replaced_by: TO` |
+
+The window is `rollback_days` of the one cutover ledger row (on the base) with `new: module:TO`
+and `module:FROM` in `old`. It runs until the retiring row's `until`, that day included. A run with
+no step flag says until when FROM is kept.
+
+### Role hooks and declarations
+
+| Who | Needs | For |
+|---|---|---|
+| FROM's export role | `tasks/stop_writes.yml`, `tasks/resume_writes.yml`; `hnx_since` in the `export` entry point | switch, undo |
+| TO's export role | `tasks/stop_writes.yml`, `tasks/resume_writes.yml`; `hnx_since` (merge rollback) | rollback |
+| TO's import role | `tasks/adopt.yml` | switch |
+
+The hooks run again on a rerun, so each must be safe to repeat. `adopt` copies the data of
+`hnx_shadow_instance` to `hnx_instance`, the name TO serves after the switch, and leaves the
+shadow as it was. `hnx_since` is a UTC time: the export holds only what was written since.
+A missing hook is found before FROM is touched.
+
+### Switch
+
+1. The registry (committed) holds one `eval` row of the slot with TO's product (`--row` if
+   several). Steps 1 to 5 are judged again; if one of their playbooks would run again (a role or
+   the inventory changed), the switch stops.
+2. FROM is stopped for writes. Fetch its writes since the export's mark (`--delta
+   MODULE.DATASET=DIR`, may be empty) and all it holds now (`--final`). The first export plus the
+   delta must give exactly `--final`. A delta cannot carry a deletion, so a deletion stops the
+   switch.
+3. TO's shadow imports the delta. Fetch what it holds (`--final-reexport`): it must equal FROM's.
+   TO's role then adopts it.
+4. `--evidence FILE` (`hnx conform report --out`) proves the contract versions dependants require.
+5. One change with both halves: the site's selection lines and the registry promotion
+   (`plan_promote`). It goes to the working tree, or with `--patch FILE` to a patch. Review and
+   merge it yourself.
+
+A replacement started empty needs no delta, `--delta` or `adopt`. An interrupted switch goes on
+with the same command, or is taken back with `--undo`. FROM stays stopped until then.
+A switch of two slots at once is refused.
+
+### Rollback
+
+TO's writes since the switch go back into FROM only if the slot registry on the base says
+`import_mode: merge` and names a committed `merge_test`. TO is stopped; fetch `--delta-back`,
+`--final-back` (all TO holds), and after the import `--reexport-back` (all FROM holds). A deletion
+on TO cannot be merged. Otherwise the command says what is lost and prints a word: a named person
+approves exactly that with `--accept-loss WORD --decided-by WHO`. A rolled back replacement is
+not switched again: start a new record.
+
+### Decommission and close
+
+Both need the switch merged (the base selects TO), not rolled back, and the window over.
+`--decommission` runs [`hnx modules remove`](remove.md) with the commit the switch was planned on;
+pass its `--running`, `--export`, `--approval` and `--broker-manifest`. `--revoked SECRET` records
+a credential you revoked. `--close` runs the decommission audit again from `--running` (and
+`--snapshot`): anything still carrying FROM's label, data in a volume included, or anything not
+measured refuses. So does a credential not revoked. It then writes the manifest change. By hand:
+the ledger row's transition to `old-retired`, and removing FROM's retiring registry row.

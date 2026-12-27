@@ -2,7 +2,7 @@
 summary: Modules declare their state class, never touch another module's storage, label and collect what they create, and are replaced by one gated protocol.
 summary_of: outline:sha256:4e8e72e0301c8f94
 build: partly
-build_done: 11
+build_done: 12
 build_total: 16
 ---
 # ADR-0040: Make modules replaceable by construction
@@ -430,7 +430,7 @@ line above is unchanged.
 | 11 The `contributions` plane | Built. `hnx decommission check --module ID` (`homelabnext/decommission/contributions.py`) takes the module's manifest from the base commit and reads the census and the snapshot's secret names. It has nothing to read for firewall rules and secrets (no adapter), the SSO and DNS adapters are run by no role, and dashboards and alert rules have no carrier: those kinds are `SKIP`. Data left in volumes is `REVIEW`. Docs: docs/decommission.md |
 | 12 `hnx modules remove` | Built (`homelabnext/modules/remove.py`, docs/modules/remove.md). It writes reconcile lists and deletes nothing. A removal of a module that declares firewall rules, secrets, SSO clients or DNS records ends open until step 10 reads them. Tombstones are recorded, not yet enforced |
 | 14 `hnx modules replace`, steps 1 to 5 | Built (`homelabnext/modules/replace.py`, docs/modules/replace.md), proved on fakes. On today's modules it stops at the shadow: no role declares `hnx_instance`. No role has an `import` hook either (steps 7 and 8), and an `inference` provider cannot be replaced. The shadow's egress rules are rendered, not installed, and the comparison's answers are recorded by whoever runs it |
-| 15 `hnx modules replace`, steps 6 to 9 | Not built. Parts to reuse are in `homelabnext/modules/swap.py` and `homelabnext/swap/flip.py` |
+| 15 `hnx modules replace`, steps 6 to 9 | Built (`homelabnext/modules/replace_switch.py`, `replace_close.py`, docs/modules/replace.md), proved on fakes. No role here has `stop_writes`, `resume_writes`, `adopt` or `hnx_since`, and no slot declares `import_mode`, so on today's modules the switch cannot run. A switch of two slots at once is refused. The ledger transition and the removal of the retiring registry row are by hand |
 | 13 Identifier lint | Built. `tools/product_name_lint.py --identifiers` runs in `make gates`, with its reviewed list in `tools/identifier_names.allow.yml`, counted by the allowlist ratchet. The overlay's own job is not in this repository |
 | 16 Views and rebuilds | Not built. A dataset can declare `view_of`, `rebuild_from` and `recovery: rebuild`; no module declares a view and no swap waits for a rebuild |
 

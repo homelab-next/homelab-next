@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx modules replace FROM TO`` (ADR-0040 decision 5, plan step 14; docs/modules/replace.md):
-steps 1 to 5 of the protocol: plan, shadow, conformance, migrate into the shadow, compare.
+"""``hnx modules replace FROM TO`` (ADR-0040 decision 5, plan steps 14 and 15;
+docs/modules/replace.md): plan, shadow, conformance, migrate into the shadow, compare here;
+switch and rollback in :mod:`homelabnext.modules.replace_switch`, decommission and close in
+:mod:`homelabnext.modules.replace_close`.
 
 Without ``--run`` it prints the plan and changes nothing.  With ``--run`` it does the steps in
 order and keeps the draft ``platform/module_swap`` record, plus a state file beside it, so an
@@ -8,8 +10,8 @@ interrupted run goes on where it stopped.  The plan is computed again on every r
 with the record; the conformance report, the exports and the comparison are judged again on every
 run.  The state file only saves work: it is no evidence.
 
-It deletes nothing, switches nothing and opens no connection of its own: it runs playbooks
-through ``ansible-playbook`` and writes files.  Steps 6 to 9 are plan step 15.
+It deletes nothing and opens no connection of its own: it runs playbooks through
+``ansible-playbook`` and writes files.  Nothing is committed, pushed or deployed.
 """
 
 from __future__ import annotations
@@ -37,6 +39,8 @@ SCHEMA = "module-replace-state/1"
 PLANNED = ("swap_id", "from_module", "to_module", "slots", "route", "legs", "dependants")
 #: the record's other fields a run may find there
 ALLOWED = ("migration", "start_empty", "meaning_changes")
+#: the fields of steps 6 to 9, allowed only beside a recorded switch
+SWITCHED = ("switch", "rollback", "close", "credentials_revoked")
 Doc = dict[str, Any]
 
 
@@ -55,6 +59,7 @@ class Replacement:
     rows: dict[str, dict[str, Doc]]  # module -> its contributed service rows
     slots: dict[str, Doc]  # the slot registry, read from the base
     pairs: list[tuple[str, str]] = field(default_factory=list)  # the moving (slot, instance)
+    switched: bool = False  # the site already selects TO, by the recorded switch
 
     @property
     def mods(self) -> dict[str, Doc]:
@@ -88,7 +93,8 @@ class Replacement:
         return where, ld.parse_yaml(ld._decoded(self.trusted(where / "module.yml")))
 
 
-def load(args: argparse.Namespace) -> Replacement:
+def load(args: argparse.Namespace, switched: Doc | None = None) -> Replacement:
+    """``switched``: the record of a switch, whose lines may already read TO in the site."""
     for mid in (args.from_module, args.to_module):
         if len(mid) > 48 or not NAME_RE.fullmatch(mid):
             raise ValueError(f"not a module id: {mid[:64]!r}")
@@ -113,6 +119,8 @@ def load(args: argparse.Namespace) -> Replacement:
     for mid in (r.frm, r.to):
         if mid not in r.mods:
             raise Stop(f"{mid} has no manifest")
+    if switched:
+        r.switched = _before_switch(site, switched, r.frm, r.to)
     r.pairs = sorted(
         (slot, c["instance"])
         for slot, lines in site["slots"].items()
@@ -128,6 +136,20 @@ def load(args: argparse.Namespace) -> Replacement:
             "grants"
         )
     return r
+
+
+def _before_switch(site: Doc, record: Doc, frm: str, to: str) -> bool:
+    """Turn the recorded lines that read TO back to FROM, so that the plan is computed from the
+    selection the switch started from.  A record that names other lines gives another plan."""
+    done = 0
+    for pair in record.get("slots") or []:
+        for c in site["slots"].get(pair.get("slot")) or []:
+            if isinstance(c, dict) and (c.get("instance"), c.get("provider")) == (
+                pair.get("instance"), to
+            ):  # fmt: skip
+                c["provider"] = frm
+                done += 1
+    return done > 0
 
 
 # ------------------------------------------------------------------------- the plan
@@ -270,7 +292,8 @@ def read_record(path: Path, want: Doc) -> Doc | None:
     ) != (want["from_module"], want["to_module"]):  # fmt: skip
         raise Stop(f"record {path}: not the record of this replacement")
     changed = [k for k in PLANNED if doc.get(k) != want.get(k)]
-    changed += sorted(set(doc) - set(PLANNED) - set(ALLOWED))
+    extra = SWITCHED if "switch" in doc else ()
+    changed += sorted(set(doc) - set(PLANNED) - set(ALLOWED) - set(extra))
     errs = ld._errors(ld._schema("platform", "module_swap.schema.json"), doc)
     if changed or errs:
         said = f"differs in {', '.join(changed)}" if changed else f"schema: {errs[0]}"
@@ -286,6 +309,7 @@ class Files:
 
     def __init__(self, path: Path, want: Doc, *, checked: bool = True) -> None:
         self.path = path
+        self.frozen = False  # at the switch no playbook of steps 1 to 5 may need to run
         self.doc = (read_record(path, want) if checked else None) or want
         self.state: Doc = {"schema": SCHEMA, "swap_id": want["swap_id"]}
         beside = self.beside("state.json")
@@ -308,6 +332,11 @@ class Files:
     def before_play(self, step: str) -> None:
         """Drop everything that depends on ``step``'s playbook, and save, before it runs: an
         interrupted run then holds nothing older than the play."""
+        if self.frozen:
+            raise Stop(
+                f"the {step} playbook would run again: its roles or the inventory changed since "
+                "the comparison; run without --switch, and compare again"
+            )
         gone = [step, "reexports"]
         if step != "reexport":
             gone += ["import", "reexport"]
@@ -349,7 +378,35 @@ def run_replacement(
     print("migrate: holds")
     replace_compare.compare(r, files)
     print("compare: holds")
-    print(f"steps 1 to 5 hold for {r.to}; the switch (step 6) is not built: nothing was switched")
+    if files.frozen:
+        return 0
+    print(f"steps 1 to 5 hold for {r.to}; nothing was switched: run again with --switch")
+    return 0
+
+
+def later(
+    r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime
+) -> int:
+    """The step the flags name (6 to 9); with none, steps 1 to 5, or once switched the window."""
+    from homelabnext.modules import replace_close, replace_switch
+
+    steps = {
+        "switch": replace_switch.switch,
+        "undo": replace_switch.undo,
+        "rollback": replace_switch.rollback,
+        "decommission": replace_close.decommission,
+        "close": replace_close.close,
+    }
+    for name, step in steps.items():
+        if getattr(args, name):
+            return step(r, args, files, run, now)
+    if "rollback" in files.doc:
+        print(f"rolled back on {files.doc['rollback'].get('on')}: {r.frm} serves again")
+        return 0
+    if not r.switched:
+        return run_replacement(r, args, files, run, now)
+    until = files.doc["switch"]["promotion"].get("until")
+    print(f"switched on {files.doc['switch'].get('on')}: {r.frm} is kept until {until}")
     return 0
 
 
@@ -378,12 +435,18 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("from_module", metavar="FROM")
     p.add_argument("to_module", metavar="TO")
     p.add_argument("--run", action="store_true", help="act; without it the plan is printed")
-    p.add_argument("--abandon", action="store_true", help="give up: hand TO to modules remove")
+    steps = p.add_mutually_exclusive_group()
+    steps.add_argument("--abandon", action="store_true", help="give up: hand TO to modules remove")
+    steps.add_argument("--switch", action="store_true", help="step 6: write the switch")
+    steps.add_argument("--undo", action="store_true", help="take back a switch not yet merged")
+    steps.add_argument("--rollback", action="store_true", help="step 7: write the reverse change")
+    steps.add_argument("--decommission", action="store_true", help="step 8: remove FROM")
+    steps.add_argument("--close", action="store_true", help="step 9: retire FROM")
     p.add_argument("--root", type=Path, help="the repository root (default: this checkout)")
     p.add_argument("--overlay", type=Path, help="a private overlay checkout (lab/modules/)")
     p.add_argument("--examples", action="store_true", help="also the example modules")
     p.add_argument("--site", type=Path, help="the site selection the swap starts from")
-    p.add_argument("--services", type=Path, help="the site's registry (for --abandon)")
+    p.add_argument("--services", type=Path, help="the site's registry (--switch and on)")
     which = p.add_mutually_exclusive_group(required=True)
     which.add_argument("--base", help="the commit that already holds the evidence")
     which.add_argument("--ci-base", action="store_true", help="pick the base as CI does")
@@ -393,11 +456,23 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--place", action="append", default=[], metavar="ROLE=HOST",
                    help="where TO's host role goes (default: where FROM's is)")  # fmt: skip
     p.add_argument("--report", type=Path, help="hnx conform run --out FILE, run against TO")
+    p.add_argument("--evidence", action="append", default=[], type=Path, metavar="FILE",
+                   help="hnx conform report --out FILE, for --switch")  # fmt: skip
     p.add_argument("--export", action="append", default=[], metavar="MODULE.DATASET=DIR")
     p.add_argument("--reexport", action="append", default=[], metavar="MODULE.DATASET=DIR")
     p.add_argument("--start-empty", metavar="REASON", help="migrate nothing, by decision")
     p.add_argument("--decided-by", metavar="WHO", help="who decided --start-empty")
-    p.add_argument("--running", type=Path, help="the census (for --abandon)")
+    p.add_argument("--running", type=Path, help="the census")
+    p.add_argument("--ledger", type=Path, help="the cutover ledger directory (rollback_days)")
+    p.add_argument("--row", help="the registry's eval row the switch promotes")
+    p.add_argument("--patch", type=Path, help="write the change as a patch file instead")
+    for flag in ("delta", "final", "final-reexport", "delta-back", "final-back", "reexport-back"):
+        p.add_argument(f"--{flag}", action="append", default=[], metavar="MODULE.DATASET=DIR")
+    p.add_argument("--accept-loss", metavar="WORD", help="approve the loss a rollback shows")
+    p.add_argument("--snapshot", type=Path, help="a decommission snapshot (secret names)")
+    p.add_argument("--revoked", action="append", default=[], metavar="SECRET")
+    p.add_argument("--approval", action="append", default=[], type=Path, metavar="FILE")
+    p.add_argument("--broker-manifest", type=Path, help="needed with --approval")
 
 
 def main(
@@ -405,7 +480,15 @@ def main(
 ) -> int:
     now = now or dt.datetime.now(dt.UTC)
     try:
-        r = load(args)
+        record = None
+        if args.record and os.path.lexists(args.record):
+            record = ld.load_json(args.record)
+        recorded = isinstance(record, dict) and isinstance(record.get("switch"), dict)
+        r = load(args, record if recorded else None)
+        if args.abandon and recorded and "rollback" not in record:
+            raise Stop("this replacement was switched: roll it back, or decommission FROM")
+        if args.abandon and args.record and os.path.lexists(_stopped(args.record)):
+            raise Stop(f"{r.frm} is stopped for writes: run --undo first")
         # giving up needs no plan that still holds
         want = {} if args.abandon else plan_record(r)
         if not args.run:
@@ -413,6 +496,8 @@ def main(
                 return abandon(r, args, None, run, now)
             if args.record:
                 read_record(args.record, want)
+            if args.switch or args.undo or args.rollback or args.decommission or args.close:
+                raise ValueError("this step needs --run (the switch and rollback take --patch)")
             print("\n".join(plan_text(r, want)))
             return 0
         if not args.record:
@@ -420,9 +505,13 @@ def main(
         with remove.one_run(args.record, "replacement"):
             if args.abandon:
                 return abandon(r, args, _existing(args.record, r), run, now)
-            return run_replacement(r, args, Files(args.record, want), run, now)
+            return later(r, args, Files(args.record, want), run, now)
     except (Stop, OSError, ValueError, KeyError, RecursionError) as exc:
         return remove.refused("replace", exc)
+
+
+def _stopped(record: Path) -> Path:
+    return record.with_name(f"{record.stem}.stopped")
 
 
 def _existing(path: Path, r: Replacement) -> Files:

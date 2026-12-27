@@ -310,8 +310,9 @@ class Record:
         return self.path.with_name(f"{self.path.stem}.{suffix}")
 
 
-def _finish(r: Removal, args: argparse.Namespace, record: Record) -> int:
-    """The proof: the decommission audit, in process."""
+def audit(r: Removal, args: argparse.Namespace) -> tuple[Any, list[str]]:
+    """The decommission audit, in process: its report and what is still open (with no census
+    that is at least "nothing was looked at")."""
     inventory = mc.read_inventory(args.running) if args.running else None
     secrets = mc.read_snapshot_secrets(args.snapshot) if args.snapshot else None
     # a successor's instance keeps a row name the provider's manifest declares: that row is
@@ -319,14 +320,20 @@ def _finish(r: Removal, args: argparse.Namespace, record: Record) -> int:
     kept = r.subject.shared_rows & r.successors & set(r.rows_now)
     for name in sorted(kept):
         print(f"exempt: row {name}: a successor's instance keeps the name")
+    services = [n for n in r.rows_now if n not in kept]
+    report = mc.audit(r.subject, inventory, secrets, r.ids, services)
+    review = {x.plane for x in report.results if x.status is Status.REVIEW}
+    left = {x.plane for x in report.remnants} | set(report.not_proven)
+    left = sorted(left | (review - {"volumes"}))  # data left on a host is the operator's
+    if inventory is None:
+        left.append("no census (--running)")  # nothing was looked at
+    return report, left
+
+
+def _finish(r: Removal, args: argparse.Namespace, record: Record) -> int:
+    """The proof of a removal."""
     with record.step("proof"):
-        services = [n for n in r.rows_now if n not in kept]
-        report = mc.audit(r.subject, inventory, secrets, r.ids, services)
-        review = {x.plane for x in report.results if x.status is Status.REVIEW}
-        left = {x.plane for x in report.remnants} | set(report.not_proven)
-        left = sorted(left | (review - {"volumes"}))  # data left on a host is the operator's
-        if inventory is None:
-            left.append("no census (--running)")  # nothing was looked at
+        report, left = audit(r, args)
         record.doc["finished"] = not left
         record.doc["open"] = left
     print(render(report))
