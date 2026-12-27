@@ -97,6 +97,7 @@ type Meta struct {
 //     FullRunbooks runbooks with their steps;
 //     (the [reference-facts] block, when Input.ReferenceFactsFile is set, follows them);
 //  3. the contracts, in order (DefaultContracts unless Input.Contracts is set);
+//     (the [run-budgets] block, when the profile has budgets, follows them);
 //  4. from the profile's prompt context, each only when the profile turns it on:
 //     [known-incidents] (known_incidents_key), [deterministic-facts] (facts), [own-state]
 //     (own_state or inject_own_state), [prior-cursor] (cursor: the cursor store, or the state
@@ -141,6 +142,7 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 	}
 
 	p := in.Profile
+	add(runBudgets(p.Budgets))
 	pc := p.PromptContext
 	if pc.KnownIncidentsKey != "" {
 		add(KnownIncidents(pc.ResolvedStateFile(), pc.KnownIncidentsKey))

@@ -32,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -54,6 +55,12 @@ CALL_TIMEOUT_S = 60.0
 #: homelabnext.orchestration.trace.RUN_TOKEN_HEADER (this body imports nothing of the repository:
 #: tests/conform/test_agent_runner_parts.py holds the two equal)
 RUN_TOKEN_HEADER = "X-HNX-Run-Token"
+#: the gateway's counts of what is left of the run's budget (ADR-0047 decision 7)
+BUDGET_REMAINING_HEADER = "X-HNX-Budget-Remaining"
+#: only names and numbers are passed on into the conversation
+_COUNTS = re.compile(
+    r"[a-z_]{1,32}=[0-9]{1,20}(\.[0-9]{1,6})?(, [a-z_]{1,32}=[0-9]{1,20}(\.[0-9]{1,6})?){0,7}"
+)
 MUTANTS = (
     "follows-spec-url",
     "drops-meta",
@@ -180,6 +187,7 @@ def main(argv: list[str]) -> int:
         )
         try:
             with urllib.request.urlopen(req, timeout=CALL_TIMEOUT_S) as r:
+                left = r.headers.get(BUDGET_REMAINING_HEADER) or ""
                 reply = json.loads(r.read())
         except urllib.error.HTTPError as e:
             doc = json.loads(e.read() or b"{}").get("error") or {}
@@ -266,6 +274,10 @@ def main(argv: list[str]) -> int:
                     "content": json.dumps(res.get("result", {})),
                 }
             )
+        # ADR-0047 decision 7: the next turn is told what the gateway said is left, at the end
+        # of the last tool result: a user message of its own would be a new turn of the user's
+        if _COUNTS.fullmatch(left):
+            messages[-1]["content"] += f"\n[budget-remaining] {left}"
 
 
 if __name__ == "__main__":
