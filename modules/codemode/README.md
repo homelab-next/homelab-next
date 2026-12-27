@@ -44,7 +44,7 @@ On the broker host (the broker's role and manifest, not this module): the logins
 `tasks_from: health` checks that the units are active (the service starts only once it has made one box with
 its limits), that it answers the inbound login and refuses any other user, and that neither the service's
 user nor the sandbox link user can open a TCP connection, even to the guest's own loopback, and that each link
-reaches the broker (each run leaves two refused requests in the broker's audit trail).
+reaches the broker (each run may leave one refused `token-call` in the broker's audit trail).
 
 `systemctl stop nftables` then `start` leaves the service down (it fails closed): start it again.
 
