@@ -66,9 +66,13 @@ def make_document(
     try:
         found = [read_fired(lake, space, w, settings.fired) for w in spans]
         fired = build.fired_section(found, end, settings.fired)
-        shown = build.rules_shown(fired, found[0])
-        alerts = read_alerts(lake, space, spans[0], settings.fired, shown)
-        sections["fired"] = build.with_alerts(fired, alerts, settings.fired)
+        try:  # the detail of the cards: without it the cards stand
+            shown = build.rules_shown(fired, found[0])
+            alerts = read_alerts(lake, space, spans[0], settings.fired, shown)
+            sections["fired"] = build.with_alerts(fired, alerts, settings.fired)
+        except (SourceError, LakeError) as exc:
+            print(f"hnx brief: the alerts were not read: {exc}", file=sys.stderr)
+            sections["fired"] = build.without_alerts(fired, str(exc))
     except (SourceError, LakeError) as exc:
         sections["fired"] = build.failed(str(exc))
     try:

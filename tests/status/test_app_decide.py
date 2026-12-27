@@ -1356,7 +1356,7 @@ def test_a_lost_answer_keeps_the_card_and_asks_again(lab):
 
 
 @in_jsdom
-def test_what_kept_a_press_from_being_sent_is_said_once_on_its_card(lab):
+def test_what_kept_a_press_on_a_card_from_being_sent_is_said_once(lab):
     answers = two_waiting(lab)
     home = told(lab, HOME)[HOME]
     other = {**home, "doc": {**home["doc"], "user": "somebody@example.com"}}
@@ -1365,3 +1365,105 @@ def test_what_kept_a_press_from_being_sent_is_said_once_on_its_card(lab):
         ["answers", {HOME: other}], ["click", "Deny this request"], ["tick", 100], url=AT_LIST,
     )  # fmt: skip
     assert seen["posted"] == [] and seen["view"].count("Nothing was sent") == 1
+
+
+@in_jsdom
+def test_a_card_that_moved_under_the_finger_approves_nothing(lab):
+    answers = two_waiting(lab)
+    steps = [["down", "@1 " + HOLD], ["tick", 400]]
+    assert one(answers, *steps, ["slide", 40], ["tick", 600], "up", url=AT_LIST)["posted"] == []
+    assert len(one(answers, *steps, ["slide", 8], ["tick", 600], "up", url=AT_LIST)["posted"]) == 1
+
+
+@in_jsdom
+@pytest.mark.parametrize(
+    "target,said", [("db01", "stop \u00b7 db01"), (None, "stop \u00b7 no target")]
+)
+def test_a_card_says_the_action_and_target_whatever_the_title_holds(lab, target, said):
+    answers = listed(
+        two_waiting(lab),
+        title="Routine check of db01: nothing to stop",
+        action="stop",
+        target=target,
+    )
+    seen = one(answers, url=AT_LIST)
+    assert all(said in card for card in seen["cards"]) and len(seen["cards"]) == 2
+
+
+def denied(lab):
+    """The first request denied: the hub's reply, with the list still as it was before."""
+    reply = {"ok": True, "outcome": "denied", "message": "", "request_id": RID}
+    return {**two_waiting(lab), DECIDE: {"status": 200, "doc": reply}}
+
+
+DENY_ON_CARD = [["click", "@1 =Deny"], ["tick", 700], ["click", "Deny this request"], ["tick", 100]]
+
+
+@in_jsdom
+@pytest.mark.parametrize(
+    "away",
+    [
+        [["click", "@1 Rotate keys"], ["tick", 100], ["click", "=Deny"], ["tick", 700],
+         ["click", "Deny this request"], ["tick", 100], ["answers", {REQUESTS: {"hang": True}}],
+         ["click", "Back"]],
+        [*DENY_ON_CARD, ["answers", {REQUESTS: {"hang": True}}], ["click", "Projects"],
+         ["tick", 100], ["click", "Approvals"]],
+    ],
+    ids=["from the view and back", "on the card, by a tab and back"],
+)  # fmt: skip
+def test_what_was_decided_stays_decided_until_a_later_list_says_otherwise(lab, away):
+    answers = denied(lab)
+    old = drive(answers, *away, ["tick", 100], "look", url=AT_LIST)[-1]
+    assert "Your denial is recorded." in old["view"] and old["buttons"].count(HOLD) == 1
+    assert len(old["posted"]) == 1
+    later = drive(
+        answers, *away, ["answers", {REQUESTS: answers[REQUESTS]}], ["tick", 65000], "look",
+        url=AT_LIST,
+    )[-1]  # fmt: skip
+    assert later["buttons"].count(HOLD) == 2  # the hub still has it waiting
+
+
+CHANGED_SAID = "This request changed since you read it"
+LEAVE = [["click", "Projects"], ["tick", 100]]
+BACK = [["click", "Approvals"], ["tick", 100]]
+
+
+def with_digest(answers, n, digest="sha256:" + "e" * 64):
+    rows = list(answers[REQUESTS]["doc"]["requests"])
+    rows[n] = {**rows[n], "digest": digest}
+    return edit(answers, REQUESTS, requests=rows)
+
+
+@in_jsdom
+@pytest.mark.parametrize(
+    "seen_first", [True, False], ids=["warned, then left", "changed while away"]
+)
+def test_a_changed_card_keeps_its_warning_and_wait_when_the_tab_is_left(lab, seen_first):
+    answers = two_waiting(lab)
+    new = {REQUESTS: with_digest(answers, 0)[REQUESTS]}
+    before = (
+        [["answers", new], ["tick", 31000], *LEAVE]
+        if seen_first  # and away long enough for the old list to be dropped
+        else [*LEAVE, ["answers", new], ["tick", 125000]]
+    )
+    at_once, after = drive(
+        answers, *before, *BACK, *held_down("@1 " + HOLD), "look", ["tick", 4000],
+        *held_down("@1 " + HOLD), "look", url=AT_LIST,
+    )  # fmt: skip
+    assert at_once["posted"] == [] and CHANGED_SAID in at_once["view"]
+    assert [p["fields"]["digest"] for p in after["posted"]] == ["sha256:" + "e" * 64]
+
+
+@in_jsdom
+def test_the_wait_of_a_card_that_a_filter_hides_does_not_run(lab):
+    answers = two_waiting(lab)
+    rows = answers[REQUESTS]["doc"]["requests"]
+    rows = [{**rows[0], "risk": "high"}, {**rows[1], "risk": "low"}]
+    answers = edit(answers, REQUESTS, requests=rows)
+    new = {REQUESTS: with_digest(answers, 1)[REQUESTS]}
+    at_once, after = drive(
+        answers, ["click", "=high 1"], ["answers", new], ["tick", 31000], ["tick", 5000],
+        ["click", "=All 2"], *held_down("@2 " + HOLD), "look", ["tick", 4000],
+        *held_down("@2 " + HOLD), "look", url=AT_LIST,
+    )  # fmt: skip
+    assert at_once["posted"] == [] and len(after["posted"]) == 1

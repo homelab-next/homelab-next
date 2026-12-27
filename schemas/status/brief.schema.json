@@ -263,6 +263,10 @@
                         "type": "integer",
                         "minimum": 0
                       },
+                      "alerts_why": {
+                        "type": "string",
+                        "maxLength": 300
+                      },
                       "alerts": {
                         "type": "array",
                         "maxItems": 20,

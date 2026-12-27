@@ -481,6 +481,8 @@
   let toTop = false; // the view is to be read from its start
   // the cards of the list that can be decided: id -> the same as `form`, with `list` and the place
   const cards = new Map();
+  // what a card last stood for, kept when the list is left: id -> { digest, changed }
+  const cardWas = new Map();
   const formOf = (id) => (form && form.id === id ? form : cards.get(id) || null);
   const forms = () => [form, ...cards.values()].filter(Boolean);
   const sends = new Map(); // request id -> { op, digest, phase, answer, since, said, cls, decided }
@@ -505,7 +507,9 @@
   function startAnew() {
     for (const f of forms()) if (f.wait && stood(f.wait)) f.wait = null;
     for (const [id, w] of changes) if (stood(w)) changes.delete(id);
-    for (const w of [...changes.values(), ...forms().map((f) => f.wait)]) if (w) w.since = null;
+    for (const was of cardWas.values()) if (was.changed && stood(was.changed)) was.changed = null;
+    const waits = [...changes.values(), ...[...cardWas.values()].map((c) => c.changed), ...forms().map((f) => f.wait)];
+    for (const w of waits) if (w) w.since = null;
   }
   /** After each drawing: whether a person has the text of the request before them now. */
   function watch(there) {
@@ -515,8 +519,12 @@
       return;
     }
     const left = [];
-    for (const { wait } of there ? [form] : cards.values()) {
+    for (const { wait, list, before } of there ? [form] : cards.values()) {
       if (!wait || stood(wait)) continue;
+      if (list && risk !== "all" && before.risk !== risk) {
+        wait.since = null; // the filter hides its card: nobody can be reading it
+        continue;
+      }
       if (wait.since === null) wait.since = performance.now();
       left.push(READ_MS - (performance.now() - wait.since));
     }
@@ -614,6 +622,7 @@
     }
     if (me && me !== user) { // what the other one had before them counts for nobody else
       changes.clear();
+      cardWas.clear();
       release();
       disarm();
       if (form) {
@@ -685,7 +694,8 @@
   function leave() {
     disarm();
     release();
-    if (form && (sends.get(form.id) || {}).phase === "done") sends.delete(form.id);
+    const sent = form && sends.get(form.id);
+    if (sent && sent.phase === "done" && !sent.decided) sends.delete(form.id);
     form = null;
   }
 
@@ -798,19 +808,26 @@
   /** A press whose end is not known yet: its card stays, wherever the person goes. */
   const open_ = (id) => sends.has(id) && sends.get(id).phase !== "done";
 
+  /** Decided here: it stays so, on every view, until a list read after it says otherwise. */
+  const decidedHere = (sent) => Boolean(sent && sent.phase === "done" && sent.decided);
+
   /** The list's counterpart of `follow`: one form per card that waits, kept in step with the newest
    *  answer.  Another text under an id is said, and its Approve waits. */
   function followList(here) {
+    const entry = held.get(REQUESTS);
+    const list = entry && entry.doc.requests;
+    for (const r of list || []) { // a list read after the decision that still has it waiting
+      const sent = sends.get(r.id);
+      if (r.approval_state !== "valid" && decidedHere(sent) && entry.read[1] > sent.since) sends.delete(r.id);
+    }
     if (here.name !== "requests") {
       for (const id of cards.keys()) {
         if (open_(id)) continue;
-        sends.delete(id);
+        if (!decidedHere(sends.get(id))) sends.delete(id);
         cards.delete(id);
       }
       return;
     }
-    const entry = held.get(REQUESTS);
-    const list = entry && entry.doc.requests;
     if (!list) return;
     const waiting_ = list.filter((r) => r.approval_state !== "valid");
     for (const [id, f] of cards) {
@@ -827,24 +844,32 @@
         cards.delete(r.id);
         continue;
       }
-      if (!f) {
-        // a change its own view has seen and not yet let pass waits here too; the card has a wait
-        // of its own, so that seeing the card does not stand for having seen the text
+      const was = f ? null : cardWas.get(r.id);
+      const moved = f ? f.digest !== r.digest : Boolean(was) && was.digest !== r.digest;
+      let changed = null;
+      if (moved) { // said on the card, and its Approve waits, however often the list is left
+        const old = drafts.get(draftKey(r.id, f ? f.digest : was.digest));
+        changed = { digest: r.digest, lines: null, lost: Boolean(old && typed(old)), since: null };
+      } else if (!f) {
+        // a change seen on a card or on its own view that was not there long enough waits here too;
+        // the card has a wait of its own, so that seeing it does not stand for having seen the text
         const left = changes.get(r.id);
-        const changed = left && left.digest === r.digest ? { ...left, lines: null, since: null } : null;
+        changed = (was && was.changed) || (left && left.digest === r.digest ? { ...left, lines: null } : null);
+        if (changed) changed.since = null;
+      }
+      if (!f) {
         f = {
           id: r.id, list: true, digest: r.digest, mode: (drafts.get(draftKey(r.id, r.digest)) || {}).mode || "",
           changed, wait: changed, before: r, since: null,
         };
         cards.set(r.id, f);
-      } else if (f.digest !== r.digest) {
-        const old = drafts.get(draftKey(r.id, f.digest));
-        const changed = { digest: r.digest, lines: null, lost: Boolean(old && typed(old)), since: null };
+      } else if (moved) {
         Object.assign(f, { digest: r.digest, mode: "", changed, wait: changed });
-        if ((sends.get(r.id) || {}).phase === "done") sends.delete(r.id);
         disarm();
         release();
       }
+      if (moved && (sends.get(r.id) || {}).phase === "done") sends.delete(r.id);
+      cardWas.set(r.id, { digest: r.digest, changed: f.changed });
       f.before = r;
     }
     if (!me && stored().length) who();
@@ -964,7 +989,7 @@
     const r = entry && (f.list ? (entry.doc.requests || []).find((x) => x.id === id) : entry.doc.request);
     if (!r || stopped || here.name !== (f.list ? "requests" : "request") || (!f.list && here.id !== r.id)
       || r.digest !== f.digest || !r.can_decide || !r.token
-      || !["", "done"].includes((sends.get(r.id) || {}).phase || "")) return;
+      || !["", "done"].includes((sends.get(r.id) || {}).phase || "") || decidedHere(sends.get(r.id))) return;
     if (op !== "deny" && (lacking(r) || swapped(f))) return;
     if (op !== "deny" && (!isFresh(entry) || (!f.list && unread(r).length))) {
       show();
@@ -1283,7 +1308,7 @@
     if (!r.can_decide || !r.token) return null;
     const d = draftOf(r.id, r.digest);
     const wait = f.mode && unnamed() ? hint("Checking who is signed in\u2026") : null;
-    const said = notices.has(r.id) ? noticed(r.id) : null;
+    const said = !f.list && notices.has(r.id) ? noticed(r.id) : null; // the list has it at its top
     const as = me ? keyed("as", el("p", "hint", "You are signed in as ", oneLine(me))) : null;
     const why = !isFresh(entry) ? "Reading the newest text from the lab\u2026"
       : !f.list && unread(r).length ? "Parts of this text are not shown above. "
@@ -1729,11 +1754,12 @@
     const f = cards.get(r.id);
     const sent = f && sends.get(r.id);
     const at = address("/app/requests", { request: r.id });
-    const does = [r.action, r.target].filter((x) => x && !r.title.includes(x)).join(" \u00b7 ");
+    // what is asked, in the hub's own line: never left to the filer's title
+    const does = (r.action || "no action") + " \u00b7 " + (r.target || "no target");
     const words = way(at, "tap",
       el("span", "m", oneLine(joined(r.agent, r.created && "asked " + stamp(r.created, now)))),
       set(el("div", "t", oneLine(r.title)), { id: "t-" + r.id }),
-      r.summary ? el("p", "m", r.summary) : null, does ? el("p", "m", el("code", "", oneLine(does))) : null, requestTags(r));
+      r.summary ? el("p", "m", r.summary) : null, el("p", "m", el("code", "", oneLine(does))), requestTags(r));
     const sending = sent && inFlight(r.id) && sent.text !== undefined && !doubted;
     const record = sent && sent.phase === "done" ? sent.record : null;
     return keyed(r.id, el("div", "card req", words, r.more ? way(at, "lnk", "Read all of it") : null,
@@ -2307,7 +2333,8 @@
         // nothing of a request stays behind a screen that gives no answer: only what was typed
         release();
         disarm();
-        for (const [id, sent] of sends) if (sent.phase === "done") sends.delete(id);
+        const anew = why === "out" || why === "denied"; // somebody else may come back
+        for (const [id, sent] of sends) if (sent.phase === "done" && (anew || !sent.decided)) sends.delete(id);
         if (form) {
           Object.assign(form, { before: null, seen: false, read: new Set(), since: null });
           if (form.changed) form.changed.lines = null;
@@ -2353,10 +2380,7 @@
       page.age ? el("span", "age", page.age) : null]);
     // every open notice, the one of the request on the screen first and, with a bar, down there
     const own = here.name === "request" ? here.id : null;
-    const onCard = (id) => here.name === "requests" && cards.has(id) // its card says it
-      && (risk === "all" || cards.get(id).before.risk === risk);
-    const open = page.stop || page.wait ? [] : [...notices.keys()]
-      .filter((id) => !(id === own && page.bar) && !onCard(id))
+    const open = page.stop || page.wait ? [] : [...notices.keys()].filter((id) => !(id === own && page.bar))
       .sort((a, b) => (b === own) - (a === own));
     // what became of a press: drawn here, so that no view of a request can leave it out
     const said = page.stop || page.wait || own === null ? null : told(sends.get(own));

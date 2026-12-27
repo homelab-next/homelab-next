@@ -155,3 +155,31 @@ def test_the_alerts_of_all_cards_fit_the_file(tmp_path, monkeypatch):
     rows = cards(doc_of(lake, tmp_path))
     held = [len(r["alerts"]) for r in rows.values()]
     assert min(held) >= 1 and max(held) - min(held) <= 1 and sum(held) <= 6
+
+
+def test_cards_stay_when_their_alerts_cannot_be_read(tmp_path, monkeypatch):
+    def fails(*_args):
+        raise cli.SourceError("alerts: the query ran out of time")
+
+    monkeypatch.setattr(cli, "read_alerts", fails)
+    lake = quiet_week()
+    lake.finding("host-a", END - H, rule="many")
+    doc = doc_of(lake, tmp_path)
+    assert doc["sections"]["fired"]["status"] != "failed"
+    said = "Its alerts could not be read: alerts: the query ran out of time"
+    root = written(doc, tmp_path)
+    assert said in get(root) and "<details" in get(root)
+    [card] = [c for c in phone(root) if c.get("opens", {}).get("id") == "siem:many"]
+    assert card["opens"]["alerts"] == [] and card["opens"]["more"].startswith(said)
+
+
+def test_a_title_that_is_cut_says_so(tmp_path):
+    lake = quiet_week()
+    lake.finding("host-a", END - H, rule="long", title="x" * 600)
+    lake.finding("host-a", END - H, rule="exact", title="y" * 500)
+    lake.finding("host-a", END - H, rule="controls", title="\x01" * 20 + "z" * 600)
+    rows = cards(doc_of(lake, tmp_path))
+    cut = rows["siem:long"]["alerts"][0]["title"]
+    assert len(cut) == 500 and cut == "x" * 499 + "\u2026"
+    assert rows["siem:exact"]["alerts"][0]["title"] == "y" * 500
+    assert rows["siem:controls"]["alerts"][0]["title"].endswith("z\u2026")

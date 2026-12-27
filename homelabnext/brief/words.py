@@ -19,6 +19,7 @@ __all__ = [
     "rule_text",
     "summary",
     "titles_text",
+    "unread_text",
     "where_text",
 ]
 
@@ -69,6 +70,10 @@ def titles_text(titles: int) -> str:
 
 def more_text(count: int) -> str:
     return f"and {count:,} more not shown" if count > 0 else ""
+
+
+def unread_text(why: str) -> str:
+    return f"Its alerts could not be read: {why}"
 
 
 def rule_text(rule: str, techniques: Sequence[str]) -> str:

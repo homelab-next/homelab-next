@@ -2265,7 +2265,11 @@ The app is only stricter.
   cannot be shown it has *Deny* and the reason only. The list is what is read again within a minute,
   and it is the list's digest that is posted. A finger or a button that moves more than 10 px, or a
   scroll that starts on the button, approves nothing. After a press the card keeps its place and
-  says what was recorded until a later answer of the hub no longer has the request.
+  says what was recorded until a later answer of the hub no longer has the request; what was
+  decided stays decided on every view until a list read after it still has the request waiting.
+  Every card names the action and the target in a line of the hub's own, "no target" for none. A
+  changed text waits three seconds on its card; the wait does not run while a filter hides the
+  card, but it does while the card is only scrolled out of sight.
 - **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
   press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
   or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is

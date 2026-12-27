@@ -107,8 +107,9 @@ def _href(route: str, **params: str) -> str:
 
 def _opens(row: Mapping[str, Any]) -> dict[str, Any] | None:
     """The alerts behind one card; None for a card of a file that holds none."""
-    alerts = row.get("alerts")
-    if not alerts:
+    alerts = row.get("alerts") or []
+    why = row.get("alerts_why")
+    if not alerts and not why:
         return None
     note = "" if row["title"] == words.WITHHELD_TITLE else words.WITHHELD
     return {
@@ -120,7 +121,7 @@ def _opens(row: Mapping[str, Any]) -> dict[str, Any] | None:
             }
             for a in alerts
         ],
-        "more": words.more_text(row["count_24h"] - len(alerts)),
+        "more": words.unread_text(why) if why else words.more_text(row["count_24h"] - len(alerts)),
         "rule": words.rule_text(row["rule"], row["techniques"]),
     }
 

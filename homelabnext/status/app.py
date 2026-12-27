@@ -91,6 +91,10 @@ def _schema(route: str) -> str:
     return f"homelabnext.app_{route.removeprefix('/app/').removesuffix('.json')}/1"
 
 
+#: requests whose judgement of what can be shown is kept
+MAX_KEPT = 1000
+
+
 def _or_none(text: Any) -> str | None:
     """An empty text as ``null``: nothing is known, or nothing is to be said."""
     return str(text) if text else None
@@ -441,6 +445,7 @@ class AppSite:
         #: the parts this hub has (:data:`homelabnext.status.appshell.FEATURES`)
         self.features = tuple(k for k in FEATURES if getattr(self, _PART[k]) is not None)
         self._answered: float | None = None  # when the broker last listed the requests here
+        self._shown: dict[tuple[str, str], tuple[str | None, list[str]]] = {}  # see _listed
 
     def door(self, route: str, client: str | None, headers: Any) -> Decision | None:
         """The Approvals page's own judgement for the two routes about its requests; None for a
@@ -670,16 +675,15 @@ class AppSite:
         said = []
         scores = self.approvals.judgements(rows)
         for r in rows:
-            f, texts = _read(r, self.approvals)
-            f, texts, unshown, _ = _unshown(r, f, texts)
+            f, texts, unshown = self._listed(r)
             f, j = A.rated(r, f, scores.get(A.id_of(r), A.UNREAD))
             row = _request_row(r, f, texts, can, j)
             # what a card of the list needs to take a decision: never the text itself
             said.append(
                 {
                     **row,
-                    "action": "" if f["files_a_text"] else str(r.get("action") or ""),
-                    "target": None if f["files_a_text"] else _or_none(r.get("target")),
+                    "action": str(r.get("action") or ""),
+                    "target": _or_none(r.get("target")),
                     "not_shown": unshown,
                     "not_shown_why": _why_not(f, unshown),
                     "more": bool(texts.proposal or texts.params or texts.others or texts.review),
@@ -696,6 +700,24 @@ class AppSite:
             "unread": unread,
             "requests": said,
         }
+
+    def _listed(self, r: Mapping[str, Any]) -> tuple[Mapping[str, Any], A.Texts, list[str]]:
+        """A row of the list. What of it cannot be shown costs a rendering of its texts, so it is
+        worked out once for each id and digest and kept."""
+        site = self.approvals
+        assert site is not None
+        f, texts = _read(r, site)
+        key = (A.id_of(r), str(r.get("digest")))
+        if (kept := self._shown.get(key)) is None:
+            f, texts, unshown, _ = _unshown(r, f, texts)
+            if len(self._shown) >= MAX_KEPT:
+                self._shown.clear()
+            self._shown[key] = (f.get("error"), unshown)
+            return f, texts, unshown
+        error, unshown = kept
+        if error and "error" not in f:
+            f, texts = _broken(f, error)
+        return f, texts, unshown
 
     def _request(self, rid: str | None, user: str, can: bool) -> Answer:
         empty = _EMPTY[REQUEST]

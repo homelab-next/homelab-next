@@ -64,6 +64,12 @@ def _cut(text: str, limit: int) -> str:
     return "".join(c for c in line if unicodedata.category(c)[0] != "C")[:limit]
 
 
+def _marked(text: str, limit: int) -> str:
+    """:func:`_cut`, with a mark where the text was longer than ``limit``."""
+    cut = len(text) > limit
+    return _cut(text, limit - 1) + "\u2026" if cut else _cut(text, limit)
+
+
 def _rule_key(product: str, uid: str) -> str:
     return _cut(f"{product}:{uid}", 200)
 
@@ -172,6 +178,12 @@ def rules_shown(section: Mapping[str, Any], today: FiredWindow) -> list[tuple[st
     return sorted(pairs)
 
 
+def without_alerts(section: Mapping[str, Any], reason: str) -> dict[str, Any]:
+    """The section with each card saying why its alerts are not there."""
+    why = _cut(reason, 300) or "unknown error"
+    return {**section, "rows": [{**row, "alerts_why": why} for row in section["rows"]]}
+
+
 def with_alerts(
     section: Mapping[str, Any],
     found: Mapping[tuple[str, str], tuple[Sequence[Alert], int]],
@@ -192,7 +204,7 @@ def with_alerts(
         out: dict[str, Any] = {
             "time": iso(alert.time),
             "host": _cut(alert.host, 253),
-            "title": "" if hidden else _cut(alert.title, 500),
+            "title": "" if hidden else _marked(alert.title, 500),
         }
         if hidden:
             out["withheld"] = True
