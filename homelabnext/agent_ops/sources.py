@@ -28,7 +28,7 @@ from .spans import when
 __all__ = ["NotMeasured", "Sources", "open_lake"]
 
 NAMESPACE = "agent_ops"
-JOB_PAGE = 500
+JOB_PAGE = 500  # the controller's store.MaxListLimit
 JOB_PAGES = 200
 #: how long before the window a job may have been created and still be calling in it
 LONGEST_RUN = timedelta(days=7)
@@ -47,7 +47,7 @@ def open_lake(cfg: Settings, *, ensure: bool = False) -> Any:
     live = cfg.lake
     return make_lake(
         namespace=NAMESPACE,
-        trino_catalog=live["catalog"],
+        engine_catalog=live["catalog"],
         schemas=load_schemas(cfg.schema_dir),
         ensure=ensure,
         domain=live["domain"],
@@ -88,13 +88,14 @@ class Sources:
             refused=f"{what} refused the credential",
         )
 
-    def dropped(self) -> int:
+    def dropped(self) -> tuple[int, datetime | None]:
+        """The gateway's usage_records_dropped, and when it last lost one (None: it does not say)."""
         url = self.reader.url.removesuffix("/v1/usage") + "/healthz"
         doc = self._get(url, "the gateway's health", self.cfg.gateway.get("ca_file"))
         value = doc.get("usage_records_dropped") if isinstance(doc, dict) else None
         if type(value) is not int:
             raise NotMeasured("the gateway's health holds no usage_records_dropped")
-        return value
+        return value, when(doc.get("usage_last_dropped"))
 
     def _controller(self, path: str) -> Any:
         live = self.cfg.controller
@@ -112,8 +113,8 @@ class Sources:
         return self._get(url + path, "the controller", live.get("ca_file"), token)
 
     def jobs(self, since: datetime) -> list[dict[str, Any]]:
-        """Every job created at or after ``since`` less :data:`LONGEST_RUN`: names, numbers and
-        times only (the task and the answer are never taken)."""
+        """Every job created at or after ``since`` less :data:`LONGEST_RUN`, out of the list
+        alone: one request for :data:`JOB_PAGE` jobs, and none for a single one."""
         first = since - LONGEST_RUN
         query: dict[str, Any] = {"limit": JOB_PAGE}
         out: list[dict[str, Any]] = []
@@ -130,12 +131,13 @@ class Sources:
                 if created < first:
                     old = True
                     continue
-                ident = urllib.parse.quote(str(row.get("run_id")), safe="")
-                job = self._controller(f"/jobs/{ident}")
-                run = {k: job.get(k) for k in _JOB}
+                run = {k: row.get(k) for k in _JOB}
                 run["profile"] = f"profile:{run.pop('agent_key')}"
                 out.append(run)
             if old or not doc.get("next_before_seq"):
+                # an older controller's list has no traces: every call would read as an orphan
+                if out and not any(r["trace_id"] for r in out):
+                    raise NotMeasured("the controller's job list carries no trace ids")
                 return out
             query["before_seq"] = doc["next_before_seq"]
         raise NotMeasured("more jobs than can be read in one pass")
@@ -181,12 +183,14 @@ class Sources:
             "AND kind IN ('run', 'model-call')",
             {"since": first - LONGEST_RUN},
         )
+        dropped, dropped_at = self.dropped()
         return Snapshot(
             now=now,
             runs=runs,
             spans=spans,
             usage=usage,
             audit=self.audit(since),
-            dropped=self.dropped(),
+            dropped=dropped,
+            dropped_at=dropped_at,
             profiles=self.profiles(),
         )

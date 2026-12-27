@@ -1,5 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 - block:
+    - name: Every setting without a default is set
+      ansible.builtin.assert:
+        that: lookup('vars', item, default='') | string | length > 0
+        fail_msg: "agent-ops: {{ item }} is required"
+      loop:
+        - agent_ops_logical_id
+        - agent_ops_lake_domain
+        - agent_ops_lake_warehouse
+        - agent_ops_lake_catalog
+        - agent_ops_gateway_url
+        - agent_ops_controller_url
+        - agent_ops_events_stream
+        - agent_ops_events_subject_prefix
+        - agent_ops_measure_from
+        - agent_ops_profiles_src
     - name: Validate the settings
       ansible.builtin.assert:
         that:

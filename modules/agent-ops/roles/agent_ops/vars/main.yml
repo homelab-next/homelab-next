@@ -11,7 +11,7 @@ agent_ops_audit_dir: "{{ agent_ops_broker_state_root }}/state/audit"
 agent_ops_name_pattern: '^[a-z_][a-z0-9_-]{0,31}\Z'
 agent_ops_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+){2,}\Z'
 # what a secret may hold, so one environment-file line carries it
-agent_ops_secret_form: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
+agent_ops_value_form: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
 # variable name to secret reference, as the command reads them
 agent_ops_secret_refs:
   - "{{ agent_ops_lake_password_ref }}"

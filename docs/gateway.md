@@ -19,7 +19,7 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_lines_skipped": n, "replies_overloaded": n, "usage_written_through": "<time>"}` (status is always `ok` while it serves; the last field is the watermark, under "Usage records") |
+| `GET /healthz` | anyone | `{"status":"ok", "usage_records_dropped": n, "usage_last_dropped": "<time>", "usage_lines_skipped": n, "replies_overloaded": n, "usage_written_through": "<time>"}` (status is always `ok` while it serves; `usage_last_dropped`, when a record was last lost, is there only after a loss; the last field is the watermark, under "Usage records") |
 | `GET /v1/models` | any key (telemetry: 403) | the role aliases the key may call (admin: all); in the Messages listing's shape (chat roles) when the request carries `anthropic-version` |
 | `POST /v1/chat/completions` | any key (telemetry: 403) | chat, `stream: true` included |
 | `POST /v1/messages` | any key (telemetry: 403) | chat in the Anthropic Messages protocol, `stream: true` included (below, ADR-0058) |

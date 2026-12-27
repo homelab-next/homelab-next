@@ -35,6 +35,10 @@ type JobSummary struct {
 	RetriedByRunID    string     `json:"retried_by_run_id,omitempty"`
 	Resubmits         int        `json:"resubmits"`
 	FailureClass      string     `json:"failure_class,omitempty"`
+	// TraceID is the run's trace and APICalls its model calls, as GET /jobs/{id} has them, so
+	// a reader of many runs needs no detail call (ADR-0047 step 8).
+	TraceID  string `json:"trace_id,omitempty"`
+	APICalls int    `json:"api_calls,omitempty"`
 	// ProfileRevisionDrift: a retry that ran another profile revision than its parent.
 	ProfileRevisionDrift bool `json:"profile_revision_drift,omitempty"`
 }
@@ -121,6 +125,7 @@ func handleListJobs(s *store.Store) http.HandlerFunc {
 				SessionID: j.SessionID, LegacySessionID: j.SessionID,
 				RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 				FailureClass: j.FailureReason(), ProfileRevisionDrift: j.ProfileRevisionDrift(),
+				TraceID: j.TraceID, APICalls: j.APICalls,
 			})
 		}
 		if len(jobs) == f.Limit {

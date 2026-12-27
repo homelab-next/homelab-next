@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext._cliargs import load_doc
+from homelabnext.agent_watch.settings import SettingsError, _known
 
 from .judge import Limits
 
@@ -37,10 +38,6 @@ _ENV = re.compile(r"(HNX_[A-Z0-9_]+)=(.*)")
 TLP = ("green", "amber", "amber+strict", "red")
 
 
-class SettingsError(ValueError):
-    """The settings cannot be used."""
-
-
 @dataclass(frozen=True)
 class Settings:
     lake: Mapping[str, Any]
@@ -54,15 +51,6 @@ class Settings:
     limits: Limits
     lookback_s: int
     tlp: str
-
-
-def _known(doc: Any, allowed: set[str], what: str) -> Mapping[str, Any]:
-    if not isinstance(doc, Mapping):
-        raise SettingsError(f"{what} is not a mapping")
-    unknown = sorted(str(k) for k in doc if k not in allowed)
-    if unknown:
-        raise SettingsError(f"{what}: unknown key {', '.join(unknown)}")
-    return doc
 
 
 def _day(value: Any, what: str) -> str:

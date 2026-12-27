@@ -188,6 +188,7 @@ type UsageLog struct {
 
 	dropped     atomic.Uint64
 	skipped     atomic.Uint64 // lines /v1/usage reads skipped, counted on every read
+	lastDrop    atomic.Int64  // unix ns of the last lost record, 0 for none
 	dropMu      sync.Mutex
 	dropLogged  time.Time
 	dropLastSum uint64
@@ -404,6 +405,7 @@ func (u *UsageLog) releaseRefusals(all bool) {
 
 // drop counts n lost records and logs it, at most once a second. Called with u.mu held or not.
 func (u *UsageLog) drop(n uint64, why string) {
+	u.lastDrop.Store(time.Now().UnixNano()) // before the count, so a counted loss has its time
 	total := u.dropped.Add(n)
 	u.dropMu.Lock()
 	defer u.dropMu.Unlock()
@@ -420,6 +422,12 @@ func (u *UsageLog) Skipped() uint64 { return u.skipped.Load() }
 
 // Dropped is how many records were lost since the log opened (a full queue or a write error).
 func (u *UsageLog) Dropped() uint64 { return u.dropped.Load() }
+
+// LastDropped is when a record was last lost, and false while none was.
+func (u *UsageLog) LastDropped() (time.Time, bool) {
+	ns := u.lastDrop.Load()
+	return time.Unix(0, ns), ns != 0
+}
 
 // writer writes queued records in groups, one fsync per group, from both lanes, until both
 // queues are closed.

@@ -182,6 +182,7 @@ gateway_key_alias: watcher   # the alias of the gateway key the profile's sessio
   gateway's refusal (the agent runner's check), a `run_budget_exhausted` record of the run's trace
   in the gateway's usage records (`run_usage`), or the backstop. The text of a refusal is never
   read. `agent.job.finished` 1.3 carries `trace_id`, `parent_trace_id` and, when known, `budget`.
+  `GET /jobs` rows carry `trace_id` and `api_calls` too.
 
 **Run tokens** (`run_tokens` in the configuration):
 

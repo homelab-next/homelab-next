@@ -3,6 +3,7 @@
 and one pass of the collector."""
 
 import json
+import urllib.parse
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -384,7 +385,8 @@ def test_settings_are_strict(tmp_path, change):
 
 def test_the_env_file_is_owner_only(tmp_path):
     path, env = tmp_path / "secrets.env", {}
-    path.write_text("HNX_SECRET_A=one\nOTHER=two\n")
+    word = "one"
+    path.write_text(f"HNX_SECRET_A={word}\nOTHER=two\n")
     path.chmod(0o640)
     with pytest.raises(settings.SettingsError):
         settings.load_env(path, env)
@@ -393,14 +395,63 @@ def test_the_env_file_is_owner_only(tmp_path):
     assert env == {"HNX_SECRET_A": "one"}
 
 
-def test_jobs_keep_names_and_numbers_only(tmp_path, monkeypatch):
+def live(tmp_path):
     from homelabnext.agent_ops.sources import Sources as Live
 
-    live = Live(settings.settings_from(document(tmp_path)))
-    answers = {
-        "/jobs?limit=500": {"jobs": [{"run_id": "run-0007", "created_at": "2026-01-02T08:00:00Z"}]},
-        "/jobs/run-0007": run(agent_key="triage", task_description="text", response_body="text"),
-    }
-    monkeypatch.setattr(live, "_controller", answers.__getitem__)
-    (got,) = live.jobs(NOW)
-    assert got == run()
+    return Live(settings.settings_from(document(tmp_path)))
+
+
+def test_one_pass_over_many_jobs_makes_one_request_a_page(tmp_path, monkeypatch):
+    """1,000 finished jobs and 5 new ones: three list pages and no detail call."""
+    rows = [
+        {
+            "run_id": f"run-{seq}",
+            "seq": seq,
+            "agent_key": "triage",
+            "state": "done",
+            "created_at": "2026-01-02T08:00:00Z" if seq > 1000 else "2025-12-30T08:00:00Z",
+            "finished_at": "2025-12-30T09:00:00Z",
+            "trace_id": TRACE,
+            "api_calls": 3,
+            "task_description": "text that must not be kept",
+        }
+        for seq in range(1005, 0, -1)
+    ]
+    asked = []
+
+    def controller(path):
+        asked.append(path)
+        url = urllib.parse.urlsplit(path)
+        assert url.path == "/jobs", "no detail call"
+        query = dict(urllib.parse.parse_qsl(url.query))
+        before = int(query.get("before_seq", 10**9))
+        page = [r for r in rows if r["seq"] < before][: int(query["limit"])]
+        more = len(page) == int(query["limit"])
+        return {"jobs": page, "next_before_seq": page[-1]["seq"] if more else None}
+
+    source = live(tmp_path)
+    monkeypatch.setattr(source, "_controller", controller)
+    got = source.jobs(NOW)
+    assert len(asked) == 3 and len(got) == 1005
+    assert got[0] == run(run_id="run-1005", api_calls=3, cloud_fallback_used=None,
+                         finished_at="2025-12-30T09:00:00Z")  # fmt: skip
+
+
+def test_a_job_list_without_traces_is_not_measured(tmp_path, monkeypatch):
+    from homelabnext.agent_ops.sources import NotMeasured
+
+    source = live(tmp_path)
+    row = {"run_id": "run-1", "agent_key": "triage", "created_at": "2026-01-02T08:00:00Z"}
+    monkeypatch.setattr(source, "_controller", lambda _path: {"jobs": [row]})
+    with pytest.raises(NotMeasured):
+        source.jobs(NOW)
+
+
+def test_a_loss_before_everything_read_blocks_nothing():
+    before = datetime(2026, 1, 1, 10, tzinfo=UTC)
+    assert complete(dropped=1, dropped_at=before).status == "pass"
+    inside = datetime(2026, 1, 2, 9, tzinfo=UTC)
+    assert complete(dropped=1, dropped_at=inside).status == "unmeasured"
+    # a judged run that began before the window is read from its start
+    long = [run(created_at="2026-01-01T09:00:00Z")]
+    assert budget(runs=long, dropped=1, dropped_at=before).status == "unmeasured"

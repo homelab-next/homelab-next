@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,6 +46,7 @@ def control(path: str, names: Sequence[str]) -> int:
         usage=doc.get("usage", []),
         audit=doc.get("audit", []),
         dropped=doc.get("dropped", 0),
+        dropped_at=when(doc.get("dropped_at")),
         profiles=doc.get("profiles", {}),
     )
     return _report({name: judge(name, snap, limits) for name in names}, "control input: ")
@@ -58,18 +59,18 @@ def _report(verdicts: dict[str, Any], prefix: str = "") -> int:
     return 1 if 1 in codes else max(codes)
 
 
-def _check(cfg: Settings, names: Sequence[str]) -> int:
+def _check(cfg: Settings, names: Sequence[str], now: datetime) -> int:
     from .sources import Sources, open_lake
 
     try:
-        snap = Sources(cfg).snapshot(open_lake(cfg), _now())
+        snap = Sources(cfg).snapshot(open_lake(cfg), now)
     except Exception as exc:  # any source that cannot be read: never a pass, never red
         print(f"could not measure: {type(exc).__name__}: {str(exc)[:200]}")
         return 100
     return _report({name: judge(name, snap, cfg.limits) for name in names})
 
 
-def _collect(cfg: Settings) -> int:
+def _collect(cfg: Settings, now: datetime) -> int:
     from homelabnext.conform.adapters import nats_jetstream
 
     from .collect import collect
@@ -86,7 +87,7 @@ def _collect(cfg: Settings) -> int:
             **dict(live),
         )
         try:
-            counts = collect(bus, sources, lake, cfg.tlp, cfg.lookback_s, _now())
+            counts = collect(bus, sources, lake, cfg.tlp, cfg.lookback_s, now)
         finally:
             bus.close()
     except Exception as exc:
@@ -97,7 +98,7 @@ def _collect(cfg: Settings) -> int:
     return 1 if counts["refused"] or counts["quarantined"] or counts["retried"] else 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, clock: Callable[[], datetime] = _now) -> int:
     parser = argparse.ArgumentParser(prog="hnx agent-ops")
     sub = parser.add_subparsers(dest="cmd", required=True)
     for name in ("collect", "check", "validate", "ensure-tables"):
@@ -119,13 +120,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if cfg.env_file:
             load_env(cfg.env_file)
         if ns.cmd == "check":
-            return _check(cfg, names)
+            return _check(cfg, names, clock())
         if ns.cmd == "ensure-tables":
             from .sources import open_lake
 
             open_lake(cfg, ensure=True)
             return 0
-        return _collect(cfg)
+        return _collect(cfg, clock())
     except (SettingsError, KeyError, TypeError) as exc:
         print(f"usage: hnx agent-ops: {exc}", file=sys.stderr)
         return 2

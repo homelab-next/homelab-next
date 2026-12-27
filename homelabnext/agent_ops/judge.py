@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The two criteria over one :class:`Snapshot`, with three answers only.
 
-``pass``, ``fail`` (red) and ``unmeasured`` (could not measure). A gateway that dropped usage
-records answers ``unmeasured`` whatever else is seen. Otherwise one red run or call is red; else
+``pass``, ``fail`` (red) and ``unmeasured`` (could not measure). A gateway that lost a usage record
+inside what is read (or does not say when) answers ``unmeasured`` whatever else is seen. Otherwise one red run or call is red; else
 one run that cannot be judged is ``unmeasured``; and so is a window whose every finished run is
 left out. A run is judged once it has been finished for ``settle_s`` (its records are written
 after it) and for ``window_s`` after that."""
@@ -47,8 +47,9 @@ class Snapshot:
     #: gateway usage records and broker audit records, as their readers give them
     usage: Sequence[Mapping[str, Any]]
     audit: Sequence[Mapping[str, Any]]
-    #: the gateway's usage_records_dropped
+    #: the gateway's usage_records_dropped, and when it last lost one (None: it does not say)
     dropped: int
+    dropped_at: datetime | None = None
     #: profile id to {budgets, gateway_key_alias}, the controller's profile files
     profiles: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
@@ -192,10 +193,18 @@ def within_budget(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
 CRITERIA = {"trace-complete": complete, "within-budget": within_budget}
 
 
+def _read_from(snap: Snapshot, limits: Limits) -> datetime:
+    """The oldest time a record is judged from: the window's start, or an earlier judged run's."""
+    start = snap.now - timedelta(seconds=limits.settle_s + limits.window_s)
+    begun = (when(run.get("created_at")) for run, _ in _finished(snap, limits))
+    return min([start, *(at for at in begun if at is not None)])
+
+
 def judge(name: str, snap: Snapshot, limits: Limits) -> Verdict:
-    if snap.dropped:
+    # a loss before everything read here lost none of it
+    if snap.dropped and (snap.dropped_at is None or snap.dropped_at >= _read_from(snap, limits)):
         return Verdict(
-            UNMEASURED, f"the gateway dropped {snap.dropped} usage records since it started"
+            UNMEASURED, f"the gateway dropped usage records, {snap.dropped} since it started"
         )
     tally = _Tally()
     CRITERIA[name](snap, limits, tally)

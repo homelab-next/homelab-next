@@ -375,6 +375,12 @@ func TestListJobs(t *testing.T) {
 	if _, r, _ := list("?state=queued"); len(r.Jobs) != 5 {
 		t.Fatalf("state filter = %d", len(r.Jobs))
 	}
+	// the row carries the run's trace as GET /jobs/{id} does
+	_, one := a.do(http.MethodGet, "/jobs/"+ids[4], "", nil)
+	var detail JobResponse
+	if err := json.Unmarshal(one, &detail); err != nil || page.Jobs[0].TraceID == "" || page.Jobs[0].TraceID != detail.TraceID {
+		t.Fatalf("row trace %q, detail %q: %v", page.Jobs[0].TraceID, detail.TraceID, err)
+	}
 	for _, q := range []string{"?session_id=sess-2", "?" + LegacySessionField + "=sess-2", "?session_id=sess-2&" + LegacySessionField + "=sess-2"} {
 		if _, r, _ := list(q); len(r.Jobs) != 1 || r.Jobs[0].RunID != ids[2] || r.Jobs[0].SessionID != "sess-2" || r.Jobs[0].LegacySessionID != "sess-2" {
 			t.Errorf("%s = %+v", q, r)

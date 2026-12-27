@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 
+from homelabnext.agent_watch.audit import when
 from homelabnext.schema_registry import validator
 
 __all__ = ["Refused", "agent_principal", "broker_span", "model_span", "run_span", "when"]
@@ -39,14 +39,6 @@ BROKER_OPERATIONS = ("call", "submit", "run")
 
 class Refused(ValueError):
     """A record that is no span; the message holds none of its content."""
-
-
-def when(value: Any) -> datetime | None:
-    try:
-        at = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return None if at.utcoffset() is None else at.astimezone(UTC)
-    except (AttributeError, OverflowError, TypeError, ValueError):
-        return None
 
 
 def _stamp(value: Any) -> str:

@@ -7,6 +7,7 @@
 #   owner: platform
 #   trigger:
 #     - role:last_run
+#     - timer:agent_ops/agent-ops
 #     - timer:agent_watch/agent-watch
 #     - timer:aide/scan
 #     - timer:assemblyline/hnx-assemblyline-handoff

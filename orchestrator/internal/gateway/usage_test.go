@@ -481,6 +481,9 @@ func TestGatewayHealthzCountsUsageLosses(t *testing.T) {
 	if h["status"] != "ok" || h["usage_records_dropped"] != 2.0 || h["usage_lines_skipped"] != 1.0 {
 		t.Fatalf("healthz %v", h)
 	}
+	if at, err := time.Parse(time.RFC3339Nano, fmt.Sprint(h["usage_last_dropped"])); err != nil || time.Since(at) > time.Minute {
+		t.Fatalf("usage_last_dropped %v: %v", h["usage_last_dropped"], err)
+	}
 }
 
 func TestGatewayRefusalOverflowFoldsVariedRefusals(t *testing.T) {

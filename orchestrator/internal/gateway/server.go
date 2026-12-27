@@ -250,6 +250,10 @@ func (s *Server) healthz(w http.ResponseWriter) {
 		// the watermark first: a record lost while it is read is then already counted as dropped
 		body["usage_written_through"] = s.writtenThrough().UTC().Format(time.RFC3339Nano)
 		body["usage_records_dropped"], body["usage_lines_skipped"] = s.usage.Dropped(), s.usage.Skipped()
+		// no call answered after it has lost its record, so a reader of a later window can tell
+		if at, ok := s.usage.LastDropped(); ok {
+			body["usage_last_dropped"] = at.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	if s.fleet != nil {
 		st := s.fleetState()
