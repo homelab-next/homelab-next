@@ -169,11 +169,13 @@ func TestRunBudgetSpentIs403Never429(t *testing.T) {
 	tok := f.budgeted(runTraceID, "agent-a", outputBudget(100))
 	first := f.ask(tok, "max_tokens", 100) // the reply spends 90
 	served(t, first)
+	f.later()
 	e := exhausted(t, f.ask(tok, "max_tokens", 100), "output_tokens")
 	if e["limit"] != 100.0 || e["used"] != 90.0 {
 		t.Errorf("limit %v used %v, want 100 and 90", e["limit"], e["used"])
 	}
 	// what fits the run is then the key window's to refuse
+	f.later()
 	if r := f.ask(tok, "max_tokens", 5); r.status != 429 {
 		t.Errorf("a call that fits the run: %d %s, want the key's 429", r.status, r.body)
 	}
@@ -325,6 +327,7 @@ func TestRunBudgetWrapUpFilesTheFindingThenRefuses(t *testing.T) {
 	tok := f.budgeted(runTraceID, "agent-a", toolBudget(1))
 	served(t, f.ask(tok, "tools", agentTools))
 	f.up1.set(calling("finding.file"))
+	f.later()
 	r := f.ask(tok, "tools", agentTools, "tool_choice", "required")
 	served(t, r)
 	if !strings.Contains(string(r.body), "finding.file") {
@@ -335,11 +338,14 @@ func TestRunBudgetWrapUpFilesTheFindingThenRefuses(t *testing.T) {
 		t.Errorf("wrap-up sent tools %v, choice %v, parallel %v", names, choice, parallel)
 	}
 	f.up1.set(calling())
+	f.later()
 	served(t, f.ask(tok, "tools", agentTools))
+	f.later()
 	e := exhausted(t, f.ask(tok, "tools", agentTools), "tool_calls")
 	if e["limit"] != 1.0 {
 		t.Errorf("limit %v", e["limit"])
 	}
+	f.later()
 	exhausted(t, f.ask(tok), "tool_calls") // and a call with no tools
 	recs := f.records()
 	var phases []any
