@@ -52,7 +52,9 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
+from homelabnext.agent import AgentError, load_verified_profile
 from homelabnext.agent.memory import FileBackend, MemoryAccessError, MemoryClockError
+from homelabnext.agent.memory_index import IndexFiles
 from homelabnext.state import StateCorruptError, StateLockBusy
 
 from .admin import MemoryAdmin
@@ -118,6 +120,12 @@ def _parser() -> argparse.ArgumentParser:
     rs.add_argument("--expect-now", help="the UTC time you believe it is (needed with --apply)")
     for p in (d, r, rv, lf, pg, rs):
         common(p)
+    for p in (r, rv, lf, pg):
+        p.add_argument("--index-dir", help="the memory index files to bring up to date")
+    rv.add_argument("--profile", action="append", default=[],
+                    help="a compiled profile whose index to re-render (with --policy, --lock)")  # fmt: skip
+    rv.add_argument("--policy", help="the ceiling policy that verifies --profile")
+    rv.add_argument("--lock", help="the lock of reviewed digests")
     for p in (r, lf, pg, rs):
         p.add_argument("--reason", required=True, help="why (one line; kept in the records)")
         p.add_argument("--apply", action="store_true", help="do it (default: a dry run)")
@@ -153,6 +161,23 @@ def _pinned(path: str) -> tuple[int, int]:
     if st.st_nlink != 1:
         raise MemoryAdminError(f"{path} has {st.st_nlink} hard links: the state file has one")
     return st.st_uid, st.st_gid
+
+
+def _index(args: argparse.Namespace) -> IndexFiles | None:
+    """The index files ``--index-dir`` names.  Without a verified ``--profile`` a changed
+    owner's file is removed, so nothing stale stays; the next render writes it again."""
+    directory = getattr(args, "index_dir", None)
+    if directory is None:
+        return None
+    profiles = []
+    if getattr(args, "profile", None):
+        if not (args.policy and args.lock):
+            raise MemoryAdminError("--profile needs --policy and --lock")
+        from homelabnext.agent.cli import _lock, _policy
+
+        policy, lock = _policy(args.policy), _lock(args.lock)
+        profiles = [load_verified_profile(p, policy, lock) for p in args.profile]
+    return IndexFiles(directory, profiles=profiles)
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
@@ -193,7 +218,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
             "the deny file must be owned by root or the operator and writable by no one else: "
             + "; ".join(unsafe)
         )
-    admin = MemoryAdmin(backend)
+    admin = MemoryAdmin(backend, index=_index(args))
     scope = {}
     if args.cmd in ("dependents", "retract"):
         scope = {
@@ -231,7 +256,7 @@ def main(argv: list[str]) -> int:
     except (OperatorsUnreadable, _Unreadable, OSError, StateCorruptError, StateLockBusy) as exc:
         print(f"hnx agent memory {args.cmd}: {exc}", file=sys.stderr)
         return 2
-    except (MemoryAdminError, MemoryAccessError, MemoryClockError) as exc:
+    except (MemoryAdminError, MemoryAccessError, MemoryClockError, AgentError) as exc:
         print(f"hnx agent memory {args.cmd}: refused: {exc}", file=sys.stderr)
         return 1
     sys.stdout.write(json.dumps(out, indent=2, sort_keys=True) + "\n")

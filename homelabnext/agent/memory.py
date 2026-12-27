@@ -2656,10 +2656,13 @@ class MemoryStore:
         notifier: Any | None = None,
         topic: str | None = None,
         verifier: Verifier | None = None,
+        index: Any = None,
     ) -> None:
         if verifier is not None and not callable(getattr(verifier, "verify", None)):
             raise TypeError("verifier must implement Verifier (a verify(request) method)")
         self._verifier = verifier
+        #: a ``memory_index.IndexFiles``: re-renders a profile's index after its memory changes
+        self._index = index
         self._backend = backend if backend is not None else InMemoryBackend()
         self._now = now if now is not None else _utcnow
         self._notifier = notifier
@@ -2744,6 +2747,7 @@ class MemoryStore:
         unsourced = {(u["scope"], u["key"]) for u in updates if not u.get("sources")}
         completed = completed and (pack or {}).get("status") != "deferred"
         if not updates and not (passing and completed):
+            self._reindex(profile)
             return {"revs": {}, "unsourced": [], "withheld": 0, "dropped": []}
         result: dict[str, Any] = {}
 
@@ -2821,6 +2825,7 @@ class MemoryStore:
                 out["expired"] = self.expire(profile)
             except AgentError:  # the pass stands; the next one expires them
                 log.exception("expiry after a consolidation pass of %s failed", owner)
+        self._reindex(profile)
         return out
 
     def _check(
@@ -3146,7 +3151,9 @@ class MemoryStore:
     def index_entries(self, profile: VerifiedProfile) -> dict[str, Any]:
         """What a renderer of ``profile``'s memory index may show (ADR-0050 decision 6):
         ``{"entries": [{scope, key, kind, rev, value, value_digest, tlp, closure}],
-        "withheld": n}``, only the approved ``index`` entries.  Never a hypothesis, a note, a
+        "withheld": n}``, only the approved ``index`` entries.  With ``memory_index.tail:
+        keys``, on a profile that reads nothing untrusted, also ``tail``: ``{scope, key, tlp}``
+        of each other entry written since the last pass.  Never a hypothesis, a note, a
         pending or suggested value, a live-only entry, an entry above the ceiling (counted in
         ``withheld``) or one whose closure reaches a retracted source.  Empty for a profile
         without ``memory_consolidation``.  :class:`DenyFileProblem` when the deny state cannot
@@ -3161,6 +3168,15 @@ class MemoryStore:
         stored = self._load(owner)
         last = last_records(stored)
         ceiling = read_ceiling(profile)
+        # the revisions that carried each key's present value: the approved one and every
+        # later record that left the value alone
+        carried: dict[tuple[str, str], tuple[Any, list[int]]] = {}
+        for r in state_records(stored):
+            k = (r["scope"], r["key"])
+            was, revs = carried.get(k, (None, []))
+            now = r.get("value_digest") or was
+            keep = revs if r["op"] != "add" and now == was else []
+            carried[k] = (now, [*keep, r["rev"]])
         for scope in sorted(s for s in scopes if cons.consolidated(profile, s)):
             for key, e in sorted(stored["entries"].get(scope, {}).items()):
                 if e.get("status") != "live" or e.get("rung") != "index" or e.get("live_only"):
@@ -3169,8 +3185,9 @@ class MemoryStore:
                     withheld += 1
                     continue
                 closure = list(last[(scope, key)].get("closure") or ())
+                # a mark on the approved revision counts, not only one on the head
                 if (
-                    deny.marked(owner, scope, key, e["rev"])
+                    any(deny.marked(owner, scope, key, r) for r in carried[(scope, key)][1])
                     or deny.reaches(closure)
                     or transcript_denied(stored["exposure"], closure, deny)
                     or e.get("value") is None
@@ -3188,7 +3205,45 @@ class MemoryStore:
                         "closure": closure,
                     }
                 )
-        return {"entries": out, "withheld": withheld}
+        seen: dict[str, Any] = {"entries": out, "withheld": withheld}
+        block = profile.get("memory_index") or {}
+        if block.get("tail") == "keys" and profile.get("reads_untrusted", True) is False:
+            seen["tail"] = self._tail(profile, scopes, stored, last, deny)
+        return seen
+
+    def _tail(
+        self,
+        profile: VerifiedProfile,
+        scopes: Iterable[str],
+        stored: Mapping[str, Any],
+        last: Mapping[tuple[str, str], Record],
+        deny: DenySet,
+    ) -> list[dict[str, str]]:
+        """The keys written since the last pass moved its cursor, as ``{scope, key, tlp}``:
+        live entries outside the index that a memory block could show."""
+        entries = stored["entries"]
+        cursor = (entries.get(CONSOLIDATION_SCOPE) or {}).get(cons.CURSOR_KEY)
+        since = cursor["updated_at"] if cursor else ""
+        ceiling = read_ceiling(profile)
+        owner = profile["id"]
+        out = []
+        for scope in sorted(s for s in scopes if cons.consolidated(profile, s)):
+            gone = self._expired(profile, scope, stored)
+            for key, e in sorted(entries.get(scope, {}).items()):
+                if (
+                    e.get("status") != "live"
+                    or e.get("rung") == "index"
+                    or e.get("live_only")
+                    or key in gone
+                    or e["updated_at"] <= since
+                    or not tlp.allows(ceiling, e.get("tlp"))
+                ):
+                    continue
+                closure = last[(scope, key)].get("closure") or ()
+                if deny.marked(owner, scope, key, e["rev"]) or deny.reaches(closure):
+                    continue
+                out.append({"scope": scope, "key": key, "tlp": e["tlp"]})
+        return out
 
     def expire(self, profile: VerifiedProfile) -> int:
         """Platform code: retire ``profile``'s expired hypotheses, or revert each that has a
@@ -3212,7 +3267,13 @@ class MemoryStore:
 
         if self._backend.load(owner):
             self._backend.transact(owner, fn)
+        if done[0]:
+            self._reindex(profile)
         return done[0]
+
+    def _reindex(self, profile: VerifiedProfile) -> None:
+        if self._index is not None and profile.get("memory_index"):
+            self._index.refresh(profile, self)
 
     def _bookkeeping(self, profile: VerifiedProfile, owner: str) -> Mapping[str, Any]:
         if not cons.enabled(profile):

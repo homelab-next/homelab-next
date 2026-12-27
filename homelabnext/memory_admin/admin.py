@@ -71,6 +71,7 @@ from homelabnext.agent.memory import (
     CLOCK_SKEW,
     TRANSCRIPT_PREFIX,
     MemoryBackend,
+    MemoryStore,
     Record,
     ReviewError,
     Stored,
@@ -90,6 +91,7 @@ from homelabnext.agent.memory import (
     stored_of,
     utcnow,
 )
+from homelabnext.agent.memory_index import IndexFiles
 from homelabnext.agent.pack import node_uid
 from homelabnext.agent.resolved import DIGEST, UID
 
@@ -286,9 +288,15 @@ class MemoryAdmin:
     aware UTC ``datetime``), as for ``MemoryStore``.  Never constructed by the agent runtime."""
 
     def __init__(
-        self, backend: MemoryBackend, *, now: Callable[[], datetime] | None = None
+        self,
+        backend: MemoryBackend,
+        *,
+        now: Callable[[], datetime] | None = None,
+        index: IndexFiles | None = None,
     ) -> None:
         self._backend = backend
+        #: the memory index files to bring up to date after a change (ADR-0050 decision 6)
+        self._index = index
         self._now = now if now is not None else utcnow
 
     # ------------------------------------------------------------ reading
@@ -511,6 +519,8 @@ class MemoryAdmin:
             raise MemoryAdminError(
                 f"retraction {deny_id} was lifted while it ran: it stopped there"
             ) from None
+        finally:  # the deny records stand even if the walk stopped
+            self._reindex(self._backend.owners())
         out = {
             "deny_id": deny_id,
             "aliases": names,
@@ -660,7 +670,15 @@ class MemoryAdmin:
             self._backend.transact(owner, fn)
         except ReviewError as exc:
             raise MemoryAdminError("; ".join(exc.problems)) from None
+        self._reindex([owner])
         return {"owner": owner, "pending": left, "decided": decided}
+
+    def _reindex(self, owners: Iterable[str]) -> None:
+        if self._index is None:
+            return
+        store = MemoryStore(self._backend, now=self._now)
+        for owner in sorted(set(owners)):
+            self._index.changed(owner, store)
 
     # ------------------------------------------------------------ lift
     def lift(self, source: str, reason: str, *, by: Any, dry_run: bool = False) -> dict[str, Any]:
@@ -688,6 +706,7 @@ class MemoryAdmin:
             return deny
 
         self._backend.transact_deny(add)
+        self._reindex(self._backend.owners())
         return {"lifted": list(got), "active": [], "dry_run": False}
 
     # ------------------------------------------------------------ purge
@@ -726,6 +745,8 @@ class MemoryAdmin:
 
             with contextlib.suppress(_NoChange):
                 self._backend.transact(o, fn)
+        if not dry_run:
+            self._reindex(h["owner"] for h in done)
         return {"purged": done, "dry_run": dry_run}
 
     # ------------------------------------------------------------ restamp
