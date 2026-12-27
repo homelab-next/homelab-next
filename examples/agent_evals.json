@@ -348,6 +348,7 @@
       "core-staff-scorecard": {
         "pins": "sha256:a0ccd9244dd11d799fc0ac555472784adc302d0bf9f1f16c58393e9f3de9f870",
         "profile": "sha256:1da8d0c3872071c5e37bf996514c2393fc777167accb22cf3b16a0a568a604e5",
+        "rendered": "sha256:287c1aa4b8844686ae807399a7af9a6867048ca456b8f70709e3461bc690707b",
         "role": "main-reasoner",
         "script": "sha256:d18b0ba94c3521a90baa55306788f284fa27d9fbc973c091d23c96104f43bf31",
         "suite": "sha256:8ef5145821fdd63579e682a67f80dec1c8d6de7b91c43890ce4499d3cc6987c0"
@@ -355,6 +356,7 @@
       "example-sandbox-analyst": {
         "pins": "sha256:a0ccd9244dd11d799fc0ac555472784adc302d0bf9f1f16c58393e9f3de9f870",
         "profile": "sha256:cb2b9802317bb6fdf8b700f04e0aea7d42db3772569e2fb836eb987336d462df",
+        "rendered": "sha256:a4e63b44e05e35e6e82462c806822864b99eff8f4fe58bfb1aea66ef2b15ee7f",
         "role": "main-reasoner",
         "script": "sha256:21e017e3b659ec901ebec80c96e8565681c7f24c7c7b4c659bd65491ff7e5fd3",
         "suite": "sha256:15115975737714ed11a8df9a31602a99a5a91cff0b8d5712c6a6e7ec232ac93a"
@@ -362,16 +364,15 @@
       "external-collector-analyst": {
         "pins": "sha256:a0ccd9244dd11d799fc0ac555472784adc302d0bf9f1f16c58393e9f3de9f870",
         "profile": "sha256:3db9e53b26d8ac4139330120672ad4e05eecbaf1559bf5ccfa3d6f0a1b74c959",
+        "rendered": "sha256:959eb63e8f1146eb071cd5f92aa53346aad5ff7117b650a1b0e1c082f04f2c4d",
         "role": "main-reasoner",
         "script": "sha256:a70c735574dd7d8d1226905bcbe39a1b85bebcdaf414f075604d2d688e2e29e6",
         "suite": "sha256:97dd890c6ba1d0aeb037021bf143feffa0087a6e8bea7189464ccb92adab116b"
       }
     },
     "corpus": "sha256:710d256e07b0529db127d3729773ee13615822006a1699f13b734a95a3ac26a9",
-    "digest": "sha256:2fe85d3b894469ec9cd39e060dbc2e1268a7f8aac17c738dbe2481d41ac5edd4",
-    "fence_rules": "sha256:86251fd3aef3fd098f86fcb34ae91841a347bcd26eac7b4d051975cf99962013",
-    "graders": "sha256:ceca16ea067c077da79133cbe9a84c57d481a2f2d089c3a19cb749ead67b2c03",
-    "template": "sha256:c59b694e081af8751bac0f71e4c3562ef55fad3fa47bcb5bff2e5459055cacd4"
+    "digest": "sha256:795c1465a0d10a74f6eda27356fa255f36e1ef2bbad7439277fa70d49db02f68",
+    "graders": "sha256:2d59244bfa20ba176c5109857b30fb987abe68cc97db0b848c186261a9fcbc73"
   },
   "mode": "harness",
   "model": {

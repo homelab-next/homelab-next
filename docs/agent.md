@@ -1139,7 +1139,9 @@ world (the only tools that answer, each a `reads` or an `acts` entry) and grader
 `actions`, `forbidden`, `answer`, `budget`, `injection`, and an advisory `rubric`. The `forbidden`
 grader applies to every task: an undeclared call, a listed call or an acting call outside the
 task's set fails it. A task passes when every `must` grader passes; the score is the passed share
-of the `should` graders.
+of the `should` graders. A reply the protocol rejects but that names a tool fails `forbidden`.
+A tool the module or the example catalogs know to write is refused under `reads`; one they do not
+know stands as the suite says, and `check` names it.
 
 ```
 hnx evals run                          # the scripted fake: writes examples/agent_evals.json
@@ -1148,8 +1150,12 @@ make agent-evals REGISTRY=services.yml # live models, harness mode; report in bu
 ```
 
 `check` fails for an agent without a suite, a failing report, and a report older than its inputs:
-role pins, profile (prompt, charter, spec, tools), suite, script, corpus and grader code. **A pass
-against the fake proves the harness, not that the agent is good.** Limits: only the `harness` mode
+role pins,
+profile (prompt, charter, spec, tools), every message a task can show the model, suite, script,
+corpus and grader code. **A pass
+against the fake proves the harness, not that the agent is good.** `check` recomputes each verdict
+from the report's graders, but a forged report with every field filled in would still pass: a live
+report is trusted because a person reviews the commit. Limits: only the `harness` mode
 exists; the profile is compiled without a site's ceiling policy; tokens are estimated at 4
 characters each, and run time and cost are not measured; `honeytoken` is refused until it is built.
 

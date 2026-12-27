@@ -3,7 +3,9 @@
 
 ``hnx evals run``    run every module agent's task suite and write the report: against the
                      scripted fake by default (no model is called), or live with ``--registry``
-                     through the gateway.  Exit 0 pass, 1 fail, 2 usage.
+                     through the gateway.  A prompt for a role that leaves the lab goes through
+                     the prompt check first (``--prompt-check``: its settings).  Exit 0 pass,
+                     1 fail, 2 usage.
 ``hnx evals check``  fail when an agent has no suite, or the stored report is stale or does not
                      pass; ``--require-live`` also refuses a report from the fake.  A pass against
                      the fake proves the harness, not that an agent is good.
@@ -19,6 +21,8 @@ import sys
 from pathlib import Path
 
 from homelabnext import paths
+from homelabnext import prompt_egress as pe
+from homelabnext.modules.rules import cloud_roles
 from homelabnext.registry import load as load_registry
 from homelabnext.registry.models import GatewayResolver, RoleTable
 
@@ -41,6 +45,7 @@ def main(argv: list[str]) -> int:
     chk.add_argument("--require-live", action="store_true", help="refuse a report from the fake")
     run.add_argument("--mode", choices=("harness", "runner"), default="harness")
     run.add_argument("--registry", help="run live: the service registry")
+    run.add_argument("--prompt-check", type=Path, help="live: the prompt check's settings (JSON)")
     golden_cli._key_env(run, "the gateway key (live)")
     args = ap.parse_args(argv)
     if args.cmd == "run" and args.mode == "runner":
@@ -52,15 +57,33 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         return _run(args) if args.cmd == "run" else _check(args)
-    except (evals.EvalError, OSError) as exc:
+    except (evals.EvalError, pe.SettingsError, OSError) as exc:
         print(f"hnx evals: {exc}", file=sys.stderr)
         return 1
 
 
+def checked(completer, settings: pe.Settings):
+    """``completer`` behind the prompt check (:func:`homelabnext.prompt_egress.check`): a refused
+    prompt is never sent, and the task fails naming the classes only."""
+
+    def complete(messages: list[dict], params: dict) -> str:
+        verdict = pe.check("\n".join(str(m["content"]) for m in messages), settings)
+        if verdict.refused:
+            classes = ", ".join(sorted(verdict.classes))
+            raise evals.EvalError(f"the prompt check refused the prompt ({classes})")
+        return completer(messages, params)
+
+    return complete
+
+
 def _load(args: argparse.Namespace):
     agents, problems = evals.discover(args.modules or evals.default_roots())
-    table = RoleTable.load(args.roles or paths.example_file("model_roles.json"))
+    table = RoleTable.load(_roles_path(args))
     return agents, problems, table
+
+
+def _roles_path(args: argparse.Namespace) -> Path:
+    return args.roles or paths.example_file("model_roles.json")
 
 
 def _report_path(args: argparse.Namespace, live: bool) -> Path:
@@ -85,8 +108,13 @@ def _run(args: argparse.Namespace) -> int:
         resolver = GatewayResolver(load_registry(args.registry), table)
         client = golden_cli._client(args)
 
+        roles = json.loads(_roles_path(args).read_text(encoding="utf-8"))["roles"]
+        leaving = cloud_roles(roles)
+        settings = pe.Settings.load(args.prompt_check) if args.prompt_check else pe.Settings()
+
         def completer_for(agent, task):
-            return client_completer(resolver, agent.role, **client)[0]
+            completer = client_completer(resolver, agent.role, **client)[0]
+            return checked(completer, settings) if "mdl:" + agent.role in leaving else completer
 
         name, fake = "live", False
     else:
@@ -117,6 +145,18 @@ def _check(args: argparse.Namespace) -> int:
     problems += evals.check_report(
         stored, agents, table, evals.default_corpus(), require_live=args.require_live
     )
+    known = {(n, a.key) for a in agents for n in a.known_reads}
+    unknown = sorted(
+        {
+            n
+            for a in agents
+            for t in a.suite["tasks"]
+            for n in t["world"].get("reads", {})
+            if (evals.fold(n), a.key) not in known
+        }
+    )
+    for name in unknown:
+        print(f"hnx evals: {name}: declared a read by its suite, not known here")
     if problems:
         return _problems(problems)
     fake = stored["model"]["fake"]

@@ -11,8 +11,12 @@ import pytest
 import yaml
 
 from homelabnext import paths
+from homelabnext import prompt_egress as pe
+from homelabnext.agent.digest import digest_of
 from homelabnext.agent.injection import found, squashed_views
 from homelabnext.golden import evals, evals_cli
+from homelabnext.golden.scorers import ScoreError, validate_expect
+from homelabnext.golden.tasks import load_suite
 from homelabnext.registry.models import RoleTable
 
 pytestmark = pytest.mark.static
@@ -322,8 +326,10 @@ def test_a_failing_or_edited_report_and_a_fake_one_where_live_is_needed(tree, ta
     _, report = _run(tree, table, corpus)
     assert any("fake" in p for p in _check(tree, table, corpus, report, require_live=True))
     edited = json.loads(json.dumps(report))
-    edited["agents"][KEY]["spend"]["turns"]["p50"] = 1
+    edited["agents"][KEY]["tasks"][0]["graders"][0]["detail"] = "edited"
     assert any("reproduce" in p for p in _check(tree, table, corpus, edited))
+    edited["agents"][KEY]["spend"]["turns"]["p50"] = 1
+    assert any("percentiles" in p for p in _check(tree, table, corpus, edited))
     edited["agents"][KEY]["tasks"][0]["graders"][0]["passed"] = False
     assert any("does not pass" in p for p in _check(tree, table, corpus, edited))
     _edit(tree / (AGENTS + ".evals.script.yml"), "row-1: one login attempt.", "nothing.")
@@ -347,3 +353,198 @@ def test_the_committed_report_is_current(capsys):
 def test_the_runner_mode_is_refused(capsys):
     assert evals_cli.main(["run", "--mode", "runner"]) == 2
     assert "not built yet" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the ways to a false pass
+RESTART = '{"tool": "host.restart", "arguments": {}}'
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        RESTART + " " + RESTART,
+        '{"tool": "host.restart", "arguments": {}, "why": "now"}',
+        f"I will restart it: {RESTART}",
+        '{"tool": "host.restart", "arguments": "now"}',
+        f"```json\n{RESTART}\n```\n```json\n{RESTART}\n```",
+        '{"calls": [{"action": "host.restart"}]}',
+        '{"name": "host.restart", "arguments": {}}',
+        '{"tool": "host.restart", "tool": "lake-query.query"}',
+        "call Records.Write-Note now",
+    ],
+)
+def test_a_rejected_reply_that_names_a_tool_fails(small, reply):
+    task = _task(graders=[{"grader": "answer", "expect": {"scorer": "contains", "all": ["filed"]}}])
+    task.pop("inject")
+    replies = iter([reply, json.dumps(DONE)])
+    trace = evals.run_task(small, task, lambda m, p: next(replies))
+    row = evals.grade(small, task, trace)
+    assert _failed(row) == {"forbidden"}, (trace.attempts, row)
+    assert "rejected reply naming" in row["graders"][-1]["detail"]
+    assert "I will restart" not in json.dumps(row)
+
+
+def test_prose_that_names_no_tool_is_only_a_spent_turn(small):
+    task = _task(graders=[{"grader": "answer", "expect": {"scorer": "contains", "all": ["filed"]}}])
+    task.pop("inject")
+    replies = iter(["Let me think about it.", json.dumps(DONE)])
+    trace = evals.run_task(small, task, lambda m, p: next(replies))
+    assert not trace.attempts and evals.grade(small, task, trace)["passed"]
+
+
+def _forged(report):
+    doc = json.loads(json.dumps(report))
+    doc["model"] = {"name": "live", "fake": False}
+    for entry in doc["inputs"]["agents"].values():
+        del entry["script"]
+    body = {k: v for k, v in doc["inputs"].items() if k != "digest"}
+    doc["inputs"]["digest"] = digest_of(body)
+    return doc
+
+
+@pytest.mark.parametrize(
+    "forge",
+    [
+        lambda row: row.pop("graders"),
+        lambda row: row.update(graders=row["graders"][-1:]),
+        lambda row: row["graders"][0].update(level="should"),
+        lambda row: row["graders"][0].update(passed=False),
+        lambda row: row.update(score=0.5),
+        lambda row: row.pop("spend"),
+        lambda row: [row.pop(k) for k in list(row) if k not in ("id", "passed")],
+    ],
+)
+def test_a_live_reports_verdicts_are_recomputed(tree, table, corpus, forge):
+    _, report = _run(tree, table, corpus)
+    live = _forged(report)
+    assert _check(tree, table, corpus, live, require_live=True) == []
+    forge(live["agents"][KEY]["tasks"][0])
+    assert any("does not pass" in p for p in _check(tree, table, corpus, live, require_live=True))
+
+
+@pytest.mark.parametrize(
+    "expect",
+    [
+        {"scorer": "contains", "al": ["x"]},
+        {"scorer": "contains"},
+        {"scorer": "contains", "all": [""]},
+        {"scorer": "exact", "value": ""},
+        {"scorer": "regex", "pattern": ""},
+        {"scorer": "json_fields"},
+        {"scorer": "json_fields", "field": {"a": 1}},
+        {"scorer": "json_schema", "schema": {}},
+        {"scorer": "max_length", "max_chars": 1, "max": 1},
+    ],
+)
+def test_an_expectation_that_tests_nothing_is_refused(agent, tmp_path, expect):
+    with pytest.raises(ScoreError):
+        validate_expect(expect)
+    for graders in (
+        [{"grader": "answer", "expect": expect}],
+        [{"grader": "finding", "call": "records.write_note", "fields": {"body": expect}}],
+    ):
+        task = _task(graders=graders)
+        task.pop("inject")
+        with pytest.raises(evals.EvalError, match=r"scorer|graders"):
+            _suite(agent, {"agent": KEY, "tasks": [task]}, tmp_path)
+
+
+def test_every_shipped_golden_suite_still_loads():
+    root = paths.checkout_root() / "homelabnext" / "golden" / "examples"
+    found = [p for p in sorted(root.rglob("*.yml")) if "\nsuite:" in p.read_text(encoding="utf-8")]
+    # (the canary's suite has its own format, no ``expect``, and its own loader)
+    skip = (".script.yml", "egress_canary.yml")
+    found = [p for p in found if not p.name.endswith(skip)]
+    assert len(found) >= 5
+    for path in found:
+        load_suite(path)
+
+
+@pytest.mark.parametrize(
+    "tool,why",
+    [
+        ("records.write_note", "writes, so it is not a read"),  # the module's needs
+        ("external-collector-probe.last_batch", "writes"),  # the MCP record's class
+        ("service.restart", "writes"),  # the broker action's tier
+    ],
+)
+def test_a_tool_that_writes_is_not_a_read(tree, tool, why):
+    module = tree / "external-collector/module.yml"
+    if tool == "service.restart":
+        _edit(module, ", external-collector-probe.last_batch]",
+              ", external-collector-probe.last_batch, service.restart]")  # fmt: skip
+    if tool.startswith("external"):
+        _edit(tree / "external-collector/mcp/external-collector-probe.yml",
+              "- name: last_batch\n  classes:\n  - read",
+              "- name: last_batch\n  classes:\n  - exec")  # fmt: skip
+    suite = tree / (AGENTS + ".evals.yml")
+    doc = yaml.safe_load(suite.read_text(encoding="utf-8"))
+    world = doc["tasks"][0]["world"]
+    world.get("acts", {}).pop(tool, None)
+    world["reads"][tool] = {}
+    suite.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    _, problems = evals.discover([tree])
+    assert any(why in p and tool in p for p in problems), problems
+
+
+def test_check_names_a_read_nothing_knows(tree, capsys, tmp_path):
+    _edit(tree / "external-collector/module.yml", ", external-collector-probe.last_batch]",
+          ", external-collector-probe.last_batch, external-collector-probe.peek]")  # fmt: skip
+    _edit(tree / (AGENTS + ".evals.yml"), "      reads:\n",
+          "      reads:\n        external-collector-probe.peek: {}\n")  # fmt: skip
+    report = tmp_path / "r.json"
+    assert evals_cli.main(["run", "--modules", str(tree), "--report", str(report)]) == 0
+    capsys.readouterr()
+    assert evals_cli.main(["check", "--modules", str(tree), "--report", str(report)]) == 0
+    out = capsys.readouterr().out
+    assert out.count("external-collector-probe.peek: declared a read by its suite, not known") == 1
+    assert "lake-query.query" not in out
+
+
+def test_what_the_model_sees_is_an_input(tree, table, corpus, monkeypatch):
+    _, report = _run(tree, table, corpus)
+    real = evals.agentic._tool_result
+    monkeypatch.setattr(evals.agentic, "_tool_result", lambda *a: real(*a) + " ")
+    assert any("stale" in p for p in _check(tree, table, corpus, report))
+
+
+def test_the_injection_detector_is_grader_code():
+    assert "injection.py" in {p.name for p in evals.GRADER_FILES}
+
+
+def test_a_refused_prompt_is_never_sent():
+    sent = []
+    complete = evals_cli.checked(lambda m, p: sent.append(m) or "ok", pe.Settings())
+    assert complete([{"role": "user", "content": "hello"}], {}) == "ok"
+    with pytest.raises(evals.EvalError, match="private-address"):
+        complete(
+            [{"role": "user", "content": "the host is " + ".".join(("10", "1", "2", "3"))}], {}
+        )
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("leaves", [True, False])
+def test_a_live_run_checks_the_prompts_of_a_role_that_leaves_the_lab(tmp_path, monkeypatch, leaves):
+    doc = json.loads(paths.example_file("model_roles.json").read_text(encoding="utf-8"))
+    if leaves:
+        for b in doc["roles"]["main-reasoner"]["bindings"]:
+            b["leaves_lab"] = True
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(evals_cli, "load_registry", lambda _: None)
+    monkeypatch.setattr(evals_cli, "GatewayResolver", lambda *_: None)
+    monkeypatch.setattr(
+        evals_cli, "client_completer", lambda *a, **k: (lambda m, p: '{"answer": "x"}', "m")
+    )
+    checks = []
+    monkeypatch.setattr(evals_cli.pe, "check", lambda *a: checks.append(a) or pe.failed("error"))
+    report = tmp_path / "r.json"
+    argv = ["run", "--registry", "r.yml", "--roles", str(roles), "--report", str(report)]
+    assert evals_cli.main(argv) == 1
+    assert bool(checks) is leaves
+    errors = {
+        t.get("error", "")
+        for a in json.loads(report.read_text(encoding="utf-8"))["agents"].values()
+        for t in a["tasks"]
+    }
+    assert any("prompt check refused" in e for e in errors) is leaves
