@@ -101,13 +101,14 @@ the same without the build; it needs no network beyond loopback.
 
 ## Fleet stop
 
-To stop every agent run (ADR-0047 decision 11; only the controller has a stop so far):
+To stop every agent run (ADR-0047 decision 11; the controller and the [gateway](llm-gateway.md#fleet-stop)
+have a stop, the broker not yet):
 
 1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx/fleet-stop/stop`
 2. Or from your terminal: `hnx fleet stop --config fleet.yml`
 3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
 4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
-5. The gateway and the broker have no stop yet: to cut their traffic too, stop their services by hand.
+5. The broker has no stop yet: to cut its traffic too, stop its service by hand.
 
 If the network is gone, open the console of the controller's host and create the stop file as in
 step 1; the controller reads it within a second and needs nothing else.
@@ -144,9 +145,11 @@ points:
     start_token_file: /path/to/admin-token # or start_token_env; scope admin
 ```
 
-It exits non-zero unless every listed point reports what was asked, and prints the stop file to
-create by hand for a point it cannot reach. `--scope all` exits non-zero: refusing other services'
-keys is the gateway's part, which is not built.
+A `gateway` point takes the same settings: its token is the gateway's stop key, its start token the
+admin key. It exits non-zero unless every listed point reports what was asked, names a point that is
+not listed, and prints the stop file to create by hand for one it cannot reach. `--scope all` is the
+gateway's: it also refuses service keys, and is NOT DONE when no gateway is listed. A stop file
+alone stops only the agents' keys.
 
 The stop flag is a new table, so an existing database needs the migration below
 (`orchestration_migrate: true` in the role).

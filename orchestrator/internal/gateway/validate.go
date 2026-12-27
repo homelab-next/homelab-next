@@ -298,7 +298,8 @@ func (c *Config) validateKeys(p *problems) {
 // minRequiredFrom is the earliest run_binding_required_from taken.
 var minRequiredFrom = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// validateRunTokens is the run token part of the contract (ADR-0047 decision 5).
+// validateRunTokens is the run token part of the contract (ADR-0047 decision 5), and the fleet
+// stop key's (decision 11), which is judged the same way.
 func (c *Config) validateRunTokens(p *problems) {
 	envs := map[string]string{c.AdminKeyEnv: "admin_key_env"}
 	if c.TelemetryReader != nil {
@@ -315,6 +316,10 @@ func (c *Config) validateRunTokens(p *problems) {
 				envs[*d.APIKeyEnv] = "role " + alias
 			}
 		}
+	}
+	if env := c.FleetStopKeyEnv; env != nil {
+		checkEnv(p, "fleet_stop_key_env", *env)
+		claimEnv(p, envs, *env, "fleet_stop_key_env")
 	}
 	if c.RunTokenKeys != nil && (len(c.RunTokenKeys) == 0 || len(c.RunTokenKeys) > maxRunKeys) {
 		p.add("run_token_keys: one key, or two during a rotation")

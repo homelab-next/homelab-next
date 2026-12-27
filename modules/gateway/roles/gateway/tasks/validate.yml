@@ -16,6 +16,15 @@
       - gateway_restore_source is not defined or gateway_restore_source is match(gateway_path_pattern)
       - gateway_spec_root == '' or gateway_spec_root is match(gateway_path_pattern)
       - gateway_image_archive == '' or gateway_image_archive is match(gateway_path_pattern)
+      # the stop file's directory is apart from everything this role or the container writes
+      - gateway_fleet_stop_dir is string
+      - >-
+        gateway_fleet_stop_dir == '' or (gateway_fleet_stop_dir is match(gateway_path_pattern)
+        and [gateway_data_root, gateway_dir] | map('regex_replace', '$', '/')
+        | select('match', (gateway_fleet_stop_dir | regex_escape) ~ '/') | list | length == 0
+        and (gateway_fleet_stop_dir ~ '/') is not match((gateway_data_root | regex_escape) ~ '/')
+        and (gateway_fleet_stop_dir ~ '/') is not match((gateway_dir | regex_escape) ~ '/')
+        and (gateway_fleet_stop_dir ~ '/') is not match('/etc/hnx/'))
       # a pinned network is judged by compose_app (below); a pinned address needs one, and is judged by
       # compose_app's service_address.yml when the spec is rendered
       - gateway_network_subnet is string and gateway_container_address is string
@@ -55,7 +64,9 @@
       absolute canonical directories, an absolute spec path and (when given) the spec's checkout root as one, positive limits (per key at most the
       total), a duration like 120s and a memory limit like 512m, host names for the allowed cloud
       hosts and the refused hosts (no scheme or path), secret: references, a prompt check mapping of
-      mode (enforce or observe) and the settings listed in defaults, and operator user ids of [] or [0]
+      mode (enforce or observe) and the settings listed in defaults, and operator user ids of [] or [0];
+      gateway_fleet_stop_dir empty or a directory outside the data root, the application directory
+      and /etc/hnx (other roles close that to all but root)
   tags: [health, backup, restore, export, upgrade, readiness]
 
 - name: Judge the pinned network subnet with compose_app's rules

@@ -83,6 +83,12 @@
       "minimum": 0,
       "maximum": 1048576
     },
+    "fleet_stop_key_env": {
+      "description": "optional: the environment variable holding the fleet stop key (ADR-0047 decision 11), at least 32 bytes and no other credential: it may stop the gateway and read its stop, never start it or call a model. Rendered only for a spec with fleet_stop",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^HNX_SECRET_[A-Z0-9_]+$(?!\\n)"
+    },
     "conformance_only": {
       "description": "true only in a config rendered with the renderer's test-only option (a conformance run against a fake); the gateway refuses to start on it unless run in conformance mode on loopback, and a lab render never carries it (omitted when false)",
       "type": "boolean"

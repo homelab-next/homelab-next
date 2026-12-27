@@ -22,6 +22,10 @@ is no default: ``required`` refuses a profile's calls at once, so it is for a si
 controller mints tokens.  A key under ``keys:`` may set ``run_binding`` (a backend-level key:
 ``optional``).  Without the block nothing about run tokens is rendered.
 
+**The fleet stop key** (ADR-0047 decision 11): ``fleet_stop: {stop_key: secret:...}`` renders
+``fleet_stop_key_env``, the key that may stop this gateway and read its stop, and nothing else.
+Without the block nothing is rendered.
+
 Rules enforced at render time (a violation raises :class:`GatewaySpecError`, nothing is written):
 
 * **No cross-provider fallback on an agent role, and no cloud anywhere behind a local-only one.**
@@ -235,6 +239,8 @@ class Spec:
     controller: ControllerRef | None = None
     #: the telemetry reader's key (``telemetry_reader.key``, a secret reference), or None
     telemetry_reader: str | None = None
+    #: the fleet stop key (``fleet_stop.stop_key``, a secret reference), or None
+    fleet_stop_key: str | None = None
     #: role -> its TLP ceiling as the gateway holds it (:func:`role_ceilings`); a role absent here
     #: is read as clear (:func:`ceiling_of`)
     ceilings: dict[str, tlp.Label] = field(default_factory=dict)
@@ -571,6 +577,7 @@ def spec_from_dict(
         "roles", "profiles", "registry", "domain", "svc_label", "admin_key", "database_url",
         "backends", "local_only", "keys", "serving", "name", "controller",
         "telemetry_reader", "conformance", "run_tokens",
+        "fleet_stop",
     }  # fmt: skip
     spec_name = doc.get("name", "")
     if spec_name != "" and not (isinstance(spec_name, str) and SLUG_RE.match(spec_name)):
@@ -873,6 +880,17 @@ def spec_from_dict(
     if reader is not None:
         others["telemetry_reader.key"] = reader
     others |= {f"run_tokens.keys.{kid}": ref for kid, ref in run_keys.items()}
+    stop_key = None
+    if "fleet_stop" in doc:
+        raw_stop = doc["fleet_stop"]
+        if not isinstance(raw_stop, Mapping) or set(raw_stop) != {"stop_key"}:
+            problems.append(
+                "fleet_stop takes stop_key (a secret: reference for the key that may only stop)"
+            )
+        else:
+            stop_key = others["fleet_stop.stop_key"] = _secret(
+                "fleet_stop.stop_key", raw_stop["stop_key"], problems
+            )
     problems += _secret_collisions(keys, admin_key, backends, others)
     test_only = _conformance(
         doc.get("conformance"), conformance, conformance_host, service_domain, problems
@@ -898,6 +916,7 @@ def spec_from_dict(
         registry_hosts=frozenset(registry_hosts),
         controller=controller,
         telemetry_reader=reader,
+        fleet_stop_key=stop_key,
         raw_roles=dict(raw_roles) if isinstance(raw_roles, Mapping) else {},
         conformance=test_only,
         run_token_keys=run_keys,
@@ -1385,6 +1404,8 @@ def _neutral_doc(spec: Spec) -> dict[str, Any]:
         }
         doc["run_binding_required_from"] = spec.run_binding_required_from
         doc |= spec.run_wrap_up
+    if spec.fleet_stop_key is not None:  # only a spec with fleet_stop: else unchanged
+        doc["fleet_stop_key_env"] = secret_env_name(spec.fleet_stop_key)
     if spec.conformance is not None:  # contract R14
         doc["conformance_only"] = True
     return doc
@@ -1664,6 +1685,11 @@ def _audit_neutral(text: str, hosts: set[str], strict: Mapping[str, str], spec: 
             if isinstance(doc.get("run_token_keys"), Mapping)
             else []
         ),
+        *(
+            [("fleet_stop_key_env", doc["fleet_stop_key_env"])]
+            if "fleet_stop_key_env" in doc
+            else []
+        ),
     ]:
         client.setdefault(str(env), []).append(who)
     for env, whos in sorted(client.items()):
@@ -1708,6 +1734,7 @@ def _neutral_spec_problems(doc: Mapping[str, Any], spec: Spec) -> list[str]:
     for name in (
         "version", "name", "admin_key_env", "telemetry_reader", "run_token_keys",
         "run_binding_required_from", "run_wrap_up_turns", "run_wrap_up_reserve_tokens",
+        "fleet_stop_key_env",
     ):  # fmt: skip
         if not _same(doc.get(name), want.get(name)):
             problems.append(f"{name} must be {json.dumps(want.get(name))}, the spec's")

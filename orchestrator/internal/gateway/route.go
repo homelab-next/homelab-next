@@ -22,6 +22,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 	if s.tryRole(w, r, cl, cl.role, &credsRefused) {
 		return
 	}
+	if cl.stopped {
+		s.stopCall(w, cl)
+		return
+	}
 	for _, name := range cl.role.Fallbacks {
 		if r.Context().Err() != nil {
 			break
@@ -37,6 +41,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 		}
 		cl.fallbacks++
 		if s.tryRole(w, r, cl, fr, &credsRefused) {
+			return
+		}
+		if cl.stopped {
+			s.stopCall(w, cl)
 			return
 		}
 	}
@@ -57,6 +65,18 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, cl *call) {
 	cl.status, cl.errorCode, cl.upstreamEr = e.status, e.code, cl.streamEr
 	cl.unserved()
 	e.write(w)
+}
+
+// stopCall answers a call the fleet stop caught between attempts or before its first. One that
+// never reached a deployment spends nothing.
+func (s *Server) stopCall(w http.ResponseWriter, cl *call) {
+	if !cl.called && len(cl.discarded) == 0 {
+		s.limits.Cancel(cl.res)
+		cl.refused = true
+	}
+	cl.status, cl.errorCode = errFleetStopped.status, errFleetStopped.code
+	cl.unserved()
+	errFleetStopped.write(w)
 }
 
 // markServed sets HeaderAttemptedFallbacks on a success answered by a fallback role; called just
@@ -156,6 +176,10 @@ func (s *Server) tryDeployment(w http.ResponseWriter, r *http.Request, cl *call,
 	d.inflight.Add(1)
 	res := s.attempt(w, r, cl, d)
 	d.inflight.Add(-1)
+	if res.stopped {
+		cl.stopped = true
+		return true
+	}
 	s.counters.attempt(role.alias, d.ID, res.answered)
 	s.streamOutcome(cl, role, d, res)
 	if res.emptyStream {

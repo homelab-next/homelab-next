@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
@@ -17,6 +18,12 @@ from conformance.fakes.inference_target import (
     CeilingIgnoredClient,
     EmptyFieldUnlabelledClient,
     FakeInferenceClient,
+    FleetAgentServedClient,
+    FleetAgentThrottledClient,
+    FleetOperatorRefusedClient,
+    FleetOptionalServedClient,
+    FleetScopeIgnoredClient,
+    FleetStopKeyStartsClient,
     LabelOnlyClient,
     LenientLabelClient,
     NoXApiKeyClient,
@@ -1045,6 +1052,107 @@ def _(c):
     assert turn.get("tool_calls") == 2, f"tool_calls {turn.get('tool_calls')!r}, not 2"
 
 
+# --- feature ``fleet-stop``: the gateway's part of the fleet stop (ADR-0047 decision 11) --------
+_FLEET = ["gateway", "fleet-stop"]
+
+
+@contextlib.contextmanager
+def _stopped(c, scope):
+    """The gateway stopped at ``scope``, and started again by the admin key afterwards."""
+    state = c.fleet_health().get("fleet_stopped")
+    assert state is False, (
+        f"fleet_stopped is {state!r} before the check: it does not stop (and then start) a "
+        "gateway that does not say it runs"
+    )
+    try:
+        status = c.fleet_stop(scope)
+        assert status == 200, f"the stop with the stop key: HTTP {status}"
+        health = c.fleet_health()
+        got = (health.get("fleet_stopped"), health.get("scope"), bool(health.get("held_by")))
+        assert got == (True, scope, True), f"health after a stop at {scope!r}: {health}"
+        yield
+    finally:
+        started = c.fleet_start("admin")
+        health = c.fleet_health()
+        assert started == 200 and health.get("fleet_stopped") is False, (
+            f"the start with the admin key: HTTP {started}, then {health}"
+        )
+
+
+def _refused_as_stopped(c, who):
+    reply = c.fleet_call(who)
+    assert (reply.status, reply.code) == (403, "fleet_stopped"), (
+        f"a call on the {who} key while stopped: HTTP {reply.status} {reply.code!r}, "
+        "not 403 fleet_stopped"
+    )
+
+
+@SUITE.check(
+    "fleet-stop-refuses-agent-keys",
+    "a stopped gateway answers a call on an agent's key with 403 fleet_stopped, not with a "
+    "run-token or a concurrency refusal",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        _refused_as_stopped(c, "agent")
+
+
+@SUITE.check(
+    "fleet-stop-refuses-optional-keys",
+    "a stopped gateway refuses a key whose run_binding is optional, which carries agent traffic",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        _refused_as_stopped(c, "optional")
+
+
+@SUITE.check(
+    "fleet-stop-scope",
+    "a service key is served while the agents are stopped and refused while everything is (scope "
+    "all)",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        reply = c.fleet_call("service")
+        assert reply.status == 200, f"scope agents, a service key: HTTP {reply.status}"
+    with _stopped(c, "all"):
+        _refused_as_stopped(c, "service")
+
+
+@SUITE.check(
+    "fleet-stop-serves-operator-reads",
+    "the admin and telemetry keys still read while the fleet is stopped, at scope all",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "all"):
+        for who in ("admin", "telemetry"):
+            status = c.fleet_read(who)
+            assert status == 200, f"a read with the {who} key while stopped: HTTP {status}"
+
+
+@SUITE.check(
+    "fleet-stop-key-cannot-start",
+    "the stop key stops and does nothing else: it cannot start the fleet or call a model",
+    requires=_FLEET,
+    since="1.1",
+)
+def _(c):
+    with _stopped(c, "agents"):
+        status = c.fleet_start("stop-key")
+        assert status in (401, 403), f"a start with the stop key: HTTP {status}"
+        assert c.fleet_health().get("fleet_stopped") is True, "the stop key started the fleet"
+        status = c.fleet_call("stop-key").status
+        assert status in (401, 403), f"a model call with the stop key: HTTP {status}"
+
+
 def make_fake():
     return FakeInferenceClient()
 
@@ -1178,5 +1286,41 @@ MUTANTS = {
         "budget-unverified-untouched",
         "a call with no run token is held to a budget",
         features=frozenset(_BUDGETED),
+    ),
+    "fleet-agent-served": Mutant(
+        FleetAgentServedClient,
+        "fleet-stop-refuses-agent-keys",
+        "a stopped gateway serves an agent's key",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-agent-throttled": Mutant(
+        FleetAgentThrottledClient,
+        "fleet-stop-refuses-agent-keys",
+        "a stopped agent's call is answered concurrency_limited",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-optional-served": Mutant(
+        FleetOptionalServedClient,
+        "fleet-stop-refuses-optional-keys",
+        "a stopped gateway serves an optional key",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-scope-ignored": Mutant(
+        FleetScopeIgnoredClient,
+        "fleet-stop-scope",
+        "scope all still serves service keys",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-operator-refused": Mutant(
+        FleetOperatorRefusedClient,
+        "fleet-stop-serves-operator-reads",
+        "a stopped gateway refuses the operator's reads",
+        features=frozenset(_FLEET),
+    ),
+    "fleet-stop-key-starts": Mutant(
+        FleetStopKeyStartsClient,
+        "fleet-stop-key-cannot-start",
+        "the stop key starts the fleet",
+        features=frozenset(_FLEET),
     ),
 }

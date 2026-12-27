@@ -65,7 +65,8 @@ hnx recovery ups plan --registry services.yml --guests guests --site site.yml \
 **Order.** Hosts stop in reverse start order: what starts first stops last. Hosts that start
 together form a wave, and each wave waits for the one before. The host that runs the UPS's
 monitor is last, and waits (at most 5 minutes) for the others to leave its upsd. On each host:
-first the stop file of every fleet-stop point on it (only the controller has one so far; a
+first the stop file of every fleet-stop point on it (the controller and the gateway have one; the plan does not find a gateway's by itself, so name its
+host with `--stop-point`; a
 controller in a VM gets a runner there that writes the file and nothing else), then its guests,
 which the hypervisor stops in the reverse of their start order, then itself.
 

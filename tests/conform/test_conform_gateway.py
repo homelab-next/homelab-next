@@ -127,6 +127,7 @@ def test_the_lab_targets_pass_every_check_against_a_conforming_gateway(monkeypat
                 "anthropic-messages",
                 "trace-context",
                 "run-budgets",
+                "fleet-stop",
             }
             & set(s.requires)
         }
@@ -454,6 +455,7 @@ def test_the_own_gateway_target_agrees_with_the_conformance_gateway_config():
         "anthropic-tools",
         "trace-context",
         "run-budgets",
+        "fleet-stop",
     }  # fmt: skip  (ADR-0038 decision 7's acceptance run, and ADR-0058's Messages route)
     cfg = t.config
     doc = json.loads((CONFORMANCE / "gateway" / "gateway.json").read_text())

@@ -56,6 +56,8 @@ type call struct {
 	names     []string // their names, of a reply served in wrap-up
 	violation bool     // a wrap-up reply broke its bounds
 
+	stopped bool // the fleet stop came: nothing more is sent upstream for this call
+
 	// outcome, for the usage record
 	status     int
 	errorCode  string
@@ -259,6 +261,11 @@ func (s *Server) admit(cl *call) *apiError {
 			return s.refusePrompt(cl, d)
 		}
 		check = &d
+	}
+	// the prompt check above takes a while: a stop that came since the request arrived refuses it
+	// before it spends a release, a reservation or a count
+	if !s.fleetAdmits(c) {
+		return errFleetStopped
 	}
 	in, out := s.estimateParts(cl, role)
 	est := in + out

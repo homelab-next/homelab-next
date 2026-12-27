@@ -43,6 +43,9 @@ type Config struct {
 	// (ADR-0047 decision 7): DefaultWrapUpTurns and DefaultWrapUpReserveTokens when absent.
 	RunWrapUpTurns         *int `json:"run_wrap_up_turns,omitempty"`
 	RunWrapUpReserveTokens *int `json:"run_wrap_up_reserve_tokens,omitempty"`
+	// FleetStopKeyEnv is the variable holding the fleet stop key (ADR-0047 decision 11), which
+	// may stop the gateway and read its stop, and nothing else. Absent: only the admin key may.
+	FleetStopKeyEnv *string `json:"fleet_stop_key_env,omitempty"`
 
 	requiredFrom time.Time
 }

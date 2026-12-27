@@ -12,11 +12,12 @@ The points come from a YAML file (``--config`` or ``HNX_FLEET_CONFIG``)::
         start_token_file: /path/to/admin-token    # or start_token_env; scope admin
         ca_file: /path/to/ca.pem                  # optional
 
-Only the controller has a stop so far.  ``gateway`` and ``broker`` may be listed; they are always
-reported as not covered, and nothing here ever says that the fleet as a whole is stopped.
+The controller and the gateway have a stop.  The gateway's ``token_*`` is its fleet stop key and
+its ``start_token_*`` its admin key.  ``broker`` may be listed; it is always reported as not
+covered, and nothing here ever says that the fleet as a whole is stopped.
 
-Exit codes: 0 every listed point reports what was asked; 1 one does not (or ``--scope all``, which
-needs the gateway); 2 usage or configuration.
+Exit codes: 0 every listed point reports what was asked; 1 one does not (or ``--scope all`` with no
+gateway listed, the one point with that scope); 2 usage or configuration.
 """
 
 from __future__ import annotations
@@ -44,8 +45,9 @@ __all__ = ["main"]
 
 CONFIG_ENV = "HNX_FLEET_CONFIG"
 STOP_FILE = "/etc/hnx/fleet-stop/stop"
-COVERED = ("controller",)
-NOT_COVERED = ("gateway", "broker")
+COVERED = ("controller", "gateway")
+NOT_COVERED = ("broker",)
+_HEALTH = {"gateway": "/healthz"}  # else /health
 _KEYS = frozenset(
     {"url", "stop_file", "ca_file", "token_env", "token_file", "start_token_env",
      "start_token_file"}
@@ -160,12 +162,13 @@ def _describe(doc: Mapping[str, Any]) -> str:
     if not doc["fleet_stopped"]:
         return "running"
     held = ", ".join(f"{s}: {r}" for s, r in _held(doc))
-    return f"stopped ({held})" if held else "stopped"
+    scope = f", scope {_clean(doc['scope'])}" if doc.get("scope") else ""
+    return (f"stopped ({held})" if held else "stopped") + scope
 
 
 def _health(point: Point) -> tuple[dict[str, Any] | None, str]:
     try:
-        doc = _call(point, "GET", "/health", None)
+        doc = _call(point, "GET", _HEALTH.get(point.name, "/health"), None)
     except ValueError as exc:
         return None, str(exc)
     return doc, _describe(doc)
@@ -175,9 +178,11 @@ def _say(line: str) -> None:
     print(line)
 
 
-def _stop(point: Point) -> bool:
+def _stop(point: Point, scope: str) -> bool:
+    every_key = scope == "all" and point.name == "gateway"
+    path = "/admin/fleet/stop" + ("?scope=all" if every_key else "")
     try:
-        _call(point, "POST", "/admin/fleet/stop", _token(point, ("", "start_")))
+        _call(point, "POST", path, _token(point, ("", "start_")))
         problem = ""
     except ValueError as exc:
         problem = str(exc)
@@ -185,14 +190,19 @@ def _stop(point: Point) -> bool:
     stopped = doc is not None and doc["fleet_stopped"]
     failed = f"; the stop request failed: {problem}" if problem else ""
     # stopped is not enough: a flag that was not stored does not hold over a restart
-    if stopped and any(reason == "set" for _, reason in _held(doc or {})):
+    narrow = every_key and stopped and (doc or {}).get("scope") != "all"
+    if stopped and not narrow and any(reason == "set" for _, reason in _held(doc or {})):
         _say(f"{point.name}: {state}{failed}")
         return True
-    if stopped:
+    if narrow:
+        _say(f"{point.name}: NOT STOPPED for every key: {state}{failed}")
+    elif stopped:
         _say(f"{point.name}: NOT STORED: {state}; a restart would start the fleet again{failed}")
     else:
         _say(f"{point.name}: NOT STOPPED: {problem or state}")
     _say(f"  stop it by hand on {point.where}:  sudo touch {shlex.quote(point.stop_file)}")
+    if every_key:
+        _say("  (the stop file stops the agents' keys only: other services' keys are served)")
     return False
 
 
@@ -246,18 +256,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"hnx fleet: {exc}", file=sys.stderr)
         if args.cmd == "stop":
             print(
-                f"hnx fleet: to stop by hand, on the controller's host:  sudo touch {STOP_FILE}",
+                f"hnx fleet: to stop by hand, on each point's host:  sudo touch {STOP_FILE}",
                 file=sys.stderr,
             )
         return 2
-    act = {"stop": _stop, "start": _start, "status": _status}[args.cmd]
+    act = {"stop": lambda p: _stop(p, args.scope), "start": _start, "status": _status}[args.cmd]
     results = [act(p) for p in points if p.name in COVERED]  # every point, whatever fails
     listed = {p.name for p in points}
     for name in NOT_COVERED:
         _say(f"{name}: not covered yet: it has no stop" + (" (listed)" if name in listed else ""))
-    _say("This says nothing about the gateway and the broker: the fleet as a whole is not covered.")
+    unasked = [name for name in COVERED if name not in listed]
+    for name in unasked:
+        _say(f"{name}: not listed, so nothing was asked of it")
+    missing = " and the ".join([*unasked, *NOT_COVERED])
+    _say(f"This says nothing about the {missing}: the fleet as a whole is not covered.")
     ok = all(results) and not listed & set(NOT_COVERED)
-    if args.cmd == "stop" and args.scope == "all":
+    if args.cmd == "stop" and args.scope == "all" and "gateway" not in listed:
         _say("--scope all NOT DONE: only the gateway can refuse other services' keys.")
         ok = False
     return 0 if ok else 1

@@ -17,9 +17,11 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gateway"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
@@ -38,6 +40,7 @@ type options struct {
 	allowPlaintext, checkOnly bool
 	conformance               bool
 	promptCheck               string
+	stopFile, stopFlag        string
 }
 
 func main() {
@@ -76,6 +79,10 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 	fs.StringVar(&o.proxy, "upstream-proxy", "", "HTTP(S) proxy URL for cloud deployments only (none by default; the environment's proxy variables are never read)")
 	fs.StringVar(&o.promptCheck, "prompt-check", "",
 		"JSON settings file of the prompt check on roles that leave the lab (without one: enforce, nothing held)")
+	fs.StringVar(&o.stopFile, "fleet-stop-file", "",
+		"absolute path of the fleet stop file: while it is there the agents' keys are refused; its directory is root's, not writable by this process")
+	fs.StringVar(&o.stopFlag, "fleet-stop-flag", "",
+		"absolute path of the gateway's own stop flag (default, with -fleet-stop-file or a stop key: fleet-stop.flag beside -usage)")
 	fs.BoolVar(&o.conformance, "conformance", false,
 		"serve a config rendered with conformance_only: true (test only; loopback listen only)")
 	fs.BoolVar(&o.checkOnly, "check", false, "load the config and its environment, report the problems, exit 0 or 1")
@@ -122,7 +129,18 @@ func run(args []string, stdout, stderr io.Writer, lookup func(string) (string, b
 	if o.proxy != "" {
 		proxy, _ = url.Parse(o.proxy) // checked in checkServing
 	}
-	handler := gateway.New(gateway.Options{Config: cfg, Secrets: secrets, Usage: usage,
+	var fleet *fleetstop.Scoped
+	if o.stopFile != "" || o.stopFlag != "" || cfg.FleetStopKeyEnv != nil {
+		flagPath := o.stopFlag
+		if flagPath == "" {
+			flagPath = filepath.Join(filepath.Dir(o.usage), "fleet-stop.flag")
+		}
+		fleet = fleetstop.NewScoped(o.stopFile, flagPath)
+		if st, scope := fleet.State(); st.Stopped {
+			log.Warn("the fleet is stopped", "scope", scope, "held_by", st.HeldBy)
+		}
+	}
+	handler := gateway.New(gateway.Options{Fleet: fleet, Config: cfg, Secrets: secrets, Usage: usage,
 		UpstreamTimeout: o.upstreamTimeout, ReserveTokens: o.reserveTokens,
 		WriteTimeout: o.writeTimeout, MaxInFlight: o.maxInFlight, MaxInFlightPerKey: o.maxPerKey,
 		MaxReplyBytesInFlight: o.maxReplyBytes, MaxReplyBytesInFlightPerKey: o.maxReplyBytesPerKey,
@@ -204,6 +222,11 @@ func checkServing(o options) error {
 	}
 	if o.reserveTokens <= 0 {
 		return errors.New("-reserve-tokens must be positive")
+	}
+	for _, path := range []string{o.stopFile, o.stopFlag} {
+		if path != "" && !filepath.IsAbs(path) {
+			return errors.New("-fleet-stop-file and -fleet-stop-flag are absolute paths")
+		}
 	}
 	if o.proxy != "" {
 		u, err := url.Parse(o.proxy)

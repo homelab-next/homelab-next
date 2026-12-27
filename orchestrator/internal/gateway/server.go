@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/credmask"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/gatewaytag"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/promptegress"
 )
@@ -79,6 +80,8 @@ type Options struct {
 	// MaxRunBudgets is how many runs' budgets are held at once (DefaultMaxRunBudgets when
 	// zero); over it a new run's call gets 503 run_budget_unavailable.
 	MaxRunBudgets int
+	// Fleet is the fleet stop's switches (ADR-0047 decision 11); nil: this gateway has none.
+	Fleet *fleetstop.Scoped
 }
 
 // Server is the gateway's HTTP handler.
@@ -107,13 +110,16 @@ type Server struct {
 	runRefusals   refusalLog
 	runs          *runBudgets
 	runsFull      refusalLog
+	fleet         *fleetstop.Scoped
+	fleetRefusals refusalLog
 }
 
 // New builds a Server.
 func New(o Options) *Server {
 	s := &Server{cfg: o.Config, secrets: o.Secrets, usage: o.Usage, now: o.Now,
 		timeout: o.UpstreamTimeout, localClient: o.LocalClient, cloudClient: o.CloudClient, log: o.Logger,
-		reserveTokens: o.ReserveTokens, prompt: o.PromptCheck, promptTimeout: o.PromptCheckTimeout}
+		reserveTokens: o.ReserveTokens, prompt: o.PromptCheck, promptTimeout: o.PromptCheckTimeout,
+		fleet: o.Fleet}
 	if s.prompt == nil {
 		s.prompt = promptegress.Default()
 	}
@@ -178,6 +184,10 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		s.serveAnthropic(w, r, route)
 		return
 	}
+	if s.fleet != nil && (route == routeFleetStatus || route == routeFleetStop || route == routeFleetStart) {
+		s.serveFleet(w, r, route)
+		return
+	}
 	switch route {
 	case "GET /healthz":
 		s.healthz(w)
@@ -185,6 +195,10 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		c := s.secrets.authenticate(r)
 		if c == nil {
 			errAuth.write(w)
+			return
+		}
+		// right after authentication: a stopped fleet answers fleet_stopped, whatever else would refuse
+		if s.fleetRefused(w, c) {
 			return
 		}
 		switch route {
@@ -233,6 +247,13 @@ func (s *Server) healthz(w http.ResponseWriter) {
 		// the watermark first: a record lost while it is read is then already counted as dropped
 		body["usage_written_through"] = s.writtenThrough().UTC().Format(time.RFC3339Nano)
 		body["usage_records_dropped"], body["usage_lines_skipped"] = s.usage.Dropped(), s.usage.Skipped()
+	}
+	if s.fleet != nil {
+		st := s.fleetState()
+		body["fleet_stopped"], body["held_by"] = st.Stopped, st.HeldBy
+		if st.Scope != "" {
+			body["scope"] = st.Scope
+		}
 	}
 	writeJSON(w, http.StatusOK, body)
 }

@@ -48,6 +48,9 @@ func (s *Server) serveAnthropic(rw http.ResponseWriter, r *http.Request, route s
 		errAuth.write(aw)
 		return
 	}
+	if s.fleetRefused(aw, c) {
+		return
+	}
 	switch route {
 	case routeModels:
 		s.modelsAnthropic(aw, c)
