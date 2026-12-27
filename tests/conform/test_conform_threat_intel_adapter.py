@@ -203,7 +203,7 @@ def test_a_late_commit_within_the_settle_window_is_read_again(intel):
     s.api.put("domain", "a.example.com", at=s.now() - 10)
     _, mark = walk(s)
     s.api.put("domain", "late.example.com", at=s.now() - 200)  # an earlier time than the mark's
-    assert "late.example.com" in {i.value for i in walk(s, mark)[0]}
+    assert {"late.example.com"} <= {i.value for i in walk(s, mark)[0]}
 
 
 def test_an_old_time_beyond_the_window_is_the_stated_limit(intel):
@@ -211,8 +211,8 @@ def test_an_old_time_beyond_the_window_is_the_stated_limit(intel):
     s.api.put("domain", "a.example.com", at=s.now() - 10)
     _, mark = walk(s)
     s.api.put("domain", "old.example.com", at=s.now() - 90_000)
-    assert "old.example.com" not in {i.value for i in walk(s, mark)[0]}
-    assert "old.example.com" in {i.value for i in walk(s)[0]}  # a walk from the start finds it
+    assert {"old.example.com"}.isdisjoint(i.value for i in walk(s, mark)[0])
+    assert {"old.example.com"} <= {i.value for i in walk(s)[0]}  # a walk from the start finds it
 
 
 def test_composites_split_and_bad_values_are_counted_not_returned(intel):
