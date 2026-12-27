@@ -33,7 +33,7 @@
 - name: Find the run key files on the host
   ansible.builtin.find:
     paths: "{{ orchestration_config_dir }}"
-    patterns: ["run-token-*.key", "run-usage.key"]
+    patterns: ["run-token-*.key", "broker-run-token-*.key", "run-usage.key"]
   register: orchestration_run_key_files
 
 - name: No run key file the settings no longer name
@@ -46,4 +46,7 @@
        | reject('in', ['run-token-'] | product(orchestration_run_token_keys | map(attribute='kid') | map('string'))
                       | map('join') | product(['.key']) | map('join')
                       | product([orchestration_config_dir]) | map('reverse') | map('join', '/') | list
+                      + (['broker-run-token-'] | product(orchestration_broker_run_token_keys | map(attribute='kid') | map('string'))
+                         | map('join') | product(['.key']) | map('join')
+                         | product([orchestration_config_dir]) | map('reverse') | map('join', '/') | list)
                       + ([orchestration_config_dir ~ '/run-usage.key'] if orchestration_run_usage_gateway_url != '' else [])) | list }}

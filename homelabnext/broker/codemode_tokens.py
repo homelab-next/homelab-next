@@ -49,7 +49,9 @@ from .common import (
     log,
 )
 from .relay import BROKER_SOURCE
+from .runs import _RUN, RUN_BUDGET_EXHAUSTED, RUN_BUDGET_UNAVAILABLE, Run, is_wrap_up
 from .state import (
+    StateError,
     is_id,
     new_id,
 )
@@ -65,9 +67,11 @@ class _CodemodeTokensMixin:
         issued a token), bound to the runner it belongs to; a token of it still live when the
         handler returns is spent (outcome ``finished``)."""
         rid = request["request_id"]
+        bound = _RUN.get()
         self.tokens.begin(
             rid,
             {
+                **({"run": bound.doc()} if bound is not None else {}),
                 "request_id": rid,
                 "actor": request["actor"],
                 "params": json.loads(json.dumps(dict(args))),
@@ -168,6 +172,7 @@ class _CodemodeTokensMixin:
         """A capability token for the in-flight ``codemode.execute`` request ``request_id``, for
         the runner that run belongs to only (see the module doc for every refusal).  Returns the
         secret, once, and the claims; the broker keeps the claims and the secret's digest."""
+        self.refuse_if_stopped(runner, "token-issue", "codemode.execute", request_id)
         who = runner if isinstance(runner, str) and runner else "<none>"
         shown = {
             "sandbox_id": sandbox_id if isinstance(sandbox_id, str) else repr(sandbox_id)[:64],
@@ -197,6 +202,7 @@ class _CodemodeTokensMixin:
             )
         self.sweep_tokens()
         with self.tokens.locked():
+            self.refuse_if_stopped(runner, "token-issue", "codemode.execute", request_id)
             run = self.tokens.inflight(request_id)
             if (
                 run is None
@@ -251,6 +257,26 @@ class _CodemodeTokensMixin:
         want = cap if max_calls is None else max_calls
         if want > cap:
             refuse("token-max-calls-exceeded", f"at most {cap} calls")
+        asked = want  # the execution's own cap; what a run has left bounds only this token
+        bound = Run.from_doc(run.get("run"))
+        if bound is not None and bound.verified:  # never more than the run has left
+            try:
+                calls, wrap_up = self.run_counter.left(bound)
+            except (OSError, StateError, ValueError, KeyError, TypeError):
+                self._issue_refused(
+                    runner,
+                    rid,
+                    RUN_BUDGET_UNAVAILABLE,
+                    "the run's count cannot be read",
+                    eid=eid,
+                    outcome="error",
+                    args=shown,
+                )
+            wraps = {is_wrap_up(bound.wrap_up_tools, a) for a in actions}
+            left = (calls if False in wraps else 0) + (wrap_up if True in wraps else 0)
+            if left < 1:
+                refuse(RUN_BUDGET_EXHAUSTED, "the run has no call left")
+            want = min(want, left)
         limit = budget.get("wall_s", self.codemode_wall_s) + self.token_ttl_margin_s
         ttl = limit if ttl_s is None else ttl_s
         if ttl > limit:
@@ -283,6 +309,7 @@ class _CodemodeTokensMixin:
             "exec_key": key,
             "state": "live",
             "calls": 0,
+            **({"run": run["run"]} if "run" in run else {}),
         }
         self.tokens.put(tok)
         doc = known or {
@@ -290,7 +317,7 @@ class _CodemodeTokensMixin:
             "execution_id": eid,
             "actor": actor,
             "code_digest": digest,
-            "max_calls": want,
+            "max_calls": asked,
             "tokens": [],
         }
         doc.update(
@@ -337,16 +364,20 @@ class _CodemodeTokensMixin:
             if coalesced is None:
                 raise Denied("the token does not allow this call", reason=reason)
             args = {"coalesced": coalesced} if coalesced else None
-        self._audit(
-            claims["actor"] if claims else UNKNOWN_TOKEN_CALLER,
-            command,
-            operation,
-            "denied",
-            reason=reason,
-            request_id=rid,
-            args=args,
-            **ids,
-        )
+        bound = _RUN.set(Run.from_doc(tok.get("run")) if tok else None)
+        try:
+            self._audit(
+                claims["actor"] if claims else UNKNOWN_TOKEN_CALLER,
+                command,
+                operation,
+                "denied",
+                reason=reason,
+                request_id=rid,
+                args=args,
+                **ids,
+            )
+        finally:
+            _RUN.reset(bound)
         err = Denied("the token does not allow this call", reason=reason)
         raise _carry(err, request) if request is not None else err
 
@@ -385,10 +416,13 @@ class _CodemodeTokensMixin:
                         due.append((key, held))
         written = 0
         for (kind, peer), held in due:
+            reason, _, who = kind.partition("|")  # a fleet-stopped window names its caller
             ctx = TRANSPORT_PEER.set(peer if peer.startswith("uid:") else None)
             try:
-                caller = UNKNOWN_TOKEN_CALLER if kind == "token-invalid" else peer
-                self._audit(caller, "", "connect", "denied", reason=kind, args={"coalesced": held})
+                caller = who or (UNKNOWN_TOKEN_CALLER if kind == "token-invalid" else peer)
+                self._audit(
+                    caller, "", "connect", "denied", reason=reason, args={"coalesced": held}
+                )
                 written += 1
             except _AUDIT_FAILURES as exc:
                 # the trail cannot take it now: keep the count for the next flush, never lose it
@@ -425,12 +459,14 @@ class _CodemodeTokensMixin:
         """Records written meanwhile name the token; a refusal raised after admission says so
         (``admitted``: the cap bounds it, so the transport does not rate-limit it)."""
         ctx = _TOKEN.set(tok["claims"])
+        bound = _RUN.set(Run.from_doc(tok.get("run")))  # the run of the codemode.execute
         try:
             yield
         except BrokerError as exc:
             exc.admitted = True  # type: ignore[attr-defined]
             raise
         finally:
+            _RUN.reset(bound)
             _TOKEN.reset(ctx)
 
     def _token_op(self, token, command, args, operation, target, sandbox_id) -> dict[str, Any]:
@@ -439,9 +475,12 @@ class _CodemodeTokensMixin:
         stored and the token paused in that same step, so no call is admitted once the pause is
         decided, and a crash cannot leave a submitted request beside a live token."""
         args = dict(args) if isinstance(args, Mapping) else args
+        self.refuse_if_stopped(self.token_actor(token), operation, command)
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
             reason = self._token_problem(tok, command, sandbox_id)
+            if not reason:
+                reason = self._token_run_problem(Run.from_doc(tok.get("run")))
             if not reason:
                 self._count(tok)
                 actor = tok["claims"]["actor"]
@@ -491,9 +530,12 @@ class _CodemodeTokensMixin:
         polling a request not approved yet spends the cap).  Everything after the
         binding check uses the broker's own record of that request id (``paused_by``), never the
         id the caller sent, which arrived in the same request body as the token's secret."""
+        self.refuse_if_stopped(self.token_actor(token), "run", request_id=request_id)
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
             reason = self._token_problem(tok, None, sandbox_id)
+            if not reason:
+                reason = self._token_run_problem(Run.from_doc(tok.get("run")))
             rec, rid = None, None
             if not reason:
                 ex = self.tokens.execution(tok["exec_key"]) or {"tokens": []}

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx honeytokens drill``, the gateway's part: the detector's positive control (ADR-0047
-decision 10, ADR-0043).
+"""``hnx honeytokens drill``: the detectors' positive control (ADR-0047 decision 10,
+ADR-0043).  The gateway's part is here, the broker's in :mod:`~homelabnext.honeytokens.
+drill_broker`; the evidence file has one row for each.
 
 Throw-away tokens are made at run time and a fixture caller carries each across a boundary of the
 real gateway binary, in front of a fake model server on loopback.  Every detector must fire, the
@@ -36,6 +37,7 @@ from .collect import events_of
 
 ZONE = "canary.example.com"
 ROW = "honeytoken-gateway"
+BROKER_ROW = "honeytoken-broker"
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
 _LOOPBACK = "127.0.0.1"  # no-raw-endpoint: allow the drill's own fakes on loopback
 _URL_SAFE = string.ascii_letters + string.digits + "_-"
@@ -293,23 +295,39 @@ def _evidence(path: Path) -> dict[str, Any]:
     return doc
 
 
-def save(path: Path, record: dict[str, Any]) -> None:
+def save(path: Path, record: dict[str, Any], row: str = ROW) -> None:
     """Put ``record`` at ``detectors.<row>``, keeping the last verified time of a row that fails."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(path.with_name(f"{path.name}.lock"), timeout=60):
         doc = _evidence(path)
-        previous = doc["detectors"].get(ROW)
+        previous = doc["detectors"].get(row)
         if isinstance(previous, dict) and "last_verified" in previous:
             record.setdefault("last_verified", previous["last_verified"])
-        doc["detectors"][ROW] = record
+        doc["detectors"][row] = record
         atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
 
 
 def run(binary: Path, evidence: Path, *, clock: Callable[[], float] = time.time) -> int:
+    from .drill_broker import drill_broker
+
     if not os.access(binary, os.X_OK):
         raise ht.HoneytokenError(f"{binary}: not a program")
+    boundaries = (
+        (ROW, lambda: drill(binary.resolve())),
+        (BROKER_ROW, lambda: drill_broker(_Memory())),
+    )
+    held = True
+    for row, boundary in boundaries:
+        held = _row(evidence, row, boundary, clock) and held
+    return 0 if held else 1
+
+
+def _row(
+    evidence: Path, row: str, boundary: Callable[[], dict[str, bool]], clock: Callable[[], float]
+) -> bool:
+    """Drill one boundary, save its row and print its checks: whether every one held."""
     started = clock()
-    checks = drill(binary.resolve())
+    checks = boundary()
     failed = sorted(k for k, ok in checks.items() if not ok)
     at = datetime.datetime.fromtimestamp(started, datetime.UTC).strftime(_FMT)
     record: dict[str, Any] = {
@@ -323,7 +341,7 @@ def run(binary: Path, evidence: Path, *, clock: Callable[[], float] = time.time)
         record["failure"] = "did not hold: " + ", ".join(failed)
     else:
         record["last_verified"] = at
-    save(evidence, record)
+    save(evidence, record, row)
     for name, ok in sorted(checks.items()):
-        print(f"{'ok  ' if ok else 'FAIL'} {name}")
-    return 1 if failed else 0
+        print(f"{'ok  ' if ok else 'FAIL'} {row}: {name}")
+    return not failed

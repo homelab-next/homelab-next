@@ -134,6 +134,8 @@ class _ApprovalsMixin:
         the digest or a note.  Unlike :meth:`pending` it pages no one (``poll_pages`` is the
         relay's poll).  With ``viewer`` (the asking profile) the answer is audited, operation
         ``approvals-waiting``; the record names no request."""
+        if viewer is not None:
+            self.refuse_if_stopped(viewer, "approvals-waiting")
         fields = (
             "request_id",
             "action",
@@ -154,6 +156,7 @@ class _ApprovalsMixin:
     def pending_for(self, caller: str) -> list[dict[str, Any]]:
         """``caller``'s own requests still ``pending`` (awaiting approval, or approved and not yet
         run, or allowed and not yet run): what an agent may still run or cancel."""
+        self.refuse_if_stopped(caller, "connect")
         fields = (
             "request_id",
             "action",

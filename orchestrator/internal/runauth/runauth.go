@@ -19,10 +19,14 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
-// Keys sign run tokens. It holds only the signing keys; it prints none.
+// Keys sign run tokens, one set per verifier. It holds only the signing keys; it prints none.
 type Keys struct {
-	gatewayKid string
-	gateway    trace.Key
+	gateway, broker *signer
+}
+
+type signer struct {
+	kid string
+	key trace.Key
 }
 
 // maxKeyFile bounds a key file.
@@ -53,26 +57,48 @@ func Read(ref config.SecretRef, lookup func(string) (string, bool)) ([]byte, err
 }
 
 // Load reads every key of t, so a missing or short one (the next rotation's included) fails the
-// start, and keeps the signing ones. A nil t is nil Keys: no token is minted.
+// start, as does a key both verifiers would hold, and keeps the signing ones. A nil t is nil
+// Keys: no token is minted.
 func Load(t *config.RunTokens, lookup func(string) (string, bool)) (*Keys, error) {
-	if t == nil || t.Gateway == nil {
+	if t == nil || (t.Gateway == nil && t.Broker == nil) {
 		return nil, nil
 	}
-	k := &Keys{gatewayKid: t.Gateway.SigningKid}
-	for kid, ref := range t.Gateway.Keys {
-		v, err := Read(ref, lookup)
-		if err != nil {
-			return nil, fmt.Errorf("run_tokens.gateway.keys.%s: %w", kid, err)
+	seen := map[string]bool{} // the gateway's values: a verifier holding one could sign for it
+	load := func(verifier string, keys *config.TokenKeys, shared bool) (*signer, error) {
+		if keys == nil {
+			return nil, nil
 		}
-		key, err := trace.NewKey(v)
-		if err != nil {
-			return nil, fmt.Errorf("run_tokens.gateway.keys.%s: a key is at least %d bytes", kid, trace.MinKeyBytes)
+		out := &signer{kid: keys.SigningKid}
+		for kid, ref := range keys.Keys {
+			at := "run_tokens." + verifier + ".keys." + kid
+			v, err := Read(ref, lookup)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", at, err)
+			}
+			key, err := trace.NewKey(v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: a key is at least %d bytes", at, trace.MinKeyBytes)
+			}
+			if !shared {
+				seen[strings.TrimSpace(string(v))] = true // a file's value is trimmed, a variable's not
+			} else if seen[strings.TrimSpace(string(v))] {
+				return nil, fmt.Errorf("%s: the value of a gateway key; each verifier has its own", at)
+			}
+			if kid == out.kid {
+				out.key = key
+			}
 		}
-		if kid == k.gatewayKid {
-			k.gateway = key
-		}
+		return out, nil
 	}
-	return k, nil
+	gateway, err := load("gateway", t.Gateway, false)
+	if err != nil {
+		return nil, err
+	}
+	broker, err := load("broker", t.Broker, true)
+	if err != nil {
+		return nil, err
+	}
+	return &Keys{gateway: gateway, broker: broker}, nil
 }
 
 // Run is what a run's token says of it.
@@ -86,35 +112,52 @@ type Source struct {
 	keys *Keys
 
 	mu     sync.Mutex
-	tokens map[string]*string // run id -> its gateway token
+	tokens map[string]*map[string]string // run id -> credential name -> token
 }
 
 // NewSource is a source with no keys yet: it mints nothing until SetKeys.
-func NewSource() *Source { return &Source{tokens: map[string]*string{}} }
+func NewSource() *Source { return &Source{tokens: map[string]*map[string]string{}} }
 
 // SetKeys gives the source its signing keys, once, before any run is admitted.
 func (s *Source) SetKeys(k *Keys) { s.keys = k }
 
 // Issue mints r's tokens, which expire with deadline (plus the format's grace), and holds them
-// until release is called. names are the credential names the session may be given; none
-// without keys.
+// until release is called: the gateway's for a run with a key alias, the broker's (which names
+// none) for any run. names are the credential names the session may be given; none without keys.
 func (s *Source) Issue(r Run, now, deadline time.Time) (names []string, release func(), err error) {
 	release = func() {}
 	if s == nil || s.keys == nil {
 		return nil, release, nil
 	}
-	token, err := trace.MintRunToken(s.keys.gateway, trace.Claims{
-		Audience: trace.AudienceGateway, Budgets: r.Budgets, KeyAlias: r.KeyAlias, KeyID: s.keys.gatewayKid,
-		Profile: "profile:" + r.AgentKey, RunID: r.RunID, TraceID: r.TraceID,
-	}, now, deadline)
-	if err != nil {
-		return nil, release, err
+	held := &map[string]string{}
+	mint := func(name, audience, alias string, k *signer) error {
+		token, err := trace.MintRunToken(k.key, trace.Claims{
+			Audience: audience, Budgets: r.Budgets, KeyAlias: alias, KeyID: k.kid,
+			Profile: "profile:" + r.AgentKey, RunID: r.RunID, TraceID: r.TraceID,
+		}, now, deadline)
+		if err == nil {
+			(*held)[name] = token
+			names = append(names, name)
+		}
+		return err
 	}
-	held := &token
+	if s.keys.gateway != nil && r.KeyAlias != "" {
+		if err := mint(runner.RunTokenGateway, trace.AudienceGateway, r.KeyAlias, s.keys.gateway); err != nil {
+			return nil, release, err
+		}
+	}
+	if s.keys.broker != nil {
+		if err := mint(runner.RunTokenBroker, trace.AudienceBroker, "", s.keys.broker); err != nil {
+			return nil, release, err
+		}
+	}
+	if len(names) == 0 {
+		return nil, release, nil
+	}
 	s.mu.Lock()
 	s.tokens[r.RunID] = held
 	s.mu.Unlock()
-	return []string{runner.RunTokenGateway}, func() {
+	return names, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// only its own: the run may have been admitted again already
@@ -127,18 +170,22 @@ func (s *Source) Issue(r Run, now, deadline time.Time) (names []string, release 
 // Enabled reports whether tokens are minted.
 func (s *Source) Enabled() bool { return s != nil && s.keys != nil }
 
+// Gateway reports whether the gateway's token is minted, which needs a run's key alias.
+func (s *Source) Gateway() bool { return s.Enabled() && s.keys.gateway != nil }
+
 // RunToken implements the agent runner's TokenSource.
 func (s *Source) RunToken(runID, name string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.tokens[runID]
-	if t == nil || name != runner.RunTokenGateway {
-		return nil, errors.New("no token of that name is held for the run")
+	if t := s.tokens[runID]; t != nil {
+		if v, ok := (*t)[name]; ok {
+			return []byte(v), nil
+		}
 	}
-	return []byte(*t), nil
+	return nil, errors.New("no token of that name is held for the run")
 }
 
-// Scrub replaces the run's token, if a session echoed it, in everything of res that may be
+// Scrub replaces the run's tokens, if a session echoed one, in everything of res that may be
 // stored or logged.
 func (s *Source) Scrub(runID string, res *backends.Result) {
 	if s == nil {
@@ -150,7 +197,13 @@ func (s *Source) Scrub(runID string, res *backends.Result) {
 	if t == nil {
 		return
 	}
-	clean := func(v string) string { return strings.ReplaceAll(v, *t, "[run-token]") }
+	// a held set is never written after it is published
+	clean := func(v string) string {
+		for _, token := range *t {
+			v = strings.ReplaceAll(v, token, "[run-token]")
+		}
+		return v
+	}
 	for _, p := range []*string{&res.Response, &res.Stderr, &res.SessionID, &res.LocalFailedReason} {
 		*p = clean(*p)
 	}

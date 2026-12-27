@@ -18,7 +18,7 @@ from test_hud import d, text_of
 from homelabnext.paths import ResourceNotFound
 from homelabnext.status import found
 from homelabnext.status.dismiss import item_id
-from homelabnext.status.found import CANNOT, FILE, NOT_YET, WHY, Answers
+from homelabnext.status.found import CANNOT, FILE, NO_FOLDER, NOT_YET, WHY, Answers
 from homelabnext.status.model import iso
 
 HEAD = "What it found"
@@ -281,6 +281,41 @@ def test_another_agents_record_is_not_this_ones(hub):
     hub.ended()
     hub.record(hub.here(), agent="another-agent")
     same_words(hub, f"{CANNOT}: this hub does not get the answers of {AGENT}.")
+
+
+# ---------------------------------------------------------------- a record of several agents
+def several(hub, *rows, agents=(AGENT, "another-agent")):
+    hub.record(*rows)
+    doc = json.loads((hub.folder / FILE).read_text())
+    del doc["agent"]
+    (hub.folder / FILE).write_text(json.dumps(doc | {"agents": list(agents)}))
+
+
+def test_of_several_agents_only_the_one_that_was_sent_is_shown(hub):
+    hub.send()
+    hub.ended()
+    several(hub, hub.here() | {"agent": AGENT})
+    assert "The fan stood still." in part(hub.page())
+    # the run under another agent's name is not this agent's answer
+    several(hub, hub.here() | {"agent": "another-agent"})
+    same_words(hub, NOT_YET)
+    several(hub, hub.here() | {"agent": "another-agent"}, agents=["another-agent"])
+    same_words(hub, f"{CANNOT}: this hub does not get the answers of {AGENT}.")
+
+
+def test_a_folder_its_host_could_not_read_is_not_said_to_hold_an_answer(hub):
+    hub.send()
+    hub.ended()
+    several(hub, {"run_id": "run-0", "agent": AGENT, "state": "unreadable"})
+    same_words(hub, NO_FOLDER)
+
+
+def test_a_record_of_one_agent_from_before_is_still_read(hub):
+    hub.send()
+    hub.ended()
+    hub.record(hub.here())
+    assert "agents" not in json.loads((hub.folder / FILE).read_text())
+    assert "The fan stood still." in part(hub.page())
 
 
 # ---------------------------------------------------------------- off, and who sees it

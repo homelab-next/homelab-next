@@ -48,6 +48,7 @@ PAGES = (
     HOME,
     "/app/requests",
     "/app/reading",
+    "/app/group",
     "/app/lab",
     "/app/more",
     "/app/brief",

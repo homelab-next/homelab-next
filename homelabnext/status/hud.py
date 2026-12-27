@@ -38,7 +38,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
-from . import door
+from . import dispatch, door
 from . import hud_words as W
 from . import messages as msg
 from .dispatch import MAX_NOTE
@@ -53,7 +53,7 @@ from .hud_words import (
 from .model import SEVERITY, SourceSpec, parse_iso
 from .names import Names
 from .render import nav_html, render_html, shell_html, style_hash
-from .send_site import BACK_WITH_YOU, confirm_words, said_of
+from .send_site import BACK_WITH_YOU, UNREADABLE, Sent, confirm_words, said_of
 from .views import HUD_SECTIONS, PAGE_PANELS, _selected
 
 HOME = "/"
@@ -105,6 +105,13 @@ LANE = {"fail": "now", "stale": "now", "warn": "incoming", "unknown": "incoming"
 #: what a lane is called; what failed or went blind and is taken by a seat of the lab has its own
 LANES = {"now": "Needs you now", "lab": "The lab is on it", "incoming": "Incoming"}
 _KIND_WORD = {"status": "Reading", "source": "Source", "group": "Readings"}
+#: why a card or a reading has no "Send an agent", said to a person who may send
+NO_AGENT = "No agent is named for this source."
+NO_AGENTS = "No agent is named for these sources."
+MIXED = "No one agent is named for all of these: send one from a reading's own page."
+EACH_OWN = "Each source here has its own button, on the page of this card."
+TOO_MANY = "Too many readings for one job: send one from a reading's own page."
+GONE_CARD = "This card is not on the list any more."
 
 Response = tuple[int, str, bytes, dict[str, str]]
 #: of the one page of this module that holds a form; as the settings page, a browser posts
@@ -301,6 +308,7 @@ class Ctx:
     seats: Mapping[str, str] = field(default_factory=dict)  # criterion id to its seat
     #: an item's key to :class:`.send_site.Sent`; None when this hub sends no agent
     sent: Callable[[str], Any] | None = None
+    can_send: bool = False  # the sender is there
     _series: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
     _normals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
@@ -338,7 +346,15 @@ class Ctx:
 
     def with_sends(self, rows: Sequence[Item]) -> list[Item]:
         """The cards with what :attr:`sent` says of their agents now."""
-        return [replace(i, send=self.sent(i.key)) if i.send and self.sent else i for i in rows]
+        out = []
+        for i in rows:
+            key = i.of[0] if i.kind == "group" else i.key  # a group's own key is no reading
+            out.append(replace(i, send=self.sent(key)) if i.send and self.sent else i)
+        return out
+
+    def agent_of(self, key: str) -> str:
+        """The agent named for the source of ``key`` (a reading's key, or a source's id)."""
+        return str(self.source_words(key.split("/", 1)[0]).get("agent") or "")
 
     def source_words(self, sid: str) -> Mapping[str, Any]:
         return (self.words.get("sources") or {}).get(sid) or {}
@@ -730,8 +746,13 @@ def items(ctx: Ctx) -> list[Item]:
             continue  # its own card below, never folded away
         if row.get("source") in silent:
             folded[row["source"]] += 1
-    never = {sid: s for sid, s in silent.items() if never_read(s)}
-    went = {sid: s for sid, s in silent.items() if not never_read(s)}
+    on_source = {sid: ctx.sent(f"{sid}/_source") for sid in silent} if ctx.sent else {}
+    for sid, send in on_source.items():
+        if send is not None and send.state not in ("offer", "unreadable"):
+            apart.append(_source_sent(ctx, sid, silent[sid], folded[sid], send))
+    taken = {i.of[0] for i in apart}
+    never = {sid: s for sid, s in silent.items() if never_read(s) and sid not in taken}
+    went = {sid: s for sid, s in silent.items() if not never_read(s) and sid not in taken}
     pools = [("never", "", never)]
     for who in sorted({ctx.who(sid) for sid in went}):
         pools.append(("went", who, {sid: s for sid, s in went.items() if ctx.who(sid) == who}))
@@ -740,7 +761,8 @@ def items(ctx: Ctx) -> list[Item]:
             out.append(replace(_folded_sources(ctx, kind, pool, folded), who=who))
         else:
             out.extend(
-                replace(_one_source(ctx, sid, s, folded[sid]), who=who) for sid, s in pool.items()
+                replace(_one_source(ctx, sid, s, folded[sid]), who=who, send=on_source.get(sid))
+                for sid, s in pool.items()
             )
     for row in ctx.obs:
         r = ctx.of(row)
@@ -767,7 +789,131 @@ def items(ctx: Ctx) -> list[Item]:
             continue
         item = replace(item, send=send)
         out.extend(_taken(ctx, row, item) if lane == "now" else [item])
-    return _sorted(_grouped(ctx, _said_once(ctx, out)) + apart)
+    return _sorted(_grouped(ctx, _said_once(ctx, out)) + _sent_together(ctx, apart))
+
+
+def _source_sent(ctx: Ctx, sid: str, s: Mapping[str, Any], n: int, send: Any) -> Item:
+    """A source an agent was sent to: its own card, in the lane a reading's would be in."""
+    card = replace(_one_source(ctx, sid, s, n), who=ctx.who(sid), send=send)
+    if send.state == "working":
+        return replace(card, lane="now", who=send.agent)
+    if send.state in BACK_WITH_YOU:
+        said = str(ctx.source_words(sid).get("do") or "")
+        return replace(card, lane="now", who="", do=said)
+    return card
+
+
+def _sent_together(ctx: Ctx, rows: list[Item]) -> list[Item]:
+    """The readings that one job was sent to stay one card while they share a fate."""
+    out: list[Item] = []
+    jobs: dict[tuple[str, str, str], list[Item]] = {}
+    for i in rows:
+        if i.kind == "status" and i.send.job:
+            jobs.setdefault((i.send.job, i.send.state, i.who), []).append(i)
+        else:
+            out.append(i)
+    carded: set[str] = set()
+    for (job, state_of_send, who), group in sorted(jobs.items(), key=lambda j: -len(j[1])):
+        group = _sorted(group)
+        keys = tuple(dict.fromkeys(k for i in group for k in i.of))
+        if len(keys) < 2:
+            out.extend(group)
+            continue
+        first = group[0]
+        sources = list(dict.fromkeys(k.split("/", 1)[0] for k in keys))
+        state = W.worst_state([i.state for i in group])
+        shared = _SHARED[W.clean_state(state)]
+        head = ctx.source_title(sources[0]) if len(sources) == 1 else ""
+        names = list(dict.fromkeys(i.title for i in group))
+        more = f"; and {len(names) - GROUP_AT} more" if len(names) > GROUP_AT else ""
+        # the job's one card keeps its address from "is on it" to its end: a person waits on it
+        ident = item_id("group", f"{job}/{state_of_send}/{who}" if job in carded else job)
+        carded.add(job)
+        out.append(
+            Item(
+                id=ident,
+                kind="group",
+                key=f"{first.key}/_sent",
+                state=state,
+                lane="now" if any(i.lane == "now" for i in group) else "incoming",
+                title=f"{head}: {len(keys)} {shared}" if head else f"{len(keys)} readings {shared}",
+                sentence="; ".join(names[:GROUP_AT]) + more + ".",
+                since=min(i.since for i in group),
+                observed_at=min(i.observed_at for i in group),
+                what=first.what if len({i.what for i in group}) == 1 else "",
+                folded=len(keys),
+                href=f"{LIST}?card={ident}",
+                who=who,
+                do=first.do if len({i.do for i in group}) == 1 else "",
+                of=keys,
+                send=first.send,
+            )
+        )
+    return out
+
+
+def group_pairs(ctx: Ctx, card: Item) -> list[tuple[str, str]]:
+    """``(reading key, occurrence)`` of what one press on a card of several readings sends to, in
+    the card's order; empty when one agent cannot be sent to it."""
+    agents = {ctx.agent_of(k) for k in card.of}
+    if card.kind != "group" or not ctx.sent or len(agents) != 1 or agents == {""}:
+        return []
+    sents = [(k, ctx.sent(k)) for k in dict.fromkeys(card.of)]
+    if any(s is not None and s.state == "unreadable" for _, s in sents):
+        return []
+    pairs = [(k, s.occurrence) for k, s in sents if s is not None and s.offer]
+    return pairs if len(pairs) <= dispatch.MAX_ITEMS else []
+
+
+def card_send(ctx: Ctx, i: Item) -> tuple[Any, str]:
+    """``(sent, why)``: what a card says of sending an agent (a :class:`.send_site.Sent` or None),
+    and why it has no button, for a person who may send; empty where nothing is to be said."""
+    if ctx.sent is None:
+        return None, ""
+    if i.kind == "source" and len(i.of) > 1:
+        named = any(ctx.agent_of(sid) for sid in i.of)
+        return None, (EACH_OWN if named else NO_AGENTS) if ctx.can_send else ""
+    agents = {ctx.agent_of(k) for k in i.of}
+    why = ""
+    if agents == {""}:
+        why = NO_AGENT if len({k.split("/", 1)[0] for k in i.of}) == 1 else NO_AGENTS
+    elif len(agents) > 1:
+        why = MIXED
+    why = why if ctx.can_send else ""
+    if i.kind != "group":
+        return i.send, why if i.send is None else ""
+    if why:
+        return i.send, why
+    if pairs := group_pairs(ctx, i):
+        digest = dispatch.group_occurrence(pairs)
+        if i.send is not None:  # an unsure send of them all can be asked for again
+            return replace(i.send, occurrence=digest, offer=True), ""
+        return Sent("offer", agents.pop(), occurrence=digest, offer=True), ""
+    sents = [s for s in map(ctx.sent, i.of) if s is not None]
+    if unread := next((s for s in sents if s.state == "unreadable"), None):
+        return Sent("unreadable", unread.agent, UNREADABLE), ""
+    too_many = sum(s.offer for s in sents) > dispatch.MAX_ITEMS
+    return i.send, TOO_MANY if too_many and ctx.can_send else ""
+
+
+class SendCards:
+    """The cards as ``POST /item/dispatch`` asks for them (:class:`.send_site.Cards`): worked out
+    from the hub's own state at the time of the press."""
+
+    def __init__(self, site: HudSite, document: Callable[[], Mapping[str, Any]]) -> None:
+        self.site, self.document = site, document
+
+    def _cards(self) -> tuple[Ctx, list[Item]]:
+        ctx = self.site.context(self.document())
+        return ctx, items(ctx)
+
+    def pairs(self, card: str) -> list[tuple[str, str]]:
+        ctx, cards = self._cards()
+        hit = next((c for c in cards if c.id == card), None)
+        return [] if hit is None else group_pairs(ctx, hit)
+
+    def holding(self, key: str) -> str:
+        return next((c.id for c in self._cards()[1] if key in c.of), "")
 
 
 def _with_send(ctx: Ctx, row: Mapping[str, Any], item: Item, send: Any) -> list[Item]:
@@ -874,9 +1020,10 @@ def _said_once(ctx: Ctx, rows: list[Item]) -> list[Item]:
         if len(names) < 2:  # one thing, said by two sources, is still two readings
             out.extend(group)
             continue
+        ident = item_id("group", f"{module}/{state}/{lane}/{who}/{sentence}/{do}")
         out.append(
             Item(
-                id=item_id("group", f"{module}/{state}/{lane}/{who}/{sentence}/{do}"),
+                id=ident,
                 kind="group",
                 key=f"{group[0].key}/_same",
                 state=state,
@@ -887,7 +1034,7 @@ def _said_once(ctx: Ctx, rows: list[Item]) -> list[Item]:
                 observed_at=min(i.observed_at for i in group),
                 what=group[0].what if len({i.what for i in group}) == 1 else "",
                 folded=len(group),
-                href=f"{LIST}?module={_q(module)}",
+                href=f"{LIST}?card={ident}",
                 who=who,
                 do=do,
                 of=tuple(k for i in group for k in i.of),
@@ -911,9 +1058,10 @@ def _grouped(ctx: Ctx, rows: list[Item]) -> list[Item]:
             out.extend(group)
             continue
         names = "; ".join(i.title for i in group[:GROUP_AT])
+        ident = item_id("group", "/".join(x for x in (source, state, lane, who, do) if x))
         out.append(
             Item(
-                id=item_id("group", "/".join(x for x in (source, state, lane, who, do) if x)),
+                id=ident,
                 kind="group",
                 key=f"{source}/_group/{state}",
                 state=state,
@@ -924,7 +1072,7 @@ def _grouped(ctx: Ctx, rows: list[Item]) -> list[Item]:
                 observed_at=min(i.observed_at for i in group),
                 what=group[0].what,
                 folded=len(group),
-                href=f"{LIST}?source={_q(source)}",
+                href=f"{LIST}?card={ident}",
                 who=who,
                 do=do,
                 of=tuple(k for i in group for k in i.of),
@@ -1176,6 +1324,7 @@ class HudSite:
             waiting=W.waiting_words(count) if self.waiting is not None else None,
             waiting_count=count,
             sent=self.sender.look(now, user) if self.sender is not None else None,
+            can_send=self.sender is not None and self.sender.ready(),
         )
 
     # -- the home page ----------------------------------------------------
@@ -1269,9 +1418,7 @@ class HudSite:
         hidden = list(shown.hidden.values()) if shown is not None else []
 
         def forms(i: Item) -> str:
-            step = ""
-            if may_send and i.lane == "now" and i.kind == "status" and i.send and i.send.offer:
-                step = f"<p>{_step_link(ctx.readings[i.key])}</p>"
+            step = self._card_step(i, ctx) if may_send else ""
             return step + self._dismiss_form(i, facts, shown, actor)
 
         rail = "".join(
@@ -1497,6 +1644,8 @@ class HudSite:
         if i.href:
             said = f"see all {i.folded}" if i.kind == "group" else "see the sources list"
             links.append((said, i.href))
+        if i.kind == "source":
+            links.append(("details", f"{LIST}?card={i.id}"))
         r = ctx.readings.get(i.key) if i.kind == "status" else None
         if r is not None:
             when = " \u00b7 ".join(x for x in (ctx.when(r), ctx.where(r)) if x)
@@ -1527,6 +1676,22 @@ class HudSite:
             f'{who}<div class="meta">{esc(w.when)}{read}</div>{trend}{more}'
             f"<details><summary>about this reading</summary>{about}id <code>{esc(i.id)}</code></details>{form}</div>"
         )
+
+    @staticmethod
+    def _card_step(i: Item, ctx: Ctx) -> str:
+        """On a card, for a person who may send: the way to the confirm step, or why there is
+        none."""
+        sent, why = card_send(ctx, i)
+        said = ""
+        if sent is not None and sent.said and i.send is None:
+            said = f"<p><b>{esc(sent.said)}</b></p>"
+        if sent is None or not sent.offer:
+            return said + (f'<p class="muted">{esc(why)}</p>' if why else "")
+        if i.kind == "status":
+            return f"{said}<p>{_step_link(ctx.readings[i.key])}</p>"
+        opens = i.of[0] if i.kind == "source" else "1"
+        href = f"{LIST}?card={i.id}&send={_q(opens)}"
+        return f'{said}<p><a class="btn" href="{esc(href)}">Send an agent</a></p>'
 
     def _running(self, ctx: Ctx, lines: Sequence[tuple[str, str, list[Group]]]) -> str:
         rows = running(ctx.obs)
@@ -1666,11 +1831,13 @@ class HudSite:
         ctx = self._context(doc, user)
         menu = self._menu(doc)
         q = _params(query)
+        sender_of = user if may_send else ""
         if q.get("item") and q.get("source") in self.specs:
-            sender_of = user if may_send else ""
             return self._one(ctx, menu, q["source"], q["item"], q, sender_of, actor)
+        if "card" in q:
+            return self._card_page(ctx, q, sender_of, actor)
         title, g, its, tile = self._resolve(q, ctx, doc, menu)
-        head = f'<div class="hlist"><h2>{esc(title)}</h2>'
+        head = f'<div class="hlist"><h2>{esc(title)}</h2>{self._flash(ctx, q)}'
         facts, shown = self._dismissals(ctx, actor)
         hidden = shown.hidden if shown is not None else {}
         if shown is not None and shown.error:
@@ -1684,7 +1851,13 @@ class HudSite:
             its = ctx.with_sends(its)
             body = (
                 "".join(
-                    self._card(i, ctx.now, ctx, self._dismiss_form(i, facts, shown, actor))
+                    self._card(
+                        i,
+                        ctx.now,
+                        ctx,
+                        (self._card_step(i, ctx) if sender_of else "")
+                        + self._dismiss_form(i, facts, shown, actor),
+                    )
                     for i in its[:LIST_CAP]
                 )
                 or '<p class="calm">Nothing here.</p>'
@@ -1752,6 +1925,9 @@ class HudSite:
                 f'<p class="calm">{esc(ctx.source_title(sid))} (source <code>{esc(sid)}</code>): '
                 f"{esc(said)}.</p>"
             )
+            if sender_of:
+                here = f"{LIST}?source={_q(sid)}"
+                out.append(self._source_send(ctx, sid, q, sender_of, here))
         out.append("</div>")
         return "".join(out)
 
@@ -1799,33 +1975,112 @@ class HudSite:
         it: a link that opens the step, then a form that does it.  No script."""
         sent = ctx.sent(r.key) if ctx.sent else None
         if sent is None:
+            named = ctx.agent_of(r.key)
+            if sender_of and ctx.can_send and not named and r.state != "ok":
+                return f'<p class="muted">{esc(NO_AGENT)}</p>'
             return ""
-        out = []
-        if sent.said:
-            out.append(f'<p role="status"><b>{esc(sent.said)}</b>{_request_link(sent)}</p>')
-            out.append(_found_html(self.sender.found(sent, ctx.now), ctx.now))
+        out = self._sent_html(ctx, sent)
         if sent.offer and sender_of:
             here = reading_href(r)
-            if q.get("send") != "1":
-                out.append(f"<p>{_step_link(r)}</p>")
-            else:
-                token = self.sender.token(r.key, sent.occurrence, sender_of)
-                hidden = "".join(
-                    f'<input type="hidden" name="{n}" value="{esc(v)}">'
-                    for n, v in (
-                        ("token", token),
-                        ("item", r.key),
-                        ("occurrence", sent.occurrence),
+            opened = q.get("send") == "1"
+            out += self._send_box(sent, r.key, sender_of, opened, here, f"{here}&send=1")
+        return out
+
+    def _sent_html(self, ctx: Ctx, sent: Any) -> str:
+        """The sentence of a send and what the agent found."""
+        if not sent.said:
+            return ""
+        said = f'<p role="status"><b>{esc(sent.said)}</b>{_request_link(sent)}</p>'
+        return said + _found_html(self.sender.found(sent, ctx.now), ctx.now)
+
+    def _send_box(
+        self, sent: Any, item: str, sender_of: str, opened: bool, here: str, opens: str
+    ) -> str:
+        """The link to the confirm step at ``opens``, or (``opened``) its form.  ``item``: what
+        the form names, a reading, a source that cannot be read, or a card of several."""
+        if not opened:
+            return f'<p><a class="btn" href="{esc(opens)}">Send an agent</a></p>'
+        token = self.sender.token(item, sent.occurrence, sender_of)
+        hidden = "".join(
+            f'<input type="hidden" name="{n}" value="{esc(v)}">'
+            for n, v in (("token", token), ("item", item), ("occurrence", sent.occurrence))
+        )
+        return (
+            f'<form method="post" action="{door.DISPATCH}" class="hcard">{hidden}'
+            f"<b>Send an agent</b><p>{esc(confirm_words(sent.agent, self.sender.max_per_hour))}</p>"
+            "<p><label>Anything it should know? You can leave it empty.<br>"
+            f'<input type="text" name="note" maxlength="{MAX_NOTE}"></label></p>'
+            f'<p><button type="submit" class="btn">Send {esc(sent.agent)}</button> '
+            f'<a href="{esc(here)}">Cancel</a></p></form>'
+        )
+
+    def _source_send(
+        self, ctx: Ctx, sid: str, q: Mapping[str, str], sender_of: str, here: str
+    ) -> str:
+        """The send box of a source that cannot be read, on a page a person who may send looks
+        at."""
+        key = f"{sid}/_source"
+        sent = ctx.sent(key) if ctx.sent else None
+        if sent is None:
+            if ctx.can_send and not ctx.agent_of(sid):
+                return f'<p class="muted">{esc(NO_AGENT)}</p>'
+            return ""
+        out = self._sent_html(ctx, sent)
+        if sent.offer:
+            opens = f"{here}&send={_q(sid)}"
+            out += self._send_box(sent, key, sender_of, q.get("send") == sid, here, opens)
+        return out
+
+    @staticmethod
+    def _flash(ctx: Ctx, q: Mapping[str, str]) -> str:
+        """A sender's code from the address: one of its own sentences, or nothing."""
+        said = said_of(q.get("said", "")) if ctx.sent else ""
+        return f'<p class="calm" role="status">{esc(said)}</p>' if said else ""
+
+    def _card_page(self, ctx: Ctx, q: Mapping[str, str], sender_of: str, actor: str | None) -> str:
+        """The page of one card: what it stands for, one line each, and the way to send."""
+        flash = self._flash(ctx, q)
+        card = next((i for i in items(ctx) if i.id == q["card"]), None)
+        if card is None:
+            return (
+                f'<div class="hlist"><h2>Card</h2>{flash}<p class="calm">{esc(GONE_CARD)}</p>'
+                '<p><a href="/">The home page</a></p></div>'
+            )
+        facts, shown = self._dismissals(ctx, actor)
+        if shown is not None:
+            (card,) = ctx.with_sends([card])
+        form = self._dismiss_form(card, facts, shown, actor)
+        out = [f'<div class="hlist"><h2>{esc(card.title)}</h2>{flash}']
+        out.append(self._card(card, ctx.now, ctx, form))
+        here = f"{LIST}?card={card.id}"
+        if card.kind == "source":
+            for sid in card.of:
+                s = next(x for x in ctx.sources if x["id"] == sid)
+                if len(card.of) > 1:
+                    one = _one_source(ctx, sid, s, 0)
+                    out.append(
+                        f'<h3><a href="{LIST}?source={_q(sid)}">{esc(one.title)}</a></h3>'
+                        f"<p>{state_html(one.state)} {esc(one.sentence)}</p>"
                     )
-                )
-                out.append(
-                    f'<form method="post" action="{door.DISPATCH}" class="hcard">{hidden}'
-                    f"<b>Send an agent</b><p>{esc(confirm_words(sent.agent, self.sender.max_per_hour))}</p>"
-                    "<p><label>Anything it should know? You can leave it empty.<br>"
-                    f'<input type="text" name="note" maxlength="{MAX_NOTE}"></label></p>'
-                    f'<p><button type="submit" class="btn">Send {esc(sent.agent)}</button> '
-                    f'<a href="{esc(here)}">Cancel</a></p></form>'
-                )
+                if sender_of:
+                    out.append(self._source_send(ctx, sid, q, sender_of, here))
+        else:
+            sent, why = card_send(ctx, card)
+            if sent is not None and card.kind == "group":
+                out.append(_found_html(self.sender.found(sent, ctx.now), ctx.now))
+            if sender_of and sent is not None and sent.offer:
+                item = card.id if card.kind == "group" else card.key
+                opened = q.get("send") == "1"
+                out.append(self._send_box(sent, item, sender_of, opened, here, f"{here}&send=1"))
+            elif sender_of and why:
+                out.append(f'<p class="muted">{esc(why)}</p>')
+            readings = [ctx.readings[k] for k in dict.fromkeys(card.of) if k in ctx.readings]
+            ctx.load_history([r.key for r in readings[:LIST_CAP]])
+            mixed = len({r.source for r in readings}) > 1
+            out.extend(self._row(r, ctx, mixed) for r in readings[:LIST_CAP])
+            if len(readings) > LIST_CAP:
+                out.append(f'<p class="muted">{len(readings) - LIST_CAP} more are not drawn.</p>')
+        out.append("</div>")
         return "".join(out)
 
     def _on_reading(self, facts: Any, shown: Any, actor: str | None, r: Reading) -> str:
@@ -1857,9 +2112,7 @@ class HudSite:
     ) -> str:
         """The page of one reading: what it is, when, where, what to do, and the raw text last."""
         q = q or {}
-        # a sender's code from the address: one of its own sentences, or nothing
-        flash = said_of(q.get("said", "")) if ctx.sent else ""
-        flash = f'<p class="calm" role="status">{esc(flash)}</p>' if flash else ""
+        flash = self._flash(ctx, q)
         title = ctx.source_title(sid)
         back = f'<p><a href="{LIST}?source={_q(sid)}">everything from {esc(title)}</a></p>'
         told = self._told(ctx, menu, sid, item)

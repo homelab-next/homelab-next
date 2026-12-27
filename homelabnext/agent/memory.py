@@ -180,6 +180,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import fnmatch
+import functools
 import hashlib
 import json
 import logging
@@ -330,8 +331,15 @@ _SHAPES = tuple(
         ("vault-blob", shapes.VAULT_BLOB),
     )
 )
-#: the property names a report defines: the only ones echoed in a refusal's path
-_KNOWN = schema_property_names("agent", "report_result")
+
+
+@functools.lru_cache(maxsize=1)
+def _known() -> frozenset[str]:
+    """The property names a report defines, the only ones echoed in a refusal's path. Read when it
+    is first asked for: importing this module reads no schema."""
+    return schema_property_names("agent", "report_result")
+
+
 #: a name safe to echo in a message once it has passed the screen
 _SHOWN = re.compile(r"[a-z_][a-z0-9_:-]{0,63}")
 
@@ -1099,7 +1107,7 @@ def secret_problems(doc: Any, root: str = "") -> list[str]:
                     problems.append(
                         f"{path or '$'}: property #{i} name holds a secret ({', '.join(types)})"
                     )
-                part = k if isinstance(k, str) and k in _KNOWN and not types else f"#{i}"
+                part = k if isinstance(k, str) and k in _known() and not types else f"#{i}"
                 walk(v, at(path, part))
         elif isinstance(node, (list, tuple)):
             for i, v in enumerate(node):

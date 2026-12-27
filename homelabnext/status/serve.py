@@ -623,7 +623,13 @@ def make_server(
 
         writers[door.NOTIFY] = (lambda *a: settings.refuse(*a), notify)
     if sender is not None:
-        writers[door.DISPATCH] = (sender.refuse, sender.write)
+        from .hud import SendCards
+
+        def dispatch_item(client: str | None, headers: Any, read: Callable[[int], bytes]) -> Any:
+            cards = SendCards(hud, document) if hud is not None else None
+            return sender.write(client, headers, read, cards)
+
+        writers[door.DISPATCH] = (sender.refuse, dispatch_item)
     if not set(writers) <= set(door.WRITES):
         raise ValueError("a write outside the closed list (door.WRITES)")
 

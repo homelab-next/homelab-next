@@ -853,6 +853,41 @@
             }
           }
         },
+        "send_why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why there is no Send an agent here, for a person who may send; absent: nothing to say."
+        },
+        "found": {
+          "$ref": "#/$defs/found"
+        },
+        "members": {
+          "type": "array",
+          "description": "On a card of several readings or of sources that cannot be read: what it stands for, one line each. Absent on the card of one reading.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reading", "name", "state", "tag", "sentence"],
+            "properties": {
+              "reading": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["source", "item"],
+                "properties": {
+                  "source": {"type": "string", "minLength": 1},
+                  "item": {"type": "string", "minLength": 1}
+                }
+              },
+              "name": {"type": "string", "minLength": 1},
+              "state": {"enum": ["ok", "warn", "fail", "unknown", "stale"]},
+              "tag": {"type": "string", "minLength": 1},
+              "sentence": {"type": "string"},
+              "send": {"$ref": "#/$defs/send"},
+              "send_why": {"type": "string", "minLength": 1},
+              "found": {"$ref": "#/$defs/found"}
+            }
+          }
+        },
         "send": {
           "$ref": "#/$defs/send"
         },
@@ -1018,6 +1053,54 @@
               "$ref": "#/$defs/trend"
             }
           ]
+        }
+      }
+    },
+    "found": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "said",
+        "run",
+        "title",
+        "text",
+        "written"
+      ],
+      "description": "What the sent agent found in the run that send speaks of. The key is absent when the hub has nothing to say of an answer: it gets none, or the agent is still at work.",
+      "properties": {
+        "said": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The hub's own words: whose words the answer is, or why there is none."
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The run whose answer this is."
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The agent's own summary: text, never a link or an instruction. null: there is no answer to show, and said says why."
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The rest of what the agent wrote, as text."
+        },
+        "written": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "When the agent wrote it."
         }
       }
     },

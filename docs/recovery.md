@@ -65,10 +65,29 @@ hnx recovery ups plan --registry services.yml --guests guests --site site.yml \
 **Order.** Hosts stop in reverse start order: what starts first stops last. Hosts that start
 together form a wave, and each wave waits for the one before. The host that runs the UPS's
 monitor is last, and waits (at most 5 minutes) for the others to leave its upsd. On each host:
-first the stop file of every fleet-stop point on it (the controller and the gateway have one; the plan does not find a gateway's by itself, so name its
-host with `--stop-point`; a
-controller in a VM gets a runner there that writes the file and nothing else), then its guests,
+first the stop file of every fleet-stop point on it (see below),
+then its guests,
 which the hypervisor stops in the reverse of their start order, then itself.
+
+**Stop files.** The controller, the gateway and the broker each have one. The plan finds them in
+the registry: a row says where with `fleet_stop_dir`, the directory its role's
+`*_fleet_stop_dir` setting names (empty: the stop is off), and the three roles refuse a setting
+that disagrees with the row. A point in a VM or container gets a runner there that writes the
+file and nothing else.
+
+```yaml
+inference:                    # the gateway's row
+  capability: inference
+  host: apps-a
+  fleet_stop_dir: /etc/hnx-fleet-stop
+```
+
+A controller row without the field is taken to use the default, `/etc/hnx-fleet-stop`; where its
+stop is off, write `fleet_stop_dir: ""` on the row, or the plan counts on a stop nobody reads. A gateway
+or broker row without it is not placed (an `inference` row may be a model server): the plan names
+the service and what to add. A broker or gateway with no registry row is not seen at all.
+`--stop-point MACHINE=PATH` (the file, not the directory) replaces everything the registry places
+on that machine, and the plan names what it replaced.
 
 **Never planned**, and named in the output: a machine no UPS feeds, a network device, a
 machine on a UPS that is not read through NUT, and a machine fed by two UPSes.

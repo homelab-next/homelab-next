@@ -79,7 +79,7 @@ _B64 = re.compile(r"[A-Za-z0-9_-]+")
 _SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 # no pattern admits a character JSON escapes, in any implementation
 #: the longest value of a text claim (with _wrap_up.MAX_CHARS they keep a token within its limit);
-#: key_alias as in the gateway's own config (schemas/platform/gateway_config.schema.json)
+#: key_alias as long as the gateway's own config allows one
 _CLAIM_CHARS = {"aud": 128, "kid": 64, "run_id": 128, "profile": 128, "key_alias": 64}
 _CLAIM_PATTERNS = {
     "aud": re.compile(rf"svc:{_SLUG}"),

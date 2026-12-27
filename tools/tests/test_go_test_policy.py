@@ -485,6 +485,7 @@ def test_discovery_gates_the_go_job_and_one_check_sums_it_up():
         "go",
         "gateway-conformance",
         "orchestration-conformance",
+        "fleet-stop-drill",
     ]
     assert ok["if"] == "always() && needs.lane.outputs.proven != 'true'"
     (verdict,) = ok["steps"]
