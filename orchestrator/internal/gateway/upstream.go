@@ -75,6 +75,10 @@ type result struct {
 	lengthStop  string // the usage record's length_stop
 	budget      *int   // the thinking budget the attempt was sent with (budget.go)
 	toolCalls   int    // the tool calls the reply emitted (toolcalls.go)
+	// wrongModel: the reply named another model than the deployment's (replymodel.go);
+	// foundModel is what it named, for the log only
+	wrongModel bool
+	foundModel string
 }
 
 func failed(format string, a ...any) result { return result{reason: fmt.Sprintf(format, a...)} }
@@ -196,7 +200,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 	case cl.stream && isSSE && d.Protocol == "anthropic":
 		return s.relayAnthropicStream(w, resp, cl, at, s.secrets.upstreamKey(d))
 	case cl.stream && isSSE:
-		return s.relayOpenAIStream(w, resp, cl, at, s.secrets.upstreamKey(d))
+		return s.relayOpenAIStream(w, resp, cl, d, at, s.secrets.upstreamKey(d))
 	case isSSE:
 		return failed("an event stream answered a request that did not ask for one")
 	case cl.stream:
@@ -223,7 +227,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, cl *call, d *De
 	if cl.kind == "decision" {
 		return relayDecisionReply(w, data, cl)
 	}
-	return relayOpenAIReply(w, data, cl)
+	return relayOpenAIReply(w, data, cl, d)
 }
 
 func (s *Server) setUpstreamHeaders(req *http.Request, d *Deployment, stream bool) {
@@ -287,11 +291,17 @@ func mustJSON(v any) []byte {
 
 // relayOpenAIReply returns an OpenAI-compatible JSON reply with model set to the role alias. The
 // reply is not decoded and re-encoded: its top-level model values are located and the reply is
-// written around them, so it is held in memory once.
-func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
+// written around them, so it is held in memory once. With d.CheckReplyModel a reply that names
+// another model is not relayed.
+func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call, d *Deployment) result {
 	vals, open, ok := topLevel(data, "model", "usage", "choices")
 	if !ok {
 		return failed("the reply is not a JSON object")
+	}
+	if d.CheckReplyModel {
+		if found, same := namesModel(data, vals["model"], d.Model); !same {
+			return wrongModel(found)
+		}
 	}
 	u, ok := openAIUsage(last(data, vals["usage"]))
 	if !ok {

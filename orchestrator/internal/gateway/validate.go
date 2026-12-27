@@ -206,6 +206,10 @@ func validateDeployment(p *problems, r *Role, i int, d *Deployment) {
 	if d.ThinkingBudget && (d.Locality != "local" || d.Protocol != "openai") {
 		p.add("%s: thinking_budget is for a local openai deployment only", w)
 	}
+	// a decision reply names no model and an embedding reply repeats the request's
+	if d.CheckReplyModel && (d.Locality != "local" || d.Protocol != "openai" || r.Kind != "chat") {
+		p.add("%s: check_reply_model is for a local openai deployment of a chat role only", w)
+	}
 	if d.Locality == "cloud" && !r.LeavesLab {
 		p.add("%s: a cloud deployment on a role with leaves_lab false", w)
 	}

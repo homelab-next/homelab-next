@@ -326,6 +326,14 @@ def test_backend_absent_is_the_gateways_typed_answer_and_nothing_else():
     assert not list(validator("runner", "usage_record.schema.json").iter_errors(signal))
 
 
+def test_a_wrong_model_is_a_failed_turn_and_no_absent_backend():
+    """Waiting does not cure a wrong setting: neither the signal nor the outage's exit status."""
+    events = [_err(502), _code("upstream_wrong_model", 502), _turn("error", False)]
+    assert not body.backend_absent(events)
+    assert body.conclude(2, events, 1, "local-abc", False)[1] == body.EXIT_REPORTED
+    assert body.EXIT_CLASSES[body.EXIT_REPORTED] == "TurnFailed"
+
+
 # ------------------------------------------------------------------------------ the refusals
 def _run_body(
     tmp_path,
