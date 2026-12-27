@@ -52,8 +52,13 @@ from homelabnext.registry.model import load  # noqa: E402
 
 ROW = "lake-catalog"
 EXPORT_RUNNER = ROOT / "ansible/roles/compose_app/files/hnx-export-run.py"
+#: the query engine's port in the drill instance (config/drill), published by nothing
+QUERY_PORT = 18080
 #: the drill instance: the catalog by its service name, the query engine over loopback
-ENDPOINTS = {"lake-catalog": "http://drill-catalog:8181", "lake-query": "http://127.0.0.1:8080"}
+ENDPOINTS = {
+    "lake-catalog": "http://drill-catalog:8181",  # no-raw-endpoint: allow the drill's own service
+    "lake-query": f"http://127.0.0.1:{QUERY_PORT}",  # no-raw-endpoint: allow the drill's loopback
+}
 #: the stack's service that writes the database, stopped while it is dumped
 WRITER = "lake-catalog"
 
@@ -212,7 +217,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         record = service_drill.run(
             registry.services[ROW].recovery or {},
-            render=lambda: drill_target.render(registry, ROW, target, ENDPOINTS, site=None),
+            render=lambda: drill_target.render(
+                registry,
+                ROW,
+                target,
+                ENDPOINTS,
+                site=None,
+                drill_ports=frozenset({QUERY_PORT}),
+                published=drill_target.published_ports(HERE / "docker-compose.yml"),
+            ),
             dumps_of=stack.dump,
             instance=Instance(a.compose, stack, work),
             clock=time.monotonic,

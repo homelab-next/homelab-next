@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..state import atomic_write_text
+from ..state import atomic_write_text, file_lock
 from . import dumps
 from .drill_target import Refused, Rendered
 from .drills import _FMT, parse_duration
@@ -256,23 +256,25 @@ def save(path: Path, row: str, record: Mapping[str, Any]) -> None:
     """Put ``record`` at ``services.<row>.service`` of the drill records file, keeping every other
     mapping and the last verified time of a row that now fails.  An export record the image drill
     keeps under the same name stays beside it.  A file that is not a records file is left alone."""
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        doc = {}
-    if not isinstance(doc, dict):
-        raise ValueError(f"{path}: not a drill records file")
-    services = doc.setdefault("services", {})
-    guests = doc.setdefault("guests", {})
-    if not isinstance(services, dict) or not isinstance(guests, dict):
-        raise ValueError(f"{path}: not a drill records file")
-    entry = services.get(row, {})
-    if not isinstance(entry, dict):
-        raise ValueError(f"{path}: the record of {row} is not a mapping")
-    previous = entry.get("service")
-    merged = dict(record)
-    if isinstance(previous, dict) and "last_verified" in previous:
-        merged.setdefault("last_verified", previous["last_verified"])
-    services[row] = {**entry, "service": merged}
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    # held from the read to the replace: a writer beside this one would otherwise lose a record
+    with file_lock(path.with_name(f"{path.name}.lock"), timeout=60):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            doc = {}
+        if not isinstance(doc, dict):
+            raise ValueError(f"{path}: not a drill records file")
+        services = doc.setdefault("services", {})
+        guests = doc.setdefault("guests", {})
+        if not isinstance(services, dict) or not isinstance(guests, dict):
+            raise ValueError(f"{path}: not a drill records file")
+        entry = services.get(row, {})
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path}: the record of {row} is not a mapping")
+        previous = entry.get("service")
+        merged = dict(record)
+        if isinstance(previous, dict) and "last_verified" in previous:
+            merged.setdefault("last_verified", previous["last_verified"])
+        services[row] = {**entry, "service": merged}
+        atomic_write_text(path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
