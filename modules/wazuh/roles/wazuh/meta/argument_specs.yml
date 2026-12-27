@@ -186,6 +186,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -463,6 +468,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -740,6 +750,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -1016,6 +1031,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -1292,6 +1312,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -1568,6 +1593,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or
@@ -1848,6 +1878,11 @@ argument_specs:
         description: 'Absolute folder paths every Windows agent of the group default watches in real time in
           addition (the manager''s shared agent.conf); empty: none.'
         default: []
+      wazuh_windows_agent_buffer:
+        type: dict
+        description: 'Event buffer of every Windows agent of the group default (the manager''s shared
+          agent.conf): queue_size 1 to 100000, events_per_second 1 to 1000; empty: not set.'
+        default: {}
       wazuh_syslog_allowed_ips:
         type: list
         description: 'Sources the manager''s syslog input accepts, as it sees them (IPv4 addresses or

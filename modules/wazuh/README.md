@@ -84,8 +84,8 @@ not list a channel the agents read already). The role writes them into the manag
 after its `verify-agent-conf` accepts the file, without a restart of the manager. A changed shared file goes to
 EVERY agent of the group, Linux ones too (one `merged.mg` per group), and each of them restarts itself once;
 only the Windows agents read the channels. A shared file written by hand (anything beyond the product's empty
-form, a comment of your own included) is left alone while this list and the next one are empty and refused
-otherwise.
+form, a comment of your own included) is left alone while this list and the two settings below are empty and
+refused otherwise.
 
 ### Windows watched folders
 
@@ -104,6 +104,29 @@ reports it at once instead of at the next scan. The rule that reads it is the si
 - At most 16 folders, each written like the example (drive letter, then folder names), 200 characters at most,
   printable ASCII. Refused: a bare drive, `*`, `?`, `%VARIABLE%`, `..`, `/`, quotes, `<`, `>`, `&`, a comma, a
   trailing backslash and the same folder twice.
+
+### Windows agent event buffer
+
+**This setting too reaches EVERY Windows agent of the group `default`, not one machine.**
+`wazuh_windows_agent_buffer` (default `{}`: nothing is written) sets the agent's event buffer, for example
+`{queue_size: 50000, events_per_second: 1000}`. The use: a burst, such as a vulnerability scan of a
+workstation, fills the packaged buffer (5000 events, 500 a second); a full buffer drops events and raises the
+flooding alerts.
+
+- `queue_size` is 1 to 100000 (product default 5000), `events_per_second` 1 to 1000 (product default 500). A
+  key left out is not written, and the agent keeps what it has. The agent raises a rate below its internal
+  option `agent.min_eps` (default 50) to that value.
+- The role writes a `<client_buffer>` with `<disabled>no</disabled>` into the same `shared/default/agent.conf`,
+  under the same rules as the channels. It overrides the agent's own `ossec.conf`, so a buffer somebody
+  disabled there is enabled again.
+- A changed file goes to every agent of the group, and each of them restarts itself once. An agent with
+  `agent.remote_conf=0` in its `local_internal_options.conf` ignores the shared file.
+- A higher rate lets every Windows agent send the manager more events at the same moment: size the manager for
+  that. The product warns that a disabled buffer can overwhelm the manager and the network.
+- The product's pages:
+  [client_buffer](https://documentation.wazuh.com/4.14/user-manual/reference/ossec-conf/client-buffer.html),
+  [anti-flooding](https://documentation.wazuh.com/4.14/user-manual/agent/agent-management/antiflooding.html),
+  [agent.conf](https://documentation.wazuh.com/4.14/user-manual/reference/centralized-configuration.html).
 
 ### The alert webhook
 
