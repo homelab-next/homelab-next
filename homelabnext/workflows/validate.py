@@ -30,14 +30,16 @@ Rules (each problem is reported as ``<path>: <rule>: <detail>``):
 ``round-trip``           running the fixture event through the offline runner produces exactly
                          the expected action calls (action, target, params, result; reason and
                          step when given), in order, and the expected trigger verdict (R-07).
-``risky-untested``       every risky action step executes, under approval, in some fixture (R-04).
+``risky-untested``       every risky action step executes, under approval, in some fixture (R-04);
+                         one with ``on_hold: drop`` can never run under an approval and needs none.
 ``approval-binding``     for each such fixture, the same run without the approval holds the
                          action, and the same run with the action's payload altered after
                          approval does not execute it (R-04).
 ``deploy``               the deploy manifest is valid and tracked; every pin names a pack that
                          validates cleanly, once, with exactly that pack's digest (R-01), and
                          that can run (:func:`deployable_problems`): every broker action it calls
-                         has its handler in the tree, pinned by a ``<handler>.handler.json``,
+                         has its handler in the tree, pinned by a ``<handler>.handler.json``
+                         (a lane write is the broker's own code and has none),
                          and an event-triggered pack pins its producer (``$event.source``
                          ``equals`` one logical id).  The orchestrator adapter's render refuses
                          the same two, with its own handler and producer checks.
@@ -72,6 +74,7 @@ from .runner import (
     ExecutorFactory,
     RunResult,
     action_entry,
+    drops,
     is_risky,
     pinned_sources,
     ref_root,
@@ -350,7 +353,7 @@ def _fixtures(doc, manifest, uni: Universe, executor_factory) -> list[tuple[str,
             if call.result == "executed" and is_risky(manifest, call.action):
                 executed_under_approval.setdefault(call.step, []).append(fx)
     for step in doc["steps"]:
-        if step["kind"] != "action" or not is_risky(manifest, step["action"]):
+        if step["kind"] != "action" or drops(step) or not is_risky(manifest, step["action"]):
             continue
         fxs = executed_under_approval.get(step["id"], [])
         if not fxs:
@@ -481,9 +484,13 @@ def validate_repo(
 
 def handler_problem(root: Path, manifest_rel: str, handler: str) -> str | None:
     """Why ``handler`` (relative to the manifest's directory) is not in the tree, pinned: the file
-    and a ``<stem>.handler.json`` beside it whose ``handler_digest`` is the file's."""
+    and a ``<stem>.handler.json`` beside it whose ``handler_digest`` is the file's.  A lane write
+    has no handler file: the broker's own code runs it, in a lane the manifest declares."""
     from homelabnext.broker.execute import file_digest
+    from homelabnext.broker.lanes import LANE_HANDLER
 
+    if handler == LANE_HANDLER:
+        return None
     base = (root / manifest_rel).parent
     path = base / handler
     if not path.resolve().is_relative_to(root.resolve()) or not path.is_file():

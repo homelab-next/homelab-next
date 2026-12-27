@@ -384,6 +384,59 @@ groups:
 {% raw %}
           summary: "{{ $labels.instance }} indicator ingest: no finished run in two days, or no metrics at all (the unit's journal; node_exporter's textfile directory)"
 {% endraw %}
+{% if prometheus_alert_broker_gate != 'off' %}
+  # The broker's risk gate (README "The broker's risk gate"): is it really in the way?  The gauges come from the
+  # broker's own audit trail (hnx broker gate metrics).  A verdict of a set that is too old is the stale rule's.
+  - name: hnx-broker-gate
+    rules:
+      - alert: BrokerGateMetricsMissing
+        expr: time() - hnx_broker_gate_export_timestamp_seconds > 1200 or absent(hnx_broker_gate_export_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} broker: nothing has measured the risk gate for 20 minutes (hnx-broker-gate-metrics.timer; node_exporter's textfile directory)"
+{% endraw %}
+      - alert: BrokerGateCanaryStale
+        expr: time() - hnx_broker_gate_canary_set_timestamp_seconds > 2700
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} broker: no full set of test actions reached the risk gate in 45 minutes (rule G01, the automation service or its way to the broker; hnx broker gate status)"
+{% endraw %}
+      - alert: BrokerGateNotWired
+        expr: hnx_broker_gate_wired == 0 and time() - hnx_broker_gate_canary_set_timestamp_seconds <= 2700
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} broker: the risk gate did not judge its test actions as the site's policy says (hnx broker gate status names which)"
+{% endraw %}
+{% if prometheus_alert_broker_gate == 'enforcing' %}
+      - alert: BrokerGateNotEnforcing
+        expr: hnx_broker_gate_enforcing == 0 and time() - hnx_broker_gate_canary_set_timestamp_seconds <= 2700
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} broker: a test action got the wrong answer, so the risk gate may let through what it should hold (hnx broker gate status names which)"
+{% endraw %}
+      - alert: BrokerGateModeNotEnforce
+        expr: hnx_broker_gate_mode != 2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+{% raw %}
+          summary: "{{ $labels.instance }} broker: the risk gate last judged in mode {{ $value }}, not 2 (0 none, 1 shadow, 2 enforce)"
+{% endraw %}
+{% endif %}
+{% endif %}
   # Hardware (README "Hardware alerts"): the host exporter's own temperature sensors, and the families the
   # hardware-metrics control writes (pools, the board's sensors and event log, GPUs, the hypervisor's guests).
   # A host without a family exposes nothing of it, so the rule never fires there.

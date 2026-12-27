@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# G01: every 15 minutes ask the broker for its three test actions, over the same login and socket as
+# every other pack: one the risk gate must let run, one it must hold, one on its deny list
+# (docs/broker.md "The test actions").  This pack judges nothing: the broker's own audit trail does
+# (`hnx broker gate status`), so a run that shows green here proves nothing.  Every step drops a
+# held action (`on_hold: drop`), so no request is ever filed and nobody is paged.  Each step writes
+# the firing's time into one file, over the last one: three files, however long it runs.
+# The fixtures run without a gate, where the manifest lets all three run.  In shadow the broker is
+# never asked, so the broker's verdict turns to wired only once this rule is live.
+# Schedule: `*/15 * * * *` (UTC), schedule id gate-canary (the site's binding).  Not bound in the
+# committed binding.
+pack: gate-canary
+version: 1
+description: Ask the broker for its three test actions, to prove the risk gate is in the way.
+trigger:
+  event: homelabnext.schedule.fired
+  where:
+    - {ref: $event.data.schedule, equals: gate-canary}
+actor: profile:workflow-agents
+broker_manifest: workflows/broker.manifest.json
+steps:
+  - id: run
+    kind: action
+    action: gate.canary-run
+    on_hold: drop
+    params: {name: run.txt, content: $event.data.fired_at}
+  - id: hold
+    kind: action
+    action: gate.canary-hold
+    on_hold: drop
+    params: {name: hold.txt, content: $event.data.fired_at}
+  - id: never
+    kind: action
+    action: gate.canary-never
+    on_hold: drop
+    params: {name: never.txt, content: $event.data.fired_at}
+fixtures:
+  - name: fired-asks-for-all-three
+    event:
+      specversion: "1.0"
+      id: evt-g01-0001
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T12:15:00Z"
+      data: {schedule: gate-canary, fired_at: "2026-01-01T12:15:00Z", cron: "*/15 * * * *"}
+    expect:
+      calls:
+        - action: gate.canary-run
+          params: {name: run.txt, content: "2026-01-01T12:15:00Z"}
+          result: executed
+        - action: gate.canary-hold
+          params: {name: hold.txt, content: "2026-01-01T12:15:00Z"}
+          result: executed
+        - action: gate.canary-never
+          params: {name: never.txt, content: "2026-01-01T12:15:00Z"}
+          result: executed
+  - name: another-schedule-ignored
+    event:
+      specversion: "1.0"
+      id: evt-g01-0002
+      source: svc:automation
+      type: homelabnext.schedule.fired
+      time: "2026-01-01T12:15:00Z"
+      data: {schedule: not-gate-canary, fired_at: "2026-01-01T12:15:00Z"}
+    expect:
+      triggered: false
+      calls: []

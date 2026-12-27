@@ -65,6 +65,14 @@ broker_approvals_url: ""
 broker_risk_policy: ""
 broker_risk_mode: "off"
 broker_risk_emergency_file: ""
+# Is the gate in the way (docs/broker.md "The test actions")? The host exporter's textfile directory
+# (/var/lib/homelabnext-textfile on a host with the metrics agent): a timer writes the two verdicts
+# into hnx_broker_gate.prom there. Empty (default): no timer, no page.
+broker_gate_metrics_dir: ""
+broker_gate_metrics_oncalendar: "*-*-* *:2/5:00 UTC"
+# Each run's last-run record (role last_run, docs/role-interface.md section 8).
+broker_last_run_dir: /var/lib/homelabnext/last-run
+broker_last_run_group: root
 # Notices and approval pages from serve through ntfy (docs/broker.md "Notifications from serve").
 # All empty: none, and the unit and its environment files are as they are without these settings.
 # WARNING: with a notifier, actions of the gate's tier auto_notify RUN in enforce and a notice
