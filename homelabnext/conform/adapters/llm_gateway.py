@@ -49,7 +49,7 @@ from pathlib import Path
 from homelabnext.registry.model import secret_env_name
 from homelabnext.registry.models import RoleTable
 
-from ._env import AdapterConfigError, env_secret, resolve, run_token
+from ._env import AdapterConfigError, header_secret, resolve, run_token
 from .anthropic_messages import MessagesClient
 from .openai_compat import InferenceError, OpenAICompat
 
@@ -77,7 +77,7 @@ class GatewayTarget(OpenAICompat):
         turn_model: str | None = None,
         clock: Callable[[], float] = time.time,
     ):
-        read = env_secret(key_env)
+        read = header_secret(key_env)
         super().__init__(
             base_url,
             auth=lambda: f"Bearer {read()}",
@@ -163,7 +163,7 @@ class GatewayTarget(OpenAICompat):
     def _messages(self, env: str) -> MessagesClient:
         return MessagesClient(
             self._url,
-            key=env_secret(env),
+            key=header_secret(env),
             timeout=self._timeout,
             allow_plaintext=self._plaintext,
         )
@@ -209,7 +209,7 @@ class GatewayTarget(OpenAICompat):
 
     def _keyed(self, env: str) -> OpenAICompat:
         """A client on the key held in ``env``, read at every call."""
-        read = env_secret(env)
+        read = header_secret(env)
         return OpenAICompat(
             self._url,
             auth=lambda: f"Bearer {read()}",

@@ -4,6 +4,7 @@ through, both fail directions, the latency budget, the counters and what never r
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from homelabnext.decide import ask as ask_module
 from homelabnext.decide.adapter import LOOPBACK
 from homelabnext.decide.ask import CouldNotAsk, ask_question, fast_refusal
 from homelabnext.decide.cli import main as decide_main
@@ -510,3 +512,55 @@ def test_cli_any_fault_is_exit_2_with_one_line(tmp_path, capsys, monkeypatch):
     argv = ["ask", "vault-overlap", "--input", str(src), "--base-url", URL]
     assert decide_main([*argv, "--metrics", str(tmp_path / "decide.prom")]) == 2
     assert capsys.readouterr().err == "decide ask: could not ask: KeyError\n"
+
+
+@pytest.mark.parametrize("name", ["asks.prom.lock", "asks.prom.state.json"])
+def test_a_link_among_the_counts_changes_no_other_file(tmp_path, name, monkeypatch):
+    other = tmp_path / "other"
+    other.write_text("{}", encoding="utf-8")
+    other.chmod(0o600)
+    folder = tmp_path / "counts"
+    folder.mkdir()
+    (folder / name).symlink_to(other)
+    if name.endswith("state.json"):  # put back right after the totals were written over it
+        write = ask_module.atomic_write_text
+
+        def and_link(path, text, **kw):
+            write(path, text, **kw)
+            if Path(path).name == name:
+                Path(path).unlink()
+                Path(path).symlink_to(other)
+
+        monkeypatch.setattr(ask_module, "atomic_write_text", and_link)
+    with pytest.raises(OSError):
+        ask_module.count(folder / "asks.prom", "vault-overlap", "fast", ())
+    assert stat.S_IMODE(other.stat().st_mode) == 0o600
+    assert other.read_text(encoding="utf-8") == "{}"
+
+
+def test_a_lock_somebody_holds_costs_the_count_and_not_the_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(ask_module, "LOCK_WAIT_S", 0.1)
+    prom = tmp_path / "asks.prom"
+    with open(tmp_path / "asks.prom.lock", "w", encoding="utf-8") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        started = time.monotonic()
+        out = ask_question(LIVE, STATE, base_url=URL, metrics=prom, transport=Gateway())
+    assert time.monotonic() - started < 5
+    assert (out.result, out.label, out.counted) == ("answered", DUP, False)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"label": "unrelated", "confidence": 0.1, "confidence": 0.99}',
+        '{"label": "duplicate_or_subsumes", "label": "unrelated", "confidence": 0.99}',
+    ],
+)
+def test_a_reply_that_gives_a_key_twice_does_not_count(tmp_path, content):
+    reply = 200, {"choices": [{"message": {"content": content}}]}
+    gateway = Gateway(systemone=(500, {}), completions=reply)
+    out = ask_question(
+        CLOSED, STATE, base_url=URL, metrics=tmp_path / "asks.prom", transport=gateway
+    )
+    assert out.result == "person"
+    assert [(m.tier, m.reason) for m in out.misses][-1] == ("fallback", "unusable-answer")

@@ -29,6 +29,7 @@ __all__ = [
     "AdapterConfigError",
     "env_reader",
     "env_secret",
+    "header_secret",
     "optional_credential",
     "resolve",
     "run_token",
@@ -106,6 +107,22 @@ def env_secret(var: str) -> Callable[[], str]:
     """:func:`env_reader` for one variable: a callable returning its value."""
     read = env_reader(var)
     return lambda: read()[0]
+
+
+def header_secret(var: str) -> Callable[[], str]:
+    """:func:`env_secret` for a value that goes into an HTTP header: without the white space around
+    it, and refused by name when it holds anything a header cannot, since the HTTP client's own
+    refusal quotes the value."""
+    read = env_secret(var)
+
+    def value() -> str:
+        text = read().strip()
+        if not text or any(not " " <= c <= "~" for c in text):
+            raise AdapterConfigError(f"{var} does not hold a value an HTTP header can carry")
+        return text
+
+    value()
+    return value
 
 
 def optional_credential(ref: Any, pattern: re.Pattern[str]) -> Callable[[], str] | None:

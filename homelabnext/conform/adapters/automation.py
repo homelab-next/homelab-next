@@ -24,7 +24,7 @@ from typing import Any
 
 from homelabnext._http import DEFAULT_MAX_BYTES, check_plaintext, read_bounded, safe_urlopen
 
-from ._env import env_secret, resolve
+from ._env import header_secret, resolve
 
 __all__ = ["AutomationError", "AutomationTarget", "make"]
 
@@ -117,7 +117,7 @@ def make(**config: Any) -> AutomationTarget:
     for need in ("api_key_env", "api_key_header"):
         if need not in config:
             raise ValueError(f"automation adapter: {need} is required")
-    key = env_secret(str(config["api_key_env"]))
+    key = header_secret(str(config["api_key_env"]))
     endpoint = resolve("automation", env_only=True, schemes=("http", "https"))
     return AutomationTarget(
         endpoint.url,

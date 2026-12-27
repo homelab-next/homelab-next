@@ -21,10 +21,12 @@ and only an exact label of the question is ever an answer.
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
 import re
+import stat
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping
@@ -46,6 +48,7 @@ REASONS = ("low-confidence", "error", "timeout", "unusable-label", "unusable-ans
 FALLBACK_TIMEOUT_MS = 60000
 #: an object nested deeper than this is not asked about
 MAX_DEPTH = 64
+LOCK_WAIT_S = 2.0
 SHARED_MODE = 0o660  # the lock and the totals: every user of the folder's group counts
 _TIMEOUTS = ("timeout", "TimeoutError")
 
@@ -251,11 +254,35 @@ def _totals(path: Path) -> tuple[dict[str, int], dict[str, int]]:
     return found
 
 
-def _share(path: str | Path | int, gid: int) -> None:
-    """Give a file to the folder's group, ``0660``.  Only its owner can, and need."""
+def _open_own(path: Path, flags: int) -> int:
+    """``path`` opened, or OSError when it is a link or no plain file: the folder's group can put
+    a link there, and what follows would change the mode and group of the file it names."""
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, SHARED_MODE)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        os.close(fd)
+        raise OSError(errno.EINVAL, "not a plain file with one name", str(path))
+    return fd
+
+
+def _share(fd: int, gid: int) -> None:
+    """Give an open file to the folder's group, ``0660``.  Only its owner can, and need."""
     with contextlib.suppress(PermissionError):
-        os.chown(path, -1, gid)
-        os.chmod(path, SHARED_MODE)
+        os.fchown(fd, -1, gid)
+        os.fchmod(fd, SHARED_MODE)
+
+
+def _lock(fd: int, clock: Clock = time.monotonic) -> None:
+    """The lock, or OSError after :data:`LOCK_WAIT_S`: a count is worth less than the answer the
+    caller waits for."""
+    until = clock() + LOCK_WAIT_S
+    while True:
+        try:
+            return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if clock() >= until:
+                raise
+            time.sleep(0.02)
 
 
 def count(metrics: str | Path, question: str, result: str, misses: Collection[Miss]) -> None:
@@ -264,10 +291,10 @@ def count(metrics: str | Path, question: str, result: str, misses: Collection[Mi
     prom = Path(metrics)
     state_path = prom.with_name(prom.name + ".state.json")
     gid = prom.parent.stat().st_gid
-    fd = os.open(prom.with_name(prom.name + ".lock"), os.O_RDWR | os.O_CREAT, SHARED_MODE)
+    fd = _open_own(prom.with_name(prom.name + ".lock"), os.O_RDWR | os.O_CREAT)
     try:
         _share(fd, gid)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _lock(fd)
         asks, fell = _totals(state_path)
         for r in RESULTS:  # from 0, so that a later increase is seen
             asks.setdefault(f"{question} {r}", 0)
@@ -279,7 +306,11 @@ def count(metrics: str | Path, question: str, result: str, misses: Collection[Mi
             fell[f"{question} {m.tier} {m.reason}"] += 1
         totals = json.dumps({"asks": asks, "fallthrough": fell}) + "\n"
         atomic_write_text(state_path, totals, mode=SHARED_MODE)
-        _share(state_path, gid)
+        written = _open_own(state_path, os.O_RDONLY)
+        try:
+            _share(written, gid)
+        finally:
+            os.close(written)
         atomic_write_text(prom, _render(asks, fell), mode=0o644)  # the exporter's own user reads it
     finally:
         os.close(fd)

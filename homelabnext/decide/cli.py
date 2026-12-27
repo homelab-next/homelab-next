@@ -95,7 +95,9 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     one.add_argument("--metrics", type=Path, required=True, help="the .prom file of the counts")
     one.add_argument("--usable", action="append", help="a label you can act on; default: all")
     one.add_argument("--report", type=Path, help="an eval report; a failed one bars the fast role")
-    one.add_argument("--fallback-timeout-ms", type=int, help="default: the question's budget")
+    one.add_argument(
+        "--fallback-timeout-ms", type=int, help="default: the question's own, else 60000"
+    )
     one.add_argument("--dir", type=Path, default=None, help="registry directory")
     one.add_argument("--key-env", default="HNX_DECIDE_KEY", help="env var holding the caller key")
     one.add_argument("--key-file", type=Path, help="file whose first line is the caller key")

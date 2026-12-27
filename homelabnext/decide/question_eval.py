@@ -67,11 +67,18 @@ def _stated(v: Any) -> bool:
 _FENCE = re.compile(r"```(?:json)?[ \t]*\n(.*)\n[ \t]*```", re.S)
 
 
+def _no_twice(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("a key is given twice")
+    return obj
+
+
 def _whole_object(text: str, label: str) -> bool:
     text = text.strip()
     fenced = _FENCE.fullmatch(text)
     try:
-        obj = json.loads(fenced.group(1) if fenced else text)
+        obj = json.loads(fenced.group(1) if fenced else text, object_pairs_hook=_no_twice)
     except (ValueError, RecursionError):
         return False
     return (

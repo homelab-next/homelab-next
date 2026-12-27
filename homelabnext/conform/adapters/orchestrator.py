@@ -83,7 +83,7 @@ from typing import Any
 
 from homelabnext._http import read_bounded, safe_opener, send_json
 
-from ._env import AdapterConfigError, env_secret, resolve, run_token
+from ._env import AdapterConfigError, header_secret, resolve, run_token
 
 __all__ = ["JOB_MARKER", "Controller", "encode_job", "make"]
 
@@ -600,7 +600,7 @@ def make(
     ep = resolve(capability, env_only=True, schemes=("http", "https"))
     subject = Controller(
         ep.url, profiles_dir=directory, priority=priority, poll=poll, wait_floor=wait_floor,
-        token=None if token_env is None else env_secret(token_env),
+        token=None if token_env is None else header_secret(token_env),
     )  # fmt: skip
     if fault_injection:
         pid_dir, raw = os.environ.get(PID_DIR_ENV), os.environ.get(RESTART_ENV)
