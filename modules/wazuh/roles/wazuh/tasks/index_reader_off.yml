@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+# A reader that is switched off stops before anything else of the stack changes, so that a manager that writes
+# alerts.json itself never has a second writer beside it. Its position and the two files stay. The indexer account
+# goes later (index_reader.yml). On a host that never had a reader, nothing here does anything.
+- name: Look for an index reader
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ wazuh_unit_dir }}/hnx-wazuh-index-reader.service"
+    - "{{ wazuh_index_reader_state_dir }}"
+  register: wazuh_index_reader_there
+
+- name: Stop the reader and hand its files back
+  # the state directory is root's once this ran: the manager's folders are touched after a reader only, and once
+  when: >-
+    wazuh_index_reader_there.results[0].stat.exists or
+    (wazuh_index_reader_there.results[1].stat.exists and wazuh_index_reader_there.results[1].stat.uid != 0)
+  block:
+    - name: Stop and disable the reader
+      ansible.builtin.command:
+        argv: [systemctl, disable, --now, hnx-wazuh-index-reader.service]
+      when: wazuh_index_reader_there.results[0].stat.exists and not ansible_check_mode
+      changed_when: true
+
+    - name: Remove the unit and the metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: >-
+        {{ [wazuh_unit_dir ~ '/hnx-wazuh-index-reader.service', wazuh_index_reader_metrics_dir]
+           + ([wazuh_textfile_dir ~ '/siem_index_reader.prom'] if wazuh_textfile_dir | length > 0 else []) }}
+      register: wazuh_index_reader_removed
+
+    - name: Reload systemd (unit removed)
+      ansible.builtin.command:
+        argv: [systemctl, daemon-reload]
+      when: wazuh_index_reader_removed is changed and not ansible_check_mode
+      changed_when: true
+
+    - name: Look for the two directories
+      ansible.builtin.stat:
+        path: "{{ wazuh_index_reader_out }}/{{ item }}"
+      loop: [alerts, archives]
+      register: wazuh_index_reader_streams
+
+    # not root's: a manager that writes these files itself must be able to
+    - name: Hand the two streams to the manager's service user (kept)
+      ansible.builtin.file:
+        path: "{{ wazuh_index_reader_out }}/{{ item.item }}"
+        state: directory
+        owner: "{{ wazuh_manager_service_uid }}"
+        group: "{{ wazuh_manager_gid }}"
+        recurse: true
+      loop: "{{ wazuh_index_reader_streams.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+
+    - name: Take the set-group-id off the two directories
+      ansible.builtin.file:
+        path: "{{ wazuh_index_reader_out }}/{{ item.item }}"
+        state: directory
+        mode: "0750"
+      loop: "{{ wazuh_index_reader_streams.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stat.exists
+
+    # before the user goes: its number may be given to another account later
+    - name: Hand the position to root (kept)
+      ansible.builtin.file:
+        path: "{{ wazuh_index_reader_state_dir }}"
+        state: directory
+        owner: root
+        group: root
+        recurse: true
+      when: wazuh_index_reader_there.results[1].stat.exists
+
+    - name: Remove the reader's user
+      ansible.builtin.user:
+        name: "{{ wazuh_index_reader_user }}"
+        state: absent
+
+    - name: Remove the reader's group
+      ansible.builtin.group:
+        name: "{{ wazuh_index_reader_user }}"
+        state: absent

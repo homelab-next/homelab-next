@@ -257,6 +257,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -539,6 +563,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -821,6 +869,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1102,6 +1174,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1383,6 +1479,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1664,6 +1784,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.
@@ -1949,6 +2093,30 @@ argument_specs:
         type: bool
         description: The alert sender's very first start begins after what the stream holds then; false is the oldest line.
         default: false
+      wazuh_index_reader_enabled:
+        type: bool
+        description: A service writes alerts.json and archives.json from the indexer, for a manager of version 5 or newer, which writes neither.
+        default: false
+      wazuh_index_reader_url:
+        type: str
+        description: The indexer as its certificate names it, with wazuh_indexer_port; the index reader dials wazuh_bind.
+        default: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+      wazuh_index_reader_limit_mb:
+        type: int
+        description: The index reader renames a file past this size (MiB).
+        default: 512
+      wazuh_index_reader_keep:
+        type: int
+        description: Renamed files the index reader keeps per stream.
+        default: 8
+      wazuh_index_reader_metrics_dir:
+        type: str
+        description: The index reader's own directory for its metrics file, which is linked into wazuh_textfile_dir.
+        default: /var/lib/hnx-wazuh-index-reader-metrics
+      wazuh_index_reader_rules_file:
+        type: str
+        description: A JSON file on the controller with the 4.x numbers and levels of the site's own rules; empty is none.
+        default: ""
       wazuh_index_retention_days:
         type: int
         description: Days the hot index keeps an alerts index before it is deleted.

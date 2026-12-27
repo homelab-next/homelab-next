@@ -2506,6 +2506,65 @@ def test_the_siem_sender_rules_fire_on_a_stopped_sender_and_on_a_loss(tmp_path):
     assert "SUCCESS" in r.stdout
 
 
+INDEX_READER_TESTS = """\
+rule_files: [/etc/prometheus/rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: a reader that stopped looking, or lost something, fires; a healthy one never does
+    interval: 1m
+    input_series:
+      - {series: 'siem_index_reader_checked_timestamp_seconds{instance="s"}', values: '0+60x10 600x40'}
+      - {series: 'siem_index_reader_checked_timestamp_seconds{instance="q"}', values: '0+60x50'}
+      - {series: 'siem_index_reader_last_event_timestamp_seconds{instance="q"}', values: '0+60x50'}
+      - {series: 'siem_index_reader_lost_total{instance="s"}', values: '0x20 1x30'}
+      - {series: 'siem_index_reader_lost_total{instance="q"}', values: '3x50'}
+      - {series: 'siem_index_reader_alerts_unavailable_total{instance="q"}', values: '2x50'}
+    alert_rule_test:
+      - {eval_time: 24m, alertname: SiemIndexReaderStopped, exp_alerts: []}
+      - eval_time: 27m
+        alertname: SiemIndexReaderStopped
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: s}
+            exp_annotations: {summary: "s the SIEM's index reader has not looked at the indexer for over 10 minutes: nothing reaches the alert sender or the log pipeline; look at the journal of its service"}
+      - {eval_time: 20m, alertname: SiemIndexReaderLost, exp_alerts: []}
+      - eval_time: 22m
+        alertname: SiemIndexReaderLost
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: s}
+            exp_annotations: {summary: "s the indexer deleted events before the SIEM's index reader had read them, or it cannot tell: they do not come back; its journal says which index"}
+      - {eval_time: 40m, alertname: SiemIndexReaderCountingRulesSilent, exp_alerts: []}
+      - {eval_time: 40m, alertname: SiemIndexReaderNoNewEvent, exp_alerts: []}
+"""
+
+
+def test_the_index_reader_rules_are_there_only_where_a_site_asks(tmp_path):
+    assert render(tmp_path).returncode == 0
+    off = (tmp_path / "data/config/rules.yml").read_text()
+    assert "SiemIndexReader" not in off and "siem_index_reader" not in off
+    assert render(tmp_path, prometheus_alert_siem_index_reader=True).returncode == 0
+    doc = yaml.safe_load((tmp_path / "data/config/rules.yml").read_text())
+    group = next(g for g in doc["groups"] if g["name"] == "hnx-siem-index-reader")
+    assert [(r["alert"], r.get("for"), r["labels"]["severity"]) for r in group["rules"]] == [
+        ("SiemIndexReaderStopped", "5m", "critical"),
+        ("SiemIndexReaderNoNewEvent", "5m", "critical"),
+        ("SiemIndexReaderCountingRulesSilent", "15m", "critical"),
+        ("SiemIndexReaderLost", None, "warning"),
+        ("SiemIndexReaderIndexerUnanswered", "30m", "warning"),
+        ("SiemIndexReaderOddData", None, "warning"),
+    ]
+    assert [g["name"] for g in yaml.safe_load(off)["groups"]] == [
+        g["name"] for g in doc["groups"] if g is not group
+    ]
+
+
+def test_the_index_reader_rules_fire_on_a_stopped_reader_and_on_a_loss(tmp_path):
+    require_tool("docker")
+    assert render(tmp_path, prometheus_alert_siem_index_reader=True).returncode == 0
+    r = _rules_test(tmp_path, INDEX_READER_TESTS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "SUCCESS" in r.stdout
+
+
 @pytest.mark.parametrize("expected", [False, True])
 def test_a_site_that_expects_siem_delivery_is_paged_when_every_siem_series_is_gone(
     tmp_path, expected

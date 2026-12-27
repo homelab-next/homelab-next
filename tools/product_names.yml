@@ -70,6 +70,8 @@ allow:
     reason: "the unit tests of the SIEM provider's own software-inventory writer (modules/wazuh/roles/wazuh/files), which load it by its file name; the provider module's tests are named for the provider"
   - path: "tests/modules/test_wazuh_alert_sender.py"
     reason: "the unit tests of the SIEM provider's own alert sender (modules/wazuh/roles/wazuh/files), which load it by its file name and render its unit; the provider module's tests are named for the provider"
+  - path: "tests/modules/test_wazuh_index_reader*.py"
+    reason: "the tests of the SIEM provider's own index reader, its account helper and its tasks (modules/wazuh/roles/wazuh), which load the programs by their file names; the provider module's tests are named for the provider"
   - path: "tests/modules/test_wazuh_rules_script.py"
     reason: "the unit tests of the SIEM provider's own rules-sync helper (modules/wazuh/roles/wazuh/files), which load it by its file name; the provider module's tests are named for the provider"
   - path: "modules/dfir-iris/roles/dfir_iris/vars/main.yml"

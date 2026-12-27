@@ -126,6 +126,19 @@ wazuh_alert_tlp: red
 wazuh_alert_sender_enabled: false
 # true: its very first start begins after what the stream holds then (alerts of rule tests before a cutover)
 wazuh_alert_sender_from_end: false
+# the index reader (README, "The index reader"): true when the manager's release (version 5 or newer) writes neither
+# alerts.json nor archives.json. A service then writes both again from the indexer. It needs wazuh_network_subnet and
+# wazuh_textfile_dir
+wazuh_index_reader_enabled: false
+# the indexer as its certificate names it, with the published port; the reader dials wazuh_bind whatever the name is
+wazuh_index_reader_url: "https://{{ wazuh_bind }}:{{ wazuh_indexer_port }}"
+# each of the two files is renamed past this size, and this many renamed ones are kept per stream
+wazuh_index_reader_limit_mb: 512
+wazuh_index_reader_keep: 8
+# the reader's own folder for its metrics file, which is linked into wazuh_textfile_dir
+wazuh_index_reader_metrics_dir: /var/lib/hnx-wazuh-index-reader-metrics
+# a JSON file on the controller that gives the site's own rules their 4.x numbers and levels back; empty: none
+wazuh_index_reader_rules_file: ""
 # index lifecycle: the hot index keeps this many days (the lake holds the history)
 wazuh_index_retention_days: 30
 # the manager's own logs (alert and archive streams, rotated daily) are kept this many days

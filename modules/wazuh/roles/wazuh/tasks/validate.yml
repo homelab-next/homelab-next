@@ -95,6 +95,7 @@
       # a sender needs somewhere to send to, and metrics: one that fails unseen is worse than none
       - not (wazuh_alert_sender_enabled | bool) or (wazuh_alert_forward_url != '' and wazuh_textfile_dir != '')
       - wazuh_index_retention_days | int >= 1 and wazuh_index_retention_days | int <= 3650
+      - wazuh_index_reader_enabled | bool in [true, false]
     fail_msg: >-
       siem: a registry id, three images of one release pinned by tag (X.Y.Z) and digest, the guest's
       IPv4 address to publish on (not all interfaces), six distinct ports, user and group ids of 1 or
@@ -105,4 +106,35 @@
       (like C:\Example\Folder: no bare drive, wildcard, %, comma, quote, .., / or trailing \, 200
       characters at most), a Windows agent buffer of queue_size 1 to 100000 and events_per_second 1 to 1000 (whole numbers, no other key, or empty), an absolute native-rules directory (or empty), distinct absolute Sigma roots (a list, maybe empty), the hnx command as a non-empty list, detection ids as {"<rule number>": "det:<slug>"}, an http(s) forwarder URL (or empty),
       a level of 1 to 15, at most 32 distinct rule numbers to forward below it (no range, no wildcard; only with a forwarder URL), an empty or absolute alert CA file path, an svc: source, a TLP label, an alert sender only with a forwarder URL and a textfile directory, and a retention of 1 to 3650 days
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Refuse the index reader beside a manager that writes its files itself
+  ansible.builtin.assert:
+    that: wazuh_manager_tag is version('5.0.0', '>=')
+    fail_msg: >-
+      siem: wazuh_index_reader_enabled needs a manager of version 5 or newer, and wazuh_manager_image is {{ wazuh_manager_tag }}:
+      this manager writes alerts.json and archives.json itself, and two writers in one folder spoil both
+  when: wazuh_index_reader_enabled | bool
+  tags: [health, backup, restore, export, upgrade]
+
+- name: Validate the settings of the index reader
+  ansible.builtin.assert:
+    that:
+      # it may reach the published address and the stack's own network, and nothing else: that network has to be fixed
+      - wazuh_network_subnet != ''
+      - wazuh_textfile_dir != ''
+      - wazuh_index_reader_url is match(wazuh_index_reader_url_pattern)
+      - >-
+        (wazuh_index_reader_url | urlsplit('hostname')) in
+        ((wazuh_indexer_cert_names + ['indexer', 'wazuh.indexer', 'localhost']) | map('lower') | list)
+      - wazuh_index_reader_url | urlsplit('port') == wazuh_indexer_port | int
+      - wazuh_index_reader_limit_mb | int >= 1 and wazuh_index_reader_limit_mb | int <= 4096
+      - wazuh_index_reader_keep | int >= 1 and wazuh_index_reader_keep | int <= 1000
+      - wazuh_index_reader_metrics_dir is match(wazuh_path_pattern)
+      - wazuh_index_reader_rules_file == '' or wazuh_index_reader_rules_file is match(wazuh_path_pattern)
+    fail_msg: >-
+      siem: the index reader needs wazuh_network_subnet and wazuh_textfile_dir, wazuh_index_reader_url as
+      https://<a name the indexer's certificate carries>:<wazuh_indexer_port>, a file limit of 1 to 4096 MiB, 1 to 1000
+      kept files, an absolute metrics directory and an absolute rules file (or empty)
+  when: wazuh_index_reader_enabled | bool
   tags: [health, backup, restore, export, upgrade]

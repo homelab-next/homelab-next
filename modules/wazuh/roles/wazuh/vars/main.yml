@@ -84,3 +84,11 @@ wazuh_alert_stream_group: hnx-siem-stream
 wazuh_alert_sender_dir: /etc/hnx-wazuh-alert-sender
 wazuh_alert_sender_state_dir: /var/lib/hnx-wazuh-alert-sender
 wazuh_runtime_python: /opt/hnx/current/bin/python
+# the index reader: its account (also the name of its indexer account), its own directories, and the folder it writes to,
+# which is the one the alert sender, the health hook and the log pipeline read
+wazuh_index_reader_user: hnx-index-reader
+wazuh_index_reader_dir: /etc/hnx-wazuh-index-reader
+wazuh_index_reader_state_dir: /var/lib/hnx-wazuh-index-reader
+wazuh_index_reader_libexec: /usr/local/libexec/homelabnext
+wazuh_index_reader_out: "{{ wazuh_data_root }}/manager/logs"
+wazuh_index_reader_url_pattern: '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[0-9]{1,5}\Z'
