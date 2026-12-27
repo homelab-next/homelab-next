@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 from test_module_replace import DATASETS, FROM, NOW, ROOT, TO, Lab, _git
+from test_module_replace import _import_path as _import_path  # its tests leave the same copies
 
 from homelabnext.conform.report import build_report
 from homelabnext.modules import cli, replace, replace_switch
