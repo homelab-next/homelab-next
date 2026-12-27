@@ -25,6 +25,7 @@ requires:
   capabilities:
     - cap: cap:broker
       version: "1.0"
+      hosts: [server]  # reached by requirement (two SSH logins), so no egress entry; the port is the site's firewall
       purpose: every call a program makes is a broker request; the broker issues the run's token and calls the runner
     - cap: cap:secrets
       version: "1.0"

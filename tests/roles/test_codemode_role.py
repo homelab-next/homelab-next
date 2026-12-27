@@ -99,6 +99,7 @@ def test_the_rendered_unit_table_and_key(tmp_path):
     assert "BindReadOnlyPaths=/run/user/4001" in unit
     assert (tmp_path / "units" / "user-4001.slice.d" / "50-hnx-codemode.conf").is_file()
     assert (tmp_path / "etc" / "index" / "operator" / "search.json").is_file()
+    assert (tmp_path / "etc" / "index").is_symlink()
 
     nft = (tmp_path / "etc" / "codemode.nft").read_text()
     rules = [ln.strip() for ln in nft.splitlines() if ln.strip().startswith("meta skuid")]
@@ -114,3 +115,95 @@ def test_the_rendered_unit_table_and_key(tmp_path):
         f'restrict,from="{BROKER}",command="/usr/bin/socat -t 600 STDIO '
         f'UNIX-CONNECT:/run/hnx-codemode/runner.sock" {KEY}'
     )
+
+
+def _config_vars(tmp_path: Path) -> dict:
+    for d in ("etc", "units", "data"):
+        (tmp_path / d).mkdir(exist_ok=True)
+    return role_vars(
+        tmp_path,
+        codemode_config_dir=str(tmp_path / "etc"),
+        codemode_unit_dir=str(tmp_path / "units"),
+        codemode_data_root=str(tmp_path / "data"),
+        codemode_root_owner=USER,
+        codemode_uid="4001",
+        codemode_inbound_uid="4002",
+    )
+
+
+def test_a_profile_taken_out_of_the_grants_keeps_no_file(tmp_path):
+    v = _config_vars(tmp_path)
+    gone = tmp_path / "index-src" / "triage"
+    gone.mkdir(parents=True)
+    (gone / "search.json").write_text("[1]\n")
+    r = run_role(tmp_path, ROLE, "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    index = tmp_path / "etc" / "index"
+    assert sorted(p.name for p in index.iterdir()) == ["operator", "triage"]
+    first = index.resolve()
+    (gone / "search.json").unlink()
+    r = run_role(tmp_path, ROLE, "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert index.is_symlink() and [p.name for p in index.iterdir()] == ["operator"]
+    assert not first.exists(), "the earlier index stays"
+    r = run_role(tmp_path, ROLE, "config", v)
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout
+
+
+def test_a_unit_written_by_a_run_that_failed_is_still_restarted_by_the_next(tmp_path):
+    log = tmp_path / "systemctl.log"
+    ctl = fake(
+        tmp_path / "systemctl",
+        f"import sys\nopen({str(log)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+    )
+    v = {**_config_vars(tmp_path), "codemode_systemctl_cli": ctl}
+
+    def converge(hook):
+        r = run_role(tmp_path, ROLE, hook, v)
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r
+
+    def restarts():
+        return log.read_text().count("restart hnx-codemode.service") if log.exists() else 0
+
+    converge("config")
+    converge("start")
+    assert restarts() == 1
+    converge("start")
+    assert restarts() == 1, "nothing changed: nothing restarts"
+    # a tighter list is written, and the run dies before it starts the service
+    v["codemode_allow_actions"] = ["dns.lookup"]
+    converge("config")
+    converge("config")  # the rerun sees no change in the files
+    converge("start")
+    assert restarts() == 2, "the running service kept the older list"
+
+
+def test_the_table_is_loaded_every_time_and_reported_only_when_it_differs(tmp_path):
+    loaded, loads = tmp_path / "loaded", tmp_path / "loads"
+    nft = fake(
+        tmp_path / "nft",
+        "import pathlib, sys\n"
+        f"loaded, loads = pathlib.Path({str(loaded)!r}), pathlib.Path({str(loads)!r})\n"
+        "if sys.argv[1] == '-f':\n"
+        "    loaded.write_text(pathlib.Path(sys.argv[2]).read_text())\n"
+        "    loads.open('a').write('x')\n"
+        "elif loaded.exists():\n"
+        "    print(loaded.read_text())\n"
+        "else:\n"
+        "    sys.exit(1)\n",
+    )
+    table = tmp_path / "codemode.nft"
+    table.write_text("table inet t {}\n")
+    v = {**role_vars(tmp_path), "codemode_nft_bin": nft, "codemode_config_dir": str(tmp_path)}
+    for expected, before in (("changed=1", None), ("changed=0", None), ("changed=1", "flushed")):
+        if before:
+            loaded.unlink()
+        r = run_role(tmp_path, ROLE, "table", v)
+        assert r.returncode == 0 and expected in r.stdout, r.stdout + r.stderr
+    assert loads.read_text() == "xxx"
+
+
+def test_remove_takes_the_sites_instance_id():
+    text = (ROOT / "modules" / "codemode" / "playbooks" / "remove.yml").read_text()
+    assert "codemode_logical_id: codemode" not in text and "codemode_logical_id |" in text

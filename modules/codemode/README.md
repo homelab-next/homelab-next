@@ -26,9 +26,12 @@ broker host: codemode.execute handler --ssh--> inbound login --> runner service 
 
 ## What the site sets
 
-`codemode_broker_address` (IPv4), `codemode_broker_host_key`, `codemode_index_src` (from `hnx codemode gen
+`codemode_logical_id` (required, also for `remove.yml`), `codemode_broker_address` (IPv4), `codemode_broker_host_key`, `codemode_index_src` (from `hnx codemode gen
 --manifest <the broker's> --out DIR`; regenerate and converge when grants change), the action list, the two
 key secrets, and `codemode_inbound_keys` with `codemode_inbound_from`.
+
+The guest's own firewall must allow SSH out to the broker host (the two links) and SSH in from it (the
+inbound login): the manifest does not open SSH.
 
 On the broker host (the broker's role and manifest, not this module): the logins `hnx-codemode` and
 `hnx-sandbox` in `broker_remote_peers`, from this guest's address; the `codemode` block with those two as
@@ -40,7 +43,10 @@ On the broker host (the broker's role and manifest, not this module): the logins
 
 `tasks_from: health` checks that the units are active (the service starts only once it has made one box with
 its limits), that it answers the inbound login and refuses any other user, and that neither the service's
-user nor the sandbox link user can open a TCP connection, even to the guest's own loopback.
+user nor the sandbox link user can open a TCP connection, even to the guest's own loopback, and that each link
+reaches the broker (each run leaves two refused requests in the broker's audit trail).
+
+`systemctl stop nftables` then `start` leaves the service down (it fails closed): start it again.
 
 ## Hardening left open
 

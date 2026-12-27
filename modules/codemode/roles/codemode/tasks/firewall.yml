@@ -29,9 +29,7 @@
     state: started
   when: codemode_systemd_manage | bool and not ansible_check_mode
 
-# the file replaces the table in one transaction: there is no moment without it
-- name: Load a changed table
-  ansible.builtin.command:
-    argv: ["{{ codemode_nft_bin }}", -f, "{{ codemode_nft_file }}"]
-  changed_when: true
-  when: codemode_systemd_manage | bool and codemode_nft_written is changed and not ansible_check_mode
+# Every converge: something else may have flushed or changed it.
+- name: Load the table
+  ansible.builtin.include_tasks: table.yml
+  when: codemode_systemd_manage | bool and not ansible_check_mode

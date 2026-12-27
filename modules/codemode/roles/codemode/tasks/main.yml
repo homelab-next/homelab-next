@@ -33,15 +33,5 @@
   ansible.builtin.include_tasks: inbound.yml
 
 - name: Start the service
+  ansible.builtin.include_tasks: start.yml
   when: codemode_systemd_manage | bool and not ansible_check_mode
-  block:
-    - name: Reload systemd after the units changed
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-      when: codemode_units is changed
-    # the service reads its index when it starts
-    - name: Enable and start it (restarted when a unit or the index changed)
-      ansible.builtin.systemd_service:
-        name: "{{ codemode_unit }}"
-        enabled: true
-        state: "{{ 'restarted' if (codemode_units is changed or codemode_index_copy is changed) else 'started' }}"

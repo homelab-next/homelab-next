@@ -26,6 +26,18 @@
       delay: 2
       changed_when: false
       check_mode: false
+    - name: Each link reaches the broker, as its own login (two refusals, nothing changed)
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ codemode_user }}", --, "{{ codemode_runtime_python }}", -I, "{{ codemode_probe_file }}", link, "{{ item.role }}", "{{ item.dir }}/broker.sock"]
+      loop:
+        - {role: runner, dir: "{{ codemode_runner_link_dir }}", says: unknown-token}
+        - {role: sandbox, dir: "{{ codemode_sandbox_link_dir }}", says: token-invalid}
+      loop_control:
+        label: "{{ item.role }}"
+      register: codemode_linked
+      changed_when: false
+      failed_when: codemode_linked.stdout | trim != item.says
+      check_mode: false
     - name: A peer that is not listed is refused (root passes the file mode, not the list)
       ansible.builtin.command:
         argv: [/usr/bin/python3, -I, "{{ codemode_probe_file }}", ask, "{{ codemode_listen_socket }}"]

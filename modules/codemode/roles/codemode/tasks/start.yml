@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# The service reads its unit and its index when it starts. What it was last started from is written
+# down only after the restart, so a run that failed in between (or before) leaves the restart owed.
+- name: Look at what the service is started from
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - "{{ codemode_unit_dir }}/{{ codemode_unit }}"
+    - "{{ codemode_unit_dir }}/user-{{ codemode_uid }}.slice.d/50-hnx-codemode.conf"
+    - "{{ codemode_index_dir }}"
+  register: codemode_inputs
+
+- name: Look at what it was last started from
+  ansible.builtin.command:
+    argv: [cat, "{{ codemode_applied_file }}"]
+  register: codemode_applied
+  changed_when: false
+  failed_when: false
+
+- name: Ask whether it runs and starts at boot
+  ansible.builtin.command:
+    argv: ["{{ codemode_systemctl_cli }}", "{{ item }}", "{{ codemode_unit }}"]
+  loop: [is-active, is-enabled]
+  register: codemode_state
+  changed_when: false
+  failed_when: false
+
+- name: Restart it while a restart is owed
+  vars:
+    _wanted: >-
+      {{ codemode_inputs.results[0].stat.checksum }} {{ codemode_inputs.results[1].stat.checksum }}
+      {{ codemode_inputs.results[2].stat.lnk_target }}
+  when: >-
+    codemode_applied.stdout | trim != _wanted | trim
+    or codemode_state.results | rejectattr('rc', 'equalto', 0) | list | length > 0
+  block:
+    - name: Reload systemd, enable and restart
+      ansible.builtin.command:
+        argv: "{{ [codemode_systemctl_cli] + item }}"
+      loop:
+        - [daemon-reload]
+        - [enable, "{{ codemode_unit }}"]
+        - [restart, "{{ codemode_unit }}"]
+      changed_when: true
+    - name: Write down what it was started from
+      ansible.builtin.copy:
+        dest: "{{ codemode_applied_file }}"
+        content: "{{ _wanted | trim }}\n"
+        owner: "{{ codemode_root_owner }}"
+        group: "{{ codemode_root_owner }}"
+        mode: "0644"

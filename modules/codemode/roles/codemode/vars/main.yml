@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 codemode_state_dir: "{{ codemode_data_root }}/state"
-codemode_index_dir: "{{ codemode_config_dir }}/index"
+codemode_index_dir: "{{ codemode_config_dir }}/index"  # a link into the store, swapped as a whole
+codemode_index_store: "{{ codemode_config_dir }}/index.d"
+codemode_index_root: "{{ codemode_index_src | regex_replace('/+$', '') }}"
+codemode_applied_file: "{{ codemode_data_root }}/applied"
 codemode_probe_file: "{{ codemode_config_dir }}/probe.py"
 codemode_nft_file: "{{ codemode_config_dir }}/codemode.nft"
 codemode_nft_table: "hnx_codemode_{{ codemode_logical_id | replace('-', '_') }}"

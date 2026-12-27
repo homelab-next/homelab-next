@@ -4,9 +4,11 @@
 - name: Remove the Code Mode sandbox host
   hosts: mod_codemode_server
   become: true
-  vars:
-    codemode_logical_id: codemode
   tasks:
+    - name: The instance's id is the one the site installed with
+      ansible.builtin.assert:
+        that: codemode_logical_id | default('') is match('^[a-z][a-z0-9-]{0,30}\Z')
+        fail_msg: "codemode: set codemode_logical_id as for the install"
     - name: Remove the inbound keys
       ansible.builtin.file:
         path: /var/lib/hnx-modules/codemode/inbound/.ssh/authorized_keys

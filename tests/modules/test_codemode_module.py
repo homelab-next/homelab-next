@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import socket
 import subprocess
@@ -22,6 +23,7 @@ from homelabnext.codemode import cli as codemode_cli
 from homelabnext.codemode.service import RunnerService
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
+from tests.codemode.test_service import World
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "modules" / "codemode"
@@ -137,3 +139,18 @@ def test_the_probe_reads_a_closed_port_as_refused_by_the_port():
     with socket.socket() as s:
         s.bind(("localhost", 0))  # bound, never listening: a connection is refused
         assert _probe("tcp", str(s.getsockname()[1])) == "ECONNREFUSED"
+
+
+@pytest.mark.parametrize("role, says", [("runner", "unknown-token"), ("sandbox", "token-invalid")])
+def test_the_probe_reaches_the_broker_as_each_login(short_sock_dir, role, says):
+    spec = importlib.util.spec_from_file_location("codemode_probe", PROBE)
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    w = World(short_sock_dir)
+    try:
+        other = {"runner": "sandbox", "sandbox": "runner"}[role]
+        assert probe.link(role, str(short_sock_dir / "run" / f"{role}.sock")) == says
+        assert probe.link(role, str(short_sock_dir / "run" / f"{other}.sock")) != says
+        assert probe.link(role, str(short_sock_dir / "absent.sock")) != says
+    finally:
+        w.close()

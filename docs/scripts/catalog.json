@@ -859,13 +859,13 @@
         "1": "bad arguments"
       },
       "id": "codemode-health-probe",
-      "inputs": "`ask SOCKET` or `tcp PORT`",
+      "inputs": "`ask SOCKET`, `tcp PORT` or `link ROLE SOCKET`",
       "kind": "tool",
       "language": "python",
       "outputs": "one line on stdout (a refusal's reason, `connected`, an errno name or `timeout`)",
       "owner": "platform",
       "path": "modules/codemode/roles/codemode/files/probe.py",
-      "purpose": "For module codemode's health hook, say how the runner service answers this user, and whether this user can open a TCP connection to a closed loopback port.",
+      "purpose": "For module codemode's health hook, say how the runner service and the broker answer this user, and whether this user can open a TCP connection to a closed loopback port.",
       "status": "active",
       "trigger": [
         "role:codemode"
