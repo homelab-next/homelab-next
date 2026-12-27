@@ -1084,6 +1084,20 @@ def test_a_site_without_honeytokens_gets_no_digest_set(tmp_path):
     assert not list((tmp_path / "data" / "config").glob("*.digests.json"))
 
 
+def test_taking_the_block_out_removes_the_digest_set_the_role_installed(tmp_path):
+    key = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * 64}
+    r, v = main(tmp_path, env=key, gateway_spec=honeytoken_spec(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    config = tmp_path / "data" / "config"
+    theirs = config / "theirs.digests.json"
+    theirs.write_text("{}")
+    spec_dir(tmp_path)  # the same spec without the block
+    again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert not (config / "gateway.digests.json").exists()
+    assert theirs.exists(), "only the set the role installed is removed"
+
+
 @pytest.mark.parametrize("missing", ["file", "key", "short"])
 def test_main_refuses_honeytokens_without_its_digest_set_or_key(tmp_path, missing):
     env = {"HNX_SECRET_GATEWAY_HONEYTOKEN_DIGEST_KEY": "d" * (8 if missing == "short" else 64)}

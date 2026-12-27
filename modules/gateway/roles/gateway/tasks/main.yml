@@ -70,6 +70,27 @@
   register: gateway_digests_written
   when: gateway_decoy_file != ''
 
+# the configuration this role installed last says which digest set it installed with it: no other
+# file is ever removed
+- name: Look for the configuration installed before
+  ansible.builtin.stat:
+    path: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
+  register: gateway_old_config
+
+- name: Read the configuration installed before
+  ansible.builtin.slurp:
+    src: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
+  register: gateway_old_config_text
+  when: gateway_old_config.stat.exists
+  no_log: true
+
+- name: Name the digest set it came with
+  ansible.builtin.set_fact:
+    gateway_old_decoy_file: >-
+      {{ ((gateway_old_config_text.content | b64decode | from_json).honeytokens | default({})).digests_file
+         | default('') if gateway_old_config.stat.exists else '' }}
+  no_log: true
+
 - name: Install the configuration
   ansible.builtin.copy:
     dest: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
@@ -78,6 +99,15 @@
     group: "{{ gateway_group }}"
     mode: "0640"
   register: gateway_config_written
+
+# only a plain digest set name of the form the generator takes, and never the one now in use
+- name: Remove the digest set the configuration no longer names
+  ansible.builtin.file:
+    path: "{{ gateway_data_root }}/config/{{ gateway_old_decoy_file }}"
+    state: absent
+  when:
+    - gateway_old_decoy_file != gateway_decoy_file
+    - gateway_old_decoy_file is match('[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.digests\\.json\\Z')
 
 - name: Install the prompt check's settings
   ansible.builtin.copy:

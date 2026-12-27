@@ -78,7 +78,12 @@ const (
 	maxKeyCandidate = 512
 	// seededKeyLen is the length of a key as `hnx secrets seed` draws it: sk- and 32 bytes
 	seededKeyLen = len(keyPrefix) + 43
-	maxLabel     = 63
+	// seededKeyLast are the characters 32 bytes in base64url can end with: the 43rd holds 4 bits
+	seededKeyLast = "AEIMQUYcgkosw048"
+	// keyCheckLabel is what the digest set's key_check is the HMAC of. A NUL begins it, which no
+	// candidate holds
+	keyCheckLabel = "\x00hnx honeytoken key check v1"
+	maxLabel      = 63
 	// maxUnescape is how many times over a string inside a string is read
 	maxUnescape = 4
 	// maxTripTokens is the most tokens one record names
@@ -321,6 +326,25 @@ func (f *findings) trip() *TripFields {
 	return nil
 }
 
+// seededShape says whether c is what `hnx secrets seed` draws for a gateway key: sk- and 32
+// random bytes in base64url. The length and the last character are certain. A capital, a small
+// letter and a digit are asked too, which a URL's slug of that length seldom all has: a drawn key
+// lacks a digit with probability 7e-4 (a capital or a small letter: under 1e-9). Such a key of
+// this gateway is still found by the keys it holds. A slug with all of them and that ending is
+// still taken for a key.
+func seededShape(c []byte) bool {
+	if len(c) != seededKeyLen || !strings.ContainsRune(seededKeyLast, rune(c[len(c)-1])) {
+		return false
+	}
+	var upper, lower, digit bool
+	for _, b := range c[len(keyPrefix):] {
+		upper = upper || 'A' <= b && b <= 'Z'
+		lower = lower || 'a' <= b && b <= 'z'
+		digit = digit || '0' <= b && b <= '9'
+	}
+	return upper && lower && digit
+}
+
 // look judges every candidate of d. Every one is looked at, so a call with a token takes as long
 // as one without.
 func (h *Honeytokens) look(m *digester, d []byte, own func([]byte) bool, f *findings) {
@@ -333,7 +357,7 @@ func (h *Honeytokens) look(m *digester, d []byte, own func([]byte) bool, f *find
 		case formatGatewayKey:
 			// an api-key decoy is such a word too: the planted digests are asked by its own
 			// format, so a decoy is reported as a honeytoken, which comes first
-			if (len(c) == seededKeyLen) || (own != nil && own(c)) {
+			if seededShape(c) || (own != nil && own(c)) {
 				f.lab = addToken(f.lab, TripToken{Kind: kindGatewayKey})
 			}
 			return
@@ -447,9 +471,14 @@ func LoadHoneytokens(c *Config, configDir string, lookup func(string) (string, b
 	if err != nil || len(data) > maxDigestsBytes {
 		return refuse("the digest set %s cannot be read whole", path)
 	}
-	set, err := parseDigests(data)
+	set, check, err := parseDigests(data)
 	if err != nil {
 		return refuse("the digest set %s: %v", path, err)
+	}
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte(keyCheckLabel))
+	if !hmac.Equal(m.Sum(nil), check) {
+		return refuse("the digest set %s was made with another key: run hnx honeytokens digests", path)
 	}
 	h := &Honeytokens{zone: hc.CanaryZone, digests: set}
 	secret := []byte(key)
@@ -457,10 +486,11 @@ func LoadHoneytokens(c *Config, configDir string, lookup func(string) (string, b
 	return h, nil
 }
 
-func parseDigests(data []byte) (map[uint64][]plantedDigest, error) {
+func parseDigests(data []byte) (map[uint64][]plantedDigest, []byte, error) {
 	var doc struct {
 		Version  int    `json:"version"`
 		Verifier string `json:"verifier"`
+		KeyCheck string `json:"key_check"`
 		Digests  []struct {
 			ID     string `json:"id"`
 			Kind   string `json:"kind"`
@@ -470,22 +500,26 @@ func parseDigests(data []byte) (map[uint64][]plantedDigest, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
-		return nil, errors.New("not a digest set")
+		return nil, nil, errors.New("not a digest set")
 	}
 	if doc.Version != 1 || doc.Verifier != "gateway" || doc.Digests == nil {
-		return nil, errors.New("not a version 1 digest set for the gateway")
+		return nil, nil, errors.New("not a version 1 digest set for the gateway")
+	}
+	check, err := hex.DecodeString(doc.KeyCheck)
+	if err != nil || len(check) != sha256.Size {
+		return nil, nil, errors.New("it has no key_check: run hnx honeytokens digests")
 	}
 	out := map[uint64][]plantedDigest{}
 	for i, d := range doc.Digests {
 		sum, err := hex.DecodeString(d.Digest)
 		if err != nil || len(sum) != sha256.Size || d.ID == "" || (d.Kind != "credential" && d.Kind != "hostname") {
-			return nil, fmt.Errorf("entry %d is not an id, a kind of credential or hostname and a SHA-256 digest", i)
+			return nil, nil, fmt.Errorf("entry %d is not an id, a kind of credential or hostname and a SHA-256 digest", i)
 		}
 		p := plantedDigest{id: d.ID, kind: d.Kind}
 		copy(p.sum[:], sum)
 		out[head(sum)] = append(out[head(sum)], p)
 	}
-	return out, nil
+	return out, check, nil
 }
 
 // ---------------------------------------------------------------- the server's part

@@ -8,7 +8,9 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	mrand "math/rand/v2"
 	"net/http"
@@ -19,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 )
 
 const testZone = "canary.example.com"
@@ -64,7 +68,7 @@ func plant(t testing.TB, planted map[string][2]string) (*Honeytokens, *Honeytoke
 		entries = append(entries, map[string]any{"id": id, "kind": planted[id][0], "digest": hex.EncodeToString(m.Sum(nil))})
 	}
 	path := filepath.Join(t.TempDir(), "digests.json")
-	if err := os.WriteFile(path, mustJSON(map[string]any{"version": 1, "verifier": "gateway", "digests": entries}), 0o600); err != nil {
+	if err := os.WriteFile(path, mustJSON(map[string]any{"version": 1, "verifier": "gateway", "key_check": keyCheck(key), "digests": entries}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	hc := &HoneytokenConfig{DigestsFile: path, DigestKeyEnv: "HNX_SECRET_DIGEST", CanaryZone: testZone}
@@ -73,6 +77,24 @@ func plant(t testing.TB, planted map[string][2]string) (*Honeytokens, *Honeytoke
 		t.Fatal(err)
 	}
 	return h, hc
+}
+
+func keyCheck(key string) string {
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte(keyCheckLabel))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// drawnKey is a gateway key as `hnx secrets seed` draws one, of the shape the scan knows.
+func drawnKey(t testing.TB) string {
+	t.Helper()
+	for {
+		raw := make([]byte, 32)
+		_, _ = rand.Read(raw)
+		if k := "sk-" + base64.RawURLEncoding.EncodeToString(raw); seededShape([]byte(k)) {
+			return k
+		}
+	}
 }
 
 // leaving adds an OpenAI chat role and an embedding role that leave the lab.
@@ -200,8 +222,8 @@ func TestAMovedHoneytokenIsAnsweredAsATLPRefusal(t *testing.T) {
 			path = "/v1/chat/completions"
 		}
 		tag := fmt.Sprintf("case-%d", i)
-		// the same call labelled red is an ordinary TLP refusal
-		want := f.do("POST", path, agentKey, c.body, "X-HNX-TLP", "red")
+		// an ordinary TLP refusal of the same role on the same route: a clean call labelled red
+		want := f.do("POST", path, agentKey, cleanOf(c.body), "X-HNX-TLP", "red")
 		got := f.do("POST", path, agentKey, c.body, "X-HNX-TLP", "green", "X-HNX-Tag", tag)
 		if _, code := want.errCode(t); want.status != 403 || code != "tlp_refused" {
 			t.Fatalf("%s: the reference is %d %s", c.name, want.status, want.body)
@@ -233,6 +255,21 @@ func TestAMovedHoneytokenIsAnsweredAsATLPRefusal(t *testing.T) {
 	}
 }
 
+// cleanOf is a call to the same role with nothing in it.
+func cleanOf(body []byte) map[string]any {
+	var doc struct {
+		Model string `json:"model"`
+	}
+	_ = json.Unmarshal(body, &doc)
+	switch doc.Model {
+	case "far-embed":
+		return map[string]any{"model": doc.Model, "input": "x"}
+	case "cloud":
+		return map[string]any{"model": doc.Model, "max_tokens": 10, "messages": []any{msg("user", "x")}}
+	}
+	return chatBody(doc.Model, "messages", []any{msg("user", "x")})
+}
+
 func TestAHoneytokenStaysInTheLabUnrefused(t *testing.T) {
 	f := newHoneyFixture(t)
 	for _, model := range []string{"chat-a", "chat-b"} {
@@ -257,14 +294,14 @@ func TestTheLabsOwnCredentialsStayInTheLab(t *testing.T) {
 	b64 := "ABCDEFGHIJKLM" + "NOPQRSTUVWXYZ" + "abcdefghijklm" + "nopqrstuvwxyz" + "0123456789_-"
 	for name, c := range map[string][2]string{
 		"run token":             {"run-token", "hnxrun1." + draw(b64, 80) + "." + draw(b64, 43)},
-		"seeded key":            {"gateway-key", "sk-" + draw(b64, 43)},
+		"seeded key":            {"gateway-key", drawnKey(t)},
 		"a key of another size": {"gateway-key", agentKey},
 	} {
 		if c[1] == agentKey && !strings.HasPrefix(agentKey, "sk-") {
 			continue
 		}
 		body := chatBody("far", "messages", []any{msg("user", "Authorization: Bearer "+c[1])})
-		want := f.do("POST", "/v1/chat/completions", agentKey, body, "X-HNX-TLP", "red")
+		want := f.do("POST", "/v1/chat/completions", agentKey, cleanOf(mustJSON(body)), "X-HNX-TLP", "red")
 		got := f.do("POST", "/v1/chat/completions", agentKey, body, "X-HNX-TLP", "green", "X-HNX-Tag", strings.ReplaceAll(name, " ", "-"))
 		sameReply(t, name, got, want)
 	}
@@ -324,6 +361,116 @@ func TestAPlantedCredentialPresentedAsAKey(t *testing.T) {
 	}
 }
 
+// TLP's refusal comes first and is unchanged; the decoy in it is recorded all the same.
+func TestADecoyInACallTLPRefusesIsStillRecorded(t *testing.T) {
+	f := newHoneyFixture(t)
+	for name, label := range map[string][]string{
+		"no label": nil, "red": {"X-HNX-TLP", "red"}, "amber": {"X-HNX-TLP", "amber"},
+	} {
+		clean := f.do("POST", "/v1/chat/completions", agentKey, chatBody("far", "messages", []any{msg("user", "x")}), label...)
+		got := f.do("POST", "/v1/chat/completions", agentKey, chatBody("far", "messages", []any{msg("user", f.cred)}),
+			append([]string{"X-HNX-Tag", strings.ReplaceAll(name, " ", "-")}, label...)...)
+		sameReply(t, name, got, clean)
+	}
+	total := 0
+	for _, r := range f.trips() {
+		total += int(r["count"].(float64))
+		if r["trip"] != "honeytoken" {
+			t.Errorf("record %v", r)
+		}
+	}
+	if total != 3 || f.sent() != 0 {
+		t.Errorf("%d recorded, %d sent", total, f.sent())
+	}
+}
+
+// A trip answers the very bytes of a real refusal of a call with its own label: here one whose
+// key sends at red, so that its green call is refused by TLP itself.
+func TestATripAndARealRefusalOfTheSameLabelAreTheSameBytes(t *testing.T) {
+	f := newHoneyFixture(t)
+	body := chatBody("far", "messages", []any{msg("user", "x")})
+	red := newFixtureOpts(t, func(o *Options) {}, leaving, func(cfg map[string]any) {
+		cfg["keys"].([]any)[0].(map[string]any)["tlp_ceiling"] = "red"
+	})
+	want := red.do("POST", "/v1/chat/completions", agentKey, body, "X-HNX-TLP", "green")
+	if _, code := want.errCode(t); want.status != 403 || code != "tlp_refused" {
+		t.Fatalf("the reference is %d %s", want.status, want.body)
+	}
+	got := f.do("POST", "/v1/chat/completions", agentKey, chatBody("far", "messages", []any{msg("user", f.cred)}), "X-HNX-TLP", "green")
+	sameReply(t, "green", got, want)
+}
+
+func TestARecordNamesAtMostEightTokens(t *testing.T) {
+	planted, text := map[string][2]string{}, ""
+	for i := range maxTripTokens + 2 {
+		v := drawCredential(t, "api-key")
+		planted[fmt.Sprintf("hny-%012d", i)] = [2]string{"credential", v}
+		text += v + " "
+	}
+	h, _ := plant(t, planted)
+	if got := h.scan(nil, []byte(text)); got == nil || len(got.Tokens) != 8 {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestAURLsSlugIsNoKeyOfOurs(t *testing.T) {
+	h, _ := plant(t, map[string][2]string{})
+	for _, slug := range []string{
+		"sk-how-to-configure-the-network-bridge-on-linux-servers",
+		"sk-SK-slovensko-cestovny-ruch-a-hory-leto-a-priroda",
+		"sk-The-Complete-Guide-To-Home-Lab-Networking-And-More",
+		"sk-release-notes-v2-14-3-windows-and-linux-x64-builds",
+		"sk_learn_model_selection_train_test_split_docs_guide",
+		"sk-Annual-Report-Final-Version-For-Review-By-The-Board",
+	} {
+		// cut to a drawn key's length, and ended as one may end: the length and the end alone are
+		// not enough
+		slug = slug[:seededKeyLen-1] + "s"
+		if got := h.scan(nil, []byte("see https://example.com/"+slug+" today")); got != nil {
+			t.Errorf("%s: %v", slug, got.Tokens)
+		}
+	}
+	if got := h.scan(nil, []byte(drawnKey(t))); got == nil || got.Tokens[0].Kind != kindGatewayKey {
+		t.Errorf("a drawn key: %v", got)
+	}
+}
+
+func TestAFleetRouteRecordsAPlantedKey(t *testing.T) {
+	cred := drawCredential(t, "api-key")
+	h, _ := plant(t, map[string][2]string{"hny-000000000001": {"credential", cred}})
+	dir := t.TempDir()
+	f := newFixtureOpts(t, func(o *Options) {
+		o.Honeytokens = h
+		o.Fleet = fleetstop.NewScoped(filepath.Join(dir, "stop"), filepath.Join(dir, "flag"))
+	}, func(cfg map[string]any) { cfg["fleet_stop_key_env"] = "HNX_SECRET_STOP" })
+	for _, c := range [][2]string{{"GET", "/admin/fleet"}, {"POST", "/admin/fleet/stop"}, {"POST", "/admin/fleet/start"}} {
+		if r := f.do(c[0], c[1], cred, nil); r.status != 401 {
+			t.Fatalf("%v: %d", c, r.status)
+		}
+	}
+	f.waitIdle()
+	f.usageLog.Flush(5 * time.Second)
+	total := 0
+	for _, r := range f.records() {
+		if r["trip"] == "honeytoken" {
+			total += int(r["count"].(float64))
+		}
+	}
+	if total != 3 {
+		t.Errorf("%d recorded", total)
+	}
+}
+
+func TestADigestSetOfAnotherKeyIsRefusedAtStart(t *testing.T) {
+	_, hc := plant(t, map[string][2]string{})
+	other := draw("abcdef", 40)
+	_, err := LoadHoneytokens(&Config{Honeytokens: hc}, "", envLookup(map[string]string{"HNX_SECRET_DIGEST": other}))
+	if err == nil || !strings.Contains(err.Error(), "made with another key: run hnx honeytokens digests") ||
+		strings.Contains(err.Error(), other) {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestATripIsNotFoldedIntoOtherRefusals(t *testing.T) {
 	f := newHoneyFixture(t)
 	body := chatBody("far", "messages", []any{msg("user", "x")})
@@ -380,11 +527,13 @@ func TestTheHoneytokensBlockIsWholeOrAbsent(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	ok := envLookup(map[string]string{"HNX_SECRET_DIGEST": draw("abcdef", 32)})
+	good := draw("abcdef", 32)
+	ok := envLookup(map[string]string{"HNX_SECRET_DIGEST": good})
 	for name, text := range map[string]string{
-		"missing": "", "not json": "{", "a broker's set": `{"version":1,"verifier":"broker","digests":[]}`,
-		"a value":        `{"version":1,"verifier":"gateway","digests":[],"values":[]}`,
-		"a short digest": `{"version":1,"verifier":"gateway","digests":[{"id":"a","kind":"credential","digest":"00"}]}`,
+		"missing": "", "not json": "{", "a broker's set": `{"version":1,"verifier":"broker","key_check":"` + keyCheck(good) + `","digests":[]}`,
+		"a value":        `{"version":1,"verifier":"gateway","key_check":"` + keyCheck(good) + `","digests":[],"values":[]}`,
+		"a short digest": `{"version":1,"verifier":"gateway","key_check":"` + keyCheck(good) + `","digests":[{"id":"a","kind":"credential","digest":"00"}]}`,
+		"no key check":   `{"version":1,"verifier":"gateway","digests":[]}`,
 	} {
 		bad := *hc
 		bad.DigestsFile = filepath.Join(t.TempDir(), "d.json")

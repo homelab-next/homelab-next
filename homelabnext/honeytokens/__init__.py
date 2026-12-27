@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from homelabnext import paths
+from homelabnext.secretseed import SeedError
 
 
 def _formats() -> dict[str, dict[str, Any]]:
@@ -40,6 +41,9 @@ KINDS = ("credential", "hostname", "record")
 VERIFIERS = ("gateway", "broker")
 #: the shortest digest key a verifier takes (the gateway's loader holds the same)
 MIN_KEY_BYTES = 32
+#: what a digest set's ``key_check`` is the HMAC of (the gateway's ``keyCheckLabel``): a set made
+#: with another key is refused instead of detecting nothing
+KEY_CHECK_LABEL = b"\x00hnx honeytoken key check v1"
 _LABEL = re.compile(r"(?!-)[a-z0-9-]{1,63}(?<!-)")
 
 
@@ -201,6 +205,10 @@ def digest(key: bytes, value: str) -> str:
     return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
 
 
+def key_check(key: bytes) -> str:
+    return hmac.new(key, KEY_CHECK_LABEL, hashlib.sha256).hexdigest()
+
+
 def _values(store: Store, record: Mapping[str, Any]) -> list[tuple[str | None, str]]:
     """``(field, value)`` of a record's token: one for a credential or hostname, one per
     identifying field for a record decoy."""
@@ -234,7 +242,7 @@ def digest_set(
             if name is not None:
                 entry["field"] = name
             out.append(entry)
-    return {"version": 1, "verifier": verifier, "digests": out}
+    return {"version": 1, "verifier": verifier, "key_check": key_check(key), "digests": out}
 
 
 def tree_files(root: Path) -> list[Path]:
@@ -256,12 +264,15 @@ def check(
     today: datetime.date,
     tree: Path | None = None,
     digest_sets: Sequence[Mapping[str, Any]] = (),
+    digest_key: bytes | None = None,
 ) -> tuple[list[str], list[str]]:
-    """``(problems, warnings)``: every placement has a stored value, no value is in the tree and
-    no retired token is in a digest set.  Both name ids and paths only."""
+    """``(problems, warnings)``: every placement has a stored value, no value is in the tree, and
+    each digest set was made with ``digest_key`` from the values as they are now, with no retired
+    token in it.  A value that is stored but cannot be read is a warning: its digest is then not
+    recomputed.  Both name ids and paths only."""
     problems: list[str] = []
     warnings: list[str] = []
-    values: list[tuple[str, bytes]] = []
+    values: dict[str, list[tuple[str | None, str]]] = {}
     for r in records:
         if r["state"] == "active" and r.get("expires_on", "9999") < today.isoformat():
             warnings.append(f"{r['id']}: past expires_on: replace it")
@@ -269,16 +280,53 @@ def check(
             if r["state"] == "active":
                 problems.append(f"{r['id']}: no stored value at {r['secret']}")
             continue
-        values += [(r["id"], v.lower().encode()) for _, v in _values(store, r)]
+        try:
+            values[r["id"]] = _values(store, r)
+        except SeedError:
+            warnings.append(f"{r['id']}: its value cannot be read: not looked for, not recomputed")
     if tree is not None:
+        needles = [(t, v.lower().encode()) for t, found in values.items() for _, v in found]
         for path in tree_files(tree):
             if not path.is_file():
                 continue
             data = path.read_bytes().lower()
-            hits = sorted({token for token, v in values if v in data})
+            hits = sorted({token for token, v in needles if v in data})
             problems += [f"{t}: its value is in {path.relative_to(tree)}" for t in hits]
-    retired = {r["id"] for r in records if r["state"] == "retired"}
     for doc in digest_sets:
-        for token in sorted(retired & {d.get("id") for d in doc.get("digests", [])}):
-            problems.append(f"{token}: retired, but still in the {doc.get('verifier')} digest set")
+        problems += _set_problems(records, values, doc, digest_key)
     return problems, warnings
+
+
+def _set_problems(
+    records: Sequence[Mapping[str, Any]],
+    values: Mapping[str, list[tuple[str | None, str]]],
+    doc: Mapping[str, Any],
+    key: bytes | None,
+) -> list[str]:
+    verifier = doc.get("verifier")
+    if verifier not in VERIFIERS:
+        return ["a digest set names no known verifier"]
+    again = "run hnx honeytokens digests"
+    if key is None or doc.get("key_check") != key_check(key):
+        return [f"the {verifier} digest set was made with another key: {again}"]
+    active = {
+        r["id"]: r
+        for r in records
+        if r["state"] == "active" and not (r["kind"] == "record" and verifier == "gateway")
+    }
+    retired = {r["id"] for r in records if r["state"] == "retired"}
+    have: dict[str, set[tuple[str | None, str]]] = {}
+    for d in doc.get("digests", []):
+        have.setdefault(str(d.get("id")), set()).add((d.get("field"), str(d.get("digest"))))
+    out = [
+        f"{t}: retired, but still in the {verifier} digest set" for t in sorted(retired & set(have))
+    ]
+    out += [
+        f"{t}: in the {verifier} digest set but not an active placement: {again}"
+        for t in sorted(set(have) - set(active) - retired)
+    ]
+    for token in sorted(set(active) & set(values)):
+        want = {(name, digest(key, value)) for name, value in values[token]}
+        if have.get(token, set()) != want:
+            out.append(f"{token}: the {verifier} digest set does not hold its value: {again}")
+    return out

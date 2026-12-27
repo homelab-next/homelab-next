@@ -252,15 +252,18 @@ func (s *Server) admit(cl *call) *apiError {
 	a := s.tlpAdmit(cl, role)
 	cl.tlp = &TLPRecord{Label: a.Label.String(), Ceiling: role.ceiling.String(),
 		LeavesLab: role.LeavesLab, Allowed: a.Allowed, Reason: a.Reason}
+	// one scan of a call that would leave the lab, refused by its label or not: a decoy sent with
+	// no label, or a red one, is as moved as any
+	if role.LeavesLab && s.honey != nil {
+		cl.trip = s.scanHoneytokens(cl)
+	}
 	if !a.Allowed {
 		return tlpRefused(cl.alias, a, role.ceiling)
 	}
-	if role.LeavesLab && s.honey != nil {
-		if cl.trip = s.scanHoneytokens(cl); cl.trip != nil {
-			// the answer is, byte for byte, the TLP refusal of this call labelled red: nothing tells
-			// the caller which of its strings is a decoy. Only the record says
-			return tlpRefused(cl.alias, Admission{Label: Red, Reason: ReasonAbove}, role.ceiling)
-		}
+	if cl.trip != nil {
+		// the answer is, byte for byte, a TLP refusal of this call: nothing tells the caller
+		// which of its strings is a decoy. Only the record says
+		return tlpRefused(cl.alias, Admission{Label: Red, Reason: ReasonAbove}, role.ceiling)
 	}
 	var check *promptDecision
 	if role.LeavesLab {
