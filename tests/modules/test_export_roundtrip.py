@@ -13,9 +13,54 @@ from __future__ import annotations
 
 import pytest
 
-from conformance.fakes.portable import PORTABLE_FACTORIES
+from conformance.fakes.detection_target import PortableDetectionTarget
+from conformance.fakes.dns_zone import PortableDnsZone
+from conformance.fakes.event_bus import PortableEventBus
+from conformance.fakes.object_store import PortableObjectStore
+from conformance.fakes.orchestrator import PortableOrchestrator
+from conformance.fakes.portable import PORTABLE_FACTORIES as _TREE_FACTORIES
 from homelabnext.conform.core import run_checks
 from homelabnext.conform.registry import load_module
+
+
+def _zone():
+    zone = PortableDnsZone()
+    zone.add("host.example.internal", "TXT", "scheme=https")
+    zone.add("alias.example.internal", "CNAME", "host.example.internal")
+    return zone
+
+
+def _bus():
+    bus = PortableEventBus()
+    bus.consumer("worker", "a.>")
+    bus.publish("a.b", b"one", msg_id="m1")
+    return bus
+
+
+def _objects():
+    store = PortableObjectStore()
+    store.create_bucket("kept")
+    store.put("kept", "a/b", b"one", metadata={"kind": "note"})
+    return store
+
+
+def _runs():
+    o = PortableOrchestrator()
+    o.define("echo", dict)
+    o.wait(o.submit("echo", {"n": 1}, idempotency_key="k1"))
+    o.submit("echo", {"n": 2}, idempotency_key="k2")
+    return o
+
+
+# these fakes are not in ``portable``: it would put one slot's code in another suite's closure
+PORTABLE_FACTORIES = {
+    **_TREE_FACTORIES,
+    "detections": PortableDetectionTarget,  # it starts with the shipped rules
+    "dns": _zone,
+    "events": _bus,
+    "object-store": _objects,
+    "orchestration": _runs,
+}
 
 
 @pytest.mark.parametrize("slot", sorted(PORTABLE_FACTORIES))
@@ -54,9 +99,9 @@ def test_portable_factories_cover_every_promoted_slot():
 
     pf = importlib.import_module("tests.modules.test_import_validation").MIGRATION_PROOF
     promoted = {slot for slot, proof in pf.items() if proof.startswith("adapter:")}
-    # a sealed secrets export differs every time, so no byte round-trip applies: the secrets suite
-    # compares what was imported with what was held
-    assert promoted - {"secrets"} == set(PORTABLE_FACTORIES), (
+    # a sealed export (secrets, idp) differs every time, so no byte round-trip applies: those
+    # suites compare what was imported with what was held
+    assert promoted - {"secrets", "idp"} == set(PORTABLE_FACTORIES), (
         f"MIGRATION_PROOF adapter entries {sorted(promoted)} must equal "
         f"PORTABLE_FACTORIES {sorted(PORTABLE_FACTORIES)}"
     )

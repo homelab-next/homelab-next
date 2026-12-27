@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Authoritative zone: records, case-insensitive names, NXDOMAIN vs NODATA, CNAME rules.**
 
 - Contract: [`conformance.protocols.dns`](../../conformance/protocols/dns.py) (`conformance.protocols.dns:DnsZone`)
-- Conformance suite: [`conformance.suites.dns`](../../conformance/suites/dns.py) (10 checks: 10 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.dns`](../../conformance/suites/dns.py) (15 checks: 15 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 - Tier: extended suite, not one of the core capabilities
 
@@ -26,6 +26,7 @@ From the lock, `conformance/versions/dns.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -36,6 +37,9 @@ NXDOMAIN (`NoSuchName`: the name does not exist at all) from NODATA (the name ex
 no record of that type: an empty list).  A CNAME is followed when another type is asked for,
 with a hop limit; a CNAME may not coexist with other data at the same name.
 
+**ADR-0040 decision 6 (leave-the-product export).** `DnsPortability` (contract 1.1,
+optional, feature `portable`), `zone-file` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -45,6 +49,9 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `DnsZone.add` | 1.0 |  |
 | `DnsZone.lookup` | 1.0 |  |
 | `DnsZone.remove` | 1.0 |  |
+| `DnsPortability.records` | 1.1 |  |
+| `DnsPortability.export` | 1.1 |  |
+| `DnsPortability.import_` | 1.1 |  |
 
 ### `DnsZone` (Protocol)
 
@@ -103,6 +110,71 @@ def remove(name: str, rtype: str, value: str | None = None) -> int
 
 Removes matching records (all of the type when `value` is None); returns the count.
 
+### `DnsPortability` (Protocol)
+
+Defined in [`conformance.protocols.dns`](../../conformance/protocols/dns.py).
+
+Optional (feature `portable`): leave this product with every record of the zone (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+`import_` makes the zone hold exactly what the export holds, ttls included, so running it
+twice changes nothing more.  It undoes what was done since the export, a record taken out or
+put in to block a name included: the contract cannot tell such a record from another.
+It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `DnsPortability.records`
+
+```python
+def records() -> Sequence[Record]
+```
+
+**Returns:** `Sequence[Record]`
+
+Every record the zone holds, each once.
+
+#### `DnsPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write every record into the empty directory `dest` in `fmt` (one of
+`export_formats`; `zone-file` is an RFC 1035 master file, one record to a line with
+absolute names) and return the manifest.
+
+#### `DnsPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ## Data shapes in and out
 
 ### `Record` (dataclass, frozen)
@@ -154,10 +226,17 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `cname-loop-detected` | MUST | 1.0 |  | a CNAME cycle raises CnameLoop instead of hanging |  |
 | `cname-excludes-other-data` | MUST | 1.0 |  | a CNAME cannot share a name with other records |  |
 | `remove-by-value-and-by-type` | MUST | 1.0 |  | remove deletes only what matches and reports the count |  |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 
 ### Features an adapter may declare
 
-None: every check runs against every target.
+| Feature | Kind | Checks that need it |
+|---|---|---|
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest` |
 
 ### Defects the suite is proven to catch
 
@@ -166,14 +245,22 @@ Each is a deliberately broken fake (`hnx conform run dns --target broken:<mutant
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `case-sensitive-names` | `names-are-case-insensitive` | names compare byte-for-byte |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves a record out |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
+| `import-renames-records` | `import-restores-every-record` | imported records get other names |
+| `import-resets-ttls` | `import-restores-every-record` | imported records get the default ttl |
 
 ## Implementations
 
 ### Built-in fake
 
-`FakeDnsZone` in [`conformance.fakes.dns_zone`](../../conformance/fakes/dns_zone.py): `hnx conform run dns` (the default target `fake`) runs the suite against it.
+`PortableDnsZone` in [`conformance.fakes.dns_zone`](../../conformance/fakes/dns_zone.py): `hnx conform run dns` (the default target `fake`) runs the suite against it.
 
-> In-memory authoritative zone (`dns` fake) and a case-sensitive defect.
+> The zone fake with `zone-file` export/import: one master file, `zone.db`. It reads back the form it writes (absolute names, one record to a line, no directives).
 
 ### Real-product adapters
 
@@ -215,7 +302,11 @@ Provided by (`examples/services.yml`):
      dns:
        adapter: my_adapters.my_product:make
        config: {}
+       features:
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -224,4 +315,4 @@ Provided by (`examples/services.yml`):
    hnx conform run dns --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (10) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (15) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

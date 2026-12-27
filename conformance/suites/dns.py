@@ -3,10 +3,22 @@
 
 from __future__ import annotations
 
-from conformance.fakes.dns_zone import CaseSensitiveDnsZone, FakeDnsZone
+from conformance.fakes.dns_zone import (
+    CaseSensitiveDnsZone,
+    DoublingDnsZone,
+    HalfDnsZone,
+    KeepingDnsZone,
+    LostDnsZone,
+    MemoryDnsZone,
+    PortableDnsZone,
+    RenamingDnsZone,
+    SlotlessDnsZone,
+    TtlResettingDnsZone,
+)
 from conformance.protocols.dns import CnameLoop, ConflictingRecord, NoSuchName
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import ip, raises, uniq
 
 SUITE = Suite(
@@ -14,7 +26,7 @@ SUITE = Suite(
     "authoritative zone: records, case-insensitive names, NXDOMAIN vs NODATA, CNAME rules",
     "conformance.protocols.dns:DnsZone",
     tier="extended",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 
@@ -114,12 +126,88 @@ def _(z):
     assert z.remove(name, "A") == 0, "removing nothing must report 0"
 
 
+def _seed(z):
+    a, alias = _n("h"), _n("a")
+    z.add(a, "A", ip(70), 120)
+    z.add(a, "A", ip(71), 900)
+    z.add(a, "AAAA", "2001:db8::7", 60)
+    z.add(_n("t"), "TXT", 'quote " backslash \\ line\nbreak, caf\u00e9 ' + "x" * 300, 3600)
+    z.add(alias, "CNAME", a, 30)
+    return a, alias
+
+
+def _held(z):
+    return sorted((r.name, r.rtype, r.value, r.ttl) for r in z.records())
+
+
+def _change(z, made):
+    z.add(made[0], "A", ip(70), 45)  # the same record with another ttl
+    z.add(_n("new"), "A", ip(72))
+
+
+def _probe(z, made):
+    _, alias = made
+    assert [r.value for r in z.lookup(alias, "A")] == [ip(70), ip(71)], "the alias does not resolve"
+    raises(lambda: z.lookup(_n("never"), "A"), "nxdomain after an import", NoSuchName)
+
+
+_portable.register(SUITE, _seed, _held, _change, lambda z: not z.records(), probe=_probe)
+
+
 def make_fake():
-    return FakeDnsZone()
+    return PortableDnsZone()
 
 
 MUTANTS = {
     "case-sensitive-names": Mutant(
         CaseSensitiveDnsZone, "names-are-case-insensitive", "names compare byte-for-byte"
+    ),
+    "export-loses-a-record": Mutant(
+        LostDnsZone,
+        "import-restores-every-record",
+        "the export leaves a record out",
+        features=_portable.FEATURE,
+    ),
+    "import-renames-records": Mutant(
+        RenamingDnsZone,
+        "import-restores-every-record",
+        "imported records get other names",
+        features=_portable.FEATURE,
+    ),
+    "import-resets-ttls": Mutant(
+        TtlResettingDnsZone,
+        "import-restores-every-record",
+        "imported records get the default ttl",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingDnsZone,
+        "import-twice-adds-nothing",
+        "an import adds copies of what it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryDnsZone,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingDnsZone,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfDnsZone,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessDnsZone,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
     ),
 }

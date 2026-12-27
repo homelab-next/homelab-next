@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Named jobs: run once per idempotency key, retry a bounded number of times, cancel, isolate, and hold capacity only for live work.**
 
 - Contract: [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py) (`conformance.protocols.orchestration:Orchestrator`)
-- Conformance suite: [`conformance.suites.orchestration`](../../conformance/suites/orchestration.py) (17 checks: 17 MUST, 0 SHOULD)
+- Conformance suite: [`conformance.suites.orchestration`](../../conformance/suites/orchestration.py) (24 checks: 24 MUST, 0 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -26,6 +26,7 @@ From the lock, `conformance/versions/orchestration.json`.
 |---|---|---|---|
 | 1.0 | live |  |  |
 | 1.1 | live |  |  |
+| 1.2 | live |  |  |
 
 ## What it does
 
@@ -113,6 +114,9 @@ k. *Fleet stop* (product feature `fleet-stop`, ADR-0047 decision 11):
 `OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
 and `OrchestrationFeatures.backends`.
 
+**ADR-0040 decision 6 (leave-the-product export).** `OrchestrationPortability` (contract 1.2,
+optional, feature `portable`), `jsonl` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -133,6 +137,9 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `OrchestrationFeatures.backends` | 1.0 |  |
 | `OrchestrationFeatures.placements` | 1.0 |  |
 | `OrchestrationFeatures.runs` | 1.0 |  |
+| `OrchestrationPortability.inventory` | 1.2 |  |
+| `OrchestrationPortability.export` | 1.2 |  |
+| `OrchestrationPortability.import_` | 1.2 |  |
 | `SubmitOptions.submit` | 1.0 |  |
 
 ### `Orchestrator` (Protocol)
@@ -368,6 +375,84 @@ def runs(state: str | None = None) -> list[RunStatus]
 
 Every submitted run once, in its current state; with `state`, only those in it.
 
+### `OrchestrationPortability` (Protocol)
+
+Defined in [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py).
+
+Optional (feature `portable`): leave this product with its runs (ADR-0040 decision 6).  A
+provider without it claims the contract all the same.
+
+That is every run with its job name, idempotency key, parameters, state, attempts, result and
+error, and whether the fleet is stopped, so that a key submitted before the move returns its
+run and does not execute again.  Parameters and results are JSON values.  A queued run stays
+queued; a run that was executing is written as `failed`, as a restart leaves it, and is
+never run again.  **Job definitions are code and are not moved**: define them in the new
+product before a run is waited on.  Holds are not moved.  `import_` makes the orchestrator
+hold what the export holds, except that it undoes no safety measure:
+
+* it never lifts a fleet stop: the fleet is stopped afterwards when it was stopped before or
+  the export says so (`start` lifts it);
+* it never makes a run execute again: a run the store has ended stays as it ended though the
+  export has it queued, and one the store is executing ends `failed`.
+
+A run the store got after the export is dropped with its key, so submitting that key again
+executes it: stop writes before the last export.  Running it twice changes nothing more.
+It verifies
+the whole tree first and raises `homelabnext.modules.importcheck.ImportRefused`, having
+changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `OrchestrationPortability.inventory`
+
+```python
+def inventory() -> Mapping[str, Any]
+```
+
+**Returns:** `Mapping[str, Any]`
+
+`stopped` and `runs` (each `run_id`, `job`, `idempotency_key`, `params`,
+`state`, `attempts`, `result`, `error`) in submit order, as JSON values.
+
+#### `OrchestrationPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write every run into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return the manifest.
+
+#### `OrchestrationPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ### `SubmitOptions` (Protocol)
 
 Defined in [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py).
@@ -487,6 +572,13 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `restart-reconciles-runs-and-capacity` | MUST | 1.0 |  | after a restart a run that was executing is ended (never run a second time), no dead worker holds capacity or reports a result, and queued runs and idempotency keys survive | `admission`, `fault-injection` |
 | `retrying-run-keeps-its-hold` | MUST | 1.0 |  | a run between attempts is live: after a failed attempt it stays running and keeps its hold through the retry, then releases it when the retry succeeds | `admission` |
 | `capacity-returns-to-zero-after-churn` | MUST | 1.0 |  | after runs that succeed, fail, retry and are cancelled queued or running, no hold remains | `admission` |
+| `import-restores-every-record` | MUST | 1.2 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.2 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.2 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.2 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.2 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
+| `import-runs-nothing-again` | MUST | 1.2 |  | a run cancelled after the export stays cancelled when that export is imported, and a run executing at the export arrives in the other product as failed and is not run there | `portable` |
+| `import-never-lifts-a-stop` | MUST | 1.2 |  | a stopped fleet is still stopped after importing an export of a running one, and a stopped fleet's export arrives stopped | `portable`, `fleet-stop` |
 
 ### Features an adapter may declare
 
@@ -495,6 +587,8 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `admission` | product feature (checks skip without it) | `cancel-running-run-frees-capacity`, `killed-worker-fails-run-and-frees-capacity`, `deadline-expiry-frees-capacity`, `restart-reconciles-runs-and-capacity`, `retrying-run-keeps-its-hold`, `capacity-returns-to-zero-after-churn` |
 | `deadline` | product feature (checks skip without it) | `deadline-expiry-frees-capacity` |
 | `fault-injection` | test hook (a MUST check needing it is `untested` without it) | `killed-worker-fails-run-and-frees-capacity`, `restart-reconciles-runs-and-capacity` |
+| `fleet-stop` | product feature (checks skip without it) | `import-never-lifts-a-stop` |
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `import-runs-nothing-again`, `import-never-lifts-a-stop` |
 
 ### Defects the suite is proven to catch
 
@@ -503,7 +597,18 @@ Each is a deliberately broken fake (`hnx conform run orchestration --target brok
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `attempt-scoped-hold` | `retrying-run-keeps-its-hold` | a failed attempt returns the run's slot and the retry runs holding nothing |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves a record out |
 | `idempotency-ignored` | `idempotency-key-runs-once` | a repeated key starts a second run |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |
+| `import-drops-results` | `import-restores-every-record` | finished runs arrive without their results |
+| `import-forgets-keys` | `import-restores-every-record` | the idempotency keys are not moved |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
+| `import-lifts-the-stop` | `import-never-lifts-a-stop` | the export's fleet stop replaces the held one |
+| `import-requeues-running-runs` | `import-runs-nothing-again` | a run that was executing is queued again |
+| `import-revives-ended-runs` | `import-runs-nothing-again` | a run cancelled after the export is queued again |
 | `leak-on-cancel` | `cancel-running-run-frees-capacity` | cancelling a running run never returns its slot |
 | `leak-on-kill` | `killed-worker-fails-run-and-frees-capacity` | a dead worker's run fails but its slot is never returned |
 | `lying-capacity` | `cancel-running-run-frees-capacity` | a stopped run's slot leaks while capacity() reports only running holders |
@@ -515,9 +620,9 @@ Each is a deliberately broken fake (`hnx conform run orchestration --target brok
 
 ### Built-in fake
 
-`FakeOrchestrator` in [`conformance.fakes.orchestrator`](../../conformance/fakes/orchestrator.py): `hnx conform run orchestration` (the default target `fake`) runs the suite against it.
+`PortableOrchestrator` in [`conformance.fakes.orchestrator`](../../conformance/fakes/orchestrator.py): `hnx conform run orchestration` (the default target `fake`) runs the suite against it.
 
-> In-memory orchestrator: a queue of runs, each started when waited on, on its own worker.
+> The orchestrator fake with `jsonl` export/import: `runs.jsonl`, one run to a line (with what is left of its deadline), and `fleet.json`.
 
 ### Real-product adapters
 
@@ -725,7 +830,11 @@ Provided by (`examples/services.yml`):
        features:
        - admission
        - deadline
+       - fleet-stop
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -734,4 +843,4 @@ Provided by (`examples/services.yml`):
    hnx conform run orchestration --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (17) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (24) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

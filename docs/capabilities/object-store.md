@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Buckets of byte objects: put/get/head/delete and ordered, paginated listing.**
 
 - Contract: [`conformance.protocols.object_store`](../../conformance/protocols/object_store.py) (`conformance.protocols.object_store:ObjectStore`)
-- Conformance suite: [`conformance.suites.object_store`](../../conformance/suites/object_store.py) (15 checks: 14 MUST, 1 SHOULD)
+- Conformance suite: [`conformance.suites.object_store`](../../conformance/suites/object_store.py) (20 checks: 19 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -25,6 +25,7 @@ From the lock, `conformance/versions/object-store.json`.
 | Version | Status | Deprecated in | Retroactive checks |
 |---|---|---|---|
 | 1.0 | live |  |  |
+| 1.1 | live |  |  |
 
 ## What it does
 
@@ -42,6 +43,9 @@ not `x.y` + `k`).  `list` is by prefix, ordered by key (code-point order of
 the UTF-8 bytes), paginated with an opaque `next` token, and names existing objects only: a
 deleted key is not listed.
 
+**ADR-0040 decision 6 (leave-the-product export).** `ObjectPortability` (contract 1.1,
+optional, feature `portable`), `object-tree` format.
+
 ## How to use it
 
 Every operation of the contract. A subject (an adapter's object) implements the Protocols below; methods documented on data types are part of the contract too.
@@ -54,6 +58,9 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `ObjectStore.head` | 1.0 |  |
 | `ObjectStore.delete` | 1.0 |  |
 | `ObjectStore.list` | 1.0 |  |
+| `ObjectPortability.buckets` | 1.1 |  |
+| `ObjectPortability.export` | 1.1 |  |
+| `ObjectPortability.import_` | 1.1 |  |
 
 ### `ObjectStore` (Protocol)
 
@@ -172,6 +179,72 @@ def list(
 
 Keys with `prefix` in order; at most `limit` per page; `after` is a `next`.
 
+### `ObjectPortability` (Protocol)
+
+Defined in [`conformance.protocols.object_store`](../../conformance/protocols/object_store.py).
+
+Optional (feature `portable`): leave this product with every bucket and object (ADR-0040
+decision 6).  A provider without it claims the contract all the same.
+
+`import_` makes the store hold exactly what the export holds: every bucket (empty ones too),
+every key as that text, its bytes and its user metadata, so running it twice changes nothing
+more.  Etags are the importing store's own.  Versions, policies and lifecycle rules are not
+seen through this contract and are not moved; neither is an object lock or a legal hold.  An
+import undoes what was done since the export: a deleted object comes back and a new one is
+removed, so do not import over a store in use.  It verifies the whole tree first and raises
+`homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
+
+**The conformance checks of this feature need a throwaway store of their own**, and a second
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
+
+#### `ObjectPortability.buckets`
+
+```python
+def buckets() -> Sequence[str]
+```
+
+**Returns:** `Sequence[str]`
+
+Every bucket the store holds.
+
+#### `ObjectPortability.export`
+
+```python
+def export(dest: Path, fmt: str) -> dict[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `dest` | `Path` | required | positional or keyword |
+| `fmt` | `str` | required | positional or keyword |
+
+**Returns:** `dict[str, Any]`
+
+Write every bucket and object into the empty directory `dest` in `fmt` (one of
+`export_formats`) and return the manifest.  A key is data, never a file name.
+
+#### `ObjectPortability.import_`
+
+```python
+def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int
+```
+
+Inherited from `Migratable`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `src` | `Path` | required | positional or keyword |
+| `manifest` | `Mapping[str, Any]` | required | positional or keyword |
+| `limits` | `Limits \| None` | `None` | positional or keyword |
+
+**Returns:** `int`
+
+Import the tree at `src` against `manifest` and return the number of files read.
+`limits`, when given, tightens the importer's own.  Raises ImportRefused, having changed
+nothing.
+
 ## Data shapes in and out
 
 ### `ListPage` (dataclass, frozen)
@@ -229,12 +302,18 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `buckets-are-namespaces` | MUST | 1.0 |  | a bucket is its own namespace, not a prefix of one flat key space: no separator, '/' or '.', makes one bucket's key another bucket's |  |
 | `keys-are-opaque` | MUST | 1.0 |  | a key is stored as exactly that text: no path syntax ('//', './'), no URL or form decoding ('+', '%2F') and no case folding - each is its own object or refused, never an alias |  |
 | `user-metadata-preserved` | SHOULD | 1.0 |  | metadata supplied on put comes back from head | `metadata` |
+| `import-restores-every-record` | MUST | 1.1 |  | after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged | `portable` |
+| `import-restores-into-a-second-store` | MUST | 1.1 |  | an export imported into another, empty store of the same kind arrives whole | `portable` |
+| `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
+| `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
+| `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 
 ### Features an adapter may declare
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
 | `metadata` | product feature (checks skip without it) | `user-metadata-preserved` |
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest` |
 
 ### Defects the suite is proven to catch
 
@@ -246,8 +325,16 @@ Each is a deliberately broken fake (`hnx conform run object-store --target broke
 | `delete-reaches-every-bucket` | `keys-never-escape-the-bucket` | delete(bucket, key) removes key from every bucket |
 | `deleted-key-listed` | `deleted-key-not-listed` | delete leaves the key in the listing |
 | `dotted-flat-keyspace` | `buckets-are-namespaces` | one flat 'bucket.key' space: bucket x key 'y.k' is bucket 'x.y' key 'k' |
+| `export-loses-a-record` | `import-restores-every-record` | the export leaves a record out |
 | `flat-keyspace` | `buckets-are-namespaces` | objects live in one flat namespace keyed bucket+key, so b+'1k' is b1+'k' |
 | `head-missing-is-empty` | `get-missing-key-raises` | head of a missing key returns a zero-size object instead of NoSuchKey |
+| `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
+| `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |
+| `import-drops-metadata` | `import-restores-every-record` | imported objects lose their metadata |
+| `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
+| `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
+| `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
+| `import-renames-keys` | `import-restores-every-record` | imported objects get other keys |
 | `key-segments-collapsed` | `keys-are-opaque` | 'a//b', 'a/./b' and './x' collapse to 'a/b' and 'x', so distinct keys share an object |
 | `keys-case-folded` | `keys-are-opaque` | a directory store on a case-insensitive filesystem: 'Report' is 'report' |
 | `keys-form-decoded` | `keys-are-opaque` | an HTTP-fronted store form-decodes keys: 'a+b' is 'a b' and 'a%2Fb' is 'a/b' |
@@ -259,9 +346,9 @@ Each is a deliberately broken fake (`hnx conform run object-store --target broke
 
 ### Built-in fake
 
-`FakeObjectStore` in [`conformance.fakes.object_store`](../../conformance/fakes/object_store.py): `hnx conform run object-store` (the default target `fake`) runs the suite against it.
+`PortableObjectStore` in [`conformance.fakes.object_store`](../../conformance/fakes/object_store.py): `hnx conform run object-store` (the default target `fake`) runs the suite against it.
 
-> In-memory S3-like object store (the `object-store` fake) and its defective twin.
+> The object store fake with `object-tree` export/import: `index.json` (every bucket, and per object its key, metadata and file) beside `objects/<number>`. A key is opaque text, so it is never used as a file name.
 
 ### Real-product adapters
 
@@ -365,7 +452,10 @@ Depended on by: [lake-catalog](../systems/lake-catalog.md) ([[systems/lake-catal
        config: {}
        features:
        - metadata
+       - portable
    ```
+
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
@@ -374,4 +464,4 @@ Depended on by: [lake-catalog](../systems/lake-catalog.md) ([[systems/lake-catal
    hnx conform run object-store --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (14) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (19) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

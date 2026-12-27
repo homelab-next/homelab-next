@@ -15,16 +15,17 @@ can hold (a case without an alert, a hidden path).
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from homelabnext.conform.core import Suite, another_subject
 from homelabnext.modules.importcheck import ImportRefused
 
-from ._util import raises
+from ._util import exc_text, raises
 
 FEATURE = ("portable",)
 SINCE = "1.1"
@@ -77,8 +78,12 @@ def register(
     change: Callable[[Any, Any], Any],
     empty: Callable[[Any], bool],
     probe: Callable[[Any, Any], Any] = lambda s, made: None,
+    since: str = SINCE,
+    restored: Callable[[Any, Any], Any] = lambda before, now: before,
 ) -> Callable[[Any], Any]:
-    """Adds the shared checks and returns the guarded ``seed`` for the suite's own ones."""
+    """Adds the shared checks and returns the guarded ``seed`` for the suite's own ones.
+    ``restored(before, now)`` is what importing an export of ``before`` into a store that holds
+    ``now`` leaves: ``before``, unless the slot keeps a safety measure taken since."""
 
     def fill(s: Any) -> Any:
         assert disposable(s), NOT_DISPOSABLE
@@ -86,7 +91,7 @@ def register(
         return seed(s)
 
     def check(id: str, summary: str) -> Callable[..., Any]:
-        return suite.check(id, summary, requires=FEATURE, since=SINCE)
+        return suite.check(id, summary, requires=FEATURE, since=since)
 
     def refused_unchanged(s: Any, made: Any, *exports: tuple[Path, Any, str]) -> None:
         change(s, made)  # the store must differ from the export, or a half import would not show
@@ -106,9 +111,10 @@ def register(
         with tmp() as d:
             manifest = export(s, d)
             change(s, made)
-            assert snapshot(s) != before, "the suite's own change did not show"
+            now = snapshot(s)
+            assert now != before, "the suite's own change did not show"
             assert s.import_(d, manifest) == len(manifest["files"]), "wrong file count"
-        assert snapshot(s) == before, "the imported data is not the exported data"
+        assert snapshot(s) == restored(before, now), "the imported data is not the exported data"
         probe(s, made)
 
     @check(
@@ -165,3 +171,69 @@ def register(
             refused_unchanged(s, made, (d, other, "another slot's manifest"))
 
     return fill
+
+
+def written_in_clear(s: Any, values: Iterable[str]) -> bool:
+    """Whether a byte of an export or its manifest shows one of ``values``, as it is, in base64 or
+    in hex."""
+    with tmp() as d:
+        manifest = export(s, d)
+        written = [p.read_bytes() for p in d.rglob("*") if p.is_file()]
+    written.append(repr(manifest).encode())
+    forms = [
+        form
+        for raw in (v.encode() for v in values)
+        for form in (raw, base64.b64encode(raw).rstrip(b"="), raw.hex().encode())
+    ]
+    return any(form in blob for form in forms for blob in written)
+
+
+def sealed(
+    suite: Suite,
+    fill: Callable[[Any], Any],
+    snapshot: Callable[[Any], Any],
+    change: Callable[[Any, Any], Any],
+    empty: Callable[[Any], bool],
+    seeded: Iterable[str] = (),
+) -> None:
+    """The checks of an export that is encrypted for a named recipient (a ``privileged`` or
+    ``authority`` slot).  ``seeded`` are values the seed writes, which no error may quote."""
+
+    def check(id: str, summary: str) -> Callable[..., Any]:
+        return suite.check(id, summary, requires=FEATURE, since=SINCE)
+
+    @check(
+        "export-needs-a-named-recipient",
+        "with no recipient, or something that is not one, the export is refused, nothing is "
+        "written and the error does not quote what was given",
+    )
+    def _(s):
+        fill(s)
+        fmt = s.export_formats[0]
+        private = "AGE-SECRET-KEY-1" + "Q" * 58  # the shape of a private key, belonging to nobody
+        for given in ({}, {"recipient": ""}, {"recipient": private}, {"recipient": "nobody"}):
+            with tmp() as d:
+                text = ""
+                try:
+                    s.export(d, fmt, **given)
+                except Exception as exc:
+                    text = exc_text(exc)
+                assert text, "an export without a proper recipient was not refused"
+                assert not list(d.iterdir()), "a refused export wrote something"
+                quoted = private in text or any(v in text for v in seeded)
+                assert not quoted, "the error quotes a key or a value"
+
+    @check(
+        "export-opens-only-for-its-recipient",
+        "an export for another store cannot be imported by the one that wrote it",
+    )
+    def _(s):
+        made = fill(s)
+        with second(s, empty) as other, tmp() as d:
+            same = other.export_recipient() == s.export_recipient()
+            assert not same, "not proved: both stores have one recipient"
+            manifest = export(s, d, to=other)
+            change(s, made)
+            before = snapshot(s)
+            raises(lambda: s.import_(d, manifest), "an export sealed for another", ImportRefused)
+            assert snapshot(s) == before, "a refused import changed the data"

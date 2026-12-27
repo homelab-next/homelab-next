@@ -4,9 +4,24 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import urllib.parse
 from collections.abc import Mapping
 
+from conformance.fakes.portable_defects import (
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+)
+from conformance.fakes.portable_tree import (
+    ChangesIds,
+    DoublesHeldRecords,
+    DropsDetail,
+    LosesARecord,
+    TreePortable,
+    canonical_json,
+)
 from conformance.protocols.object_store import ListPage, NoSuchBucket, NoSuchKey, ObjectInfo
 
 
@@ -265,3 +280,119 @@ class DottedFlatKeyspaceObjectStore(FlatKeyspaceObjectStore):
     bucket name, bucket ``x`` key ``y.k`` is bucket ``x.y`` key ``k``."""
 
     _sep = "."
+
+
+_EXPORT_SCHEMA = "homelabnext.object-export/1"
+
+
+class PortableObjectStore(TreePortable, FakeObjectStore):
+    """The object store fake with ``object-tree`` export/import: ``index.json`` (every bucket,
+    and per object its key, metadata and file) beside ``objects/<number>``.  A key is opaque
+    text, so it is never used as a file name."""
+
+    features = frozenset({"metadata", "portable"})
+    slot = "object-store"
+    export_formats = ("object-tree",)
+
+    def buckets(self) -> tuple[str, ...]:
+        return tuple(sorted(self._b))
+
+    def _write(self, dest):
+        (dest / "objects").mkdir()
+        index: dict[str, list] = {}
+        n = 0
+        for bucket in self.buckets():
+            index[bucket] = []
+            for key, (data, meta) in sorted(self._b[bucket].items()):
+                n += 1
+                name = f"objects/{n:08d}"
+                (dest / name).write_bytes(data)
+                index[bucket].append({"key": key, "file": name, "metadata": meta})
+        doc = {"schema": _EXPORT_SCHEMA, "buckets": index}
+        (dest / "index.json").write_bytes(canonical_json(doc))
+
+    def _load(self, staged):
+        doc = json.loads(staged["index.json"].decode("utf-8"))
+        if doc["schema"] != _EXPORT_SCHEMA:
+            raise ValueError("unknown export schema")
+        held: dict[str, dict[str, tuple[bytes, dict[str, str]]]] = {}
+        used = {"index.json"}
+        for bucket, rows in doc["buckets"].items():
+            held[bucket] = {}
+            for row in rows:
+                key, name, meta = row["key"], row["file"], row["metadata"]
+                if not isinstance(key, str) or key in held[bucket] or name in used:
+                    raise ValueError("a key or a file is named twice, or a key is not text")
+                if not all(isinstance(x, str) for pair in meta.items() for x in pair):
+                    raise ValueError("metadata is text")
+                used.add(name)
+                held[bucket][key] = (staged[name], dict(meta))
+        if used != set(staged):
+            raise ValueError("a file the index does not name")
+        return held
+
+    def _apply(self, loaded):
+        self._b = loaded
+
+    # -- what the defects work on --------------------------------------------------------------
+
+    def _state(self):
+        return {b: {k: (d, dict(m)) for k, (d, m) in have.items()} for b, have in self._b.items()}
+
+    def _set(self, state):
+        self._b = {b: dict(have) for b, have in state.items()}
+
+    def _keep(self, held, new):
+        return {
+            b: {k: held.get(b, {}).get(k, v) for k, v in have.items()} for b, have in new.items()
+        }
+
+    def _lose(self, state):
+        have = state[max(b for b in state if state[b])]
+        del have[max(have)]
+        return state
+
+    def _rekey(self, state):
+        return {b: {k.lower() + "~": v for k, v in have.items()} for b, have in state.items()}
+
+    def _strip(self, state):
+        return {b: {k: (d, {}) for k, (d, _) in have.items()} for b, have in state.items()}
+
+    def _double(self, held, new):
+        for bucket, have in held.items():
+            for key in have:
+                if key in new.get(bucket, {}):
+                    new[bucket][f"{key}-again"] = new[bucket][key]
+        return new
+
+
+class LostObjectStore(LosesARecord, PortableObjectStore):
+    pass
+
+
+class RenamingObjectStore(ChangesIds, PortableObjectStore):
+    pass
+
+
+class BareObjectStore(DropsDetail, PortableObjectStore):
+    pass
+
+
+class DoublingObjectStore(DoublesHeldRecords, PortableObjectStore):
+    pass
+
+
+class MemoryObjectStore(ImportsFromMemory, PortableObjectStore):
+    pass
+
+
+class KeepingObjectStore(KeepsHeldRecords, PortableObjectStore):
+    pass
+
+
+class HalfObjectStore(ImportsBeforeRefusing, PortableObjectStore):
+    pass
+
+
+class SlotlessObjectStore(IgnoresTheSlot, PortableObjectStore):
+    pass

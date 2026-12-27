@@ -14,7 +14,8 @@ OBJ = "conformance.fakes.object_store"
 def test_run_function_with_fake_and_adapter_mappings():
     fake = run("object-store", {"fake": True})
     via_adapter = run(
-        "object-store", {"adapter": f"{OBJ}:FakeObjectStore", "features": ["metadata"]}
+        "object-store",
+        {"adapter": f"{OBJ}:PortableObjectStore", "features": ["metadata", "portable"]},
     )
     assert [r.to_dict() for r in fake] == [r.to_dict() for r in via_adapter]
     assert all(r.status == "pass" for r in via_adapter)

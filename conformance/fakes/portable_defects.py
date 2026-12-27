@@ -57,3 +57,20 @@ class IgnoresTheSlot:
 
     def import_(self, src, manifest, limits=None):
         return super().import_(src, {**manifest, "slot": self.slot}, limits)
+
+
+class SealsWithoutARecipient:
+    """Defect: with no recipient named the store seals for itself."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        return super().export(dest, fmt, recipient=recipient or self.export_recipient())
+
+
+class SealsForItself:
+    """Defect: a recipient must be named, but the store seals for itself whoever is named."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        if recipient:
+            self._sealer.seal(b"", recipient)  # refuses what is no recipient
+            recipient = self.export_recipient()
+        return super().export(dest, fmt, recipient=recipient)

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import base64
 import contextlib
 
 from conformance.fakes.secret_store import (
@@ -43,7 +42,6 @@ from conformance.protocols.secrets import (
     SecretNotFound,
 )
 from homelabnext.conform.core import Mutant, Suite
-from homelabnext.modules.importcheck import ImportRefused
 
 from . import _portable
 from ._util import exc_text, expires, raises, uniq
@@ -52,7 +50,7 @@ SUITE = Suite(
     "secrets",
     "versioned key-value secrets with leases and redacted errors",
     "conformance.protocols.secrets:SecretStore",
-    version="1.1.0",
+    version="1.1.1",
 )
 
 VALUE = "s3cr3t-value-DO-NOT-LEAK"
@@ -298,46 +296,7 @@ def _empty(s):
 _fill = _portable.register(SUITE, _seed, _held, _change, _empty)
 
 
-@SUITE.check(
-    "export-needs-a-named-recipient",
-    "with no recipient, or something that is not one, the export is refused, nothing is written "
-    "and the error does not quote what was given",
-    requires=_portable.FEATURE,
-    since=_portable.SINCE,
-)
-def _(s):
-    _fill(s)
-    fmt = s.export_formats[0]
-    private = "AGE-SECRET-KEY-1" + "Q" * 58  # the shape of a private key, belonging to nobody
-    for given in ({}, {"recipient": ""}, {"recipient": private}, {"recipient": "nobody"}):
-        with _portable.tmp() as d:
-            text = ""
-            try:
-                s.export(d, fmt, **given)
-            except Exception as exc:
-                text = exc_text(exc)
-            assert text, "an export without a proper recipient was not refused"
-            assert not list(d.iterdir()), "a refused export wrote something"
-            quoted = private in text or any(v in text for v in _SEEDED)
-            assert not quoted, "the error quotes a key or a value"
-
-
-@SUITE.check(
-    "export-opens-only-for-its-recipient",
-    "an export for another store cannot be imported by the one that wrote it",
-    requires=_portable.FEATURE,
-    since=_portable.SINCE,
-)
-def _(s):
-    made = _fill(s)
-    with _portable.second(s, _empty) as other, _portable.tmp() as d:
-        same = other.export_recipient() == s.export_recipient()
-        assert not same, "not proved: both stores have one recipient"
-        manifest = _portable.export(s, d, to=other)
-        _change(s, made)
-        before = _held(s)
-        raises(lambda: s.import_(d, manifest), "an export sealed for another", ImportRefused)
-        assert _held(s) == before, "a refused import changed the data"
+_portable.sealed(SUITE, _fill, _held, _change, _empty, seeded=_SEEDED)
 
 
 @SUITE.check(
@@ -349,16 +308,7 @@ def _(s):
 )
 def _(s):
     paths = _fill(s)
-    with _portable.tmp() as d:
-        manifest = _portable.export(s, d)
-        written = [p.read_bytes() for p in d.rglob("*") if p.is_file()]
-    written.append(repr(manifest).encode())
-    forms = [
-        form
-        for raw in (v.encode() for v in (*_SEEDED, *paths))
-        for form in (raw, base64.b64encode(raw).rstrip(b"="), raw.hex().encode())
-    ]
-    found = any(form in blob for form in forms for blob in written)
+    found = _portable.written_in_clear(s, (*_SEEDED, *paths))
     assert not found, "a secret's value or path stands in clear in an export"
 
 

@@ -20,11 +20,27 @@ from __future__ import annotations
 
 import copy
 import itertools
+import json
 import threading
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from conformance.fakes.portable_defects import (
+    IgnoresTheSlot,
+    ImportsBeforeRefusing,
+    ImportsFromMemory,
+    KeepsHeldRecords,
+)
+from conformance.fakes.portable_tree import (
+    ChangesIds,
+    DoublesHeldRecords,
+    DropsDetail,
+    LosesARecord,
+    TreePortable,
+    canonical_json,
+    json_lines,
+)
 from conformance.protocols.orchestration import (
     TERMINAL,
     Backend,
@@ -784,3 +800,212 @@ class ResubmitKeepsTraceOrchestrator(FakeOrchestrator):
 
     def _link(self, new: dict[str, Any], old: Mapping[str, Any]) -> None:
         new["trace"], new["parent_trace"] = old["trace"], old["trace"]
+
+
+#: what a run record holds that the export does not: the process's own clock and admission
+_NOT_MOVED = ("deadline", "timed", "wanted", "backend")
+_PUBLIC = ("state", "attempts", "result", "error", "params")
+
+
+class PortableOrchestrator(TreePortable, FakeOrchestrator):
+    """The orchestrator fake with ``jsonl`` export/import: ``runs.jsonl``, one run to a line
+    (with what is left of its deadline), and ``fleet.json``."""
+
+    features = FakeOrchestrator.features | {"portable"}
+    slot = "orchestration"
+    export_formats = ("jsonl",)
+
+    def _keys_by_run(self):
+        return {run_id: key for (_, key), run_id in self._keys.items()}
+
+    def _ordered(self):
+        return sorted(self._runs.items(), key=lambda item: item[1]["seq"])
+
+    def inventory(self):
+        with self._cv:
+            keys = self._keys_by_run()
+            return {
+                "stopped": self._stopped,
+                "runs": [
+                    {
+                        "run_id": run_id,
+                        "job": r["name"],
+                        "idempotency_key": keys.get(run_id),
+                        **{f: copy.deepcopy(r[f]) for f in _PUBLIC},
+                    }
+                    for run_id, r in self._ordered()
+                ],
+            }
+
+    def _write(self, dest):
+        with self._cv:
+            keys, rows = self._keys_by_run(), []
+            for run_id, r in self._ordered():
+                row = {k: v for k, v in r.items() if k not in _NOT_MOVED}
+                row["placements"] = [[p.attempt, p.backend, p.lane] for p in r["placements"]]
+                due = r["deadline"]
+                row["deadline_left"] = None if due is None else max(due - time.monotonic(), 0.001)
+                if r["state"] == "running":
+                    row["state"], row["error"] = "failed", "orchestrator moved: worker lost"
+                rows.append({"run_id": run_id, "idempotency_key": keys.get(run_id), **row})
+            fleet = {"stopped": self._stopped, "submitted": self._n}
+        try:
+            body = b"".join(map(canonical_json, rows))
+        except (TypeError, ValueError):
+            raise ValueError("a run's parameters or result is not a JSON value") from None
+        (dest / "runs.jsonl").write_bytes(body)
+        (dest / "fleet.json").write_bytes(canonical_json(fleet))
+
+    def _load(self, staged):
+        if set(staged) != {"runs.jsonl", "fleet.json"}:
+            raise ValueError("an orchestration export is runs.jsonl and fleet.json")
+        fleet = json.loads(staged["fleet.json"].decode("utf-8"))
+        runs, keys = {}, {}
+        for row in json_lines(staged["runs.jsonl"]):
+            run_id, key, left = (
+                row.pop("run_id"),
+                row.pop("idempotency_key"),
+                row.pop("deadline_left"),
+            )
+            if run_id in runs or row["state"] not in ("queued", *TERMINAL):
+                raise ValueError("a run is there twice, or in no state a move leaves")
+            row["placements"] = [Placement(*p) for p in row["placements"]]
+            runs[run_id] = {
+                **row,
+                "deadline": left,
+                "timed": False,
+                "wanted": False,
+                "backend": None,
+            }
+            if key is not None:
+                keys[(row["name"], key)] = run_id
+        return runs, keys, int(fleet["submitted"]), bool(fleet["stopped"])
+
+    def _apply(self, loaded):
+        with self._cv:
+            runs, keys, n, stopped = loaded
+            self._keep_ended(runs, keys)
+            stopped = self._keep_stop(stopped)
+            self.close()  # the replaced runs' timers
+            self._holds.clear()  # and their workers: what they return is discarded
+            self._runs, self._keys, self._n, self._stopped = runs, keys, n, stopped
+            for run_id, r in self._runs.items():
+                if r["deadline"] is not None and r["state"] == "queued":
+                    timer = threading.Timer(r["deadline"], self._expire, (run_id,))
+                    timer.daemon = True
+                    self._timers.append(timer)
+                    r["deadline"] += time.monotonic()
+                    timer.start()
+            self._cv.notify_all()
+
+    def _keep_stop(self, imported):
+        """An import never lifts a fleet stop."""
+        return imported or self._stopped
+
+    def _keep_ended(self, runs, keys):
+        """An import never makes a run execute again: where the export has a key's run queued and
+        it runs or has ended here, it stays ended."""
+        for key, run_id in keys.items():
+            mine = self._runs.get(self._keys.get(key))
+            if mine is None or runs[run_id]["state"] != "queued" or mine["state"] == "queued":
+                continue
+            runs[run_id].update({f: copy.deepcopy(mine[f]) for f in _PUBLIC}, deadline=None)
+            if mine["state"] == "running":
+                runs[run_id].update(state="failed", error="orchestrator moved: worker lost")
+
+    def _place(self, run_id):
+        # an imported run waits until its job is defined here
+        return super()._place(run_id) if self._runs[run_id]["name"] in self._jobs else None
+
+    # -- what the defects work on --------------------------------------------------------------
+
+    def _state(self):
+        with self._cv:
+            return copy.deepcopy((self._runs, self._keys, self._n, self._stopped))
+
+    def _set(self, state):
+        with self._cv:
+            self._runs, self._keys, self._n, self._stopped = copy.deepcopy(state)
+
+    def _keep(self, held, new):
+        return {**new[0], **held[0]}, {**new[1], **held[1]}, max(held[2], new[2]), new[3]
+
+    def _lose(self, state):
+        runs, keys, n, stopped = state
+        gone = max(runs, key=lambda run_id: runs[run_id]["seq"])
+        del runs[gone]
+        return runs, {k: v for k, v in keys.items() if v != gone}, n, stopped
+
+    def _rekey(self, state):
+        return state[0], {}, state[2], state[3]
+
+    def _strip(self, state):
+        for r in state[0].values():
+            r["result"] = None
+        return state
+
+    def _double(self, held, new):
+        for run_id in held[0]:
+            if run_id in new[0]:
+                new[0][f"{run_id}-again"] = dict(new[0][run_id])
+        return new
+
+
+class LostOrchestrator(LosesARecord, PortableOrchestrator):
+    pass
+
+
+class KeylessOrchestrator(ChangesIds, PortableOrchestrator):
+    pass
+
+
+class ResultlessPortableOrchestrator(DropsDetail, PortableOrchestrator):
+    pass
+
+
+class DoublingOrchestrator(DoublesHeldRecords, PortableOrchestrator):
+    pass
+
+
+class MemoryOrchestrator(ImportsFromMemory, PortableOrchestrator):
+    pass
+
+
+class KeepingOrchestrator(KeepsHeldRecords, PortableOrchestrator):
+    pass
+
+
+class HalfOrchestrator(ImportsBeforeRefusing, PortableOrchestrator):
+    pass
+
+
+class SlotlessOrchestrator(IgnoresTheSlot, PortableOrchestrator):
+    pass
+
+
+class RequeuesRunningOrchestrator(PortableOrchestrator):
+    """Defect: a run that was executing at the export is queued again in the new product."""
+
+    def _write(self, dest):
+        running = [r for r in self._runs.values() if r["state"] == "running"]
+        for r in running:
+            r["state"] = "queued"
+        try:
+            super()._write(dest)
+        finally:
+            for r in running:
+                r["state"] = "running"
+
+
+class UnstoppingOrchestrator(PortableOrchestrator):
+    """Defect: the export's fleet stop replaces the held one."""
+
+    def _keep_stop(self, imported):
+        return imported
+
+
+class RevivingOrchestrator(PortableOrchestrator):
+    """Defect: a run ended since the export is queued again by the import."""
+
+    def _keep_ended(self, runs, keys):
+        return

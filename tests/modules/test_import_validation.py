@@ -256,13 +256,16 @@ MIGRATION_PROOF = {
     "chat": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "case-management": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "dataflow": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "detections": "reference: the detections protocol has no export/import_ yet",
-    "dns": "reference: the dns protocol has no export/import_ yet",
+    "detections": "adapter: PortableDetectionTarget (conformance.fakes.detection_target): the sigma rules directory",
+    "dns": "adapter: PortableDnsZone (conformance.fakes.dns_zone): an RFC 1035 zone file",
     "forge": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "events": "reference: the events protocol has no export/import_ yet",
+    "events": "adapter: PortableEventBus (conformance.fakes.event_bus): messages and durable consumers, jsonl",
     "hot-index": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "idp": "reference: the idp protocol has no export/import_ yet",
-    "lake-catalog": "reference: the lake protocol has no export/import_ yet",
+    "idp": "adapter: PortableIdentityProvider (conformance.fakes.identity), proved by the idp suite: sealed key "
+    "and revocations; the contract shows no clients, groups or users",
+    "lake-catalog": "reference: the slot's one format is parquet, the rows, which needs pyarrow (the `lake` extra) that "
+    "the reference lake does not have; the contract cannot drop rows or restore its batch ledger, and a "
+    "list of table definitions would move nothing",
     "documents": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "graph-store": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "enrichment": "reference: the slot is provisional (no contract), so nothing can add export/import_",
@@ -273,8 +276,9 @@ MIGRATION_PROOF = {
     "endpoint-forensics": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "media": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "media-automation": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "object-store": "reference: the object_store protocol has no export/import_ yet",
-    "orchestration": "reference: the orchestration protocol has no export/import_ yet",
+    "object-store": "adapter: PortableObjectStore (conformance.fakes.object_store): buckets and objects, object-tree",
+    "orchestration": "adapter: PortableOrchestrator (conformance.fakes.orchestrator): runs and idempotency keys, jsonl; "
+    "job definitions are code and are not moved",
     "projects": "adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree",
     "research": "reference: the slot is provisional (no contract), so nothing can add export/import_",
     "records": "adapter: PortableRecordsTarget (conformance.fakes.portable) — markdown-tree lane copy",
@@ -305,7 +309,7 @@ def test_every_stateful_slot_has_export_and_import_or_is_listed_with_its_reason(
 
 
 #: how many stateful slots have no export and import today: it only goes down
-WITHOUT_EXPORT_MAX = 26
+WITHOUT_EXPORT_MAX = 20
 
 
 def test_the_list_of_slots_without_export_and_import_does_not_grow():

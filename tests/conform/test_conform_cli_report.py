@@ -168,7 +168,9 @@ def test_report_flags_a_vacuous_suite(monkeypatch):
     from homelabnext.conform.core import Mutant
 
     mod = load_module("events")
-    monkeypatch.setitem(mod.MUTANTS, "harmless", Mutant(mod.FakeEventBus, "ack-settles-once", "n"))
+    monkeypatch.setitem(
+        mod.MUTANTS, "harmless", Mutant(mod.PortableEventBus, "ack-settles-once", "n")
+    )
     rep = build_report(capabilities=["events", "secrets"])
     assert rep["capabilities_without_passing_test"] == ["events"]
     assert "harmless" in rep["capabilities"]["events"]["reason"]

@@ -12,14 +12,25 @@ from typing import Any
 
 from conformance.fakes.orchestrator import (
     AttemptScopedHoldOrchestrator,
-    FakeOrchestrator,
+    DoublingOrchestrator,
+    HalfOrchestrator,
+    KeepingOrchestrator,
+    KeylessOrchestrator,
     LeakOnCancelOrchestrator,
     LeakOnKillOrchestrator,
+    LostOrchestrator,
     LyingCapacityOrchestrator,
+    MemoryOrchestrator,
     NoDedupeOrchestrator,
     NoRestartReconcileOrchestrator,
+    PortableOrchestrator,
+    RequeuesRunningOrchestrator,
     RestartRerunsLiveRunOrchestrator,
+    ResultlessPortableOrchestrator,
+    RevivingOrchestrator,
+    SlotlessOrchestrator,
     TTLReleaseOrchestrator,
+    UnstoppingOrchestrator,
 )
 from conformance.protocols.orchestration import (
     CANCEL_GRACE_S,
@@ -29,6 +40,7 @@ from conformance.protocols.orchestration import (
 )
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import raises, uniq
 
 SUITE = Suite(
@@ -36,7 +48,7 @@ SUITE = Suite(
     "named jobs: run once per idempotency key, retry a bounded number of times, cancel, isolate, "
     "and hold capacity only for live work",
     "conformance.protocols.orchestration:Orchestrator",
-    version="1.1.0",
+    version="1.2.0",
 )
 
 
@@ -503,8 +515,107 @@ def _(o):
     _admits(o)
 
 
+def _echo(params):
+    return dict(params)
+
+
+def _seed(o):
+    job = uniq("job")
+    o.define(job, _echo)
+    keys = [uniq("k") for _ in range(3)]
+    done, queued, cancelled = (
+        o.submit(job, {"n": i}, idempotency_key=k) for i, k in enumerate(keys)
+    )
+    assert o.wait(done).state == "succeeded"
+    o.cancel(cancelled)
+    return job, keys, (done, queued, cancelled)
+
+
+def _held(o):
+    return dict(o.inventory())
+
+
+def _change(o, made):
+    job = made[0]  # an added run: an import takes it away again (an ended one it would keep)
+    o.submit(job, {"n": 9}, idempotency_key=uniq("k"))
+
+
+def _empty(o):
+    held = o.inventory()
+    return not held["runs"] and not held["stopped"]
+
+
+def _probe(o, made):
+    job, keys, (done, queued, _) = made
+    calls = []
+    o.define(job, lambda params: calls.append(params["n"]) or dict(params))
+    again = o.submit(job, {"n": 0}, idempotency_key=keys[0])
+    assert again == done and o.wait(again).result == {"n": 0}, "a key submitted before ran again"
+    assert not calls, "a finished run was executed again"
+    assert o.wait(queued).state == "succeeded" and calls == [1], "the queued run did not run"
+
+
+_fill = _portable.register(SUITE, _seed, _held, _change, _empty, probe=_probe, since="1.2")
+
+
+@SUITE.check(
+    "import-runs-nothing-again",
+    "a run cancelled after the export stays cancelled when that export is imported, and a run "
+    "executing at the export arrives in the other product as failed and is not run there",
+    requires=_portable.FEATURE,
+    since="1.2",
+)
+def _(o):
+    _, _, (_, queued, _) = _fill(o)
+    with _portable.tmp() as d:
+        manifest = _portable.export(o, d)
+        o.cancel(queued)
+        o.import_(d, manifest)
+    state = o.wait(queued, timeout=1.0).state
+    assert state == "cancelled", f"a run cancelled after the export is {state} after the import"
+    job, gate = uniq("job"), threading.Event()
+    o.define(job, lambda params: gate.wait(10) and None)
+    try:
+        run = o.submit(job, {}, idempotency_key=uniq("k"))
+        assert o.wait(run, timeout=0.05).state == "running", "not proved: the run did not start"
+        with _portable.second(o, _empty) as other, _portable.tmp() as d:
+            manifest = _portable.export(o, d)
+            other.import_(d, manifest)
+            calls = []
+            other.define(job, calls.append)
+            state = other.wait(run, timeout=1.0).state
+            assert state == "failed" and not calls, (
+                f"the running run is {state} there, and ran {len(calls)}"
+            )
+    finally:
+        gate.set()
+
+
+@SUITE.check(
+    "import-never-lifts-a-stop",
+    "a stopped fleet is still stopped after importing an export of a running one, and a stopped "
+    "fleet's export arrives stopped",
+    requires=("portable", "fleet-stop"),
+    since="1.2",
+)
+def _(o):
+    _fill(o)
+    with _portable.second(o, _empty) as other, _portable.tmp() as ran, _portable.tmp() as halted:
+        running = _portable.export(o, ran)
+        try:
+            o.stop()
+            o.import_(ran, running)
+            assert o.inventory()["stopped"], "an import lifted the store's fleet stop"
+            manifest = _portable.export(o, halted)
+            other.import_(halted, manifest)
+            assert other.inventory()["stopped"], "a stopped fleet's export arrives not stopped"
+        finally:
+            o.start()
+            other.start()
+
+
 def make_fake():
-    return FakeOrchestrator()
+    return PortableOrchestrator()
 
 
 MUTANTS = {
@@ -554,5 +665,71 @@ MUTANTS = {
         "restart-reconciles-runs-and-capacity",
         "a restart requeues an executing run without stopping its old worker",
         features=frozenset({"admission", "fault-injection"}),
+    ),
+    "export-loses-a-record": Mutant(
+        LostOrchestrator,
+        "import-restores-every-record",
+        "the export leaves a record out",
+        features=_portable.FEATURE,
+    ),
+    "import-forgets-keys": Mutant(
+        KeylessOrchestrator,
+        "import-restores-every-record",
+        "the idempotency keys are not moved",
+        features=_portable.FEATURE,
+    ),
+    "import-drops-results": Mutant(
+        ResultlessPortableOrchestrator,
+        "import-restores-every-record",
+        "finished runs arrive without their results",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingOrchestrator,
+        "import-twice-adds-nothing",
+        "an import adds copies of what it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryOrchestrator,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingOrchestrator,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfOrchestrator,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessOrchestrator,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
+    ),
+    "import-revives-ended-runs": Mutant(
+        RevivingOrchestrator,
+        "import-runs-nothing-again",
+        "a run cancelled after the export is queued again",
+        features=_portable.FEATURE,
+    ),
+    "import-lifts-the-stop": Mutant(
+        UnstoppingOrchestrator,
+        "import-never-lifts-a-stop",
+        "the export's fleet stop replaces the held one",
+        features=frozenset({"portable", "fleet-stop"}),
+    ),
+    "import-requeues-running-runs": Mutant(
+        RequeuesRunningOrchestrator,
+        "import-runs-nothing-again",
+        "a run that was executing is queued again",
+        features=_portable.FEATURE,
     ),
 }

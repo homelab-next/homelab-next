@@ -253,6 +253,406 @@
           "retroactive": []
         }
       ]
+    },
+    "1.1": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "alg-none-rejected",
+            "severity": "must",
+            "summary": "a JWT with alg 'none' (any spelling) or an empty signature is never accepted",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "altered-token-rejected",
+            "severity": "must",
+            "summary": "changing a character in the middle of a token invalidates it",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "expired-token-rejected",
+            "severity": "must",
+            "summary": "a token is invalid once its ttl has passed (clock hook if offered, else real time)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "expiry-matches-ttl",
+            "severity": "must",
+            "summary": "expires_at - issued_at equals the requested ttl",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-holds-no-clear-value",
+            "severity": "must",
+            "summary": "no byte of an export or its manifest shows a revoked token's id, as it is, in base64 or in hex",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-needs-a-named-recipient",
+            "severity": "must",
+            "summary": "with no recipient, or something that is not one, the export is refused, nothing is written and the error does not quote what was given",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-opens-only-for-its-recipient",
+            "severity": "must",
+            "summary": "an export for another store cannot be imported by the one that wrote it",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "garbage-is-invalid-not-a-crash",
+            "severity": "must",
+            "summary": "empty and nonsense strings raise InvalidToken only",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-keeps-revocations",
+            "severity": "must",
+            "summary": "a token revoked after the export is still refused when that export is imported",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-a-changed-export",
+            "severity": "must",
+            "summary": "an export with a changed or an added file is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-another-slots-manifest",
+            "severity": "must",
+            "summary": "an export whose manifest names another slot is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-every-record",
+            "severity": "must",
+            "summary": "after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-into-a-second-store",
+            "severity": "must",
+            "summary": "an export imported into another, empty store of the same kind arrives whole",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-twice-adds-nothing",
+            "severity": "must",
+            "summary": "importing one export a second time changes nothing",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "issue-validates-input",
+            "severity": "must",
+            "summary": "empty subject and a non-positive or non-finite ttl are refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "issue-verify-roundtrip",
+            "severity": "must",
+            "summary": "verify returns the subject and scopes that were issued",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "payload-splice-rejected",
+            "severity": "must",
+            "summary": "one token's payload with another's signature is forged",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "revoke-is-idempotent-and-total",
+            "severity": "must",
+            "summary": "revoking twice or revoking garbage is harmless",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "revoked-token-rejected",
+            "severity": "must",
+            "summary": "a revoked token fails verification, with or without a scope",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "scope-enforced",
+            "severity": "must",
+            "summary": "a valid token without the required scope is Forbidden, not invalid; scopes match exactly",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "scopes-are-opaque-tokens",
+            "severity": "must",
+            "summary": "issue refuses a scope that is not an RFC 6749 scope-token (empty, whitespace, non-ASCII) and a bare string for the scope list",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "signature-tamper-rejected",
+            "severity": "must",
+            "summary": "flipping a significant bit of the last signature character, or dropping it, invalidates",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "tokens-are-unique",
+            "severity": "must",
+            "summary": "two tokens for the same subject differ",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unsigned-token-rejected",
+            "severity": "must",
+            "summary": "a token with its signature emptied or removed is invalid",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "IdentityProvider.issue",
+            "kind": "method",
+            "signature": "def issue(subject: str, scopes: Sequence[str], ttl: float) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "IdentityProvider.revoke",
+            "kind": "method",
+            "signature": "def revoke(token: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "IdentityProvider.verify",
+            "kind": "method",
+            "signature": "def verify(token: str, required_scope: str | None = None) -> Claims",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "IdpPortability.export",
+            "kind": "method",
+            "signature": "def export(dest: Path, fmt: str, *, recipient: str = '') -> dict[str, Any]",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "IdpPortability.export_recipient",
+            "kind": "method",
+            "signature": "def export_recipient() -> str",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "IdpPortability.import_",
+            "kind": "method",
+            "signature": "def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "IdpPortability.revoked_ids",
+            "kind": "method",
+            "signature": "def revoked_ids() -> Sequence[str]",
+            "since": "1.1",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Claims",
+            "kind": "dataclass",
+            "module": "conformance.protocols.idp",
+            "fields": [
+              {
+                "name": "subject",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "scopes",
+                "type": "tuple[str, ...]",
+                "default": "required"
+              },
+              {
+                "name": "issued_at",
+                "type": "float",
+                "default": "required"
+              },
+              {
+                "name": "expires_at",
+                "type": "float",
+                "default": "required"
+              },
+              {
+                "name": "token_id",
+                "type": "str",
+                "default": "required"
+              }
+            ],
+            "methods": [],
+            "frozen": true
+          },
+          {
+            "name": "Forbidden",
+            "kind": "exception",
+            "module": "conformance.protocols.idp",
+            "base": "IdpError"
+          },
+          {
+            "name": "IdpError",
+            "kind": "exception",
+            "module": "conformance.protocols.idp",
+            "base": "Exception"
+          },
+          {
+            "name": "InvalidToken",
+            "kind": "exception",
+            "module": "conformance.protocols.idp",
+            "base": "IdpError"
+          }
+        ],
+        "constants": [],
+        "features": [
+          "portable"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "46e9efe0eec8aafab924c54272dd9262a81820f8ae33d7ee06a17ea725d91db7",
+          "closure": [
+            "conformance.fakes.identity",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.fakes.toy_sealer",
+            "conformance.protocols",
+            "conformance.protocols.idp",
+            "conformance.protocols.migration",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._util",
+            "conformance.suites.idp",
+            "homelabnext",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
+        }
+      ]
     }
   }
 }

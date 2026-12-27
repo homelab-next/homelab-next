@@ -4,30 +4,39 @@
 from __future__ import annotations
 
 from conformance.fakes.object_store import (
+    BareObjectStore,
     BrokenEtagObjectStore,
     BrokenListObjectStore,
     CaseFoldingObjectStore,
     DeleteEveryBucketObjectStore,
     DeleteMissingBucketObjectStore,
     DottedFlatKeyspaceObjectStore,
-    FakeObjectStore,
+    DoublingObjectStore,
     FlatKeyspaceObjectStore,
     FormDecodingObjectStore,
+    HalfObjectStore,
     HeadMissingIsEmptyObjectStore,
+    KeepingObjectStore,
     ListsDeletedObjectStore,
+    LostObjectStore,
+    MemoryObjectStore,
     PathCollapsingObjectStore,
     PathResolvingObjectStore,
+    PortableObjectStore,
+    RenamingObjectStore,
+    SlotlessObjectStore,
 )
 from conformance.protocols.object_store import NoSuchBucket, NoSuchKey, ObjectStoreError
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import raises, uniq
 
 SUITE = Suite(
     "object-store",
     "buckets of byte objects: put/get/head/delete and ordered, paginated listing",
     "conformance.protocols.object_store:ObjectStore",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 
@@ -274,8 +283,42 @@ def _(store):
     assert dict(store.head(b, "m").metadata).get("owner") == "team-a"
 
 
+def _seed(store):
+    a, b, empty = uniq("bkt"), uniq("bkt"), uniq("bkt")
+    for bucket in (a, b, empty):
+        store.create_bucket(bucket)
+    store.put(a, "../not-a-path", b"one", metadata={"kind": "note"})
+    store.put(a, "a//B", bytes(range(256)))
+    store.put(a, "a/b", b"")
+    store.put(b, "a/b", b"two", metadata={"owner": "check"})
+    return a
+
+
+def _held(store):
+    out = {}
+    for bucket in store.buckets():
+        held, after = {}, None
+        while True:
+            page = store.list(bucket, after=after)
+            for key in page.keys:
+                held[key] = (store.get(bucket, key), dict(store.head(bucket, key).metadata))
+            after = page.next
+            if after is None:
+                break
+        out[bucket] = held
+    return out
+
+
+def _change(store, bucket):
+    store.put(bucket, "../not-a-path", b"changed", metadata={"kind": "other"})
+    store.put(bucket, "new", b"three")
+
+
+_portable.register(SUITE, _seed, _held, _change, lambda store: not store.buckets())
+
+
 def make_fake():
-    return FakeObjectStore()
+    return PortableObjectStore()
 
 
 MUTANTS = {
@@ -336,5 +379,53 @@ MUTANTS = {
         PathResolvingObjectStore,
         "keys-never-escape-the-bucket",
         "bucket/key is normalised as a path, so '..' reaches other keys and buckets",
+    ),
+    "export-loses-a-record": Mutant(
+        LostObjectStore,
+        "import-restores-every-record",
+        "the export leaves a record out",
+        features=_portable.FEATURE,
+    ),
+    "import-renames-keys": Mutant(
+        RenamingObjectStore,
+        "import-restores-every-record",
+        "imported objects get other keys",
+        features=_portable.FEATURE,
+    ),
+    "import-drops-metadata": Mutant(
+        BareObjectStore,
+        "import-restores-every-record",
+        "imported objects lose their metadata",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingObjectStore,
+        "import-twice-adds-nothing",
+        "an import adds copies of what it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryObjectStore,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingObjectStore,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfObjectStore,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessObjectStore,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
     ),
 }

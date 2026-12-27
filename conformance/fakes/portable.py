@@ -22,12 +22,11 @@ slots; it is out of scope here.
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import json
 import os
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -39,16 +38,17 @@ from conformance.fakes.portable_defects import (
     ImportsFromMemory,
     KeepsHeldRecords,
 )
+from conformance.fakes.portable_tree import TREE_LIMITS as _TREE_LIMITS
+from conformance.fakes.portable_tree import begin_export as _begin_export
+from conformance.fakes.portable_tree import canonical_json as _canonical_json
+from conformance.fakes.portable_tree import parsing as _parsing
+from conformance.fakes.portable_tree import refuse_bad_manifest as _refuse_bad_manifest
+from conformance.fakes.portable_tree import stage as _stage
 from conformance.fakes.project_store import FakeProjectStore
 from conformance.fakes.records_target import FakeRecordsTarget
 from conformance.protocols.cases import Alert, Case
 from conformance.protocols.migration import ImportRefused, Limits
-from homelabnext.modules.importcheck import (
-    build_manifest,
-    check_manifest,
-    copy_tree,
-    read_tree,
-)
+from homelabnext.modules.importcheck import build_manifest, copy_tree
 from homelabnext.projects.store import item_of
 from homelabnext.records.notes import ALL_LANES as _NOTE_DIRS
 from homelabnext.records.notes import parse_note, validate_note
@@ -70,60 +70,6 @@ __all__ = [
     "UnlinkingProjectStore",
     "UnlinkingRecordsTarget",
 ]
-
-
-def _canonical_json(value: Any) -> bytes:
-    """Canonical JSON for a round-trip-stable export: sorted keys, no spaces, trailing newline."""
-    return (
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
-    ).encode("utf-8")
-
-
-def _empty(dest: Path) -> Path:
-    """The library's ``export`` contract: ``dest`` exists and is empty."""
-    dest = Path(dest)
-    if not dest.is_dir():
-        raise ValueError(f"export: destination {dest} is not a directory")
-    if any(dest.iterdir()):
-        raise ValueError("export: destination is not empty")
-    return dest
-
-
-def _refuse_bad_manifest(manifest: Mapping[str, Any], slot: str, fmt: str) -> None:
-    """The library's checks that run before the tree is touched (declared format, totals, paths)
-    so a refused import never changes anything, as the Migratable MUST requires."""
-    problems = check_manifest(manifest, slot=slot, formats=(fmt,))
-    if problems:
-        raise ImportRefused(problems)
-
-
-def _effective_limits(self_limits: Limits, caller: Limits | None) -> Limits:
-    """``Migratable.import_`` MUST combine the caller's limits with the adapter's own."""
-    return self_limits.tighten(caller) if caller is not None else self_limits
-
-
-# the size limits every portable adapter exports and imports under
-_TREE_LIMITS = Limits(max_files=10_000, max_bytes=1 << 26, max_file_bytes=1 << 22)
-
-
-def _begin_export(adapter: Any, dest: Path, fmt: str) -> Path:
-    """The head every adapter's ``export`` shares: the format is declared, ``dest`` is empty."""
-    if fmt not in adapter.export_formats:
-        raise ValueError(f"{adapter.slot} does not export {fmt!r}")
-    return _empty(Path(dest))
-
-
-def _stage(adapter: Any, src: Path, manifest: Mapping[str, Any], limits: Limits | None):
-    """The head every tree adapter's ``import_`` shares: refuse a bad manifest before touching
-    anything, then read every file into memory (a refusal leaves the adapter untouched)."""
-    _refuse_bad_manifest(manifest, adapter.slot, adapter.export_formats[0])
-    return read_tree(
-        Path(src),
-        manifest,
-        _effective_limits(adapter._limits, limits),
-        slot=adapter.slot,
-        formats=adapter.export_formats,
-    )
 
 
 def _copy_regular_files(root: Path, dest: Path) -> None:
@@ -200,19 +146,6 @@ class PortableCaseStore(FakeCaseStore):
         # swap state after everything parses
         self._alerts, self._cases, self._dedup, self._n = alerts, cases, dedup, counter
         return len(manifest["files"])
-
-
-@contextlib.contextmanager
-def _parsing(what: str) -> Iterator[None]:
-    """Whatever goes wrong while reading an export is a refusal, raised before anything changes;
-    the parser's own message, which may quote the file, is dropped."""
-    problem = ""
-    try:
-        yield
-    except Exception:
-        problem = f"the export does not hold {what}"
-    if problem:
-        raise ImportRefused([problem])
 
 
 def _require_files(staged: Mapping[str, bytes], names: set[str]) -> None:
@@ -346,7 +279,7 @@ class PortableRecordsTarget(FakeRecordsTarget):
             Path(src),
             manifest,
             staging,
-            _effective_limits(self._limits, limits),
+            self._limits.tighten(limits),
             slot=self.slot,
             formats=self.export_formats,
         )

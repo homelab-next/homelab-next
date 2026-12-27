@@ -9,13 +9,22 @@ from conformance.fakes.event_bus import (
     BrokenDlqEventBus,
     CrashLoopEventBus,
     DoubleSettleEventBus,
-    FakeEventBus,
+    DoublingEventBus,
+    ForgetfulPortableEventBus,
+    HalfEventBus,
     InMemoryDlqEventBus,
+    KeepingEventBus,
     LosesUnsettledEventBus,
+    LostEventBus,
+    MemoryEventBus,
     NackDiscardsEventBus,
+    PortableEventBus,
+    RenamingEventBus,
     ReplayingEventBus,
     RestartsAtTailEventBus,
+    RevivingEventBus,
     SettledNackRequeuesEventBus,
+    SlotlessEventBus,
     StaleNackRequeuesEventBus,
     StaleSettleEventBus,
     StaleTermEventBus,
@@ -23,13 +32,14 @@ from conformance.fakes.event_bus import (
 )
 from homelabnext.conform.core import Mutant, Suite
 
+from . import _portable
 from ._util import uniq
 
 SUITE = Suite(
     "events",
     "publish/consume with acknowledgement, bounded redelivery and dead letters",
     "conformance.protocols.events:EventBus",
-    version="1.0.1",
+    version="1.1.0",
 )
 
 
@@ -331,8 +341,82 @@ def _(bus):
     assert [d.data for d in _receive(c, 10)] == [b"1"]
 
 
+def _seed(bus):
+    root = uniq("port")
+    subject, name = f"{root}.one", uniq("worker")
+    worker = bus.consumer(name, f"{root}.*", max_deliver=3)
+    ids = [uniq("msg") for _ in range(4)]
+    for i, msg_id in enumerate(ids[:3]):
+        bus.publish(subject, bytes([i, 255]), msg_id=msg_id)
+    done, dead, _open = worker.fetch(3)
+    done.ack()
+    dead.term()  # the third stays unsettled
+    bus.publish(subject, b"not yet delivered", msg_id=ids[3])
+    return root, name, ids
+
+
+def _held(bus):
+    return dict(bus.inventory())
+
+
+def _change(bus, made):
+    root, name, _ = made
+    worker = bus.consumer(name, f"{root}.*", max_deliver=3)
+    for d in worker.fetch(10):
+        d.ack()
+    bus.publish(f"{root}.one", b"later", msg_id=uniq("msg"))
+
+
+def _empty(bus):
+    held = bus.inventory()
+    return not held["messages"] and not held["durables"]
+
+
+def _probe(bus, made):
+    root, name, ids = made
+    assert bus.publish(f"{root}.one", b"again", msg_id=ids[3]) == 4, "a msg_id was forgotten"
+    worker = bus.consumer(name, f"{root}.*", max_deliver=3)
+    got = [(d.seq, d.data, d.attempt) for d in worker.fetch(10)]
+    want = [(3, bytes([2, 255]), 2), (4, b"not yet delivered", 1)]
+    assert got == want, f"the consumer resumes with {[(s, a) for s, _, a in got]}"
+    assert [d.seq for d in worker.dead_letters()] == [2], "the dead letter is gone"
+
+
+_fill = _portable.register(SUITE, _seed, _held, _change, _empty, probe=_probe)
+
+
+@SUITE.check(
+    "import-keeps-dead-letters",
+    "a message dead-lettered after the export stays a dead letter when that export is imported, "
+    "and is not delivered again",
+    requires=_portable.FEATURE,
+    since=_portable.SINCE,
+)
+def _(bus):
+    root, name, _ = _fill(bus)
+
+    def worker():
+        return bus.consumer(name, f"{root}.*", max_deliver=3)
+
+    with _portable.tmp() as d:
+        manifest = _portable.export(bus, d)
+        worker().fetch(10)[-1].term()  # the fourth, not yet delivered at the export
+        bus.import_(d, manifest)
+        got = worker().fetch(10)
+        assert [x.seq for x in got] == [3], (
+            f"after the import {[x.seq for x in got]} is delivered: a dead letter runs again, or "
+            "one still to be got was lost"
+        )
+        got[0].term()  # and one the export has waiting for another attempt
+        bus.import_(d, manifest)
+    again = [x.seq for x in worker().fetch(10)]
+    assert not again, f"after the import {again} is delivered: a dead letter runs again"
+    dead = sorted(x.seq for x in worker().dead_letters())
+    assert dead == [2, 3, 4], f"the dead letters after the import are {dead}"
+
+
 def make_fake():
-    return FakeEventBus()
+    return PortableEventBus()
 
 
 MUTANTS = {
@@ -400,5 +484,59 @@ MUTANTS = {
         DoubleSettleEventBus,
         "settle-twice-is-noop",
         "a delivery can be settled more than once",
+    ),
+    "export-loses-a-record": Mutant(
+        LostEventBus,
+        "import-restores-every-record",
+        "the export leaves a record out",
+        features=_portable.FEATURE,
+    ),
+    "import-renames-messages": Mutant(
+        RenamingEventBus,
+        "import-restores-every-record",
+        "imported messages lose their ids",
+        features=_portable.FEATURE,
+    ),
+    "import-forgets-consumers": Mutant(
+        ForgetfulPortableEventBus,
+        "import-restores-every-record",
+        "durable consumers are not moved",
+        features=_portable.FEATURE,
+    ),
+    "import-doubles": Mutant(
+        DoublingEventBus,
+        "import-twice-adds-nothing",
+        "an import adds copies of what it already holds",
+        features=_portable.FEATURE,
+    ),
+    "import-from-memory": Mutant(
+        MemoryEventBus,
+        "import-restores-into-a-second-store",
+        "the export is never read back",
+        features=_portable.FEATURE,
+    ),
+    "import-keeps-held-records": Mutant(
+        KeepingEventBus,
+        "import-restores-every-record",
+        "records already held win over the export's",
+        features=_portable.FEATURE,
+    ),
+    "import-revives-dead-letters": Mutant(
+        RevivingEventBus,
+        "import-keeps-dead-letters",
+        "a message dead-lettered since the export is delivered again",
+        features=_portable.FEATURE,
+    ),
+    "import-before-refusing": Mutant(
+        HalfEventBus,
+        "import-refuses-a-changed-export",
+        "data is written before the refusal",
+        features=_portable.FEATURE,
+    ),
+    "import-ignores-the-slot": Mutant(
+        SlotlessEventBus,
+        "import-refuses-another-slots-manifest",
+        "another slot's export is taken",
+        features=_portable.FEATURE,
     ),
 }

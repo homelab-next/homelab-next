@@ -228,6 +228,293 @@
           "retroactive": []
         }
       ]
+    },
+    "1.1": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "deterministic",
+            "severity": "must",
+            "summary": "the same rule and event give the same verdict every time",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "empty-event-is-no-match",
+            "severity": "must",
+            "summary": "an empty event matches no rule and does not crash",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "event-not-mutated",
+            "severity": "must",
+            "summary": "evaluating a rule leaves the event untouched",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "extra-fields-do-not-break-a-match",
+            "severity": "must",
+            "summary": "adding an unrelated field to a must-fire event still fires",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-a-changed-export",
+            "severity": "must",
+            "summary": "an export with a changed or an added file is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-another-slots-manifest",
+            "severity": "must",
+            "summary": "an export whose manifest names another slot is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-every-record",
+            "severity": "must",
+            "summary": "after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-into-a-second-store",
+            "severity": "must",
+            "summary": "an export imported into another, empty store of the same kind arrives whole",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-twice-adds-nothing",
+            "severity": "must",
+            "summary": "importing one export a second time changes nothing",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "must-fire-fixtures-fire",
+            "severity": "must",
+            "summary": "the engine fires on every must-fire fixture",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "must-not-fire-fixtures-silent",
+            "severity": "must",
+            "summary": "the engine stays silent on every must-not-fire fixture",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "rules-have-both-fixture-kinds",
+            "severity": "must",
+            "summary": "every rule ships at least one must-fire and one must-not-fire event",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unrelated-event-is-no-match",
+            "severity": "must",
+            "summary": "an event with no relevant fields matches no rule",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "verdict-is-a-bool",
+            "severity": "must",
+            "summary": "matches() returns a real boolean",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "DetectionPortability.export",
+            "kind": "method",
+            "signature": "def export(dest: Path, fmt: str) -> dict[str, Any]",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "DetectionPortability.import_",
+            "kind": "method",
+            "signature": "def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "DetectionTarget.engine",
+            "kind": "attribute",
+            "signature": "Engine",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "DetectionTarget.root",
+            "kind": "attribute",
+            "signature": "Path",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "Engine.matches",
+            "kind": "method",
+            "signature": "def matches(rule: Rule, event: dict) -> bool",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [
+          {
+            "name": "Rule",
+            "kind": "dataclass",
+            "module": "homelabnext.detections.sigma",
+            "fields": [
+              {
+                "name": "path",
+                "type": "Path",
+                "default": "required"
+              },
+              {
+                "name": "slug",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "title",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "level",
+                "type": "str",
+                "default": "required"
+              },
+              {
+                "name": "tags",
+                "type": "list[str]",
+                "default": "required"
+              },
+              {
+                "name": "logsource",
+                "type": "dict[str, Any]",
+                "default": "required"
+              },
+              {
+                "name": "selections",
+                "type": "dict[str, Selection]",
+                "default": "required"
+              },
+              {
+                "name": "condition",
+                "type": "tuple",
+                "default": "required"
+              },
+              {
+                "name": "raw",
+                "type": "dict[str, Any]",
+                "default": "`dict()`"
+              }
+            ],
+            "methods": [
+              {
+                "name": "attack_tag_problems",
+                "signature": "def attack_tag_problems() -> list[str]"
+              }
+            ],
+            "frozen": false
+          }
+        ],
+        "constants": [],
+        "features": [
+          "portable"
+        ],
+        "schemas": {}
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "2efd2466aaa599ae20632a1c424354e916ad47255b00aeb3b6d4f9113d5fdc37",
+          "closure": [
+            "conformance.fakes.detection_target",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.protocols",
+            "conformance.protocols.detections",
+            "conformance.protocols.migration",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._util",
+            "conformance.suites.detections",
+            "homelabnext",
+            "homelabnext.detections",
+            "homelabnext.detections.fixtures",
+            "homelabnext.detections.runner",
+            "homelabnext.detections.sigma",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
+        }
+      ]
     }
   }
 }

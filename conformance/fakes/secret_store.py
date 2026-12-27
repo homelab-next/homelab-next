@@ -15,6 +15,8 @@ from conformance.fakes.portable_defects import (
     ImportsBeforeRefusing,
     ImportsFromMemory,
     KeepsHeldRecords,
+    SealsForItself,
+    SealsWithoutARecipient,
 )
 from conformance.fakes.toy_sealer import ToySealer
 from conformance.protocols.secrets import (
@@ -415,11 +417,8 @@ class ClearExportSecretStore(PortableSecretStore):
         return build_manifest(Path(dest), self.slot, fmt, Limits(max_files=2, max_bytes=1 << 24))
 
 
-class UnnamedRecipientSecretStore(PortableSecretStore):
-    """Defect: with no recipient named the store seals for itself."""
-
-    def export(self, dest, fmt, *, recipient=""):
-        return super().export(dest, fmt, recipient=recipient or self.export_recipient())
+class UnnamedRecipientSecretStore(SealsWithoutARecipient, PortableSecretStore):
+    pass
 
 
 class _SecretState:
@@ -449,14 +448,8 @@ class SlotlessSecretStore(IgnoresTheSlot, PortableSecretStore):
     pass
 
 
-class SelfSealingSecretStore(PortableSecretStore):
-    """Defect: a recipient must be named, but the store seals for itself whoever is named."""
-
-    def export(self, dest, fmt, *, recipient=""):
-        if recipient:
-            self._sealer.seal(b"", recipient)  # refuses what is no recipient
-            recipient = self.export_recipient()
-        return super().export(dest, fmt, recipient=recipient)
+class SelfSealingSecretStore(SealsForItself, PortableSecretStore):
+    pass
 
 
 class ClearPathsSecretStore(PortableSecretStore):

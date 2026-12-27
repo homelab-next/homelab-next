@@ -24,15 +24,32 @@
   its ``ack``, ``nack`` or ``term`` is a no-op, whether the live delivery is still in flight or
   already settled (a stale ``nack`` does not requeue an acked message, a stale ``term`` does not
   dead-letter the live one).
+
+**ADR-0040 decision 6 (leave-the-product export).** :class:`EventPortability` (contract 1.1,
+optional, feature ``portable``), ``jsonl`` format.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-__all__ = ["Consumer", "Delivery", "EventBus", "EventsError"]
+from conformance.protocols.migration import Migratable
+
+if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from pathlib import Path
+
+#: members newer than 1.0 (ADR-0041 decision 3)
+SINCE = {
+    "EventPortability.export": "1.1",
+    "EventPortability.export_formats": "1.1",
+    "EventPortability.import_": "1.1",
+    "EventPortability.slot": "1.1",
+    "EventPortability.inventory": "1.1",
+}
+
+__all__ = ["Consumer", "Delivery", "EventBus", "EventPortability", "EventsError"]
 
 
 class EventsError(Exception):
@@ -77,3 +94,35 @@ class EventBus(Protocol):
 
     def consumer(self, name: str, subject: str, *, max_deliver: int = 3) -> Consumer:
         """Create (or reopen, same name) a durable consumer on a subject pattern."""
+
+
+@runtime_checkable
+class EventPortability(Migratable, Protocol):
+    """Optional (feature ``portable``): leave this product with everything the bus holds (ADR-0040
+    decision 6).  A provider without it claims the contract all the same.
+
+    That is every message it keeps, in order with its ``msg_id``, and every durable consumer:
+    its subject and ``max_deliver``, what it has still to get with the attempts made, and its
+    dead letters.  A delivery not yet settled at the export is delivered again after the import,
+    as after a consumer's restart; one that had no attempt left is a dead letter.  ``import_``
+    makes the bus hold what the export holds, except that no dead letter runs again: a message a
+    durable has dead-lettered since stays a dead letter of that durable.  A message acked since
+    the export is delivered again, as at-least-once delivery allows: stop consumers before the
+    last export.  Running it twice changes nothing more.
+    It verifies the whole tree first and raises
+    ``homelabnext.modules.importcheck.ImportRefused``, having changed nothing.  Messages are not
+    archived by this: what a stream has already dropped is in the lake or nowhere.
+
+    **The conformance checks of this feature need a throwaway store of their own**, and a second
+    one from the same factory: they import, which replaces all a store holds.  They write only
+    into a store whose adapter has ``disposable = True``, set from the target's settings and never
+    by default, and that shows nothing through this contract; else they fail as not proved."""
+
+    def inventory(self) -> Mapping[str, Any]:
+        """What the bus holds, as JSON values, read without delivering anything:
+        ``messages`` (each ``seq``, ``subject``, ``data`` in base64, ``msg_id``) in order, and
+        ``durables``, by name."""
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        """Write everything the bus holds into the empty directory ``dest`` in ``fmt`` (one of
+        ``export_formats``) and return the manifest."""

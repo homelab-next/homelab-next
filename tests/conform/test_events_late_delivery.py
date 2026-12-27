@@ -33,6 +33,8 @@ class _LateBus(FakeEventBus):
 def test_every_check_passes_on_a_bus_whose_messages_arrive_late():
     failed = {}
     for spec in events.SUITE.specs:
+        if "portable" in spec.requires:  # the export's checks move no messages over time
+            continue
         res = events.SUITE.bind(spec.id)(_LateBus())
         if res.status != "pass":
             failed[spec.id] = res.evidence

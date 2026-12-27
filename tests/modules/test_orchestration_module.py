@@ -309,8 +309,10 @@ def test_the_suite_passes_through_the_modules_target_on_the_repositorys_controll
             subject.cancel_grace_s = 3.0
             return subject
 
-        wanted = [
-            s.id for s in orch_suite.SUITE.specs if "fault-injection" not in (s.requires or ())
+        wanted = [  # at the version the manifest claims: newer checks are not among them
+            s.id
+            for s in orch_suite.SUITE.specs_at("1.1")
+            if "fault-injection" not in (s.requires or ())
         ]
         results = claimed_checks(
             MODULE / "conformance" / "target.yml", "orchestration", factory, only=wanted
