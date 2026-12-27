@@ -154,3 +154,34 @@ def test_analyzers_for():
     for odd in ("TLP:AMBER", "AMBER", "white", 3):
         with pytest.raises(ValueError, match="f-odd"):
             analyzers_for(Label.GREEN, {**maxima, "f-odd": odd})
+
+
+@pytest.mark.parametrize(
+    ("body", "want"),
+    [
+        ('{"tlp": "red", "title": "x"}', Label.RED),
+        ('{"TLP" : "amber+strict"}', Label.AMBER_STRICT),
+        ("{'tlp': 'amber'}", Label.AMBER),
+        ('"tlp": "green"\n', Label.GREEN),
+        ('{"msg": "{\\"tlp\\": \\"green\\"}"}', Label.GREEN),
+        ('{"tlp": "secret"}', Label.RED),
+        ('{"tlp": null}', Label.RED),
+        ('{"tlp": ["green"]}', Label.RED),
+        ('{"tlp": "gre', Label.RED),
+        ('"tlp":\n  clear\n', Label.CLEAR),
+        ({"tlp": "green"}, Label.GREEN),
+        ({"item": [{" TLP ": "amber"}]}, Label.AMBER),
+        ({"tlp": "secret"}, Label.RED),
+        ({"tlp": None}, Label.RED),
+    ],
+)
+def test_a_field_named_tlp_is_read(body, want):
+    found = markers(body)
+    assert found and max(found) == want
+
+
+@pytest.mark.parametrize(
+    "body", ['{"tlp_ceiling": "x"}', {"tlp_ceiling": "x"}, '{"default_tlp": "x"}', '"http": "x"']
+)
+def test_a_field_with_another_name_is_no_marker(body):
+    assert markers(body) == []

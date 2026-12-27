@@ -716,6 +716,25 @@
           ],
           "date": "2026-12-25",
           "retroactive": []
+        },
+        {
+          "patch": 2,
+          "suite_digest": "e44ecb8be79916a6e14f559a1a36e83f6d1b3fb74423560cc0c29d1fbf52435f",
+          "closure": [
+            "conformance.protocols",
+            "conformance.protocols.lake",
+            "conformance.suites",
+            "conformance.suites._lake",
+            "conformance.suites._util",
+            "conformance.suites.lake_query",
+            "homelabnext",
+            "homelabnext.lake",
+            "homelabnext.lake.ceiling",
+            "homelabnext.lake.sqlparams",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
         }
       ]
     }

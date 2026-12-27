@@ -20,7 +20,7 @@ is read here and nowhere else.  Readers come in two pairs, with opposite failure
   ``red``); :func:`parse_stored` raises on anything else.
 
 The carriers: :func:`markers` finds every TLP marker in a body (``TLP:RED``, ``[TLP=AMBER]``,
-``TLP_GREEN``...); :func:`tag_label` reads a ``tlp:`` tag with the same marker grammar; and
+``TLP_GREEN``...) and every field named ``tlp`` (``{"tlp": "red"}``); :func:`tag_label` reads a ``tlp:`` tag with the same marker grammar; and
 :func:`stix_marking_label` reads a STIX 2.1 TLP marking-definition id (:data:`STIX_TLP_MARKINGS`).
 
 Accepted spellings: ``clear``, ``green``, ``amber``, ``amber+strict``, ``red``, each with an
@@ -255,6 +255,11 @@ _BARE = re.compile(
 _WORD = re.compile(r"[A-Za-z]+", re.ASCII)
 _PLUS_WORD = re.compile(r"\s*\+\s*([A-Za-z]+)", re.ASCII)
 _PLUS = re.compile(r"\s*\+", re.ASCII)
+#: a field named ``tlp`` as JSON, YAML or a printed mapping writes it: the key is quoted, so no colon
+#: follows the word itself.  The quotes may be escaped (JSON inside a JSON string).
+_FIELD = re.compile(r"""(["'])tlp\\*\1\s*:\s*""", re.IGNORECASE | re.ASCII)
+#: its value: a whole quoted string, else the bare word (none, for a list, an object or a cut one)
+_VALUE = re.compile(r"""\\*(["'])([^"'\\]*)\\*\1|([^\s,{}\[\]#"'\\]*)""")
 #: ``strict`` within a few characters of ``amber`` in any other spelling (``amber-strict``,
 #: ``amber strict``, ``amber and strict``): not a label, so red (decision 1)
 _NEAR_STRICT = re.compile(r"[^A-Za-z]{0,3}(?:[A-Za-z]{1,4}[^A-Za-z]{1,3})?strict", re.I | re.ASCII)
@@ -290,12 +295,16 @@ def _scan(text: str) -> list[Label]:
     out = [_marker_label(text[m.end() :]) for m in _COLON.finditer(text)]
     # a colon-less marker starts with a label word and is read exactly as a colon one
     out += [_marker_label(text[m.end() :]) for m in _BARE.finditer(text)]
+    for m in _FIELD.finditer(text):
+        value = _VALUE.match(text, m.end())
+        out.append(read(value.group(2) if value.group(1) else value.group(3)))
     return out
 
 
 def markers(body: object, _depth: int = 0) -> list[Label]:
     """Every TLP marker in ``body`` as a label.  Text is read after folding look-alikes; bytes are
-    read as UTF-8; a mapping or a list is read leaf by leaf, keys included.  ``None`` holds no
+    read as UTF-8; a mapping or a list is read leaf by leaf, keys included, and the value of a
+    field named ``tlp``, in a mapping or in text, is read as a label (unknown: ``red``).  ``None`` holds no
     marker; anything else (a number is fine, an object is not) is read as ``red``, since a body
     that cannot be scanned cannot be shown to hold no stricter marker."""
     if body is None or type(body) in (bool, int, float):
@@ -310,6 +319,8 @@ def markers(body: object, _depth: int = 0) -> list[Label]:
         out: list[Label] = []
         for k, v in body.items():
             out += markers(k, _depth + 1) + markers(v, _depth + 1)
+            if isinstance(k, str) and _normalised(k).strip().lower() == "tlp":
+                out.append(read(v))
         return out
     if isinstance(body, (list, tuple)):
         return [label for item in body for label in markers(item, _depth + 1)]

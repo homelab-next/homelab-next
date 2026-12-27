@@ -355,6 +355,23 @@
           ],
           "date": "2026-12-27",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "b12ab0c38579b5887da05ca817218bc07fb3f6e0a8d76034a36d0d88cb90e195",
+          "closure": [
+            "conformance.fakes.cti_graph",
+            "conformance.protocols",
+            "conformance.protocols.cti_graph",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.cti_graph",
+            "homelabnext",
+            "homelabnext.stix",
+            "homelabnext.tlp"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
         }
       ]
     }
