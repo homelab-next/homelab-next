@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import hmac
+import io
 import json
 import os
 import subprocess
@@ -294,6 +295,31 @@ def test_a_token_pages_once_until_it_is_retired(tmp_path):
            for t in ("req-4", "req-5")]  # fmt: skip
     assert collect.collect(lab, take(sent), notifier)["paged"] == 1
     assert len(sender.sent) == 3 and len(sent) == 6
+
+
+def test_a_retired_token_never_pages_and_its_events_still_go(tmp_path):
+    sender = FakeSender()
+    notifier = Notifier(sender, StateStore(tmp_path / "state.json"), clock=lambda: CLOCK)
+    retired = [{"id": "hny-000000000001", "state": "retired"}]
+    sent: list = []
+    for n in range(4):
+        done = collect.collect([record(turn_id=f"req-{n}")], take(sent), notifier, retired)
+        assert (done["accepted"], done["paged"]) == (1, 0)
+    assert len(sent) == 4 and sender.sent == []
+
+
+def test_key_check_takes_the_key_from_standard_input(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps(ht.digest_set([], Store(), KEY, "gateway")))
+
+    def run(key: bytes) -> int:
+        monkeypatch.setattr("sys.stdin", SimpleNamespace(buffer=io.BytesIO(key)))
+        return cli.main(["key-check", "--digests", str(path)])
+
+    assert run(KEY) == 0 and run(b"n" * 32) == 1
+    assert "made with another key: run hnx honeytokens digests" in capsys.readouterr().err
+    path.write_text("[]")
+    assert run(KEY) == 1
 
 
 @pytest.fixture

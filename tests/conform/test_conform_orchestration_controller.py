@@ -323,3 +323,18 @@ def test_a_fake_that_runs_a_cancelled_job_fails_the_cancel_check(tmp_path):
         finally:
             api.close()
         assert res.status == want, (mutant, res)
+
+
+def test_the_controller_passes_the_budget_and_trace_checks(controller_binary, tmp_path):
+    """The five checks of ADR-0047 step 6 on the binary, under the agent runner: the adapter
+    plays the gateway's usage records and the session tells it the trace it carried."""
+    from conformance.suites import orchestration_features as features
+
+    ids = [s.id for s in features.SUITE.specs if {"budgets", "trace"} & set(s.requires)]
+    assert len(ids) == 5
+    for n, check in enumerate(ids):  # a controller each: the run of a check closes its subject
+        work = tmp_path / str(n)
+        with live_controller(controller_binary, work, session_trace=True, usage=True) as o:
+            assert {"budgets", "trace"} <= o.features
+            (res,) = run_checks(features.SUITE, lambda o=o: o, only=[check])
+        assert res.status == "pass", res.evidence

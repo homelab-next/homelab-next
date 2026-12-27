@@ -181,6 +181,52 @@
   when: orchestration_gateway_usage_key_ref != ''
   tags: [readiness, health, backup, restore, export, upgrade]
 
+- name: Run tokens are one or two keys, each a reference of its own, for an agent runner
+  ansible.builtin.assert:
+    that:
+      - orchestration_run_token_keys is sequence and orchestration_run_token_keys is not string
+      - orchestration_run_token_keys | length in [1, 2]
+      - orchestration_run_token_keys | reject('mapping') | list | length == 0
+      - orchestration_run_token_keys | map(attribute='kid', default='') | map('string') | reject('match', orchestration_kid_pattern) | list | length == 0
+      - orchestration_run_token_keys | map(attribute='kid') | unique | list | length == orchestration_run_token_keys | length
+      - orchestration_run_token_keys | map(attribute='secret', default='') | map('string') | reject('match', orchestration_ref_pattern) | list | length == 0
+      - orchestration_run_token_keys | map(attribute='secret') | unique | list | length == orchestration_run_token_keys | length
+      - >-
+        orchestration_run_token_keys | map(attribute='secret')
+        | select('in', [orchestration_events_ref, orchestration_gateway_key_ref, orchestration_gateway_usage_key_ref,
+                        orchestration_run_usage_key_ref]
+                       + (orchestration_callers | map(attribute='secret') | list)
+                       + (orchestration_agent_profiles | map(attribute='gateway_key', default='') | list))
+        | list | length == 0
+      - orchestration_runner_kind == 'profile'
+    fail_msg: >-
+      orchestration: orchestration_run_token_keys is [{kid, secret}], one entry or two while a key rotates, each kid and each
+      secret: reference used once and nowhere else, set only with orchestration_runner_kind profile (the only runner that hands a
+      session its token)
+  when: orchestration_run_token_keys != []
+  tags: [readiness, health, backup, restore, export, upgrade]
+
+- name: The backstop reads a gateway by name, over https unless opted out, with a key of its own
+  ansible.builtin.assert:
+    that:
+      - >-
+        orchestration_run_usage_gateway_url is match('^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?\Z')
+        or (orchestration_allow_plain_http | bool
+            and orchestration_run_usage_gateway_url is match('^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?\Z'))
+      - (orchestration_run_usage_gateway_url | urlsplit('hostname')) is not match(orchestration_ipv4_pattern)
+      - (orchestration_run_usage_gateway_url | urlsplit('hostname')) is not match(orchestration_numeric_host_pattern)
+      - orchestration_run_usage_key_ref is match(orchestration_ref_pattern)
+      - >-
+        orchestration_run_usage_key_ref not in
+        [orchestration_events_ref, orchestration_gateway_key_ref]
+        + (orchestration_callers | map(attribute='secret') | list)
+        + (orchestration_agent_profiles | map(attribute='gateway_key', default='') | list)
+    fail_msg: >-
+      orchestration: orchestration_run_usage_gateway_url is empty (no backstop) or the gateway's https URL with a host name (http only
+      with orchestration_allow_plain_http), and then orchestration_run_usage_key_ref is the secret: reference of its telemetry reader key
+  when: orchestration_run_usage_gateway_url != '' or orchestration_run_usage_key_ref != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
 - name: Refuse a forwarder or a gateway that is plain http without the opt-in, and an address as a host
   ansible.builtin.assert:
     that:

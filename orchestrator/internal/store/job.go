@@ -87,6 +87,15 @@ type Job struct {
 	ResultPath     string
 	EvidenceRefs   string
 
+	// TraceID is the run's trace (ADR-0047 decision 1): 32 lower-case hex digits the store mints
+	// on insert (a caller's value is ignored) and never changes. ParentTraceID is, on a retry or a
+	// resubmit, the parent run's. Both "" on a run from before the columns.
+	TraceID       string
+	ParentTraceID string
+	// BudgetExhausted names the run budget that was spent (decision 7), "" when none was, or none
+	// is known.
+	BudgetExhausted string
+
 	// RetryOfRunID is set when this job retries another run: the scheduler's own retry of a
 	// run its environment failed (capacity, an unreachable backend), or a caller's resubmit
 	// (CreateResubmit). A run has at most one retry, whoever asks for it, and a retry is never

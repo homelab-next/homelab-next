@@ -286,3 +286,60 @@ class FleetStop(Protocol):
     def stop(self) -> None: ...
 
     def start(self) -> None: ...
+
+
+class BudgetSpent(Exception):
+    """A job body raises it for a run whose budget is spent, as the product's enforcement point
+    records it: the typed signal of feature ``budgets``.  A body that only *says* so (the text of
+    a refusal) raises an ordinary error."""
+
+    def __init__(self, budget: str = "tool_calls") -> None:
+        super().__init__(f"the run's {budget} budget is spent")
+        self.budget = budget
+
+
+class Unavailable(Exception):
+    """A job body raises it for an attempt the product could not serve for lack of capacity: a run
+    that ends so is one the product lets a caller resubmit."""
+
+
+@dataclass(frozen=True)
+class RunTrace:
+    """Feature ``trace``: a run's trace id (32 lowercase hex), and the trace of the run it is a
+    resubmit of."""
+
+    trace_id: str
+    parent_trace_id: str | None = None
+
+
+@runtime_checkable
+class Budgets(Protocol):
+    """Product feature ``budgets``: a spent budget (:class:`BudgetSpent`) ends the run ``failed``
+    with no further attempt anywhere; ``max_runtime_s`` is the whole run's deadline, one for all
+    its attempts."""
+
+    def define(
+        self,
+        name: str,
+        handler: Callable[[Mapping[str, Any]], Any],
+        *,
+        retries: int = 0,
+        max_runtime_s: int | None = None,
+    ) -> None: ...
+
+    def failure(self, run_id: str) -> str | None:
+        """``"budget"`` or ``"deadline"`` for a run that ended on one, else ``None``."""
+
+
+@runtime_checkable
+class Tracing(Protocol):
+    """Product feature ``trace``: every attempt of a run carries the run's one trace id; a
+    resubmit of a failed run is a new run with a new trace that names its parent's."""
+
+    def trace(self, run_id: str) -> RunTrace: ...
+
+    def attempt_traces(self, run_id: str) -> tuple[str, ...]:
+        """The trace id each started attempt of ``run_id`` carried, in attempt order."""
+
+    def resubmit(self, run_id: str) -> str:
+        """A new run of failed ``run_id``'s job with its parameters."""

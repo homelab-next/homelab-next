@@ -153,7 +153,7 @@ def _tool_turn(req: dict) -> str | None:
 
 #: what a test writes in a chat prompt to direct the reply: ``[fake-calls:a,b]`` answers with a
 #: tool call of each name (whatever tools were offered), ``[fake-usage:in,out]`` reports those
-_DIRECTION = re.compile(r"\[fake-(calls|usage):([^\]\s]*)\]")
+_DIRECTION = re.compile(r"\[fake-(calls|usage):([^\[\]\s]*)\]")
 
 
 def directions(req: dict) -> tuple[tuple[str, ...], tuple[int, int] | None]:

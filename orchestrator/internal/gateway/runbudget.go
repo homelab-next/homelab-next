@@ -50,7 +50,28 @@ const (
 )
 
 // defaultWrapUpTools is a token's wrap_up_tools when it has none (an empty list is none).
-var defaultWrapUpTools = []string{"finding.file", "recall.ack"}
+var defaultWrapUpTools = []string{"finding.file", "finding.write", "recall.ack"}
+
+// wrapUpListed: a tool called name is one the wrap-up list allows. With every character outside
+// [A-Za-z0-9] read as "_" the two are equal, or name ends with "_" and the listed one: a function
+// name holds no dot, and a runtime puts its own prefix on an MCP tool.
+// No security boundary: the names are the run's own request's, the broker decides what may be done.
+func wrapUpListed(allowed []string, name string) bool {
+	have := plainName(name)
+	return slices.ContainsFunc(allowed, func(a string) bool {
+		want := plainName(a)
+		return want != "" && (have == want || strings.HasSuffix(have, "_"+want))
+	})
+}
+
+func plainName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, name)
+}
 
 // errRunBudgetsFull: the store is full of runs whose tokens still live. No run is forgotten to
 // make room (it would start over with a fresh budget): the new one is refused.
@@ -385,7 +406,7 @@ func (r *runBudgets) settle(h *runHold, s spend, calls int, names []string) (vio
 		return false
 	}
 	violation = h.st.wrapCalls+n > wrapUpCalls(&h.budgets) ||
-		slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(h.allowed, name) })
+		slices.ContainsFunc(names, func(name string) bool { return !wrapUpListed(h.allowed, name) })
 	h.st.wrapCalls += n
 	h.st.closed = h.st.closed || violation
 	return violation
@@ -444,7 +465,8 @@ func runBudgetRefusal(b *trace.Budgets, st *runState, dim string, held bool) *ap
 	}
 	return &apiError{status: http.StatusForbidden, typ: "permission_error", code: codeRunBudgetExhausted,
 		message: fmt.Sprintf("%s: budget %s, limit %s, used %s: %s", codeRunBudgetExhausted, dim, limit, have, why),
-		extra:   map[string]any{"budget": dim, "limit": json.Number(limit), "used": json.Number(have)}}
+		extra:   map[string]any{"budget": dim, "limit": json.Number(limit), "used": json.Number(have)},
+		held:    held}
 }
 
 // ---- the request body ----
@@ -519,7 +541,7 @@ func keptTools(raw json.RawMessage, allowed []string, wrappers ...string) []json
 			entry = map[string]json.RawMessage{"type": mustJSON(kind), kind: mustJSON(inner)}
 		}
 		var name string
-		if json.Unmarshal(inner["name"], &name) == nil && slices.Contains(allowed, name) {
+		if json.Unmarshal(inner["name"], &name) == nil && wrapUpListed(allowed, name) {
 			out = append(out, mustJSON(entry))
 		}
 	}

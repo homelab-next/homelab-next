@@ -163,9 +163,10 @@ keys:
 
 `gateway.json` then carries `run_token_keys` (kid to environment name), `run_binding_required_from`
 and `run_binding` on the bound keys. A run token key is at least 32 bytes and no caller's,
-provider's or other kid's value. `profile_keys` has no default on purpose: **nothing mints run
-tokens yet**, so `required` refuses every one of that profile's model calls at once. Keep
-`optional` and a `required_from` in the future until a controller mints them.
+provider's or other kid's value. `profile_keys` has no default on purpose: `required` refuses every model call of a profile whose
+runs carry no token. Keep `optional` and a `required_from` in the future until the controller mints
+them ([orchestration-controller.md](orchestration-controller.md#run-traces-tokens-and-budgets)) and
+the usage records of every such key say `trace_verified: true`.
 
 Only model calls are judged (chat, embeddings, decisions, Messages), right after the caller's key
 and before the body is read or a slot is taken. The listing, usage and metrics routes and
@@ -216,13 +217,19 @@ has no budget and is served as before.
 - **Unknown usage.** A reply without its final usage (a broken or abandoned stream, no `usage`)
   is charged at least what it reserved.
 - **Calls in flight.** A call that only their reservations leave no room for is served in
-  wrap-up and takes no turn, or is refused with a message that says so.
+  wrap-up and takes no turn, or is refused with a message that says so. That refusal's record says
+  `budget_held: true`: the budget is not spent, and a reader (the controller) must not take it for
+  spent.
 - **Wrap-up.** Once the tool calls are spent, or a call would eat into the token reserve, the next
   `run_wrap_up_turns` calls (2) are served with `tools` narrowed to the token's `wrap_up_tools`
-  (`finding.file`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
+  (`finding.file`, `finding.write`, `recall.ack`) and `tool_choice: auto`, at most `wrap_up_calls` (2) calls in
   all. Their records say `budget_phase: wrap-up`. A call of another tool, or one too many, ends it
   and is recorded `wrap_up_violation`, and the run is refused. Once the turns are taken, a call that
   needs wrap-up is refused; a smaller one that fits outside the reserve is still served.
+- **Matching names.** Every character outside `[A-Za-z0-9]` is read as `_`; a tool matches a
+  listed name when the two are then equal or the tool's name ends with `_` and that name, so
+  `mcp__broker__finding_write` is `finding.write`. It is not a security boundary: the broker decides
+  what may be done. When no offered tool matches, the call is sent without tools.
 - **The reserve** is `run_wrap_up_reserve_tokens` (4096), at most a quarter of each budget. A role without `cost_per_1k_tokens` costs nothing.
 - **The spec** may set `wrap_up_turns` (0 to 16) and `wrap_up_reserve_tokens` in `run_tokens`.
 - **Memory only.** The counts are lost on a restart; the controller's backstop (decision 8) is what

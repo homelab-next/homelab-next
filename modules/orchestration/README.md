@@ -449,6 +449,28 @@ reconciles: a job that was `running` becomes `failed` (never run a second time),
 backup while the module runs: `integrity_check` on the copy, one previous copy, mode 0600, lowest CPU and
 I/O priority, into `<export>/db/`, with its own last-run record. Off by default.
 
+## Run tokens and the budget backstop
+
+Both off by default ([what they do](../../docs/orchestration-controller.md)); a site that sets neither gets the same files as before.
+
+| Setting | Meaning |
+|---|---|
+| `orchestration_run_token_keys` | `[{kid, secret}]`, one or two (rotation); the first signs. The kids and keys are the gateway's `run_tokens`. Kind `profile` only |
+| `orchestration_run_usage_gateway_url` | the gateway the backstop reads spend from (https, by name) |
+| `orchestration_run_usage_key_ref` | `secret:` reference of that gateway's telemetry reader key |
+
+The keys are root's files the unit takes as systemd credentials; `controller check` reads them when the unit starts, not during the
+play. A session of the exec runner runs as the controller's user and could read them, as it could the events token; an agent
+profile's session runs as its own user. A run gets a token only when its profile file has `budgets` and `gateway_key_alias`; the
+profile files are the site's (nothing renders them from the compiled agent profiles).
+
+A site that lists `budgets` or `gateway_key_alias` in a profile's extension keys (`profile_extensions`) has to rename them: the
+controller reads them itself now.
+
+**Upgrade and rollback.** The release adds three columns to the store, so its first run needs `orchestration_migrate=true`
+("Upgrade"). Rolling back: the previous release runs on the migrated database, but first empty the three settings above and take
+`budgets` and `gateway_key_alias` out of the profile files, or it refuses to start.
+
 ## Upgrade
 
 Build the new binary, then `playbooks/upgrade.yml -e orchestration_binary=<new> -e

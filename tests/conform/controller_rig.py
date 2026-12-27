@@ -87,7 +87,9 @@ def controller_binary(tmp_path_factory) -> Path:
 
 
 @contextlib.contextmanager
-def live_controller(binary: Path, work: Path, **kw: Any) -> Iterator[adapter.Controller]:
+def live_controller(
+    binary: Path, work: Path, usage: bool = False, **kw: Any
+) -> Iterator[adapter.Controller]:
     """A :class:`Controller` subject on a freshly started controller in ``work`` (the harness's
     configuration: loopback, a token per run, concurrency 1, the runner body as each session),
     stopped with its sessions at the end."""
@@ -95,6 +97,8 @@ def live_controller(binary: Path, work: Path, **kw: Any) -> Iterator[adapter.Con
     harness.write_config(work, harness.free_port())
     (work / "controller.bin").write_text(f"{binary}\n", encoding="utf-8")
     harness.start(work)
+    if usage:  # feature ``budgets``: the subject plays the gateway's usage records
+        kw["usage_listen"] = harness.usage_listen(work)
     url = (work / "endpoint").read_text(encoding="ascii").strip()
     subject = adapter.Controller(
         url,

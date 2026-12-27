@@ -69,6 +69,7 @@ func TestTheSchemaNamesTheLoadersKeys(t *testing.T) {
 		{"backend_affinity", s.Properties["backend_affinity"], reflect.TypeFor[BackendAffinity]()},
 		{"grants", s.Properties["grants"], reflect.TypeFor[grants.Set]()},
 		{"grant", s.Defs["grant"], reflect.TypeFor[grants.Grant]()},
+		{"budgets", s.Properties["budgets"], reflect.TypeFor[Budgets]()},
 	} {
 		if c.schema == nil {
 			t.Errorf("%s: not in the schema", c.at)

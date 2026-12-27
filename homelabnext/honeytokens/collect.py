@@ -119,7 +119,8 @@ def collect(
     notifier: Notifier | None = None,
     placements: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Publish the events of ``records`` and page each token not yet paged.
+    """Publish the events of ``records`` and page each token not yet paged; a retired one never
+    pages, though its records are still published.
 
     ``publish`` answers as :meth:`~homelabnext.events.publisher.Publisher.publish` does.  After
     the first event it could not deliver nothing more is sent: ``held`` is then the earliest
@@ -128,6 +129,7 @@ def collect(
     if notifier is not None:
         notifier.register_pair(PROBLEM, RECOVERY)
         retire(notifier, placements)
+    retired = {r.get("id") for r in placements if r.get("state") == "retired"}
     events = accepted = pending = paged = 0
     rejected: list[str] = []
     held: float | None = None
@@ -157,7 +159,11 @@ def collect(
                 at = 0.0 if at is None else at
                 held = at if held is None else min(held, at)
             # a page does not wait for the bus
-            if notifier is not None and page(notifier, event):
+            if (
+                notifier is not None
+                and event["data"].get("decoy_id") not in retired - {None}
+                and page(notifier, event)
+            ):
                 paged += 1
     return {
         "events": events,

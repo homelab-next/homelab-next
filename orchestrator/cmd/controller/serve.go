@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -30,6 +31,8 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/queue"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runspend"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
@@ -246,8 +249,23 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		lg.Printf("controller: the fleet is stopped: %s (%s)", h.Switch, h.Reason)
 	}
 	maxFacts, maxFactChars := cfg.ReferenceFactsLimits()
+	keys, err := runauth.Load(cfg.RunTokens, os.LookupEnv)
+	if err != nil {
+		lg.Printf("controller: %v", err)
+		return exitProblem
+	}
+	s.tokens.SetKeys(keys)
+	var usage queue.UsageReader
+	if u := cfg.RunUsage; u != nil {
+		key, err := runauth.Read(u.Key, os.LookupEnv)
+		if err != nil {
+			lg.Printf("controller: run_usage.key: %v", err)
+			return exitProblem
+		}
+		usage = runspend.NewClient(u.GatewayURL, string(key))
+	}
 	sch, err := queue.New(queue.Config{
-		Fleet: fleet,
+		Fleet: fleet, Tokens: s.tokens, Usage: usage,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
 		ReferenceFactsFile: s.path(cfg.ReferenceFactsFile), ReferenceFactsAgents: cfg.ReferenceFactsAgents, MaxFacts: maxFacts, MaxFactChars: maxFactChars,
@@ -292,6 +310,10 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	go pool.RunHealthProber(ctx, time.Duration(cfg.BackendHealthIntervalSeconds)*time.Second)
 	schedDone := make(chan struct{})
 	go func() { defer close(schedDone); sch.RunAdmitting(admit, ctx, tickInterval) }()
+	if cfg.RunUsage != nil {
+		every := cmp.Or(cfg.RunUsage.IntervalSeconds, config.DefaultRunUsageInterval)
+		go sch.RunBackstop(ctx, time.Duration(every)*time.Second)
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 	lg.Printf("controller: serving on %s (%d profiles, auth %v)", ln.Addr(), len(s.profiles.All()), auth != nil)
@@ -581,6 +603,18 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 	for _, h := range pool.HealthSnapshot() {
 		m.Sample(metrics.Name("backend_up"), metrics.Bool(h.Up), metrics.Label{Name: "backend", Value: h.Backend})
 		m.Sample(metrics.Name("backend_in_flight"), float64(pool.InFlight(h.Backend)), metrics.Label{Name: "backend", Value: h.Backend})
+	}
+	if configured, readable, errs := sch.UsageReads(); configured {
+		m.Family(metrics.Name("budget_usage_readable"), "gauge", "Whether run budgets are watched (1): the last reads of the gateway's usage records worked and the last run that did model work was in them; else 0.")
+		m.Sample(metrics.Name("budget_usage_readable"), metrics.Bool(readable))
+		m.Family(metrics.Name("budget_usage_read_errors_total"), "counter", "Reads of the gateway's usage records for run budgets that failed since the controller started.")
+		m.Sample(metrics.Name("budget_usage_read_errors_total"), float64(errs))
+		var gap float64
+		if at := sch.UsageGap(); !at.IsZero() {
+			gap = float64(at.Unix())
+		}
+		m.Family(metrics.Name("budget_usage_gap_timestamp_seconds"), "gauge", "When some run's usage was last not seen since the controller started (a failed read, records the gateway dropped, a run in none of them), in unix seconds; 0 for never.")
+		m.Sample(metrics.Name("budget_usage_gap_timestamp_seconds"), gap)
 	}
 	if sender != nil {
 		if n, err := st.OutboxLen(); err == nil {

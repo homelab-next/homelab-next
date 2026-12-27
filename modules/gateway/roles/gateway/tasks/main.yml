@@ -77,18 +77,30 @@
     path: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
   register: gateway_old_config
 
+# an empty or broken file there names no old set: it must not stop the deploy that replaces it
 - name: Read the configuration installed before
-  ansible.builtin.slurp:
-    src: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
-  register: gateway_old_config_text
   when: gateway_old_config.stat.exists
   no_log: true
+  block:
+    - name: Fetch it
+      ansible.builtin.slurp:
+        src: "{{ gateway_data_root }}/config/{{ gateway_config_file }}"
+      register: gateway_old_config_text
+    - name: Parse it
+      ansible.builtin.set_fact:
+        gateway_old_config_doc: "{{ gateway_old_config_text.content | b64decode | from_json }}"
+  rescue:
+    - name: It does not parse
+      ansible.builtin.set_fact:
+        gateway_old_config_doc: {}
 
 - name: Name the digest set it came with
   ansible.builtin.set_fact:
     gateway_old_decoy_file: >-
-      {{ ((gateway_old_config_text.content | b64decode | from_json).honeytokens | default({})).digests_file
-         | default('') if gateway_old_config.stat.exists else '' }}
+      {{ gateway_old_config_doc.honeytokens.digests_file | default('') | string
+         if gateway_old_config.stat.exists and gateway_old_config_doc is mapping
+         and gateway_old_config_doc.honeytokens is defined and gateway_old_config_doc.honeytokens is mapping
+         else '' }}
   no_log: true
 
 - name: Install the configuration

@@ -180,4 +180,19 @@ events:
   source: {{ (orchestration_events_source or ('svc:' ~ orchestration_logical_id)) | to_json }}
   gateway_tag_prefix: {{ orchestration_gateway_tag_prefix | to_json }}
 {% endif %}
+{% if orchestration_run_token_keys | length > 0 and not (orchestration_controller_check_copy | default(false) | bool) %}
+# the check copy names no run key: each is a credential of the running unit, as the events token is
+run_tokens:
+  gateway:
+    signing_kid: {{ orchestration_run_token_keys[0].kid | string | to_json }}
+    keys:
+{% for k in orchestration_run_token_keys %}
+      {{ k.kid | string | to_json }}: {file: {{ ('/run/credentials/' ~ orchestration_unit ~ '/run-token-' ~ k.kid) | to_json }}}
+{% endfor %}
+{% endif %}
+{% if orchestration_run_usage_gateway_url != '' and not (orchestration_controller_check_copy | default(false) | bool) %}
+run_usage:
+  gateway_url: {{ orchestration_run_usage_gateway_url | to_json }}
+  key: {file: {{ ('/run/credentials/' ~ orchestration_unit ~ '/run-usage-key') | to_json }}}
+{% endif %}
 scope: {{ orchestration_scope | to_json }}

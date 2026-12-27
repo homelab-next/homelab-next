@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hmac
 import json
 import sys
 import time
@@ -45,6 +46,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--verifier", required=True, choices=ht.VERIFIERS)
     p.add_argument("--digest-key", required=True, metavar="secret:NAME")
     p.add_argument("--out", required=True, type=Path)
+    p = sub.add_parser("key-check", help="was a set made with the key on standard input")
+    p.add_argument("--digests", required=True, type=Path)
     p = sub.add_parser("check", help="stored values, none in the tree, no retired one detected")
     p.add_argument("--placements", required=True, help=placements)
     p.add_argument("--tree", type=Path, help="a git checkout that must hold no value")
@@ -90,6 +93,8 @@ def _run(a: argparse.Namespace, clock: Callable[[], float]) -> int:
             return _new(a)
         if a.cmd == "digests":
             return _digests(a)
+        if a.cmd == "key-check":
+            return _key_check(a)
         if a.cmd == "check":
             return _check(a, clock)
     except SeedError as exc:  # names secrets, never values
@@ -126,6 +131,18 @@ def _digests(a: argparse.Namespace) -> int:
     atomic_write_text(a.out, json.dumps(doc, indent=2, sort_keys=True) + "\n")
     tokens = len({d["id"] for d in doc["digests"]})
     print(f"honeytokens: {tokens} active token(s) in the {a.verifier} digest set {a.out}")
+    return 0
+
+
+def _key_check(a: argparse.Namespace) -> int:
+    """For a deploy that holds the key and no store: the key arrives on standard input only."""
+    key = sys.stdin.buffer.read()
+    try:
+        have = str(json.loads(a.digests.read_text(encoding="utf-8"))["key_check"])
+    except (ValueError, KeyError, TypeError):
+        raise ht.HoneytokenError("not a digest set: run hnx honeytokens digests") from None
+    if not hmac.compare_digest(have.encode(), ht.key_check(key).encode()):
+        raise ht.HoneytokenError("made with another key: run hnx honeytokens digests")
     return 0
 
 

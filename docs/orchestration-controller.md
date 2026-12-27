@@ -1,6 +1,6 @@
 ---
 summary: 'The orchestration controller: adapter, holds, history, gateway calls, optional features, its core in orchestrator/ and the controller binary.'
-summary_of: outline:sha256:2fab3fe452b0e267
+summary_of: outline:sha256:84b12a0d918fbe4c
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The orchestration controller as the `orchestration` capability
@@ -169,6 +169,90 @@ only the agents' keys.
 
 The stop flag is a new table, so an existing database needs the migration below
 (`orchestration_migrate: true` in the role).
+
+## Run traces, tokens and budgets
+
+ADR-0047 step 6. Everything but the trace is off until a configuration and a profile ask for it
+(the orchestration module's README has the role's settings).
+
+**Trace.** Every submitted run gets a new trace id (`trace_id` on the job row and in the job API).
+Its attempts and its cloud leg share it, each session with a span of its own, and a restart or a
+return to the queue keeps it. A retry is a new run with a new trace that names its parent
+(`parent_trace_id`). A run from before the column has none and runs as before.
+
+**Budgets** come from the dispatch profile, copied from the compiled agent profile (nothing
+renders them into it yet):
+
+```yaml
+budgets: {max_input_tokens: 200000, max_output_tokens: 20000, max_runtime_s: 1800,
+          max_tool_calls: 40, max_cost_usd: 1, wrap_up_tools: [finding.file], wrap_up_calls: 2}
+gateway_key_alias: watcher   # the alias of the gateway key the profile's sessions present
+```
+
+- `max_runtime_s` is the run's deadline: one for all its attempts, never longer than the job
+  deadline, failure class `deadline`. The end is stored on the row as the first session starts, so
+  a run that goes back to the queue keeps it; a run no session started for gets a new one.
+- A spent budget ends the run `failed` with class `budget`: no retry, no other backend, no cloud
+  leg. It takes a typed signal: the runtime's usage report `budget_exhausted: <budget>` with the
+  gateway's refusal (the agent runner's check), a `run_budget_exhausted` record of the run's trace
+  in the gateway's usage records (`run_usage`), or the backstop. The text of a refusal is never
+  read. `agent.job.finished` 1.3 carries `trace_id`, `parent_trace_id` and, when known, `budget`.
+
+**Run tokens** (`run_tokens` in the configuration):
+
+```yaml
+run_tokens:
+  gateway:
+    signing_kid: "2027a"
+    keys:            # one, or two while rotating: the ids the gateway's run_tokens names
+      "2027a": {file: /etc/hnx/run-token.key}   # or {env: NAME}
+```
+
+Each key is at least 32 bytes, read once at `serve`; its variable is given to no session or facts
+command. To rotate, add the new key to the gateway and then here, move `signing_kid`, and drop the
+old one once the longest run has ended. A run gets a gateway token when its profile has `budgets`
+and `gateway_key_alias`: bound to the run, the trace, the profile and the key alias, carrying the
+budgets, expiring with the deadline plus 60 s. It is held in memory only, is never stored, logged
+or served, and is taken out of an answer that echoes it. The session names it
+(`run-token-gateway`) for the agent runner to deliver; how the runtime's model client presents it
+is step 7. The controller mints none for the broker yet.
+
+**The backstop and the records** (`run_usage`):
+
+```yaml
+run_usage:
+  gateway_url: https://llm-gateway.example.com
+  key: {file: /etc/hnx/telemetry.key}   # a gateway key with the telemetry role
+  interval_seconds: 30                   # the default
+```
+
+The controller sums each running run's records, each once: the verified ones of its trace, and
+those of its gateway tag or trace sent with the profile's `gateway_key_alias`, so a key bound to
+no run token is covered too. Any key can write a tag, so without that alias nothing but a verified
+record counts: a profile with budgets and no alias is not watched.
+
+It is the backstop behind the gateway, slower than it and never its replacement. It cancels a run
+only when its records pass a limit by more than twice its largest call (never more than the limit
+again), and, once the gateway has served it in wrap-up, by that much again plus the wrap-up
+reserve (the gateway's default; for tool calls, the profile's `wrap_up_calls`). A refusal marked
+`budget_held` (only calls in flight hold the rest) spends nothing.
+
+A read that fails leaves that run alone, and a gateway that cannot be reached ends the pass; both
+are logged once and counted (`budget_usage_read_errors_total`). `budget_usage_readable` reads 0
+also when the last finished run that did model work was nowhere in the records.
+`budget_usage_gap_timestamp_seconds` keeps, for the whole controller, when some run's usage was
+last not seen since it started: a failed read, a rise of the gateway's `usage_records_dropped`, or
+a finished run in no record. The controller reads one gateway: a run whose calls go through
+another shows only there, once it has finished. A run the fleet stop ended stays `cancelled`.
+
+The automatic retry after a kill or a shutdown is a new run, with a full budget and a new trace.
+
+**Upgrade and rollback.** The store gains three nullable columns (`trace_id`, `parent_trace_id`,
+`budget_exhausted`), a migration like any other: the role needs `orchestration_migrate: true`.
+The previous release runs on the migrated database and ignores them. It refuses a configuration
+with `run_tokens` or `run_usage`, and a profile with `budgets` or `gateway_key_alias`: remove
+those before rolling back. Both profile keys are now the loader's own, so a site that listed
+either in `profile_extensions` must rename it.
 
 ## Model calls through the gateway
 
@@ -489,8 +573,9 @@ as an unknown key, never read wrongly.
 No key names an inference URL. The controller sends nothing to a backend: a runner session does,
 through the gateway its home configures. What it keeps of a backend is its name, its runner home,
 its capacity and how to probe it: `endpoint` (the `host:port` progress liveness watches for socket
-traffic), `health_url` and `load_probe_urls` are probes only, and the one other URL key is the event
-forwarder's (`events.forwarder_url`). A test walks every key and fails on any other URL key, and on
+traffic), `health_url` and `load_probe_urls` are probes only, and the only other URL keys are the event
+forwarder's (`events.forwarder_url`) and the usage reader's (`run_usage.gateway_url`, "Run
+traces, tokens and budgets" above). A test walks every key and fails on any other URL key, and on
 any key that names a product or the passthrough.
 
 `engine_metrics` names the metrics a backend's `load_probe_urls` serve: `load`, the gauges summed
@@ -1736,7 +1821,16 @@ A sixth, `fleet-stop` (contract 1.1; see "Fleet stop"), adds `stop()` and `start
 checks: `stopped-fleet-refuses-submits`, `fleet-stop-cancels-running-runs`,
 `fleet-stop-keeps-queued-runs` and `fleet-stop-survives-a-restart`.
 
-The `orchestrator` adapter declares `priority` and `fleet-stop` and none of the others. The job API takes a
+Two more (contract 1.1; see "Run traces, tokens and budgets") add five MUST checks. `budgets`:
+`define(..., max_runtime_s)`, `failure(run_id)` and a typed `BudgetSpent` signal, held by
+`budget-exhausted-run-is-never-retried-or-moved`, `budget-class-needs-a-typed-signal` (text that
+only says a budget is spent is not one) and `runtime-budget-is-the-run-deadline`. `trace`:
+`trace(run_id)`, `attempt_traces(run_id)` and `resubmit`, held by
+`every-attempt-shares-the-run-trace` and `resubmit-gets-a-new-linked-trace`.
+
+The `orchestrator` adapter declares `priority` and `fleet-stop`, `budgets` and `trace` when its
+harness configures what they need (a stand-in usage route and the session's `traceparent`), and
+none of the others. The job API takes a
 priority from 1 to 100 and admits the lowest number first, then submit order. The adapter sends
 the number it is given and refuses one outside that range. Its `capacity()` reports no limit, so
 the priority check skips there, and no target file binds `orchestration-features`. The claim is

@@ -2,19 +2,15 @@
 summary: Each agent run carries one trace id end to end, spends a MAC-bound per-run budget the gateway and broker refuse past, is evaluated by task, and can be stopped.
 summary_of: outline:sha256:860c89f1d919b12f
 build: partly
-build_done: 5
+build_done: 7
 build_total: 13
 ---
 # ADR-0047: Agent runs are traced, budgeted and evaluated
 
-- **Status:** accepted (by the operator, 2026-12-08; step 1 is in, and of step 2 the trace context
-  and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
-  profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of
-  step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; step 4; of step 9 the controller's and the
-  gateway's and the broker's part of the fleet stop, the broker suite's `fleet-stop` feature and
-  the drill; step 5; step 10; and of step 11 the gateway's and the broker's halves. Not in: steps 6 to 8, the rest
-  of step 9, the broker's and the lake's part of step 11, and steps 12 and 13)
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 6 and 10 are in, of step 9 all but
+  the UPS plan finding the points by itself, and of step 11 the gateway's and the broker's halves.
+  Not in: steps 7 and 8, the lake's part of step 11, and steps 12 and 13; "Status of the build"
+  has the detail)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
   class `BudgetExhausted` land in ADR-0051's step 3, not in stage 2's PR 2.4; step 6 here mints
@@ -273,7 +269,11 @@ Context).
    - **Wrap-up first.** When a run's tool-call budget is spent, the gateway serves the run's next
      `wrap_up_turns` model calls (default 2, in the gateway spec) in **wrap-up**. In both protocol
      translations it narrows the request's `tools` to the profile's `wrap_up_tools` (default: the
-     finding-filing and recall-ack tools, `finding.file` and `recall.ack` of ADR-0044) and sets
+     finding-filing and recall-ack tools: `finding.file` and `recall.ack` of ADR-0044, with
+     `finding.write` until ADR-0044's `finding.file` replaces it; a tool matches a name with every
+     character outside `[A-Za-z0-9]` read as `_`, equal or ending in `_` and the name, so a
+     runtime's prefixed tool matches, and a request none of whose tools match is sent without
+     tools) and sets
      `tool_choice` to `auto` over that set only, never to `none`, and it marks the usage record
      `budget_phase: wrap-up`. The broker counts `finding.file` and `recall.ack` against a separate
      `wrap_up_calls` allowance (default 2), never against `max_tool_calls`, so a run past its tool
@@ -381,9 +381,10 @@ Context).
       crosses the broker or the lake.
     - **A trip looks like an ordinary refusal.** A honeytoken trip at the gateway is answered with
       the same status and code as a TLP refusal of that call (403 `tlp_refused`), and at the broker
-      with `denied` and the TLP reason, so an injected payload cannot learn which strings are
-      decoys by probing. The specific reason appears only in the usage or audit record and in the
-      event below.
+      with `denied` and the TLP reason (*as built:* the broker has no TLP refusal, so it answers
+      `not-granted`, as to a caller without the grant), so an injected payload cannot learn which
+      strings are decoys by probing. The specific reason appears only in the usage or audit record
+      and in the event below.
     - **Verifiers hold digests, never values.** The gateway and the broker get, at deploy, the set
       of HMAC-SHA256 digests of the `credential` and `hostname` values (the broker also of the
       `record` fields), keyed with their own digest key (the broker's `digest_key` already keys
@@ -730,11 +731,11 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | Step | State |
 |---|---|
 | 1 This ADR | Built: this file and its row in the ADR index |
-| 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
-| 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; nothing mints tokens yet |
-| 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. Nothing mints tokens yet |
-| 5 Broker | Built: run token admission, the trace in `broker/request` 1.2 and `broker/audit` 1.8, per-run counts that outlive a restart, the Code Mode token clamp, the client, and the suite features `trace-context` and `run-budgets`. Off unless the manifest has `run_token_keys`; nothing mints tokens yet |
-| 6 Controller | Not built |
+| 2 Contracts and vectors | Built: the header names, the trace and run-token libraries in Go and Python with their shared vectors, `agent_span`, `agent.job.finished` 1.3, the profile budget schemas, the turn record's trace fields, the compiler's ceiling check, `agent/task_eval` 1.0 and the broker's `request` and `audit` minors |
+| 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; the controller mints the tokens (step 6) |
+| 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. The controller mints the tokens (step 6) |
+| 5 Broker | Built: run token admission, the trace in `broker/request` 1.2 and `broker/audit` 1.8, per-run counts that outlive a restart, the Code Mode token clamp, the client, and the suite features `trace-context` and `run-budgets`. Off unless the manifest has `run_token_keys`; the controller mints none for the broker yet |
+| 6 Controller | Built: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals, the backstop (`run_usage`), the conformance features `budgets` and `trace` and the role's settings, all off until a site sets them. Profile files stay the site's: nothing renders their budgets from the compiled agent profiles |
 | 7 Runner contract | Not built |
 | 8 The `agent-ops` module | Not built |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, the gateway (stop file, stop flag, stop key, routes, role), the broker (stop file, stop flag, operator operations, `health`, the `fleet.stop` request, role), `hnx fleet` for all three with `--scope all`, the `fleet-stop` feature of `orchestration-features`, `inference` and the broker's suite, the drill (CI job `fleet-stop-drill`), and the stop files in the UPS plan. Missing: the UPS plan finding a gateway's or a broker's point itself |

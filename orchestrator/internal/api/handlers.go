@@ -124,6 +124,10 @@ type JobResponse struct {
 	ProfileRevision       string `json:"profile_revision,omitempty"`
 	ParentProfileRevision string `json:"parent_profile_revision,omitempty"`
 	ProfileRevisionDrift  bool   `json:"profile_revision_drift,omitempty"`
+	// TraceID is the run's trace (ADR-0047 decision 1), ParentTraceID the retried run's. A
+	// trace id is an identifier and grants nothing.
+	TraceID       string `json:"trace_id,omitempty"`
+	ParentTraceID string `json:"parent_trace_id,omitempty"`
 }
 
 func newRunID() string {
@@ -415,6 +419,7 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 			FailureClass: j.FailureReason(), ProfileRevision: j.ProfileRevision,
 			ParentProfileRevision: j.ParentProfileRevision, ProfileRevisionDrift: j.ProfileRevisionDrift(),
+			TraceID: j.TraceID, ParentTraceID: j.ParentTraceID,
 		})
 	}
 }
