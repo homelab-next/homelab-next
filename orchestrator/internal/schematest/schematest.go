@@ -228,6 +228,19 @@ func (v *Validator) keyword(s map[string]any, k, base string, inst any, at strin
 		if !found {
 			r.fail(at, "is not one of %v", opts)
 		}
+	case "dependentSchemas":
+		subs, ok := val.(map[string]any)
+		if !ok {
+			r.cannot(at, "dependentSchemas that is not an object")
+			return
+		}
+		if obj, ok := inst.(map[string]any); ok {
+			for name, sub := range subs {
+				if _, present := obj[name]; present {
+					v.check(sub, base, obj, at, r)
+				}
+			}
+		}
 	case "properties", "additionalProperties", "required", "propertyNames", "minProperties", "maxProperties":
 		if obj, ok := inst.(map[string]any); ok {
 			v.object(s, k, base, obj, at, r)

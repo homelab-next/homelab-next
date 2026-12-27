@@ -114,7 +114,17 @@ func (sch *Scheduler) cancelForStop(runID string) {
 		} else if j.State != store.StateRunning {
 			break
 		}
+		// marked before the row moves: the executor may count the outcome as soon as it has
+		sch.mu.Lock()
+		e := sch.execs[runID]
+		sch.mu.Unlock()
+		if e != nil && to == store.StateCancelled {
+			e.byStop.Store(true)
+		}
 		err = sch.cfg.Store.UpdateState(runID, j.State, to)
+		if err != nil && e != nil {
+			e.byStop.Store(false)
+		}
 		if errors.Is(err, store.ErrStateConflict) {
 			continue
 		}

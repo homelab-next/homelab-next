@@ -231,6 +231,23 @@ def test_a_second_run_leaves_a_stopped_fleet_stopped(tmp_path):
     assert (stops / "stop").is_file() and sha(var / "controller.db") == before
 
 
+@pytest.mark.parametrize("to", ["", "elsewhere"])
+def test_a_run_that_would_leave_a_stop_file_behind_is_refused(tmp_path, to):
+    binary = Path(fake(tmp_path / "controller-src", "import sys\nsys.exit(0)\n"))
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = tmp_path / "etc" / "orchestration" / "controller.yaml"
+    before = cfg.read_text()
+    (tmp_path / "etc" / "fleet-stop" / "stop").write_text("")
+    changed = {**v, "orchestration_fleet_stop_dir": to and str(tmp_path / "etc" / to)}
+    again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
+    assert again.returncode != 0 and "starts the fleet again" in " ".join(again.stdout.split())
+    assert cfg.read_text() == before
+    (tmp_path / "etc" / "fleet-stop" / "stop").unlink()
+    again = run_role(tmp_path, ROLE, "main", changed, env=SECRETS)
+    assert again.returncode == 0, again.stdout + again.stderr
+
+
 @pytest.mark.parametrize("inside", ["config_dir", "data_root", "install_dir"])
 def test_a_stop_directory_a_deploy_rewrites_is_refused(tmp_path, binary, inside):
     v = vars_for(tmp_path, binary)
@@ -2533,3 +2550,26 @@ def test_upgrade_accepts_the_pinned_binary_only_to_migrate_and_only_when_a_migra
     (tmp_path / "status.rc").write_text("1")  # cannot tell: refused too
     r = up(orchestration_migrate=True)
     assert r.returncode != 0 and not record.exists()
+
+
+def stop_flag(db: Path) -> None:
+    with contextlib.closing(sqlite3.connect(db)) as con, con:
+        con.execute("CREATE TABLE fleet_stop (id INTEGER PRIMARY KEY, since TEXT)")
+        con.execute("INSERT INTO fleet_stop VALUES (1, 'then')")
+
+
+def test_a_restore_does_not_start_a_fleet_stopped_by_its_flag(tmp_path, binary):
+    v, var = exported(tmp_path, binary)
+    live = var / "controller.db"
+    stop_flag(live)
+    before = sha(live)
+    r = restore(tmp_path, v, var / "export")  # taken before the stop
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "this restore would start it" in out, out
+    assert sha(live) == before and not list(var.glob(".*.restore"))
+    assert not list(var.glob("controller.db.*"))
+    stop = tmp_path / "etc" / "fleet-stop" / "stop"
+    stop.write_text("")  # it holds through the restore
+    r = restore(tmp_path, v, var / "export")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "the stop file alone holds the fleet now" in r.stdout and stop.is_file()

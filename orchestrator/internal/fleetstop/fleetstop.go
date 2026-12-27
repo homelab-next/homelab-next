@@ -25,8 +25,8 @@ const (
 	SwitchStopFlag = "stop-flag"
 )
 
-// Why a switch holds a point stopped. Every value but ReasonSet means it could not be read, or
-// could not be written.
+// Why a switch holds a point stopped. ReasonBeingStored is a stop under way; every other value
+// but ReasonSet means the switch could not be read, or could not be written.
 const (
 	ReasonSet         = "set"
 	ReasonNotAFile    = "not a regular file"
@@ -34,6 +34,7 @@ const (
 	ReasonPermission  = "permission denied"
 	ReasonUnreadable  = "cannot be read"
 	ReasonNotStored   = "the stop could not be stored"
+	ReasonBeingStored = "a stop is being stored"
 )
 
 // Hold is one switch holding a point stopped.
@@ -76,6 +77,9 @@ type Switch struct {
 	mu sync.RWMutex
 	// unstored is a stop the flag has not (yet) taken: it holds the point stopped meanwhile.
 	unstored atomic.Bool
+	// pending counts the Stops under way: they hold from their first step, before the wait
+	// for the admits under way.
+	pending atomic.Int32
 }
 
 // New is the switches of a point with the stop file at stopFile ("" is none) and flag.
@@ -105,6 +109,8 @@ func (s *Switch) State() State {
 		st.HeldBy = append(st.HeldBy, Hold{SwitchStopFlag, ReasonSet})
 	case s.unstored.Load():
 		st.HeldBy = append(st.HeldBy, Hold{SwitchStopFlag, ReasonNotStored})
+	case s.pending.Load() > 0:
+		st.HeldBy = append(st.HeldBy, Hold{SwitchStopFlag, ReasonBeingStored})
 	}
 	st.Stopped = len(st.HeldBy) > 0
 	return st
@@ -112,7 +118,7 @@ func (s *Switch) State() State {
 
 // Unless runs admit unless the point is stopped, and reports the state it decided on. A Stop
 // waits for the admits under way, so once Stop has returned none begins and none is half done.
-// admit must not call Unless, Stop or Start.
+// admit must not call Unless, Stop or Start, and must not wait on a network: a Stop waits for it.
 func (s *Switch) Unless(admit func()) State {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -126,6 +132,8 @@ func (s *Switch) Unless(admit func()) State {
 // Stop sets the flag. When the flag cannot be written the point is stopped all the same, until
 // this process ends or a Start, and the error says the stop will not survive a restart.
 func (s *Switch) Stop() error {
+	s.pending.Add(1) // every reader sees the stop from here
+	defer s.pending.Add(-1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unstored.Store(true)

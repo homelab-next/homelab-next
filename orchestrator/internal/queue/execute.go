@@ -111,6 +111,8 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	// goes on the context once, here, so a retry gets no fresh budget.
 	ctx, cancel := context.WithTimeout(ctx, sch.jobDeadline())
 	defer cancel()
+	// the pool asks before every session it starts, a fallover's and the cloud leg's included
+	ctx = backends.WithHalt(ctx, sch.stopped)
 	res, attempt, outcome, err := sch.attempts(ctx, d, &reserved)
 	if outcome == retryRequeued {
 		requeued = true
@@ -336,6 +338,10 @@ func (sch *Scheduler) attempts(ctx context.Context, d *dispatch, reserved *strin
 		}
 		if uerr := sch.cfg.Store.UpdateAttempts(runID, attempt); uerr != nil {
 			sch.logf("queue: run=%s cannot record the attempt count: %v", runID, uerr)
+		}
+		if errors.Is(err, backends.ErrStopped) {
+			sch.cancelForStop(runID)
+			return res, attempt, retryStop, err
 		}
 		if err == nil || attempt >= maxAttempts || !mayRetryAttempt(ctx, err) {
 			// Another attempt was due and the job's deadline ended it: that is the class, whatever

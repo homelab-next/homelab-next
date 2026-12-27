@@ -192,3 +192,25 @@ func TestTheFileFlag(t *testing.T) {
 	gone := FileFlag{filepath.Join(dir, "gone", "flag")}
 	holds(t, New("", gone).State(), Hold{SwitchStopFlag, ReasonNoDirectory})
 }
+
+// A stop holds for every reader from its first step, not from the end of its wait.
+func TestAStopHoldsWhileItStillWaits(t *testing.T) {
+	s := New("", &memFlag{})
+	entered, release, stopped := make(chan struct{}), make(chan struct{}), make(chan error)
+	go s.Unless(func() { close(entered); <-release })
+	<-entered
+	go func() { stopped <- s.Stop() }()
+	deadline := time.Now().Add(10 * time.Second)
+	for !s.State().Stopped {
+		if time.Now().After(deadline) {
+			t.Fatal("a stop under way is not seen")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	holds(t, s.State(), Hold{SwitchStopFlag, ReasonBeingStored})
+	close(release)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	holds(t, s.State(), Hold{SwitchStopFlag, ReasonSet})
+}

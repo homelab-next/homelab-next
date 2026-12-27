@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,7 +24,11 @@ import (
 func fleetRig(t *testing.T, o rigOptions, wrap func(Store) Store) (*rig, string) {
 	t.Helper()
 	stop := filepath.Join(t.TempDir(), "stop")
+	more := o.tweak
 	o.tweak = func(c *Config) {
+		if more != nil {
+			defer more(c)
+		}
 		c.Fleet = fleetstop.New(stop, c.Store.(*store.Store).FleetFlag())
 		if wrap != nil {
 			c.Store = wrap(c.Store)
@@ -263,4 +268,202 @@ func TestStopAndStartRacingThePasses(t *testing.T) {
 		}
 	}
 	r.pool.balanced(t)
+}
+
+// heldPool holds Reserve, as a slow load probe would.
+type heldPool struct {
+	backends.Pool
+	reached, release chan struct{}
+}
+
+func (p *heldPool) Reserve(ctx context.Context, a backends.Affinity, runID, agent string) (string, bool) {
+	close(p.reached)
+	<-p.release
+	return p.Pool.Reserve(ctx, a, runID, agent)
+}
+
+// A stop does not wait for a reservation's network probes, and the job they admit does not start.
+func TestAStopDoesNotWaitForAReservationsProbes(t *testing.T) {
+	hp := &heldPool{reached: make(chan struct{}), release: make(chan struct{})}
+	run := sessions(nil)
+	r, _ := fleetRig(t, rigOptions{runner: run, tweak: func(c *Config) { hp.Pool, c.Pool = c.Pool, hp }}, nil)
+	r.submit("admitting", defaultProfile)
+	done := r.tickAsync(context.Background())
+	waitClosed(t, hp.reached, "the reservation")
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if err := r.sch.Fleet().Stop(); err != nil {
+			t.Error(err)
+		}
+	}()
+	waitClosed(t, stopped, "the stop, with the probe still under way")
+	close(hp.release)
+	waitClosed(t, done, "the pass")
+	if got := r.job("admitting").State; got != store.StateQueued {
+		t.Fatalf("the job is %s", got)
+	}
+	if n := len(run.Sessions()); n != 0 {
+		t.Fatalf("%d sessions started", n)
+	}
+	r.pool.balanced(t)
+}
+
+func TestAStopFileDuringTheLocalSessionStartsNoCloudSession(t *testing.T) {
+	var stop string
+	run := runnertest.New(func(context.Context, runner.Session) (*runner.Result, error) {
+		if err := os.WriteFile(stop, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		return runnertest.Fail(runner.BackendFault, "x")(context.Background(), runner.Session{})
+	}, runnertest.Answer("from the cloud"))
+	r, path := fleetRig(t, rigOptions{runner: run, cloud: "cloud-home"}, nil)
+	stop = path
+	r.submit("falling-over", defaultProfile)
+	r.tick()
+	if got := r.job("falling-over").State; got != store.StateCancelled {
+		t.Fatalf("the run is %s", got)
+	}
+	if n := len(run.Sessions()); n != 1 {
+		t.Fatalf("%d sessions, want the local one alone", n)
+	}
+	r.pool.balanced(t)
+}
+
+func TestAStopsCancelLeavesTheAgentsLastOutcome(t *testing.T) {
+	started := make(chan struct{})
+	run := runnertest.New(runnertest.Fail(runner.Internal, "broken"),
+		signalled(started, runnertest.Block(make(chan struct{}), "ok", nil)))
+	r, _ := fleetRig(t, rigOptions{runner: run}, nil)
+	r.submit("failing", defaultProfile)
+	r.tick()
+	before := r.sch.Counters().LastByAgent[r.job("failing").AgentKey]
+	if !before.Failed {
+		t.Fatalf("the first job is %s", r.job("failing").State)
+	}
+	r.submit("stopped", defaultProfile)
+	done := r.tickAsync(context.Background())
+	waitClosed(t, started, "the session")
+	if err := r.sch.Fleet().Stop(); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, done, "the session's end")
+	c := r.sch.Counters()
+	if got := c.LastByAgent[r.job("failing").AgentKey]; got != before {
+		t.Errorf("the latest outcome went from %+v to %+v", before, got)
+	}
+	if c.Finished[store.StateCancelled] != 1 {
+		t.Errorf("the cancelled run is not counted: %+v", c.Finished)
+	}
+}
+
+// listHeld holds the listing a stop's cancels begin with.
+type listHeld struct {
+	Store
+	on               atomic.Bool
+	reached, release chan struct{}
+	once             sync.Once
+}
+
+func (l *listHeld) ListByState(state store.State) ([]*store.Job, error) {
+	if state == store.StateRunning && l.on.Load() {
+		l.once.Do(func() { close(l.reached); <-l.release })
+	}
+	return l.Store.ListByState(state)
+}
+
+func TestAStartWaitsForTheStopsCancels(t *testing.T) {
+	l := &listHeld{reached: make(chan struct{}), release: make(chan struct{})}
+	r, _ := fleetRig(t, rigOptions{}, func(s Store) Store { l.Store = s; return l })
+	l.on.Store(true)
+	stopped, started := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if err := r.sch.Fleet().Stop(); err != nil {
+			t.Error(err)
+		}
+	}()
+	waitClosed(t, l.reached, "the cancels")
+	go func() {
+		defer close(started)
+		if err := r.sch.Fleet().Start(); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-started:
+		t.Fatal("Start returned while the stop's cancels were not yet issued")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(l.release)
+	waitClosed(t, stopped, "the stop")
+	waitClosed(t, started, "the start")
+}
+
+// noCancel fails the row's move to cancelled, so the run fails after the stop ended its session.
+type noCancel struct{ Store }
+
+func (n noCancel) UpdateState(runID string, from, to store.State) error {
+	if to == store.StateCancelled {
+		return errors.New("disk full")
+	}
+	return n.Store.UpdateState(runID, from, to)
+}
+
+func TestARunTheStopEndedIsNotRetriedAsAShutdown(t *testing.T) {
+	started := make(chan struct{})
+	run := runnertest.New(signalled(started, runnertest.Block(make(chan struct{}), "ok", nil)))
+	r, _ := fleetRig(t, rigOptions{runner: run}, func(s Store) Store { return noCancel{s} })
+	r.submit("running", defaultProfile)
+	done := r.tickAsync(context.Background())
+	waitClosed(t, started, "the session")
+	if err := r.sch.Fleet().Stop(); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, done, "the session's end")
+	if got := r.job("running").State; got != store.StateFailed {
+		t.Fatalf("the run is %s", got)
+	}
+	queued, err := r.st.ListByState(store.StateQueued)
+	if err != nil || len(queued) != 0 {
+		t.Fatalf("an automatic retry was made: %d queued, %v", len(queued), err)
+	}
+}
+
+// An executor whose admission the stop put back must not take the row when a later pass has
+// admitted it again.
+func TestAnExecutorAStopReturnedToTheQueueLeavesTheRow(t *testing.T) {
+	run := sessions(nil)
+	r, _ := fleetRig(t, rigOptions{runner: run}, nil)
+	r.submit("returned", defaultProfile)
+	job := r.job("returned")
+	if err := r.st.UpdateState("returned", store.StateQueued, store.StateAdmitted); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errFleetStopped)
+	r.sch.execute(ctx, job, "")
+	if got := r.job("returned").State; got != store.StateAdmitted {
+		t.Fatalf("the old executor moved the row to %s", got)
+	}
+}
+
+// A shutdown's drain runs no pass; the stop file is still enforced until the jobs have ended.
+func TestAStopFileDuringAShutdownsDrainEndsTheSessions(t *testing.T) {
+	started := make(chan struct{})
+	run := runnertest.New(signalled(started, runnertest.Block(make(chan struct{}), "ok", nil)))
+	r, stop := fleetRig(t, rigOptions{runner: run}, nil)
+	r.submit("draining", defaultProfile)
+	admit, stopAdmitting := context.WithCancel(context.Background())
+	jobs, cancel := context.WithCancel(context.Background())
+	ran := make(chan struct{})
+	go func() { defer close(ran); r.sch.RunAdmitting(admit, jobs, 20*time.Millisecond) }()
+	defer func() { cancel(); <-ran }()
+	waitClosed(t, started, "the session")
+	stopAdmitting()
+	if err := os.WriteFile(stop, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.waitState("draining", store.StateCancelled)
+	waitClosed(t, ran, "the drain's end")
 }
