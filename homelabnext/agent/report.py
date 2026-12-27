@@ -60,6 +60,21 @@ def limit_problems(report: Mapping[str, Any]) -> list[str]:
     return problems
 
 
+def per_key_problems(updates: Any) -> list[str]:
+    """A checked batch carries at most one update per key (ADR-0050 decision 4), so a key
+    cannot be retired and added again, or written and confirmed, in one report."""
+    seen: set[tuple[Any, Any]] = set()
+    problems = []
+    for n, u in enumerate(updates if isinstance(updates, list) else []):
+        if not isinstance(u, Mapping):
+            continue
+        key = (u.get("scope"), u.get("key"))
+        if key in seen:
+            problems.append(f"memory_updates/{n}: a second update of one key in this batch")
+        seen.add(key)
+    return problems
+
+
 def source_problems(updates: Any, pack: Mapping[str, Any]) -> list[str]:
     """Every source of ``updates`` that is not an identifier ``pack`` rendered, by position only
     (a source is never echoed).  ``updates`` is assumed schema-valid."""
@@ -162,6 +177,7 @@ def validate_report(
     * ``profile`` is the profile the pack was assembled for, when it is bound to one;
     * every cite names a source present in the pack;
     * every memory update's source is an identifier the pack rendered (:func:`source_problems`);
+    * at most one memory update per key (:func:`per_key_problems`);
     * every ``verify`` takes no value and cites a non-``mem:`` source (:func:`verify_problems`);
     * for an ``ok`` report, every ``must_cite`` source of the manifest is cited.
     """
@@ -185,6 +201,7 @@ def validate_report(
     unknown = sorted(cited - known)
     if unknown:
         problems.append(f"cites sources that are not in the pack: {unknown}")
+    problems += per_key_problems(report["memory_updates"])
     problems += verify_problems(report["memory_updates"])
     problems += source_problems(report["memory_updates"], pack)
     if manifest and report["status"] == "ok":

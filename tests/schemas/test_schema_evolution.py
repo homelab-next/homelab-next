@@ -22,6 +22,7 @@ SCHEMAS = [
 #: to change, even after their ADR is accepted, until a reviewed change freezes them; joining or
 #: leaving this set is a reviewed change
 DRAFTS = {
+    "events/agent.memory.consolidated.schema.json",  # ADR-0050: emitted from step 7
     "agent/task_eval.schema.json",  # ADR-0047 step 10: draft until the runner mode has used it
     "events/agent.handoff.requested.schema.json",  # the agent event triggers design: no producer ships yet
     "broker/risk_policy.schema.json",  # ADR-0054: the broker does not serve it yet

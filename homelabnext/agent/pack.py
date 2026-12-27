@@ -153,6 +153,8 @@ ESCAPE_PREFIX = "[escaped] "
 
 #: the pair a quarantined required section pages with (:func:`quarantine_page`)
 QUARANTINE_TITLE, QUARANTINE_CLEARED = AGENT_PACK_QUARANTINED
+#: the purpose of a memory-consolidation pass's pack (ADR-0050 decision 2)
+PURPOSE_CONSOLIDATE = "consolidate"
 #: the most identifiers one pack may render (ADR-0037 decision 9)
 MAX_RENDERED = 1024
 #: how far in the future a pre-gate's ``observed_at`` may be before the output is refused
@@ -328,8 +330,8 @@ def _memory_block(
         if (
             not isinstance(e, Mapping)
             or not set(e) >= _MEMORY_FIELDS
-            or not extra <= _STALE_FIELDS | {"verified_at"}
-            or (extra and not extra >= _STALE_FIELDS)
+            or not extra <= _STALE_FIELDS | {"verified_at", "shadow"}
+            or (extra - {"shadow"} and not extra >= _STALE_FIELDS)
         ):
             raise SpecError(
                 f"{where}: an entry is {{scope, key, rev, value_digest, tlp, closure}}, with "
@@ -347,7 +349,9 @@ def _memory_block(
         closure = e["closure"]
         if not isinstance(closure, (list, tuple)) or not all(isinstance(c, str) for c in closure):
             raise SpecError(f"{where}: closure must be a list of identifiers")
-        if extra and (
+        if "shadow" in extra and not _is_shadow(e["shadow"]):
+            raise SpecError(f"{where}: shadow is {{rev, value_digest}}")
+        if extra - {"shadow"} and (
             type(e["stale"]) is not bool
             or not (e["reasserted_at"] is None or _is_stamp(e["reasserted_at"]))
             or not _is_stamp(e.get("verified_at", "1970-01-01T00:00:00.000000Z"))
@@ -356,7 +360,7 @@ def _memory_block(
                 f"{where}: stale is a boolean, reasserted_at a memory stamp or null, verified_at "
                 "a memory stamp"
             )
-        if extra and e["stale"] is False and "verified_at" not in e:
+        if extra - {"shadow"} and e["stale"] is False and "verified_at" not in e:
             raise SpecError(
                 f"{where}: an entry with no verified_at is stale (ADR-0037 decision 15)"
             )
@@ -378,6 +382,16 @@ def _memory_block(
         if extra:  # reported, not ranked (ADR-0037 decision 15; the renderer decides rank)
             block[(scope, key)].update({f: e[f] for f in sorted(extra)})
     return [block[k] for k in sorted(block)], left_out
+
+
+def _is_shadow(value: Any) -> bool:
+    return (
+        isinstance(value, Mapping)
+        and set(value) == {"rev", "value_digest"}
+        and type(value["rev"]) is int
+        and isinstance(value["value_digest"], str)
+        and DIGEST.fullmatch(value["value_digest"]) is not None
+    )
 
 
 def _is_stamp(value: Any) -> bool:
@@ -508,6 +522,8 @@ def assemble_pack(
     retracted: DenySet | None = None,
     now: Any = None,
     ledger: Any = None,
+    purpose: str | None = None,
+    transcripts: Any = None,
 ) -> tuple[dict, str]:
     """Return ``(pack, hash)``.  Does no I/O and does not mutate its arguments; the only clock
     is ``now`` (below).
@@ -541,6 +557,13 @@ def assemble_pack(
     identifiers only: what the report of this pack may cite
     (:func:`~homelabnext.agent.coordinator.citation_problems`), and the cycle's time, so that two
     cycles never give one pack.  Needs a ``profile`` that holds the ``fleet-ledger`` scope.
+    ``purpose``: ``"consolidate"`` for a memory-consolidation pass (ADR-0050 decision 2), recorded
+    in the pack; the store takes the consolidation fields of an update only from such a pack.
+    ``transcripts``: with that purpose, what platform code knows of each transcript the pack
+    renders as an input item: ``{uid, run_id, pack_id, finished_at, truncated, redacted,
+    rendered}`` (``pack_id`` the hash of the pack that run ran on) and optionally ``memory`` and
+    ``pairs``, the last three being what that pack rendered.
+    Recorded as the pack's ``transcripts`` block, never rendered into its text.
     """
     if now is not None and not callable(now):
         raise SpecError("now must be a callable returning a timezone-aware datetime")
@@ -567,6 +590,13 @@ def assemble_pack(
         require_verified(profile, "assemble_pack")
         bound = {"id": profile["id"], "digest": profile["digest"]}
     static_labels = {s["name"]: _static_label(s) for s in manifest["sections"]}
+    live = frozenset(s["name"] for s in manifest["sections"] if s.get("live"))
+    if any(s["source"] != "input" for s in manifest["sections"] if s["name"] in live):
+        raise SpecError("live is declared on input sections only (ADR-0050 decision 6)")
+    if purpose not in (None, PURPOSE_CONSOLIDATE):
+        raise SpecError(f"purpose is {PURPOSE_CONSOLIDATE!r} or absent")
+    if transcripts is not None and (purpose is None or profile is None):
+        raise SpecError("transcripts= needs purpose= and profile=")
     count = rendered_count(inputs, knowledge)
     if count > MAX_RENDERED:
         raise SpecError(
@@ -759,7 +789,7 @@ def assemble_pack(
 
     rendered = "".join(fence(s) for s in sections)
     stable_prefix = "".join(fence(s) for s in sections if s["tier"] == "stable")
-    provenance = _provenance(items, static_labels, input_items, knowledge, supplied)
+    provenance = _provenance(items, static_labels, input_items, knowledge, supplied, live)
     if block:  # what the block shows is rendered into the pack: its labels count (decision 8)
         provenance["tlp"] = str(tlp.strictest([provenance["tlp"], *(e["tlp"] for e in block)]))
     pack = {
@@ -792,6 +822,10 @@ def assemble_pack(
         pack["knowledge"] = record
     if block is not None:
         pack["memory"] = block
+    if purpose is not None:
+        pack["purpose"] = purpose
+    if transcripts is not None:
+        pack["transcripts"] = _transcripts(transcripts, provenance["inputs"])
     if ledger is not None:
         shown = next((s["text"] for s in sections if s["name"] == LEDGER_SECTION), "")
         patterns = [dict(p) for p, line in ledger.patterns if f"{line}\n" in shown]
@@ -813,12 +847,68 @@ def assemble_pack(
     return pack, digest_of(pack)
 
 
+_TRANSCRIPT_FIELDS = frozenset(
+    {"uid", "run_id", "pack_id", "finished_at", "truncated", "redacted", "rendered"}
+)
+
+
+def _names(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) and all(isinstance(x, str) and x for x in value)
+
+
+def _transcripts(transcripts: Any, inputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The pack's ``transcripts`` block: each names an input item the pack rendered."""
+    if not isinstance(transcripts, (list, tuple)):
+        raise SpecError("transcripts must be a list")
+    held = {i["uid"]: i["digest"] for i in inputs}
+    out: dict[str, dict[str, Any]] = {}
+    for n, t in enumerate(transcripts):
+        where = f"transcripts[{n}]"
+        if not isinstance(t, Mapping) or not (
+            _TRANSCRIPT_FIELDS <= set(t) <= _TRANSCRIPT_FIELDS | {"memory", "pairs"}
+        ):
+            raise SpecError(f"{where}: a transcript is {sorted(_TRANSCRIPT_FIELDS)}")
+        finished = t["finished_at"] if isinstance(t["finished_at"], str) else ""
+        when = _parse_time(finished)
+        if (
+            not isinstance(t["run_id"], str)
+            or not isinstance(t["pack_id"], str)
+            or not DIGEST.fullmatch(t["pack_id"])
+            or when is None
+            or type(t["truncated"]) is not bool
+            or type(t["redacted"]) is not bool
+            or not _names(t["rendered"])
+            or len(t["rendered"]) > MAX_RENDERED
+            or not _names(t.get("memory", ()))
+            or not all(_names(g) for g in t.get("pairs", ()))
+        ):
+            raise SpecError(f"{where}: a field has the wrong type or form")
+        if t["uid"] not in held:  # dropped or never an item: it may not be cited
+            raise SpecError(f"{where}: uid is not an input item this pack rendered")
+        if t["uid"] in out:
+            raise SpecError(f"{where}: a transcript appears once")
+        out[t["uid"]] = {
+            "uid": t["uid"],
+            "digest": held[t["uid"]],
+            "run_id": t["run_id"],
+            "pack_id": t["pack_id"],
+            "finished_at": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "truncated": t["truncated"],
+            "redacted": t["redacted"],
+            "rendered": sorted(set(t["rendered"])),
+            "memory": sorted(set(t.get("memory", ()))),
+            "pairs": [list(g) for g in t.get("pairs", ())],
+        }
+    return [out[k] for k in sorted(out)]
+
+
 def _provenance(
     rendered: list[dict],
     static_labels: Mapping[str, str],
     input_items: Mapping[str, list[dict[str, str]]],
     knowledge: Any,
     supplied: Mapping[str, Any],
+    live: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """The pack's ``provenance`` block over the ``rendered`` sections only (see the module doc).
     An input section's label is raised, never lowered, by any TLP marker in its supplied text."""
@@ -839,7 +929,8 @@ def _provenance(
             known.append({**entry, "tlp": label})
         elif source == "input":
             items = input_items.get(name, [])
-            inputs += [{"section": name, **it} for it in items]
+            mark = {"live": True} if name in live else {}
+            inputs += [{"section": name, **it, **mark} for it in items]
             found = [tlp.read_stored(it["tlp"]) for it in items]
             if found:  # markers in the text can only raise it (decision 8)
                 found += tlp.markers(supplied.get(name) or "")
@@ -878,6 +969,13 @@ def rendered_identifiers(pack: Mapping[str, Any]) -> dict[str, str]:
                     label = str(tlp.read_stored(item.get("tlp")))
                     out[ident] = label if prev is None else str(tlp.strictest([prev, label]))
     return out
+
+
+def live_identifiers(pack: Mapping[str, Any]) -> frozenset[str]:
+    """The identifiers of the input items ``pack`` rendered from a ``live`` section."""
+    prov = pack.get("provenance")
+    items = (prov.get("inputs") or ()) if isinstance(prov, Mapping) else ()
+    return frozenset(i[k] for i in items if i.get("live") for k in ("uid", "digest"))
 
 
 def pack_label(pack: Mapping[str, Any]) -> str:

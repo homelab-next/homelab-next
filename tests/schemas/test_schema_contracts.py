@@ -33,6 +33,7 @@ EXPECTED = {
     "events/swap.step.schema.json",
     "events/scope.denied.schema.json",
     "events/agent.honeytoken.seen.schema.json",
+    "events/agent.memory.consolidated.schema.json",
     "platform/honeytoken.schema.json",
     "events/deploy.changed.schema.json",
     "events/status.observed.schema.json",
@@ -185,6 +186,7 @@ def test_event_schemas_cover_reaction_seam_types():
             "schedule.fired",
             "ops.alert.firing",
             "agent.honeytoken.seen",
+            "agent.memory.consolidated",
         )
     }
 

@@ -54,7 +54,8 @@ from typing import Any
 from homelabnext import _wrap_up, tlp
 from homelabnext.grants import TIER_RANK
 from homelabnext.ids import IdError, Resolver, UnresolvedId, parse
-from homelabnext.registry.model_tlp import data_tier_of, tier_disagreement
+from homelabnext.modules.rules import CLOUD_CEILING, role_ceiling
+from homelabnext.registry.model_tlp import data_tier_of, send_ceiling, tier_disagreement
 
 from .digest import digest_of, sha256_text
 from .errors import (
@@ -88,6 +89,22 @@ BUDGET_KEYS = ("max_input_tokens", "max_output_tokens", "max_runtime_s", "max_to
 RUN_BUDGET_KEYS = ("max_cost_usd", "wrap_up_tools", "wrap_up_calls")
 #: an MCP catalog id (``schemas/platform/mcp_server.schema.json`` ``slug``)
 _SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+#: the platform scope the compiler adds to a profile that opts in to memory consolidation
+#: (ADR-0050 decision 2); no spec may declare it
+CONSOLIDATION_SCOPE = "memory-consolidation"
+#: ``memory_consolidation`` defaults (ADR-0050 decision 2); ``model_role`` and ``budgets`` have none
+CONSOLIDATION_DEFAULTS = {
+    "every": "24h",
+    "hypothesis_ttl": "14d",
+    "max_runs": 20,
+    "max_retires": 20,
+    "max_pending": 10,
+    "auto_promote": False,
+}
+#: ``memory_index`` defaults (ADR-0050 decision 6)
+INDEX_DEFAULTS = {"max_bytes": 25_000, "max_entries": 200, "tail": "off"}
+#: the most a ceiling policy may allow a profile's memory index; an entry may only lower them
+INDEX_CAPS = {"max_bytes": 65_536, "max_entries": 512}
 
 
 @dataclass(frozen=True)
@@ -173,6 +190,10 @@ class CeilingPolicy:
     A profile that states a ``tlp_ceiling`` must state this one, and is granted no MCP server whose
     ``tlp`` is above it.  An entry without one is read as before (:meth:`tlp_notes` says so).
 
+    ``memory_index`` on an entry (``{max_bytes, max_entries}``, either or both) lowers the caps a
+    profile's ``memory_index`` may state (ADR-0050 decision 6); without one they are
+    :data:`INDEX_CAPS`.
+
     ``direct_mcp`` on an entry names the ``acts_via: direct`` MCP servers (an acting server that
     does not go through the broker, ADR-0030) the profile may hold: an exception per profile and
     server that the policy owner makes, on top of the record's ``direct_reason`` and human
@@ -189,6 +210,7 @@ class CeilingPolicy:
         self._tlp: dict[str, tlp.Label] = {}
         self._internet: dict[str, frozenset[str]] = {}
         self._direct: dict[str, frozenset[str]] = {}
+        self._index_caps: dict[str, dict[str, int]] = {}
         for pid, c in ceilings.items():
             flag = c.get("reads_untrusted") if isinstance(c, Mapping) else None
             if flag is not None and not isinstance(flag, bool):
@@ -217,6 +239,17 @@ class CeilingPolicy:
                 ):
                     raise SpecError(f"{source}: {pid}: internet_mcp is a list of MCP server ids")
                 self._internet[_ids({"id": [pid]}, "id", "profile")[0]] = frozenset(names)
+            if c.get("memory_index") is not None:
+                caps = c["memory_index"]
+                if not isinstance(caps, Mapping) or not all(
+                    k in INDEX_CAPS and type(v) is int and 1 <= v <= INDEX_CAPS[k]
+                    for k, v in caps.items()
+                ):
+                    raise SpecError(
+                        f"{source}: {pid}: memory_index is {{max_bytes, max_entries}}, at most "
+                        f"{INDEX_CAPS}"
+                    )
+                self._index_caps[_ids({"id": [pid]}, "id", "profile")[0]] = dict(caps)
             if c.get("direct_mcp") is not None:
                 names = c["direct_mcp"]
                 if not isinstance(names, list) or not all(
@@ -234,6 +267,10 @@ class CeilingPolicy:
         if not isinstance(doc, Mapping):
             raise SpecError(f"{source}: expected a mapping with 'ceilings'")
         return cls(doc.get("ceilings"), source)
+
+    def index_caps(self, profile_id: str) -> dict[str, int]:
+        """The most ``profile_id``'s ``memory_index`` may state (:data:`INDEX_CAPS`, or less)."""
+        return {**INDEX_CAPS, **self._index_caps.get(profile_id, {})}
 
     def covers(self, profile_id: str) -> bool:
         """True when the policy has a ceiling entry for ``profile_id``."""
@@ -466,6 +503,7 @@ def compile_profile(
     *,
     policy: CeilingPolicy | None = None,
     classes: ToolClasses | None = None,
+    roles: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compile ``spec`` into a profile dict.  Pure given the library; raises
     :class:`~homelabnext.agent.errors.AgentError` subclasses, never returns a partial profile.
@@ -473,6 +511,11 @@ def compile_profile(
     With ``policy`` the ceiling is the policy's entry for the profile id (a spec ceiling may only
     narrow it); without, it is the spec's own ``ceiling``.  ``classes`` is the capability-class
     table for the reader rule (default: the packaged ``tool_classes.yml``).
+
+    ``roles`` is the model role table's ``roles`` mapping.  A spec with ``memory_consolidation``
+    whose TLP ceiling is above a cloud role's needs it: without it, or with a consolidation role
+    the table does not hold or whose ceiling is below the profile's, the spec is refused (ADR-0050
+    decision 8).
     """
     if not isinstance(spec, Mapping):
         raise SpecError("spec must be a mapping")
@@ -590,7 +633,10 @@ def compile_profile(
         profile["memory_limits"] = limits
     elif limits is not None and not isinstance(limits, Mapping):
         profile["memory_limits"] = limits  # the schema refuses it
-    mproblems = memory_limit_problems(profile)
+    _consolidation(spec, profile)
+    mproblems = memory_limit_problems(profile) + consolidation_problems(profile, policy)
+    if not mproblems:
+        mproblems = _role_problems(profile, roles)
     if mproblems:
         raise SpecError("; ".join(mproblems))
     # the spec entry digests the *normalised* spec, so list order in the source file is irrelevant
@@ -605,6 +651,105 @@ def compile_profile(
     if errs:
         raise SpecError("compiled profile fails its schema: " + "; ".join(errs))
     return profile
+
+
+def _consolidation(spec: Mapping[str, Any], profile: dict[str, Any]) -> None:
+    """Carry ``spec``'s ``memory_consolidation`` and ``memory_index`` into ``profile`` (ADR-0050),
+    with every default filled in, and add the platform scope a consolidated profile holds.  A spec
+    that names that scope itself is refused.  A spec without the blocks changes nothing."""
+    limits = spec.get("memory_limits")
+    named = [spec.get("memory_scopes"), spec.get("platform_scopes")]
+    named += list(limits.values()) if isinstance(limits, Mapping) else []
+    if any(isinstance(n, (list, Mapping)) and CONSOLIDATION_SCOPE in n for n in named):
+        raise SpecError(
+            f"{CONSOLIDATION_SCOPE!r} is the platform's memory scope: a spec may not declare it "
+            "(the compiler adds it for a profile with memory_consolidation)"
+        )
+    for key, defaults in (("memory_consolidation", CONSOLIDATION_DEFAULTS),
+                          ("memory_index", INDEX_DEFAULTS)):  # fmt: skip
+        if key not in spec:
+            continue
+        if not isinstance(spec[key], Mapping):
+            raise SpecError(f"{key} must be a mapping")
+        profile[key] = {**defaults, **copy.deepcopy(dict(spec[key]))}
+    block = profile.get("memory_consolidation")
+    if block is None:
+        return
+    for need in ("model_role", "budgets"):
+        if need not in block:
+            raise SpecError(f"memory_consolidation needs {need}")
+    block["model_role"] = _ids({"model_role": [block["model_role"]]}, "model_role", "mdl")[0]
+    for key in ("memory_scopes", "platform_scopes"):
+        profile[key] = sorted({*profile.get(key, []), CONSOLIDATION_SCOPE})
+    merged = copy.deepcopy(dict(profile.get("memory_limits") or {}))
+    # the pass's cursor and bookkeeping keys are replaced on every pass: one record each is enough
+    merged["keep_last"] = {**merged.get("keep_last", {}), CONSOLIDATION_SCOPE: {"*": 1}}
+    profile["memory_limits"] = merged
+
+
+def consolidation_problems(
+    profile: Mapping[str, Any], policy: CeilingPolicy | None = None
+) -> list[str]:
+    """What a compiled profile's consolidation blocks may not say (ADR-0050 decisions 1, 2, 5 and
+    6): the compiler's rules, held again by :func:`verify_profile` against an edited profile."""
+    block, index = profile.get("memory_consolidation"), profile.get("memory_index")
+    held = [
+        key
+        for key in ("memory_scopes", "platform_scopes")
+        if CONSOLIDATION_SCOPE in (profile.get(key) or ())
+    ]
+    if block is None:
+        problems = [f"{key}: {CONSOLIDATION_SCOPE!r} without memory_consolidation" for key in held]
+        if index is not None:
+            problems.append("memory_index needs memory_consolidation")
+        return problems
+    problems = []
+    if len(held) != 2:
+        problems.append(
+            f"memory_consolidation needs {CONSOLIDATION_SCOPE!r} in memory_scopes and "
+            "platform_scopes"
+        )
+    reads = profile.get("reads_untrusted", True)
+    if reads and block.get("auto_promote"):
+        problems.append("auto_promote is refused on a profile that reads untrusted content")
+    if reads and (index or {}).get("tail") == "keys":
+        problems.append(
+            "memory_index.tail: keys is refused on a profile that reads untrusted content"
+        )
+    caps = policy.index_caps(profile["id"]) if policy is not None else INDEX_CAPS
+    for key, cap in caps.items():
+        value = (index or {}).get(key)
+        if isinstance(value, int) and value > cap:
+            problems.append(f"memory_index.{key} {value} is above the policy's cap of {cap}")
+    ceiling = (profile.get("ceiling") or {}).get("budgets")
+    problems += [f"memory_consolidation.{p}" for p in check_budgets(block.get("budgets"), ceiling)]
+    return problems
+
+
+def _role_problems(profile: Mapping[str, Any], roles: Mapping[str, Any] | None) -> list[str]:
+    """Why the consolidation role may not be bound to this profile: a role that leaves the lab
+    under a TLP ceiling below the profile's (ADR-0033 decision 11, ADR-0050 decision 8)."""
+    block = profile.get("memory_consolidation")
+    if block is None:
+        return []
+    ceiling = send_ceiling(profile.get("tlp_ceiling"), profile.get("data_tier"))
+    if ceiling <= CLOUD_CEILING:  # every role in the table may receive it
+        return []
+    role = block["model_role"]
+    if roles is None:
+        return [
+            f"memory_consolidation.model_role {role}: the role table is needed (roles=, or "
+            f"--roles) to check it against the profile's TLP ceiling {ceiling}"
+        ]
+    if role.removeprefix("mdl:") not in roles:
+        return [f"memory_consolidation.model_role {role} is not in the role table"]
+    limit = role_ceiling(dict(roles), role)
+    if ceiling > limit:
+        return [
+            f"memory_consolidation.model_role {role} has the TLP ceiling {limit}, below the "
+            f"profile's {ceiling}: it may not receive this profile's memory"
+        ]
+    return []
 
 
 def memory_limit_problems(profile: Mapping[str, Any]) -> list[str]:
@@ -702,6 +847,7 @@ def verify_profile(
     except AgentError as exc:
         problems.append(str(exc))
     problems += memory_limit_problems(profile)
+    problems += consolidation_problems(profile, policy)
     if profile_digest(profile) != profile["digest"]:
         problems.append("digest does not match the profile content (edited after compile?)")
     if lock is not None:

@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:fa5d4bbb9310aad0
+summary_of: outline:sha256:87a83bd849c078bf
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -44,8 +44,8 @@ fakes. Contracts live in `schemas/agent/` and `schemas/broker/`; code in `homela
 | `broker/approval` | approver identity plus `request_digest` |
 | `broker/audit` | one audit record of the broker service: operation, outcome, machine reason, redacted args |
 
-All are versioned 1.0 except `agent/profile` (1.8), `agent/report_result` (1.2),
-`agent/context_manifest` (1.3), `agent/golden_task` (1.2), `broker/manifest` (1.13),
+All are versioned 1.0 except `agent/profile` (1.9), `agent/report_result` (1.3),
+`agent/context_manifest` (1.4), `agent/golden_task` (1.2), `broker/manifest` (1.13),
 `broker/handler` (1.3), `broker/audit` (1.8) and `broker/decision` (1.2); every later minor is
 additive, and each schema's `description` says what each minor added. Every version is
 frozen under `schemas/_frozen/`, and registered with `tools/schema_check.py`
@@ -1008,7 +1008,7 @@ everything built on it, by an operator, never by a profile.
   clock that ran ahead was corrected (decision 3): the dry run lists each from -> to; applying it
   needs `expect_now` (the time the operator believes it is) within 5 minutes of the clock. Each
   such stamp becomes now, the old one kept as `restamped_from`, with a `restamp` record.
-- **`hnx agent memory {dependents,retract,lift,purge,restamp} --state FILE
+- **`hnx agent memory {dependents,retract,review,lift,purge,restamp} --state FILE
   [--operators FILE]`** is the command: operator only, a dry run unless `--apply` (`retract
   --apply` needs the dry run's `--confirm`, except to complete one already denied with the same
   settings; `restamp --apply` needs `--expect-now`). Output is JSON; exit 0 done or a dry run, 1
@@ -1085,6 +1085,66 @@ Two stores are called memory, and only this one carries the M-09 guarantees. The
 scopes, no keys, no retire, no schema. It is a scratch-notes lane, not a path into
 `MemoryStore`; whether to route it through `MemoryStore.apply_updates` or rename it is an open
 decision.
+### Consolidation (ADR-0050): what is there
+
+Offline consolidation of memory is being built in steps. The store is built. No pass runs yet:
+nothing builds a pass's pack, calls a model or renders an index.
+
+A profile opts in with `memory_consolidation`, and may then state `memory_index`:
+
+```yaml
+memory_consolidation:
+  model_role: mdl:main-reasoner   # required
+  budgets: {max_input_tokens: 32000, max_output_tokens: 4000, max_runtime_s: 900, max_tool_calls: 0}
+  every: 24h                      # the rest are the defaults
+  hypothesis_ttl: 14d
+  max_runs: 20
+  max_retires: 20
+  max_pending: 10
+  auto_promote: false
+memory_index: {max_bytes: 25000, max_entries: 200, tail: off}
+```
+
+The compiler adds the platform scope `memory-consolidation`. It refuses a spec that names that
+scope, `auto_promote` or `tail: keys` on a profile that reads untrusted content, caps above the
+ceiling policy's, and a role that leaves the lab under a higher TLP ceiling (`hnx agent compile
+--roles TABLE`). A profile without the block compiles as before.
+
+A report may carry `rung`, `kind`, `consolidation_reason` and `expect_rev` (`report_result` 1.3).
+The store takes them only from a pack assembled with `purpose="consolidate"`, and refuses all four
+from an ordinary pack. For every profile, a checked batch carries at most one update per key.
+
+In an opted-in profile's own scopes:
+
+- **Rungs.** Every entry is a `hypothesis`, a `note` or an `index` entry. A run writes hypotheses
+  and may not change an index entry. A run's replace of a note keeps the confirmed value as the
+  entry's `shadow`.
+- **The pass only suggests** (the operator's answer of 2026-12-25). It adds hypotheses, confirms
+  one as a note from a later transcript, and proposes a promotion. A correction, retirement, merge
+  or demotion is stored beside the entry as a suggestion and changes nothing. So is a merge that
+  adds sources to an index entry. A merge that changes nothing writes no revision. A run that
+  wrote an entry cannot be what confirms it, a run that only verified it included.
+- **A suggestion waits** until the operator decides it or a newer one replaces it, which says
+  what it replaced. Other writes keep it; the review then shows that the entry changed. A retire,
+  a fresh add or a purge of the key ends it, and `history` says so.
+- **Review.** `hnx agent memory review OWNER` lists promotions and suggestions.
+  `--approve scope/key@rev=sha256:… --apply` decides them, `--reject` refuses them for good.
+  At most `max_pending` changes of the index wait at once; past that a pass is refused and the
+  operator paged.
+- **Expiry.** A hypothesis older than `hypothesis_ttl` leaves every memory block at once and is
+  retired after a later pass, or goes back to its shadow. `MemoryStore.expire` does the same, at
+  most 500 in one call. It retires only what had also expired at a time the store recorded an
+  hour or more before, so one jump of the clock retires nothing; a clock that stays wrong for
+  over an hour while the store is written to does expire entries.
+  Entries from before the opt-in start their clocks at the first pass, spread over one ttl.
+- **What may be shown.** `MemoryStore.index_entries` returns approved index entries only.
+- **Retraction** follows the transcripts a pass cited, and undoes a retirement that rested on a
+  retracted one where the old value is still held and clean.
+
+A pass report is applied with `MemoryStore.apply_report` like any other. Its pack also records,
+for each transcript, that run's pack hash and what it had rendered
+(`assemble_pack(..., transcripts=)`). Only a report with status `ok` moves the pass's cursor.
+
 ## Prompt templates (G-01)
 
 Every prompt the platform sends is a template under `homelabnext/agent/prompts/templates/`

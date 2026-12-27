@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx agent compile|verify|pack|terms|keyring|lint|prompts|injection``.
 
-``compile SPEC --library LIB [--policy POLICY]``  compile a profile spec against a parts library.
+``compile SPEC --library LIB [--policy POLICY] [--roles TABLE]``  compile a profile spec against a parts library.
 ``verify PROFILE --policy POLICY [--lock LOCK]``  check a compiled profile against the policy.
 ``pack MANIFEST --inputs FILE [--denylist FILE]`` assemble a context pack and print its hash.
     ``[--profile P --policy POLICY --lock LOCK --registry R [--runs-on HOST] [--broker M]]``
@@ -31,7 +31,7 @@
 ``prompts render TEMPLATE [--values FILE]``         render a template (default: its examples).
 ``injection run [--fake MODE | --role ROLE ...]``   G-02 injection eval; ``--check`` a golden.
 ``injection check-report REPORT``                   a stored report is current with 0 follows.
-``memory dependents|retract|lift|purge|restamp``    the operator's retraction tools (ADR-0037
+``memory dependents|retract|review|lift|purge|restamp``    the operator's retraction tools (ADR-0037
                                                   decision 12); ``hnx`` routes them to the
                                                   memory admin's own command, which this package
                                                   never imports.
@@ -130,6 +130,16 @@ def _policy(path: str) -> CeilingPolicy:
     return CeilingPolicy.from_mapping(_load(path) or {}, source=path)
 
 
+def _roles(path: str | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    doc = _load(path)
+    roles = doc.get("roles") if isinstance(doc, dict) else None
+    if not isinstance(roles, dict):
+        raise _Unreadable(f"{path} is not a model role table (no 'roles' mapping)")
+    return roles
+
+
 def _lock(path: str) -> dict[str, str]:
     return lock_from_mapping(_load(path), source=path)
 
@@ -197,6 +207,9 @@ def main(argv: list[str]) -> int:
     c.add_argument("spec")
     c.add_argument("--library", required=True)
     c.add_argument("--out")
+    c.add_argument(
+        "--roles", help="model role table (needed for memory_consolidation above a cloud ceiling)"
+    )
     c.add_argument(
         "--policy", help="ceiling policy file (without it the spec's own ceiling is used)"
     )
@@ -320,7 +333,11 @@ def main(argv: list[str]) -> int:
             for note in policy.tlp_notes() if policy is not None else ():
                 print(f"hnx agent compile: note: {args.policy}: {note}", file=sys.stderr)
             profile = compile_profile(
-                _load(args.spec), _library(args.library), policy=policy, classes=classes
+                _load(args.spec),
+                _library(args.library),
+                policy=policy,
+                classes=classes,
+                roles=_roles(args.roles),
             )
             _emit(profile, args.out)
             print(f"compiled {profile['id']} {profile['digest']}", file=sys.stderr)

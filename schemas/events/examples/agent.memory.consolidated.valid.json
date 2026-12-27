@@ -1,0 +1,51 @@
+{
+  "specversion": "1.0",
+  "id": "evt-0001",
+  "source": "svc:orchestrator",
+  "type": "homelabnext.agent.memory.consolidated",
+  "time": "2026-01-01T00:00:00Z",
+  "tlp": "red",
+  "data": {
+    "profile": "profile:reader",
+    "run_id": "run-0001",
+    "trace_id": "0123456789abcdef0123456789abcdef",
+    "reasons": {
+      "corrected": 0,
+      "confirmed": 0,
+      "merged": 0,
+      "duplicate": 0,
+      "promoted": 0,
+      "demoted": 0,
+      "contradicted": 0,
+      "live-state": 0
+    },
+    "suggested": 1,
+    "pending": 1,
+    "expired": 0,
+    "dropped_transcripts": 0,
+    "refusals": {
+      "expect-rev": 0,
+      "per-key": 0,
+      "retire-cap": 0,
+      "record-cap": 0,
+      "byte-cap": 0,
+      "deny": 0,
+      "source": 0,
+      "label": 0,
+      "schema": 0,
+      "budget": 0,
+      "pending-full": 0,
+      "clock": 0
+    },
+    "foreign_rows": 0,
+    "headroom": {
+      "analyst": 9990
+    },
+    "size_ratio": {
+      "index_bytes": 200,
+      "source_bytes": 4000,
+      "partial": true,
+      "unmeasured": 2
+    }
+  }
+}
