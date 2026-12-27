@@ -13,6 +13,9 @@ hunt:
   max_statements: 80
   max_rows: 500
   ignore_domains: [example.test]
+  # who looks names up for our enrichment (its host and the resolvers that ask on for it): their
+  # rows by an enrichment of the same domain are not a hit (docs/hunt.md). Leave out to count all.
+  # own_lookups: {sources: [192.0.2.10, 192.0.2.53], within_minutes: 30}
 # a copy of the hunt's entry in the site's tlp_readers, the list the engine's access rules are made
 # from; nothing compares the two, so keep them the same
 tlp_readers:

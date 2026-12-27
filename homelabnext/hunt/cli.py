@@ -12,7 +12,8 @@ reason under ``reports_without_a_card``.  It reads no lake and stores nothing.
 and asks nobody: whoever runs it has decided to.  The config is one YAML or JSON file::
 
     lake: {domain, warehouse, catalog, read_catalog, user, credential_file, ca_file}
-    hunt: {namespace, deadline_s, max_statements, max_rows, ignore_domains, ignore_networks}
+    hunt: {namespace, deadline_s, max_statements, max_rows, ignore_domains, ignore_networks,
+           own_lookups: {sources, within_minutes}}
     tlp_readers: [{reader: analyzer:hunt, ceiling: red, why}]    the site's declaration
 
 Exit 0: printed; 2: bad input or settings; 100: the lake could not be opened.  A hunt whose
@@ -39,7 +40,14 @@ from homelabnext.lake.errors import LakeError
 from homelabnext.retro.model import RetroError
 
 from . import build, model, report
-from .run import DEFAULT_MAX_ROWS, DEFAULT_MAX_STATEMENTS, READER, red_grant, run_card
+from .run import (
+    DEFAULT_MAX_ROWS,
+    DEFAULT_MAX_STATEMENTS,
+    READER,
+    own_lookups_setting,
+    red_grant,
+    run_card,
+)
 
 __all__ = ["main"]
 
@@ -48,8 +56,11 @@ MAX_DEADLINE_S = 3600
 _NAME = re.compile(r"[a-z][a-z0-9_]*\Z")
 
 _HUNT_KEYS = frozenset(
-    {"namespace", "deadline_s", "max_statements", "max_rows", "ignore_domains", "ignore_networks"}
-)
+    {
+        "namespace", "deadline_s", "max_statements", "max_rows", "ignore_domains",
+        "ignore_networks", "own_lookups",
+    }
+)  # fmt: skip
 
 
 class _Usage(Exception):
@@ -167,6 +178,10 @@ def _run(
         raise _Usage(f"hunt.deadline_s is at most {MAX_DEADLINE_S}")
     if ns.now and not 1970 <= ns.now.year <= 9000:
         raise _Usage("--now is out of range")
+    try:
+        own_lookups_setting(hunt.get("own_lookups"))  # before any sign-in
+    except ValueError as exc:
+        raise _Usage(f"hunt.{exc}") from None
     readers = load_doc(ns.config, _Usage).get("tlp_readers")
     if not isinstance(readers, list):
         raise _Usage(f"tlp_readers is a list with the entry of {READER}")
@@ -183,6 +198,7 @@ def _run(
         namespace=str(hunt.get("namespace") or "soc"),
         max_statements=_positive(hunt, "max_statements", DEFAULT_MAX_STATEMENTS),
         max_rows=max_rows,
+        own_lookups=hunt.get("own_lookups"),
     )
 
 
