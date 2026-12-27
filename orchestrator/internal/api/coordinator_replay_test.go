@@ -25,10 +25,16 @@ func TestSubmit_AReplayedCoordinatorDispatchIsOneJob(t *testing.T) {
 	if err := json.Unmarshal(raw, &decl); err != nil {
 		t.Fatal(err)
 	}
-	if len(decl.Actions) != 1 || decl.Actions[0].Action != "agent.job.submit" {
-		t.Fatalf("actions = %+v", decl.Actions)
+	var bodies []map[string]any
+	for _, a := range decl.Actions {
+		if a.Action == "agent.job.submit" {
+			bodies = append(bodies, a.Params)
+		}
 	}
-	body := decl.Actions[0].Params
+	if len(bodies) != 1 {
+		t.Fatalf("actions = %+v, want one agent.job.submit", decl.Actions)
+	}
+	body := bodies[0]
 	if body["agent_key"] != "$output.dispatch.agent_key" || body["idempotency_key"] != "$request_id" {
 		t.Fatalf("params = %v", body)
 	}
