@@ -531,7 +531,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "bf821832ff79c98916609c08ebc9c632d56cc05d3f1a3b94d10207a978344d71",
+          "suite_digest": "fbcf584f061bc980d7d17460916878ddc089877e92b57f96970b21c234074ba8",
           "closure": [
             "conformance.fakes.case_store",
             "conformance.fakes.portable",

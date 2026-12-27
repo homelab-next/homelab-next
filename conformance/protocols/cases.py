@@ -16,10 +16,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from conformance.protocols.migration import Migratable
-
 if TYPE_CHECKING:  # named in signatures only: not data types of this contract
+    from collections.abc import Mapping
     from pathlib import Path
+
+    from homelabnext.modules.importcheck import Limits
 
 #: members newer than 1.0 (ADR-0041 decision 3)
 SINCE = {
@@ -107,7 +108,7 @@ class CaseStore(Protocol):
 
 
 @runtime_checkable
-class CasePortability(Migratable, Protocol):
+class CasePortability(Protocol):
     """Optional (feature ``portable``): leave this product with everything it holds (ADR-0040
     decision 6).  A provider without it claims the contract all the same.
 
@@ -118,8 +119,17 @@ class CasePortability(Migratable, Protocol):
     **The conformance checks of this feature need a throwaway store of their own**, and a second
     one from the same factory: they import, which replaces all a store holds.  They write only
     into a store whose adapter has ``disposable = True``, set from the target's settings and never
-    by default, and that shows nothing through this contract; else they fail as not proved."""
+    by default, and that shows nothing through this contract; else they fail as not proved.
+
+    The shape is ``conformance.protocols.migration.Migratable``, written out here: a module may ship
+    this file alone to a machine that holds neither that one nor what it imports."""
+
+    slot: str
+    export_formats: tuple[str, ...]
 
     def export(self, dest: Path, fmt: str) -> dict[str, Any]:
         """Write everything the store holds into the empty directory ``dest`` in ``fmt`` (one of
         ``export_formats``) and return its manifest."""
+
+    def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
+        """Import the tree at ``src`` against ``manifest`` and return the number of files read."""
