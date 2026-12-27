@@ -450,37 +450,6 @@
           "retroactive": []
         },
         {
-          "patch": 1,
-          "suite_digest": "2ac373f8d0e583916b7f13afb3c40c0a4b239021d0d5ec15cdf0ae368b18aa9e",
-          "closure": [
-            "conformance.fakes.command_broker",
-            "conformance.protocols",
-            "conformance.protocols.broker",
-            "conformance.suites",
-            "conformance.suites._util",
-            "conformance.suites.broker_tokens"
-          ],
-          "date": "2026-12-27",
-          "retroactive": []
-        },
-        {
-          "patch": 2,
-          "suite_digest": "9b2bb63dd98f357e93077210e47b037e8c96ca79a5ed34d880a90aaf463691fd",
-          "closure": [
-            "conformance.fakes.command_broker",
-            "conformance.protocols",
-            "conformance.protocols.broker",
-            "conformance.suites",
-            "conformance.suites._util",
-            "conformance.suites.broker_tokens",
-            "homelabnext",
-            "homelabnext.orchestration",
-            "homelabnext.orchestration.trace"
-          ],
-          "date": "2026-12-27",
-          "retroactive": []
-        },
-        {
           "patch": 3,
           "suite_digest": "ddff34183b6fff87ccc72806bf65920f779fb26abac07a97c9a665021fe7f3b1",
           "closure": [
