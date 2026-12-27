@@ -1182,10 +1182,30 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-cti-research",
       "kind": "job",
       "language": "python",
-      "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines",
+      "outputs": "<lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines; with page reading on, <data root>/pages/<lane>/in/<run_id>.json (the cited pages), <run_id>.match.json beside the record and <lane root>/state/<job>.match.json",
       "owner": "operator",
       "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
       "purpose": "Run one bounded research on the research service for a named subject and source list, judge the report and what it cites against the floors, tag it by form and write one record and a last-run summary under the lane's root.",
+      "status": "active",
+      "trigger": [
+        "role:cti_research"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every waiting list was read (a page that could not be read is a status in its manifest)",
+        "1": "a list could not be read or its pages could not be written",
+        "2": "bad arguments"
+      },
+      "id": "cti-research-pages",
+      "inputs": "the lists the research driver writes (<pages root>/<lane>/in/<run_id>.json), the public pages they name",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-cti-research-pages",
+      "kind": "job",
+      "language": "python",
+      "outputs": "<pages root>/<lane>/got/<run_id>/<n>.txt and <pages root>/<lane>/got/<run_id>.json, log lines (counts and ids only)",
+      "owner": "operator",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research_pages.py",
+      "purpose": "Fetch the pages a research report cites, with no credentials and no reach to private addresses, and keep each page's text with its sha256.",
       "status": "active",
       "trigger": [
         "role:cti_research"

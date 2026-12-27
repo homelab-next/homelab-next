@@ -1,0 +1,50 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ cti_research_marker }}, service {{ cti_research_logical_id }}); local changes are overwritten.
+# The page reader: it opens the public pages a report cites. It loads no credential, runs as a user of
+# its own, connects only to global addresses (the program checks each, and each redirect) and writes
+# only the page directories. Its slice is host role `reader`'s: that egress policy is its own, not the
+# job units'.
+[Unit]
+Description=cti-research {{ cti_research_logical_id }} page reader
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ cti_research_pages_user }}
+Group={{ cti_research_pages_group }}
+SupplementaryGroups={{ cti_research_group }}
+ExecStart=/usr/bin/python3 -I {{ cti_research_pages_script }} --pages-root {{ cti_research_pages_root }}{% for lane in cti_research_lanes %} --lane {{ lane }}{% endfor %} --max-run-s {{ cti_research_pages_max_run_s | int }}
+# the limit is per list; room for a few that waited. A killed run leaves the rest for the next one
+TimeoutStartSec={{ (cti_research_pages_max_run_s | int) * 4 + 300 }}
+{% if hnx_module_slice | default('') %}
+Slice={{ cti_research_pages_slice }}
+{% endif %}
+MemoryMax=256M
+TasksMax=32
+UMask=0027
+{% for lane in cti_research_lanes %}
+ReadWritePaths={{ cti_research_pages_root }}/{{ lane }}/got
+{% endfor %}
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

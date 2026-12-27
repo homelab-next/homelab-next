@@ -594,6 +594,7 @@ change until its ADR is accepted):
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
+| `records/cti-research-match` | 1.0 | `schemas/records/cti_research_match.schema.json` | stable |
 | `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
 | `registers/adr_index` | 1.0 | `schemas/registers/adr_index.schema.json` | draft |
 | `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |

@@ -24,6 +24,7 @@ import pytest
 import yaml
 
 from homelabnext.modules import cli as mcli
+from homelabnext.modules import limits
 from homelabnext.modules import loader as ld
 
 jinja2 = pytest.importorskip("jinja2")
@@ -69,8 +70,13 @@ def test_the_manifest_is_a_feature_that_names_slots_and_reaches_the_research_ser
     ]
     assert [c["cap"] for c in m["prefers"]["capabilities"]] == ["cap:notify"]
     assert "cap:inference" not in _text(MODULE / "module.yml").replace("cap:inference only", "")
-    assert [e["to"] for e in m["egress"]] == [["svc:research"]]  # no internet
-    assert [h["role"] for h in m["requires"]["hosts"]] == ["worker"]
+    # the job units (host role worker) have no internet; the page reader's role has it, as an option
+    assert {e["host"]: e["to"] for e in m["egress"]} == {
+        "worker": ["svc:research"],
+        "reader": ["internet"],
+    }
+    assert next(e for e in m["egress"] if e["host"] == "reader")["optional"] is True
+    assert [h["role"] for h in m["requires"]["hosts"]] == ["worker", "reader"]
     assert [d["id"] for d in m["data"]] == ["records"]
     assert m["lifecycle"]["remove"]["export_first"] is True
     assert "services" not in m["contributes"] and not (MODULE / "registry").exists()
@@ -350,7 +356,7 @@ def overlay(tmp: Path, grant: bool = True) -> Path:
         "profile": "research-pilot",
         "hosts": {"agents": {"guest": "guest:agents-1"}},
         "slots": {},
-        "features": {"cti-research": {"placement": {"worker": "agents"}}},
+        "features": {"cti-research": {"placement": {"worker": "agents", "reader": "agents"}}},
         "incumbents": incumbents,
     }
     # the research slot is filled by its provider module, placed on the same guest with the metasearch
@@ -544,3 +550,93 @@ def test_the_health_hook_refuses_a_driver_that_differs_by_one_newline(tmp_path):
 def test_the_health_hook_right_after_an_install_fails_unless_the_site_allows_no_run(tmp_path):
     r = _run_health(tmp_path, allow_no_run=False)
     assert r.returncode != 0 and "stale, failed or missing job record" in r.stdout, r.stdout[-3000:]
+
+
+# ----------------------------------------------------------------------------- the sentence match
+
+
+def test_the_page_reader_is_off_by_default_and_its_slice_is_its_host_roles():
+    assert DEFAULTS["cti_research_pages_enabled"] is False
+    assert VARS["cti_research_pages_slice"] == limits.slice_name("cti-research", "reader")
+
+
+def test_the_reader_unit_holds_no_credential_and_writes_only_what_it_read():
+    ctx = _ctx()
+    unit = _render("pages.service.j2", ctx)
+    assert "LoadCredential" not in unit and "credentials/" not in unit
+    lines = set(unit.splitlines())
+    assert {
+        "User=hnx-cti-research-pages",
+        "Slice=hnx-cti_research-reader.slice",
+        "CapabilityBoundingSet=",
+        "ProtectSystem=strict",
+        "NoNewPrivileges=yes",
+    } <= lines
+    assert [x for x in lines if x.startswith("ReadWritePaths=")] == [
+        x for x in lines if x.startswith("ReadWritePaths=") and x.endswith("/got")
+    ]
+    path = _render("pages.path.j2", ctx)
+    assert "PathChanged=/var/lib/hnx-modules/cti-research/pages/shadow/in" in path
+
+
+def test_the_matcher_unit_has_no_network_and_no_credential():
+    ctx = _ctx()
+    unit = _render("match.service.j2", ctx, "real")
+    lines = set(unit.splitlines())
+    assert {"PrivateNetwork=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_UNIX"} <= lines
+    assert "User=hnx-cti-research-real" in lines and "LoadCredential" not in unit
+    assert "ReadWritePaths=/var/lib/hnx-modules/cti-research/real" in lines
+    assert "/pages/real/got" in _render("match.path.j2", ctx, "real")
+
+
+def test_the_job_unit_gets_the_list_directory_and_nothing_more_when_pages_are_on():
+    off = _render("job-lane.conf.j2", _ctx(), ("threat-weekly", "real"))
+    on = _render(
+        "job-lane.conf.j2", _ctx(cti_research_pages_enabled=True), ("threat-weekly", "real")
+    )
+    added = [x for x in on.splitlines() if x not in off.splitlines() and not x.startswith("#")]
+    assert added == ["ReadWritePaths=/var/lib/hnx-modules/cti-research/pages/real/in"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_pages_tasks_install_the_units_or_remove_them(tmp_path, enabled):
+    units, bin_dir = tmp_path / "units", tmp_path / "libexec"
+    units.mkdir()
+    bin_dir.mkdir()
+    if not enabled:
+        for name in ("hnx-cti-research-pages.path", "hnx-cti-research-match-real.service"):
+            (units / name).write_text("old")
+        (bin_dir / "hnx-cti-research-pages").write_text("old")
+    tasks = ld.load_yaml(ROLE / "tasks" / "pages.yml")
+    for block in tasks:
+        for task in block["block"]:
+            for module in ("ansible.builtin.copy", "ansible.builtin.template"):
+                if module in task:
+                    del task[module]["owner"], task[module]["group"]  # runs unprivileged
+                    src = task[module]["src"]
+                    folder = "files" if module.endswith("copy") else "templates"
+                    task[module]["src"] = f"{ROLE}/{folder}/{src}"
+    play = [{"hosts": "localhost", "gather_facts": False, "vars": {
+        **DEFAULTS, **VARS, "cti_research_logical_id": "cti-research",
+        "cti_research_unit_dir": str(units), "cti_research_bin_dir": str(bin_dir),
+        "cti_research_systemctl_cli": "true", "cti_research_pages_enabled": enabled,
+    }, "tasks": tasks}]  # fmt: skip
+    (tmp_path / "play.yml").write_text(_dump(play))
+    r = subprocess.run(
+        [str(Path(sys.executable).with_name("ansible-playbook")), "-i", "localhost,", "-c", "local",
+         str(tmp_path / "play.yml")],
+        capture_output=True, text=True, env={**os.environ, "ANSIBLE_LOCALHOST_WARNING": "False",
+                                             "ANSIBLE_LOCAL_TEMP": str(tmp_path / "ansible")},
+    )  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    expected = {
+        "hnx-cti-research-pages.service",
+        "hnx-cti-research-pages.path",
+        *(
+            f"hnx-cti-research-match-{lane}.{k}"
+            for lane in ("real", "shadow")
+            for k in ("service", "path")
+        ),
+    }
+    assert {p.name for p in units.iterdir()} == (expected if enabled else set())
+    assert (bin_dir / "hnx-cti-research-pages").exists() is enabled

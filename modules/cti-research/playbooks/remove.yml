@@ -10,6 +10,12 @@
       ansible.builtin.include_role:
         name: cti_research
         tasks_from: export
+    - name: Stop the page reader's and the matcher's path units
+      ansible.builtin.include_role:
+        name: cti_research
+        tasks_from: pages
+      vars:
+        cti_research_pages_enabled: false
     - name: Find the unit template and the drop-in directories
       ansible.builtin.find:
         paths: /etc/systemd/system

@@ -48,6 +48,7 @@ EXPECTED = {
     "events/schedule.fired.schema.json",
     "events/ops.alert.firing.schema.json",
     "records/note.schema.json",
+    "records/cti_research_match.schema.json",
     "registers/lesson.schema.json",
     "registers/runbook.schema.json",
     "registers/cutover_row.schema.json",

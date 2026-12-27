@@ -83,6 +83,8 @@
           'private_domains': cti_research_private_domains,
           'private_networks': cti_research_private_networks,
           'publishers': cti_research_publishers,
+          'pages_enabled': cti_research_pages_enabled | bool,
+          'pages_max': cti_research_pages_max | int,
           'poll_interval_s': cti_research_poll_interval_s | int} | to_nice_json }}
     dest: "{{ cti_research_config_dir }}/settings.json"
     owner: "{{ cti_research_owner }}"

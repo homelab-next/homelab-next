@@ -15,13 +15,38 @@
       loop: >-
         {{ [cti_research_script, cti_research_config_dir ~ '/jobs.json', cti_research_config_dir ~ '/settings.json']
            + (cti_research_list_ids | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/sources/\1.json') | list)
-           + (cti_research_prompt_names | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/prompts/\1.md') | list) }}
+           + (cti_research_prompt_names | map('regex_replace', '^(.*)$', cti_research_config_dir ~ '/prompts/\1.md') | list)
+           + ([cti_research_pages_script] if cti_research_pages_enabled | bool else []) }}
     - name: They are all there, and the driver is the role's
       ansible.builtin.assert:
         that:
           - cti_research_files.results | rejectattr('stat.exists') | list | length == 0
           - cti_research_files.results[0].stat.checksum == (lookup('ansible.builtin.file', 'hnx_cti_research.py', rstrip=false) | hash('sha256'))
         fail_msg: "cti-research: a file is missing or the installed driver differs from the role's (run the install): {{ cti_research_files.results | rejectattr('stat.exists') | map(attribute='item') | list }}"
+    - name: The installed page reader is the role's
+      ansible.builtin.assert:
+        that: (cti_research_files.results | last).stat.checksum == (lookup('ansible.builtin.file', 'hnx_cti_research_pages.py', rstrip=false) | hash('sha256'))
+        fail_msg: "cti-research: the installed page reader differs from the role's (run the install)"
+      when: cti_research_pages_enabled | bool
+    - name: Ask for the state of the page reader's and the matchers' units
+      ansible.builtin.command:
+        argv: >-
+          {{ [cti_research_systemctl_cli, 'show', '--property=Id,ActiveState,Result']
+             + ['hnx-' ~ cti_research_logical_id ~ '-pages.path', 'hnx-' ~ cti_research_logical_id ~ '-pages.service']
+             + (cti_research_lanes | map('regex_replace', '^(.*)$', 'hnx-' ~ cti_research_logical_id ~ '-match-\\1.path') | list)
+             + (cti_research_lanes | map('regex_replace', '^(.*)$', 'hnx-' ~ cti_research_logical_id ~ '-match-\\1.service') | list) }}
+      register: cti_research_match_units
+      changed_when: false
+      when: cti_research_pages_enabled | bool and cti_research_reload_systemd | bool
+    - name: They wait for work, and none of their last runs failed or was killed
+      ansible.builtin.assert:
+        that:
+          - cti_research_match_units.stdout is not search('ActiveState=failed')
+          - >-
+            cti_research_match_units.stdout.split('\n\n') | select('search', 'Id=\S+[.]path\\b')
+            | select('search', 'ActiveState=active') | list | length == cti_research_lanes | length + 1
+        fail_msg: "cti-research: the sentence match does not run: {{ cti_research_match_units.stdout_lines | join(' ') }}"
+      when: cti_research_match_units is not skipped and not ansible_check_mode
     - name: Judge each placed lane's jobs (the last run's record, its status and its age)
       ansible.builtin.command:
         argv: >-

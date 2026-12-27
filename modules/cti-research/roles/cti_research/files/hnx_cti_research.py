@@ -7,7 +7,7 @@
 #   owner: operator
 #   trigger: [role:cti_research]
 #   inputs: the job table, the source lists and the prompt templates (the config directory), the research service's HTTP API (account from systemd credentials), the dispatcher's run file (through its reader)
-#   outputs: <lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines
+#   outputs: <lane root>/out/<job>/<run_id>.json (hnx-cti-research/1), <lane root>/state/<job>.last.json, one short alert to the notify service when configured, and log lines; with page reading on, <data root>/pages/<lane>/in/<run_id>.json (the cited pages), <run_id>.match.json beside the record and <lane root>/state/<job>.match.json
 #   installs_to: /usr/local/libexec/homelabnext/hnx-cti-research
 #   exit:
 #     "0": the research was judged ok and no alert post failed
@@ -21,6 +21,9 @@ Commands::
     run      --job J --lane L | --instance J-L   one bounded research, one record
     validate                                     parse the job table, the lists and the prompts
     status   [--lane L ...] [--check]            each job's last-run summary as JSON
+    match    --lane L ...                        match each report's cited sentences to its pages
+    match-show RECORD                            each cited sentence, its outcome and passage
+    match-replay RECORD... [--sample N --seed S]  the same over kept records; no research service
 
 The job table, the source lists and the prompt templates are the only input of a query: nothing
 here reads an inventory, a services file or a host list, and the query holds template text, the
@@ -35,19 +38,24 @@ Stdlib only (Python 3.11+): it runs by the guest's system interpreter.
 from __future__ import annotations
 
 import argparse
+import bisect
 import contextlib
 import hashlib
 import http.client
 import http.cookiejar
 import ipaddress
 import json
+import math
 import os
+import random
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -537,12 +545,32 @@ class Engine:
         page.feed(out.decode("utf-8", "replace"))
         return page.sections
 
+    def _rows(self, rid: str) -> list:
+        _, out = self._call("GET", f"/research/api/resources/{rid}", limit=MAX_RESOURCES)
+        try:
+            return list(json.loads(out)["resources"])
+        except (ValueError, KeyError, TypeError) as e:
+            raise EngineUnavailable("resources: unreadable answer") from e
+
+    def snippets(self, rid: str) -> dict[str, str]:
+        """{address: the search snippet of its result row}."""
+        found: dict[str, str] = {}
+        for row in self._rows(rid):
+            if not isinstance(row, dict):
+                continue
+            meta = row.get("metadata")
+            data = meta.get("original_data") if isinstance(meta, dict) else None
+            data = data if isinstance(data, dict) else {}
+            text = row.get("snippet") or data.get("snippet") or row.get("content_preview")
+            if isinstance(text, str) and text and row.get("url"):
+                found.setdefault(str(row["url"]), text[:SNIPPET_CHARS])
+        return found
+
     def resources(self, rid: str) -> dict[int, set[str]]:
         """{citation number: the address of its own result}. The appended source list has one
         entry per document, with one chunk's address for all of its numbers."""
-        _, out = self._call("GET", f"/research/api/resources/{rid}", limit=MAX_RESOURCES)
+        rows = self._rows(rid)
         try:
-            rows = json.loads(out)["resources"]
             found: dict[int, set[str]] = {}
             for row in rows:
                 index = str(row["metadata"]["original_data"]["index"])
@@ -1186,10 +1214,705 @@ def make_tags(text: str, job: dict, list_doc: dict) -> dict:
     }
 
 
+# ----------------------------------------------------------------------------- the cited pages
+#
+# The job writes which pages its report cites; a reader with no credentials fetches them
+# (hnx_cti_research_pages.py); the matcher, with no network, shows each cited sentence the passage
+# of its source it rests on. A passage is copied from the saved text by code, never typed by a model.
+
+PAGES_LIST_SCHEMA = "hnx-cti-research-pages-list/1"
+MATCH_SCHEMA = "hnx-cti-research-match/1"
+MATCH_NOTE = (
+    "A passage exists in a cited source. It does not show that the claim reads it correctly."
+)
+MATCHED, WEAK, NOT_FOUND_IN, UNREADABLE = "matched", "weak", "not-found", "source-unreadable"
+NOT_JUDGED = "not-judged"  # a report's own advice, or too few words to look for
+OUTCOMES = (NOT_JUDGED, UNREADABLE, NOT_FOUND_IN, WEAK, MATCHED)  # what says most comes last
+PASSAGE_CHARS = 300
+SNIPPET_CHARS = 1000
+PAGES_MAX = 400
+PAGE_TEXT_BYTES = 8 << 20
+MATCH_SCORE, WEAK_SCORE = 0.6, 0.35
+QUOTE_WORDS = 3
+TEASER_CHARS = 1000
+SPANS_MAX, SPAN_CHARS = 2000, 80
+REPORT_TEXT_CHARS = 8_000_000  # of all pages of a report; the matcher holds them in memory
+MATCH_TRIES = 3
+CLAIM_FEATURES = 3  # fewer things said than this cannot be looked for
+LISTING_FEATURES = 8  # a line of a listing that says less names who or how, and claims nothing
+# parts of a brief that hold its own advice: no source says it, so no passage is no fault
+ADVICE_RE = re.compile(r"(?i)what to (?:watch|do)|detection and mitigation|recommend")
+# parts that list who and by what means; a line there without a number or date is a label, no claim
+LISTING_RE = re.compile(r"(?i)^\W*(?:who\b|how it is observed|caveats?\b|gaps?\b|cross-cutting)")
+LIST_MARK_RE = re.compile(r"(?:^|(?<=[:;,]\s)|(?<=\band\s))\s*\(\d{1,2}\)\s|^\s*\d{1,2}[.)]\s")
+LEAD_RE = re.compile(r"^\s*(?:[-*]\s+)?\*\*([^*]{3,80})\*\*")
+NEGATIONS = frozenset("not no never none nor neither cannot without nothing nobody".split())  # noqa: SIM905
+MONTHS = "january february march april may june july august september october november december"
+# "$2B+", "RMB 1.9bn" and "2 billion" say the same
+SUM_RE = re.compile(
+    r"((?:[$\u20ac\u00a3\u00a5]|\b[A-Z]{3}\s)\s?\d[\d.,]*)\s?(bn|[BMKT]|mn?|k|tn?)\b"
+)
+SUM_WORDS = {"b": "billion", "m": "million", "k": "thousand", "t": "trillion"}
+SCALES = {"thousand": 3, "million": 6, "billion": 9, "trillion": 12}
+SCALED_RE = re.compile(rf"(?i)\b(\d[\d,]{{0,30}}(?:\.\d{{1,30}})?)\s({'|'.join(SCALES)})\b")
+NUMBER_WORDS = {w: str(i) for i, w in enumerate(
+    ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"], 2)}  # fmt: skip
+NUMBER_WORDS |= {w: str(i * 10) for i, w in enumerate(
+    "twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}  # fmt: skip  # noqa: SIM905
+TENS_RE = re.compile(
+    r"(?i)\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(one|two|three|four|five|six|seven"
+    r"|eight|nine)\b"
+)
+# "CVE-2026-1001, -1002" and "CVE-2026-1001/1002"
+SHORT_CVE_RE = re.compile(
+    r"(?i)(CVE-(\d{4})-\d{4,7})(?:\s?/\s?-?|,?\s(?:and\s|&\s)?-)(?:(\d{4})-)?(\d{4,7})\b"
+)
+STOPWORDS = frozenset(
+    """a about according after against all also although an and any are as at be because been
+    before being between both but by can could did do does during each for from further had has
+    have he her here his how however if in including into is it its may might more moreover most
+    of on one only or other our out over per said say says she should since so some such than that
+    the their them then there these they this those through thus to under until up use used using
+    was we were what when where which while who whom why will with within would you""".split()  # noqa: SIM905
+)
+GAP_RE = re.compile(r"\u2026|\.{3}|\[[^\[\]]*\]")  # what a quote leaves out or puts in
+QUOTE_RE = re.compile(
+    r'["\u201c\u201e\u00ab]([^"\u201c\u201d\u201e\u00ab\u00bb]{2,})["\u201d\u00bb]'
+)
+# single marks; an apostrophe inside a word is none
+SINGLE_QUOTE_RE = re.compile(
+    r"(?<!\w)['\u2018](?=[^\W\d])((?:[^'\u2018\u2019]|(?<=\w)['\u2019](?=\w))+)['\u2019](?!\w)"
+)
+SEGMENT_END_RE = re.compile(r"(?<=[.!?])[\"'\u201d\u2019)\]]*\s+|\n+(?=[^a-z])")
+WORD_RE = re.compile(r"[^\W_](?:[^\W_]|\u00ad)*")
+TOKEN_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?|[^\W\d_](?:[\w]|['\u2019](?=\w))*")
+ID_RES = (
+    CVE_RE,
+    ATTACK_RE,
+    re.compile(r"\b(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})\b", re.IGNORECASE),
+    IPV4_RE,
+)
+_MONTH = rf"(?:{'|'.join(MONTHS.split())}|(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?)"
+_DAYS = r"(\d{1,2})(?:st|nd|rd|th)?(?:\s*(?:-|\u2013|and|to)\s*(\d{1,2})(?:st|nd|rd|th)?)?"
+DAY_RE = re.compile(rf"(?i)\b{_DAYS}\s+(?:of\s+)?{_MONTH}|\b{_MONTH}\s+{_DAYS}\b(?!,\d)")
+ISO_DATE_RE = re.compile(r"\b(\d{4})-(0[1-9]|1[0-2])-(\d{2})\b")
+MARKUP_RE = re.compile(rf"\[?{CITATION_RE.pattern}\]?(?:\([^()\s]*\))?|{URL_RE.pattern}")
+# a group of citations: markers with nothing but white space and list punctuation between them
+CITED_RE = re.compile(rf"(?:{MARKUP_RE.pattern})(?:[\s,;]*(?:{MARKUP_RE.pattern}))*")
+
+
+def fetchable(url: str, private_domains=(), private_networks=()) -> bool:
+    """A page the reader may be asked for: public by form, not out of the library, not in one of
+    the site's own ranges. The reader judges the addresses the name resolves to."""
+    host = public_host(url, private_domains)
+    if not host or LIBRARY_PATH_RE.search(url):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return not any(ip in ipaddress.ip_network(n, strict=False) for n in private_networks)
+
+
+def cited_claims(text: str) -> list[tuple[str, list[int], list[str], str]]:
+    """(claim, its citation numbers, its addresses, its part) for the cited prose; the part is
+    "advice", "listing" (see ADVICE_RE and LISTING_RE), "after" for what a sentence says after its
+    last citation, or "". A
+    claim is what a sentence says up to a group of citations: a sentence that names one source for
+    each of its parts is judged part by part, each against its own source."""
+    by_number = pages_by_number(text)
+    out = []
+    heading = lead = ""
+    for line in prose(text).splitlines():
+        if HEADING_RE.match(line):
+            heading, lead = line, ""
+            continue
+        if not line.strip():
+            continue
+        found = LEAD_RE.match(line)
+        lead = found.group(1) if found else lead
+        part = ""
+        if ADVICE_RE.search(heading) or ADVICE_RE.search(lead):
+            part = "advice"
+        elif LISTING_RE.search(heading.lstrip("# ")) or LISTING_RE.search(lead):
+            part = "listing"
+        parts: list[str] = []
+        for piece in SENTENCE_END_RE.split(TRAILING_CITATION_RE.sub(r"\2\1\n", line)):
+            # a full stop inside quotation marks does not end the sentence
+            if parts and _open_quote(parts[-1]):
+                parts[-1] += " " + piece
+            else:
+                parts.append(piece)
+        for sentence in parts:
+            start = 0
+            for group in CITED_RE.finditer(sentence):
+                claim, start = sentence[start : group.end()].strip(" ,;:.\n\t"), group.end()
+                numbers = sorted({n for c in CITATION_RE.findall(group[0]) for n in _numbers(c)})
+                urls = [u.rstrip(".,;:") for u in URL_RE.findall(group[0])]
+                urls += [u for n in numbers for u in by_number.get(n, ())]
+                out.append((claim, numbers, list(dict.fromkeys(urls)), part))
+            # what follows the last citations is said on their word too, and judged by itself
+            rest = sentence[start:].strip(" ,;:.)\u2013\u2014-\n\t")
+            if start and WORD_RE.search(rest):
+                out.append((rest, *out[-1][1:3], "after"))
+    return out
+
+
+def _open_quote(text: str) -> bool:
+    return text.count('"') % 2 == 1 or text.count("\u201c") > text.count("\u201d")
+
+
+def queue_pages(record: dict, data_root: str, settings: dict, snippets: dict) -> int:
+    """Write the list of the pages a record's report cites, for the reader. A refused report gets
+    none: nothing of it is fetched or shown. How many pages were listed."""
+    if record.get("status") in (PRIVATE_SOURCE, "pending") or record.get("research_status") in (
+        PRIVATE_SOURCE,
+        "pending",
+    ):
+        return 0
+    domains = settings.get("private_domains") or []
+    networks = settings.get("private_networks") or []
+    by_number = pages_by_number(record["report"])
+    wanted: dict[str, list[int]] = {}
+    for _claim, numbers, urls, _part in cited_claims(record["report"]):
+        for url in urls:
+            if fetchable(url, domains, networks):
+                held = wanted.setdefault(url, [])
+                held += [n for n in numbers if url in by_number.get(n, ()) and n not in held]
+    if not wanted:
+        return 0
+    most = int(settings.get("pages_max", PAGES_MAX))
+    doc = {
+        "schema": PAGES_LIST_SCHEMA,
+        "run_id": record["run_id"],
+        "job": record["job"],
+        "tlp": record.get("tlp", "amber"),
+        "refuse_domains": domains,
+        "refuse_networks": networks,
+        "left_out": max(0, len(wanted) - most),
+        "pages": [
+            {"numbers": sorted(n), "url": u, "snippet": snippets.get(u, "")}
+            for u, n in list(wanted.items())[:most]
+        ],
+    }
+    path = os.path.join(data_root, "pages", record["lane"], "in", f"{record['run_id']}.json")
+    write_atomic(path, dump(doc), 0o640)  # the directory's group is the reader's
+    return len(doc["pages"])
+
+
+# ----------------------------------------------------------------------------- the match
+
+
+def _plain(text: str) -> str:
+    """Look-alike forms folded, invisible characters dropped, defanged addresses read back (the
+    rules of homelabnext.grounding that apply here; this driver imports nothing of the package)."""
+    text = unicodedata.normalize("NFKC", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    text = re.sub(r"\[\.\]|\(\.\)|\[dot\]", ".", text)
+    return re.sub(r"(?i)\bhxxp", "http", text)
+
+
+def features(text: str) -> tuple[dict[str, str], bool]:
+    """({what a text says: kind}, whether it negates). Kinds: id, number, date, count, name, word.
+    A day beside its month and a year are dates: they say when, often of the report and not of the
+    fact. A spelled number is a count, often of the writer's own ("three things follow")."""
+    text = MARKUP_RE.sub(" ", _plain(text))
+    text = SUM_RE.sub(lambda m: f"{m[1]} {SUM_WORDS[m[2][0].lower()]}", text)
+    text = TENS_RE.sub(
+        lambda m: str(sum(int(NUMBER_WORDS.get(w.lower(), 1)) for w in m.groups())), text
+    )
+    for _ in range(50):  # a list of ids is often shortened
+        text, more = SHORT_CVE_RE.subn(lambda m: f"{m[1]} CVE-{m[3] or m[2]}-{m[4]}", text)
+        if not more:
+            break
+    out: dict[str, str] = {}
+    for pattern in ID_RES:
+        for m in pattern.finditer(text):
+            out[m.group(0).upper()] = "id"
+        text = pattern.sub(" ", text)
+    months = MONTHS.split()
+    text = ISO_DATE_RE.sub(lambda m: f"{m[1]} {months[int(m[2]) - 1].title()} {int(m[3])}", text)
+    for m in DAY_RE.finditer(text):
+        for number in filter(None, m.groups()):
+            out[f"#{int(number)}"] = "date"
+    for m in SCALED_RE.finditer(text):
+        out[_number(m[1], SCALES[m[2].lower()])] = "number"
+    text = SCALED_RE.sub(" ", text)
+    negated = False
+    for i, m in enumerate(TOKEN_RE.finditer(text)):
+        token = m.group(0)
+        if token[0].isdigit():
+            year = re.fullmatch(r"(?:19|20)\d\d", token)
+            number, kind = _number(token), "date" if year else "number"
+            if out.get(number) != "date":
+                out[number] = kind
+            continue
+        low = token.lower().replace("\u2019", "'")
+        if low in NEGATIONS or low.endswith("n't"):
+            negated = True
+            continue
+        low = low.removesuffix("'s")
+        if low in NUMBER_WORDS:
+            out.setdefault("#" + NUMBER_WORDS[low], "count")
+        elif low in months and token[0].isupper():
+            out["@" + low[:3]] = "date"
+        elif low not in STOPWORDS:
+            # a sentence's first word has its capital anyway
+            name = any(c.isdigit() for c in token) or any(c.isupper() for c in token[1:])
+            name = name or (token[0].isupper() and i > 0)
+            if (name and len(low) > 1) or len(low) > 3:
+                out.setdefault(_stem(low), "name" if name else "word")
+    return out, negated
+
+
+def _number(token: str, scale: int = 0) -> str:
+    """A number by its value: "2.1 million" and "2,100,000" are the same."""
+    whole, _, part = token.replace(",", "")[:60].partition(".")
+    part = part.ljust(scale, "0")
+    whole, part = (whole + part[:scale]).lstrip("0") or "0", part[scale:].rstrip("0")
+    return f"#{whole}.{part}" if part else f"#{whole}"
+
+
+def _stem(word: str) -> str:
+    for end in ("ing", "ed", "es", "s"):
+        if word.endswith(end) and len(word) - len(end) >= 4:
+            word = word[: -len(end)]
+            break
+    return word.removesuffix("e") if len(word) > 4 else word
+
+
+def segments(text: str) -> list[tuple[int, int]]:
+    """The spans of a source's sentences and blocks, none longer than a passage."""
+    spans, start = [], 0
+    for m in [*SEGMENT_END_RE.finditer(text), None]:
+        end = m.start() if m else len(text)
+        while end - start > PASSAGE_CHARS:  # cut a long one between words
+            cut = text.rfind(" ", start + 1, start + 200)
+            cut = cut if cut > start else start + 200
+            spans.append((start, cut))
+            start = cut + (text[cut] == " ")
+        if text[start:end].strip():
+            spans.append((start, end))
+        start = m.end() if m else end
+    if len(spans) <= SPANS_MAX:
+        return spans
+    joined = [spans[0]]  # a page of tiny lines: the work grows with the spans, not with the text
+    for start, end in spans[1:]:
+        if joined[-1][1] - joined[-1][0] < SPAN_CHARS and end - joined[-1][0] <= PASSAGE_CHARS:
+            joined[-1] = (joined[-1][0], end)
+        else:
+            joined.append((start, end))
+    return joined
+
+
+def _words(text: str) -> tuple[str, list[int], list[tuple[int, int]]]:
+    """The text's words in lower case, one space around each; where each starts in that string;
+    and each word's span in the text. A quote is its words in their order: capitals, quotation
+    marks, commas and line breaks differ between a page and a report that quotes it."""
+    out, starts, spans, at = [" "], [], [], 1
+    for m in WORD_RE.finditer(text):
+        word = unicodedata.normalize("NFKC", m[0]).replace("\u00ad", "").lower()
+        starts.append(at)
+        spans.append(m.span())
+        out.append(word + " ")
+        at += len(word) + 1
+    return "".join(out), starts, spans
+
+
+class Source:
+    """One cited page as the matcher holds it: kind is page, snippet or none; ``whole`` is false
+    for a page whose text the reader cut."""
+
+    def __init__(
+        self, url: str, numbers: list[int], status: str, kind: str, text: str, whole: bool = True
+    ):
+        self.url, self.numbers, self.status, self.kind, self.text = url, numbers, status, kind, text
+        self.whole = whole
+        self.spans = segments(text)
+        self.said = [features(text[a:b]) for a, b in self.spans]
+        self.all = {f for said, _ in self.said for f in said}
+        self._worded: tuple[str, list[int], list[tuple[int, int]]] | None = None
+
+    def find(self, quote: str) -> tuple[int, int] | None:
+        """Where the quoted words stand, whole words only; the first part of a quote with a gap."""
+        self._worded = self._worded or _words(self.text)
+        hay, starts, spans = self._worded
+        first = None
+        for part in GAP_RE.split(quote):
+            needle, inner, _ = _words(part)
+            if not inner:
+                continue
+            found = hay.find(needle)
+            if found < 0:
+                return None
+            if first is None:
+                i = bisect.bisect_left(starts, found + 1)
+                first = spans[i][0], spans[i + len(inner) - 1][1]
+        return first
+
+    def window(self, weights: dict[str, float], holding: tuple[int, int] | None = None):
+        """(score, start, end, what it holds, whether it negates): the passage of at most
+        PASSAGE_CHARS that says most of the sentence; with ``holding``, one around that span."""
+        total = sum(weights.values()) or 1.0
+        hits = [weights.keys() & said.keys() for said, _ in self.said]
+        best = None
+        for i, (start, _) in enumerate(self.spans):
+            held: set[str] = set()
+            for j in range(i, len(self.spans)):
+                end = self.spans[j][1]
+                if end - start > PASSAGE_CHARS:
+                    break
+                held |= hits[j]
+                if holding and not (start <= holding[0] and holding[1] <= end):
+                    continue
+                score = sum(weights[f] for f in held) / total
+                key = (score, start - end)  # then the shortest, then the first
+                if best is None or key > best[0]:
+                    best = (key, i, j, set(held))
+        if best is None:
+            if not holding:
+                return 0.0, 0, 0, set(), False
+            start, end = holding[0], min(holding[1], holding[0] + PASSAGE_CHARS)
+            said, negated = features(self.text[start:end])
+            held = weights.keys() & said.keys()
+            return sum(weights[f] for f in held) / total, start, end, held, negated
+        (score, _), i, j, held = best
+        top = max(len(h) for h in hits[i : j + 1])
+        negated = any(self.said[k][1] for k in range(i, j + 1) if top and len(hits[k]) * 2 >= top)
+        return score, self.spans[i][0], self.spans[j][1], held, negated
+
+
+def judge_claim(claim: str, sources: list[Source], rarity, part: str = "") -> dict:
+    """The outcome of one cited claim against the sources it cites, and the passage shown."""
+    said, negated = features(LIST_MARK_RE.sub(" ", claim))
+    fixed = {"id": 4.0, "number": 3.0, "name": 2.0, "date": 1.0, "count": 1.0}
+    weights = {f: fixed.get(kind) or rarity(f) for f, kind in said.items()}
+    hard = {f for f, kind in said.items() if kind in ("id", "number")}
+    dates = {f for f, kind in said.items() if kind == "date"}
+    soft = dates | {f for f, kind in said.items() if kind == "count"}
+    readable = [s for s in sources if s.kind != "none"]
+    unread = not sources or any(s.kind != "page" or not s.whole for s in sources)
+    words = re.sub(rf"\s*(?:{MARKUP_RE.pattern})", "", claim)
+    quotes = QUOTE_RE.findall(words) + SINGLE_QUOTE_RE.findall(words)
+    quotes = [q for q in quotes if len(q.split()) >= QUOTE_WORDS]
+    places = [next(((s, at) for s in readable if (at := s.find(q))), None) for q in quotes]
+    absent = hard - {f for s in readable for f in s.all}
+    missing = [q for q, place in zip(quotes, places, strict=True) if place is None]
+    row = {"outcome": UNREADABLE, "why": "no cited source could be read", "score": 0.0,
+           "source": None, "start": 0, "end": 0, "passage": "", "sha256": "", "quotes": len(quotes),
+           "quotes_missing": 0 if unread else len(missing),
+           "quotes_unchecked": len(missing) if unread else 0}  # fmt: skip
+    if len(said) < CLAIM_FEATURES and not quotes:
+        return row | {"outcome": NOT_JUDGED, "why": "too few words to look for"}
+    label = part == "listing" and not hard and not dates and not quotes
+    if label and len(said) < LISTING_FEATURES:
+        return row | {"outcome": NOT_JUDGED, "why": "a listing without a number or date"}
+
+    def judged(source, holding, score, held, negates) -> tuple[str, str]:
+        if source.kind == "snippet":
+            # a snippet that lacks something says nothing about the page
+            if score >= WEAK_SCORE or holding:
+                return WEAK, "snippet only"
+            return UNREADABLE, "page unread, snippet does not settle it"
+        if missing:
+            fault = "quoted words not in the source"
+        elif absent:
+            fault = "a number or id is in no cited source"
+        elif not holding and score < WEAK_SCORE:
+            fault = "too little of the claim in any passage"
+        elif negates != negated:
+            return WEAK, "one side is negated"
+        elif not hard <= held:
+            return WEAK, "a number or id is outside the passage"
+        elif not soft <= held:
+            return WEAK, "a date or a count is outside the passage"
+        elif not holding and score < MATCH_SCORE:
+            return WEAK, "part of the claim only"
+        else:
+            return MATCHED, ""
+        if unread:  # it may stand on the page that could not be read
+            return UNREADABLE, f"{fault}, and a cited page could not be read"
+        if part == "advice" and not missing and not absent:
+            return NOT_JUDGED, "the report's own advice"
+        if part == "listing" and not dates and not missing and not absent:
+            return NOT_JUDGED, "a listing without a number or date"
+        return NOT_FOUND_IN, fault
+
+    if part == "after" and not hard and not quotes:  # the writer's comment on what is cited
+        row.update(outcome=NOT_JUDGED, why="said after the citation, without a number or quotation")
+        return row
+    best = None
+    together: set[str] = set()
+    for source in readable:
+        holding = next((at for s, at in filter(None, places) if s is source), None)
+        score, start, end, held, negates = source.window(weights, holding)
+        together |= held
+        outcome, why = judged(source, holding, score, held, negates)
+        key = (OUTCOMES.index(outcome), holding is not None, score)
+        if best is None or key > best[0]:
+            best = (key, outcome, why, score, source, start, end)
+    if best:
+        _, outcome, why, score, source, start, end = best
+        whole = sum(weights[f] for f in together) >= MATCH_SCORE * (sum(weights.values()) or 1.0)
+        if outcome == NOT_FOUND_IN and not missing and not absent and whole:
+            outcome, why = WEAK, "spread over several sources"
+        row.update(outcome=outcome, why=why, score=round(score, 3))
+        if outcome != UNREADABLE and end > start:
+            row.update(source=sources.index(source), start=start, end=end)
+            row["passage"] = source.text[start:end]
+            row["sha256"] = hashlib.sha256(source.text.encode()).hexdigest()
+    return row
+
+
+def match_report(record: dict, sources: dict[str, Source]) -> dict:
+    """The match document of one record. The same inputs give the same document."""
+    used: list[Source] = []
+    documents = [s.all for s in sources.values() if s.kind != "none"]
+    seen: dict[str, int] = {}
+    for said in documents:
+        for f in said:
+            seen[f] = seen.get(f, 0) + 1
+
+    def rarity(f: str) -> float:
+        return 0.5 + 0.5 * min(2.0, math.log((len(documents) + 1) / (seen.get(f, 0) + 1)))
+
+    rows = []
+    for claim, numbers, urls, part in cited_claims(record["report"]):
+        cited = [sources.get(u) or Source(u, [], "not-listed", "none", "") for u in urls]
+        row = judge_claim(claim, cited, rarity, part)
+        if row["source"] is not None:
+            found = cited[row["source"]]
+            if found not in used:
+                used.append(found)
+            row["source"] = used.index(found)
+        rows.append({"claim": claim, "numbers": numbers, "part": part, **row})
+    marked = {
+        o: sorted({n for r in rows if r["outcome"] == o for n in r["numbers"]})
+        for o in OUTCOMES
+        if o != MATCHED
+    }
+    statuses: dict[str, int] = {}
+    for s in sources.values():
+        statuses[s.status] = statuses.get(s.status, 0) + 1
+    return {
+        "schema": MATCH_SCHEMA,
+        "note": MATCH_NOTE,
+        "run_id": record["run_id"],
+        "job": record["job"],
+        "lane": record["lane"],
+        "tlp": record.get("tlp", "amber"),
+        "report_sha256": record.get("report_sha256", ""),
+        "counts": {
+            "claims": len(rows),
+            **{o: sum(r["outcome"] == o for r in rows) for o in OUTCOMES},
+            "quotes_missing": sum(r["quotes_missing"] for r in rows),
+            "pages": statuses,
+            "snippet_only": sum(s.kind == "snippet" for s in sources.values()),
+        },
+        "marked": marked,
+        "sources": [
+            {
+                "url": s.url,
+                "numbers": s.numbers,
+                "kind": s.kind,
+                "status": s.status,
+                "sha256": hashlib.sha256(s.text.encode()).hexdigest(),
+            }
+            for s in used
+        ],
+        "claims": rows,
+    }
+
+
+def _read_bytes(path: str, limit: int) -> bytes:
+    """A regular file, never through a link: the reader's directory is not trusted."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError("not a file")
+        return f.read(limit)
+
+
+def load_sources(data_root: str, lane: str, run_id: str, read: bool = True) -> dict[str, Source]:
+    """{address: Source} from the list and the reader's manifest; a page's text is used only when
+    it is the one the manifest hashed, else the row's snippet. Pages past what the matcher holds in
+    memory, and with ``read`` false every page, count as not read."""
+    root = os.path.join(data_root, "pages", lane)
+    listed = json.loads(_read_bytes(os.path.join(root, "in", f"{run_id}.json"), PAGE_TEXT_BYTES))
+    got = json.loads(_read_bytes(os.path.join(root, "got", f"{run_id}.json"), PAGE_TEXT_BYTES))
+    rows = {r.get("url"): r for r in got["pages"] if isinstance(r, dict)}
+    out: dict[str, Source] = {}
+    left = REPORT_TEXT_CHARS if read else 0
+    for i, page in enumerate(listed["pages"]):
+        row = rows.get(page["url"], {})
+        status, text = str(row.get("status", "not-read")), ""
+        if status == OK:
+            try:
+                data = _read_bytes(os.path.join(root, "got", run_id, f"{i}.txt"), PAGE_TEXT_BYTES)
+                if hashlib.sha256(data).hexdigest() != row.get("sha256"):
+                    raise ValueError("the text is not the one hashed")
+                text = data.decode()
+                if len(text) > left:
+                    raise ValueError("more text than is held for one report")
+                left -= len(text)
+            except (OSError, ValueError):
+                status, text = "not-read", ""
+        kind = "page" if text else "none"
+        if not text and page.get("snippet"):
+            kind, text = "snippet", str(page["snippet"])
+        elif 0 < len(text) < TEASER_CHARS:
+            kind = "snippet"  # what a pay or login wall lets through says nothing about the rest
+        whole = row.get("cut") is not True
+        out[page["url"]] = Source(page["url"], page.get("numbers", []), status, kind, text, whole)
+    return out
+
+
+def read_record(path: str) -> dict:
+    doc = _read_json(path)
+    if not (
+        isinstance(doc, dict)
+        and isinstance(doc.get("report"), str)
+        and doc.get("lane") in LANES
+        and RUN_ID_RE.match(str(doc.get("run_id", "")))
+        and JOB_RE.match(str(doc.get("job", "")))
+    ):
+        raise Refused(f"{os.path.basename(path)} is not a record")
+    return doc
+
+
+def match_path(record_path: str) -> str:
+    return record_path.removesuffix(".json") + ".match.json"
+
+
+def write_match(record_path: str, record: dict, data_root: str, read: bool = True) -> dict:
+    """The match beside the record, and its counts beside the job's last-run summary."""
+    doc = match_report(record, load_sources(data_root, record["lane"], record["run_id"], read))
+    write_atomic(match_path(record_path), dump(doc))
+    state = os.path.join(data_root, record["lane"], "state", record["job"])
+    if (read_last(f"{state}.last.json") or {}).get("run_id") == record["run_id"]:
+        keys = ("run_id", "note", "counts", "marked")
+        write_atomic(f"{state}.match.json", dump({k: doc[k] for k in keys}))
+    return doc
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.stat(path, follow_symlinks=False).st_mtime
+    except OSError:
+        return 0.0
+
+
+def _tries(data_root: str, lane: str, run_id: str) -> int:
+    """How many matches of this run began and never ended."""
+    try:
+        return int(_read_bytes(os.path.join(data_root, lane, "state", f"{run_id}.match-tries"), 16))
+    except (OSError, ValueError):
+        return 0
+
+
+def cmd_match(args) -> int:
+    """Every list of the lanes whose pages are in and whose record has no match as new as them."""
+    done: set[str] = set()
+    failed = 0
+    while True:  # pages that arrive while this runs do not start the unit again: look once more
+        todo = []
+        for lane in args.lane:
+            root = os.path.join(args.data_root, "pages", lane)
+            try:
+                names = sorted(os.listdir(os.path.join(root, "in")))
+            except FileNotFoundError:
+                continue
+            for name in names:
+                run_id = name.removesuffix(".json")
+                got = os.path.join(root, "got", name)
+                if name.endswith(".json") and RUN_ID_RE.match(run_id) and _mtime(got):
+                    todo.append((lane, run_id, os.path.join(root, "in", name), got))
+        todo = [t for t in todo if t[:2] not in done]
+        if not todo:
+            return 1 if failed else 0
+        # a run that was killed here leaves its number of tries: it goes last, and is given up
+        tries = {t[:2]: _tries(args.data_root, *t[:2]) for t in todo}
+        for lane, run_id, listed, got in sorted(todo, key=lambda t: tries[t[:2]]):
+            done.add((lane, run_id))
+            tried = os.path.join(args.data_root, lane, "state", f"{run_id}.match-tries")
+            try:
+                job = str(_read_json(listed).get("job", ""))
+                if not JOB_RE.match(job):
+                    raise Refused("the list names no job")
+                path = os.path.join(args.data_root, lane, "out", job, f"{run_id}.json")
+                if _mtime(match_path(path)) >= _mtime(got):
+                    continue
+                record, read = read_record(path), tries[lane, run_id] < MATCH_TRIES
+                write_atomic(tried, str(tries[lane, run_id] + 1).encode())
+                counts = write_match(path, record, args.data_root, read)["counts"]
+                os.unlink(tried)
+                if not read:
+                    log(f"match {lane}/{run_id}: given up, no page of it is judged")
+                    failed += 1
+                said = ", ".join(f"{o} {counts[o]}" for o in reversed(OUTCOMES))
+                log(f"match {lane}/{run_id}: {counts['claims']} cited claims: {said}")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, Refused) as e:
+                log(f"match {lane}/{run_id}: {type(e).__name__}")
+                failed += 1
+
+
+def _show(doc: dict, row: dict) -> str:
+    out = f"[{row['outcome']}] {row['claim']}\n"
+    if row["why"]:
+        out += f"    why: {row['why']}\n"
+    if row["source"] is not None:
+        source = doc["sources"][row["source"]]
+        out += f"    passage ({source['kind']}): {' '.join(row['passage'].split())}\n"
+        out += f"    address: {source['url']}\n"
+    # a page's text is another's: no control character reaches the terminal
+    return "".join(c for c in out if c == "\n" or unicodedata.category(c)[0] != "C")
+
+
+def cmd_match_show(args) -> int:
+    doc = _read_json(match_path(args.record))
+    print(MATCH_NOTE)
+    print(json.dumps(doc["counts"], sort_keys=True))
+    for row in doc["claims"]:
+        print(_show(doc, row), end="")
+    return 0
+
+
+def cmd_match_replay(args) -> int:
+    """Kept records, without the research service: a record whose pages are in is matched now, one
+    without a list gets its list (the reader's unit then fetches; replay again for the match)."""
+    settings = load_settings(args.config_dir)
+    rows: list[tuple[str, dict, dict]] = []
+    for path in args.record:
+        record = read_record(path)
+        root = os.path.join(args.data_root, "pages", record["lane"])
+        name = f"{record['run_id']}.json"
+        if _mtime(os.path.join(root, "got", name)):
+            doc = write_match(path, record, args.data_root)
+            rows += [(record["run_id"], doc, r) for r in doc["claims"]]
+            print(json.dumps({"run_id": record["run_id"], **doc["counts"]}, sort_keys=True))
+        elif _mtime(os.path.join(root, "in", name)):
+            print(f"{record['run_id']}: waiting for the page reader")
+        else:
+            n = queue_pages(record, args.data_root, settings, {})
+            print(f"{record['run_id']}: {n} pages listed for the reader")
+    if args.sample:
+        picker = random.Random(args.seed)
+        for title, chosen in (
+            (MATCHED, [r for r in rows if r[2]["outcome"] == MATCHED]),
+            ("marked", [r for r in rows if r[2]["outcome"] in (WEAK, NOT_FOUND_IN)]),
+        ):
+            n = min(args.sample, len(chosen))
+            print(f"\n== {title}: {n} of {len(chosen)} (seed {args.seed})")
+            for run_id, doc, row in picker.sample(chosen, n):
+                print(f"{run_id} {_show(doc, row)}", end="")
+    return 0
+
+
 # ----------------------------------------------------------------------------- files
 
 
-def write_atomic(path: str, data: bytes) -> None:
+def write_atomic(path: str, data: bytes, mode: int = 0o600) -> None:
     """A temp file in the same directory, fsync, rename: a reader sees the old file or the new one."""
     d = os.path.dirname(path)
     os.makedirs(d, mode=0o700, exist_ok=True)
@@ -1199,7 +1922,7 @@ def write_atomic(path: str, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -1331,6 +2054,10 @@ def do_research(
             out["engine_status"] = st
             if st == "completed":
                 payload = engine.report(rid)
+                if settings.get("pages_enabled"):
+                    # the fallback for a page the reader cannot read; never worth a report
+                    with contextlib.suppress(EngineUnavailable):
+                        out["snippets"] = engine.snippets(rid)
                 text, sources = report_parts(payload)
                 out["text"], out["sources"] = text, sources
                 out["listed"] = [s["url"] for s in service_sources(payload)]
@@ -1500,6 +2227,12 @@ def cmd_run(args) -> int:
     if notice:
         last["attention"] = notice
     write_atomic(os.path.join(lane_root, "state", f"{job_name}.last.json"), dump(last))
+    if settings.get("pages_enabled"):
+        try:  # a mark for a reader, later: it never changes the run
+            n = queue_pages(record, args.data_root, settings, outcome.get("snippets") or {})
+            log(f"run {run_id}: {n} cited pages listed for the page reader")
+        except Exception as e:
+            log(f"run {run_id}: the cited pages were not listed: {type(e).__name__}")
     log(f"run {run_id}: {final}" + (f" ({outcome['why']})" if outcome["why"] else ""))
     return 0 if final == OK else 1
 
@@ -1619,6 +2352,10 @@ def cmd_status(args) -> int:
                     "why": why,
                     "max_age_s": jobs[name].get("max_age_s"),
                     "last": last,
+                    # shown, never judged: a match is a mark for a reader
+                    "match": read_last(
+                        os.path.join(args.data_root, lane, "state", f"{name}.match.json")
+                    ),
                 }
             )
     print(json.dumps({"ok": healthy, "jobs": rows}, indent=2, sort_keys=True))
@@ -1649,6 +2386,16 @@ def main(argv=None) -> int:
     c = sub.add_parser("library-check")
     common(c)
     c.add_argument("--record", required=True)
+    m = sub.add_parser("match")
+    m.add_argument("--data-root", default=os.environ.get("HNX_CTI_RESEARCH_DATA", ""))
+    m.add_argument("--lane", action="append", choices=LANES, required=True)
+    sh = sub.add_parser("match-show")
+    sh.add_argument("record")
+    mr = sub.add_parser("match-replay")
+    common(mr, True)
+    mr.add_argument("record", nargs="+")
+    mr.add_argument("--sample", type=int, default=0)
+    mr.add_argument("--seed", type=int, default=0)
     s = sub.add_parser("status")
     common(s, True)
     s.add_argument("--lane", action="append", choices=LANES)
@@ -1658,6 +2405,12 @@ def main(argv=None) -> int:
     )
     args = p.parse_args(argv)
     try:
+        if args.cmd == "match-show":  # reads one file beside the record: no configuration
+            return cmd_match_show(args)
+        if args.cmd == "match":
+            if not args.data_root:
+                raise Refused("--data-root is required")
+            return cmd_match(args)
         if not args.config_dir:
             raise Refused("--config-dir is required")
         if args.cmd == "run":
@@ -1674,6 +2427,8 @@ def main(argv=None) -> int:
             return cmd_library_check(args)
         if not args.data_root:
             raise Refused("--data-root is required")
+        if args.cmd == "match-replay":
+            return cmd_match_replay(args)
         return cmd_status(args)
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)

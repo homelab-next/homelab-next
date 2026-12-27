@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# {{ cti_research_marker }}, service {{ cti_research_logical_id }}); local changes are overwritten.
+[Unit]
+Description=cti-research {{ cti_research_logical_id }}: a list of cited pages arrived
+
+[Path]
+{% for lane in cti_research_lanes %}
+PathChanged={{ cti_research_pages_root }}/{{ lane }}/in
+{% endfor %}
+
+[Install]
+WantedBy=multi-user.target

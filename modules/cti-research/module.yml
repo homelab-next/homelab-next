@@ -38,6 +38,10 @@ requires:
         baselines: [base]
       roles: [role:cti_research]
       purpose: holds the driver, the job table and each lane's records; a job runs in its own unit under the module's slice
+    - role: reader
+      kind: vm
+      footprint: {cpu: 0.2, memory_mb: 256, disk_gb: 1}
+      purpose: the sentence match's page reader, in a slice of its own so its egress is not the job units'; on the worker's host; off by default
 prefers:
   capabilities:
     - cap: cap:notify
@@ -48,7 +52,12 @@ prefers:
 egress:
   - host: worker
     to: [svc:research]
-    purpose: the driver reaches the research service only (it fetches pages itself; this module has no internet access)
+    purpose: the job units reach the research service only (it does the research's own page fetching)
+  # a per-site OPTION (cti_research_pages_enabled): a site that grants nothing has no page reader egress
+  - host: reader
+    to: [internet]
+    optional: true
+    purpose: the page reader opens the public pages a report cites; it holds no credential and refuses every private address
 contributes:
   roles:
     - file: roles/cti_research
@@ -63,6 +72,9 @@ data:
     export: {formats: [object-tree], via: role:cti_research}
     import: {formats: [object-tree], via: role:cti_research}
     retention: {keep: forever}
+not_state:
+  - {id: cited-pages-real, path: pages/real, reason: "the lists of cited addresses and the text of the pages, kept with the records and never exported; the match files beside the records hold the passages"}
+  - {id: cited-pages-shadow, path: pages/shadow, reason: "the same, of the shadow lane"}
 config:
   username:
     type: secret

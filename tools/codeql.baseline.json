@@ -98,6 +98,18 @@
     },
     {
       "rule": "py/overly-permissive-file",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research.py",
+      "fingerprint": "8e21cd7fd5c390af:1",
+      "reason": "The mode is the caller's, 0600 by default. The one caller that passes 0640 writes the list of cited addresses for the page reader, another user, through the directory's group. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
+      "path": "modules/cti-research/roles/cti_research/files/hnx_cti_research_pages.py",
+      "fingerprint": "6dfe5fddb00341f1:1",
+      "reason": "The page texts are 0640 in the matcher's group: the reader writes, the matcher (another user) reads. Others have no access."
+    },
+    {
+      "rule": "py/overly-permissive-file",
       "path": "modules/github-audit/roles/github_audit/files/hnx_github_audit.py",
       "fingerprint": "4282e68702cafa2:1",
       "reason": "Root copies the module's gauges (counts, times) into the node exporter's directory, where the exporter's own user must read them. No token and no event content is in that file."
@@ -189,13 +201,13 @@
     {
       "rule": "go/log-injection",
       "path": "orchestrator/internal/gateway/promptcheck.go",
-      "fingerprint": "f64e728459abd722:1",
+      "fingerprint": "4b59f7182b81d94e:1",
       "reason": "The role is a key of the configured roles at this point (any other name was answered with model not found), the request id is the gateway's own, and the rest are fixed words, counts and a digest: no text of the caller's reaches the log (TestPromptCheckRecordHoldsNoTextOfTheCaller)."
     },
     {
       "rule": "go/log-injection",
       "path": "orchestrator/internal/gateway/promptcheck.go",
-      "fingerprint": "4b59f7182b81d94e:1",
+      "fingerprint": "f64e728459abd722:1",
       "reason": "The role is a key of the configured roles at this point (any other name was answered with model not found), the request id is the gateway's own, and the rest are fixed words, counts and a digest: no text of the caller's reaches the log (TestPromptCheckRecordHoldsNoTextOfTheCaller)."
     },
     {

@@ -6,6 +6,10 @@
 [Service]
 User={{ cti_research_lane_user[item.1] }}
 ReadWritePaths={{ cti_research_data_root }}/{{ item.1 }}
+{% if cti_research_pages_enabled %}
+# the list of cited pages for the page reader, and nothing else of its directory
+ReadWritePaths={{ cti_research_pages_root }}/{{ item.1 }}/in
+{% endif %}
 TimeoutStartSec={{ (cti_research_jobs[item.0].max_runtime_s | default(2700) | int) + 600 }}
 LoadCredential=research-username:{{ cti_research_auth_dir }}/research-username
 LoadCredential=research-password:{{ cti_research_auth_dir }}/research-password
