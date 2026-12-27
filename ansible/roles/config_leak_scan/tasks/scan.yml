@@ -33,12 +33,18 @@
         state: directory
         mode: "0700"
       loop: [tools, homelabnext]
-    - name: Copy the scanner and the shapes it imports
+    - name: Copy the scanner and what it imports
       ansible.builtin.copy:
         src: "{{ config_leak_scan_source_dir }}/{{ item }}"
         dest: "{{ config_leak_scan_tmp.path }}/{{ item }}"
         mode: "0600"
-      loop: [tools/leak_scan.py, homelabnext/__init__.py, homelabnext/shapes.py]
+      # everything leak_scan.py imports from the checkout; a test runs the scanner from exactly these
+      loop:
+        - tools/leak_scan.py
+        - tools/go_test_policy.py
+        - homelabnext/__init__.py
+        - homelabnext/published_media.py
+        - homelabnext/shapes.py
     - name: Run it with the secret patterns only, walking every file (git-ignored ones too)
       ansible.builtin.command:
         argv: "{{ [config_leak_scan_python, config_leak_scan_tmp.path ~ '/tools/leak_scan.py', '--groups', 'secret', '--walk'] + config_leak_scan_paths }}"
