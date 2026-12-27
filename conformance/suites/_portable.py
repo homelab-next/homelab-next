@@ -7,7 +7,10 @@ and modify what is held) and optionally ``probe`` (behaviour a snapshot cannot s
 messages never show a snapshot: a secrets snapshot holds values.
 
 **``import_`` replaces everything a store holds, so these checks need a throwaway store of their
-own.**  Each one looks first and writes nothing into a store that already holds something.
+own.**  Each one writes only into a store whose adapter says it may be wiped (``disposable`` is
+True, which an adapter sets from its target's settings, never by itself) and that shows nothing
+through the contract.  The second look alone is not enough: a contract does not list all a product
+can hold (a case without an alert, a hidden path).
 """
 
 from __future__ import annotations
@@ -26,6 +29,10 @@ from ._util import raises
 FEATURE = ("portable",)
 SINCE = "1.1"
 
+NOT_DISPOSABLE = (
+    "not proved: the store does not say it may be wiped (`disposable`), and an import would "
+    "replace all it holds; nothing was written.  Give these checks a throwaway store of their own"
+)
 NOT_EMPTY = (
     "not proved: the store already holds records this check did not write, and an import would "
     "replace them; nothing was written.  Give these checks a throwaway store of their own"
@@ -38,11 +45,16 @@ def tmp() -> Iterator[Path]:
         yield Path(d)
 
 
+def disposable(s: Any) -> bool:
+    return getattr(s, "disposable", False) is True
+
+
 @contextlib.contextmanager
 def second(s: Any, empty: Callable[[Any], bool]) -> Iterator[Any]:
     """A second, empty store from the factory that built ``s``."""
     with another_subject(s) as other:
         assert other is not None and other is not s, "not proved: there is no second store"
+        assert disposable(other), NOT_DISPOSABLE
         assert empty(other), (
             "not proved: the second store from the target's factory is not empty, so it is not "
             "a store of its own; nothing was imported into it"
@@ -69,6 +81,7 @@ def register(
     """Adds the shared checks and returns the guarded ``seed`` for the suite's own ones."""
 
     def fill(s: Any) -> Any:
+        assert disposable(s), NOT_DISPOSABLE
         assert empty(s), NOT_EMPTY
         return seed(s)
 

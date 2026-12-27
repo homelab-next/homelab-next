@@ -106,9 +106,12 @@ def _(store):  # the subject: any implementation of the Protocol
 * **A second subject.** A check about two of them (an export imported into another store) takes
   one with `homelabnext.conform.core.another_subject(subject)`, from the same factory.
 * **The `portable` checks need throwaway stores.**  `import_` replaces all a store holds, so these
-  checks (in `cases`, `records`, `projects` and `secrets`) first look: a store that holds
-  something is not written to, and the check fails as *not proved*.  Never point them at a store
-  in use.  A factory that cannot make a second, empty store leaves the two-store checks not proved.
+  checks (in `cases`, `records`, `projects` and `secrets`) write only into a store whose adapter
+  has `disposable = True` and that shows nothing through its contract; else the check fails as
+  *not proved*.  An adapter takes `disposable` from its target's settings and never sets it by
+  default.  The look alone is no protection: a contract does not list all a product can hold.  The
+  other checks of a suite do write into any store they are given, beside what is there.  A factory
+  that cannot make a second such store leaves the two-store checks not proved.
 * Each suite has 6 to 24 checks, at least six of them `must`: one check per clause of the
   Protocol docstring, so a suite says something and a failure names what broke.  The ceiling
   keeps a suite one readable file and a run against a real service short; a contract with more

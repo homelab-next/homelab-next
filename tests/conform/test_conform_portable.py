@@ -78,6 +78,41 @@ def test_a_store_that_holds_a_record_is_not_written_by_the_portable_checks(
 
 
 @pytest.mark.parametrize("capability", sorted(FOREIGN))
+def test_a_store_that_does_not_say_it_may_be_wiped_is_not_written(capability):
+    """Nothing the contract lists is in it, and still it may hold something: a case store with a
+    case and no alert, a secret store that hides a path."""
+    kind, _ = FOREIGN[capability]
+    calls = []
+
+    class Store(kind):
+        disposable = False
+
+        def import_(self, *args, **kw):
+            calls.append("import_")
+
+        def export(self, *args, **kw):
+            calls.append("export")
+
+    store = Store()
+    suite = load_suite(capability)
+    results = run_checks(
+        suite, lambda: store, features=store.features, only=_portable_checks(suite)
+    )
+    assert results and all(r.status == "fail" for r in results)
+    assert all("may be wiped" in r.evidence for r in results), [r.evidence for r in results]
+    assert calls == [] and _portable_empty(capability)(store)
+
+
+def _portable_empty(capability):
+    return {
+        "cases": lambda s: not s.list_alerts(),
+        "projects": lambda s: not s.list(),
+        "records": lambda s: not s.list("inbox"),
+        "secrets": lambda s: not s.list(""),
+    }[capability]
+
+
+@pytest.mark.parametrize("capability", sorted(FOREIGN))
 def test_a_target_with_one_store_does_not_prove_the_second(capability):
     kind, _ = FOREIGN[capability]
     store = kind()

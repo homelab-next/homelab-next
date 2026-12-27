@@ -53,11 +53,13 @@ Objects no module owns carry a reserved label: `hnx:core` (the core's generators
 
 The `--module-row` mapping is given by hand; nothing derives it from the modules yet. Without it
 the `dns_zone` generator leaves a row's records **unmarked**, since it does not know whose they
-are (host records are always `hnx:site`). The realm generator, older, labels every client
+are (host records are always `hnx:site`). Given for some rows only, it labels the others
+`hnx:site` too: name every module's rows or none. The realm generator, older, labels every client
 `hnx:site` without it: a census would take a module's client for the site's.
 
 `secrets/metadata.json` is **not complete**: it names the secrets a module's manifest and site
-configuration mention, and the client secret of a row with SSO. A secret a role takes from its own
+configuration mention under the module's own `secret:<id>/`, and the client secret of a row with
+SSO. A secret a role takes from its own
 defaults is not in it.
 
 **Labels are the generators'**: the loader refuses a manifest, a

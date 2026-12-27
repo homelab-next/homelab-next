@@ -254,8 +254,9 @@ running it twice changes nothing more.  It verifies the whole tree first and rai
 `homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
 
 **The conformance checks of this feature need a throwaway store of their own**, and a second
-one from the same factory: they import, which replaces all a store holds.  A store that
-already holds something is not written to, and the check fails as not proved.
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
 
 #### `ProjectPortability.export`
 
@@ -562,7 +563,7 @@ No service in `examples/services.yml` declares `capability: projects`.
        - portable
    ```
 
-   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. A store that already holds something is not written to, and the check fails as not proved.
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 

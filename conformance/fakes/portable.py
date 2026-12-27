@@ -163,6 +163,7 @@ class PortableCaseStore(FakeCaseStore):
     """
 
     features = frozenset({"portable"})
+    disposable = True
     slot = "cases"
     export_formats = ("jsonl",)
 
@@ -277,6 +278,7 @@ class PortableProjectStore(FakeProjectStore):
     """
 
     features = frozenset({"portable"})
+    disposable = True
     slot = "projects"
     export_formats = ("object-tree",)
     _limits = _TREE_LIMITS
@@ -322,6 +324,7 @@ class PortableRecordsTarget(FakeRecordsTarget):
     """
 
     features = frozenset({"portable"})
+    disposable = True
     slot = "records"
     export_formats = ("markdown-tree",)
     _limits = _TREE_LIMITS

@@ -322,6 +322,7 @@ class PortableSecretStore(FakeSecretStore):
     """
 
     features = frozenset({"clock-control", "portable"})
+    disposable = True
     slot = "secrets"
     export_formats = ("json",)
 
@@ -456,6 +457,15 @@ class SelfSealingSecretStore(PortableSecretStore):
             self._sealer.seal(b"", recipient)  # refuses what is no recipient
             recipient = self.export_recipient()
         return super().export(dest, fmt, recipient=recipient)
+
+
+class ClearPathsSecretStore(PortableSecretStore):
+    """Defect: the sealed file is followed by a list of the paths in it."""
+
+    def export(self, dest, fmt, *, recipient=""):
+        super().export(dest, fmt, recipient=recipient)
+        (Path(dest) / "contents.json").write_text(json.dumps(sorted(self._v)), encoding="utf-8")
+        return build_manifest(Path(dest), self.slot, fmt, Limits(max_files=2, max_bytes=1 << 24))
 
 
 class OlderVersionsClearSecretStore(PortableSecretStore):

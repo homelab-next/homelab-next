@@ -185,8 +185,9 @@ running it twice changes nothing more.  It verifies the whole tree first and rai
 `homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
 
 **The conformance checks of this feature need a throwaway store of their own**, and a second
-one from the same factory: they import, which replaces all a store holds.  A store that
-already holds something is not written to, and the check fails as not proved.
+one from the same factory: they import, which replaces all a store holds.  They write only
+into a store whose adapter has `disposable = True`, set from the target's settings and never
+by default, and that shows nothing through this contract; else they fail as not proved.
 
 #### `SecretPortability.export_recipient`
 
@@ -306,7 +307,7 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 | `export-needs-a-named-recipient` | MUST | 1.1 |  | with no recipient, or something that is not one, the export is refused, nothing is written and the error does not quote what was given | `portable` |
 | `export-opens-only-for-its-recipient` | MUST | 1.1 |  | an export for another store cannot be imported by the one that wrote it | `portable` |
-| `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a value of any version of any secret, as it is, in base64 or in hex | `portable` |
+| `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a path or a value of any version of any secret, as it is, in base64 or in hex | `portable` |
 
 ### Features an adapter may declare
 
@@ -328,6 +329,7 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 | `export-loses-versions` | `import-restores-every-record` | only the latest version of each secret is exported |
 | `export-seals-for-itself` | `export-opens-only-for-its-recipient` | whoever is named, only this store can open it |
 | `export-shows-older-versions` | `export-holds-no-clear-value` | older versions are written readable |
+| `export-shows-paths` | `export-holds-no-clear-value` | a readable list of the paths is written beside the sealed file |
 | `export-without-recipient` | `export-needs-a-named-recipient` | with no recipient named the store seals for itself |
 | `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
 | `import-doubles-versions` | `import-twice-adds-nothing` | an import appends the versions it already holds again |
@@ -460,7 +462,7 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
        - portable
    ```
 
-   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. A store that already holds something is not written to, and the check fails as not proved.
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
 
 4. **Prove it:**
 
