@@ -22,6 +22,7 @@ ONLY_ITS_OWN = frozenset(
         "migration",
         "orchestration-features",
         "threat-intel",
+        "cti-graph",
     }
 )
 CASES = [(c, name) for c in ALL for name in load_module(c).MUTANTS]

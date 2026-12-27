@@ -54,6 +54,7 @@ EXTENDED: tuple[str, ...] = (
     "log-pipeline",
     "agent-runner",
     "threat-intel",
+    "cti-graph",
 )
 #: the capability-class table (the same file as ``homelabnext.agent.readers.DEFAULT_CLASSES``)
 CLASS_TABLE = Path(__file__).resolve().parent / "agent" / "tool_classes.yml"
