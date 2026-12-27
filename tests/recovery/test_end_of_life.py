@@ -115,7 +115,7 @@ def test_every_pinned_image_of_this_tree_is_in_the_table_and_no_row_is_unused():
 def test_the_secret_stores_release_is_held_to_the_roles_pin():
     """By address only (the names are the table's data): the one row that names a release."""
     [(row, release)] = [
-        (r, i) for r in TABLE["engines"] for i in r["images"] if i.startswith("github.com/")
+        (r, i) for r in TABLE["engines"] for i in r["images"] if i.split("/", 1)[0] == "github.com"
     ]
     name = release.rsplit("/", 1)[1]
     role_defaults = ROOT / "ansible" / "roles" / name / "defaults" / "main.yml"
