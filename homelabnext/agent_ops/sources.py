@@ -19,6 +19,7 @@ from homelabnext.broker import gate
 from homelabnext.conform.adapters._turn_source import fetch_json
 from homelabnext.conform.adapters.gateway_usage import DEFAULT_KEY, UsageReader
 from homelabnext.conform.adapters.lake import make_lake
+from homelabnext.lake.ceiling import RedGrant, raw_query
 from homelabnext.lake.tables import load_schemas
 from homelabnext.registry.model import secret_env_name
 
@@ -27,6 +28,8 @@ from .settings import Settings
 from .spans import when
 
 __all__ = ["NotMeasured", "Sources", "open_lake"]
+
+_GRANT = RedGrant("agent-ops", "ids, kinds and start times of its own table; a span holds no text")
 
 NAMESPACE = "agent_ops"
 JOB_PAGE = 500  # the controller's store.MaxListLimit
@@ -201,7 +204,9 @@ class Sources:
         skipped: list[int] = []
         usage = self.usage(first, now, skipped)
         after = self.health()
-        spans = lake.query(
+        spans = raw_query(
+            lake,
+            _GRANT,
             "SELECT trace_id, run_id, kind, started_at FROM spans WHERE started_at >= :since "
             "AND kind IN ('run', 'model-call')",
             {"since": first - LONGEST_RUN},

@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module codemode, instance {{ codemode_logical_id }}); local changes are overwritten.
+# Every program's scope is in this slice (the runner user's manager), not in the service's cgroup.
+[Slice]
+MemoryMax={{ codemode_box_memory_max }}
+MemorySwapMax=0
+TasksMax={{ codemode_box_tasks_max }}
+CPUQuota={{ codemode_box_cpu_quota }}

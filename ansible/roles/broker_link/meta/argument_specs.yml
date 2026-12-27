@@ -47,6 +47,10 @@ argument_specs:
         type: str
         description: "A local user that alone may open the socket (mode 0600, its directory 0755); empty: the relay's user and broker_link_group."
         default: ""
+      broker_link_socket_dir_owner: &dirowner
+        type: str
+        description: "Who owns the socket's directory; empty: the relay's user. Name root for a caller that refuses a socket in another user's directory."
+        default: ""
       broker_link_max_connections: &maxconn
         type: int
         description: How many connections the socket accepts at once (1 to 64); each is one ssh login.

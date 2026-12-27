@@ -7,6 +7,8 @@
 Description=CI runner {{ ci_runner_logical_id }} job VM egress table
 After=nftables.service
 PartOf=nftables.service
+# PartOf passes on a stop and a restart, not a reload
+ReloadPropagatedFrom=nftables.service
 Before=network-online.target
 
 [Service]

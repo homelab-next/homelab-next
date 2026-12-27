@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Code Mode sandbox host as a feature module (docs/modules.md; README.md beside this file; ADR-0031,
+# docs/codemode.md step CM-8c): the runner service with the bubblewrap executor, its two broker logins,
+# the inbound login the broker's handler uses and a firewall by user. Installing it gives no agent
+# anything. It is NOT yet called an isolation boundary: the probes of CM-13 to CM-15 have not run. Every
+# real value (the guest, the broker's address and host key, the keys, the actions) is the site's.
+manifest_version: "1.0"
+id: codemode
+kind: feature
+title: Code Mode sandbox host
+description: Runs the Code Mode runner service (hnx codemode serve with the bubblewrap executor) on a
+  guest of its own. Programs reach only the broker, over two SSH relay logins; the broker's
+  codemode.execute handler reaches the service through one restricted login; outbound traffic is closed by
+  user. Off until the site lists actions and grants codemode.execute in the broker's manifest. Not yet
+  shown to be an isolation boundary.
+owner: operator
+author: agent:claude
+status: draft
+state: git
+version: 0.1.0
+origin: {kind: in-tree}
+identifiers:
+  - {kind: secret-name, name: codemode, on_remove: keep}
+requires:
+  capabilities:
+    - cap: cap:broker
+      version: "1.0"
+      hosts: [server]  # reached by requirement (two SSH logins), so no egress entry; the port is the site's firewall
+      purpose: every call a program makes is a broker request; the broker issues the run's token and calls the runner
+    - cap: cap:secrets
+      version: "1.0"
+      purpose: the two relay private keys are read by name at deploy time
+  hosts:
+    - role: server
+      kind: vm
+      footprint: {cpu: 2, memory_mb: 3072, disk_gb: 10}
+      guest:
+        baselines: [base]
+      roles: [role:codemode]
+      purpose: the sandbox host, holding no other service and no credential but its two relay keys (the runtime release, role hnx_runtime, is applied first)
+egress: none
+contributes:
+  roles:
+    - file: roles/codemode
+  preflight:
+    - {role: role:codemode, hook: readiness}
+  docs:
+    - file: README.md
+not_state:
+  - {id: journal, path: state, reason: "the runner's journal of the last days' runs: a lost one only means a paused execution is not resumed"}
+  - {id: inbound-keys, path: inbound, reason: "rendered from the overlay at every install"}
+config:
+  runner_key:
+    type: secret
+    description: the private key of the runner link's login on the broker host (codemode_runner_key_ref)
+    default: secret:codemode/runner-key
+    overlay: required
+  sandbox_key:
+    type: secret
+    description: the private key of the sandbox link's login on the broker host (codemode_sandbox_key_ref)
+    default: secret:codemode/sandbox-key
+    overlay: required
+lifecycle:
+  install: {playbook: playbooks/install.yml, note: "needs the runtime release (role hnx_runtime) on the guest and the two logins on the broker host (broker_remote_peers) first"}
+  upgrade: {playbook: playbooks/upgrade.yml, note: "the service is code in the runtime release: the upgrade hook proves the installed release has it, then converges and checks health"}
+  remove:
+    playbook: playbooks/remove.yml
+    export_first: false
+    discard_reason: the journal is a few days of working state (a paused execution is not resumed); the rest is rendered from the overlay and the keys are in the secret store
+    audit: [inventory, playbooks, live-refs, secret-names, contributions]

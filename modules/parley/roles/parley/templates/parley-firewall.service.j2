@@ -6,6 +6,8 @@
 Description=PARLEY ({{ parley_logical_id }}) edge admission table
 After=nftables.service
 PartOf=nftables.service
+# PartOf passes on a stop and a restart, not a reload
+ReloadPropagatedFrom=nftables.service
 Before=network-online.target
 
 [Service]

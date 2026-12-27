@@ -6,6 +6,8 @@
 Description=Read-only lake MCP server ({{ lake_mcp_logical_id }}) client admission table
 After=nftables.service
 PartOf=nftables.service
+# PartOf passes on a stop and a restart, not a reload
+ReloadPropagatedFrom=nftables.service
 Before=network-online.target
 
 [Service]

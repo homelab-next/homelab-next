@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Code Mode sandbox host (docs/codemode.md, CM-8c). Installing it gives no agent anything: nobody
+# can call it until the broker's manifest declares codemode.execute and grants it.
+- name: Validate the inputs
+  ansible.builtin.include_tasks: validate.yml
+
+- name: bubblewrap, socat and the rest
+  ansible.builtin.apt:
+    name: "{{ codemode_packages }}"
+    state: present
+  when: codemode_packages | length > 0
+
+- name: The accounts
+  ansible.builtin.include_tasks: accounts.yml
+
+- name: The directories and the user manager
+  ansible.builtin.include_tasks: dirs.yml
+
+- name: Look up the uids
+  ansible.builtin.include_tasks: resolve.yml
+
+# before any connection is made: the table first, then the links, then the service
+- name: The firewall by user
+  ansible.builtin.include_tasks: firewall.yml
+
+- name: The two broker links
+  ansible.builtin.include_tasks: links.yml
+
+- name: The index, the probe and the units
+  ansible.builtin.include_tasks: config.yml
+
+- name: The inbound login
+  ansible.builtin.include_tasks: inbound.yml
+
+- name: Start the service
+  ansible.builtin.include_tasks: start.yml
+  when: codemode_systemd_manage | bool and not ansible_check_mode

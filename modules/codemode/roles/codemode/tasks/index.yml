@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+# One directory per content, named by its digest, and a link to the current one, swapped by a rename:
+# the service never sees half an index, and a profile taken out of the grants keeps no file.
+- name: List the profiles' indexes on the controller
+  ansible.builtin.find:
+    paths: "{{ codemode_index_root }}"
+    patterns: search.json
+    recurse: true
+    depth: 2
+    get_checksum: true
+  delegate_to: localhost
+  become: false
+  register: codemode_index_found
+  check_mode: false  # read-only
+
+- name: Name this index by what it holds
+  ansible.builtin.set_fact:
+    codemode_index_files: "{{ _files }}"
+    codemode_index_digest: >-
+      {%- set lines = [] -%}
+      {%- for f in _files -%}{%- set _ = lines.append((f.path | dirname | basename) ~ ' ' ~ f.checksum) -%}{%- endfor -%}
+      {{ lines | sort | join('\n') | hash('sha256') | truncate(16, true, '') }}
+  vars:
+    _files: >-
+      {{ codemode_index_found.files | selectattr('path', 'match', (codemode_index_root | regex_escape) ~ '/[^/]+/search\.json\Z') | list }}
+
+- name: There is at least one profile's index
+  ansible.builtin.assert:
+    that: codemode_index_files | length > 0
+    fail_msg: "codemode: {{ codemode_index_src }} holds no <profile>/search.json"
+
+- name: The new index's directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0755"
+  loop:
+    - "{{ codemode_index_store }}"
+    - "{{ codemode_index_store }}/{{ codemode_index_digest }}"
+
+- name: Fill it
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: "{{ codemode_index_store }}/{{ codemode_index_digest }}/{{ item.path | dirname | basename }}/"
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+    mode: "0644"
+    directory_mode: "0755"
+  loop: "{{ codemode_index_files }}"
+  loop_control:
+    label: "{{ item.path | dirname | basename }}"
+
+- name: Point the index at it (one rename)
+  ansible.builtin.file:
+    src: "index.d/{{ codemode_index_digest }}"
+    dest: "{{ codemode_index_dir }}"
+    state: link
+    force: true
+    owner: "{{ codemode_root_owner }}"
+    group: "{{ codemode_root_owner }}"
+
+- name: Look for earlier indexes
+  ansible.builtin.find:
+    paths: "{{ codemode_index_store }}"
+    file_type: directory
+  register: codemode_index_old
+
+- name: Remove them (the service read its index when it started)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ codemode_index_old.files | rejectattr('path', 'match', '.*/' ~ codemode_index_digest ~ '\\Z') | list }}"
+  loop_control:
+    label: "{{ item.path | basename }}"

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Loading replaces the table in one transaction, so it is done on every converge. What is loaded is
+# compared before and after (-s: without the counters), and only a difference is reported.
+- name: What the table holds now
+  ansible.builtin.command:
+    argv: ["{{ codemode_nft_bin }}", -s, list, table, inet, "{{ codemode_nft_table }}"]
+  register: codemode_table_before
+  changed_when: false
+  failed_when: false
+
+- name: Load the table
+  ansible.builtin.command:
+    argv: ["{{ codemode_nft_bin }}", -f, "{{ codemode_nft_file }}"]
+  changed_when: false  # the next task reports it
+
+- name: What the table holds after the load
+  ansible.builtin.command:
+    argv: ["{{ codemode_nft_bin }}", -s, list, table, inet, "{{ codemode_nft_table }}"]
+  register: codemode_table_after
+  changed_when: codemode_table_after.stdout != codemode_table_before.stdout

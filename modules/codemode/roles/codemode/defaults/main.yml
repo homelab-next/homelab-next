@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Code Mode sandbox host (modules/codemode/README.md). Nothing here is a lab value.
+# Required, no default: codemode_logical_id, codemode_broker_address, codemode_broker_host_key, codemode_index_src.
+# The instance's id: it names the units, the firewall table and the links.
+# The broker host, seen from this guest. An IPv4 literal: the firewall admits exactly it, and the link users need no resolver.
+codemode_broker_ssh_port: 22
+# The broker host's public key line (`name ssh-ed25519 AAAA...`, name the address, `[address]:port` for another port); never trusted on first use.
+# The directory on the controller that `hnx codemode gen --manifest <the broker's> --out DIR` wrote.
+# What a run's token may list (codemode.* never). Neither set: the role refuses.
+codemode_allow_actions: []
+codemode_read_tier_only: false
+# The logins on the broker host (broker_remote_peers there; its manifest's codemode.runners and codemode.sandboxes).
+codemode_broker_runner_login: hnx-codemode
+codemode_broker_sandbox_login: hnx-sandbox
+codemode_runner_key_ref: 'secret:codemode/runner-key'
+codemode_sandbox_key_ref: 'secret:codemode/sandbox-key'
+# The inbound login: the broker handler's public keys and the addresses they are accepted from. Empty: nobody can log in.
+codemode_inbound_keys: []
+codemode_inbound_from: []
+# Accounts. The service and every program run as codemode_user; each link's ssh runs as a user of its own.
+codemode_user: hnx-codemode
+codemode_group: hnx-codemode
+codemode_inbound_user: hnx-codemode-in
+codemode_inbound_group: hnx-codemode-in
+codemode_runner_link_user: hnx-cm-run
+codemode_sandbox_link_user: hnx-cm-box
+codemode_ssh_group: hnx-ssh
+codemode_manage_accounts: true
+# Where things live.
+codemode_config_dir: /etc/hnx-modules/codemode
+codemode_data_root: /var/lib/hnx-modules/codemode
+codemode_run_dir: /run/hnx-codemode
+# Limits of the service's own unit. A program's scope is not in that cgroup (it is the user manager's): the box_ limits cap the user's slice.
+codemode_memory_max: 1G
+codemode_tasks_max: 256
+codemode_cpu_quota: 200%
+codemode_box_memory_max: 2G
+codemode_box_tasks_max: 1200
+codemode_box_cpu_quota: 200%
+# The health probe connects to this port of the guest's own loopback; nothing may listen there.
+codemode_probe_port: 1
+codemode_packages: [bubblewrap, socat, nftables, openssh-client, dbus]
+codemode_hnx_bin: /opt/hnx/bin/hnx
+codemode_runtime_python: /opt/hnx/current/bin/python
+codemode_socat_bin: /usr/bin/socat
+codemode_nft_bin: /usr/sbin/nft
+codemode_sshd_cli: sshd
+codemode_ssh_service: ssh
+codemode_sshd_dropin: /etc/ssh/sshd_config.d/50-hnx-codemode.conf
+codemode_unit_dir: /etc/systemd/system
+codemode_tmpfiles_dir: /etc/tmpfiles.d
+codemode_systemctl_cli: systemctl
+codemode_systemd_manage: true
+codemode_root_owner: root
