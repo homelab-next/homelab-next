@@ -9,7 +9,8 @@ inputs file plus four reads of the lake:
 ``telemetry_source``  one row per log source per asset, judged by its own cadence
                       (:mod:`homelabnext.lake.census`), plus one row per event table.
 ``rule_coverage``     one row per shipped detection: its ATT&CK techniques, the telemetry it needs,
-                      whether that telemetry is live, how often it fired in 30 days.
+                      whether that telemetry is live, how often it fired in 30 days (findings that
+                      carry one of its numbers, or its id as their name).
 ``coverage_gap``      asset x technique: ``covered``, ``rule_no_source``, ``source_no_rule`` or
                       ``blind``.
 ``lead_gap``          threat lead (``matches_our_stack``) x affected asset x technique: the same
@@ -513,26 +514,53 @@ def _need_label(kind: str, decoder: str) -> str:
     return f"decoder:{decoder}" if decoder else f"kind:{kind}"
 
 
+def _fire_counter(
+    groups: Sequence[Mapping[str, Any]],
+) -> Callable[[str, Sequence[str]], tuple[int | None, Any]]:
+    """``(rule id, numbers) -> (count, newest time)``.  The groups share no finding, and a group that
+    matches a rule both by name and by number is taken once."""
+    by_name: dict[str, list[int]] = {}
+    by_number: dict[str, list[int]] = {}
+    for i, g in enumerate(groups):
+        for key, index in (("detection_id", by_name), ("finding_uid", by_number)):
+            if g.get(key) is not None:
+                index.setdefault(str(g[key]), []).append(i)
+
+    def count(rule_id: str, numbers: Sequence[str]) -> tuple[int | None, Any]:
+        hits = set(by_name.get(rule_id, ()))
+        hits.update(i for number in numbers for i in by_number.get(number, ()))
+        if not hits and not numbers:
+            return None, None
+        times = [groups[i]["last_fired"] for i in hits if groups[i].get("last_fired") is not None]
+        return sum(int(groups[i].get("n") or 0) for i in hits), max(times, default=None)
+
+    return count
+
+
 def rule_rows(
     doc: Mapping[str, Any],
     telemetry: Sequence[Mapping[str, Any]],
-    fires: Mapping[str, Mapping[str, Any]] | None = None,
+    fires: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """One row per detection of the inputs.  ``fires`` maps a rule id to ``{n, last_fired}`` over
-    30 days (absent: the engine's findings do not name this rule, so the count is unknown)."""
-    fires = fires or {}
+    """One row per detection of the inputs.  ``fires`` is the findings of 30 days counted by
+    ``detection_id`` and ``finding_uid`` (``{detection_id, finding_uid, n, last_fired}``; see
+    :meth:`Store.fires`).  ``fires_30d`` is 0 when a rule's numbers were looked for and not seen,
+    and null when that cannot be said: no findings were read, or the rule has no number and no
+    finding carries its id."""
+    count = _fire_counter(fires or ())
     idx = _Index(telemetry)
     rows = []
     for r in doc.get("rules") or []:
         kind, dec, resolved = _need(r)
         live, stale = idx.match(None, kind, dec)
-        f = fires.get(str(r["rule_id"]))
+        native = sorted(str(x) for x in r.get("native_ids") or [])
+        n, last = count(str(r["rule_id"]), native) if fires is not None else (None, None)
         fixtures = r.get("fixtures_pass")
         rows.append(
             {
                 "rule_id": str(r["rule_id"]),
                 "engine": str(r["engine"]),
-                "native_ids": sorted(str(x) for x in r.get("native_ids") or []),
+                "native_ids": native,
                 "title": _text(r.get("title"))[:300],
                 "level": r.get("level") if isinstance(r.get("level"), int) else None,
                 "techniques": sorted({str(t) for t in r.get("techniques") or []}),
@@ -541,8 +569,8 @@ def rule_rows(
                 "needs_resolved": resolved,
                 "shipped": bool(r.get("shipped", True)),
                 "fixtures_pass": fixtures if isinstance(fixtures, bool) else None,
-                "fires_30d": None if f is None else int(f.get("n") or 0),
-                "last_fired": None if f is None else f.get("last_fired"),
+                "fires_30d": n,
+                "last_fired": last,
                 "live_sources": len(live),
                 "stale_sources": len(stale),
                 "source": _text(r.get("source")) or "unknown",
@@ -746,7 +774,7 @@ def build_graph(
     census_rows: Sequence[Mapping[str, Any]],
     census_cfg: CensusConfig,
     marks: Sequence[TableMark],
-    fires: Mapping[str, Mapping[str, Any]] | None,
+    fires: Sequence[Mapping[str, Any]] | None,
     leads: Sequence[Mapping[str, Any]],
     probed: Mapping[tuple[str, str], Mapping[str, Any]] | None,
     now: datetime,
@@ -1003,13 +1031,15 @@ class Store:
         )
         return rows[0]["hw"] if rows else None
 
-    def fires(self, namespace: str, table: str, *, now: datetime, days: int = 30) -> dict:
+    def fires(self, namespace: str, table: str, *, now: datetime, days: int = 30) -> list[dict]:
+        """The window's findings counted by name and rule number together, so no finding is in two groups."""
         since = literal(now - timedelta(days=days))
         rows = self._run(
-            f"SELECT detection_id, count(*) AS n, max(time) AS last_fired "
-            f"FROM {self._read(namespace, table)} WHERE time >= {since} GROUP BY detection_id"
+            f"SELECT detection_id, finding_uid, count(*) AS n, max(time) AS last_fired "
+            f"FROM {self._read(namespace, table)} WHERE time >= {since} "
+            "GROUP BY detection_id, finding_uid"
         )
-        return {str(r["detection_id"]): {"n": r["n"], "last_fired": r["last_fired"]} for r in rows}
+        return [dict(r) for r in rows]
 
     def leads(self, namespace: str, table: str, *, now: datetime, days: int = 30) -> list[dict]:
         since = literal(now - timedelta(days=days))

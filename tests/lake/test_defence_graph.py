@@ -101,12 +101,21 @@ LEADS = [
 ]
 
 
+def found(name, number, n, *, days):
+    return {
+        "detection_id": name,
+        "finding_uid": number,
+        "n": n,
+        "last_fired": NOW - timedelta(days=days),
+    }
+
+
 def graph(**kw):
     args = {
         "census_rows": census_rows(),
         "census_cfg": CFG,
         "marks": marks(),
-        "fires": {"det:web-shell-write": {"n": 4, "last_fired": NOW - timedelta(days=2)}},
+        "fires": [found("det:web-shell-write", "100", 4, days=2)],
         "leads": LEADS,
         "probed": {("apps-01", "chat"): {"version": "0.8.2", "how": "http", "checked_at": NOW}},
         "now": NOW,
@@ -254,8 +263,8 @@ def test_rule_rows_carry_need_liveness_and_fires():
     web = rules["det:web-shell-write"]
     assert (web["needs_decoder"], web["needs_resolved"], web["live_sources"]) == ("auditd", True, 1)
     assert (web["fires_30d"], web["last_fired"]) == (4, NOW - timedelta(days=2))
-    # the findings do not name it: unknown, not zero
-    assert rules["det:beacon-to-known-host"]["fires_30d"] is None
+    # its number was looked for and not seen
+    assert rules["det:beacon-to-known-host"]["fires_30d"] == 0
     # no source of that decoder anywhere
     assert rules["det:encoded-shell"]["live_sources"] == 0
     # an unresolved need counts as any SIEM agent source, and says so
@@ -346,6 +355,53 @@ def test_lead_gap_rows():
     bare = by["lead-3", "apps-01", ""]
     assert (bare["match_kind"], bare["state"]) == ("none", "source_no_rule")
     assert len(rows) == 2 + 2 + 1
+
+
+def fired(rules, fires):
+    d = doc()
+    d["rules"] = rules
+    rows = dg.rule_rows(d, [], fires)
+    return {r["rule_id"]: (r["fires_30d"], r["last_fired"]) for r in rows}
+
+
+def test_a_rule_is_counted_by_name_and_by_number_each_finding_once():
+    rules = [
+        {"rule_id": rule_id, "engine": "siem", "native_ids": numbers}
+        for rule_id, numbers in (
+            ("det:both", ["100", "101"]),
+            ("det:shares-a-number", ["101"]),
+            ("det:quiet", ["999"]),
+            ("det:named-only", []),
+            ("det:nothing-to-look-for", []),
+        )
+    ]
+    ago = {days: NOW - timedelta(days=days) for days in (1, 2, 3)}
+    fires = [
+        found("det:both", "100", 4, days=3),  # by name and by number: once
+        found("det:siem-unmapped", "101", 2, days=1),  # by number
+        found("det:both", "555", 1, days=2),  # by name
+        found("det:named-only", None, 7, days=2),
+        found("det:siem-unmapped", "777", 50, days=1),
+    ]
+    assert fired(rules, fires) == {
+        "det:both": (7, ago[1]),
+        "det:shares-a-number": (2, ago[1]),
+        "det:quiet": (0, None),
+        "det:named-only": (7, ago[2]),
+        "det:nothing-to-look-for": (None, None),
+    }
+    # no finding in the window: a number was looked for and not seen
+    empty = fired(rules, [])
+    assert empty["det:quiet"] == (0, None) and empty["det:named-only"] == (None, None)
+    # no findings table: nothing was looked at
+    assert set(fired(rules, None).values()) == {(None, None)}
+
+
+def test_fires_are_read_by_name_and_number_together():
+    rows = [found("det:a", "1", 2, days=1)]
+    eng = Engine({"finding_uid": rows})
+    assert dg.Store(eng, write="lake").fires("soc", "detection_finding", now=NOW) == rows
+    assert eng.sql[0].endswith("GROUP BY detection_id, finding_uid")
 
 
 # ----------------------------------------------------------------------------- the store
