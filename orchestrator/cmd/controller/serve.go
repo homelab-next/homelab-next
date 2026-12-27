@@ -609,6 +609,12 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 		m.Sample(metrics.Name("budget_usage_readable"), metrics.Bool(readable))
 		m.Family(metrics.Name("budget_usage_read_errors_total"), "counter", "Reads of the gateway's usage records for run budgets that failed since the controller started.")
 		m.Sample(metrics.Name("budget_usage_read_errors_total"), float64(errs))
+		var gap float64
+		if at := sch.UsageGap(); !at.IsZero() {
+			gap = float64(at.Unix())
+		}
+		m.Family(metrics.Name("budget_usage_gap_timestamp_seconds"), "gauge", "When some run's usage was last not seen since the controller started (a failed read, records the gateway dropped, a run in none of them), in unix seconds; 0 for never.")
+		m.Sample(metrics.Name("budget_usage_gap_timestamp_seconds"), gap)
 	}
 	if sender != nil {
 		if n, err := st.OutboxLen(); err == nil {

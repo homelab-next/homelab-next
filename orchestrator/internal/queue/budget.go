@@ -109,7 +109,7 @@ func (sch *Scheduler) issue(ctx context.Context, d *dispatch) func() {
 	e := sch.execs[job.RunID]
 	sch.mu.Unlock()
 	if e != nil {
-		e.watch.Store(&watched{runID: job.RunID, traceID: job.TraceID, tag: d.session.GatewayTag,
+		e.watch.Store(&watched{runID: job.RunID, traceID: job.TraceID, tag: d.session.GatewayTag, alias: p.GatewayKeyAlias,
 			since: job.CreatedAt, budgets: spendBudgets(p.Budgets)})
 	}
 	if !sch.cfg.Tokens.Enabled() {
@@ -144,7 +144,7 @@ func (sch *Scheduler) noTokenNotice(p *profile.Profile, traceID string) {
 
 func spendBudgets(b *profile.Budgets) runspend.Budgets {
 	return runspend.Budgets{InputTokens: b.MaxInputTokens, OutputTokens: b.MaxOutputTokens,
-		CostUSD: b.MaxCostUSD, ToolCalls: b.MaxToolCalls}
+		CostUSD: b.MaxCostUSD, ToolCalls: b.MaxToolCalls, WrapUpCalls: b.WrapUpCalls}
 }
 
 // refusedCheck is the pool's check of a failed session against the gateway's records; nil
@@ -153,7 +153,7 @@ func (sch *Scheduler) refusedCheck(d *dispatch) func(context.Context) bool {
 	if sch.cfg.Usage == nil || d.job.TraceID == "" {
 		return nil
 	}
-	w := &watched{traceID: d.job.TraceID, tag: d.session.GatewayTag, since: d.job.CreatedAt}
+	w := &watched{traceID: d.job.TraceID, tag: d.session.GatewayTag, alias: d.prof.GatewayKeyAlias, since: d.job.CreatedAt}
 	return func(ctx context.Context) bool {
 		s, err := sch.spend(ctx, w)
 		if ctx.Err() == nil {
@@ -166,16 +166,59 @@ func (sch *Scheduler) refusedCheck(d *dispatch) func(context.Context) bool {
 // watched is one running run as the backstop judges it.
 type watched struct {
 	runID, traceID, tag string
+	alias               string // the profile's gateway key alias: whose unverified records count
 	since               time.Time
 	budgets             runspend.Budgets
 }
 
-// backstop is the reader's state: whether its last read failed, how many have, and whether the
-// last finished run that had done model work was found in the records.
+// backstop is the reader's state: whether its last read failed, how many have, whether the
+// last finished run that had done model work was found in the records, when a part of the usage
+// was last not seen, and the gateway's last count of dropped records.
 type backstop struct {
 	mu                sync.Mutex
 	unreadable, blind bool
 	errors            uint64
+	gap               time.Time
+	dropped           uint64
+}
+
+// dropReporter is a UsageReader that can say how many records its gateway dropped.
+type dropReporter interface {
+	Dropped(ctx context.Context) (uint64, error)
+}
+
+// checkDropped marks a gap when the gateway's count of dropped records has moved. What it had
+// dropped before the first read of it counts too: nothing says whose records those were.
+func (sch *Scheduler) checkDropped(ctx context.Context) {
+	r, ok := sch.cfg.Usage.(dropReporter)
+	if !ok {
+		return
+	}
+	n, err := r.Dropped(ctx)
+	if ctx.Err() != nil {
+		return
+	}
+	sch.backstop.mu.Lock()
+	was := sch.backstop.dropped
+	if err == nil {
+		sch.backstop.dropped = n
+	}
+	moved := err == nil && n != was && n != 0
+	if moved || err != nil {
+		sch.backstop.gap = time.Now()
+	}
+	sch.backstop.mu.Unlock()
+	if moved {
+		sch.logf("queue: budget backstop: the gateway has dropped %d usage records: a run's recorded spend may be short", n)
+	}
+}
+
+// UsageGap is when some run's usage was last not seen since the controller started: a read that
+// failed, records the gateway dropped, or a run that did model work and was in none. Zero: never.
+func (sch *Scheduler) UsageGap() time.Time {
+	sch.backstop.mu.Lock()
+	defer sch.backstop.mu.Unlock()
+	return sch.backstop.gap
 }
 
 func (sch *Scheduler) spend(ctx context.Context, w *watched) (runspend.Spend, error) {
@@ -183,7 +226,7 @@ func (sch *Scheduler) spend(ctx context.Context, w *watched) (runspend.Spend, er
 	if err != nil {
 		return runspend.Spend{}, err
 	}
-	return runspend.Sum(records, w.traceID, w.tag), nil
+	return runspend.Sum(records, w.traceID, w.tag, w.alias), nil
 }
 
 // noteReads records how a round of reads went: err is one failure of it, nil when all worked. A
@@ -194,6 +237,7 @@ func (sch *Scheduler) noteReads(err error) {
 	sch.backstop.unreadable = err != nil
 	if err != nil {
 		sch.backstop.errors++
+		sch.backstop.gap = time.Now()
 	}
 	sch.backstop.mu.Unlock()
 	switch {
@@ -222,9 +266,12 @@ func (sch *Scheduler) checkCovered(e *runExec, res *backends.Result) {
 	sch.backstop.mu.Lock()
 	was := sch.backstop.blind
 	sch.backstop.blind = s.Records == 0
+	if s.Records == 0 {
+		sch.backstop.gap = time.Now()
+	}
 	sch.backstop.mu.Unlock()
 	if s.Records == 0 && !was {
-		sch.logf("queue: budget backstop: run=%s did model work and the gateway has no record of it under its tag or its trace: its spend is not watched", w.runID)
+		sch.logf("queue: budget backstop: run=%s did model work and the gateway has no record of it with its verified trace or its profile's key alias: its spend is not watched", w.runID)
 	}
 }
 
@@ -268,6 +315,7 @@ func (sch *Scheduler) CheckSpend(ctx context.Context) {
 	if sch.cfg.Usage == nil {
 		return
 	}
+	sch.checkDropped(ctx)
 	sch.mu.Lock()
 	runs := map[*runExec]*watched{}
 	for _, e := range sch.execs {

@@ -20,6 +20,8 @@ import (
 type GatewayRecord struct {
 	Status    int
 	ErrorCode string
+	// BudgetHeld: a run_budget_exhausted refusal made only for calls in flight, not a spent budget.
+	BudgetHeld bool
 }
 
 // GatewayView is what the launcher may read of the gateway's own records (ADR-0047 decision 8):
@@ -92,6 +94,8 @@ func (g *HTTPGateway) Records(ctx context.Context, tag string, since time.Time) 
 			Status    int     `json:"status"`
 			ErrorCode *string `json:"error_code"`
 			Count     int     `json:"count"`
+			// absent from every other record
+			BudgetHeld bool `json:"budget_held"`
 		} `json:"records"`
 		Truncated bool `json:"truncated"`
 	}
@@ -104,7 +108,7 @@ func (g *HTTPGateway) Records(ctx context.Context, tag string, since time.Time) 
 	}
 	out := make([]GatewayRecord, 0, len(doc.Records))
 	for _, r := range doc.Records {
-		rec := GatewayRecord{Status: r.Status}
+		rec := GatewayRecord{Status: r.Status, BudgetHeld: r.BudgetHeld}
 		if r.ErrorCode != nil {
 			rec.ErrorCode = *r.ErrorCode
 		}

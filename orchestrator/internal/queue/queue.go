@@ -60,6 +60,7 @@ type Store interface {
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
 	SetDeadline(runID string, at time.Time) error
+	EnsureTrace(runID string) (string, error)
 	SetBudgetExhausted(runID, budget string) error
 	Requeue(runID string, from store.State, attempts int) error
 	EmitDeferredFinished(runID string) error

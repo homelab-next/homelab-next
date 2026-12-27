@@ -211,15 +211,24 @@ run_usage:
   interval_seconds: 30                   # the default
 ```
 
-The controller sums each running run's records, those under its gateway tag or its trace, each
-once, so a key bound to no run token is covered too. It is the backstop behind the gateway, slower
-than it and never its replacement: it cancels a run only when it is past a budget by more than the
-replies that can be in flight at once, taken as twice the run's largest call, and leaves a run the
-gateway has in wrap-up alone. A refusal marked `budget_held` (only calls in flight hold the rest)
-spends nothing. A read that fails leaves that run alone, and a gateway that cannot be reached ends
-the pass; both are logged once and counted (`budget_usage_read_errors_total`).
-`budget_usage_readable` reads 0 also when the last finished run that did model work was nowhere in
-the records. A run the fleet stop ended stays `cancelled`.
+The controller sums each running run's records, each once: the verified ones of its trace, and
+those of its gateway tag or trace sent with the profile's `gateway_key_alias`, so a key bound to
+no run token is covered too. Any key can write a tag, so without that alias nothing but a verified
+record counts: a profile with budgets and no alias is not watched.
+
+It is the backstop behind the gateway, slower than it and never its replacement. It cancels a run
+only when its records pass a limit by more than twice its largest call (never more than the limit
+again), and, once the gateway has served it in wrap-up, by that much again plus the wrap-up
+reserve (the gateway's default; for tool calls, the profile's `wrap_up_calls`). A refusal marked
+`budget_held` (only calls in flight hold the rest) spends nothing.
+
+A read that fails leaves that run alone, and a gateway that cannot be reached ends the pass; both
+are logged once and counted (`budget_usage_read_errors_total`). `budget_usage_readable` reads 0
+also when the last finished run that did model work was nowhere in the records.
+`budget_usage_gap_timestamp_seconds` keeps, for the whole controller, when some run's usage was
+last not seen since it started: a failed read, a rise of the gateway's `usage_records_dropped`, or
+a finished run in no record. The controller reads one gateway: a run whose calls go through
+another shows only there, once it has finished. A run the fleet stop ended stays `cancelled`.
 
 The automatic retry after a kill or a shutdown is a new run, with a full budget and a new trace.
 

@@ -91,6 +91,12 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		return
 	}
 	job = full
+	// a run queued before the upgrade has none, and without one it would get no token
+	if job.TraceID == "" {
+		if job.TraceID, err = sch.cfg.Store.EnsureTrace(runID); err != nil {
+			sch.logf("queue: run=%s gets no trace: %v", runID, err)
+		}
+	}
 
 	prof, err := sch.resolve(job.AgentKey)
 	if err != nil {

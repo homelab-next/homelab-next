@@ -4,6 +4,7 @@ package queue
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,9 +246,9 @@ func TestTheGatewaysRecordsShowARefusal(t *testing.T) {
 		var traceID string
 		u.list = func(string) ([]runspend.Record, error) {
 			if !shown {
-				return []runspend.Record{{TraceID: traceID, Status: 403, ErrorCode: "tlp_refused", TraceVerified: true}}, nil
+				return []runspend.Record{{KeyAlias: "watcher", TraceID: traceID, Status: 403, ErrorCode: "tlp_refused", TraceVerified: true}}, nil
 			}
-			return []runspend.Record{{TraceID: traceID, Status: 403, ErrorCode: "run_budget_exhausted", TraceVerified: true}}, nil
+			return []runspend.Record{{KeyAlias: "watcher", TraceID: traceID, Status: 403, ErrorCode: "run_budget_exhausted", TraceVerified: true}}, nil
 		}
 		run := runnertest.New(runnertest.Fail(runner.BackendFault, "403 run_budget_exhausted"))
 		r := newRig(t, rigOptions{runner: run, cloud: "home-cloud", profiles: map[string]string{defaultProfile: budgeted},
@@ -275,13 +276,13 @@ func TestTheBackstopCancelsAnOverspentRunAndNothingElse(t *testing.T) {
 		if broken {
 			return nil, errors.New("connection refused")
 		}
-		list := []runspend.Record{{TraceID: traceID, TurnID: "1", Status: 200, InputTokens: 900, ToolCalls: 10},
-			{TraceID: traceID, TurnID: "2", Status: 200, InputTokens: 100, ToolCalls: 2},
+		list := []runspend.Record{{KeyAlias: "watcher", TraceID: traceID, TurnID: "1", Status: 200, InputTokens: 900, ToolCalls: 10},
+			{KeyAlias: "watcher", TraceID: traceID, TurnID: "2", Status: 200, InputTokens: 100, ToolCalls: 2},
 			// another run's calls count for nothing
 			{TraceID: "0123", TurnID: "3", Status: 200, InputTokens: 99999}}
 		if over {
-			list = append(list, runspend.Record{TraceID: traceID, TurnID: "5", Status: 200, ToolCalls: 10},
-				runspend.Record{TraceID: traceID, TurnID: "6", Status: 200, ToolCalls: 10})
+			list = append(list, runspend.Record{KeyAlias: "watcher", TraceID: traceID, TurnID: "5", Status: 200, ToolCalls: 10},
+				runspend.Record{KeyAlias: "watcher", TraceID: traceID, TurnID: "6", Status: 200, ToolCalls: 10})
 		}
 		return list, nil
 	}
@@ -298,6 +299,9 @@ func TestTheBackstopCancelsAnOverspentRunAndNothingElse(t *testing.T) {
 	<-started
 	r.sch.CheckSpend(context.Background())
 	r.sch.CheckSpend(context.Background())
+	if r.sch.UsageGap().IsZero() {
+		t.Fatal("a failed read left no gap")
+	}
 	if _, readable, errs := r.sch.UsageReads(); readable || errs != 2 {
 		t.Fatalf("readable %v, %d errors", readable, errs)
 	}
@@ -331,8 +335,8 @@ func TestAStoppedRunIsCancelledNotBudget(t *testing.T) {
 	u := &records{}
 	var traceID string
 	u.list = func(string) ([]runspend.Record, error) {
-		return []runspend.Record{{TraceID: traceID, TurnID: "1", InputTokens: 5000}, {TraceID: traceID, TurnID: "2", InputTokens: 5000},
-			{TraceID: traceID, TurnID: "3", InputTokens: 5000}}, nil
+		return []runspend.Record{{KeyAlias: "watcher", TraceID: traceID, TurnID: "1", InputTokens: 5000}, {KeyAlias: "watcher", TraceID: traceID, TurnID: "2", InputTokens: 5000},
+			{KeyAlias: "watcher", TraceID: traceID, TurnID: "3", InputTokens: 5000}}, nil
 	}
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
@@ -442,7 +446,7 @@ func TestARunMissingFromTheRecordsIsNotReadable(t *testing.T) {
 			if !found {
 				return nil, nil
 			}
-			return []runspend.Record{{GatewayTag: got, TurnID: "1", InputTokens: 5}}, nil
+			return []runspend.Record{{KeyAlias: "watcher", GatewayTag: got, TurnID: "1", InputTokens: 5}}, nil
 		}
 		run := runnertest.New(func(context.Context, runner.Session) (*runner.Result, error) {
 			return &runner.Result{Response: "ok", Usage: map[string]any{"input_tokens": 5}}, nil
@@ -451,6 +455,9 @@ func TestARunMissingFromTheRecordsIsNotReadable(t *testing.T) {
 			tweak: func(c *Config) { c.Usage = u }})
 		r.submit("run-1", defaultProfile)
 		r.tick()
+		if r.sch.UsageGap().IsZero() != found {
+			t.Fatalf("found %v: gap %v", found, r.sch.UsageGap())
+		}
 		if _, readable, _ := r.sch.UsageReads(); readable != found || tag == "" {
 			t.Errorf("found %v: readable %v, tag %q", found, readable, tag)
 		}
@@ -477,7 +484,7 @@ func TestAFailedReadDoesNotEndThePass(t *testing.T) {
 			}
 			var list []runspend.Record
 			for n := range 3 {
-				list = append(list, runspend.Record{TraceID: ids[tag], GatewayTag: tag, TurnID: fmt.Sprint(n), InputTokens: 1500})
+				list = append(list, runspend.Record{KeyAlias: "watcher", TraceID: ids[tag], GatewayTag: tag, TurnID: fmt.Sprint(n), InputTokens: 1500})
 			}
 			return list, nil
 		}
@@ -524,7 +531,7 @@ func TestABackstopCancelDuringAShutdownIsNotRetried(t *testing.T) {
 	u.list = func(tag string) ([]runspend.Record, error) {
 		var list []runspend.Record
 		for n := range 3 {
-			list = append(list, runspend.Record{TraceID: traceID, TurnID: fmt.Sprint(n), InputTokens: 1500})
+			list = append(list, runspend.Record{KeyAlias: "watcher", TraceID: traceID, TurnID: fmt.Sprint(n), InputTokens: 1500})
 		}
 		return list, nil
 	}
@@ -548,5 +555,58 @@ func TestABackstopCancelDuringAShutdownIsNotRetried(t *testing.T) {
 	j := r.job("run-1")
 	if j.State != store.StateFailed || j.FailureClass != store.FailureBudget || j.RetriedByRunID != "" || j.BudgetExhausted != "input_tokens" {
 		t.Fatalf("%s %s %q retried by %q", j.State, j.FailureClass, j.BudgetExhausted, j.RetriedByRunID)
+	}
+}
+
+// A run queued before the upgrade has no trace; without one it would get no token.
+func TestARunFromBeforeTheTraceColumnGetsATraceAndAToken(t *testing.T) {
+	var tokens []string
+	var sent string
+	run := runnertest.New(func(_ context.Context, s runner.Session) (*runner.Result, error) {
+		tokens, sent = s.RunTokens, s.Trace
+		return &runner.Result{Response: "ok"}, nil
+	})
+	r := newRig(t, rigOptions{runner: run, profiles: map[string]string{defaultProfile: budgeted},
+		tweak: func(c *Config) { c.Tokens = tokenSource(t) }})
+	r.submit("run-1", defaultProfile)
+	db, err := sql.Open("sqlite", r.path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE jobs SET trace_id = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, r.tickAsync(context.Background()), "the tick")
+	trace := r.job("run-1").TraceID
+	if len(trace) != 32 || !strings.Contains(sent, trace) || len(tokens) != 1 {
+		t.Fatalf("trace %q, sent %q, tokens %v", trace, sent, tokens)
+	}
+}
+
+type dropping struct {
+	records
+	count uint64
+}
+
+func (d *dropping) Dropped(context.Context) (uint64, error) { return d.count, nil }
+
+// Records the gateway dropped leave a gap the controller remembers, with no run to read.
+func TestDroppedRecordsLeaveAGap(t *testing.T) {
+	d := &dropping{}
+	r := newRig(t, rigOptions{tweak: func(c *Config) { c.Usage = d }})
+	r.sch.CheckSpend(context.Background())
+	if !r.sch.UsageGap().IsZero() {
+		t.Fatal("a gap with nothing dropped")
+	}
+	d.count = 3
+	r.sch.CheckSpend(context.Background())
+	first := r.sch.UsageGap()
+	r.sch.CheckSpend(context.Background())
+	if first.IsZero() || !r.sch.UsageGap().Equal(first) {
+		t.Fatalf("gap %v then %v", first, r.sch.UsageGap())
+	}
+	if n := strings.Count(strings.Join(r.log.all(), "\n"), "dropped 3 usage records"); n != 1 {
+		t.Fatalf("said %d times", n)
 	}
 }

@@ -71,10 +71,19 @@ func TestTheControllersReaderReadsTheGatewaysUsageRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spend = runspend.Sum(records, "0af7651916cd43dd8448eb211c80319c", "hnx/run-1")
+		// the tag alone counts for the alias that sent it, and for no other
+		for _, r := range records {
+			if other := runspend.Sum(records, "", "hnx/run-1", "another-alias"); other.Records != 0 {
+				t.Fatalf("a stranger's alias: %+v", other)
+			}
+			spend = runspend.Sum(records, "", "hnx/run-1", r.KeyAlias)
+		}
 	}
 	if spend.Records != 1 || spend.Total.InputTokens != 7 || spend.Total.OutputTokens != 3 || spend.Refused {
 		t.Fatalf("%+v", spend)
+	}
+	if n, err := reader.Dropped(context.Background()); n != 0 || err != nil {
+		t.Fatal(n, err)
 	}
 	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)

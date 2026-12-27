@@ -68,6 +68,7 @@ type rig struct {
 	sch    *Scheduler
 	cfg    Config
 	log    *logLines
+	path   string // the store's database
 }
 
 // rigOptions shape a rig. Profiles maps agent key to the profile body after its id, agent key and
@@ -88,7 +89,8 @@ const defaultProfile = "watcher"
 
 func newRig(t *testing.T, o rigOptions) *rig {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "orch.db"))
+	path := filepath.Join(t.TempDir(), "orch.db")
+	st, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +114,7 @@ func newRig(t *testing.T, o rigOptions) *rig {
 	if err := policy.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{t: t, st: st, policy: policy, pool: &countingPool{Pool: policy}, run: o.runner, log: &logLines{}}
+	r := &rig{t: t, path: path, st: st, policy: policy, pool: &countingPool{Pool: policy}, run: o.runner, log: &logLines{}}
 	r.cfg = Config{
 		Store:            st,
 		Pool:             r.pool,

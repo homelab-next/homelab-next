@@ -31,6 +31,8 @@ type Record struct {
 	TraceID       string  `json:"trace_id"`
 	TraceVerified bool    `json:"trace_verified"`
 	GatewayTag    string  `json:"gateway_tag"`
+	// KeyAlias is the alias of the gateway key that sent the call.
+	KeyAlias string `json:"key"`
 	// BudgetHeld: the refusal is only of calls in flight holding the rest, not a spent budget.
 	BudgetHeld bool `json:"budget_held"`
 }
@@ -42,7 +44,7 @@ type Spend struct {
 	Records int
 	// Refused: the gateway refused a verified call of the run because a budget is spent.
 	Refused bool
-	// WrapUp: the gateway has served the run in wrap-up, so it is enforcing the run's budget.
+	// WrapUp: the gateway has served a call of the run in wrap-up, which may pass a limit further.
 	WrapUp bool
 }
 
@@ -58,50 +60,85 @@ type Budgets struct {
 	InputTokens, OutputTokens int64
 	CostUSD                   *float64
 	ToolCalls                 *int64
+	// WrapUpCalls is how many tool calls wrap-up may make; nil is defaultWrapUpCalls.
+	WrapUpCalls *int64
 }
 
-// inFlight is how many replies past a limit Over allows. The gateway lets through one reply a
-// call in flight and nothing here says how many a run has, so it is taken to be two of the
-// largest.
-const inFlight = 2
+const (
+	// inFlight is how many replies past a limit Over allows. The gateway lets through one reply
+	// a call in flight and nothing here says how many a run has, so it is taken to be two of
+	// the largest, and never more than the limit again: the offending reply cannot buy itself
+	// any allowance.
+	inFlight = 2
+	// wrapReserve and defaultWrapUpCalls are the gateway's defaults: the tokens it keeps back
+	// for wrap-up (at most a quarter of a budget) and wrap-up's tool calls.
+	wrapReserve        = 4096
+	defaultWrapUpCalls = 2
+)
 
 // Over is the first budget s is past by more than the replies that can be in flight at once, ""
 // for none. It is the backstop behind the gateway, slower than it and never its replacement: a
-// run the gateway has in wrap-up is left to the gateway.
+// run the gateway has served in wrap-up gets wrap-up's worth on top, the reserve and as much
+// again for its turns (for tool calls, wrap-up's calls).
 func (s Spend) Over(b Budgets) string {
-	past := func(total, largest, limit int64) bool { return total-inFlight*largest > limit }
-	switch {
-	case s.WrapUp:
-		return ""
-	case b.InputTokens > 0 && past(s.Total.InputTokens, s.Largest.InputTokens, b.InputTokens):
+	tokens := func(total, largest, limit int64) bool {
+		spare := min(inFlight*largest, limit)
+		if s.WrapUp {
+			spare += spare + min(wrapReserve, limit/4)
+		}
+		return total-spare > limit
+	}
+	if b.InputTokens > 0 && tokens(s.Total.InputTokens, s.Largest.InputTokens, b.InputTokens) {
 		return "input_tokens"
-	case b.OutputTokens > 0 && past(s.Total.OutputTokens, s.Largest.OutputTokens, b.OutputTokens):
+	}
+	if b.OutputTokens > 0 && tokens(s.Total.OutputTokens, s.Largest.OutputTokens, b.OutputTokens) {
 		return "output_tokens"
-	case b.CostUSD != nil && s.Total.CostUSD-inFlight*s.Largest.CostUSD > *b.CostUSD+1e-9:
-		return "cost_usd"
-	case b.ToolCalls != nil && past(s.Total.ToolCalls, s.Largest.ToolCalls, *b.ToolCalls):
-		return "tool_calls"
+	}
+	if b.CostUSD != nil {
+		spare := min(inFlight*s.Largest.CostUSD, *b.CostUSD)
+		if s.WrapUp {
+			spare += spare + *b.CostUSD/4
+		}
+		if s.Total.CostUSD-spare > *b.CostUSD+1e-9 {
+			return "cost_usd"
+		}
+	}
+	if b.ToolCalls != nil {
+		spare := min(inFlight*s.Largest.ToolCalls, *b.ToolCalls)
+		if s.WrapUp {
+			calls := int64(defaultWrapUpCalls)
+			if b.WrapUpCalls != nil {
+				calls = *b.WrapUpCalls
+			}
+			spare += calls
+		}
+		if s.Total.ToolCalls-spare > *b.ToolCalls {
+			return "tool_calls"
+		}
 	}
 	return ""
 }
 
-// Sum adds up the run's records, each turn once: those of its gateway tag, which every call of
-// the run carries whatever the key, and those of its trace. Only a verified record of the trace
-// says the budget is refused.
-func Sum(records []Record, traceID, tag string) Spend {
+// Sum adds up the run's records, each turn once: the verified ones of its trace, and those of its
+// trace or gateway tag sent with the key alias, the profile's. Any key can write a tag or an
+// unverified trace, so without that alias nothing but a verified record counts. Only a verified
+// record says the budget is refused.
+func Sum(records []Record, traceID, tag, alias string) Spend {
 	var s Spend
 	seen := map[string]bool{}
 	for _, r := range records {
 		ofTrace := traceID != "" && r.TraceID == traceID
-		if (!ofTrace && (tag == "" || r.GatewayTag != tag)) || (r.TurnID != "" && seen[r.TurnID]) {
+		verified := ofTrace && r.TraceVerified
+		own := alias != "" && r.KeyAlias == alias && (ofTrace || (tag != "" && r.GatewayTag == tag))
+		if (!verified && !own) || (r.TurnID != "" && seen[r.TurnID]) {
 			continue
 		}
 		seen[r.TurnID] = true
 		s.Records++
-		if ofTrace && r.TraceVerified && !r.BudgetHeld && r.Status == http.StatusForbidden && r.ErrorCode == "run_budget_exhausted" {
+		if verified && !r.BudgetHeld && r.Status == http.StatusForbidden && r.ErrorCode == "run_budget_exhausted" {
 			s.Refused = true
 		}
-		s.WrapUp = s.WrapUp || (ofTrace && r.TraceVerified && r.BudgetPhase == "wrap-up")
+		s.WrapUp = s.WrapUp || (verified && r.BudgetPhase == "wrap-up")
 		s.Total.InputTokens += max(r.InputTokens, 0)
 		s.Total.OutputTokens += max(r.OutputTokens, 0)
 		s.Total.CostUSD += max(r.CostUSD, 0)
@@ -179,4 +216,24 @@ func (c *Client) Records(ctx context.Context, tag string, since, until time.Time
 	}
 	// what was not read is left out: the sum is then a lower bound, which cancels no run wrongly
 	return out, nil
+}
+
+// Dropped is the gateway's usage_records_dropped, the records it lost since it started.
+func (c *Client) Dropped(ctx context.Context) (uint64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/healthz", nil)
+	if err != nil {
+		return 0, errors.New("the health request cannot be built")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("read the gateway's health: %w: %w", ErrUnreachable, err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Dropped *uint64 `json:"usage_records_dropped"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) != nil || body.Dropped == nil {
+		return 0, fmt.Errorf("read the gateway's health: HTTP %d without usage_records_dropped", resp.StatusCode)
+	}
+	return *body.Dropped, nil
 }

@@ -494,6 +494,17 @@ func mintTrace(tx *sql.Tx, j *Job) error {
 	return nil
 }
 
+// EnsureTrace gives a run from before the trace column its trace, and returns the run's.
+func (s *Store) EnsureTrace(runID string) (string, error) {
+	id, err := trace.NewTraceID(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	var got string
+	err = s.db.QueryRow(`UPDATE jobs SET trace_id = COALESCE(NULLIF(trace_id, ''), ?) WHERE run_id = ? RETURNING trace_id`, id, runID).Scan(&got)
+	return got, err
+}
+
 // SetDeadline records when runID's budgeted runtime ends, in UTC.
 func (s *Store) SetDeadline(runID string, at time.Time) error {
 	at = at.UTC()

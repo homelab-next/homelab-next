@@ -33,6 +33,7 @@ from test_orchestration_role import (
     SECRETS,
     fake_binary,
     registry,
+    sha,
     tree_text,
     vars_for,
 )
@@ -706,6 +707,27 @@ def test_run_tokens_and_the_backstop_render_their_keys_as_the_units_credentials(
     assert r.returncode == 0, r.stdout + r.stderr
     assert sorted(p.name for p in etc.glob("run-*")) == ["run-token-K2.key"]
     assert "run-token-K1" not in (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+
+
+def test_a_rotated_out_run_key_stays_until_the_unit_is_up_without_it(tmp_path):
+    v = profile_vars(tmp_path, **run_key_vars("K1", "K2"))
+    r = run_role(tmp_path, ROLE, "main", v, env=run_key_env())
+    assert r.returncode == 0, r.stdout + r.stderr
+    refuses = Path(fake(tmp_path / "refuses-src", "import sys\nsys.exit(1)\n"))
+    broken = {
+        **v,
+        **run_key_vars("K2"),
+        "orchestration_binary": str(refuses),
+        "orchestration_binary_sha256": sha(refuses),
+    }
+    r = run_role(tmp_path, ROLE, "main", broken, env=run_key_env())
+    assert r.returncode != 0, r.stdout
+    # it got past the configuration: the incoming controller is what refused it
+    assert "Have the controller check" in r.stdout or "agents.yml" in r.stdout, r.stdout
+    # the unit and the configuration still name K1, so the next restart needs its file
+    etc = tmp_path / "etc" / "orchestration"
+    assert "run-token-K1" in (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+    assert (etc / "run-token-K1.key").read_text() == RUN_KEYS["K1"] + "\n"
 
 
 BAD_RUN = [
