@@ -132,6 +132,7 @@ def test_the_manifest_names_the_secrets_and_internet_egress_and_no_public_route(
         for n in (
             "admin-password", "admin-api-key", "mysql-password", "mysql-root-password",
             "redis-password", "encryption-key", "gpg-passphrase", "tls-cert", "tls-key",
+            "indicator-key", "lake-password",
         )
     ]  # fmt: skip
     assert [c["holder"] for c in manifest["credentials"] if c["holder"] == "granted"] == ["granted"]

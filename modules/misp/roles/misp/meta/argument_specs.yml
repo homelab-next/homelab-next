@@ -298,6 +298,130 @@ argument_specs:
         type: str
         description: The sha256 of that tarball.
         default: ''
+      misp_indicators_manage_accounts:
+        type: bool
+        description: Make the job's service group and user (false where the site makes them itself).
+        default: true
+      misp_indicators_enabled:
+        type: bool
+        description: "Install and arm the indicator job. Off by default."
+        default: false
+      misp_indicators_intel_url:
+        type: str
+        description: "The platform's https address."
+        default: ""
+      misp_indicators_lake_domain:
+        type: str
+        description: "The registry domain the lake endpoints resolve under."
+        default: ""
+      misp_indicators_lake_warehouse:
+        type: str
+        description: "The lake catalog's warehouse name."
+        default: ""
+      misp_indicators_lake_user:
+        type: str
+        description: "The lake login."
+        default: "misp-indicators"
+      misp_indicators_lake_query_id:
+        type: str
+        description: "The registry id of the lake query service."
+        default: "lake-query"
+      misp_indicators_lake_catalog_id:
+        type: str
+        description: "The registry id of the lake catalog."
+        default: "lake-catalog"
+      misp_indicators_key_ref:
+        type: str
+        description: "Secret name of the API key of a read-only platform account of its own."
+        default: "secret:misp/indicator-key"
+      misp_indicators_lake_login_ref:
+        type: str
+        description: "Secret name of the lake login password."
+        default: "secret:misp/lake-password"
+      misp_indicators_catalog_bearer_ref:
+        type: str
+        description: "Secret name of a catalog token (\"\" none)."
+        default: ""
+      misp_indicators_ca_ref:
+        type: str
+        description: "Secret name of the platform's CA certificate (\"\" the system's)."
+        default: ""
+      misp_indicators_lake_ca_ref:
+        type: str
+        description: "Secret name of the lake's CA certificate (\"\" the system's)."
+        default: ""
+      misp_indicators_declared_tlp:
+        type: str
+        description: "The TLP label of an indicator that carries none."
+        default: "red"
+      misp_indicators_honour_item_labels:
+        type: bool
+        description: "Keep a record's tag that is looser than the declared label (a person's decision)."
+        default: false
+      misp_indicators_full_walk_days:
+        type: int
+        description: "Days between walks from the start (0 never)."
+        default: 7
+      misp_indicators_max_second:
+        type: int
+        description: The most records of one time the job reads; more fails the run until it is raised.
+        default: 10000
+      misp_indicators_max_pages:
+        type: int
+        description: "Pages of 1000 records one run reads."
+        default: 200
+      misp_indicators_oncalendar:
+        type: str
+        description: "The timer's calendar expression, ending in UTC."
+        default: "*-*-* *:20:00 UTC"
+      misp_indicators_user:
+        type: str
+        description: "The service user."
+        default: "hnx-misp-indicators"
+      misp_indicators_group:
+        type: str
+        description: "The service group."
+        default: "hnx-misp-indicators"
+      misp_indicators_owner:
+        type: str
+        description: "Owner of installed files."
+        default: "root"
+      misp_indicators_root_group:
+        type: str
+        description: "Group of installed files."
+        default: "root"
+      misp_indicators_config_dir:
+        type: str
+        description: "Where the settings and credentials go."
+        default: "/etc/hnx-modules/misp-indicators"
+      misp_indicators_state_dir:
+        type: str
+        description: "Where the mark is kept."
+        default: "/var/lib/hnx-modules/misp/indicators"
+      misp_indicators_bin_dir:
+        type: str
+        description: "Where the script goes."
+        default: "/usr/local/libexec/homelabnext"
+      misp_indicators_python:
+        type: str
+        description: "The runtime release's python."
+        default: "/opt/hnx/current/bin/python"
+      misp_indicators_unit_dir:
+        type: str
+        description: "The systemd unit directory."
+        default: "/etc/systemd/system"
+      misp_indicators_last_run_dir:
+        type: str
+        description: "The shared last-run record directory."
+        default: "/var/lib/homelabnext/last-run"
+      misp_indicators_last_run_group:
+        type: str
+        description: "Its group."
+        default: "root"
+      misp_indicators_last_run_writer:
+        type: str
+        description: "The shared last-run writer."
+        default: "/usr/local/libexec/homelabnext/hnx-last-run"
   health:
     short_description: Fail unless every container is healthy, the port answers, an open API is refused,
       every account's key is accepted at the pinned version, every worker runs and the database holds

@@ -64,7 +64,9 @@ STATIC_HOSTING = "cap:static-hosting"
 #: the slots through which data leaves its store, as docs/modules.md "Egress points" lists them
 #: (ADR-0033 decision 13): a slot the registry flags ``egress`` must be one of these, each applying
 #: the shared check (homelabnext.tlp_egress); a module reaching any other egress slot is refused
-EGRESS_SLOTS = frozenset({"static-hosting", "notify", "events", "backup", "records", "cases"})
+EGRESS_SLOTS = frozenset(
+    {"static-hosting", "notify", "events", "backup", "records", "cases", "ioc-enrichment"}
+)
 
 
 def us(mid: str) -> str:
