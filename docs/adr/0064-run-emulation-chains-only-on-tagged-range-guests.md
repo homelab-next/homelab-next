@@ -42,8 +42,11 @@ loaded, and a finding caused by an exercise must not read as a real one.
    list are refused. One run at a time, a step and a time limit, cleanup at the end.
 5. **A person starts a run.** Nothing schedules one in this release.
 6. **Each step gets one verdict**, by a pure function of the run record and the lake: `not_run`,
-   `not_yet` (findings not yet up to the window), `blind` (the host sent nothing), `caught` (a
-   finding names the technique, exact or related), `seen_other`, `missed`.
+   `not_yet` (`settle_minutes` have not passed since the window's end), `blind` (not measured, with
+   the reason: the host sent nothing in the window or after it, the step did not finish, only
+   another form of the host's name has a finding or events, or a finding cannot be told apart from
+   a later step's), `caught` (a finding names the technique, exact or related), `seen_other`,
+   `missed`.
 7. **Results are rows in `purple.exercise_run` and `purple.exercise_step`** with `kind: exercise`,
    `red`. Exercise results are counted on their own and never added to live detection counts.
 8. **A range target is never risk-scored.** The risk scorer lists it as `exercise-target`, with no

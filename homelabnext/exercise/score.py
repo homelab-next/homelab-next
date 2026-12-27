@@ -10,13 +10,16 @@ that reaches its row limit raises (a shorter answer would be silently wrong).
 The verdict of a step.  Its window is ``[started_at, finished_at + grace]`` on the step's target
 host; a finding up to ``clock_slack_s`` before the start counts too (clocks differ).  Every finding
 counts for exactly one step: of the steps whose window covers it, one that names its technique
-exactly, else one of the same parent technique, else any; of several, the latest started.  Only
+exactly, else one of the same parent technique, else any; of several, the latest started.  A hit under
+the exact name stands; another form of the name is then only a note.  An IP address has no other
+forms.  Only
 ``caught``, ``seen_other`` and ``missed`` are measurements; the rest say why there is none.
 
 ``not_run``    Caldera says the step did not execute.  Never a miss.
-``blind``      the lab could not measure: the step did not finish; the lake has the host under
-               another form of its name; the host sent nothing in the window; or it sent nothing
-               after the window, so a late finding cannot be ruled out.
+``blind``      the lab could not measure: the step did not finish; the host sent nothing in the
+               window, or nothing after it, so a late finding cannot be ruled out; the only
+               finding, or the only events, are under another form of the host's name; or an
+               equal finding went to a later step and the two cannot be told apart.
 ``not_yet``    less than ``settle_minutes`` have passed since the window's end: score again later.
 ``caught``     a finding of the step names its technique (``basis`` ``exact``, or ``related``).
 ``seen_other`` findings of the step, none naming the technique.
@@ -25,6 +28,7 @@ exactly, else one of the same parent technique, else any; of several, the latest
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -53,7 +57,7 @@ __all__ = [
     "step_windows",
 ]
 
-SCORER_VERSION = "2"
+SCORER_VERSION = "3"
 DEFAULT_GRACE = timedelta(minutes=10)
 DEFAULT_SLACK = timedelta(seconds=5)
 DEFAULT_SETTLE = timedelta(minutes=30)
@@ -80,12 +84,23 @@ def _host(name: str) -> str:
     return str(name).strip().lower()
 
 
+def _is_address(name: str) -> bool:
+    try:
+        ipaddress.ip_address(_host(name))
+    except ValueError:
+        return False
+    return True
+
+
 def _short(name: str) -> str:
     return _host(name).partition(".")[0]
 
 
 def _other_form(name: str, target: str, targets: set[str]) -> bool:
-    """``name`` is a dotted or short form of ``target`` and no target of the run itself."""
+    """``name`` is a dotted or short form of ``target`` and no target of the run itself.  An
+    address has no other forms."""
+    if _is_address(name) or _is_address(target):
+        return False
     return _host(name) not in targets and _short(name) == _short(target)
 
 
@@ -126,7 +141,7 @@ class Findings:
 class Telemetry:
     """Raw events from a step's target: ``(host, step_no)`` to a count inside the window
     (``counts``) and after its end (``after``); a pair that is absent is zero.  ``others`` holds,
-    per step number, other forms of the target's name that sent events in or after the window."""
+    per step number, other forms of the target's name that sent events inside the window."""
 
     counts: Mapping[tuple[str, int], int] = field(default_factory=dict)
     after: Mapping[tuple[str, int], int] = field(default_factory=dict)
@@ -149,7 +164,7 @@ class StepVerdict:
     detection_ids: tuple[str, ...] = ()
     finding_uids: tuple[str, ...] = ()
     seconds_to_finding: float | None = None
-    reason: str = ""  # why a step is not measured
+    reason: str = ""  # why a step is not measured, or a note on a measured one
 
 
 @dataclass(frozen=True)
@@ -183,14 +198,16 @@ def step_windows(
 
 def _assign(
     record: RunRecord, findings: Findings, grace: timedelta, slack: timedelta
-) -> dict[int, list[Finding]]:
-    """Each finding to exactly one step (the module's rule).  A step that did not finish still
+) -> tuple[dict[int, list[Finding]], dict[int, int]]:
+    """Each finding to exactly one step (the module's rule), and for each step that lost an
+    equal-rank finding to a later step, that step's number.  A step that did not finish still
     takes its own findings, up to ``grace`` after its start, so they reach no other step."""
     spans = []
     for s in record.steps:
         if s.exec_status != EXEC_NOT_RUN and s.started_at is not None:
             spans.append((s, s.started_at, (s.finished_at or s.started_at) + grace))
     out: dict[int, list[Finding]] = {}
+    lost: dict[int, int] = {}
     for f in findings.rows:
         covering = []
         for s, start, end in spans:
@@ -205,8 +222,12 @@ def _assign(
             # a step that had started outranks one reached only through the clock tolerance
             covering.append((rank, start <= f.time, start, s.step_no))
         if covering:
-            out.setdefault(max(covering)[-1], []).append(f)
-    return out
+            rank, _, start, winner = max(covering)
+            out.setdefault(winner, []).append(f)
+            for other in covering:
+                if other[0] == rank and (other[2], other[3]) < (start, winner):
+                    lost[other[3]] = winner
+    return out, lost
 
 
 def _verdict(
@@ -214,9 +235,14 @@ def _verdict(
     window: tuple[datetime, datetime] | None,
     hits: list[Finding],
     telemetry: Telemetry,
-    others: list[str],
+    named: set[str],
+    sending: set[str],
+    lost_to: int | None,
     due: datetime | None,
 ) -> StepVerdict:
+    """``named`` and ``sending``: other forms of the target's name with a finding, or a raw
+    event, inside the window."""
+
     def done(
         verdict: str, basis: str = "", found: list[Finding] | None = None, reason: str = ""
     ) -> StepVerdict:
@@ -238,31 +264,45 @@ def _verdict(
         if step.exec_status != EXEC_NOT_RUN and step.started_at is not None:
             return done("blind", reason="the step was collected and did not finish")
         return done("not_run")
-    if others:
-        return done(
-            "blind",
-            reason=f"the lake also has {', '.join(others[:5])}: another form of the target's name "
-            f"{step.target}; make the guest's name and the sensor's name agree",
-        )
+    others = sorted(named | sending)
+    note = (
+        f"the lake also has {', '.join(others[:5])}: another form of the target's name "
+        f"{step.target}; make the guest's name and the sensor's name agree"
+        if others
+        else ""
+    )
     if due is not None:
         return done("not_yet", reason=f"score again after {due:%Y-%m-%d %H:%M} UTC")
     technique = _technique(step.technique)
     exact = [f for f in hits if technique in f.techniques]
     if exact:
-        return done("caught", "exact", exact)
+        return done("caught", "exact", exact, note)
     related = [f for f in hits if any(_parent(t) == _parent(technique) for t in f.techniques)]
     if related:
-        return done("caught", "related", related)
+        return done("caught", "related", related, note)
     if hits:
-        return done("seen_other", "", hits)
-    if telemetry.events(step.target, step.step_no) <= 0:
+        return done("seen_other", "", hits, note)
+    silent = telemetry.events(step.target, step.step_no) <= 0
+    if named or (silent and sending):  # what is under the other name may be this step's
+        return done("blind", reason=note)
+    if silent:
         return done("blind", reason=SILENT)
+
+    def noted(verdict: str, reason: str = "") -> StepVerdict:
+        return done(verdict, reason="; ".join(x for x in (reason, note) if x))
+
     if telemetry.later(step.target, step.step_no) <= 0:
-        return done(
+        return noted(
             "blind",
-            reason="the host sent nothing after the window, so a late finding cannot be ruled out",
+            "the host sent nothing after the window, so a late finding cannot be ruled out; "
+            "a person can rule it (hnx exercise rule), for example when the machine was "
+            "switched off",
         )
-    return done("missed")
+    if lost_to is not None:
+        return noted(
+            "blind", f"the finding between step {lost_to} and this one cannot be told apart"
+        )
+    return noted("missed")
 
 
 def score(
@@ -278,23 +318,29 @@ def score(
 ) -> ScoreResult:
     """The verdict of every step of ``record`` as of ``now``.  Pure."""
     windows = step_windows(record, grace)
-    hits = _assign(record, findings, grace, slack)
+    hits, lost = _assign(record, findings, grace, slack)
     targets = {_host(s.target) for s in record.steps}
     now = _utc(now)
     steps = []
     for s in record.steps:
         window = windows.get(s.step_no)
-        others: set[str] = set(telemetry.others.get(s.step_no, ()))
+        named: set[str] = set()
         due = None  # set while the step's window has not settled
         if window is not None:
             start, end = window
-            others |= {
+            named = {
                 _host(f.host)
                 for f in findings.rows
                 if start - slack <= f.time <= end and _other_form(f.host, s.target, targets)
             }
             due = end + settle if now < end + settle else None
-        steps.append(_verdict(s, window, hits.get(s.step_no, []), telemetry, sorted(others), due))
+        sending = set(telemetry.others.get(s.step_no, ()))
+        steps.append(
+            _verdict(
+                s, window, hits.get(s.step_no, []), telemetry,
+                named, sending, lost.get(s.step_no), due,
+            )
+        )  # fmt: skip
     return ScoreResult(record.run_id, scorer_version, tuple(steps))
 
 
@@ -353,7 +399,7 @@ def _host_in(expr: str, hosts: list[str]) -> tuple[str, dict[str, str]]:
     """The hosts by name, and every other form of them: the short name and ``short.anything``."""
     names = {f"h{i}": h for i, h in enumerate(hosts)}
     conds = [f"lower({expr}) IN ({', '.join(':' + n for n in names)})"]
-    for i, short in enumerate(sorted({_short(h) for h in hosts})):
+    for i, short in enumerate(sorted({_short(h) for h in hosts if not _is_address(h)})):
         names[f"d{i}"], names[f"p{i}"] = short, f"{short}."
         conds.append(f"lower({expr}) = :d{i}")
         conds.append(f"substr(lower({expr}), 1, {len(short) + 1}) = :p{i}")
@@ -491,7 +537,7 @@ def read_telemetry(run: Runner, lake: Any, cfg: ReadConfig, record: RunRecord) -
             inside, later = int(r.get(f"c{n}") or 0), int(r.get(f"a{n}") or 0)
             if name == _host(s.target):
                 counts[(name, n)], after[(name, n)] = inside, later
-            elif (inside or later) and _other_form(name, s.target, targets):
+            elif inside and _other_form(name, s.target, targets):
                 others.setdefault(n, []).append(name)
     return Telemetry(counts, after, {n: tuple(v) for n, v in others.items()})
 

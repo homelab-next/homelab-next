@@ -205,7 +205,7 @@ settle_minutes: 30        # how long after the window before a step is judged
 ```
 
 ```
-run 20260301T120000Z-ab12cd34, chain range-basics, scorer 1
+run 20260301T120000Z-ab12cd34, chain range-basics, scorer 3
 step technique  target          verdict    basis   detections
 1    T1033      range-a         caught     exact   det:example-current-user
 2    T1057      range-a         missed
@@ -218,14 +218,19 @@ step technique  target          verdict    basis   detections
 | `caught` | a finding named the technique (`exact`, or `related`: the same parent technique) |
 | `seen_other` | the host alerted, but nothing named the technique |
 | `missed` | the host was sending, also after the window, and nothing alerted |
-| `blind` | not measured, with the reason: the host sent nothing in the window or after it, the step did not finish, or the lake has the host under another form of its name |
+| `blind` | not measured, with the reason: the host sent nothing in the window or after it (a person can rule it, for example when the machine was switched off), the step did not finish, only another form of the host's name has a finding or events, or a finding cannot be told apart from a later step's |
 | `not_yet` | `settle_minutes` have not passed since the window's end: score again later |
 | `not_run` | the step did not run |
 
 Only `caught`, `seen_other` and `missed` are measurements. Every finding counts for one step: of
 the steps whose window covers it, the one naming its technique (exactly, else the same parent),
-else any; of several, the latest started. The guest's name and the sensor's name must be the same
-(case aside): `range-a` and `range-a.example.com` are not.
+else any; of several, the latest started. An earlier step that lost a finding it matched as well,
+and has none of its own, is `blind`, not `missed`.
+
+Make the guest's name and the sensor's name the same (case aside): `range-a` and
+`range-a.example.com` are not. A finding under the exact name stands, and the other form is only
+noted. Without one, a finding under the other form makes the step `blind`, and so do raw events
+under the other form when the exact name sent none. An IP address has no other forms.
 
 The rows go to `purple.exercise_run` and `purple.exercise_step` (`kind: exercise`, TLP red), apart
 from the live tables. Scoring a run again replaces its rows, but never turns `caught`,
@@ -260,8 +265,14 @@ With no process event of the step in `soc.process_activity`, the proposal is a t
 Otherwise the folder holds a draft Sigma rule, must-fire fixtures (the step's events) and
 must-not-fire fixtures (the earlier events of the host that the rule also matches, secrets
 replaced by `REDACTED`; one made-up event when none does), and `proposal.md` says whether lint and the
-fixture runner passed. The draft matches only what the drill ran. It is loaded nowhere: a person
-moves it into a detection root. The fixtures are lab data; read them before publishing anything.
+fixture runner passed. The draft is tested against the events as the lake holds them; if it would
+not match them (a command over 1000 characters, or with a newline, tab or control character), no
+rule is drafted and `proposal.md` says why. The draft matches only what the drill ran. It is
+loaded nowhere: a person moves it into a detection root.
+
+`proposal.md`, the rule and the must-fire fixtures hold the command as it ran, secrets included.
+The folder is owner-only (0700, files 0600). Redaction covers the must-not-fire fixtures only and
+cannot know every form of a secret: read every file before publishing any of it.
 
 The exercise's own findings are real findings in `soc.detection_finding`: counts read from that
 table still include them.

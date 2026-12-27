@@ -431,10 +431,10 @@ def both(rec, *rows):
 @pytest.mark.parametrize(
     ("first", "second", "at", "names", "want"),
     [
-        ("T1083", "T1083", 150, "T1083", ["missed", "caught"]),
+        ("T1083", "T1083", 150, "T1083", ["blind", "caught"]),  # cannot be told apart
         ("T1033", "T1057", 150, "T1057", ["missed", "caught"]),
         ("T1033", "T1057", 150, "T1033", ["caught", "missed"]),  # late, after step 2 began
-        ("T1033", "T1057", 150, "T1059", ["missed", "seen_other"]),
+        ("T1033", "T1057", 150, "T1059", ["blind", "seen_other"]),
         ("T1552.003", "T1057", 150, "T1552.004", ["caught", "missed"]),
         ("T1033", "T1057", 117, "T1033", ["caught", "missed"]),  # in step 2's tolerance only
         ("T1033", "T1057", 117, "T1057", ["missed", "caught"]),
@@ -466,21 +466,74 @@ def test_a_step_that_did_not_finish_is_not_measured_and_keeps_its_findings():
 
 
 # ----------------------------------------------------------------------------- other forms of a name
-@pytest.mark.parametrize(
-    ("target", "sent"),
-    [("range-a", "Range-A.example.com"), ("range-a.example.com", "range-a")],
-)
-@pytest.mark.parametrize("where", ["finding", "event"])
-def test_another_form_of_the_name_is_not_measured_and_is_named(rig, target, sent, where):
+def test_an_earlier_step_that_lost_an_equal_finding_says_to_which_step():
+    rec = two_steps("T1083", "T1083")
+    res = score(
+        rec,
+        Findings((finding(at=150, techs=("T1083",)),)),
+        Telemetry({(HOST, 1): 1, (HOST, 2): 1}, {(HOST, 1): 1, (HOST, 2): 1}),
+        now=NOW,
+    )
+    assert "step 2" in res.steps[0].reason and "told apart" in res.steps[0].reason
+    both_seen = (finding("a", 30, ("T1083",)), finding("b", 150, ("T1083",)))
+    assert both(rec, *both_seen) == ["caught", "caught"]
+
+
+def test_blind_after_a_silent_end_says_a_person_can_rule_it():
+    assert "a person can rule it" in verdict(run_of(step()), later=0).reason
+
+
+NAMES = [("range-a", "Range-A.example.com"), ("range-a.example.com", "range-a")]
+
+
+def named(rig, target, *, sending, other_finding=None, other_raw=False, own_finding=False):
     rec = run_of(step(target=target), targets=(target,))
-    rig.add_event(target, T0 + 30 * S)
+    if sending:
+        rig.add_event(target, T0 + 30 * S)
     rig.add_event(target, T0 + 9000 * S)
-    if where == "finding":
-        rig.add_finding(finding(at=30, host=sent))
-    else:
-        rig.add_event(sent, T0 + 30 * S)
-    v = score(rec, *read_both(rig, rec), now=NOW).steps[0]
+    if other_finding:
+        rig.add_finding(finding("other", at=30, host=other_finding))
+    if other_raw:
+        rig.add_event(other_raw, T0 + 30 * S)
+    if own_finding:
+        rig.add_finding(finding("own", at=40, host=target))
+    return score(rec, *read_both(rig, rec), now=NOW).steps[0]
+
+
+@pytest.mark.parametrize(("target", "sent"), NAMES)
+def test_a_hit_under_the_exact_name_stands_and_the_other_name_is_a_note(rig, target, sent):
+    v = named(rig, target, sending=False, other_finding=sent, other_raw=sent, own_finding=True)
+    assert v.verdict == "caught" and sent.lower() in v.reason
+
+
+@pytest.mark.parametrize(("target", "sent"), NAMES)
+def test_a_finding_under_another_form_of_the_name_is_blind(rig, target, sent):
+    v = named(rig, target, sending=True, other_finding=sent)
     assert v.verdict == "blind" and sent.lower() in v.reason
+
+
+@pytest.mark.parametrize(("target", "sent"), NAMES)
+def test_raw_events_only_under_another_form_of_the_name_are_blind(rig, target, sent):
+    v = named(rig, target, sending=False, other_raw=sent)
+    assert v.verdict == "blind" and sent.lower() in v.reason
+
+
+@pytest.mark.parametrize(("target", "sent"), NAMES)
+def test_raw_events_under_both_names_are_measured_with_a_note(rig, target, sent):
+    v = named(rig, target, sending=True, other_raw=sent)
+    assert v.verdict == "missed" and sent.lower() in v.reason
+
+
+ADDRESSES = ("192.0.2.10", "192.0.2.11")  # no-raw-endpoint: allow documentation-range addresses
+
+
+@pytest.mark.parametrize(
+    ("target", "neighbour"),
+    [ADDRESSES, (ADDRESSES[0], "192"), ("2001:db8::1", "2001:db8::1.example.com")],
+)
+def test_an_address_has_no_other_forms(rig, target, neighbour):
+    v = named(rig, target, sending=False, other_finding=neighbour, other_raw=neighbour)
+    assert v.verdict == "blind" and v.reason == score_mod.SILENT
 
 
 def test_a_longer_name_that_only_starts_alike_is_another_host(rig):

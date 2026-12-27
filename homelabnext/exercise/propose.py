@@ -3,7 +3,7 @@
 
 ``hnx exercise propose`` scores the run again from the lake (nothing is written there) and, for
 each step that is ``missed`` or ``blind`` (a person's ruling, when there is one, decides), writes
-one folder:
+one folder, owner-only (0700, files 0600):
 
 ``proposal.md``                what was found, and what to do
 ``sigma/<tactic>/<slug>.yml``  a DRAFT rule, only when the lake holds process events of the step
@@ -19,9 +19,13 @@ repository's own lint and fixture runner and the result is written into ``propos
 folder is a detection root of its own: nothing here talks to a SIEM, and a rule reaches an engine
 only by a person adding it to a detection root and passing that lane's gates.
 
-The events are lab data: read a fixture before it goes anywhere public.  Their text is bounded,
-stripped of control characters and written only through YAML and JSON writers; it is matched here,
-in memory, and never made part of a query.
+A draft is tested against the events as the lake holds them: one that would not match the real
+event (the command had to be cut or cleaned) is not written.
+
+The events are lab data.  ``proposal.md``, the rule and the must-fire fixtures hold the command as
+it ran (the rule and its test need it); only the must-not-fire fixtures are redacted.  Text that is
+written is bounded, stripped of control characters and written only through YAML and JSON writers;
+it is matched here, in memory, and never made part of a query.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -56,15 +60,23 @@ MAX_EARLIER = 200  # the newest earlier events of the host kept as must-not-fire
 MAX_TEXT = 1000
 _SHELLS = ("sh", "bash", "dash", "zsh")
 _TACTIC = re.compile(r"[a-z]+(-[a-z]+)*\Z")
-#: after the shared credential list: password-like options, ``-u name:``, long hex and base64 words
-_HIDE = (
-    re.compile(r"(?i)(--?[\w-]*(?:pass|pwd|token|secret|auth|key)[\w-]*(?:=|\s+))[^\s'\"]+"),
-    re.compile(r"""(\s(?:-u|--user)[\s=]*[^\s:'"+%-][^\s:'"%]*:)[^\s'"]+"""),
-    re.compile(r"(://)[^/\s@'\"]*:[^/\s@'\"]*(?=@)"),
-    re.compile(r"()\b[0-9a-fA-F]{32,}\b"),
-    re.compile(
-        r"()(?<![\w+/.-])(?=[\w+/-]*\d)(?=[\w+/-]*[a-z])(?=[\w+/-]*[A-Z])[\w+][\w+/-]{23,}={0,2}"
-    ),
+#: after the shared credential list: password-like options, the password options of the usual
+#: programs, ``-u name:``, ``-U name%``, a URL's user part, long hex and base64 words
+_VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s'"]+)"""
+_USER = r"""(?:-[A-Za-z]*[uU]|--user)[\s=]*"""
+_HIDE = tuple(
+    re.compile(p)
+    for p in (
+        r"(?i)(--?[\w-]*(?:pass|pwd|token|secret|auth|key)[\w-]*(?:=|\s+))" + _VALUE,
+        r"(\b(?:mysql|mariadb|mysqldump)\b[^;|&\n]*?\s-p)" + _VALUE,
+        r"(\bsshpass\b[^;|&\n]*?\s-p\s*)" + _VALUE,
+        r"(\bredis-cli\b[^;|&\n]*?\s-a\s*)" + _VALUE,
+        rf"""(\s{_USER}(["'])[^\s:%'"]+[:%])(?:(?!\2).)+""",
+        rf"""(\s{_USER}[^\s:'"+%-][^\s:'"%]*[:%])""" + _VALUE,
+        r"""(://)[^/\s'"]+(?=@)""",
+        r"()\b[0-9a-fA-F]{32,}\b",
+        r"()(?<![\w+/.-])(?=[\w+/-]*\d)(?=[\w+/-]*[a-z])(?=[\w+/-]*[A-Z])[\w+][\w+/-]{23,}={0,2}",
+    )
 )
 #: what stays silent when no earlier event of the host matches the rule
 _MADE_UP = {"process": {"executable": "/usr/bin/true", "command_line": "true"}}
@@ -104,13 +116,29 @@ def redact(text: str) -> str:
     return text
 
 
-def _event(row: Mapping[str, Any]) -> dict[str, Any]:
-    name = results.clean(row.get("path") or row.get("name") or "", MAX_TEXT)
-    process: dict[str, Any] = {"command_line": results.clean(row.get("cmd") or "", MAX_TEXT)}
+def _raw(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A process row as an event, its text untouched: what a rule is tested against."""
+    name = str(row.get("path") or row.get("name") or "")
+    process: dict[str, Any] = {"command_line": str(row.get("cmd") or "")}
     if name:
         process["executable"] = name
     if row.get("parent"):
-        process["parent"] = {"executable": results.clean(row["parent"], MAX_TEXT)}
+        process["parent"] = {"executable": str(row["parent"])}
+    return {"process": process}
+
+
+def _event(raw: Mapping[str, Any], change: Callable[[str], str] = str) -> dict[str, Any]:
+    """A raw event as it is written: ``change`` applied to each text, then cleaned and bounded."""
+
+    def text(value: str) -> str:
+        return results.clean(change(value), MAX_TEXT)
+
+    process = dict(raw["process"])
+    for key in ("command_line", "executable"):
+        if key in process:
+            process[key] = text(process[key])
+    if "parent" in process:
+        process["parent"] = {"executable": text(process["parent"]["executable"])}
     return {"process": process}
 
 
@@ -171,8 +199,16 @@ def draft_rule(
     return tactic, slug, yaml.safe_dump(rule, sort_keys=False, width=100)
 
 
+def _folder(path: Path) -> None:
+    """Make ``path`` and what is missing above it, each owner-only."""
+    if not path.is_dir():
+        _folder(path.parent)
+        path.mkdir(mode=0o700)
+        path.chmod(0o700)
+
+
 def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _folder(path.parent)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(text)
@@ -189,14 +225,6 @@ def _fixtures(root: Path, slug: str, kind: str, what: str, events: Sequence[Mapp
         _write(root / "fixtures" / slug / kind / f"{i:03}.json", json.dumps(doc, indent=2) + "\n")
 
 
-def _hidden(event: Mapping[str, Any]) -> dict[str, Any]:
-    process = dict(event["process"])
-    process["command_line"] = redact(process["command_line"])
-    if "parent" in process:
-        process["parent"] = {"executable": redact(process["parent"]["executable"])}
-    return {"process": process}
-
-
 def write_proposal(
     root: Path,
     record: RunRecord,
@@ -204,8 +232,10 @@ def write_proposal(
     verdict: str,
     matched: Sequence[Mapping[str, Any]],
     earlier: Sequence[Mapping[str, Any]],
+    ruling: Mapping[str, Any] | None = None,
 ) -> str:
-    """Write one step's folder; returns one line about it."""
+    """Write one step's folder; returns one line about it.  ``matched`` and ``earlier`` are raw
+    events."""
     host = results.clean(step.target, 253)
     text = [
         f"# Exercise run {record.run_id}, step {step.step_no}: {step.technique} {verdict}",
@@ -214,14 +244,39 @@ def write_proposal(
         "",
         f"    {results.clean(step.command, MAX_TEXT)}",
         "",
+        "Owner-only folder. This file, the rule under sigma/ and fixtures/*/must_fire/ hold the "
+        "command as it ran, secrets included.",
+        "",
     ]
-    root.mkdir(parents=True, mode=0o700)
-    if not matched:
-        why = (
-            "the host sent no raw event in the step's window"
-            if verdict == "blind"
-            else "no process event of this step is in soc.process_activity"
+    said = ""
+    if ruling:
+        said = (
+            f"ruled {verdict} by {results.clean(ruling['ruled_by'], 100)}: "
+            f"{results.clean(ruling['reason'], 500)}"
         )
+        text += [f"A person {said}", ""]
+    _folder(root.parent)
+    root.mkdir(mode=0o700)
+    root.chmod(0o700)
+    tactic, slug, rule, loaded = "", "", "", None
+    if matched:
+        tactic, slug, rule = draft_rule(record, step, [_event(e) for e in matched])
+        loaded = load_rule(Path(f"{slug}.yml"), rule)
+        if not all(rule_matches(loaded, dict(e), _MAPPING["fields"]) for e in matched):
+            text += [
+                "## No rule drafted",
+                "",
+                "A rule made from this step's events would not match them as the lake holds them: "
+                f"the command is over {MAX_TEXT} characters, holds a newline, tab or control "
+                "character, or a backslash that a rule reads differently. Write the rule by hand "
+                "from the events in soc.process_activity.",
+            ]
+            _write(root / "proposal.md", "\n".join(text) + "\n")
+            return "no rule drafted: it would not match the real event"
+    if loaded is None:
+        why = "no process event of this step is in soc.process_activity"
+        if verdict == "blind":
+            why = said or SILENT
         text += [
             "## Telemetry fix",
             "",
@@ -230,13 +285,12 @@ def write_proposal(
         ]
         _write(root / "proposal.md", "\n".join(text) + "\n")
         return "telemetry fix"
-    tactic, slug, rule = draft_rule(record, step, matched)
     _write(root / "sigma" / tactic / f"{slug}.yml", rule)
     _write(root / "mappings" / "generic.yml", yaml.safe_dump(_MAPPING))
-    loaded = load_rule(Path(f"{slug}.yml"), rule)
-    noisy = [e for e in earlier if rule_matches(loaded, e, _MAPPING["fields"])]
-    _fixtures(root, slug, "must_fire", "a process event of the drill step", matched)
-    quiet = [_hidden(e) for e in noisy[:MAX_MATCHES]]
+    noisy = [e for e in earlier if rule_matches(loaded, dict(e), _MAPPING["fields"])]
+    fire = [_event(e) for e in matched]
+    _fixtures(root, slug, "must_fire", "a process event of the drill step", fire)
+    quiet = [_event(e, redact) for e in noisy[:MAX_MATCHES]]
     what = "an earlier process event of the host that the rule matches"
     if not quiet:
         quiet, what = [_MADE_UP], "a made-up event: no earlier one of the host matches the rule"
@@ -294,26 +348,27 @@ def propose_command(args: argparse.Namespace, *, clock: Callable[[], datetime] =
             if not (verdict == "missed" or silent) or v.step_no not in windows:
                 continue
             start, end = windows[v.step_no]
+            start -= settings.read.slack  # the same tolerance as the scoring
             matched, earlier = [], []
             if verdict == "missed":
                 rows = _read_events(lake, settings, step.target, start, end, newest=False)
                 hits = [r for r in rows if of_step(str(r.get("cmd") or ""), step.command)]
-                matched = [_event(r) for r in hits[:MAX_MATCHES]]
+                matched = [_raw(r) for r in hits[:MAX_MATCHES]]
             if matched:
-                before = record.started_at
+                before = record.started_at - settings.read.slack - timedelta(microseconds=1)
                 rows = _read_events(
                     lake, settings, step.target, before - settings.earlier, before, newest=True
                 )
-                earlier = [_event(r) for r in rows if r.get("cmd")]
-            work.append((step, verdict, matched, earlier))
+                earlier = [_raw(r) for r in rows if r.get("cmd")]
+            work.append((step, verdict, matched, earlier, ruled))
     except results.ERRORS as exc:
         return results.failed(exc)
     for line in unmeasured:
         print(line)
-    for step, verdict, matched, earlier in work:
+    for step, verdict, matched, earlier, ruled in work:
         root = Path(args.out) / f"{record.run_id}-step{step.step_no}"
         try:
-            line = write_proposal(root, record, step, verdict, matched, earlier)
+            line = write_proposal(root, record, step, verdict, matched, earlier, ruled)
         except FileExistsError:
             line = "already there, left as it is"
         except OSError as exc:

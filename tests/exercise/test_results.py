@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
@@ -394,3 +395,75 @@ def test_redact(line):
 def test_redact_leaves_an_ordinary_line():
     for line in ("ps aux", "ls /usr/lib/x86_64-linux-gnu/security", "date -u +%Y-%m-%dT%H:%M:%SZ"):
         assert propose.redact(line) == line
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["printf 'a\\nb'\nps", "printf\ta", "printf \x07", "printf " + "a" * 1200],
+    ids=["newline", "tab", "control", "long"],
+)
+def test_no_rule_is_drafted_that_would_not_match_the_real_event(world, capsys, command):
+    rec = json.loads(world.record.read_text())
+    rec["steps"][1]["command"] = command
+    world.record.write_text(json.dumps(rec))
+    world.lake.process(1205, command)
+    world.score()
+    assert world.propose() == 0
+    assert "no rule drafted" in capsys.readouterr().out
+    root = world.tmp / "out/run-1-step2"
+    assert "No rule drafted" in (root / "proposal.md").read_text()
+    assert not (root / "sigma").exists() and not (root / "fixtures").exists()
+
+
+def test_a_proposal_is_owner_only_and_says_what_holds_the_command(world):
+    world.lake.process(1205, "ps")
+    world.score()
+    old = os.umask(0o022)
+    try:
+        assert world.propose() == 0
+    finally:
+        os.umask(old)
+    root = world.tmp / "out/run-1-step2"
+    for path in [root, *root.rglob("*")]:
+        assert path.stat().st_mode & 0o777 == (0o700 if path.is_dir() else 0o600), path
+    text = (root / "proposal.md").read_text()
+    assert "Owner-only" in text and "must_fire" in text and "as it ran" in text
+
+
+def test_the_proposal_of_a_ruled_step_quotes_the_ruling(world):
+    world.score()
+    world.rule(3, "blind", "the sensor was being replaced")
+    assert world.propose() == 0
+    text = (world.tmp / "out/run-1-step3/proposal.md").read_text()
+    assert "the sensor was being replaced" in text and "sent no raw event" not in text
+
+
+def test_a_process_just_before_the_start_is_part_of_the_step(world):
+    world.lake.process(1197, "ps")  # inside clock_slack_s of the start at 1200
+    world.score()
+    assert world.propose() == 0
+    assert list((world.tmp / "out/run-1-step2").glob("sigma/discovery/*.yml"))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "tool --password 'Hunter2 xyz' run",
+        'tool --token="Hunter2 xyz"',
+        "mysql -u root -pHunter2 db",
+        "mariadb -h db.example.com -pHunter2",
+        "mysqldump -pHunter2 --all-databases",
+        "sshpass -pHunter2 ssh host.example.com",
+        "sshpass -p Hunter2 ssh host.example.com",
+        "redis-cli -a Hunter2 ping",
+        "curl -uadmin:Hunter2 host",
+        "curl -Su admin:Hunter2 host",
+        "curl -u 'admin:Hunter2 xyz' host",
+        "git clone https://Hunter2@example.com/r",
+        "smbclient -U alice%Hunter2 //host/share",
+        "smbclient -U 'alice%Hunter2 xyz' //host/share",
+    ],
+)
+def test_redact_finds_the_usual_password_forms(line):
+    out = propose.redact(line)
+    assert "REDACTED" in out and "Hunter2" not in out and "xyz" not in out
