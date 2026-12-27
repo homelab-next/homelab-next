@@ -12,6 +12,10 @@
 - name: Create the accounts and the data directories
   ansible.builtin.include_tasks: dirs.yml
 
+- name: Create the fleet stop's directory and try it as the service user
+  ansible.builtin.include_tasks: fleet_stop_dir.yml
+  when: orchestration_fleet_stop_dir != ''
+
 - name: Install the pinned binary
   ansible.builtin.include_tasks: binary.yml
 

@@ -151,6 +151,30 @@ func TestAStopThatCannotBeStoredHoldsAllTheSame(t *testing.T) {
 	holds(t, s.State())
 }
 
+// halfFlag removes the flag and then reports that it could not (a directory that does not sync).
+type halfFlag struct{ memFlag }
+
+func (h *halfFlag) Clear() error {
+	h.set = false
+	return errors.New("sync failed")
+}
+
+func TestAStartThatFailsHalfWayStaysStopped(t *testing.T) {
+	f := &halfFlag{}
+	f.set = true
+	s := New("", f)
+	if err := s.Start(); err == nil {
+		t.Fatal("a failed clear was reported as a start")
+	}
+	if !s.State().Stopped {
+		t.Fatal("told that the fleet stays stopped, and it runs")
+	}
+	never := New("", &halfFlag{})
+	if err := never.Start(); err == nil || never.State().Stopped {
+		t.Fatalf("a failed start stopped a running fleet (%v)", err)
+	}
+}
+
 func TestStopWaitsForAnAdmissionUnderWay(t *testing.T) {
 	s := New("", &memFlag{})
 	entered, release, stopped := make(chan struct{}), make(chan struct{}), make(chan error)
