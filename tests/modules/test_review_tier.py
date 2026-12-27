@@ -1007,3 +1007,92 @@ def test_a_change_to_code_the_tiers_import_is_human_approve(repo, capsys, path):
     f.write_text("x = 1\n")
     _, out = _run(repo, capsys)
     assert _by_path(out) == {path: rt.HUMAN}
+
+
+# ---------------------------------------------------------------- criteria (ADR-0049 decision 7)
+
+CRIT = {
+    "id": "external-collector/fresh",
+    "evidence": "auto",
+    "observable": "/opt/hnx/bin/hnx scripts run external-collector/fresh",
+    "cadence": "*-*-* 07:00:00 UTC",
+    "runs_on": "edge",
+    "statement": "a statement",
+}
+CF = "criteria.external-collector/fresh"
+
+
+@pytest.mark.parametrize(
+    ("change", "fields"),
+    [
+        ({}, set()),
+        ({"statement": "other words"}, set()),
+        ({"cadence": "*-*-* *:00:00 UTC"}, {"cadence"}),
+        ({"cadence": None}, {"cadence"}),
+        ({"runs_on": "server"}, {"runs_on"}),
+        ({"observable": CRIT["observable"] + " --all"}, {"observable"}),
+        ({"evidence_tlp": "green"}, {"evidence_tlp"}),
+        ({"evidence_tlp": "red"}, set()),
+    ],
+)
+def test_the_criterion_fields_that_need_a_human(change, fields):
+    new = {k: v for k, v in {**CRIT, **change}.items() if v is not None}
+    got = rt.criterion_changes([CRIT], [new])
+    assert {(c.field, c.tier) for c in got} == {(f"{CF}.{f}", rt.HUMAN) for f in fields}
+
+
+def test_a_criterion_new_removed_or_made_to_run_and_a_label_moved():
+    new = {c.field for c in rt.criterion_changes([], [CRIT])}
+    assert new == {f"{CF}.{f}" for f in ("cadence", "runs_on", "observable")}
+    # a new one that runs and schedules nothing, and a removed one, create no execution
+    plugin = {"id": "x/y", "evidence": "plugin", "plugin": "p"}
+    assert rt.criterion_changes([], [plugin]) == []
+    assert rt.criterion_changes([CRIT], []) == []
+    assert [c.field for c in rt.criterion_changes([], [{**plugin, "evidence_tlp": "clear"}])] == [
+        "criteria.x/y.evidence_tlp"
+    ]
+    manual = {**CRIT, "evidence": "manual"}
+    assert [c.field for c in rt.criterion_changes([manual], [CRIT])] == [f"{CF}.evidence"]
+    # raising the label back towards red is the owner's; lowering it further is not
+    low = {**CRIT, "evidence_tlp": "clear"}
+    assert rt.criterion_changes([low], [CRIT]) == []
+    assert rt.criterion_changes([{**CRIT, "evidence_tlp": "green"}], [low])
+    assert [c.tier for c in rt.criterion_changes([], [CRIT, CRIT])] == [rt.HUMAN]
+
+
+def _criteria_file(root: Path) -> Path:
+    return root / "modules" / "external-collector" / "invariants" / "criteria.yml"
+
+
+def test_the_cli_compares_criteria_with_the_base(repo, capsys):
+    f = _criteria_file(repo)
+    doc = yaml.safe_load(f.read_text())
+    doc["criteria"][0]["remediation"] = "other words for what to do"
+    f.write_text(yaml.safe_dump(doc))
+    rc, out = _run(repo, capsys)
+    assert rc == 0 and out["manifests"][0]["tier"] == rt.OWNER, out
+    doc["criteria"][0]["cadence"] = "*-*-* 07:00:00 UTC"
+    f.write_text(yaml.safe_dump(doc))
+    rc, out = _run(repo, capsys)
+    (m,) = out["manifests"]
+    assert m["tier"] == rt.HUMAN, out
+    assert [c["field"] for c in m["changes"] if c["tier"] == rt.HUMAN] == [
+        "criteria.external-collector/sessions-fresh.cadence"
+    ]
+
+
+def test_criteria_moved_to_another_file_are_matched_by_id(repo, capsys):
+    f = _criteria_file(repo)
+    f.rename(f.with_name("moved.yml"))
+    _change(repo, lambda d: d["contributes"].update(invariants=[{"file": "invariants/moved.yml"}]))
+    _, out = _run(repo, capsys)
+    assert not [c for c in out["manifests"][0]["changes"] if c["field"].startswith("criteria")]
+
+
+def test_an_unreadable_criteria_file_is_human_approve(repo, capsys):
+    _criteria_file(repo).write_text("criteria: &a [*a]\n")
+    _, out = _run(repo, capsys)
+    assert {k: v for k, v in out["manifests"][0]["changes"][0].items() if k != "why"} == {
+        "field": "criteria",
+        "tier": rt.HUMAN,
+    }
