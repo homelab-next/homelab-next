@@ -913,3 +913,60 @@ def test_the_orchestrator_catalog_has_no_kind_for_a_server_that_acts_directly():
     assert "shell" in yaml.safe_load(text)["kinds"]
     shipped = yaml.safe_load((SPECS / "orchestrator" / "mcp_catalog.yaml").read_text())
     assert not {"shell", "ssh", "ansible", "kubernetes", "vault"} & set(shipped["kinds"])
+
+
+# ---------------------------------------------- orchestrator: budgets are written once
+def _with_budgets(spec: Path, budgets: dict | None) -> Path:
+    """The example's controller profile with ``budgets`` (None: without any)."""
+    path = spec.parent / "orchestrator" / "profiles" / "collector.yaml"
+    text = re.sub(r"(?m)^budgets: .*\n", "", path.read_text())
+    if budgets is not None:
+        text = text.replace("path_scope:", f"budgets: {json.dumps(budgets)}\npath_scope:")
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("change", "key"),
+    [
+        ({"max_tool_calls": 200}, "max_tool_calls"),
+        ({"max_cost_usd": 5}, "max_cost_usd"),
+        ({"wrap_up_calls": 9}, "wrap_up_calls"),
+        ({"wrap_up_tools": []}, "wrap_up_tools"),
+    ],
+)
+def test_a_controller_profile_with_other_budgets_is_a_finding(tmp_path, change, key):
+    spec = _orch_copy(tmp_path)
+    compiled = json.loads(COLLECTOR.read_text())["budgets"]
+    path = _with_budgets(spec, {**compiled, **change})
+    before = path.read_text()
+    with pytest.raises(
+        clients.RenderError, match=rf"budgets differ from profile:collector's \('?{key}"
+    ):
+        clients.render_spec(spec)
+    assert cli.main(["mcp", "catalog", "render", "--spec", str(spec)]) != 0
+    assert path.read_text() == before  # never overwritten
+
+
+def test_a_controller_profile_without_budgets_is_noted_and_left_alone(tmp_path):
+    spec = _orch_copy(tmp_path)
+    path = _with_budgets(spec, None)
+    r = clients.render_spec(spec)
+    assert any("no budgets" in n for n in r.notes), r.notes
+    assert all("budgets:" not in o.text for o in r.outputs)
+    _with_budgets(spec, json.loads(COLLECTOR.read_text())["budgets"])
+    assert not any("no budgets" in n for n in clients.render_spec(spec).notes)
+    assert path.read_text().count("budgets:") == 1
+
+
+def test_a_profile_that_only_warns_is_noted_when_the_controller_enforces():
+    prof = json.loads(COLLECTOR.read_text())
+    own = {"budgets": prof["budgets"]}
+    assert clients.budget_notes(own, prof, "x.yaml") == []
+    [note] = clients.budget_notes(own, prof | {"budget_mode": "warn"}, "x.yaml")
+    assert "enforces" in note and prof["id"] in note
+
+
+def test_wrap_up_tools_compare_as_a_set():
+    same = {"wrap_up_tools": ["b", "a"]}
+    assert clients.budget_differences(same, {"wrap_up_tools": ["a", "b"]}) == []

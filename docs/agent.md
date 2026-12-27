@@ -124,8 +124,8 @@ The compiler:
    (`IncludeViolation`, see "Linked knowledge" below);
 5. requires all four budgets to be integers within the ceiling's budget caps (`BudgetError`),
    and writes `budget_mode` (`enforce` unless the spec says `warn`): a field for the runtime that
-   meters a run, which no code in this package reads yet, so a cap is a cap only where that
-   runtime enforces it;
+   meters a run. The session controller always enforces the budgets its profile file holds, and
+   `hnx mcp catalog render` says so for a profile whose mode is `warn`;
 6. sorts and de-duplicates lists, so source order never changes the result;
 7. records `provenance`: each part's id, source and content digest, plus the digest of the
    normalised spec;

@@ -463,6 +463,13 @@ new catalog (the controller would refuse to start otherwise). The render reads e
 the render's own check reads it with the rest, and the controller's loader judges it
 (`Registry.CheckGrants`).
 
+**Run budgets are written once** (ADR-0047 decision 6), in the agent profile the render reads.
+The controller's profile file holds a copy under `budgets:`, the site's to write. The render
+compares the two, wrap-up and cost fields included, and refuses a copy that differs (it writes
+nothing, and never writes budgets). A controller profile with no `budgets:` is a note: the
+controller holds no run of it to any. So is a compiled profile whose `budget_mode` is `warn`: the
+controller enforces the budgets its file holds.
+
 To switch an orchestrator checkout from a hand-written catalog to the rendered one:
 
 1. import its servers (below), pin, classify and review them, and add `parameters` with `env`
