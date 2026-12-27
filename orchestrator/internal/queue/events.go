@@ -241,6 +241,11 @@ type JobFinishedData struct {
 	TurnExitReason *string     `json:"turn_exit_reason"`
 	Tools          []ToolCalls `json:"tools,omitempty"`
 	GatewayTag     string      `json:"gateway_tag"`
+	// TraceID, ParentTraceID and Budget (1.3) are left out of a run from before the trace
+	// columns; Budget only with the failure class budget, when which one was spent is known.
+	TraceID       string  `json:"trace_id,omitempty"`
+	ParentTraceID *string `json:"parent_trace_id,omitempty"`
+	Budget        string  `json:"budget,omitempty"`
 }
 
 // JobUsageData is the usage counters, summed over the run's sessions; nil is unknown.
@@ -338,6 +343,15 @@ func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Tim
 			d.QueueWaitS = &wait
 		}
 	}
+	if j.TraceID != "" {
+		d.TraceID = j.TraceID
+		if j.ParentTraceID != "" {
+			d.ParentTraceID = &j.ParentTraceID
+		}
+	}
+	if d.FailureClass != nil && *d.FailureClass == store.FailureBudget && isBudgetName(j.BudgetExhausted) {
+		d.Budget = j.BudgetExhausted
+	}
 	if j.ResponseBody != "" {
 		n := len(j.ResponseBody)
 		d.OutputBytes = &n
@@ -349,6 +363,15 @@ func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Tim
 		}
 	}
 	return jobScopedEvent(source, EventJobFinished, j.RunID, at, d)
+}
+
+// isBudgetName reports whether s is one of the schema's budget names.
+func isBudgetName(s string) bool {
+	switch s {
+	case "input_tokens", "output_tokens", "cost_usd", "tool_calls":
+		return true
+	}
+	return false
 }
 
 // eventProfile is "profile:<agent key>" when the key is a slug short enough for a profile id.

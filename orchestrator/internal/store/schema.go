@@ -73,6 +73,10 @@ var addedColumns = []column{
 	{"acceptance", "TEXT"},
 	{"injected_facts", "TEXT"},
 	{"facts_notice", "TEXT"},
+	// ADR-0047 step 6. NULL on a run from before the columns: it has no trace and never gets one.
+	{"trace_id", "TEXT"},
+	{"parent_trace_id", "TEXT"},
+	{"budget_exhausted", "TEXT"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

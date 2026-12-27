@@ -109,22 +109,47 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	}
 	// The job's deadline bounds its whole attempt chain, every max_attempts retry included: it
 	// goes on the context once, here, so a retry gets no fresh budget.
-	ctx, cancel := context.WithTimeout(ctx, sch.jobDeadline())
+	ctx, cancel := context.WithTimeout(ctx, sch.runLimit(job, prof))
 	defer cancel()
+	release := sch.issue(ctx, d)
+	defer release()
 	// the pool asks before every session it starts, a fallover's and the cloud leg's included
 	ctx = backends.WithHalt(ctx, sch.stopped)
+	if spent := sch.refusedCheck(d); spent != nil {
+		ctx = backends.WithSpent(ctx, spent)
+	}
 	res, attempt, outcome, err := sch.attempts(ctx, d, &reserved)
+	// a session that finished as the backstop cancelled it keeps its success
+	over := overBudgetOf(ctx)
+	if over != "" && err != nil && !errors.Is(err, runner.BudgetExhausted) {
+		err = fmt.Errorf("%w (the backstop: %s past the budget): %w", runner.BudgetExhausted, over, err)
+	}
 	if outcome == retryRequeued {
 		requeued = true
 		return
 	}
-	if err != nil && sch.requeueBackendDown(d, err, attempt, &reserved) {
+	if err != nil && over == "" && sch.requeueBackendDown(d, err, attempt, &reserved) {
 		requeued = true
 		return
 	}
 	class := ""
 	if err != nil {
 		class = classify(ctx, err, res)
+	}
+	// the class of a spent budget stands whatever ended the context after it
+	if err != nil && over != "" {
+		class = store.FailureBudget
+	}
+	if class == store.FailureBudget && errors.Is(err, runner.BudgetExhausted) {
+		name := over
+		if name == "" {
+			name, _ = res.Usage["budget_exhausted"].(string)
+		}
+		if name != "" {
+			if uerr := sch.cfg.Store.SetBudgetExhausted(runID, name); uerr != nil {
+				sch.logf("queue: run=%s cannot record the spent budget: %v", runID, uerr)
+			}
+		}
 	}
 	sch.record(runID, res, err, class)
 	if err != nil {
@@ -283,6 +308,7 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			Toolsets:   toolsets,
 			Servers:    servers,
 			GatewayTag: tag,
+			Budgets:    sessionBudgets(prof),
 		},
 		usage:    usage,
 		affinity: backends.AffinityOf(prof.BackendAffinity),
@@ -332,10 +358,12 @@ func (sch *Scheduler) attempts(ctx context.Context, d *dispatch, reserved *strin
 		}
 		s := d.session
 		s.UsagePath = attemptUsagePath(d.usage, attempt)
+		s.Trace = traceparent(d.job.TraceID)
 		res, err = sch.cfg.Pool.Call(ctx, s, d.locality, d.affinity, *reserved)
 		if res == nil {
 			res = &backends.Result{}
 		}
+		sch.cfg.Tokens.Scrub(runID, res)
 		if uerr := sch.cfg.Store.UpdateAttempts(runID, attempt); uerr != nil {
 			sch.logf("queue: run=%s cannot record the attempt count: %v", runID, uerr)
 		}

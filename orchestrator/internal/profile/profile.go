@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/grants"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/pathscope"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
 // PathScope is the profile's path scope in the shared tree (pathscope): the prefixes it may write
@@ -87,6 +89,12 @@ type Profile struct {
 	// Zero or one: one attempt. A retry keeps the run id; it is never made after a job deadline, a
 	// timeout ceiling, a turn cap or a cancel.
 	MaxAttempts int `yaml:"max_attempts"`
+	// Budgets are the run budgets of the compiled agent profile (ADR-0047 decision 6), copied
+	// as compiled; nil: the run has none. MaxRuntimeS is the run's deadline.
+	Budgets *Budgets `yaml:"budgets"`
+	// GatewayKeyAlias is the alias of the gateway key this profile's sessions present, which the
+	// run's gateway token is bound to; "": no run token is minted for this profile.
+	GatewayKeyAlias string `yaml:"gateway_key_alias"`
 	// Grants are the MCP server instances this profile may use, per lane (package grants). A job
 	// is given only its lane's servers. Both lanes or neither (grants.Set.Validate).
 	Grants grants.Set `yaml:"grants"`
@@ -102,6 +110,78 @@ type Profile struct {
 
 	findingsRoot string // the zones' findings root, for FindingsPrefix
 }
+
+// Budgets are a profile's run budgets, under the compiled profile's names. The first four are
+// all required in a budgets block.
+type Budgets struct {
+	MaxInputTokens  int64    `yaml:"max_input_tokens"`
+	MaxOutputTokens int64    `yaml:"max_output_tokens"`
+	MaxRuntimeS     int64    `yaml:"max_runtime_s"`
+	MaxToolCalls    *int64   `yaml:"max_tool_calls"`
+	MaxCostUSD      *float64 `yaml:"max_cost_usd"`
+	WrapUpCalls     *int64   `yaml:"wrap_up_calls"`
+	// WrapUpTools: absent is the gateway's default, an empty list is none.
+	WrapUpTools []string `yaml:"wrap_up_tools"`
+}
+
+// maxRuntimeS keeps a run's deadline far inside what a time.Duration holds.
+const maxRuntimeS = 1_000_000_000
+
+// maxCostUSD is the largest cost budget a run token carries.
+const maxCostUSD = 1_000_000_000
+
+// Token is b as a run token's budgets claim.
+func (b Budgets) Token() trace.Budgets {
+	out := trace.Budgets{
+		MaxInputTokens: b.MaxInputTokens, MaxOutputTokens: b.MaxOutputTokens, MaxRuntimeS: b.MaxRuntimeS,
+		WrapUpCalls: b.WrapUpCalls, WrapUpTools: b.WrapUpTools,
+	}
+	if b.MaxToolCalls != nil {
+		out.MaxToolCalls = *b.MaxToolCalls
+	}
+	if b.MaxCostUSD != nil {
+		m := trace.MicroUSD(math.Round(*b.MaxCostUSD * 1e6))
+		out.MaxCost = &m
+	}
+	return out
+}
+
+func (b *Budgets) check() error {
+	switch {
+	case b == nil:
+		return nil
+	case b.MaxToolCalls == nil:
+		return fmt.Errorf("budgets: max_input_tokens, max_output_tokens, max_runtime_s and max_tool_calls are all required")
+	case b.MaxRuntimeS > maxRuntimeS:
+		return fmt.Errorf("budgets: max_runtime_s %d is over %d", b.MaxRuntimeS, maxRuntimeS)
+	case b.MaxCostUSD != nil && !(*b.MaxCostUSD >= 0 && *b.MaxCostUSD <= maxCostUSD):
+		return fmt.Errorf("budgets: max_cost_usd must be from 0 to %d", maxCostUSD)
+	case !trace.ValidBudgets(b.Token()):
+		return fmt.Errorf("budgets: tokens and runtime are at least 1, counts not negative, wrap_up_tools distinct tool names within a run token's limits")
+	}
+	return nil
+}
+
+func (b *Budgets) clone() *Budgets {
+	if b == nil {
+		return nil
+	}
+	c := *b
+	c.MaxToolCalls, c.WrapUpCalls, c.MaxCostUSD = clonePtr(b.MaxToolCalls), clonePtr(b.WrapUpCalls), clonePtr(b.MaxCostUSD)
+	c.WrapUpTools = slices.Clone(b.WrapUpTools)
+	return &c
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// gatewayAliasRe is a gateway key's alias, as a run token carries it.
+var gatewayAliasRe = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
 
 // MaxProfileBytes bounds one profile file (read without following a symbolic link).
 const MaxProfileBytes = 1 << 20
@@ -389,6 +469,12 @@ func (p Profile) check(zones pathscope.Zones) error {
 	if _, err := zones.NewScope(p.PathScope.WritablePrefixes, p.PathScope.ReadablePrefixes); err != nil {
 		return fmt.Errorf("path_scope: %w", err)
 	}
+	if p.GatewayKeyAlias != "" && (len(p.GatewayKeyAlias) > 64 || !gatewayAliasRe.MatchString(p.GatewayKeyAlias)) {
+		return fmt.Errorf("gateway_key_alias %q is not a key alias (a slug of at most 64 characters)", p.GatewayKeyAlias)
+	}
+	if err := p.Budgets.check(); err != nil {
+		return err
+	}
 	return p.Grants.Validate()
 }
 
@@ -471,6 +557,7 @@ func (r *Registry) Resolve(agentKey string) (*Profile, error) {
 	}
 	cp.PromptContext = p.PromptContext.clone()
 	cp.Grants = p.Grants.Clone()
+	cp.Budgets = p.Budgets.clone()
 	return &cp, nil
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/lessons"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/prompt"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
 	execrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/exec"
@@ -45,7 +46,9 @@ type site struct {
 	// acceptance are the profiles' acceptance contracts by agent key (acceptance_dir).
 	acceptance map[string]*accept.Contract
 	runner     runner.Runner
-	notes      []string
+	// tokens holds the runs' tokens, which the agent runner delivers; its keys are read at serve.
+	tokens *runauth.Source
+	notes  []string
 }
 
 // path is p read relative to the configuration's directory; "" stays "".
@@ -214,7 +217,11 @@ func loadSite(path string) (*site, []error) {
 		// session variable would be overwritten in the session by the runner's own value
 		if slices.Contains(profile.BaseFactsEnv, name) || slices.Contains(execrunner.SessionVariables, name) ||
 			slices.Contains(agentrunner.ContractVariables, name) {
-			problems = append(problems, fmt.Errorf("events.token_env %s is a variable every facts command or session is given: name the forwarder's token in a variable of its own", name))
+			what := name
+			if name == cfg.Events.TokenEnv {
+				what = "events.token_env " + name
+			}
+			problems = append(problems, fmt.Errorf("%s is a variable every facts command or session is given: name that secret's variable otherwise", what))
 		}
 		if e, ok := execrunner.Covers(cfg.Runner.EnvAllowlist, name); ok {
 			problems = append(problems, fmt.Errorf("runner.env_allowlist: entry %q covers %s, which holds a secret the controller reads; it is never passed to a session, so list the variables sessions need by name", e, name))
@@ -235,7 +242,15 @@ func loadSite(path string) (*site, []error) {
 		problems = append(problems, sel...)
 		s.notes = append(s.notes, notes...)
 	}
-	if r, err := newRunner(cfg); err != nil {
+	s.tokens = runauth.NewSource()
+	for _, ref := range cfg.SecretRefs() {
+		if ref.File != "" {
+			if err := checkSecretFile(ref.File); err != nil {
+				problems = append(problems, fmt.Errorf("run_tokens/run_usage key file: %w", err))
+			}
+		}
+	}
+	if r, err := newRunner(cfg, s.tokens); err != nil {
 		problems = append(problems, fmt.Errorf("runner: %w", err))
 	} else if r == nil {
 		s.notes = append(s.notes, "runner.kind is not set: this configuration loads but cannot serve")
@@ -327,6 +342,11 @@ func secretEnv(cfg config.Config) []string {
 	var out []string
 	if cfg.Events.TokenEnv != "" {
 		out = append(out, cfg.Events.TokenEnv)
+	}
+	for _, ref := range cfg.SecretRefs() {
+		if ref.Env != "" {
+			out = append(out, ref.Env)
+		}
 	}
 	return out
 }
@@ -439,13 +459,13 @@ func agentProfiles(cfg config.Config, profiles []*profile.Profile) []*profile.Pr
 // newRunner is the configured runner; nil with no kind. Under runner.kind profile it is the two
 // runners behind the selection (package perprofile): the pool still sees one Runner, so the queue
 // and the admission count are shared.
-func newRunner(cfg config.Config) (runner.Runner, error) {
+func newRunner(cfg config.Config, tokens *runauth.Source) (runner.Runner, error) {
 	r := cfg.Runner
 	switch r.Kind {
 	case "":
 		return nil, nil
 	case config.RunnerKindAgent:
-		return newAgentRunner(cfg)
+		return newAgentRunner(cfg, tokens)
 	case config.RunnerKindExec:
 		return newExecRunner(cfg)
 	case config.RunnerKindProfile:
@@ -453,7 +473,7 @@ func newRunner(cfg config.Config) (runner.Runner, error) {
 		if err != nil {
 			return nil, err
 		}
-		ar, err := newAgentRunner(cfg)
+		ar, err := newAgentRunner(cfg, tokens)
 		if err != nil {
 			return nil, err
 		}
@@ -465,7 +485,7 @@ func newRunner(cfg config.Config) (runner.Runner, error) {
 	return nil, fmt.Errorf("kind %q is not built in", r.Kind)
 }
 
-func newAgentRunner(cfg config.Config) (runner.Runner, error) {
+func newAgentRunner(cfg config.Config, tokens *runauth.Source) (runner.Runner, error) {
 	r := cfg.Runner
 	a := r.Agent
 	classes := map[int]runner.Class{}
@@ -482,6 +502,9 @@ func newAgentRunner(cfg config.Config) (runner.Runner, error) {
 		GatewayWait:   time.Duration(a.GatewayWaitSeconds * float64(time.Second)),
 		MaxUsageBytes: a.MaxUsageBytes, MaxResponseBytes: a.MaxResponseBytes,
 		RunDirBase: r.RunDirBase, EnvAllowlist: r.EnvAllowlist, DenyEnv: secretEnv(cfg),
+	}
+	if cfg.RunTokens != nil {
+		ac.Tokens = tokens
 	}
 	if a.Launcher == agentrunner.LauncherUnit {
 		u := a.Unit.WithDefaults()

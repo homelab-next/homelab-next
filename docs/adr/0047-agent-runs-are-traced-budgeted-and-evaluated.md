@@ -11,8 +11,8 @@ build_total: 13
   and run-token code with their shared vectors, the `agent_span`, `agent.job.finished` 1.3 and
   profile budget schemas, the turn record's trace fields and the compiler's ceiling check; of step 3
   step 3, the Go package `orchestrator/internal/trace` with its fuzz targets and the gateway's run
-  token admission, trace fields and `traceparent`; of step 9 the controller's part of the fleet
-  stop; and step 10. Not in: the broker's `request` and `audit` minors, steps 4 to 8, the gateway's
+  token admission, trace fields and `traceparent`; of step 6 the controller's runtime part; of step 9 the controller's part of the fleet
+  stop; and step 10. Not in: the broker's `request` and `audit` minors, steps 4, 5, 7 and 8, the rest of step 6, the gateway's
   and the broker's part of step 9, and steps 11 to 13)
 - **Date:** 2026-11-07
 - **Amended:** 2026-11-09 by ADR-0051 (decision 17): the seam's `Trace` and `RunTokens` and the
@@ -721,11 +721,11 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | Step | State |
 |---|---|
 | 1 This ADR | Built: this file and its row in the ADR index |
-| 2 Contracts and vectors | Part: the trace and run-token header names (`homelabnext/orchestration/trace.py`) and `agent/task_eval` 1.0 |
+| 2 Contracts and vectors | Part: the header names, the trace and run-token libraries in Go and Python with their shared vectors, `agent_span`, `agent.job.finished` 1.3, the profile budget schemas, the turn record's trace fields, the compiler's ceiling check and `agent/task_eval` 1.0. Missing: the broker's `request` and `audit` minors |
 | 3 Gateway, trace and run tokens | Built: run token admission, the trace fields, `traceparent` to local deployments and the suite feature `trace-context`. Off unless the gateway spec has `run_tokens`; nothing mints tokens yet |
 | 4 Gateway, run budgets | Built: per-run budgets, wrap-up, 403 `run_budget_exhausted` and the suite feature `run-budgets`. Only verified runs have one; the counts are in memory. Nothing mints tokens yet |
 | 5 Broker | Not built |
-| 6 Controller | Not built |
+| 6 Controller | Part: the run's trace, gateway run tokens (`run_tokens`), `max_runtime_s` as the deadline, the `budget` class from typed signals and the backstop (`run_usage`). Missing: the conformance features `budgets` and `trace` with their five checks, and the role's settings |
 | 7 Runner contract | Not built |
 | 8 The `agent-ops` module | Not built |
 | 9 Fleet stop | Part: the switch package (`orchestrator/internal/fleetstop`), the controller (its stop file, the flag in its store, `/admin/fleet`, `/health`, the `stop` scope), the role's directory, `hnx fleet` and the conformance feature `fleet-stop`. Missing: the gateway, the broker and `hnx fleet stop --scope all` |

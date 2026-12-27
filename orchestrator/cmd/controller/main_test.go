@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -586,7 +587,7 @@ func TestRunner_TheForwarderTokenNeverReachesASession(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Runner.Exec.Argv = []string{"/usr/bin/env"}
-	r, err := newRunner(c)
+	r, err := newRunner(c, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -991,5 +992,31 @@ func TestServe_TheFleetStopIsWired(t *testing.T) {
 	writeFile(t, stop, "", 0o600)
 	if got := health(); !strings.Contains(got, `"stop-file"`) {
 		t.Fatalf("health with the stop file: %s", got)
+	}
+}
+
+// A run-token or usage key file is checked as the other secrets are, and its variable is
+// given to no session or facts command.
+func TestCheck_TheRunKeysAreSecrets(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "run.key")
+	block := "run_tokens: {gateway: {signing_kid: k1, keys: {k1: {file: " + key + "}}}}\n"
+	cfg, _ := siteConfig(t, func(s string) string { return s + block })
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code == exitOK || !strings.Contains(out+errs, "key file") {
+		t.Errorf("a missing key file: %d\n%s%s", code, out, errs)
+	}
+	if err := os.WriteFile(key, []byte("an example run token key, 32 bytes or more\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runCmd(t, "check", "--config", cfg); code != exitOK {
+		t.Errorf("a key file: %d\n%s%s", code, out, errs)
+	}
+	c, err := config.Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.RunUsage = &config.RunUsage{Key: config.SecretRef{Env: "EXAMPLE_TELEMETRY"}}
+	if !slices.Contains(secretEnv(c), "EXAMPLE_TELEMETRY") {
+		t.Errorf("secretEnv = %v", secretEnv(c))
 	}
 }

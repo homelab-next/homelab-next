@@ -34,6 +34,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/inference"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/lessons"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
@@ -58,6 +59,8 @@ type Store interface {
 	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
+	SetDeadline(runID string, at time.Time) error
+	SetBudgetExhausted(runID, budget string) error
 	Requeue(runID string, from store.State, attempts int) error
 	EmitDeferredFinished(runID string) error
 	DeferredFinishedPending() ([]string, error)
@@ -98,6 +101,12 @@ type Config struct {
 	// Acceptance are the profiles' acceptance contracts by agent key; nil or no entry for a key:
 	// that profile's runs are not verified. Read-only once the scheduler runs.
 	Acceptance map[string]*accept.Contract
+	// Tokens mints and holds the runs' tokens (ADR-0047 decision 5); nil, or a source with no
+	// keys, mints none.
+	Tokens *runauth.Source
+	// Usage reads the gateway's usage records by trace: the backstop (RunBackstop) and the
+	// confirmation of a budget refusal. nil: neither.
+	Usage UsageReader
 	// Fleet is the fleet stop's switches (ADR-0047 decision 11): while stopped nothing is admitted
 	// and every running run is cancelled; nil = no fleet stop.
 	Fleet *fleetstop.Switch
@@ -164,6 +173,10 @@ type Scheduler struct {
 	orphanErrLogged map[string]time.Time
 
 	counters counters
+	// backstop is the usage reader's state (budget.go).
+	backstop backstop
+	// noToken: agent keys already told why their runs get no token.
+	noToken sync.Map
 	// slugWarned: agent keys already warned of (SetProfiles).
 	slugWarned sync.Map
 }
@@ -173,6 +186,8 @@ type runExec struct {
 	cancel context.CancelCauseFunc
 	// byStop: the fleet stop cancelled this run.
 	byStop atomic.Bool
+	// watch is what the backstop judges the run by, set once by the executor; nil: nothing.
+	watch atomic.Pointer[watched]
 }
 
 // New checks cfg and returns its scheduler.

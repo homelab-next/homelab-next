@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -335,6 +337,96 @@ type APIAuth struct {
 	TokensFile string `yaml:"tokens_file"`
 }
 
+// RunTokens is one set of run token keys per verifier. The gateway is the one that exists.
+type RunTokens struct {
+	Gateway *TokenKeys `yaml:"gateway"`
+}
+
+// TokenKeys are a verifier's keys by kid, at most two (a rotation's overlap), of which
+// SigningKid signs. Each is read once at start.
+type TokenKeys struct {
+	SigningKid string               `yaml:"signing_kid"`
+	Keys       map[string]SecretRef `yaml:"keys"`
+}
+
+// SecretRef names where a secret is: an environment variable or a file, never the value.
+type SecretRef struct {
+	Env  string `yaml:"env"`
+	File string `yaml:"file"`
+}
+
+// DefaultRunUsageInterval is how often the backstop reads running runs' spend.
+const DefaultRunUsageInterval = 30
+
+// RunUsage is the gateway whose usage records the controller reads with the telemetry reader's
+// key, and how often the backstop reads them.
+type RunUsage struct {
+	GatewayURL      string    `yaml:"gateway_url"`
+	Key             SecretRef `yaml:"key"`
+	IntervalSeconds int       `yaml:"interval_seconds"`
+}
+
+// SecretRefs are the references of every secret the run blocks name.
+func (c Config) SecretRefs() []SecretRef {
+	var out []SecretRef
+	if t := c.RunTokens; t != nil && t.Gateway != nil {
+		for _, kid := range slices.Sorted(maps.Keys(t.Gateway.Keys)) {
+			out = append(out, t.Gateway.Keys[kid])
+		}
+	}
+	if c.RunUsage != nil {
+		out = append(out, c.RunUsage.Key)
+	}
+	return out
+}
+
+func (r SecretRef) check(at string) error {
+	if (r.Env == "") == (r.File == "") {
+		return fmt.Errorf("%s: name exactly one of env and file", at)
+	}
+	if r.File != "" && (!filepath.IsAbs(r.File) || filepath.Clean(r.File) != r.File) {
+		return fmt.Errorf("%s.file %q: want a clean absolute path", at, r.File)
+	}
+	return nil
+}
+
+func (c Config) checkRunBlocks() error {
+	if t := c.RunTokens; t != nil {
+		g := t.Gateway
+		if g == nil {
+			return errors.New("run_tokens names no verifier (gateway)")
+		}
+		if len(g.Keys) < 1 || len(g.Keys) > 2 {
+			return errors.New("run_tokens.gateway.keys: one key, or two during a rotation")
+		}
+		for _, kid := range slices.Sorted(maps.Keys(g.Keys)) {
+			if !kidRe.MatchString(kid) {
+				return fmt.Errorf("run_tokens.gateway.keys: kid %q", kid)
+			}
+			if err := g.Keys[kid].check("run_tokens.gateway.keys." + kid); err != nil {
+				return err
+			}
+		}
+		if _, ok := g.Keys[g.SigningKid]; !ok {
+			return fmt.Errorf("run_tokens.gateway.signing_kid %q names none of its keys", g.SigningKid)
+		}
+	}
+	if u := c.RunUsage; u != nil {
+		parsed, err := url.Parse(u.GatewayURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil ||
+			parsed.RawQuery != "" || parsed.Fragment != "" {
+			return errors.New("run_usage.gateway_url: want http(s)://host[:port][/path], without credentials")
+		}
+		if u.IntervalSeconds < 0 {
+			return errors.New("run_usage.interval_seconds is negative")
+		}
+		return u.Key.check("run_usage.key")
+	}
+	return nil
+}
+
+var kidRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
 // scopeKeys are the keys a scope block must set, each present even when empty, so a missing key
 // is never read as "nothing denied" or "no findings root".
 var scopeKeys = []string{"denied_roots", "findings_root", "shared_write", "reserved_names"}
@@ -445,6 +537,12 @@ type Config struct {
 	PromptContracts       []string `yaml:"prompt_contracts"`
 	PromptContractsAppend []string `yaml:"prompt_contracts_append"`
 	APIAuth               APIAuth  `yaml:"api_auth"`
+	// RunTokens are the keys the controller signs run tokens with (ADR-0047 decision 5); unset:
+	// no token is minted.
+	RunTokens *RunTokens `yaml:"run_tokens"`
+	// RunUsage is the controller's read of the gateway's usage records by trace (decision 8):
+	// the backstop, and the confirmation of a budget refusal. Unset: neither.
+	RunUsage *RunUsage `yaml:"run_usage"`
 	// APIPprof serves the profiling routes (/debug/pprof/*) behind the admin scope; the API
 	// refuses it with authentication off.
 	APIPprof bool `yaml:"api_pprof"`
@@ -712,6 +810,9 @@ func (c Config) checkReferenceFacts() error {
 
 func (c Config) check() error {
 	if err := c.checkRegisterPrompt(); err != nil {
+		return err
+	}
+	if err := c.checkRunBlocks(); err != nil {
 		return err
 	}
 	if err := c.checkReferenceFacts(); err != nil {

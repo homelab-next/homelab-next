@@ -393,6 +393,7 @@ func (p *Policy) Call(ctx context.Context, s runner.Session, locality Locality, 
 		}
 		rr, err = p.Runner.Run(ctx, cs)
 	}
+	err = spentRefusal(ctx, err)
 	out.UsedCloud = true
 	out.Result = runner.Result{}
 	if rr != nil {
@@ -459,6 +460,7 @@ func (p *Policy) callLocal(ctx context.Context, backend Backend, s runner.Sessio
 		return &Result{}, ErrStopped
 	}
 	rr, err := p.Runner.Run(ctx, s)
+	err = spentRefusal(ctx, err)
 	if rr == nil {
 		return &Result{}, err
 	}
@@ -533,6 +535,24 @@ type haltKey struct{}
 // WithHalt is ctx with a check Call makes before every session it starts (the fleet stop).
 func WithHalt(ctx context.Context, halt func() bool) context.Context {
 	return context.WithValue(ctx, haltKey{}, halt)
+}
+
+type spentKey struct{}
+
+// WithSpent is ctx with a check Call makes after a session that failed: true says a record other
+// than the session's own shows the run's budget spent (ADR-0047 decision 7), and the failure is
+// then runner.BudgetExhausted, which stops the chain.
+func WithSpent(ctx context.Context, spent func(context.Context) bool) context.Context {
+	return context.WithValue(ctx, spentKey{}, spent)
+}
+
+func spentRefusal(ctx context.Context, err error) error {
+	spent, ok := ctx.Value(spentKey{}).(func(context.Context) bool)
+	// a session the job's own end stopped, or one never started, is judged as before
+	if err == nil || !ok || ctx.Err() != nil || errors.Is(err, ErrStopped) || errors.Is(err, runner.BudgetExhausted) || !spent(ctx) {
+		return err
+	}
+	return runner.Wrap(runner.BudgetExhausted, err)
 }
 
 func halted(ctx context.Context) bool {
