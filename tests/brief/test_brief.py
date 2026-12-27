@@ -28,7 +28,7 @@ def test_windows_are_eight_whole_days_newest_first():
 def test_every_statement_is_bounded_in_time_and_binds_its_values(tmp_path):
     lake = quiet_week()
     doc_of(lake, tmp_path)
-    assert len(lake.statements) == 24
+    assert len(lake.statements) == 25  # and one for the alerts
     for sql, params in lake.statements:
         assert ">= :since" in sql and "< :until" in sql and {"since", "until"} <= set(params)
         assert "SELECT *" not in sql
@@ -245,7 +245,7 @@ def test_no_title_of_a_private_host_reaches_the_brief(tmp_path):
     lake.finding("host-p", END - H, rule="shared", title="a private title")
     doc = doc_of(lake, tmp_path, fired={"private_hosts": ["host-p"]})
     titles = {r["rule"]: r["title"] for r in doc["sections"]["fired"]["rows"]}
-    assert titles["siem:mine"] == "Title withheld (private host)"
+    assert titles["siem:mine"] == "Title withheld by the setting fired.private_hosts"
     assert titles["siem:shared"] == "shared title"
     assert "my own machine" not in json.dumps(doc) and "private title" not in json.dumps(doc)
 

@@ -782,7 +782,7 @@ def test_a_row_that_is_no_object_does_not_take_the_page(served, broker, capsys, 
     bad = page.split('id="" ')[1].split('<div class="pane"')[0]
     assert status == 200 and "This request cannot be drawn: TypeError." in bad
     assert "<button" not in bad and 'value="approve"' in page
-    code, listed = AppSite(None, approvals=site)._requests(True)
+    code, listed = AppSite(None, approvals=site)._requests(True, "alice")
     assert code == 200 and [r["id"] for r in listed["requests"]] == [RID]
     assert (listed["waiting"], listed["unread"]) == (2, 1)  # counted, and said
     assert "1 row(s) not an object" in capsys.readouterr().err
@@ -883,7 +883,7 @@ def test_one_bad_row_does_not_take_the_page(served, broker, monkeypatch, breaks)
     status, _, _ = _post(base, _form(site, decision="deny"))
     assert status == 303 and broker.calls[0][0] == "deny"
     app = AppSite(None, approvals=site)
-    assert app._requests(True)[0] == 200
+    assert app._requests(True, "alice")[0] == 200
     one = app._one(bad_row, "operator", True, T0)
     assert one["not_shown"] == ["params"] and one["modified_param"] is None
 

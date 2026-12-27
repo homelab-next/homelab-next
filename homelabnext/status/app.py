@@ -7,7 +7,8 @@ every state, word and count comes from the function the page itself draws from.
 =========================  =======================================================================
 ``/app/home.json``         the home page: sections, the three lanes, lines, running work, pins
 ``/app/reading.json``      ``?source=&item=``: the page of one reading
-``/app/requests.json``     the requests waiting on the Approvals page, without their text
+``/app/requests.json``     the requests waiting on the Approvals page, without their text, with
+                           what a card needs to take a decision
 ``/app/request.json``      ``?request=``: one of them in full, with its form token for an approver
 ``/app/brief.json``        the newest daily brief, as stored and in the page's words
 ``/app/projects.json``     the unfinished work of the kanban register: projects with their steps,
@@ -88,6 +89,10 @@ APPROVAL_STATES = ("none", "valid", "expired", "consumed", "denied", "invalid")
 
 def _schema(route: str) -> str:
     return f"homelabnext.app_{route.removeprefix('/app/').removesuffix('.json')}/1"
+
+
+#: requests whose judgement of what can be shown is kept
+MAX_KEPT = 1000
 
 
 def _or_none(text: Any) -> str | None:
@@ -427,6 +432,30 @@ def _broker(j: A.Judged, f: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _unshown(
+    r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts
+) -> tuple[Mapping[str, Any], A.Texts, list[str], list[str]]:
+    """``(facts, texts, the names the card does not show, its notes)``: the Approvals page's own
+    judgement.  A request with anything not shown cannot be approved."""
+    unshown: list[str] = []
+    notes: list[str] = []
+    if "error" not in f:
+        try:
+            unshown = A.request_content(r, f)[1]
+            notes = _notes(r, f, texts)
+        except Exception as exc:
+            f, texts = _broken(f, type(exc).__name__)
+    if "error" in f:
+        unshown, notes = ["params"], []
+    return f, texts, unshown, notes
+
+
+def _why_not(f: Mapping[str, Any], unshown: list[str]) -> str | None:
+    if not unshown:
+        return None
+    return A.undrawable(f["error"]) if "error" in f else A.lock_words(f, unshown)
+
+
 def _request_row(
     r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts, may_decide: bool, j: A.Judged
 ) -> dict[str, Any]:
@@ -469,6 +498,7 @@ class AppSite:
         #: the parts this hub has (:data:`homelabnext.status.appshell.FEATURES`)
         self.features = tuple(k for k in FEATURES if getattr(self, _PART[k]) is not None)
         self._answered: float | None = None  # when the broker last listed the requests here
+        self._shown: dict[tuple[str, str], tuple[str | None, list[str]]] = {}  # see _listed
 
     def door(self, route: str, client: str | None, headers: Any) -> Decision | None:
         """The Approvals page's own judgement for the two routes about its requests; None for a
@@ -524,7 +554,7 @@ class AppSite:
                 if route == PROJECTS:
                     code, said = self._projects(can)
                 elif route == REQUESTS:
-                    code, said = self._requests(can)
+                    code, said = self._requests(can, user)
                 else:
                     code, said = self._request(rid, user, can)
             return self._reply(route, code, said)
@@ -690,7 +720,7 @@ class AppSite:
             last = iso(max(times)) if times else None
             return None, (502, {**empty, "why": A.broker_silent(exc), "last_read": last})
 
-    def _requests(self, can: bool) -> Answer:
+    def _requests(self, can: bool, user: str) -> Answer:
         got, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
         if got is None or self.approvals is None:
             return failed
@@ -698,9 +728,23 @@ class AppSite:
         said = []
         scores = self.approvals.judgements(rows)
         for r in rows:
-            f, texts = _read(r, self.approvals)
+            f, texts, unshown = self._listed(r)
             f, j = A.rated(r, f, scores.get(A.id_of(r), A.UNREAD))
-            said.append(_request_row(r, f, texts, can, j))
+            row = _request_row(r, f, texts, can, j)
+            # what a card of the list needs to take a decision: never the text itself
+            said.append(
+                {
+                    **row,
+                    "action": str(r.get("action") or ""),
+                    "target": _or_none(r.get("target")),
+                    "not_shown": unshown,
+                    "not_shown_why": _why_not(f, unshown),
+                    "more": bool(texts.proposal or texts.params or texts.others or texts.review),
+                    "token": self.approvals.token(row["id"], row["digest"], user)
+                    if row["can_decide"]
+                    else None,
+                }
+            )
         return 200, {
             "why": None,
             "last_read": iso(self.approvals.clock()),
@@ -709,6 +753,24 @@ class AppSite:
             "unread": unread,
             "requests": said,
         }
+
+    def _listed(self, r: Mapping[str, Any]) -> tuple[Mapping[str, Any], A.Texts, list[str]]:
+        """A row of the list. What of it cannot be shown costs a rendering of its texts, so it is
+        worked out once for each id and digest and kept."""
+        site = self.approvals
+        assert site is not None
+        f, texts = _read(r, site)
+        key = (A.id_of(r), str(r.get("digest")))
+        if (kept := self._shown.get(key)) is None:
+            f, texts, unshown, _ = _unshown(r, f, texts)
+            if len(self._shown) >= MAX_KEPT:
+                self._shown.clear()
+            self._shown[key] = (f.get("error"), unshown)
+            return f, texts, unshown
+        error, unshown = kept
+        if error and "error" not in f:
+            f, texts = _broken(f, error)
+        return f, texts, unshown
 
     def _request(self, rid: str | None, user: str, can: bool) -> Answer:
         empty = _EMPTY[REQUEST]
@@ -736,16 +798,7 @@ class AppSite:
     ) -> dict[str, Any]:
         assert self.approvals is not None
         f, texts = _read(r, self.approvals)
-        unshown: list[str] = []
-        notes: list[str] = []
-        if "error" not in f:
-            try:
-                unshown = A.request_content(r, f)[1]
-                notes = _notes(r, f, texts)
-            except Exception as exc:
-                f, texts = _broken(f, type(exc).__name__)
-        if "error" in f:
-            unshown, notes = ["params"], []
+        f, texts, unshown, notes = _unshown(r, f, texts)
         f, j = A.rated(r, f, j)
         row = _request_row(r, f, texts, can, j)
         decided = self.approvals._decided_by([r], ()).get(row["id"])
@@ -776,13 +829,7 @@ class AppSite:
             "params_text": _or_none(texts.params),
             "also": [] if "error" in f else [e._asdict() for e in A.also_params(r, f)],
             "not_shown": unshown,
-            "not_shown_why": (
-                None
-                if not unshown
-                else A.undrawable(f["error"])
-                if "error" in f
-                else A.lock_words(f, unshown)
-            ),
+            "not_shown_why": _why_not(f, unshown),
             "text_param": proposal[0] if proposal else None,
             "notes": notes,
             "modified_param": (
@@ -830,7 +877,12 @@ class AppSite:
         sections = []
         for name, title_ in B.words.NAMES.items():
             look, tag, said, rows = B.section_words(name, doc["sections"][name])
-            cards = [{**r._asdict(), "look": r.look or "unknown"} for r in rows]
+            cards = [
+                # a field a card does not have is left out, not sent empty
+                {k: v for k, v in r._asdict().items() if v or k not in ("also", "opens")}
+                | {"look": r.look or "unknown"}
+                for r in rows
+            ]
             sections.append(
                 {
                     "id": name,

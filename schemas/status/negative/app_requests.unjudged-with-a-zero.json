@@ -44,7 +44,13 @@
         "unknown_technique": null
       },
       "approval_state": "none",
-      "can_decide": true
+      "can_decide": true,
+      "action": "service.restart",
+      "target": "svc:queue",
+      "not_shown": [],
+      "not_shown_why": null,
+      "more": true,
+      "token": "1000000000.0000000000000000000000000000000000000000000000000000000000000000"
     },
     {
       "id": "req-1a2b3c4d5e6f7a8b",
@@ -85,7 +91,13 @@
         "said": "grounding 1 of 2, not in the proposal: cve"
       },
       "approval_state": "none",
-      "can_decide": true
+      "can_decide": true,
+      "action": "",
+      "target": null,
+      "not_shown": [],
+      "not_shown_why": null,
+      "more": true,
+      "token": "1000000000.0000000000000000000000000000000000000000000000000000000000000000"
     }
   ]
 }

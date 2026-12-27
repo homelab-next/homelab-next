@@ -427,7 +427,7 @@ def test_the_json_tells_the_states_apart(tmp_path, block, state, watching):
     b = Counting(1)
     b.rows[0]["params"] = {"content": _text(risk="low")}
     b.audit_rows = [_filed(b.rows[0]["request_id"], block)]
-    _, listed = AppSite(None, approvals=_site(tmp_path, b, [T0]))._requests(True)
+    _, listed = AppSite(None, approvals=_site(tmp_path, b, [T0]))._requests(True, "alice")
     said = listed["requests"][0]["broker"]
     assert (said["state"], said["gate_only_watching"]) == (state, watching)
     want = {"unread": ("unrated", "unknown"), "not_judged": ("low", "request")}
@@ -440,7 +440,7 @@ def test_the_json_of_a_proposal_keeps_its_claim(tmp_path):
 
     b = Counting(1)
     b.rows[0].update(action="vault.gate", params={"content": _text(risk="critical")})
-    _, listed = AppSite(None, approvals=_site(tmp_path, b, [T0]))._requests(True)
+    _, listed = AppSite(None, approvals=_site(tmp_path, b, [T0]))._requests(True, "alice")
     row = listed["requests"][0]
     assert (row["risk"], row["broker"]["risk_by"], row["broker"]["reasons"]) == (
         "critical", "request", []
@@ -566,7 +566,7 @@ def test_the_phone_app_says_what_the_card_says(tmp_path, clock, registry):
     site = _site(tmp_path, b, now)
     app = AppSite(None, approvals=site)
     b.rows[0]["created"] = iso(T0 - 60)
-    _, listed = app._requests(True)
+    _, listed = app._requests(True, "alice")
     _, one = app._request(b.rows[0]["request_id"], "operator", True)
     want = judged(_block())
     for row in (listed["requests"][0], one["request"]):
@@ -740,5 +740,5 @@ def test_the_json_says_whether_the_gate_applies_to_the_caller(tmp_path, gated):
 
     b = Counting(1)
     b.audit_rows = [_filed(b.rows[0]["request_id"], _block(gated=gated))]
-    _, listed = AppSite(None, approvals=_site(tmp_path, b, [T0]))._requests(True)
+    _, listed = AppSite(None, approvals=_site(tmp_path, b, [T0]))._requests(True, "alice")
     assert listed["requests"][0]["broker"]["gate_applies"] is gated

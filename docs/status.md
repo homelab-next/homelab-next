@@ -1015,6 +1015,8 @@ needs you, then every section with its state as a word: WORKING, STALE, EMPTY, F
 CONNECTED. `/brief/archive` lists every day, newest first, and names a day with no brief. When the
 newest brief ends more than 36 hours ago the page says so. A missing, oversized or malformed file
 is a banner on its page. It is made for a narrow screen: cards, no wide table, no script, no form.
+A card of "What fired" opens in place (`<details>`, in the phone app too) to its alerts, the rule's
+number and its ATT&CK techniques; a brief of an earlier release has none and its cards stay closed.
 
 ### What changed page
 
@@ -2210,7 +2212,7 @@ state, word and count comes from the function the page draws from.
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`, where a card of several readings or of sources that cannot be read also lists them as `members`, and `send_why` says why there is no button); `found` when there is something to say of what that agent found |
-| `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
+| `/app/requests.json` | the requests on the Approvals page, without their text, with what a card needs to decide one (the form token for an approver, what cannot be shown); `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
 | `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built |
@@ -2267,7 +2269,7 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | Address | View |
 |---|---|
 | `/app` | Now: how many requests wait, then the home page's three lanes |
-| `/app/requests`, `/app/requests?request=` | the requests, and one in full, with its decision and a link to it on `/approvals` |
+| `/app/requests`, `/app/requests?request=` | the requests with their buttons, and one in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/group?card=` | what a card of several readings, or of sources that cannot be read, stands for, with [Send an agent](#send-an-agent) |
@@ -2325,7 +2327,18 @@ The app posts the closed form of the Approvals page to `POST /approvals/decide`.
 as it judges the website's: front door, approver group, origin, form token, digest and the broker.
 The app is only stricter.
 
-- **Only from the opened request.** Nothing in the list or in an address decides anything.
+- **From the request or its card.** A waiting request's card in the list has *Deny* and *Hold to
+  approve* too, for every risk, and *Read all of it* when the request holds more than the card
+  shows; Edit is on the request's own view, and nothing in an address decides anything. The card
+  takes the form token, what cannot be shown and why from `/app/requests.json`; with a part that
+  cannot be shown it has *Deny* and the reason only. The list is what is read again within a minute,
+  and it is the list's digest that is posted. A finger or a button that moves more than 10 px, or a
+  scroll that starts on the button, approves nothing. After a press the card keeps its place and
+  says what was recorded until a later answer of the hub no longer has the request; what was
+  decided stays decided on every view until a list read after it still has the request waiting.
+  Every card names the action and the target in a line of the hub's own, "no target" for none. A
+  changed text waits three seconds on its card; the wait does not run while a filter hides the
+  card, but it does while the card is only scrolled out of sight.
 - **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
   press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
   or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is
