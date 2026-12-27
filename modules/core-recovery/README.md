@@ -12,8 +12,9 @@ decision 4). A core module: every site has it. It adds no guest or service.
 | `core-recovery/dumps-current` (half of X-02) | each `recovery` entry has a dump by its method, younger than its `rpo` |
 | `core-recovery/engines-supported` | no pinned data engine is past its end of support, and every date was looked up |
 
-All run daily: a drill runs at most daily and its limit is counted in days, so an hourly run only
-repeats an answer. Exit 100 (could not measure) when a check cannot judge; that is never a pass.
+The first four run daily: a drill runs at most daily and its limit is counted in days, so an
+hourly run only repeats an answer. `engines-supported` runs weekly. Exit 100 (could not measure)
+when a check cannot judge; that is never a pass.
 
 ## On the backup host
 
@@ -65,9 +66,10 @@ does not hold.
 line the modules pin, and names every other pinned image under `not_engines`.
 
 The pins are read from role variables (also split over `_repository`, `_tag` and `_digests`),
-compose files and Dockerfiles. An image that cannot be put together is "not looked up". Not read:
-software a role installs from an archive (for example `nats-server` in `events_bus`), and an image a
-site supplies itself in a required variable.
+compose files and Dockerfiles. An image that cannot be put together is "not looked up". A release a
+role downloads (`_release_repository` and `_version`) is judged when a row names it: the secret
+store's is in its image's row. Not read: any other software installed from an archive (for example
+`nats-server` in `events_bus`), and an image a site supplies itself in a required variable.
 
 `--site lab/modules.yml` judges the selected modules, the core modules and `ansible/roles` only (no
 compose stack); a selected module that is not in this tree is "not looked up". Without `--site` the
@@ -82,8 +84,11 @@ The shipped criterion names no selection.
 | `none-published` | ok for 180 days after `looked_up`, then "look again" (exit 100) |
 | nobody looked | "not looked up" (exit 100) |
 
-**No role schedules this one, so it does not turn red on a site by itself.** Run the check, or
-schedule the register from a checkout.
+The workflow [end-of-life](../../.github/workflows/end-of-life.yml) runs the criterion on this tree
+every Monday through `hnx invariants run`. A failure fails the run and is put in one tracking issue.
+**No role runs it on a site, so a site's own selection does not turn red by itself:** run the check
+with `--site`, or schedule the register from a checkout.
 
-Read 2026-12-27, the check fails on two rows: **Elasticsearch 8.10** and **RabbitMQ 3.12**, neither
-accepted anywhere. It warns on MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12 and Prometheus 3.17.
+Read 2026-12-27, the check fails on one row: **RabbitMQ 3.12**, accepted nowhere. It warns on
+Elasticsearch 8.10 (accepted until 2027-03-31), MongoDB 4.4 (accepted until 2027-06-30), NiFi 2.12
+and Prometheus 3.17.

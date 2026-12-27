@@ -146,8 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"module-tests:   {path}")
     if ns.list or not run:
         return 0
+    # worksteal: the slow role tests lie side by side, and in fixed blocks a few workers had most
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-n", "auto",
-               "-m", MARKERS, *run]  # fmt: skip
+               "--dist", "worksteal", "--durations", "15", "-m", MARKERS, *run]  # fmt: skip
     if "tools/tests/test_coverage_floor.py" in run:  # the whole suite again: CI's coverage job
         command += ["--deselect", FLOOR]
     start = time.monotonic()

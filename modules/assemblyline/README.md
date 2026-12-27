@@ -206,6 +206,17 @@ waits for its timeout. Submissions queue and complete once the services are up (
 Docker makes one network per analysis service. Set `docker_engine_address_pools` (role `docker_engine`) so they never take a range
 the site uses.
 
+## Elasticsearch 8.10, accepted until 2027-03-31
+
+Elasticsearch 8.10 is past its end of support (2025-04-15). It is kept because upstream pins it: read
+2026-12-27, the latest stable release, [4.8.0.stable4](https://github.com/CybercentreCanada/assemblyline/releases/tag/v4.8.0.stable4),
+and the compose appliance it is run with
+([`common/elasticsearch.yaml`](https://github.com/CybercentreCanada/assemblyline-docker-compose/blob/master/common/elasticsearch.yaml),
+`.env`) use `elasticsearch:8.10.2`. The datastore publishes no port and asks for a password: it answers
+only inside its compose network, which the service registration containers also join. The end-of-life
+check warns until that day and fails after it
+([table](../core-recovery/data/end-of-life.yml)); read upstream again before then.
+
 ## Deviations from upstream's compose, on purpose
 
 * One project network instead of an `internal` core network plus an external one (compose_app declares one).

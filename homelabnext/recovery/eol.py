@@ -3,8 +3,9 @@
 
 ``pins`` reads the image references of the roles' defaults and vars, the compose files and the
 Dockerfiles (the files and the reference form of ``tools/image_pin_liveness.py``), also ones split
-over ``_repository``, ``_tag`` and ``_digests`` variables; software a role installs from an archive
-is not read.  ``judge`` holds them
+over ``_repository``, ``_tag`` and ``_digests`` variables.  It also reads the releases a role
+downloads (``_release_repository`` and ``_version``); software installed any other way is not read.
+``judge`` holds the images, and the releases a row names,
 against the end-of-life table (``schemas/platform/end_of_life.schema.json``).  A state is:
 
 * **fail**: the support ended, a pinned image is neither a row's version line nor named under
@@ -51,6 +52,8 @@ _COMPOSE_TAGGED = re.compile(
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _IMAGE_KEY = re.compile(r"(^|_)images?$")
 _REPOSITORY_KEY = re.compile(r"^(\w+?)_(?:repository|repo)$")
+_RELEASE_KEY = re.compile(r"^(\w+?)_release_repository$")
+_DOWNLOADS = re.compile(r"https://(.+?)/releases/download/?")
 _JINJA = re.compile(r"\{\{(.*?)\}\}", re.S)
 _NAME = re.compile(r"\b[a-z_][a-z0-9_]*\b")
 
@@ -58,9 +61,11 @@ _NAME = re.compile(r"\b[a-z_][a-z0-9_]*\b")
 @dataclass
 class Pins:
     """``images``: ``{repository: tags}``.  ``unread``: ``(where, why)`` of every image that is
-    there and could not be put together."""
+    there and could not be put together.  ``releases``: ``{repository address: versions}`` of the
+    release archives a role downloads."""
 
     images: dict[str, set[str]] = field(default_factory=dict)
+    releases: dict[str, set[str]] = field(default_factory=dict)
     unread: list[tuple[str, str]] = field(default_factory=list)
 
     def add(self, name: str, tag: str) -> None:
@@ -172,6 +177,16 @@ def _groups(where: str, values: Mapping[str, Any], out: Pins) -> None:
             out.unread.append((f"{where}: {key}", "digests with no repository to put them on"))
 
 
+def _releases(values: Mapping[str, Any], out: Pins) -> None:
+    """``<p>_release_repository`` (an ``https://.../releases/download`` address) with ``<p>_version``."""
+    for key, repo in values.items():
+        m = _RELEASE_KEY.match(key)
+        address = m and isinstance(repo, str) and _DOWNLOADS.fullmatch(repo)
+        version = m and values.get(f"{m.group(1)}_version")
+        if address and isinstance(version, str) and version:
+            out.releases.setdefault(address.group(1), set()).add(version)
+
+
 def _variables(where: str, values: Mapping[str, Any], out: Pins) -> None:
     """Every image variable is a reference, derived from one, a local build or a file path."""
     for key, value in values.items():
@@ -232,6 +247,7 @@ def pins(root: Path, modules: set[str] | None = None) -> Pins:
                     values.update(doc if isinstance(doc, Mapping) else {})
             where = role.relative_to(root).as_posix()
             _groups(where, values, out)
+            _releases(values, out)
             _variables(where, values, out)
     for path in _reader().sources(root):
         rel = path.relative_to(root).parts
@@ -335,12 +351,14 @@ def judge(
     root: Path,
 ) -> list[tuple[str, str, str]]:
     """``[(item, state, why)]``: one per pinned engine line, per image nobody classified and per
-    image that could not be put together.
+    image that could not be put together.  A release archive is judged only when a row names it.
 
     ``root`` is the tree an ``accepted`` row's decision file is read from."""
     used: dict[tuple[str, str], tuple[str, str]] = {}
     out: list[tuple[str, str, str]] = [(where, "unknown", why) for where, why in pinned.unread]
-    for image, tags in sorted(pinned.images.items()):
+    named = {image for r in table["engines"] for image in r["images"]}
+    releases = {name: tags for name, tags in pinned.releases.items() if name in named}
+    for image, tags in sorted({**pinned.images, **releases}.items()):
         if image in table["not_engines"]:
             continue
         for tag in sorted(tags):
