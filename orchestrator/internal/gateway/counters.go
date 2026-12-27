@@ -4,8 +4,12 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
@@ -18,6 +22,7 @@ const (
 	metricEmpty    = "hnx_gateway_upstream_empty_streams_total"
 	metricBroken   = "hnx_gateway_upstream_broken_streams_total"
 	metricResting  = "hnx_gateway_deployment_resting"
+	metricWrong    = "hnx_gateway_upstream_wrong_model_total"
 )
 
 // Call outcomes (metricRequests' outcome label): every recorded call is exactly one.
@@ -42,6 +47,8 @@ type requestKey struct{ role, outcome string }
 
 type attemptKey struct{ role, deployment, result string }
 
+type deploymentKey struct{ role, deployment string }
+
 type streamKey struct {
 	role, deployment string
 	broken           bool // failed after part of it reached the caller; else before
@@ -59,10 +66,12 @@ type counters struct {
 	requests map[requestKey]uint64
 	attempts map[attemptKey]uint64
 	streams  map[streamKey]uint64
+	wrong    map[deploymentKey]uint64 // of the deployments with check_reply_model only
 }
 
 func newCounters(cfg *Config) *counters {
-	c := &counters{requests: map[requestKey]uint64{}, attempts: map[attemptKey]uint64{}, streams: map[streamKey]uint64{}}
+	c := &counters{requests: map[requestKey]uint64{}, attempts: map[attemptKey]uint64{}, streams: map[streamKey]uint64{},
+		wrong: map[deploymentKey]uint64{}}
 	if cfg == nil {
 		return c
 	}
@@ -76,6 +85,9 @@ func newCounters(cfg *Config) *counters {
 			}
 			c.streams[streamKey{alias, d.ID, false}] = 0
 			c.streams[streamKey{alias, d.ID, true}] = 0
+			if d.CheckReplyModel {
+				c.wrong[deploymentKey{alias, d.ID}] = 0
+			}
 		}
 	}
 	return c
@@ -146,6 +158,30 @@ func (c *counters) writeStreams(m *metrics.Writer) {
 					metrics.Label{Name: "deployment", Value: k.deployment})
 			}
 		}
+	}
+}
+
+func (c *counters) wrongModel(role, deployment string) {
+	c.mu.Lock()
+	c.wrong[deploymentKey{role, deployment}]++
+	c.mu.Unlock()
+}
+
+// writeWrongModel emits the refused-reply family, series sorted; nothing at all when no
+// deployment has check_reply_model.
+func (c *counters) writeWrongModel(m *metrics.Writer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.wrong) == 0 {
+		return
+	}
+	m.Family(metricWrong, "counter", "Replies refused because they named another model than the deployment's (check_reply_model).")
+	keys := slices.SortedFunc(maps.Keys(c.wrong), func(a, b deploymentKey) int {
+		return cmp.Or(strings.Compare(a.role, b.role), strings.Compare(a.deployment, b.deployment))
+	})
+	for _, k := range keys {
+		m.Sample(metricWrong, float64(c.wrong[k]), metrics.Label{Name: "role", Value: k.role},
+			metrics.Label{Name: "deployment", Value: k.deployment})
 	}
 }
 
@@ -230,6 +266,7 @@ func (s *Server) metricsPage(w http.ResponseWriter, c *caller) {
 	m := metrics.NewWriter(&b)
 	s.counters.write(m)
 	s.counters.writeStreams(m)
+	s.counters.writeWrongModel(m)
 	s.writeResting(m)
 	usage := "hnx_gateway_usage_records_dropped_total"
 	m.Family(usage, "counter", "Usage records lost since the gateway started (a full queue or a write error).")

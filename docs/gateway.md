@@ -27,7 +27,7 @@ It reads `gateway/gateway.json`, rendered by `hnx gen gateway render`
 | `POST /v1/embeddings` | any key (telemetry: 403) | embeddings |
 | `POST /v1/systemone` | any key (telemetry: 403) | a decision model's noul questions (role kind `decision`, below) |
 | `GET /v1/usage?start=&end=[&tag=]` | admin, telemetry | usage records in a time range |
-| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`), the stream failure series (below, "Streaming failover") and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
+| `GET /metrics` | admin, telemetry | Prometheus counters: `hnx_gateway_requests_total{role,outcome}` (outcome `ok`, `refused`, `client_gone` or `error`), `hnx_gateway_upstream_attempts_total{role,deployment,result}` (`answered` or `failed`), the stream failure series (below, "Streaming failover"), `hnx_gateway_upstream_wrong_model_total{role,deployment}` (only for deployments with `check_reply_model`, below) and `hnx_gateway_usage_records_dropped_total`; every configured role and deployment starts at 0, so a role that never succeeds has an `ok` series of 0 |
 
 Everything else is a 404. The code is `orchestrator/internal/gateway`, standard library only. It
 follows ADR-0038 with the four departures its security review made, recorded as R15 to R18 in
@@ -224,6 +224,21 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   is started with a lower one, or a budgeted key raises it.
   The admin key has none. A gateway older than this field refuses a config that carries it: upgrade
   the image first.
+- **Checking which model answered.** A llama-server writes its own `--alias` into the `model` field
+  of every reply, whatever model the request names (seen with b12033). So a server started another
+  way (for one, with other LoRA adapters) can be told apart by its name. An engine that repeats the
+  request's name instead always passes: before you rely on the check, ask the engine once, directly,
+  for a made-up model, and see that the reply does not name it. A local OpenAI deployment of a chat
+  role may carry `check_reply_model: true` (in the spec: `backends.<svc>.check_reply_model`). It is
+  off by default. When on, every reply and every stream chunk must name exactly the deployment's `model`.
+  Another name, or none, is a failed attempt: the next deployment or fallback role is tried. The
+  refused attempt is charged like any other reply the gateway throws away, and the deployment does
+  not rest. In a stream that already reached the caller, it ends with `upstream_stream_broken`. When
+  only this check failed the attempts, the caller gets 502 `upstream_wrong_model`, which names the
+  requested role. The log line `reply names another model` is the one place that shows both names.
+  An agent run that ends on it is a failed turn, not an absent backend (waiting does not cure a wrong
+  setting), and the runner writes the code into the run's error text. A gateway
+  older than this field refuses a config that carries it: upgrade the image first.
 - **A request that may not fit is sent elsewhere first.** Deployments of one role may serve different context
   windows. A deployment that declares its own (`max_context_tokens`; the spec's
   `backends.<svc>.context_tokens`) is passed over when the request needs more: the input estimated as
@@ -327,7 +342,7 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `model_role`, `served_role`, `deployment`, token counts, `cache_read_tokens`/`cache_hit` null
   when upstream reports none, `cost_usd` (null when the call did not succeed), `ttft_ms`,
   `duration_ms`, `fallbacks`, `masked_credentials` (how many credential values were masked in one call's body, never a value; on a record with `count` above 1 it is the number for each refusal, and on an `aggregated_overflow` record it is the first refusal's), the TLP verdict, `count` and `aggregated_overflow`; and, on a call the upstream
-  refused or whose stream failed, `upstream_error`, above; and, on a chat call that stopped at its output limit (`finish_reason` `length`), `length_stop`: `empty` when the caller got no answer text and no tool call, so the whole limit went into reasoning, else `partial`; and, on a call sent with a thinking budget, `thinking_budget_tokens`, the number sent: it does not say that the reasoning reached it). Names, numbers and fixed words only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
+  refused or whose stream failed, `upstream_error`, above; and, on a chat call that stopped at its output limit (`finish_reason` `length`), `length_stop`: `empty` when the caller got no answer text and no tool call, so the whole limit went into reasoning, else `partial`; and, on a call sent with a thinking budget, `thinking_budget_tokens`, the number sent: it does not say that the reasoning reached it; and, when `check_reply_model` refused a reply, `wrong_model_deployment`, that deployment's id (the last one, when several were), also when another one then served the call). Names, numbers and fixed words only, never prompt or reply text. The admin and telemetry keys are recorded as `@admin` and `@telemetry`.
   - `count` is 1, except on a refusal at admission (scope, TLP, limits): identical refusals, those
     that agree on every field but `ts`, `turn_id`, `duration_ms` and `count` (so the key, tag,
     roles, status, error code and the whole TLP verdict), are merged into at most one record per
