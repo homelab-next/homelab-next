@@ -93,12 +93,18 @@
           ansible.builtin.command:
             argv: [chown, -R, "{{ media_uid | int }}:{{ media_gid | int }}", "{{ media_data_root }}/config.restoring"]
           changed_when: true
+    # none after "Going back" moved it away: there is nothing to stop or start then
+    - name: Look for the compose file
+      ansible.builtin.stat:
+        path: "{{ media_dir }}/docker-compose.yml"
+      register: media_restore_compose
     - name: Swap the staged config in with the server stopped
       block:
         - name: Stop the server
           ansible.builtin.command:
             argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", stop]
           changed_when: true
+          when: media_restore_compose.stat.exists
         - name: Move the live config aside (never deleted)
           ansible.builtin.command:
             argv: [mv, "{{ media_data_root }}/config", "{{ media_data_root }}/config.before-restore"]
@@ -119,5 +125,9 @@
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ media_dir }}/docker-compose.yml", up, -d]
       changed_when: true
-      when: media_start | bool
+      when: media_start | bool and media_restore_compose.stat.exists
+    - name: Say that nothing was started (there is no compose file)
+      ansible.builtin.debug:
+        msg: "media: there is no {{ media_dir }}/docker-compose.yml, so nothing was started: run install"
+      when: not media_restore_compose.stat.exists
   tags: [restore]

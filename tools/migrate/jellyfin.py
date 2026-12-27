@@ -35,8 +35,9 @@ taken by an earlier import, the first free ``DST.before-import.N``, N from 2: no
 overwritten). A failed import leaves
 the previous DST untouched and the partial tree for inspection.
 
-**No downgrade.** A server cannot open a database a newer server has migrated: it fails to start
-("no such column"), and a health check that only asks ``/health`` may still say Healthy. So both
+**No downgrade.** A newer server changes the database and going back is not supported: an older
+one may fail to start on it ("no such column") while a health check that only asks ``/health``
+still says Healthy. So both
 ``counts`` and ``import`` first read the source's migration history (``__EFMigrationsHistory``) and
 refuse a source that holds a migration the target does not know, or that a newer server version
 wrote, naming each. What the target knows is ``modules/media/known-migrations.json``: every
@@ -932,7 +933,7 @@ def main(argv: list[str] | None = None) -> int:
         "--repo", type=Path, required=True, help="a clone of the product's source, with its tags"
     )
     g.add_argument(
-        "--version", required=True, help="the release, as the image tag names it (e.g. 12.1)"
+        "--version", required=True, help="the release, as the image tag names it (e.g. 12.4)"
     )
     g.add_argument("--out", type=Path, help="write here instead of standard output")
     a = ap.parse_args(argv)

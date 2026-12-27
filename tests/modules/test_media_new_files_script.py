@@ -128,6 +128,8 @@ def test_an_old_modification_time_does_not_hide_a_new_arrival(lib):
     "name",
     [
         "Film/sample.mkv",
+        "Film/sample1.mkv",  # 12.2 on: numbered sample and trailer files are extras too
+        "Film/Trailer2.mkv",
         "Film/Film-sample.mkv",
         "Film/Film.sample.mkv",
         "Film/Sample/clip.mkv",
