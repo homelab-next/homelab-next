@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The wrap-up tool names a run may carry (ADR-0047 decisions 6 and 7): one rule for the compiler
-(``homelabnext.agent.compiler``) and the run token (``homelabnext.orchestration.trace``), so a
-profile the compiler accepts always fits its token.
+(``homelabnext.agent.compiler``) and the run token (``homelabnext.orchestration.trace``), so the
+tool list of a profile the compiler accepts always fits its token.
 """
 
 from __future__ import annotations

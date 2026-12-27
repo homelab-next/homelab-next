@@ -214,6 +214,18 @@ def test_a_float_ceiling_on_the_four_budgets_still_holds_an_integer_below_it():
     assert _ceiling_excess(outer | {"budgets": {"max_runtime_s": 600}}, outer) == []
 
 
+@pytest.mark.parametrize("bad", [[{"a": 1}], [["finding.file"]], [None], "finding.file"])
+def test_a_tool_list_that_is_none_exceeds_the_ceiling_instead_of_breaking_the_check(bad):
+    base = {"mcp": [], "capabilities": [], "tier": "read"}
+    good = ["finding.file"]
+    for inner, outer in ((bad, good), (good, bad)):
+        found = _ceiling_excess(
+            base | {"budgets": {"wrap_up_tools": inner}},
+            base | {"budgets": {"wrap_up_tools": outer}},
+        )
+        assert any("wrap_up_tools" in p for p in found)
+
+
 def longest_names(extra: int = 0) -> list[str]:
     """64 names of 1943 characters in all, the most a profile may state, and ``extra`` more."""
     names = [f"t{i:02d}" + "a" * 27 for i in range(63)]

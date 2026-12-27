@@ -389,7 +389,10 @@ def _within(key: str, value: Any, cap: Any) -> bool:
     if key in BUDGET_KEYS:  # the four: a ceiling of any number, a float too, as before
         return isinstance(value, int) and not value > cap
     if key == "wrap_up_tools":  # a ceiling is an allow-list: a token's limits are not its
-        return all(isinstance(v, list) for v in (value, cap)) and set(value) <= set(cap)
+        names = all(
+            isinstance(v, list) and all(isinstance(t, str) for t in v) for v in (value, cap)
+        )
+        return names and set(value) <= set(cap)
     return not (_budget_problem(key, value) or _budget_problem(key, cap)) and value <= cap
 
 
