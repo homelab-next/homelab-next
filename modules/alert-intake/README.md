@@ -74,6 +74,14 @@ start a triage agent at once ([docs/stackstorm.md](../../docs/stackstorm.md), D0
   when the URL is set and written to the root-only `credentials/logins.env` beside the other tokens. The URL is
   https, or plain http to loopback only (no opt-in for the LAN); `alert_intake_event_intake_ca_ref` names a
   private CA (empty: the system roots). No redirect and no proxy.
+- **A second look** (`alert_intake_event_second_look_min`, 0 to 60 minutes, default 0: none). An agent that starts
+  within minutes can look before the events behind the alert are readable where it looks. With the setting above 0
+  the event is posted **once more** after that time, under an id of its own and with the same `data`, when the alert
+  is still new in the case store; when the case store cannot be asked it is posted anyway. Alerts within a minute
+  of each other share one second event, which names the first of them still new. Canaries and repeats get none. It
+  pages nothing and a failed post is one log line. **What waits is in memory only: a restart loses it**, and the
+  agent's own schedule is what remains. Set it above the rule's coalesce window (D03: 10 minutes, so 11 or more),
+  or the rule folds the second event into the first one's job.
 - **The events intake needs** a publisher entry `{name: alert-intake, token: secret:<the same>, types:
   [homelabnext.ops.alert.firing], sources: [svc:alert-intake]}`.
 
