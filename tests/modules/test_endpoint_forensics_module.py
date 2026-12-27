@@ -29,6 +29,7 @@ import pytest
 import yaml
 
 from homelabnext.conform.adapters._env import AdapterConfigError
+from homelabnext.invariants.modules import check_files
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
 from homelabnext.modules import review_tier as rt
@@ -230,7 +231,8 @@ def test_the_criteria_run_the_check_script_the_role_installs():
     header = next((SERVER / "files").glob(f"hnx_{MID}_check.py")).read_text()
     assert f"installs_to: {installed}" in header
     for c in crit:
-        assert c["evidence"] == "auto" and c["observable"].startswith(installed + " ")
+        run = f"/opt/hnx/bin/hnx scripts run {MID}/{MID}-check "
+        assert c["evidence"] == "auto" and c["observable"].startswith(run)
         assert c["observable"].split()[-1] == c["id"].split("/")[1]
         assert len(c["remediation"]) > 40
 
@@ -391,3 +393,12 @@ def test_pin_freshness_watches_the_server_image():
     ids = {p.id for p in pf.inventory(ROOT)}
     assert f"role:{MID}_server/{SP}image" in ids
     assert pf.check_inventory(pf.inventory(ROOT)) == []
+
+
+def test_the_criteria_runner_installs_the_check_for_the_server_guest():
+    crit = ld.load_yaml(MODULE / "invariants" / "criteria.yml")["criteria"]
+    for c in crit:
+        assert c["runs_on"] == "server"
+        assert list(check_files(c, [MODULE.parent])) == [
+            f"modules/{MID}/roles/{MID}_server/files/hnx_{MID}_check.py"
+        ]

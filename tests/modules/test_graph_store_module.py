@@ -136,7 +136,7 @@ def test_the_manifest_names_the_roots_secret_no_egress_and_no_public_route():
     manifest = ld.load_yaml(MODULE / "module.yml")
     assert [c["secret"] for c in manifest["credentials"]] == [ref("root-password")]
     assert manifest["egress"] == "none"
-    assert list(manifest["provides"]["slots"]) == ["graph-store"]
+    assert list(manifest["provides"]["slots"]) == ["graph-store", "cti-graph"]
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"]["graph-store"]
     assert row["auth"] == "own" and row["port"] == 4443 and row["protocol"] == "https"
     assert row["health"]["path"] == "/api/v1/active"

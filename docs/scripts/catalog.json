@@ -1337,6 +1337,9 @@
       ]
     },
     {
+      "data": [
+        "data/end-of-life.yml"
+      ],
       "exit": {
         "0": "every pinned engine is supported (a warning is named in the output)",
         "1": "an engine is past its end of support, or a pinned image is unclassified",
@@ -1359,6 +1362,7 @@
       "owner": "platform",
       "path": "modules/core-recovery/checks/end-of-life.py",
       "purpose": "Fail when a pinned data engine is past its end of support or no row of the table names it.",
+      "source_tree": true,
       "status": "active",
       "trigger": [
         "manual"

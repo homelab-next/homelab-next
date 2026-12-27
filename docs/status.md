@@ -287,7 +287,8 @@ renders one `fleet_units` service and timer per (module, cadence, `runs_on`) und
 the module's own account (never root), the hardening set, `UMask=0027`, the shared last-run writer on
 start and stop, and the state diff in `<state dir>/<module>.<cadence>.json`. A module with neither a
 channel ceiling nor shadow status is not rendered (the command says so and exits 1). Role `criteria_runner`
-installs one host role's rendered units, the results and state directories (setgid, group-writable) and the
+installs one host role's rendered units, the check scripts they name (root-owned, `<role>.checks/` of the
+render; docs/modules/contributes.md), the results and state directories (setgid, group-writable) and the
 reader account whose only key line is `restrict,command="hnx-status-reader --dir <results dir>"`.
 Not built: the OpenBao-issued SSH certificate for the hub's pull account (the pull uses the static key,
 `status_hub_pull_key_ref`), and the criteria of the two network-capture modules, lake-writer and alert-intake

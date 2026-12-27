@@ -384,7 +384,7 @@ Suite(name, summary, protocol) ; @suite.check(id, summary, *, severity="must", r
 run(capability, binding_mapping, root=None) -> list[CheckResult]           # {"fake": True} or {"adapter": "pkg.mod:factory", ...}
 run_capability(capability, target, root=None, *, only=None) -> CapabilityRun  # target: "fake" | "broken[:M]" | file | name
 build_report(root=None, target="fake", ...) -> dict                          # capabilities_without_passing_test
-CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner, threat-intel) ; ConformError (misconfiguration, exit 2)
+CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner, threat-intel, cti-graph, ioc-enrichment) ; ConformError (misconfiguration, exit 2)
 # agent-runner is the agent-runtime slot's contract (cap:agent-runtime 1.0); it tracks the x-draft
 # schemas/runner (ADR-0051, accepted)
 # the suites, Protocols and fakes live in conformance/ of the source tree (hnx conform --root DIR); an
@@ -588,7 +588,7 @@ change until its ADR is accepted):
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
-| `platform/script_header` | 1.2 | `schemas/platform/script_header.schema.json` | stable |
+| `platform/script_header` | 1.3 | `schemas/platform/script_header.schema.json` | stable |
 | `platform/service` | 2.21 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |

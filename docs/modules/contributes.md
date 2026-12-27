@@ -177,13 +177,25 @@ decision 7). `hnx modules check` refuses any other form and names the module and
 
 The runner gives the command to a shell, so it is plain words only: letters, digits and
 `_ . , : = @ % + / -`. No quotes, variables, pipes or redirections; put that logic in the script.
-Some in-tree criteria are older than this rule.
-[`tools/criterion_observable.allow.yml`](../../tools/criterion_observable.allow.yml) lists each
-with its exact command and a reason. The list only shrinks, and a site's own module is never on it.
+**On a host** there is no source tree. `hnx invariants units` writes `<role>.checks/` beside each
+role's units: the named scripts and the data files their headers list under `data:`. Role
+`criteria_runner` installs them, root-owned, in `/usr/local/share/homelabnext/criteria` (one list of
+files per host role; a file goes when no list names it), and every unit runs from there. A missing
+script or data file refuses the render; `--modules-dir <overlay>/lab/modules` adds a site's modules.
+A `source_tree: true` script reads the whole tree: the unit records it as `skip`, "not run on hosts".
+What a check reads on the host, the site puts there; the module's README says where.
+
+Refused: arguments that make a check answer without looking (`-h`, `--help`, `--control`,
+`--fixture`, the header's recorded inputs) and two files with one script id. A bare `hnx` runs the
+runner's own (a unit's PATH does not hold it). Criteria older than this rule are excused, each with
+its command and a reason, in
+[`tools/criterion_observable.allow.yml`](../../tools/criterion_observable.allow.yml), which only
+shrinks and never holds a site's own module.
 
 **Who approves a change.** The review tier compares criteria by id with the base commit, whatever
-file holds them. Human-approve: a change of `cadence`, `runs_on` or `observable`; a new criterion
-that sets any of the three; `evidence` changed to `auto`; an `evidence_tlp` set below `red`.
+file holds them. Human-approve: a change of `cadence`, `runs_on`, `observable` or `plugin`; a new
+criterion that sets one of the first three; `evidence` changed to `auto`, or to `plugin` on a
+scheduled criterion; an `evidence_tlp` set below `red`; any change of the excused list above.
 Removing a criterion and every other edit stay with the owner. A criteria file that cannot be read
 is human-approve. (`honour_item_labels` is part of `data`, which is human-approve as a whole.)
 

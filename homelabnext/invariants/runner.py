@@ -33,6 +33,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -62,6 +63,8 @@ __all__ = [
 
 EXIT_PASS, EXIT_FAIL, EXIT_COULD_NOT_MEASURE = 0, 1, 100
 RESULTS_SCHEMA = "homelabnext.invariants.results/1"
+#: the evidence of a criterion a host's unit names and does not run
+NOT_ON_HOST = "not run on hosts: its check reads the source tree and runs from a checkout"
 EVIDENCE_MAX = 4000
 EVIDENCE_HEAD = 3200
 DEFAULT_TIMEOUT = 120
@@ -147,12 +150,23 @@ def page_body(
     return body.decode("utf-8", "ignore")
 
 
+def _own_hnx(observable: str) -> str:
+    """An observable that starts with a bare ``hnx`` runs this very ``hnx``: a unit's PATH does
+    not hold the runtime's directory.  ``-P`` keeps the working directory off the import path."""
+    first, sep, rest = observable.lstrip().partition(" ")
+    if first != "hnx" or not sep:
+        return observable
+    return f"{shlex.quote(sys.executable)} -P -m homelabnext.cli {rest}"
+
+
 def _command_result(c: dict, ctx: Context):
     tmo = int(c.get("timeout") or DEFAULT_TIMEOUT)
     try:
-        rc, out = ctx.run(["bash", "-o", "pipefail", "-c", c["observable"]], tmo)
+        rc, out = ctx.run(["bash", "-o", "pipefail", "-c", _own_hnx(c["observable"])], tmo)
     except subprocess.TimeoutExpired:
         return ERROR, f"timeout after {tmo}s"
+    except (OSError, UnicodeDecodeError) as ex:  # it did not run, or its answer cannot be read
+        return ERROR, f"could not run: {type(ex).__name__}: {ex}"
     out = (out or "").strip()
     if rc < 0:
         return ERROR, f"[killed by signal {-rc}] " + (out or "check did not finish")
@@ -188,6 +202,7 @@ def run_criteria(
     timer: Callable[[], float] = time.monotonic,
     previous: dict | None = None,
     skip: set[str] | None = None,
+    not_on_host: Collection[str] = (),
 ) -> dict:
     """Execute runnable criteria and return a results document.
 
@@ -195,7 +210,8 @@ def run_criteria(
     ``checked_at`` stability: a criterion's ``checked_at`` only advances when its status or
     evidence changes, so an unchanged re-run produces an identical document. A previous result
     whose criterion is no longer in ``criteria`` is dropped, never carried forward. ``skip``
-    names criteria not to execute this run.
+    names criteria not to execute this run; ``not_on_host`` names criteria a host cannot run,
+    which the results say by name (status ``skip``).
     """
     registry = registry or Registry()
     clock = clock or (lambda: dt.datetime.now(dt.UTC))
@@ -215,7 +231,12 @@ def run_criteria(
         if fast and slow:
             continue
         t0 = timer()
-        status, text = _command_result(c, ctx) if ev == "auto" else _plugin_result(c, ctx, registry)
+        if c["id"] in not_on_host:
+            status, text = SKIP, NOT_ON_HOST
+        elif ev == "auto":
+            status, text = _command_result(c, ctx)
+        else:
+            status, text = _plugin_result(c, ctx, registry)
         text = clip_evidence(text)
         old = prev.get(c["id"], {})
         same = old.get("status") == status and old.get("evidence") == text

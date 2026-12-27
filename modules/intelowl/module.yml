@@ -70,6 +70,11 @@ provides:
       provisional: true
       reason: enrichment has no contract yet; the obvious standard is the front answering its liveness and refusing an anonymous call to the API
       migration: {formats: [object-tree], export: role:intelowl, import: role:intelowl}
+    ioc-enrichment:  # asks the same service, under the enrichment row: the two retire together
+      adapter: homelabnext.conform.adapters.ioc_enrichment:make
+      contract_versions: ["1.0"]
+      conformance: {target: conformance/target.yml}
+      migration: {formats: [object-tree], export: role:intelowl, import: role:intelowl}
 egress:
   - host: server
     to: [internet]
@@ -87,6 +92,7 @@ data:
   - id: database
     kind: database
     paths: [pgdata]
+    tlp: red
     recovery: db
     description: The PostgreSQL database - every job and report, analyzer and playbook configuration, account and API token - as pg_dump's custom format with a sha256 listing.
     export: {formats: [object-tree], via: role:intelowl}

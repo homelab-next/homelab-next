@@ -43,12 +43,14 @@ slots:
   agent-runtime:       {stage: null, contract: agent_runner.py, stateful: false, required_in_core: true}  # 1.0 tracks the x-draft schemas/runner (ADR-0051, accepted)
   media:               {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   documents:           {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
+  ioc-enrichment:      {stage: 5, contract: ioc_enrichment.py, stateful: true, egress: true, export_formats: [jsonl, object-tree], formats: {in: [], out: [jsonl]}}
   enrichment:          {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   feed-reader:         {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   web-search:          {stage: null, contract: null, stateful: false}
   research:            {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   threat-intel:        {stage: 9, contract: threat_intel.py, stateful: true, export_formats: [stix, object-tree], formats: {in: [], out: [stix]}}
   endpoint-forensics:  {stage: 1, contract: null, stateful: true, export_formats: [object-tree], formats: {in: [], out: [ocsf]}}
+  cti-graph:           {stage: 9, contract: cti_graph.py, stateful: true, export_formats: [stix, object-tree], formats: {in: [], out: [stix]}}
   graph-store:         {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   tts:                 {stage: null, contract: null, stateful: true, export_formats: [object-tree]}
   voice:               {stage: null, contract: null, stateful: false}

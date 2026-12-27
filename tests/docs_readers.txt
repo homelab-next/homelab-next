@@ -70,6 +70,7 @@ tests/registry/test_registry_bindings.py
 tests/registry/test_registry_yaml_budget.py
 tests/reviews/test_reviews.py
 tests/roles/test_context_role.py
+tests/roles/test_criteria_checks_installed.py
 tests/roles/test_inference_sensenova_role.py
 tests/roles/test_secret_store_recovery.py
 tests/roles/test_secret_store_restore.py

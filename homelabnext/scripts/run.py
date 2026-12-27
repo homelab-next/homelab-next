@@ -52,6 +52,8 @@ class Refused(ValueError):
 
 def component_of(path: str) -> str:
     parts = path.split("/")
+    if parts[:2] == ["lab", "modules"] and len(parts) > 3:  # a site's own module, in its overlay
+        return parts[2]
     if parts[0] in ("modules", "profiles") and len(parts) > 2:
         return parts[1]
     if parts[:2] == ["ansible", "roles"] and len(parts) > 3:
@@ -218,11 +220,21 @@ def recorded_input_option(cat: Catalog, text: str) -> str | None:
     return next((w for w in words for o in options if _gives(w, o)), None)
 
 
+def unmeasured_option(cat: Catalog, text: str, args: list[str]) -> str | None:
+    """The word by which the observable ``text`` (with the check's arguments ``args``) makes its
+    check answer without looking: help, or a recorded input, else None."""
+    for w in args:
+        if w.startswith("-h") or any(_gives(w, o) for o in ("--help", "--control", "--fixture")):
+            return w
+    return recorded_input_option(cat, text)
+
+
 def run(root: pathlib.Path, cat: Catalog, ref: str, args: list[str]) -> int:
     try:
         argv = command(root, resolve(cat, ref), args)
         rc = subprocess.run(argv, cwd=root, check=False).returncode
     except (Refused, OSError) as exc:
-        print(f"hnx scripts run: {exc}", file=sys.stderr)
+        where = pathlib.Path(root).resolve()
+        print(f"hnx scripts run: {exc} (looked under {where})", file=sys.stderr)
         return EXIT_REFUSED
     return 128 - rc if rc < 0 else rc  # killed by a signal: could not measure

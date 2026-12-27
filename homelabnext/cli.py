@@ -43,7 +43,11 @@ def _registers(argv: list[str]) -> int:
 
 
 def _invariants(argv: list[str]) -> int:
-    from homelabnext.invariants.__main__ import main
+    try:
+        from homelabnext.invariants.__main__ import main
+    except Exception as exc:  # never 1: a unit reads that as "ran, a criterion is red"
+        print(f"hnx invariants: could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 100
 
     return main(argv)
 

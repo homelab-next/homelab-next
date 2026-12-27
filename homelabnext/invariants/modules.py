@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import pathlib
 import re
+from collections.abc import Sequence
 from typing import Any
 
 import yaml
@@ -28,10 +29,17 @@ from homelabnext._yaml import safe_load
 
 from ..generators import fleet_units
 from ..registers.schema import MODULE_CRIT_ID
+from ..scripts import catalog as script_catalog
+from ..scripts import run as scripts_run
 
 #: criterion units are named ``hnx-inv-<module>-<cadence>`` (fleet_units prefixes ``hnx-``)
 UNIT_PREFIX = "inv-"
 RESULTS_DIR = "invariants"
+#: where a host's copy of the criteria's check scripts is installed: the root the units run from
+#: (role criteria_runner, root-owned; never a directory a unit writes)
+CHECKS_DIR = "/usr/local/share/homelabnext/criteria"
+#: the list, beside the rendered checks, of every file the role installs
+CHECKS_MANIFEST = "files.manifest"
 _NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 _HOURLY = re.compile(r"\*-\*-\* \*:(\d{2})(?::(\d{2}))? UTC")
 _DAILY = re.compile(r"\*-\*-\* (\d{2}):(\d{2})(?::(\d{2}))? UTC")
@@ -145,6 +153,60 @@ def dump(doc: dict) -> str:
     )
 
 
+def check_files(
+    criterion: dict, module_dirs: Sequence[pathlib.Path]
+) -> dict[str, pathlib.Path] | None:
+    """``{modules/<id>/<path>: source file}`` a host needs to run the criterion's observable:
+    the check it names and the data files that check's header names.  Empty for an observable
+    that is no ``hnx scripts run``; None for a check that reads the source tree (no host runs
+    it).  A script or a data file the module does not have is refused."""
+    if criterion.get("evidence") != "auto":
+        return {}
+    parsed = scripts_run.parse_observable(str(criterion.get("observable", "")))
+    if not parsed:
+        return {}
+    cid, (module, _, script) = criterion["id"], parsed[0].partition("/")
+    mdir = next((d / module for d in map(pathlib.Path, module_dirs) if (d / module).is_dir()), None)
+    if not _NAME.fullmatch(module) or mdir is None:
+        raise CadenceError(f"{cid}: {parsed[0]}: no module {module!r} in the module directories")
+    checks, twice = script_catalog.module_checks(mdir)
+    if script in twice:
+        raise CadenceError(
+            f"{cid}: {parsed[0]}: two files of the module have the script id {script}"
+        )
+    entry = checks.get(script)
+    if entry is None:
+        raise CadenceError(f"{cid}: {parsed[0]}: the module has no such check")
+    if entry.get("source_tree"):
+        return None
+    out = {}
+    for rel in (entry["path"], *entry.get("data", [])):
+        src = mdir / rel
+        if (
+            not src.is_file()
+            or src.is_symlink()
+            or not src.resolve().is_relative_to(mdir.resolve())
+        ):
+            raise CadenceError(f"{cid}: {parsed[0]} names {rel}, which the module does not have")
+        out[f"modules/{module}/{rel}"] = src
+    return out
+
+
+def write_checks(files: dict[str, pathlib.Path], out_dir: pathlib.Path) -> None:
+    """The files at their paths under ``out_dir``, and :data:`CHECKS_MANIFEST` naming them.  Two
+    checks of one script id are refused: ``scripts run`` would run neither."""
+    out_dir = pathlib.Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for rel, src in sorted(files.items()):
+        dest = out_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+    twice = [p for p in script_catalog.build(out_dir, sorted(files)).problems if "duplicate" in p]
+    if twice:
+        raise CadenceError("; ".join(twice))
+    (out_dir / CHECKS_MANIFEST).write_text("".join(f"{r}\n" for r in sorted(files)))
+
+
 def schedule(criteria: list[dict]) -> dict[tuple[str, str, str], dict[str, Any]]:
     """{(module, cadence name, runs_on): {"calendar": expr, "ids": [...]}} for every criterion with
     a cadence.  Criteria of one (module, runs_on) with different expressions of one name share the
@@ -177,6 +239,8 @@ def units(
     default_runs_on: str,
     users: dict[str, str] | None = None,
     runner: str = "/opt/hnx/bin/hnx",
+    checks_dir: str = CHECKS_DIR,
+    not_on_host: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[dict[str, list[dict]], list[str]]:
     """({host role: fleet_units entries}, skipped reasons).
 
@@ -186,6 +250,16 @@ def units(
     decision 6: a channel with no declared ceiling is refused).  Units never run as root: each runs
     as the module's own principal (``users``, default ``hnx-<module>``).
     """
+    root = pathlib.PurePosixPath(checks_dir)
+    if (
+        not root.is_absolute()
+        or ".." in root.parts
+        or any(root.is_relative_to(d) for d in (state_dir, results_dir))
+    ):
+        raise CadenceError(
+            f"the checks directory {checks_dir!r} is an absolute path no unit writes "
+            "(not under the state or results directory)"
+        )
     if bool(notify_cmd) != bool(notify_ceiling):
         raise CadenceError("--notify-cmd and --notify-ceiling are given together or not at all")
     by_role: dict[str, list[dict]] = {}
@@ -200,7 +274,7 @@ def units(
             continue
         fname = results_name(mod, cad)
         exec_ = (
-            f"{runner} invariants run {register} --module {mod} --cadence {cad}"
+            f"{runner} invariants run {register} --root {checks_dir} --module {mod} --cadence {cad}"
             f" --out {results_dir}/{fname} --state {state_dir}/{fname}"
         )
         exec_ += (
@@ -209,6 +283,8 @@ def units(
             else f" --notify-cmd {notify_cmd} --notify-ceiling {notify_ceiling}"
         )
         user = (users or {}).get(mod, f"hnx-{mod}")
+        if away := [i for i in slot["ids"] if i in not_on_host]:
+            exec_ += f" --not-on-host {','.join(away)}"
         entry = {
             "name": f"{UNIT_PREFIX}{mod}-{cad}",
             "description": f"Criteria of {mod} ({cad}): {', '.join(slot['ids'])}"[:200],

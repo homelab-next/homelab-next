@@ -32,6 +32,8 @@ from homelabnext.modules.scope import (
     scope_problems,
 )
 from homelabnext.scripts import catalog as script_catalog
+from homelabnext.scripts import run as scripts_run
+from homelabnext.scripts.catalog import Catalog
 
 Doc = dict[str, Any]
 
@@ -62,7 +64,9 @@ STATIC_HOSTING = "cap:static-hosting"
 #: the slots through which data leaves its store, as docs/modules.md "Egress points" lists them
 #: (ADR-0033 decision 13): a slot the registry flags ``egress`` must be one of these, each applying
 #: the shared check (homelabnext.tlp_egress); a module reaching any other egress slot is refused
-EGRESS_SLOTS = frozenset({"static-hosting", "notify", "events", "backup", "records", "cases"})
+EGRESS_SLOTS = frozenset(
+    {"static-hosting", "notify", "events", "backup", "records", "cases", "ioc-enrichment"}
+)
 
 
 def us(mid: str) -> str:
@@ -997,20 +1001,6 @@ def _observable_allowed() -> set[tuple[str, str]]:
     return {(e["id"], e["observable"]) for e in doc.get("allow", [])}
 
 
-def _own_checks(mod_dir: Path) -> set[str]:
-    """The ids of the checks ``hnx scripts run <module>/<id>`` can run from the module's files."""
-    files = sorted(
-        p.relative_to(mod_dir).as_posix()
-        for p in mod_dir.rglob("*")
-        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
-    )
-    return {
-        e["id"]
-        for e in script_catalog.build(mod_dir, files).entries
-        if e["kind"] == "check" and not e["path"].endswith(".j2")
-    }
-
-
 def observable_problems(
     criteria: list[Doc], mid: str, mod_dir: Path, allowed: Collection[tuple[str, str]] = ()
 ) -> list[str]:
@@ -1018,7 +1008,7 @@ def observable_problems(
     ``hnx scripts run <module>/<script id> [args]`` for a check the module catalogues.  (A
     ``plugin`` criterion names the module's own entry point: :func:`criterion_problems`.  A
     ``manual`` one runs nothing.)  ``allowed`` is the reviewed list of older forms."""
-    out, checks = [], None
+    out, found = [], None
     for cr in criteria:
         text = str(cr.get("observable") or "")
         if cr.get("evidence") != "auto" or not text or (cr.get("id"), text) in allowed:
@@ -1026,8 +1016,25 @@ def observable_problems(
         match = _SCRIPT_RUN.fullmatch(text.strip())
         component, _, script = match.group(1).partition("/") if match else ("", "", "")
         if component == mid:
-            checks = _own_checks(mod_dir) if checks is None else checks
+            checks, twice = found = found or script_catalog.module_checks(mod_dir)
+            if script in twice:
+                out.append(
+                    f"criterion {cr.get('id')}: module {mid} has two files with the script id "
+                    f"{script}, so `scripts run` runs neither: give each its own id"
+                )
+                continue
             if script in checks:
+                # as `scripts run` names them: the option may be written on the check's path
+                entries = [{**e, "path": f"modules/{mid}/{e['path']}"} for e in checks.values()]
+                args = text.split()
+                args = args[args.index(match.group(1)) + 1 :]
+                option = scripts_run.unmeasured_option(Catalog(entries, []), text, args)
+                if option:
+                    out.append(
+                        f"criterion {cr.get('id')}: module {mid} gives its check {option}: it then "
+                        "answers from a help text or a recorded input, green whatever the host "
+                        "looks like; remove it"
+                    )
                 continue
         out.append(
             f"criterion {cr.get('id')}: module {mid} may not run this observable. A module's "
