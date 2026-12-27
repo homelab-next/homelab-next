@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Only the converge and the readiness hook need the index on the controller; a backup or a health check
+# must work without it, so this is not one of the inputs every hook checks (validate.yml).
+- name: The search index is a directory on the controller
+  ansible.builtin.assert:
+    that: codemode_index_src is directory
+    fail_msg: >-
+      codemode: codemode_index_src is not a directory on the controller; write it with
+      `hnx codemode gen --manifest <the broker's manifest> --out <dir>`

@@ -1491,6 +1491,26 @@
     },
     {
       "exit": {
+        "0": "every check passed",
+        "1": "a check failed, or a process did not come up",
+        "2": "usage error",
+        "3": "no check failed, and one or more could not be measured"
+      },
+      "id": "fleet-stop-drill",
+      "inputs": "a built orchestrator/cmd/controller and cmd/gateway; an empty or missing work directory; as root, --service-uid and --agent-uid",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the work directory (configurations, logs); one line per check; with --out, a drill records file",
+      "owner": "maintainers",
+      "path": "tools/fleet_stop_drill.py",
+      "purpose": "Drill the fleet stop on loopback against the repository's own controller, gateway and broker with runs in flight, one named check for every requirement of ADR-0047 decision 11.",
+      "status": "active",
+      "trigger": [
+        "ci:ci/fleet-stop-drill"
+      ]
+    },
+    {
+      "exit": {
         "0": "done",
         "1": "a check failed or the input is not usable (the reason on stderr, never a credential)",
         "2": "usage error"

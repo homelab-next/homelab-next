@@ -1144,3 +1144,23 @@ def test_main_refuses_honeytokens_without_its_digest_set_or_key(tmp_path, missin
     r, _ = main(tmp_path, env=env, gateway_spec=spec)
     assert r.returncode != 0
     assert not (tmp_path / "data" / "config" / "gateway.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("declared", "setting", "refused"),
+    [(None, "stop", False), ("stop", "stop", False), ("stop", "", True), ("", "stop", True)],
+)
+def test_the_registry_row_names_the_same_stop_directory(tmp_path, declared, setting, refused):
+    # the UPS plan creates the stop file where the row says (platform/service 2.22)
+    folder = {"stop": str(tmp_path / "fleet-stop"), "": "", None: None}
+    row = {"capability": "inference", "host": "apps-core"}
+    if declared is not None:
+        row["fleet_stop_dir"] = folder[declared]
+    registry = tmp_path / "registry.yml"
+    registry.write_text(yaml.safe_dump({"services": {"gateway": row}}))
+    v = gateway_vars(
+        tmp_path, gateway_fleet_stop_dir=folder[setting], hnx_registry_file=str(registry)
+    )
+    r = run_role(tmp_path, ROLE, "validate", v, env=SECRETS)
+    assert (r.returncode != 0) is refused, r.stdout + r.stderr
+    assert ("do not name the same stop directory" in " ".join(r.stdout.split())) is refused

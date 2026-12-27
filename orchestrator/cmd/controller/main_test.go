@@ -1028,7 +1028,12 @@ func TestCheck_TheRunKeysAreSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.RunUsage = &config.RunUsage{Key: config.SecretRef{Env: "EXAMPLE_TELEMETRY"}}
-	if !slices.Contains(secretEnv(c), "EXAMPLE_TELEMETRY") {
-		t.Errorf("secretEnv = %v", secretEnv(c))
+	// secretEnv is what every session and facts command is denied
+	c.RunTokens = &config.RunTokens{Broker: &config.TokenKeys{SigningKid: "b1",
+		Keys: map[string]config.SecretRef{"b1": {Env: "EXAMPLE_BROKER_RUN"}, "b2": {Env: "EXAMPLE_BROKER_NEXT"}}}}
+	for _, name := range []string{"EXAMPLE_TELEMETRY", "EXAMPLE_BROKER_RUN", "EXAMPLE_BROKER_NEXT"} {
+		if !slices.Contains(secretEnv(c), name) {
+			t.Errorf("secretEnv lacks %s: %v", name, secretEnv(c))
+		}
 	}
 }

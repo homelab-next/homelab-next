@@ -49,6 +49,10 @@ broker_socket_dir: /run/hnx-broker
 broker_socket_mode: "660"
 # Handler secrets: {NAME: secret:<name>}, delivered as HNX_BROKER_SECRET_<NAME>.
 broker_secret_refs: {}
+# Honeytokens (ADR-0047 decision 10, docs/honeytokens.md): the broker's digest set on the
+# controller. Off unless set; the manifest then has a honeytokens block naming the file it is
+# installed as and the broker_secret_refs name of its digest key.
+broker_honeytoken_digests: ""
 # The orchestrator controller's POST /jobs URL for the agent.job.submit handler, delivered as
 # HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_URL (not a secret itself: a site names the controller's
 # edge URL here instead of holding it as a reference). https, or http only to loopback; empty:
@@ -65,6 +69,12 @@ broker_approvals_url: ""
 broker_risk_policy: ""
 broker_risk_mode: "off"
 broker_risk_emergency_file: ""
+# The fleet stop's local switch (ADR-0047 decision 11; docs/broker.md, "Fleet stop"): while anything
+# is at <dir>/stop, or <dir> is missing, every agent request is refused. The directory is root's
+# (0755), under /etc or /var/lib and outside the broker's own; the role creates it and never
+# touches what is in it, and the unit sees it read-only. Empty: no stop file (the broker's own stop
+# flag works all the same), and the unit is as before.
+broker_fleet_stop_dir: ""
 # Is the gate in the way (docs/broker.md "The test actions")? The host exporter's textfile directory
 # (/var/lib/homelabnext-textfile on a host with the metrics agent): a timer writes the two verdicts
 # into hnx_broker_gate.prom there. Empty (default): no timer, no page.

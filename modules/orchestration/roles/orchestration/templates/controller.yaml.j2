@@ -180,14 +180,16 @@ events:
   source: {{ (orchestration_events_source or ('svc:' ~ orchestration_logical_id)) | to_json }}
   gateway_tag_prefix: {{ orchestration_gateway_tag_prefix | to_json }}
 {% endif %}
-{% if orchestration_run_token_keys | length > 0 and not (orchestration_controller_check_copy | default(false) | bool) %}
+{% if (orchestration_run_token_keys or orchestration_broker_run_token_keys) and not (orchestration_controller_check_copy | default(false) | bool) %}
 # the check copy names no run key: each is a credential of the running unit, as the events token is
 run_tokens:
-  gateway:
-    signing_kid: {{ orchestration_run_token_keys[0].kid | string | to_json }}
+{% for verifier, keys, stem in [('gateway', orchestration_run_token_keys, 'run-token-'), ('broker', orchestration_broker_run_token_keys, 'broker-run-token-')] if keys %}
+  {{ verifier }}:
+    signing_kid: {{ keys[0].kid | string | to_json }}
     keys:
-{% for k in orchestration_run_token_keys %}
-      {{ k.kid | string | to_json }}: {file: {{ ('/run/credentials/' ~ orchestration_unit ~ '/run-token-' ~ k.kid) | to_json }}}
+{% for k in keys %}
+      {{ k.kid | string | to_json }}: {file: {{ ('/run/credentials/' ~ orchestration_unit ~ '/' ~ stem ~ k.kid) | to_json }}}
+{% endfor %}
 {% endfor %}
 {% endif %}
 {% if orchestration_run_usage_gateway_url != '' and not (orchestration_controller_check_copy | default(false) | bool) %}

@@ -448,6 +448,23 @@
           ],
           "date": "2026-12-19",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "2006ff614e1db52e8fa6a2c675e3dfabafe1981f70a26eae24d9a71e4225a8de",
+          "closure": [
+            "conformance.fakes.command_broker",
+            "conformance.protocols",
+            "conformance.protocols.broker",
+            "conformance.suites",
+            "conformance.suites._util",
+            "conformance.suites.broker_tokens",
+            "homelabnext",
+            "homelabnext.orchestration",
+            "homelabnext.orchestration.trace"
+          ],
+          "date": "2026-12-27",
+          "retroactive": []
         }
       ]
     }

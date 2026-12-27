@@ -244,6 +244,7 @@ Untrusted content cannot drive actions.
 | G-17 | A run past its budget is refused at the gateway | A verified run past its token, cost or tool-call budget gets wrap-up and then 403 `run_budget_exhausted`, never a 429, and the controller ends it with class `budget`, without a retry (`go test -run '^TestRunBudget' ./internal/gateway/` in `orchestrator/`, `tests/conform/test_run_token_end_to_end.py`; ADR-0047 decisions 6 and 7; the broker's count is not built) | PUBLIC-NOW |
 | G-18 | Agent changes pass task evals | Every module agent has a task-eval suite and a stored report that is current and passing (`hnx evals check`, in `make check`; a report against the fake proves the harness, not the agent; ADR-0047 decision 9) | PUBLIC-NOW |
 | G-19 | A honeytoken moved through the gateway trips | A test token in a cloud-bound body or presented as a key is detected and answered like an ordinary refusal, the drill against the real gateway passes, and it fails with the detector off (`tests/honeytokens/`; ADR-0047 decision 10; the broker's and the lake's detectors are not built) | PUBLIC-NOW |
+| G-20 | The fleet can be stopped | The fleet stop drill passes every check of ADR-0047 decision 11 against the controller, the gateway and the broker, none unmeasured (`tools/fleet_stop_drill.py`; CI job `fleet-stop-drill`; a lab runs the same drill and keeps its record) | SERVER |
 | G-21 | No agent run overspends its budget | No finished run's recorded usage is past its profile's budgets by more than the controller's allowance for the replies in flight (criterion `agent-ops/within-budget` of the `agent-ops` module; ADR-0047 decision 8) | SERVER |
 
 ## K - Fast classifiers and decision specs
@@ -323,4 +324,4 @@ Swap anything behind a contract. Checked by plugins in `homelabnext/invariants/p
 
 ---
 
-**Totals:** 196 criteria across 16 pillars; 109 PUBLIC-NOW, 87 SERVER.
+**Totals:** 197 criteria across 16 pillars; 109 PUBLIC-NOW, 88 SERVER.

@@ -7,7 +7,7 @@ approvals bound to the exact request. Reference evaluator: `homelabnext.broker`.
 |---|---|
 | `manifest` | the allowlist. `default` is the constant `deny`; `grants` say which profile may call which actions up to which tier; `approvers` (1.1) say whose approvals count |
 | `handler` | one handler implementation: action, path, content digest, tier, timeout; execute and privileged handlers require approval |
-| `request` | a call for one action; `digest` is the sha256 of `{action, actor, target, params}`, and of `tlp` too when the request carries one (1.1 adds `tlp`, optional: the label of the data the params came from, set by the reader-to-actor handoff) |
+| `request` | a call for one action; `digest` is the sha256 of `{action, actor, target, params}`, and of `tlp` too when the request carries one (1.1 adds `tlp`, optional: the label of the data the params came from, set by the reader-to-actor handoff; 1.2 adds `trace`, optional: the run's traceparent, not part of the digest) |
 | `decision` | `allow`, `deny` or `needs-approval` with a closed `reason` vocabulary (1.1 adds the approver, time and replay reasons; 1.2 adds `not-request-owner` with the optional `operation` and `caller`, for a read or cancel of someone else's request); shadow mode records but does not enforce |
 | `approval` | an approver identity and the `request_digest` it approved; a changed request no longer matches. Single use: the broker consumes `approval_id` |
 | `audit` | one record per outcome of the broker service (`homelabnext.broker.service`): operation, outcome (`ok`, `denied`, `invalid`, `error`, `shadow`), machine reason (empty only for `ok`), request id and digest, arguments with secret ones redacted |
@@ -61,6 +61,14 @@ caller may ask the read-only `approvals-waiting` (the requests waiting for an ap
 actor, target, created, approved, approval_state; never params, digest or notes). A 1.11 manifest
 stays valid; a manifest that has it cannot be loaded by a broker older than 1.12.
 Audit 1.7 adds the operation `approvals-waiting`.
+Audit 1.8 adds the operations `fleet-stop` and `fleet-start` (the fleet stop, `docs/broker.md`).
+Audit 1.8 also adds `trace_id`, `span_id`, `parent_span_id`, `trace_verified`, `run_id` and
+`budget` (the run budget a refusal found spent).
+Manifest 1.13 adds `run_token_keys` (`{kid: SECRET_NAME}`, one or two) and
+`run_binding_required_from` (a date; ADR-0047, `docs/broker.md`, "Runs, traces and budgets"). A
+1.12 manifest stays valid; a manifest that has either cannot be loaded by a broker older than 1.13.
+Manifest 1.13 also adds `honeytokens` (`{digests_file, digest_key, canary_zone}`), and audit 1.8
+`trip` and `trip_tokens` (`docs/broker.md`, "Honeytokens").
 Audit 1.3 adds the operations `token-issue`, `token-pause` and `token-spend` and `token_id` and
 `execution_id`,
 carried by every record of a call made with a token (`docs/broker.md`, "Code Mode capability

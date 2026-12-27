@@ -50,7 +50,7 @@ __all__ = ["SITE_BOUND_FIELDS", "SITE_FIELDS", "Expected", "expected_rows", "row
 #: decides what it watches, a module need not know the hub).  Never ``clients``: extra zones widen who may reach the service (firewall edges, the
 #: agent access map), so a registry that adds them differs from the module, and the module must
 #: say so too
-SITE_FIELDS = frozenset({"standing", "backup_job", "scope", "status_sources"})
+SITE_FIELDS = frozenset({"standing", "backup_job", "scope", "status_sources", "fleet_stop_dir"})
 
 #: the fields whose *value* is the site's but whose *presence* is the module's: a module that
 #: publishes a row (an IdP's sign-in pages) declares ``public_hostname`` (and, for a ``tls:

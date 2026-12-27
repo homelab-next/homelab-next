@@ -105,7 +105,9 @@ view, the audit trail, argument checks, admission and execution, and manifest lo
 ``cancel``, what a caller may see); :mod:`~homelabnext.broker.approvals` the approver's verdicts
 and the pending listings; :mod:`~homelabnext.broker.paging` approval pages, lane-quota notices and
 the notifier; :mod:`~homelabnext.broker.codemode_tokens` Code Mode tokens; :mod:`~homelabnext.broker.gating`
-the risk gate (ADR-0054, judged by :mod:`~homelabnext.broker.gate`).  What they share
+the risk gate (ADR-0054, judged by :mod:`~homelabnext.broker.gate`); :mod:`~homelabnext.broker.runs`
+a run's trace, token and budgets, and :mod:`~homelabnext.broker.decoys` the honeytoken detector
+(ADR-0047).  What they share
 (refusal reasons, defaults, :data:`TRANSPORT_PEER`) is :mod:`~homelabnext.broker.common`, and every
 name of it is importable from here.
 """
@@ -305,10 +307,13 @@ from .common import (
 from .common import (
     log as log,
 )
+from .decoys import _TRIP, _DecoysMixin
+from .fleet import START_ACTION, STOP_ACTION, STOP_HANDLER, FleetStop, _FleetMixin, fleet_problems
 from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
 from .relay import BROKER_SOURCE
 from .requests import _RequestsMixin
+from .runs import _RUN, _RunsMixin, run_problems
 from .state import (
     AUDIT_STAMP,
     DECISION_KINDS,
@@ -460,7 +465,9 @@ def validate_manifest(
     problems += _overlapping_lanes(list(lanes.values()))
     exec_actions = []
     for a in manifest["actions"]:
-        if "lane" in a or a["handler"] == _lanes.LANE_HANDLER:
+        if a["handler"] == STOP_HANDLER or a["action"] in (STOP_ACTION, START_ACTION):
+            problems += fleet_problems(a)
+        elif "lane" in a or a["handler"] == _lanes.LANE_HANDLER:
             if a.get("lane") not in lanes:
                 problems.append(f"{a['action']}: lane {a.get('lane')!r} is not declared")
             if a["handler"] != _lanes.LANE_HANDLER:
@@ -474,6 +481,7 @@ def validate_manifest(
     problems += check_manifest_handlers({"actions": exec_actions}, docs)
     problems += _peer_problems(manifest)
     problems += _codemode_runner_problems(manifest)
+    problems += run_problems(manifest, docs)
     return docs, problems
 
 
@@ -584,14 +592,21 @@ def load_manifest(path: str | os.PathLike[str]) -> tuple[dict[str, Any], list[di
 
 # ---------------------------------------------------------------- the service
 class BrokerService(
-    _RequestsMixin, _ApprovalsMixin, _PagingMixin, _CodemodeTokensMixin, _GatingMixin
+    _RequestsMixin,
+    _ApprovalsMixin,
+    _PagingMixin,
+    _CodemodeTokensMixin,
+    _GatingMixin,
+    _FleetMixin,
+    _RunsMixin,
+    _DecoysMixin,
 ):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
     the exactly-once guarantees (claims, approvals); the pending quota and the open-page state
     are per process, and the lane quotas' ``flock`` is per host: deploy one broker process, on
     one host, per data root and state directory (``docs/broker.md``)."""
 
-    features = frozenset({"codemode-tokens"})
+    features = frozenset({"codemode-tokens", "fleet-stop"})
 
     def __init__(
         self,
@@ -611,11 +626,13 @@ class BrokerService(
         monotonic: Callable[[], float] | None = None,
         handler_sockets: str | os.PathLike[str] | None = None,
         risk: _gate.RiskConfig | None = None,
+        fleet_stop_file: str | os.PathLike[str] | None = None,
     ) -> None:
         self._init_gate(risk)
         #: set: exec handlers run only in their own units (homelabnext.broker.isolated)
         self.handler_sockets = Path(handler_sockets) if handler_sockets else None
         self.state = StateDir(state_dir)
+        self.fleet = FleetStop.in_state(self.state.root, fleet_stop_file)
         self.approvals_url = check_approvals_url(approvals_url)
         self.approvals = FileApprovalStore(self.state.root / "consumed")
         self.manifest = copy.deepcopy(dict(manifest or EMPTY_MANIFEST))
@@ -626,6 +643,8 @@ class BrokerService(
         self.resolve_secret = resolve_secret or _exec.env_secret_resolver()
         self.clock = clock
         self.source = source
+        self._init_runs()
+        self._init_decoys()
         self._docs = {d["action"]: dict(d) for d in handler_docs}
         self._lanes = {
             ld["name"]: _lanes.Lane.from_doc(ld) for ld in self.manifest.get("lanes", [])
@@ -727,6 +746,8 @@ class BrokerService(
             raise ValueError(f"{command!r} is a manifest action; it cannot be re-registered")
         if command == CODEMODE_EXECUTE:
             raise ValueError(f"{command} is the runner's: register it with register_runner")
+        if command in (STOP_ACTION, START_ACTION):
+            raise ValueError(f"{command} is the fleet stop's: never an in-process command")
         self._callables[command] = (handler, dict(args))
 
     def register_runner(self, runner, handler):
@@ -756,7 +777,10 @@ class BrokerService(
             *(
                 dict(a, requires_approval=True)
                 if not a["requires_approval"]
-                and (self._docs.get(a["action"]) or {}).get("requires_approval") is True
+                and (
+                    a["action"] == STOP_ACTION
+                    or (self._docs.get(a["action"]) or {}).get("requires_approval") is True
+                )
                 else a
                 for a in self.manifest["actions"]
             ),
@@ -793,6 +817,8 @@ class BrokerService(
         entry = next((a for a in self.manifest["actions"] if a["action"] == name), None)
         if entry is None:
             return None
+        if entry["handler"] == STOP_HANDLER and name == STOP_ACTION:
+            return _Action(name, "fleet")
         if entry.get("lane"):
             return _Action(name, "lane", self._lanes.get(entry["lane"]))
         return _Action(name, "exec", self._docs.get(name))
@@ -856,9 +882,17 @@ class BrokerService(
             rec["token_id"], rec["execution_id"] = tok["token_id"], tok["execution_id"]
         if isinstance(rec.get("request_id"), str):
             rec["request_id"] = rec["request_id"][:128]
+        run = _RUN.get()
+        if run is not None and run.caller == who:  # not a record about someone else meanwhile
+            rec.update(run.audit())
         via = TRANSPORT_PEER.get()
         if via is not None:
             rec["via"] = via
+        trip = _TRIP.get()
+        if trip is not None:  # the decoy's id, and nothing the request carried
+            rec.update(trip="honeytoken", trip_tokens=trip["tokens"], args={})
+            if trip["action"]:
+                rec["action"] = ""
         self._attach_risk(rec)
         stamp = t.astimezone(UTC).strftime(AUDIT_STAMP)
         problems = validation.named_errors("broker/audit", rec)
@@ -958,7 +992,9 @@ class BrokerService(
                 raise _Refused("invalid", "invalid-params", f"params: {problems[0]}")
             if act.kind == "runner":
                 return
-        if act.kind == "callable":
+        if act.kind == "fleet":
+            self._check_stop_args(args)
+        elif act.kind == "callable":
             problems = arg_problems(act.spec, args)
             if problems:
                 raise _Refused("invalid", "invalid-params", "; ".join(problems))
@@ -979,6 +1015,17 @@ class BrokerService(
     # ---------------------------------------------------------------- admission
     def _admit(self, caller: Any, action: Any, args: Any, operation: str, target: str | None):
         """(action, request, decision) or raise after auditing: the checks call and submit share."""
+        self.refuse_if_stopped(caller, operation, action)
+        # before every check that may refuse, so that a refused request's decoys are seen too
+        trip = _TRIP.set(self._trip_of(action, args, target))
+        try:
+            return self._admit_scanned(caller, action, args, operation, target)
+        finally:
+            _TRIP.reset(trip)
+
+    def _admit_scanned(
+        self, caller: Any, action: Any, args: Any, operation: str, target: str | None
+    ):
         self._prune_soon()
         now = self._now()
         rid = new_id("req")
@@ -998,11 +1045,19 @@ class BrokerService(
         }
         if target is not None:
             request["target"] = target
+        run = _RUN.get()
+        if run is not None and run.caller == request["actor"]:
+            request["trace"] = run.traceparent  # not in the digest: it approves nothing
         request["digest"] = request_digest(request)
+        log_args = args if isinstance(args, Mapping) else {}
+        self._take_run(caller, request, operation, log_args, spec)
         decision = decide(self._view(), request, None, now=_stamp(now), store=self.approvals)
         audit = {"request_id": rid, "request_digest": request["digest"]}
-        log_args = args if isinstance(args, Mapping) else {}
         _gate.CURRENT.set(None)
+        if _TRIP.get() is not None and decision["verdict"] != "deny":
+            # a trip is "not granted", as this call would be to a caller without the grant: the
+            # broker has no TLP refusal to answer with
+            decision = {**decision, "verdict": "deny", "reason": "not-granted"}
         if decision["verdict"] == "deny":
             self._judge(request, decision)
             self._audit(
@@ -1101,6 +1156,10 @@ class BrokerService(
     def _prune_now(self) -> dict[str, int]:
         none = {"runs": 0, "audit": 0}
         try:
+            self.run_counter.prune(self._now().timestamp())
+        except OSError:
+            log.exception("expired run counts could not be pruned")
+        try:
             removed = self.state.prune_retained(
                 self._now().timestamp(),
                 runs_days=self.runs_retention_days,
@@ -1148,6 +1207,8 @@ class BrokerService(
             if failed:  # raised outside the except block: no __context__ leaks the handler's error
                 raise _Refused("error", "handler-failed", f"{act.name} failed")
             return result
+        if act.kind == "fleet":
+            return self._run_stop(request)
         if act.kind == "lane":
             try:
                 written = _lanes.write(
@@ -1294,6 +1355,8 @@ class BrokerService(
     def _run_audited(self, caller, act, request, args, operation, *, started=False) -> Any:
         extra = {"request_id": request["request_id"], "request_digest": request["digest"]}
         if not started:
+            # read again right before anything runs: a stop set since admission holds it
+            self.refuse_if_stopped(caller, operation, act.name, request["request_id"])
             self._started(caller, act, request, args, operation)
         try:
             try:
@@ -1375,6 +1438,8 @@ def make(**config: Any) -> BrokerService:
     svc.tick = clock.tick
     svc.decide_request = svc._decide_for_test  # the approval-control hook
     svc.features = BrokerService.features | {"clock-control", "approval-control"}
+    svc.fleet_conformance(own_manifest=bool(config.get("manifest")))
+    svc.runs_conformance(own_manifest=bool(config.get("manifest")))
     return svc
 
 

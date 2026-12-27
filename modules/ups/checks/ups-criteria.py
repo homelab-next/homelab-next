@@ -18,8 +18,8 @@
 """The ups module's two criteria (ADR-0042 decisions 4 and 9).  It runs no command of the plan.
 
 The plan is made again from the files and compared: the monitors are those the installed plan
-names; the stop points are the registry's and those of ``stop-points`` (one ``MACHINE=PATH`` a
-line, what was given with ``--stop-point``).  ``--fixture DIR`` reads ``site.yml``, ``guests/``,
+names; the stop points are the registry's, replaced on a machine by those of ``stop-points`` (one
+``MACHINE=PATH`` a line, what was given with ``--stop-point``).  ``--fixture DIR`` reads ``site.yml``, ``guests/``,
 ``services.yml``, ``stop-points`` and ``plan.json`` from a directory.
 """
 

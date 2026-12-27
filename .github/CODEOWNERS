@@ -45,4 +45,6 @@
 # ADR-0041 decision 9: what the privileged slots' suites are made of outside /conformance/
 # (tools/tests/test_contract_check.py holds this list to their import closures)
 /homelabnext/__init__.py             @PeteSampras
+/homelabnext/orchestration/__init__.py @PeteSampras
+/homelabnext/orchestration/trace.py  @PeteSampras
 /homelabnext/records/                @PeteSampras

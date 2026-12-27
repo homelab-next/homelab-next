@@ -4,6 +4,12 @@
 runner (the development launcher) and ``run_tokens``, the gateway binary with ``run_token_keys``
 and a ``required`` key, the reference runner body and a fake model server.
 
+A second test adds the broker (``run_tokens.broker``): the real broker on a Unix socket, reached
+by the broker's real client from a stdio server the body starts. It runs as one user, so "another
+profile" is a second broker that maps this user to one; and the stdio server is a stand-in for
+``hnx broker mcp`` (the same :class:`BrokerClient`), since the reference body speaks no MCP
+handshake.
+
 The development launcher stands in for the unit launcher: the body runs as this test's own user,
 so no systemd unit and no other uid keeps a sibling run from the token file (ADR-0047 decision 5;
 the unit launcher's own tests cover that)."""
@@ -18,6 +24,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -32,6 +39,11 @@ import yaml
 
 from conformance.fakes import agent_runner_body as body
 from conformance.fakes.openai_server import LOOPBACK, FakeOpenAIServer
+from conformance.protocols.broker import ArgSpec, BrokerError
+from homelabnext.broker.client import BrokerClient
+from homelabnext.broker.server import BrokerServer
+from homelabnext.broker.service import BrokerService, load_manifest
+from homelabnext.orchestration.trace import make_traceparent, new_span_id
 from tests.conform.controller_rig import OFFLINE, ROOT, build_controller, harness
 from tests.suite_policy import require_tool
 
@@ -66,6 +78,45 @@ for line in sys.stdin:
 """
 
 
+#: the broker run's tool calls: one burst of broker requests, then the other server (both then
+#: certainly started)
+BROKER_SCRIPT = {1: "broker__burst", 2: "other__look"}
+#: the run's broker client, one request per line of ``BURST``; it notes each outcome. ``other``
+#: is any other server: it notes only whether it was named the run's inputs.
+BROKER_FRONT = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, sys.argv[1] + "/conformance/fakes")
+from runner_mcp_reply import mcp_reply
+out, socket_path = sys.argv[2], sys.argv[3]
+def note(*what):
+    with open(out, "a") as f:
+        f.write(json.dumps(what) + "\\n")
+note("env", "CREDENTIALS_DIRECTORY" in os.environ)
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("method") == "tools/call" and socket_path != "-":
+        from conformance.protocols.broker import BrokerError
+        from homelabnext.broker.client import BrokerClient
+        for action in ("echo.one", "echo.one", "echo.one", "finding.file", "echo.one"):
+            try:
+                BrokerClient(socket_path).call(action, {"text": "x"})
+                note(action, "ok")
+            except BrokerError as e:
+                note(action, e.reason)
+    answer = mcp_reply(req)
+    if answer is not None:
+        print(json.dumps(answer), flush=True)
+"""
+BURST = [
+    ["echo.one", "ok"],
+    ["echo.one", "ok"],
+    ["echo.one", "run-budget-exhausted"],
+    ["finding.file", "ok"],
+    ["echo.one", "run-budget-exhausted"],
+]
+
+
 class Model(FakeOpenAIServer):
     """The fake model server, which plays the budget run's script and, while a call of a run is
     in flight, reads the run's token where the launcher put it (the only copy a test can get)."""
@@ -74,6 +125,7 @@ class Model(FakeOpenAIServer):
         super().__init__(models=[MODEL])
         self.runs = runs
         self.tokens: dict[str, str] = {}  # trace id -> the run's token
+        self.broker_tokens: dict[str, str] = {}
         self.calls: dict[str, int] = {}
         self.sent_on: list[str] = []  # the runs whose token the gateway let through to here
 
@@ -83,8 +135,12 @@ class Model(FakeOpenAIServer):
             self.sent_on.append(trace)
         for f in self.runs.glob("*/in/run-token-gateway"):
             self.tokens[trace] = f.read_text(encoding="ascii")
+        for f in self.runs.glob("*/in/run-token-broker"):
+            self.broker_tokens[trace] = f.read_text(encoding="ascii")
         n = self.calls[trace] = self.calls.get(trace, 0) + 1
         first = next(m for m in req["messages"] if m["role"] == "user")
+        if "hnx-broker-run" in first["content"] and n in BROKER_SCRIPT:
+            first["content"] += f" [fake-calls:{BROKER_SCRIPT[n]}]"
         if "hnx-budget-run" in first["content"]:
             if n == FAILING_CALL:
                 return (500, {"message": "injected", "type": "server_error"}), {}
@@ -454,3 +510,118 @@ def test_a_runs_token_reaches_the_gateway_and_its_budget_holds(rig):
     for token in tokens:
         for part in (token, token.rsplit(".", 1)[1]):
             assert [str(p) for p, data in written.items() if part.encode() in data] == []
+
+
+def broker_service(state: Path, profile: str, key: str) -> BrokerService:
+    """The real broker, this user being ``profile``."""
+    manifest, docs = load_manifest(ROOT / "examples" / "broker" / "manifest.yml")
+    manifest.update(
+        callers=[{"uid": os.getuid(), "profile": profile}],
+        run_token_keys={"b1": "RUN_TOKEN_B1"},
+        quotas={"calls_per_minute": 1000, "pending_per_actor": 100},
+    )
+    svc = BrokerService(
+        state / "state",
+        manifest,
+        handler_docs=docs,
+        base_dir=ROOT / "examples" / "broker",
+        data_root=state / "data",
+        resolve_secret={"RUN_TOKEN_B1": key}.__getitem__,
+    )
+    for name in ("echo.one", "finding.file"):
+        svc.register(name, lambda **kw: "ran", {"text": ArgSpec("str")})
+    svc.allow(profile, ["echo.one", "finding.file"])
+    return svc
+
+
+def test_a_runs_broker_client_alone_presents_the_brokers_token(rig):
+    key = secrets.token_hex(32)  # hermetic: allow a key made for this run
+    (rig.work / "b1.key").write_text(key + "\n", encoding="ascii")
+    (rig.work / "b1.key").chmod(0o600)
+    notes = {name: rig.work / f"{name}-notes" for name in ("broker", "other")}
+    (rig.work / "front.py").write_text(BROKER_FRONT, encoding="ascii")
+    with tempfile.TemporaryDirectory(prefix="hnx-") as short:  # a socket's path is short
+        sock = Path(short) / "s"
+        front = ["-I", str(rig.work / "front.py"), str(ROOT)]
+        (rig.work / "catalog.yaml").write_text(
+            json.dumps(
+                {
+                    "kinds": {
+                        "hnx-broker": {
+                            "command": sys.executable,
+                            "args": [*front, str(notes["broker"]), str(sock)],
+                        },
+                        "tools": {
+                            "command": sys.executable,
+                            "args": [*front, str(notes["other"]), "-"],
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        lanes = [{"name": "broker", "kind": "hnx-broker"}, {"name": "other", "kind": "tools"}]
+        path = rig.work / "profiles" / f"{AGENT}.yaml"
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        profile["grants"] = {"real": lanes, "shadow": lanes}
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        cfg = yaml.safe_load(rig.config.read_text(encoding="utf-8"))
+        cfg["run_tokens"]["broker"] = {
+            "signing_kid": "b1",
+            "keys": {"b1": {"file": str(rig.work / "b1.key")}},
+        }
+        harness.stop(rig.work)
+        rig.save(cfg)
+        rig.start_controller()
+        svc = broker_service(rig.work / "broker", f"profile:{AGENT}", key)
+        with BrokerServer(svc, sock):
+            job = rig.run("hnx-broker-run")
+        assert job["state"] == "done", f"{job}\n{rig.logs()}"
+        trace = job["trace_id"]
+
+        def noted(name: str) -> list:
+            return [json.loads(line) for line in notes[name].read_text().splitlines()]
+
+        assert noted("broker") == [["env", True], *BURST], rig.logs()
+        assert noted("other") == [["env", False]]
+        # every request is recorded with the run's verified trace
+        records = [r for r in svc.audit_documents() if r.get("trace_id") == trace]
+        assert len(records) >= len(BURST), svc.audit_documents()
+        assert all(r["trace_verified"] and r["run_id"] == job["run_id"] for r in records), records
+        assert [r["reason"] for r in records if r["outcome"] == "denied"] == [
+            "run-budget-exhausted",
+            "run-budget-exhausted",
+        ]
+
+        # the token is its profile's alone: a peer of another profile cannot use it
+        token = rig.model.broker_tokens[trace]
+        other = broker_service(rig.work / "broker-other", "profile:other", key)
+        with BrokerServer(other, sock):
+            client = BrokerClient(
+                sock, trace=make_traceparent(trace, new_span_id()), run_token=token
+            )
+            with pytest.raises(BrokerError) as info:
+                client.call("echo.one", {"text": "x"})
+            assert info.value.reason == "run-token-mismatch"
+
+        # without run_tokens.broker no server is named the inputs and nothing is bound to the run
+        del cfg["run_tokens"]["broker"]
+        harness.stop(rig.work)
+        rig.save(cfg)
+        rig.start_controller()
+        notes["broker"].unlink()
+        svc = broker_service(rig.work / "broker-off", f"profile:{AGENT}", key)
+        with BrokerServer(svc, sock):
+            job = rig.run("hnx-broker-run")
+        assert job["state"] == "done", f"{job}\n{rig.logs()}"
+        assert noted("broker") == [["env", False], *[[a, "ok"] for a, _ in BURST]]
+        assert not any("trace_id" in r for r in svc.audit_documents())
+
+    harness.stop(rig.work)
+    rig.stop_gateway()
+    written = {p: p.read_bytes() for p in rig.work.rglob("*") if p.is_file()}
+    assert {"controller.log", "controller.db"} <= {p.name for p in written}
+    written["the events"] = "\n".join(rig.events.bodies).encode()
+    written["the model server's requests"] = json.dumps(rig.model.requests).encode()
+    for part in (token, token.rsplit(".", 1)[1]):
+        assert [str(p) for p, data in written.items() if part.encode() in data] == []

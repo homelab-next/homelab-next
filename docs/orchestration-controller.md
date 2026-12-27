@@ -101,17 +101,22 @@ the same without the build; it needs no network beyond loopback.
 
 ## Fleet stop
 
-To stop every agent run (ADR-0047 decision 11; the controller and the [gateway](llm-gateway.md#fleet-stop)
-have a stop, the broker not yet):
+To stop every agent run (ADR-0047 decision 11; the controller, the
+[gateway](llm-gateway.md#fleet-stop) and the [broker](broker.md#fleet-stop) each have a stop):
 
 1. By hand, on the controller's host, with no network and no token: `sudo touch /etc/hnx-fleet-stop/stop`
 2. Or from your terminal: `hnx fleet stop --config fleet.yml`
 3. Check: `curl https://orchestrator.example.com/health` says `"fleet_stopped": true` and which switch holds it.
 4. Start again (the operator only): `hnx fleet start --config fleet.yml`, and as root `rm` a stop file that is there.
-5. The broker has no stop yet: to cut its traffic too, stop its service by hand.
+5. The gateway and the broker have their own switches ([llm-gateway.md](llm-gateway.md#fleet-stop),
+   [broker.md](broker.md#fleet-stop)); step 2 reaches all three when `fleet.yml` lists them.
 
 If the network is gone, open the console of the controller's host and create the stop file as in
 step 1; the controller reads it within a second and needs nothing else.
+
+**Drill it** (ADR-0047 decision 11): build `cmd/controller` and `cmd/gateway`, then run
+`python3 tools/fleet_stop_drill.py run --controller BIN --gateway BIN --work /tmp/EMPTY-DIR`; as root
+with `--service-uid` and `--agent-uid` it can measure every check (exit 0; 3 is not measured).
 
 **While stopped** every submit is refused (503 `fleet_stopped`), nothing is admitted from the
 queue, and every running run is cancelled within its grace with its holds released. Queued runs
@@ -144,13 +149,23 @@ points:
     url: https://orchestrator.example.com
     token_env: HNX_FLEET_STOP_TOKEN        # or token_file; scope stop
     start_token_file: /path/to/admin-token # or start_token_env; scope admin
+  gateway:
+    url: https://llm-gateway.example.com
+    token_env: HNX_GATEWAY_STOP_KEY        # or token_file; the gateway's fleet stop key
+    start_token_file: /path/to/admin-key   # or start_token_env; the admin key
+  broker:                                  # on the broker's host, as an approval relay's user
+    socket: /run/hnx-broker/broker.sock
+    approver: sso:operator-one             # who is asking: the manifest approver's issuer:subject
+    stop_file: /etc/hnx-fleet-stop/stop    # printed when the broker is not stopped
 ```
 
-A `gateway` point takes the same settings: its token is the gateway's stop key, its start token the
-admin key. It exits non-zero unless every listed point reports what was asked, names a point that is
-not listed, and prints the stop file to create by hand for one it cannot reach. `--scope all` is the
-gateway's: it also refuses service keys, and is NOT DONE when no gateway is listed. A stop file
-alone stops only the agents' keys.
+It exits non-zero unless every listed point reports what was asked, and prints the stop file to
+create by hand for one it cannot reach or that did not store the stop. A point that is not listed
+is named, and nothing is known about it; only with all three listed and answering does it say that
+every point reports so. After such a stop, calls already sent and handlers already running finish
+by themselves. `--scope all` is the gateway's: it also refuses service keys, changes nothing for
+the controller and the broker, and is NOT DONE when no gateway is listed. A stop file alone stops
+only the agents' keys.
 
 The stop flag is a new table, so an existing database needs the migration below
 (`orchestration_migrate: true` in the role).
@@ -194,17 +209,25 @@ run_tokens:
     signing_kid: "2027a"
     keys:            # one, or two while rotating: the ids the gateway's run_tokens names
       "2027a": {file: /etc/hnx/run-token.key}   # or {env: NAME}
+  broker:            # the same form; the ids of the broker manifest's run_token_keys
+    signing_kid: "2027a"
+    keys:
+      "2027a": {file: /etc/hnx/broker-run-token.key}
 ```
 
-Each key is at least 32 bytes, read once at `serve`; its variable is given to no session or facts
-command. To rotate, add the new key to the gateway and then here, move `signing_kid`, and drop the
+Either verifier may be set alone. They never share a key: the same reference or the same value for
+both is refused. Each key is at least 32 bytes, read once at `serve`; its variable is given to no session or facts
+command. To rotate, add the new key to the verifier and then here, move `signing_kid`, and drop the
 old one once the longest run has ended. A run gets a gateway token when its profile has `budgets`
 and `gateway_key_alias`: bound to the run, the trace, the profile and the key alias, carrying the
 budgets, expiring with the deadline plus 60 s. It is held in memory only, is never stored, logged
 or served, and is taken out of an answer that echoes it. The session names it
 (`run-token-gateway`) for the agent runner to deliver as a credential file, and the runner body
 sends it as `X-HNX-Run-Token` on every model call
-([agent runtime](../modules/agent-runtime-hermes/README.md)). The broker takes none yet.
+([agent runtime](../modules/agent-runtime-hermes/README.md)). A run whose profile has `budgets`
+also gets a broker token (`run-token-broker`): the same claims for audience `svc:broker`, without a
+key alias, held and scrubbed the same way. Only the broker's own stdio servers are told where it is
+([broker](broker.md#runs-traces-and-budgets)).
 
 **The backstop and the records** (`run_usage`):
 

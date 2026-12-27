@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:8b150b32721abc8f
+summary_of: outline:sha256:9885850e60831be8
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -25,6 +25,7 @@ manifest says `dev_identity: true`.
 | Kind | Declared by | Runs |
 |---|---|---|
 | lane write | `handler: builtin/lane`, `lane: NAME`, tier `write` | the built-in lane writer: one file into the lane |
+| fleet stop | `action: fleet.stop`, `handler: builtin/fleet-stop`, tier `privileged`, `requires_approval: true` | sets the broker's stop flag once a person approved ([Fleet stop](#fleet-stop)) |
 | exec | a handler document in `handler_docs` (`schemas/broker/handler` 1.3) | the pinned handler file, digest-checked before every run |
 | in-process | `BrokerService.register(command, fn, args)` + `allow(caller, [command])` | a Python function in the embedding program (the capability contract's API) |
 
@@ -317,6 +318,107 @@ The broker does **not** run a handler with the edited text: an action's handler 
 request's `params` as filed, so approval with changes is for an action whose consumer reads
 `approved_text` itself (the vault bridge). The hub offers *Edit before approving* only on a card
 whose proposal has text.
+
+## Fleet stop
+
+The broker's part of ADR-0047 decision 11; the controller's is in
+[orchestration-controller.md](orchestration-controller.md#fleet-stop), with `hnx fleet`, and the
+gateway's in [llm-gateway.md](llm-gateway.md#fleet-stop).
+
+**While stopped** every request of an agent principal is refused `fleet-stopped`, right after the
+peer is known: before the refusal limit, the call rate, any other check, an approval or a handler.
+That is every operation of a caller and of a Code Mode sandbox, and a runner's `token-issue`
+(`token-status` and `token-spend` stay: they only read or end a token). Approval relays and host
+operators are served as ever: `pending`, `approve`, `deny`, `audit`, `agents`, `health`. A refusal
+is audited with who asked, once per caller, peer and minute, the rest as a count
+(`args.coalesced`).
+
+- An approved request an agent has not run yet does not run. It stays `pending` and its approval
+  is not used; after a start it may run, unless the approval has expired (`approval_ttl_s`), which
+  takes a new one.
+- A handler already running when the stop is set is not killed: it ends by itself, within its
+  `timeout_s`, and is audited. The tokens of a running `codemode.execute` are refused from then on.
+
+**Two switches**, read on every request; the broker is stopped while either is set, and a switch
+that cannot be read reads as stopped. A restart stays stopped.
+
+| Switch (`held_by`) | What | Set and cleared by |
+|---|---|---|
+| `stop-file` | `serve --fleet-stop-file` (`HNX_BROKER_FLEET_STOP_FILE`; the role's `broker_fleet_stop_dir`, off unless set): anything at the path, or a missing directory | root on the host, no network or credential |
+| `stop-flag` | the file `fleet-stop-flag` in the state directory | `fleet-stop` / `fleet-start` on the socket; an approved `fleet.stop` sets it |
+
+If the flag cannot be written, `fleet-stop` answers `fleet-stop-not-stored`: the running broker
+stays stopped and a restart would not, so create the stop file. Such a stop is held in one
+process only: another broker over the same state directory does not see it. Put the stop
+directory outside `/etc/hnx` (`/etc/hnx-fleet-stop`): a directory the broker's user cannot enter
+reads as stopped, and no start clears that.
+
+**Who.** `fleet-stop` and `fleet-start` are an approval relay's operations: the relay names the
+person it signed in, who must be a human on the manifest's `approvers`. The second factor is the
+identity provider's, at that sign-in (ADR-0034); the broker cannot see it, so whoever can run as
+the relay's user is trusted for this as for an approval. Without a `started` audit record there is
+no start. The Approvals page has no stop button yet: use `hnx fleet`, run on the broker's host as
+a relay user, or `BrokerClient.fleet_stop(issuer, subject)`.
+
+**An agent** can only ask for a stop: `submit` of the action `fleet.stop` (params: an optional
+`reason`), which waits for a person like any privileged action and then needs the agent's `run`.
+An agent approver's yes does not run it, whatever `allow_agent_approvers` says. `fleet.start` is
+never an action. A broker with the [risk gate](#risk-gate) needs the action's `risk` declared (and
+never `relaxable`), or the gate treats it as operator-only.
+
+**Rollback.** A release without the fleet stop reads neither switch: stop the broker's service
+before rolling back to one while the fleet is stopped. It also refuses a manifest that lists
+`fleet.stop`: take the action and its grants out first. The role refuses a run that would move or
+drop `broker_fleet_stop_dir` while its stop file is there. A restore merges into the state
+directory and leaves a set flag; onto an empty one the flag is as the backup had it.
+
+## Runs, traces and budgets
+
+ADR-0047 step 5. Every caller operation may carry `trace` (a traceparent) and `run_token` (the
+run's token for `svc:broker`). The caller stays the peer's profile, whatever a token says.
+
+```yaml
+run_token_keys: {k2027a: RUN_TOKEN_A}        # kid: the broker's secret; two during a rotation
+run_binding_required_from: "2027-03-01"      # UTC; absent: a token is never required
+```
+
+Judged after the peer and the fleet stop, before anything else, each refusal audited:
+`run-token-invalid` (MAC, `kid`, form, expiry, audience), `run-token-mismatch` (another profile
+or trace), `run-token-required` (none, on and after the date). Without keys a token is not looked
+at. A key that cannot be read, or is under 32 bytes, stops the broker's start. The audit record
+gets `trace_id`, `span_id`, `parent_span_id`, `trace_verified` and `run_id`, never the token.
+
+**Budget** (verified runs only). Each `call` and `submit` counts one of `max_tool_calls`, denied
+and invalid ones too; reads and `cancel` do not. A submitted request is not counted again by
+`run`; one filed outside a run is counted by the run that runs it. The wrap-up tools (the token's
+`wrap_up_tools`, else `finding.file`, `finding.write`, `recall.ack`) count against
+`wrap_up_calls` (else 2) alone. A listed name matches an action when the two are equal with every
+character outside `[A-Za-z0-9]` read as `_`, or the listed one ends with `_` and then the action:
+`mcp__broker__finding_write` lists `finding.write`. A listed action name matches only whole.
+Past either: `run-budget-exhausted`, naming budget, limit and used. A Code Mode token's
+`max_calls` is at most what is left, and its calls count on the run of its `codemode.execute`.
+Counts are kept per trace in `<state>/run-budgets/` over restarts, to a day past the token's `exp`; a
+count that cannot be read or written runs nothing (`run-budget-unavailable`).
+
+**Clients.** `BrokerClient`, `hnx broker ... --socket` and `broker mcp` send the trace of the
+`spec` input and the token of `run-token-broker` in `$CREDENTIALS_DIRECTORY` (ADR-0051's names),
+never on a command line. The controller mints the token per run when its `run_tokens.broker` holds
+the manifest's keys (the orchestration role's `orchestration_broker_run_token_keys`), and the
+runner body names `$CREDENTIALS_DIRECTORY` to the broker's own stdio servers only (catalog kinds
+`hnx-broker`, `hnx-codemode`). A tool command does not get the variable, so an `hnx broker` it runs
+sends no token and is bound to no run. The files belong to the run's one user, so a tool that
+guesses the path can still read them.
+
+**Way back.** Remove both manifest fields; an older release cannot load a manifest that has them.
+
+## Honeytokens
+
+ADR-0047 step 11. With a `honeytokens` block in the manifest, a planted decoy in any call's or
+submit's parameters trips: it is refused `not-granted`, recorded with the decoy's id and none of
+the arguments, and `hnx honeytokens collect --broker-audit` makes the event. The broker does not
+start with a set or key it cannot use. What is looked at and what is not:
+[honeytokens.md](honeytokens.md#at-the-broker). Way back: remove the block; an older release
+cannot load a manifest that has it.
 
 ## State
 
@@ -2016,6 +2118,8 @@ it authenticates a person, then speaks to the socket with `BrokerClient`
 | `approve` | `request_id`, `approver: {issuer, subject}`, `note` (optional, at most 500 chars, the approval schema's `note.maxLength`); optional, together: `modified_text`, `modified_param`, and `modified_digest` ([approval with changes](#approval-with-changes)) | the approval document (`schemas/broker/approval`) |
 | `deny` | as `approve` | the denial document |
 | `audit` | optional filters `action`, `caller`, `outcome`, `operation`, `request_id`; `tail` (default 50, 0-500) | `{"records": [...]}` (`schemas/broker/audit`) |
+| `fleet-stop` / `fleet-start` | `approver: {issuer, subject}` | `{fleet_stopped, held_by}` ([Fleet stop](#fleet-stop)) |
+| `health` | - (an operator may ask it too) | `{status, fleet_stopped, held_by: [{switch, reason}]}` |
 
 - response `{"ok": true, "result": ...}` or `{"ok": false, "error": REASON, "kind": "Denied" |
   "InvalidArguments" | "BrokerError", "message": TEXT}`.
