@@ -22,7 +22,14 @@ from typing import Any
 from homelabnext.modules import apply, remove, replace_shadow
 from homelabnext.modules import importcheck as ic
 from homelabnext.modules.remove_lists import Stop
-from homelabnext.modules.replace import Files, Replacement, datasets, stateful, stuck_text
+from homelabnext.modules.replace import (
+    Files,
+    Replacement,
+    datasets,
+    left_behind,
+    stateful,
+    stuck_text,
+)
 from homelabnext.state import atomic_write_text
 
 Doc = dict[str, Any]
@@ -83,10 +90,10 @@ def _manifest(path: Path, slot: str, fmt: str) -> Doc:
 def _run_hooks(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner,
     name: str, items: list[tuple[str, str, str]], mid: str, key: str, hook: str,
-    paths: dict[str, str], after: str = "",
-) -> bool:  # fmt: skip
+    paths: dict[str, str],
+) -> None:  # fmt: skip
     """One play per dataset, unless ``state[name]`` says this very playbook ran on the same roles
-    and inventory, and after the same ``after``.  Whether it ran now."""
+    and inventory."""
     plays, roles = [], []
     for item, slot, instance in items:
         group, role = _hook(r, mid, slot, key, hook)
@@ -99,15 +106,17 @@ def _run_hooks(
         plays.append({"hosts": group, "become": True, "vars": given, "tasks": [task]})
         roles.append(role)
     text = json.dumps(plays, indent=2) + "\n"
-    digest = replace_shadow.fingerprint(args, text + after, roles)
+    digest = replace_shadow.fingerprint(args, text, roles)
     if files.state.get(name) == digest:
-        return False
+        return
     book = files.beside(f"{name}.yml")
     atomic_write_text(book, text, mode=0o600)
+    files.before_play(name)
     remove._play(args, run, book)
+    if name == "import":  # its time is what a re-export must be newer than
+        atomic_write_text(files.beside("imported"), f"{digest}\n", mode=0o600)
     files.state[name] = digest
     files.save()
-    return True
 
 
 def _files_of(top: Path) -> list[os.stat_result]:
@@ -144,9 +153,19 @@ def _start_empty(args: argparse.Namespace, files: Files) -> None:
         raise Stop("the record's start_empty is not one this command recorded")
 
 
+def _again(r: Replacement, files: Files, items: list[tuple[str, str, str]]) -> str:
+    """How to begin the data step again."""
+    names = ", ".join(sorted({replace_shadow.instance_name(i) for _, _, i in items}))
+    return (
+        f"to begin the data step again, first remove the data of {r.to}'s shadow instance "
+        f"{names} on its hosts, then delete {files.beside('state.json')} and run again (it "
+        "exports afresh)"
+    )
+
+
 def decide(r: Replacement, args: argparse.Namespace, files: Files) -> None:
     """What is settled about the data before anything is installed."""
-    items, stuck = datasets(r)
+    items, stuck, _ = datasets(r)
     if not (items or stuck or stateful(r)):
         if args.export or args.reexport or args.start_empty is not None:
             raise Stop("no moving slot keeps data: nothing to migrate or to start empty")
@@ -155,19 +174,20 @@ def decide(r: Replacement, args: argparse.Namespace, files: Files) -> None:
         return
     _start_empty(args, files)
     if stuck and "start_empty" not in files.doc:
-        raise Stop(stuck_text(r, stuck))
+        raise Stop(stuck_text(r, stuck), left_behind(r))
 
 
 def migrate(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime
 ) -> None:
-    items, _ = datasets(r)
+    items = datasets(r)[0]
     if "start_empty" in files.doc or not (items or stateful(r)):
         return
     if empty := sorted({p[0] for p in stateful(r)} - {s for _, s, _ in items}):
         raise Stop(
             f"no dataset declares data in {', '.join(empty)}: there is nothing to export; to "
-            "start empty pass --start-empty REASON --decided-by WHO"
+            "start empty pass --start-empty REASON --decided-by WHO",
+            left_behind(r),
         )
     # every hook is looked for before anything is exported
     for _, slot, _i in items:
@@ -176,20 +196,20 @@ def migrate(
         _hook(r, r.to, slot, "import", "import")
         _hook(r, r.to, slot, "export", "export")
     keys = {k for k, _, _ in items}
-    exported = "export" in files.state
-    if _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {}) and exported:
-        for k in ("exports", "imported", "import", "reexport", "reexports"):
-            files.state.pop(k, None)
-        files.doc.pop("migration", None)
-        files.save()
+    ran_before, last = "export_ran" in files.state, files.state.get("export")
+    _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {})
+    if ran_before and files.state["export"] != last:
         raise Stop(
-            "what the export ran on changed (FROM's role or the inventory), so it ran again: "
+            "what the export ran on changed, or its last run did not finish, so it ran again: "
             "fetch each tree again and pass --export"
         )
     exports = dict(files.state.get("exports", {}))
     for key, path in _given(args.export, "--export", keys).items():
         if key in exports and exports[key] != str(path) and files.state.get("import"):
-            raise Stop(f"--export {key}: another copy was already imported")
+            raise Stop(
+                f"--export {key}: another copy was already imported; pass the first one, or "
+                f"{_again(r, files, items)}"
+            )
         exports[key] = str(path)
     files.state["exports"] = exports
     files.state.setdefault("mark", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -204,18 +224,17 @@ def migrate(
     combined, boundary = _combine(source)
     digest = ic.manifest_sha256(combined)
     if files.state.get("import") and files.state.get("imported") != digest:
-        raise Stop("an export is not the copy that was imported: it was changed or replaced")
+        raise Stop(
+            "an export is not the copy that was imported (it was changed or replaced): put it "
+            f"back, or {_again(r, files, items)}"
+        )
     files.state["imported"] = digest
     marker = files.beside("imported")
     if not marker.is_file():
         files.state.pop("import", None)
-    shadow = files.state.get("shadow", "")
-    if _run_hooks(r, args, files, run, "import", items, r.to, "import", "import", exports, shadow):
-        atomic_write_text(marker, f"{digest}\n", mode=0o600)
-        files.doc.pop("migration", None)
-        files.save()
+    _run_hooks(r, args, files, run, "import", items, r.to, "import", "import", exports)
     since = marker.stat().st_mtime_ns
-    _run_hooks(r, args, files, run, "reexport", items, r.to, "export", "export", {}, str(since))
+    _run_hooks(r, args, files, run, "reexport", items, r.to, "export", "export", {})
     again = dict(files.state.get("reexports", {}))
     again.update({k: str(p) for k, p in _given(args.reexport, "--reexport", keys).items()})
     for key, path in again.items():
@@ -236,7 +255,8 @@ def migrate(
         files.save()
         raise Stop(
             f"the round trip failed: {len(differ)} file(s) differ or are missing in {r.to}'s "
-            f"export ({', '.join(differ[:5])})"
+            f"export ({', '.join(differ[:5])})",
+            [f"fetch that export again; if it was fetched right, {_again(r, files, items)}"],
         )
     formats = sorted({f for _, f in fmts.values()})
     if len(formats) != 1:

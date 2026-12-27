@@ -14,6 +14,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -182,7 +183,8 @@ def fingerprint(args: argparse.Namespace, book: str, roles: list[str]) -> str:
     of the roles it uses, and the inventory with the group_vars and host_vars beside it."""
     digest = hashlib.sha256(book.encode())
     tops = [Path(p) for p in roles]
-    if inventory := args.inventory:
+    if args.inventory:
+        inventory = Path(os.path.abspath(args.inventory))  # however it was typed
         tops += [inventory, inventory.parent / "group_vars", inventory.parent / "host_vars"]
     for top in sorted(set(tops)):
         for path in sorted(top.rglob("*")) if top.is_dir() else [top]:
@@ -264,6 +266,7 @@ def shadow(r: Replacement, args: argparse.Namespace, files: Files, run: remove.R
         return said
     path = files.beside("shadow.yml")
     atomic_write_text(path, book, mode=0o600)
+    files.before_play("shadow")
     remove._play(args, run, path)
     files.state["shadow"] = digest
     files.save()

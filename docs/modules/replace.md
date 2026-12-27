@@ -44,7 +44,9 @@ HEAD (a public file that differs from it stops the run).
    (`MODULE.DATASET@INSTANCE` when several instances hold it). They must hold the same files. A
    re-export holding the export's own files, or a file older than the import, is refused (fetch
    without keeping file times); this catches mistakes, not forgery. A slot with no hook stops here.
-   `--start-empty REASON --decided-by WHO` migrates nothing, on record.
+   `--start-empty REASON --decided-by WHO` migrates nothing at all, on record; the plan lists what
+   that leaves behind. FROM's data in a slot that does not move stays there, and the plan names it.
+   A stop about an export or the round trip says how to begin the data step again.
 
    A playbook runs again when its text, its roles' files or the inventory (with `group_vars` and
    `host_vars` beside it) change; a changed export then wants new trees.

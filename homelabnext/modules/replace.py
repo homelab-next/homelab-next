@@ -71,7 +71,13 @@ class Replacement:
         if path.is_relative_to(self.repo):
             return se.read_base(self.repo, self.sha, path.relative_to(self.repo).as_posix())
         rel = path.relative_to(self.root).as_posix()
-        data = se.read_base(self.root, se.resolve_base(self.root, "HEAD"), rel)
+        try:
+            data = se.read_base(self.root, se.resolve_base(self.root, "HEAD"), rel)
+        except se.EvidenceError:
+            raise se.EvidenceError(
+                f"{rel} cannot be read from the public checkout {self.root} at its HEAD: it must "
+                "be a git checkout with the file committed"
+            ) from None
         if ld.read_tree_file(self.root, rel) != data:
             raise Stop(f"{rel} in the public checkout differs from its HEAD: commit or restore it")
         return data
@@ -139,10 +145,11 @@ def stateful(r: Replacement) -> list[tuple[str, str]]:
     return [p for p in r.pairs if r.slots.get(p[0], {}).get("stateful")]
 
 
-def datasets(r: Replacement) -> tuple[list[tuple[str, str, str]], list[str]]:
+def datasets(r: Replacement) -> tuple[list[tuple[str, str, str]], list[str], list[str]]:
     """What moves, as ``(<module>.<dataset>[@<instance>], slot, instance)`` once for every moving
-    slot instance that holds it, and FROM's own datasets that cannot be placed in one."""
-    out, stuck = [], []
+    slot instance that holds it; FROM's own datasets that cannot be placed in one; and FROM's
+    datasets in a slot that does not move, which stay where they are."""
+    out, stuck, stays = [], [], []
     kept, chosen = stateful(r), rules.chosen(r.site)
     for mid, mod in rules.selected(r.site, r.mods).items():
         for d in mod.get("data", []):
@@ -153,6 +160,8 @@ def datasets(r: Replacement) -> tuple[list[tuple[str, str, str]], list[str]]:
                     cap, instance = to, None
                 hit = [p for p in r.pairs
                        if p[0] == cap.removeprefix("cap:") and instance in (None, p[1])]  # fmt: skip
+                if not hit and mid == r.frm:
+                    stays.append(f"{name} in {cap.removeprefix('cap:')}")
             elif mid != r.frm:
                 continue
             elif len({s for s, _ in kept}) == 1:
@@ -161,7 +170,18 @@ def datasets(r: Replacement) -> tuple[list[tuple[str, str, str]], list[str]]:
                 stuck.append(name)
                 continue
             out += [(name if len(hit) == 1 else f"{name}@{i}", s, i) for s, i in hit]
-    return sorted(out), sorted(stuck)
+    return sorted(out), sorted(stuck), sorted(stays)
+
+
+def stays_text(r: Replacement, stays: list[str]) -> str:
+    return f"stays where it is, {r.to} does not get it: {', '.join(stays)}"
+
+
+def left_behind(r: Replacement) -> list[str]:
+    """What ``--start-empty`` leaves behind, one line each."""
+    moving, stuck, _ = datasets(r)
+    names = sorted([k for k, _, _ in moving] + stuck) or ["(no declared dataset)"]
+    return ["--start-empty leaves all of these behind:", *names]
 
 
 def stuck_text(r: Replacement, stuck: list[str]) -> str:
@@ -172,8 +192,8 @@ def stuck_text(r: Replacement, stuck: list[str]) -> str:
         else "is in no moving slot that keeps data"
     )
     return (
-        f"cannot move {', '.join(stuck)}: {r.frm}'s own data {why}; to leave it behind pass "
-        "--start-empty REASON --decided-by WHO"
+        f"cannot move {', '.join(stuck)}: {r.frm}'s own data {why}; --start-empty REASON "
+        "--decided-by WHO goes on and migrates nothing at all"
     )
 
 
@@ -182,7 +202,9 @@ def plan_record(r: Replacement) -> Doc:
     if any(s == "inference" for s, _ in r.pairs):
         raise Stop(
             f"nothing vouches for {r.to} in an inference slot: the role table still binds "
-            f"{r.frm}, and an evaluation report has no field naming a module's model or endpoint"
+            f"{r.frm}, and an evaluation report has no field naming a module's model or endpoint; "
+            "replace it with a swap record that rebinds the model roles, checked by hnx modules "
+            "swap-check (docs/modules/swap-flow.md)"
         )
     slots = [{"slot": s, "instance": i} for s, i in r.pairs]
     diff = [{"slot": s, "instance": i, "from": r.frm, "to": r.to} for s, i in r.pairs]
@@ -216,10 +238,14 @@ def plan_text(r: Replacement, doc: Doc) -> list[str]:
     for e in doc["dependants"]["report"]:
         why = f": {'; '.join(e['reasons'])}" if "reasons" in e else ""
         out.append(f"dependant {e['module']} ({e['relation']} {e['slot']}): {e['verdict']}{why}")
-    moving, stuck = datasets(r)
+    moving, stuck, stays = datasets(r)
     out.append("datasets that move: " + (", ".join(k for k, _, _ in moving) or "none declared"))
+    if stays:
+        out.append(stays_text(r, stays))
     if stuck:
         out.append(f"BLOCKED: {stuck_text(r, stuck)}")
+    if moving or stuck:
+        out += left_behind(r)
     for mid in (r.frm, r.to):
         rows = ", ".join(sorted(r.rows.get(mid, {}))) or "none"
         out.append(f"contributions of {mid} to regenerate (service rows): {rows}")
@@ -270,10 +296,28 @@ class Files:
                 or (state.get("schema"), state.get("swap_id")) != (SCHEMA, want["swap_id"])
             ):  # fmt: skip
                 raise Stop(f"state {beside}: not the state of this replacement")
+            for key in ("exports", "reexports"):
+                got = state.get(key, {})
+                if not isinstance(got, dict) or not all(isinstance(v, str) for v in got.values()):
+                    raise Stop(f"state {beside}: {key} is not dataset to directory: move it away")
             self.state = state
 
     def beside(self, suffix: str) -> Path:
         return self.path.with_name(f"{self.path.stem}.{suffix}")
+
+    def before_play(self, step: str) -> None:
+        """Drop everything that depends on ``step``'s playbook, and save, before it runs: an
+        interrupted run then holds nothing older than the play."""
+        gone = [step, "reexports"]
+        if step != "reexport":
+            gone += ["import", "reexport"]
+        if step == "export":
+            gone += ["exports", "imported", "mark"]
+            self.state["export_ran"] = True
+        for key in gone:
+            self.state.pop(key, None)
+        self.doc.pop("migration", None)
+        self.save()
 
     def save(self) -> None:
         for path, doc in ((self.beside("state.json"), self.state), (self.path, self.doc)):
@@ -294,6 +338,8 @@ def run_replacement(
     print(f"plan: recorded in {files.path}")
     if blocked := files.doc["dependants"]["blocked"]:
         raise Stop(f"{r.to} cannot meet {', '.join(blocked)}: nothing was deployed")
+    if stays := datasets(r)[2]:
+        print(stays_text(r, stays))
     replace_migrate.decide(r, args, files)
     for line in replace_shadow.shadow(r, args, files, run):
         print(line)
@@ -385,6 +431,9 @@ def _existing(path: Path, r: Replacement) -> Files:
     if not os.path.lexists(path):
         return Files(path, {"swap_id": swap_id(r)})
     doc = ld.load_json(path)
-    if not isinstance(doc, dict) or (doc.get("from_module"), doc.get("to_module")) != (r.frm, r.to):
+    want = (swap_id(r), r.frm, r.to)
+    if not isinstance(doc, dict) or want != tuple(
+        doc.get(k) for k in ("swap_id", "from_module", "to_module")
+    ):
         raise Stop(f"record {path}: not the record of this replacement")
     return Files(path, doc, checked=False)

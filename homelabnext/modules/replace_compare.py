@@ -71,6 +71,20 @@ def _run_problem(run: Doc, digests: set[str], adapter: str) -> str:
     return ""
 
 
+def _runs(report: Any) -> list[Doc]:
+    """The report's runs, every field that is read of the type it is read as."""
+    runs = report.get("runs") if isinstance(report, dict) else None
+    if not isinstance(runs, list) or not all(
+        isinstance(x, dict)
+        and isinstance(x.get("provenance") or {}, dict)
+        and isinstance(x.get("results", []), list)
+        and isinstance(x.get("suite_digest"), str | None)
+        for x in runs
+    ):
+        raise Stop("the report is not one hnx conform run --out writes: run it again")
+    return runs
+
+
 def conformance(r: Replacement, args: argparse.Namespace, files: Files) -> None:
     kept = files.beside("conformance.json")
     if args.report:
@@ -91,8 +105,7 @@ def conformance(r: Replacement, args: argparse.Namespace, files: Files) -> None:
                 f"waiting for conformance: hnx conform run {slot} --target "
                 f"{where / target} --out FILE, then pass --report FILE"
             )
-        found = report.get("runs") if isinstance(report, dict) else None
-        runs = [x for x in found or [] if isinstance(x, dict) and x.get("capability") == slot]
+        runs = [x for x in _runs(report) if x.get("capability") == slot]
         if any(x.get("target") != name for x in runs):
             raise Stop(f"the report is not of a run against {name}, {r.to}'s target")
         lock = json.loads(r.trusted(r.root / "conformance" / "versions" / f"{slot}.json"))
@@ -111,7 +124,7 @@ def conformance(r: Replacement, args: argparse.Namespace, files: Files) -> None:
             why = [_run_problem(x, digests & {now}, offer["adapter"]) for x in at]
             if bad := [w for w in why if w]:
                 raise Stop(f"conformance of {slot} {version} does not hold: {bad[0]}")
-    atomic_write_text(kept, json.dumps(report, indent=2) + "\n", mode=0o600)
+    atomic_write_text(kept, json.dumps(report, indent=2, default=str) + "\n", mode=0o600)
 
 
 def _norm(kind: str, answer: Any) -> str:
@@ -139,23 +152,31 @@ def compare(r: Replacement, files: Files) -> None:
     for slot, instance in r.pairs:
         raw = _evidence(r, f"{where}/{slot}.json")
         said = _evidence(r, f"{where}/{r.frm}--{r.to}.{slot}.{instance}.json")
-        declared, report = json.loads(raw), json.loads(said)
-        kind, corpus = declared.get("equivalence"), declared.get("corpus")
-        if declared.get("slot") != slot or kind not in EQUIVALENCE or not corpus:
-            raise Stop(f"{where}/{slot}.json: needs slot, an equivalence ({', '.join(EQUIVALENCE)}) "
-                       "and a corpus")  # fmt: skip
-        want = {"slot": slot, "instance": instance, "from": r.frm, "to": r.to,
-                "corpus_sha256": hashlib.sha256(raw).hexdigest(),
-                "export_manifest_sha256": moved}  # fmt: skip
-        if off := sorted(k for k, v in want.items() if report.get(k) != v):
+        try:
+            declared, report = json.loads(raw), json.loads(said)
+            kind, corpus = declared.get("equivalence"), declared.get("corpus")
+            if declared.get("slot") != slot or kind not in EQUIVALENCE or not corpus:
+                raise Stop(f"{where}/{slot}.json: needs slot, an equivalence ({', '.join(EQUIVALENCE)}) "
+                           "and a corpus")  # fmt: skip
+            want = {"slot": slot, "instance": instance, "from": r.frm, "to": r.to,
+                    "corpus_sha256": hashlib.sha256(raw).hexdigest(),
+                    "export_manifest_sha256": moved}  # fmt: skip
+            if off := sorted(k for k, v in want.items() if report.get(k) != v):
+                raise Stop(
+                    f"the comparison of {slot}/{instance} is of something else ({', '.join(off)} "
+                    "differ): it must compare this corpus against the migrated TO"
+                )
+            ids = [c["id"] for c in corpus]
+            answers = report.get("answers") or {}
+            old, new = answers.get("from") or {}, answers.get("to") or {}
+            if set(old) != set(ids) or set(new) != set(ids) or len(set(ids)) != len(ids):
+                raise Stop(f"the comparison of {slot}/{instance} does not answer the whole corpus")
+            if differ := [i for i in ids if _norm(kind, old[i]) != _norm(kind, new[i])]:
+                raise Stop(
+                    f"{r.frm} and {r.to} differ on {', '.join(map(str, differ[:5]))} ({kind})"
+                )
+        except (TypeError, AttributeError, KeyError, ValueError):
             raise Stop(
-                f"the comparison of {slot}/{instance} is of something else ({', '.join(off)} "
-                "differ): it must compare this corpus against the migrated TO"
-            )
-        ids = [c["id"] for c in corpus]
-        answers = report.get("answers") or {}
-        old, new = answers.get("from") or {}, answers.get("to") or {}
-        if set(old) != set(ids) or set(new) != set(ids) or len(set(ids)) != len(ids):
-            raise Stop(f"the comparison of {slot}/{instance} does not answer the whole corpus")
-        if differ := [i for i in ids if _norm(kind, old[i]) != _norm(kind, new[i])]:
-            raise Stop(f"{r.frm} and {r.to} differ on {', '.join(map(str, differ[:5]))} ({kind})")
+                f"{where}: the corpus of {slot} or its comparison for {instance} is not in the "
+                "shape docs/modules/replace.md gives"
+            ) from None

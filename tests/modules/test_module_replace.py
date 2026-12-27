@@ -18,7 +18,7 @@ import yaml
 
 from homelabnext.conform import cli as conform_cli
 from homelabnext.conform.runner import run_capability
-from homelabnext.modules import cli, replace
+from homelabnext.modules import cli, replace, replace_migrate
 
 ROOT = Path(__file__).resolve().parents[2]
 FROM, TO = "example-object-store", "other-object-store"
@@ -543,6 +543,8 @@ def test_an_inference_provider_cannot_be_replaced_yet(tmp_path, capsys):
     assert lab.go(pair=("example-inference", "other-inference")) == 1
     assert "nothing vouches for other-inference" in capsys.readouterr().err
     assert not lab.ran and not lab.record.exists()
+    assert lab.go(run=False, pair=("example-inference", "other-inference")) == 1
+    assert "checked by hnx modules swap-check" in capsys.readouterr().err
 
 
 # ------------------------------------------------------------------------- the shadow's own name
@@ -626,6 +628,12 @@ def test_own_data_that_no_slot_can_be_told_for_stops_before_anything(tmp_path, c
     assert lab.go() == 1
     assert "does not say which of the slots media, object-store" in capsys.readouterr().err
     assert not lab.ran
+    # --start-empty leaves everything behind, and both say what that is
+    for run in (True, False):
+        lab.go(run=run)
+        said = capsys.readouterr()
+        text = said.err if run else said.out
+        assert "leaves all of these behind" in text and DATASET in text and f"{FROM}.blobs" in text
     lab.go("--start-empty", "the blobs are a cache", "--decided-by", "operator")
     assert "shadow: holds" in capsys.readouterr().out
 
@@ -642,7 +650,7 @@ def test_data_of_a_fallen_back_preference_moves_with_the_fallback():
         "features": {"reader": {}},
     }
     r = SimpleNamespace(frm="old", pairs=[("hot-index", "hot")], site=site, mods=mods, slots={})
-    assert replace.datasets(r) == ([("reader.sessions", "hot-index", "hot")], [])
+    assert replace.datasets(r)[:2] == ([("reader.sessions", "hot-index", "hot")], [])
 
 
 # ------------------------------------------------------------------------- what vouches for TO
@@ -727,13 +735,14 @@ def test_a_changed_export_hook_stops_and_asks_for_the_trees_again(tmp_path, caps
 
 def test_a_changed_import_hook_imports_again_and_wants_a_new_reexport(tmp_path, capsys):
     lab = Lab(tmp_path)
-    assert lab.go(*lab.migrated()) == 1  # migrated; no comparison yet
+    args = lab.migrated()
+    assert lab.go(*args) == 1  # migrated; no comparison yet
     hour_ago = NOW.timestamp()
     for path in tmp_path.glob("back-*/*"):
         os.utime(path, (hour_ago, hour_ago))
     _tasks(lab, TO, "import").write_text("# changed\n[]\n")
     capsys.readouterr()
-    assert lab.go() == 1
+    assert lab.go(*args) == 1
     assert "older than the import" in capsys.readouterr().err
     assert lab.playbooks().count("swap.import.yml") == 2
     assert "migration" not in lab.swap()
@@ -781,3 +790,200 @@ def test_an_external_only_shadow_says_what_to_do_by_hand(tmp_path, capsys):
     assert f"by hand: install {TO} on its external host role store as samples-shadow" in out
     assert "shadow: holds" not in out and "shadow: nothing was installed here" in out
     assert not lab.ran
+
+
+# ------------------------------------------------------------------------- an interrupted step
+
+
+def _state(lab: Lab) -> Path:
+    return lab.record.with_name("swap.state.json")
+
+
+def test_an_interrupted_import_does_not_keep_an_older_reexport(tmp_path, capsys, monkeypatch):
+    lab = Lab(tmp_path)
+    args = lab.migrated()
+    assert lab.go(*args) == 1  # migrated; no comparison yet
+    first = lab.record.with_name("swap.imported").stat().st_mtime_ns
+    for path in tmp_path.glob("back-*/*"):
+        os.utime(path, ns=(first + 1, first + 1))  # after the first import, before the next
+    _tasks(lab, TO, "import").write_text("# changed\n[]\n")
+    real = replace_migrate.atomic_write_text
+
+    def interrupted(path, *a, **kw):
+        if path.name == "swap.imported":
+            raise OSError("interrupted")
+        real(path, *a, **kw)
+
+    monkeypatch.setattr(replace_migrate, "atomic_write_text", interrupted)
+    assert lab.go() == 2
+    monkeypatch.setattr(replace_migrate, "atomic_write_text", real)
+    capsys.readouterr()
+    assert lab.go(*args) == 1
+    assert "older than the import" in capsys.readouterr().err
+
+
+def test_an_interrupted_export_does_not_keep_the_older_trees(tmp_path, capsys, monkeypatch):
+    lab = Lab(tmp_path)
+    lab.imported()
+    before = json.loads(_state(lab).read_text())["export"]
+    _tasks(lab, FROM, "export").write_text("# changed\n[]\n")
+    real = replace.Files.save
+
+    def interrupted(files):
+        real(files)
+        if files.state.get("export") not in (None, before):
+            raise OSError("interrupted")
+
+    monkeypatch.setattr(replace.Files, "save", interrupted)
+    assert lab.go() == 2
+    monkeypatch.setattr(replace.Files, "save", real)
+    capsys.readouterr()
+    assert lab.go() == 1
+    assert "waiting for the export of" in capsys.readouterr().err
+
+
+def test_an_export_that_did_not_finish_wants_the_trees_again(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    args = lab.imported()
+    _tasks(lab, FROM, "export").write_text("# changed\n[]\n")
+    real = lab.run
+
+    def failing(argv, timeout):
+        rc, out = real(argv, timeout)
+        return (rc, out) if "--list-hosts" in argv else (2, "lost the host")
+
+    lab.run = failing
+    assert lab.go() == 1
+    lab.run = real
+    capsys.readouterr()
+    assert lab.go(*args) == 1
+    assert "fetch each tree again" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------- a way on
+
+
+@pytest.mark.parametrize(
+    "how,said",
+    [
+        ("round trip", "the round trip failed"),
+        ("changed export", "not the copy that was imported"),
+        ("another copy", "another copy was already imported"),
+    ],
+)
+def test_a_stopped_data_step_can_be_begun_again(tmp_path, capsys, how, said):
+    lab = Lab(tmp_path)
+    args = lab.migrated()
+    if how == "round trip":
+        lab.tree(f"back-{DATASET}", {"b.bin": "brav0"})
+    else:
+        assert lab.go(*args) == 1  # migrated
+        if how == "changed export":
+            lab.tree(f"export-{DATASET}", {"c.bin": "late"})
+            args = []
+        else:
+            args = ["--export", f"{DATASET}={lab.tree('other')}"]
+    capsys.readouterr()
+    assert lab.go(*args) == 1
+    err = capsys.readouterr().err
+    assert said in err and "shadow instance samples-shadow" in err
+    assert f"delete {_state(lab)} and run again" in err
+    _state(lab).unlink()
+    assert lab.go() == 1
+    assert "waiting for the export of" in capsys.readouterr().err
+    assert lab.go(*lab.fetched("--export", "new")) == 1
+    assert lab.go(*lab.fetched("--reexport", "new-back")) == 1
+    assert "read from the base" in capsys.readouterr().err  # the data step held
+
+
+def test_data_in_a_slot_that_does_not_move_is_named(tmp_path, capsys):
+    kept = OWN | {"kind": "object-prefix", "via": {"cap": "cap:records"}}
+    lab = Lab(tmp_path, change=lambda x: x.module(FROM, lambda d: d.__setitem__("data", [kept])))
+    said = f"stays where it is, {TO} does not get it: {FROM}.blobs in records"
+    assert lab.go(run=False) == 0
+    assert said in capsys.readouterr().out
+    assert lab.go() == 1
+    out, err = capsys.readouterr()
+    assert said in out and "waiting for conformance" in err  # it does not stop the run
+
+
+def test_the_same_inventory_typed_another_way_is_not_a_change(tmp_path, monkeypatch):
+    lab = Lab(tmp_path)
+    (tmp_path / "inventory.yml").write_text("all: {}\n")
+    lab.go()
+    monkeypatch.chdir(tmp_path)
+    lab.go("--inventory", "inventory.yml")
+    assert lab.playbooks() == ["swap.shadow.yml"]
+
+
+# ------------------------------------------------------------------------- malformed files
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda d: d.__setitem__("runs", 5),
+        lambda d: d["runs"][0].__setitem__("provenance", "s3"),
+        lambda d: d["runs"][0].__setitem__("results", 5),
+        lambda d: d["runs"][0].__setitem__("suite_digest", []),
+    ],
+)
+def test_a_malformed_report_is_one_sentence(tmp_path, capsys, edit):
+    lab = Lab(tmp_path)
+    assert lab.go("--report", lab.report(edit=edit)) == 1
+    assert "is not one hnx conform run --out writes" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", [5, {DATASET: 5}])
+def test_a_malformed_state_file_is_one_sentence(tmp_path, capsys, value):
+    lab = Lab(tmp_path)
+    lab.imported()
+    state = json.loads(_state(lab).read_text()) | {"exports": value}
+    _state(lab).write_text(json.dumps(state))
+    capsys.readouterr()
+    assert lab.go() == 1
+    assert "exports is not dataset to directory" in capsys.readouterr().err
+
+
+def test_a_record_with_no_swap_id_is_not_abandoned(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    lab.go()
+    swap = lab.swap()
+    del swap["swap_id"]
+    lab.record.write_text(json.dumps(swap))
+    capsys.readouterr()
+    assert lab.go("--abandon") == 1
+    assert "not the record of this replacement" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"answers": ["x"]}, {"answers": {"from": ["one"], "to": {"one": "same"}}}],
+)
+def test_a_malformed_comparison_is_one_sentence(tmp_path, capsys, change):
+    lab = Lab(tmp_path)
+    assert lab.go(*lab.migrated()) == 1
+    lab.evidence(**change)
+    capsys.readouterr()
+    assert lab.go() == 1
+    assert "is not in the shape" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("how", ["no git", "not committed"])
+def test_a_public_checkout_that_cannot_be_read_is_named(tmp_path, capsys, how):
+    lab = Lab(tmp_path)
+    lab.overlay = tmp_path / "overlay"
+    (lab.overlay / "lab").mkdir(parents=True)
+    (lab.overlay / "lab" / "note.txt").write_text("overlay\n")
+    _git(lab.overlay, "init", "-q")
+    _git(lab.overlay, "add", "-A")
+    _git(lab.overlay, "commit", "-qm", "base")
+    lab.base = _git(lab.overlay, "rev-parse", "HEAD")
+    if how == "no git":
+        (lab.root / ".git").rename(tmp_path / "dot-git")
+    else:
+        _git(lab.root, "rm", "-q", "--cached", "examples/modules/slots.yml")
+        _git(lab.root, "commit", "-qm", "gone")
+    assert lab.go() == 2
+    err = capsys.readouterr().err
+    assert f"cannot be read from the public checkout {lab.root}" in err and "--base" not in err
