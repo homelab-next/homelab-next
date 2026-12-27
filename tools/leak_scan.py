@@ -34,7 +34,8 @@ git-ignored files are scanned too (a guest's ``/etc`` under etckeeper is a work 
 (binary, larger than 5 MB, unreadable, or a socket, FIFO or device) is reported and fails the run
 unless ``--allow-skip GLOB`` names it.  A symbolic link is never followed: its target path is
 scanned as text.  A control character in a printed path is escaped (``\\n``, ``\\x01``), so one
-output line is always one hit.
+output line is always one hit.  With ``--walk`` the folder is not taken for a checkout: no list
+is read from it (``tools/published_media.json``), so nothing it holds lowers what is reported.
 
 ``--history RANGE`` scans the lines each commit in ``RANGE`` added (``git log -p``), by default
 with the network and identity groups and the deny-list, so a value that was committed and later
@@ -1164,10 +1165,11 @@ def iter_files(
 ) -> Iterator[Path | Skipped]:
     """Files to scan under ``paths``, and each directory that could not be listed.
 
-    ``walk`` ignores git (and so its ignore rules) and prunes nothing but ``.git``.  Published
-    media (tools/published_media.json of the directory, or of the working directory for a file
-    named on its own) is left out; with ``published`` it is all that is yielded (the second pass,
-    which holds it to the secret group and the deny-list only).
+    Without ``walk`` the paths are a checkout: its published media (tools/published_media.json of
+    the directory, or of the working directory for a file named on its own) is left out, and with
+    ``published`` it is all that is yielded (the second pass, which holds it to the secret group
+    less PUBLISHED_PROSE_RULES and the deny-list).  ``walk`` is for folders that are not: it
+    ignores git (and so its ignore rules), prunes nothing but ``.git`` and reads no list from them.
     """
     cwd_media: tuple[str, ...] | None = None
     for raw in paths:
@@ -1176,11 +1178,11 @@ def iter_files(
             raise ConfigError(f"path does not exist: {raw}")
         if not p.is_dir() or p.is_symlink():
             if cwd_media is None:
-                cwd_media = published_prefixes(Path.cwd())
+                cwd_media = () if walk else published_prefixes(Path.cwd())
             if _is_published(p, Path.cwd(), cwd_media) == published:
                 yield p
             continue
-        media = published_prefixes(p)
+        media = () if walk else published_prefixes(p)
         tracked = None if walk else _git_files(p)
         if tracked is not None:
             for f in tracked:
@@ -1379,7 +1381,7 @@ def check_authors(rev_range: str, cwd: Path | None = None) -> list[str]:
 
 def _say_published(args: argparse.Namespace) -> None:
     """Say that published media was not scanned (path and --history scans), never silently."""
-    if args.stdin or args.check_authors:
+    if args.stdin or args.check_authors or args.walk:  # none of these skips anything
         return
     roots = (
         [Path.cwd()] if args.history else [Path(p) for p in args.paths or ["."] if Path(p).is_dir()]

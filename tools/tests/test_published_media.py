@@ -164,14 +164,27 @@ def test_leak_scan_skips_published_media_and_says_so(tmp_path):
     assert run_leak(tmp_path, "--groups", "secret", ".").returncode == 0
 
 
-def test_leak_scan_skips_published_media_in_a_walk_and_by_name(tmp_path):
+def test_leak_scan_skips_published_media_by_name(tmp_path):
     write(tmp_path, {INSIDE: SECRET})
     listed(tmp_path)
-    assert run_leak(tmp_path, "--walk", ".").returncode == 0
     assert run_leak(tmp_path, INSIDE).returncode == 0
     write(tmp_path, {OUTSIDE: SECRET})
-    assert run_leak(tmp_path, "--walk", ".").returncode == 1
     assert run_leak(tmp_path, OUTSIDE).returncode == 1
+
+
+@pytest.mark.parametrize("target", [".", INSIDE])
+def test_a_list_in_a_walked_folder_hides_nothing(tmp_path, target):
+    write(tmp_path, {INSIDE: SECRET})
+    listed(tmp_path)
+    r = run_leak(tmp_path, "--groups", "secret", "--walk", target)
+    assert r.returncode == 1 and f"{INSIDE}:1: [keyed-secret]" in r.stdout, r.stdout
+    assert "published media" not in r.stdout
+
+
+def test_a_broken_list_in_a_walked_folder_does_not_stop_the_scan(tmp_path):
+    write(tmp_path, {pm.FILE: "{", OUTSIDE: SECRET})
+    r = run_leak(tmp_path, "--walk", ".")
+    assert r.returncode == 1 and OUTSIDE in r.stdout, r.stderr
 
 
 def test_leak_scan_history_skips_added_lines_of_published_media(tmp_path):
