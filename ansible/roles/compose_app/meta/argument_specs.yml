@@ -206,6 +206,9 @@ argument_specs:
           command's exit code. A glob that matches nothing is a failed run. A tree may add include (patterns
           for the names at its top; nothing else is kept) and may_be_empty: true (a missing or empty folder,
           or a file that vanishes during the copy, is a note in the manifest and the last copy stays).
+          Or, not both, keep_empty: true (a folder that is there and holds no file is exported as an empty
+          one with count 0; a missing folder still fails the run; one that held files before is noted as
+          EMPTIED). Without either, an empty folder fails the run.
           {name, kind: sealed, path, take} writes one file encrypted to compose_app_export_recipient of
           the paths take names below path, for state that holds passwords or keys; exclude, quiet,
           stop_service, compress, min_files and min_bytes are optional. SQLite files in it are copied through the

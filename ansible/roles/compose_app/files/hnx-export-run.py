@@ -36,7 +36,10 @@ said in the journal: rows missing from an index on an expression that is not par
 with that index built anew.  The SQLite here may compute the expression differently from the one that wrote
 the file; the build is rolled back, so the copy is not changed.  ``tree`` writes a gzip tar of a directory,
 minus the listed exclusions, and checks it reads back.  A glob that matches nothing or a tree that is empty is a
-failure, not an empty success.  A tree job may narrow itself with ``include`` (patterns for the names at
+failure, not an empty success, unless the tree job says ``keep_empty: true``: a folder that is there and holds no
+file is then copied as an empty one and its entry in the manifest says ``count`` (files copied); a missing folder
+still fails.  Where an earlier copy held files, the entry also says ``had`` and a note ``EMPTIED``, every run until
+the folder holds a file again, and that copy stays as ``.prev``: an empty copy is never kept in its place.  A tree job may narrow itself with ``include`` (patterns for the names at
 the top of the tree; nothing else is kept) and may say ``may_be_empty: true`` for a folder that is written
 while it is read: a missing or empty folder and files that vanish during the copy are then a ``note`` in
 the manifest, and the last copy stays.
@@ -356,8 +359,13 @@ def load_manifest(path):
                     raise Refused(f"job {name!r}: {key} is a list of patterns")
             if job.get("include") == []:
                 raise Refused(f"job {name!r}: an empty include list would keep everything")
-            if job.get("may_be_empty") not in (None, False, True):
-                raise Refused(f"job {name!r}: may_be_empty is a bool")
+            for key in ("may_be_empty", "keep_empty"):
+                if job.get(key) not in (None, False, True):
+                    raise Refused(f"job {name!r}: {key} is a bool")
+            if job.get("may_be_empty") and job.get("keep_empty"):
+                raise Refused(
+                    f"job {name!r}: may_be_empty keeps the last copy, keep_empty copies the empty folder: one of them"
+                )
             if "pre_exec" in job:
                 pre = job["pre_exec"]
                 if (
@@ -676,7 +684,7 @@ def add_live(tar, path, arc, keep, gone, spool):
         add_live(tar, os.path.join(path, name), f"{arc}/{name}", keep, gone, spool)
 
 
-def tree_job(job, out, doc, info, clock, sleep, notes=None):
+def tree_job(job, out, doc, info, clock, sleep, notes=None, count=None):
     root, exclude = job["path"].rstrip("/"), job.get("exclude", [])
     include, live = job.get("include"), bool(job.get("may_be_empty"))
     notes = [] if notes is None else notes
@@ -741,7 +749,9 @@ def tree_job(job, out, doc, info, clock, sleep, notes=None):
     if os.path.exists(tmp):
         with tarfile.open(tmp, "r:gz") as tar:
             members = sum(1 for m in tar if m.isfile())
-    if members == 0:
+    if count is not None:
+        count.append(members)
+    if members == 0 and not job.get("keep_empty"):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp)
         if live:
@@ -753,7 +763,7 @@ def tree_job(job, out, doc, info, clock, sleep, notes=None):
     return [name]
 
 
-def run_job(doc, job, stage, info, clock, sleep, notes=None):
+def run_job(doc, job, stage, info, clock, sleep, notes=None, count=None):
     """Dump one job into the stage; info collects {file: owner, group, mode} where the source has them."""
     service, engine = job["service"], job["engine"]
     out = os.path.join(stage, service)
@@ -762,7 +772,7 @@ def run_job(doc, job, stage, info, clock, sleep, notes=None):
     if engine == "sqlite":
         return sqlite_job(job, out, info)
     if engine == "tree":
-        return tree_job(job, out, doc, info, clock, sleep, notes)
+        return tree_job(job, out, doc, info, clock, sleep, notes, count)
     if engine == "postgres":
         listing = compose_text(
             doc,
@@ -891,22 +901,27 @@ def new_folder(export_fd, service):
     return new
 
 
-def swap_in(export_fd, new, service):
-    """Put the finished folder ``new`` in the service's place and keep the one before as <service>.prev."""
+def swap_in(export_fd, new, service, keep_prev=False):
+    """Put the finished folder ``new`` in the service's place and keep the one before as <service>.prev; with
+    ``keep_prev`` the one before is dropped and the .prev that is there stays."""
     final, prev = service, service + ".prev"
     for stale in (prev, final):  # a non-directory here is a planted link or file: drop the name
         mode = _lstat_in(stale, export_fd)
         if mode and not stat.S_ISDIR(mode):
             os.unlink(stale, dir_fd=export_fd)
     if stat.S_ISDIR(_lstat_in(final, export_fd)):
-        if stat.S_ISDIR(_lstat_in(prev, export_fd)):
-            _rmtree_in(prev, export_fd)  # only ever our own .prev
-        os.rename(final, prev, src_dir_fd=export_fd, dst_dir_fd=export_fd)
+        kept = stat.S_ISDIR(_lstat_in(prev, export_fd))
+        if kept and keep_prev:
+            _rmtree_in(final, export_fd)
+        else:
+            if kept:
+                _rmtree_in(prev, export_fd)  # only ever our own .prev
+            os.rename(final, prev, src_dir_fd=export_fd, dst_dir_fd=export_fd)
     os.rename(new, final, src_dir_fd=export_fd, dst_dir_fd=export_fd)
 
 
-def publish(export_fd, stage, service):
-    """Replace <export>/<service> by the staged one, keeping the previous one once as <service>.prev.
+def publish(export_fd, stage, service, keep_prev=False):
+    """Replace <export>/<service> by the staged one, keeping the previous one once as <service>.prev (swap_in).
 
     The staged files are root's own (STAGE_BASE); they are copied into a fresh directory made
     through export_fd with O_EXCL|O_NOFOLLOW and then renamed into place, so nothing the export
@@ -928,7 +943,7 @@ def publish(export_fd, stage, service):
                         shutil.copyfileobj(inp, out)
         finally:
             os.close(nfd)
-        swap_in(export_fd, new, service)
+        swap_in(export_fd, new, service, keep_prev)
     except BaseException:
         with contextlib.suppress(OSError):
             _rmtree_in(new, export_fd)
@@ -1413,6 +1428,34 @@ def size_made(service, export_fd):
         return None
 
 
+def last_entry(export_fd, service):
+    """What manifest.json said of this job before this run; {} when it cannot be read.  The export folder may be
+    the application's to write in: no link is followed and nothing but text for a note is taken from it."""
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        with os.fdopen(os.open("manifest.json", flags, dir_fd=export_fd), "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return {}
+            entry = json.loads(fh.read(1 << 22))["jobs"][service]
+        return entry if isinstance(entry, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return {}
+
+
+def counted(export_fd, service, count):
+    """A keep_empty job's part of its manifest entry: how many files, and whether an earlier copy held more than none."""
+    if count:
+        return {"count": count}
+    last = last_entry(export_fd, service)
+    had = last.get("count") or last.get("had")
+    # a copy made before the job was counted: it was only ever published with a file in it
+    if not had and "count" not in last and last.get("files"):
+        had = "files"
+    if not isinstance(had, int) and had != "files":
+        return {"count": 0}
+    return {"count": 0, "had": had}
+
+
 def record(doc, export_fd, results):
     """Write the listing and manifest.json; a job that failed keeps its last good copy, marked stale."""
     for job in doc["jobs"]:
@@ -1424,6 +1467,9 @@ def record(doc, export_fd, results):
             finally:
                 os.close(sfd)
             results[svc] = {"engine": job["engine"], "files": files, "stale": True}
+            if job.get("keep_empty"):  # a night that failed must not forget what the folder held
+                last = last_entry(export_fd, svc)
+                results[svc].update({k: last[k] for k in ("count", "had") if k in last})
             if job["engine"] == "sealed" and (size := size_made(svc, export_fd)):
                 results[svc]["size"] = size
     write_listing(export_fd, doc, results)
@@ -1499,8 +1545,8 @@ def main(argv=None, clock=time.monotonic, sleep=time.sleep):
     try:
         for job in doc["jobs"]:
             try:
-                info, notes = {}, []
-                files = run_job(doc, job, stage, info, clock, sleep, notes)
+                info, notes, count = {}, [], []
+                files = run_job(doc, job, stage, info, clock, sleep, notes, count)
                 dumps = describe(doc, job, stage, files, info)
             except (RuntimeError, OSError, sqlite3.Error, tarfile.TarError) as exc:
                 failed.append(job["service"])
@@ -1524,14 +1570,29 @@ def main(argv=None, clock=time.monotonic, sleep=time.sleep):
                     results[job["service"]]["stale"] = True
                 print(f"hnx-export-run: {job['service']}: {results[job['service']]['note']}")
                 continue
+            kept_empty, over_empty = {}, False
+            if job.get("keep_empty"):
+                # an empty copy never takes the place of the last one that held something
+                over_empty = last_entry(export_fd, job["service"]).get("count") == 0
+                kept_empty = counted(export_fd, job["service"], count[0])
+                if had := kept_empty.get("had"):
+                    held = f"{had} file(s)" if isinstance(had, int) else had
+                    notes.append(
+                        f"EMPTIED: the folder held {held} at an earlier copy and holds none now"
+                    )
             try:
-                publish(export_fd, stage, job["service"])
+                publish(export_fd, stage, job["service"], keep_prev=over_empty)
             except OSError as exc:
                 # a full or read-only target: the last good dump stays where it is
                 failed.append(job["service"])
                 print(f"hnx-export-run: {job['service']}: FAILED: {exc}", file=sys.stderr)
                 continue
-            results[job["service"]] = {"engine": job["engine"], "files": files, "dumps": dumps}
+            results[job["service"]] = {
+                "engine": job["engine"],
+                "files": files,
+                "dumps": dumps,
+                **kept_empty,
+            }
             if notes:
                 results[job["service"]]["note"] = "; ".join(notes)
                 print(f"hnx-export-run: {job['service']}: {results[job['service']]['note']}")

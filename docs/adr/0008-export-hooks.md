@@ -24,6 +24,9 @@ build: partly
   -d` after it, in a `try/finally`), so the object store's metadata (the `/garage meta snapshot` command writes an LMDB snapshot
   the tar then captures) and the dataflow server's state (the stored flow, users, authorizations and state repositories, archived
   with the service stopped) are on the same timer.
+  A `tree` job fails on an empty folder. One that may be empty says so: `may_be_empty: true` (empty or missing: a note,
+  the last copy stays) or `keep_empty: true` (empty: exported as empty with `count: 0`, noted as `EMPTIED` if it held files
+  before, and the last copy that held something stays as `.prev`; missing: the run fails).
 - **Status note (2026-12-19):** the open-format question is answered module by module in
   `docs/modules/data.md` ("Exports that are not an open-format dump"): databases are dumped, five datasets
   declare JSON, JSONL or a zone file, and the 37 `object-tree` datasets are recorded as accepted exceptions

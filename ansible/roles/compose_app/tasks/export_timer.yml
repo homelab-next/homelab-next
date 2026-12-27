@@ -33,6 +33,7 @@
       {%- if f.newest | default(false) -%}{%- set extra = extra | combine({'newest': true}) -%}{%- endif -%}
       {%- if f.include is defined -%}{%- set extra = extra | combine({'include': f.include}) -%}{%- endif -%}
       {%- if f.may_be_empty | default(false) -%}{%- set extra = extra | combine({'may_be_empty': true}) -%}{%- endif -%}
+      {%- if f.keep_empty | default(false) -%}{%- set extra = extra | combine({'keep_empty': true}) -%}{%- endif -%}
       {%- endif -%}
       {%- set _ = out.append(base | combine(extra)) -%}
       {%- endfor -%}
@@ -99,7 +100,9 @@
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('pre_exec', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('stop_service', 'defined') | list | length == 0
       - compose_app_export_files | selectattr('kind', 'eq', 'sqlite') | selectattr('newest', 'defined') | list | length == 0
-    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path, sealed) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]}, optionally with finish: {file: a plain name, wait_s: 1 to 5400} on a newest tree, and stop_service and newest are bools; a sqlite entry has none of them"
+      # two answers to an empty folder: one entry gives one
+      - compose_app_export_files | selectattr('keep_empty', 'defined') | selectattr('keep_empty') | selectattr('may_be_empty', 'defined') | selectattr('may_be_empty') | list | length == 0
+    fail_msg: "compose_app_export_files: each entry has a unique name, a kind (sqlite with a glob, tree with a path, sealed) and a name no service of the spec uses; a tree's pre_exec is {service, argv: [str, ...]}, optionally with finish: {file: a plain name, wait_s: 1 to 5400} on a newest tree, and stop_service and newest are bools; a sqlite entry has none of them; a tree has not both may_be_empty and keep_empty"
 
 # A public key is no secret, but what stands in its place by mistake may be one: the messages never quote it.
 - name: Refuse to seal without a public key, or beside a clear copy
