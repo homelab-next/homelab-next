@@ -45,6 +45,10 @@ The scorer proves, on every run, which of the hosts on the expected list it can 
 | `no-sensor` | declared without one, with a reason | none, listed as "cannot be scored" |
 | `unknown` | the findings feed itself is stale, so nothing can be said about any host | none, all listed first |
 | `unlisted` | a name in the data that is not on the list | scored, and marked |
+| `exercise-target` | listed with `kind: exercise-target`: a range guest the drills attack | none, ever, so a drill never becomes part of a baseline |
+
+List every range guest of `hnx exercise` with `kind: exercise-target` (ADR-0064), by the name its
+sensor reports. A range guest left off the list is `unlisted`, and is scored.
 
 A zero means "seen, and quiet". No number means "not seen". They are never mixed: a silent host must
 read as a finding, not as a clean one.

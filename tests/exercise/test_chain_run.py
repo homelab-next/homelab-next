@@ -572,7 +572,7 @@ def test_no_parameter_skips_a_check():
     sub = xcli._parser()._subparsers._group_actions[0].choices["run"]
     options = {o for a in sub._actions for o in a.option_strings}
     assert options == {"-h", "--help", "--chain", "--guests", "--site", "--state", "--server",
-                       "--group", "--target", "--key-file", "--protect-tag"}  # fmt: skip
+                       "--group", "--target", "--key-file", "--protect-tag", "--notify"}  # fmt: skip
 
 
 def test_cleanups_sharing_a_command_all_have_to_succeed(tmp_path):
@@ -832,3 +832,38 @@ def test_plain_http_off_this_machine_is_warned_about(tmp_path, capsys, monkeypat
     args[args.index("--server") + 1] = server
     assert xcli.main(args) == 0
     assert ("unencrypted" in capsys.readouterr().err) is warns
+
+
+# --- the start and end notice ---------------------------------------------------------------
+
+
+def notices(monkeypatch, fail_on=None):
+    sent = []
+
+    def notice(title, body):
+        if title == fail_on:
+            raise OSError("no route")
+        sent.append((title, body))
+
+    monkeypatch.setattr(xcli, "_notifier", lambda path: notice)
+    return sent
+
+
+def test_a_run_posts_a_notice_at_start_and_end(tmp_path, monkeypatch):
+    sent = notices(monkeypatch)
+    assert cli_run(tmp_path, monkeypatch, Fake(), "--notify", "n.yml") == 0
+    assert [t for t, _ in sent] == ["exercise run starting", "exercise run ended"]
+    assert "range-1" in sent[0][1] and "finished, run " in sent[1][1]
+
+
+def test_no_start_notice_means_no_run(tmp_path, monkeypatch, capsys):
+    notices(monkeypatch, fail_on="exercise run starting")
+    fake = Fake()
+    assert cli_run(tmp_path, monkeypatch, fake, "--notify", "n.yml") == 2
+    assert not fake.calls and "nothing was run" in capsys.readouterr().err
+
+
+def test_a_lost_end_notice_keeps_the_runs_exit_code(tmp_path, monkeypatch, capsys):
+    notices(monkeypatch, fail_on="exercise run ended")
+    assert cli_run(tmp_path, monkeypatch, Fake(), "--notify", "n.yml") == 0
+    assert "end notice was not sent" in capsys.readouterr().err

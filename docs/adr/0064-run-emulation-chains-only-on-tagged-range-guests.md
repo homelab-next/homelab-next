@@ -78,10 +78,10 @@ gets a draft rule. A run naming `db-a` (tag `prod`) with `range-a` is refused wh
 | Target guard (decisions 2, 3) | built |
 | Chain file and allow list (decision 4) | built |
 | `hnx exercise run` (decisions 1, 3, 4, 5) | built; tried only against a fake server |
-| Start and end notice | not built |
-| Lake tables `purple.exercise_run`, `purple.exercise_step` (decision 7) | not built |
-| Score from the lake, propose, rule (decisions 6, 9, 10) | not built (the verdict function exists) |
-| Risk scorer's `exercise-target` (decision 8) | not built |
+| Start and end notice | built (`run --notify`, off without it) |
+| Lake tables `purple.exercise_run`, `purple.exercise_step` (decision 7) | built; tried only against a fake engine |
+| Score from the lake, propose, rule (decisions 6, 9, 10) | built; tried only against a fake lake |
+| Risk scorer's `exercise-target` (decision 8) | built; a site lists each range guest with that kind |
 | First real chain | not run |
 
 ## Alternatives

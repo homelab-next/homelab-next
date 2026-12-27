@@ -14,6 +14,15 @@ records ``caught`` or ``missed`` (docs/detection-checks.md).  ``--entry ID`` tak
 seen only by another rule, or blind, 2 refused (nothing was run), 3 the cleanup could not be
 verified, 100 could not measure.  ``report --state DIR`` prints the score and the gaps.
 
+``run --notify F`` also posts a notice when the run starts and when it ends (F: ``{domain, topic,
+token_file, ceiling}``); with no start notice sent, nothing is run.
+
+``score --config F --record R [--json]`` gives each step of a run record its verdict from the lake
+and stores it; ``rule --config F --run ID --step N --verdict V --reason TEXT`` records a person's
+verdict beside the scorer's; ``propose --config F --record R --out DIR`` writes a proposal for each
+missed or blind step and loads nothing (docs/detection-checks.md, "Scoring a run").  Exit codes:
+0 done, 2 bad input, 100 the lake could not be read or written (nothing is judged).
+
 ``check-targets --guests DIR [--site F] [--agents F] [--protect-tag TAG] [--json]`` reads the guest
 records and says which guests the target guard would pass and why each other one would not.
 ``--protect-tag`` and the site can only add protected tags.  There is no option that lets a
@@ -29,12 +38,13 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from getpass import getuser
 from pathlib import Path
 
-from . import caldera, chain, checks, guard, run
+from . import caldera, chain, checks, guard, propose, results, run
+from .score import VERDICTS
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -61,6 +71,21 @@ def _parser() -> argparse.ArgumentParser:
     n.add_argument("--target", action="append", default=[], help="a range guest (repeatable)")
     n.add_argument("--key-file", help=f"file holding the API key (else ${caldera.KEY_ENV})")
     n.add_argument("--protect-tag", action="append", default=[], help="one more protected tag")
+    n.add_argument("--notify", help="settings file of the start and end notice (default: none)")
+    s = sub.add_parser("score", help="each step of a run: caught, seen, missed or blind")
+    s.add_argument("--config", required=True, help="the lake settings file")
+    s.add_argument("--record", required=True, help="the run record")
+    s.add_argument("--json", action="store_true", help="print JSON")
+    u = sub.add_parser("rule", help="a person's verdict on one scored step")
+    u.add_argument("--config", required=True, help="the lake settings file")
+    u.add_argument("--run", required=True, help="the run id")
+    u.add_argument("--step", required=True, type=int)
+    u.add_argument("--verdict", required=True, choices=VERDICTS)
+    u.add_argument("--reason", required=True)
+    o = sub.add_parser("propose", help="a telemetry fix or a draft rule for each miss")
+    o.add_argument("--config", required=True, help="the lake settings file")
+    o.add_argument("--record", required=True, help="the run record")
+    o.add_argument("--out", required=True, help="directory the proposals are written under")
     r = sub.add_parser("check", help="one technique on one listed test guest: caught or missed")
     r.add_argument("--checks", required=True, help="the site's checks file")
     r.add_argument("--guests", required=True, help="directory of guest files")
@@ -111,7 +136,33 @@ def _check(args: argparse.Namespace) -> int:
     return 100 if result["verdict"] in ("not_run", "not_yet") else 1
 
 
+def _notifier(path: str) -> Callable[[str, str], None]:
+    """``notice(title, body)`` to the site's channel; a bad settings file raises here."""
+    from homelabnext._cliargs import load_doc
+    from homelabnext.lake.cli import _sender
+    from homelabnext.notify.core import Message
+
+    cfg = load_doc(path, ValueError)
+    if not isinstance(cfg, dict):
+        raise ValueError("notify settings are a mapping")
+    sender = _sender(cfg, cfg.get("domain"))
+
+    def notice(title: str, body: str) -> None:
+        sender.send(Message("exercise-run", title, body, tlp="amber"))
+
+    return notice
+
+
 def _run(args: argparse.Namespace) -> int:
+    notice = None
+    if args.notify:
+        try:
+            notice = _notifier(args.notify)
+        except Exception as exc:  # whatever it is, no notice means no run
+            print(f"hnx exercise: refused: notice settings: {exc}", file=sys.stderr)
+            return 2
+    ended = "refused or nothing could be started"
+    said = False
     try:
         loaded = chain.load_chain(args.chain)
         inventory = guard.load_inventory(args.guests, args.site, extra_protected=args.protect_tag)
@@ -131,6 +182,21 @@ def _run(args: argparse.Namespace) -> int:
 
         if caldera.unencrypted(args.server):
             report("warning: plain http: the API key crosses the network unencrypted")
+        if notice:
+            try:
+                notice(
+                    "exercise run starting",
+                    f"chain {loaded.id} on {', '.join(args.target)}, started by {getuser()}. "
+                    "Alerts from these guests until the end notice may be this drill.",
+                )
+            except Exception as exc:
+                print(
+                    f"hnx exercise: refused: the start notice was not sent "
+                    f"({type(exc).__name__}): nothing was run",
+                    file=sys.stderr,
+                )
+                return 2
+            said = True
         result = run.run_chain(
             loaded,
             args.target,
@@ -141,9 +207,21 @@ def _run(args: argparse.Namespace) -> int:
             started_by=getuser(),
             report=report,
         )
+        ended = f"{result.record.status}, run {result.record.run_id}"
+        if result.needs_hand:
+            ended += f"; {len(result.needs_hand)} cleanup(s) need a hand"
     except (chain.ChainError, guard.TargetRefused, caldera.ServerError, run.RunRefused) as exc:
         print(f"hnx exercise: refused: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if notice and said:
+            try:
+                notice("exercise run ended", f"{ended} (targets: {', '.join(args.target)})")
+            except Exception as exc:
+                print(
+                    f"hnx exercise: the end notice was not sent ({type(exc).__name__})",
+                    file=sys.stderr,
+                )
     print(f"{result.record.status}: record {result.record_path}")
     return result.exit_code
 
@@ -224,7 +302,15 @@ def _check_targets(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(list(argv) if argv is not None else None)
-    commands = {"check-targets": _check_targets, "run": _run, "check": _check, "report": _report}
+    commands = {
+        "check-targets": _check_targets,
+        "run": _run,
+        "check": _check,
+        "report": _report,
+        "score": results.score_command,
+        "rule": results.rule_command,
+        "propose": propose.propose_command,
+    }
     return commands[args.cmd](args)
 
 

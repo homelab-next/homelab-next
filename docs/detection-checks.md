@@ -1,6 +1,6 @@
 ---
 summary: 'Detection checks and chains: harmless steps on listed or tagged test guests; caught or missed, and what a chain run refuses.'
-summary_of: outline:sha256:6799507ec414db58
+summary_of: outline:sha256:2c2692de347ea7d0
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Detection checks
@@ -114,7 +114,7 @@ detection engineering; a later catch closes it. A person can overrule by reading
 
 `hnx exercise run` runs a short, reviewed list of harmless local steps on practice machines through
 the emulation server (module `caldera`; [ADR-0064](adr/0064-run-emulation-chains-only-on-tagged-range-guests.md)).
-It does not ask the SIEM anything: scoring a run is not built yet.
+It does not ask the SIEM anything: the run record is scored afterwards, from the lake (below).
 
 ```yaml
 schema: hnx-exercise-chain/v1
@@ -177,10 +177,85 @@ with a warning that the API key crosses the network unencrypted.
 Each `NEEDS A HAND` line names the machine or machines, and either the step and the command to run
 there, or the operation to look at.
 
+`--notify notify.yml` (`domain`, `topic`, `token_file`, `ceiling`) posts a notice when the run
+starts and when it ends. If the start notice cannot be sent, nothing is run. Without the option
+nothing is posted.
+
 One run at a time on the host running the command. No option skips a check. A killed process
 (`kill -9`, power loss) cleans nothing: look at the operation on the server.
 
-## Limits
+## Scoring a run
+
+These commands read the run record and the lake, never the emulation server or the SIEM. Nothing
+schedules them.
+
+```sh
+hnx exercise score --config exercise.yml --record ~/runs/RUN_ID.json
+```
+
+```yaml
+lake:                     # purple tables are written through catalog, events read through read_catalog
+  domain: example.com
+  warehouse: lake
+  catalog: lake
+  credential_file: /etc/hnx-exercise/lake-password   # owner-only
+grace_minutes: 10         # how long after a step a finding still counts
+```
+
+```
+run 20260301T120000Z-ab12cd34, chain range-basics, scorer 1
+step technique  target          verdict    basis   detections
+1    T1033      range-a         caught     exact   det:example-current-user
+2    T1057      range-a         missed
+3    T1083      range-a         blind
+1 caught, 0 seen_other, 1 missed, 1 blind, 0 not_run, 0 not_yet
+```
+
+| Verdict | Meaning |
+|---|---|
+| `caught` | a finding named the technique (`exact`, or `related`: the same parent technique) |
+| `seen_other` | the host alerted, but nothing named the technique |
+| `missed` | the host was sending, and nothing alerted |
+| `blind` | the host sent nothing, so nothing can be judged |
+| `not_yet` | the findings have not reached the end of the step's window: score again later |
+| `not_run` | the step did not run |
+
+The rows go to `purple.exercise_run` and `purple.exercise_step` (`kind: exercise`, TLP red), apart
+from the live tables. Scoring a run again replaces its rows. A lake that cannot be read gives no
+verdict (exit 100). Score a run soon: once the raw events have aged out of the lake, scoring it
+again reads an empty window. Score one run from one place at a time.
+
+A person can overrule, any time; the scorer's verdict stays beside the ruling:
+
+```sh
+hnx exercise rule --config exercise.yml --run RUN_ID --step 2 --verdict caught --reason "seen in the SIEM"
+```
+
+```
+run 20260301T120000Z-ab12cd34 step 2: ruled caught by alice
+```
+
+After a run is scored, for each `missed` or `blind` step (the ruling decides, when there is one):
+
+```sh
+hnx exercise propose --config exercise.yml --record ~/runs/RUN_ID.json --out ~/proposals
+```
+
+```
+step 2 T1057 missed: draft rule det:drill-t1057-1a2b3c4d-2, lint and fixtures passed (~/proposals/RUN_ID-step2)
+step 3 T1083 blind: telemetry fix (~/proposals/RUN_ID-step3)
+```
+
+With no process event of the step in `soc.process_activity`, the proposal is a telemetry fix.
+Otherwise the folder holds a draft Sigma rule, must-fire fixtures (the step's events) and
+must-not-fire fixtures (the host's earlier ones), and `proposal.md` says whether lint and the
+fixture runner passed. The draft matches only what the drill ran. It is loaded nowhere: a person
+moves it into a detection root. The fixtures are lab data; read them before publishing anything.
+
+The exercise's own findings are real findings in `soc.detection_finding`: counts read from that
+table still include them.
+
+## Limits of `check`
 
 One job holds the wait: if it is stopped, the run has no result; run it again. It reads the
 manager's current alert file, so it proves the manager alerted, not that the alert reached the lake

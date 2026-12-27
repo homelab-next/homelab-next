@@ -1,0 +1,268 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A miss becomes a proposal, never a loaded rule (ADR-0064, decision 9).
+
+``hnx exercise propose`` scores the run again from the lake (nothing is written there) and, for
+each step that is ``missed`` or ``blind`` (a person's ruling, when there is one, decides), writes
+one folder:
+
+``proposal.md``                what was found, and what to do
+``sigma/<tactic>/<slug>.yml``  a DRAFT rule, only when the lake holds process events of the step
+``fixtures/<slug>/``           must_fire: the step's events; must_not_fire: the host's earlier ones
+
+With no process event of the step, the proposal is a telemetry fix.  A draft is run through the
+repository's own lint and fixture runner and the result is written into ``proposal.md``.  The
+folder is a detection root of its own: nothing here talks to a SIEM, and a rule reaches an engine
+only by a person adding it to a detection root and passing that lane's gates.
+
+The events are lab data: read a fixture before it goes anywhere public.  Their text is bounded,
+stripped of control characters and written only through YAML and JSON writers; it is matched here,
+in memory, and never made part of a query.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ..detections.lint import lint_rules
+from ..detections.runner import run_all
+from ..detections.sigma import RuleError
+from ..lake.dialect import dialect_of, field_expr
+from ..lake.sqlparams import quote_table
+from . import results
+from .record import RunRecord, StepRecord
+from .score import ScoreError, score_from_lake, step_windows
+
+__all__ = ["draft_rule", "of_step", "propose_command", "write_proposal"]
+
+MAX_MATCHES = 5  # events of the step kept as must-fire fixtures
+MAX_EARLIER = 200  # the newest earlier events of the host kept as must-not-fire fixtures
+MAX_TEXT = 1000
+_SHELLS = ("sh", "bash", "dash", "zsh")
+_TACTIC = re.compile(r"[a-z]+(-[a-z]+)*\Z")
+#: the fixtures' field map: the three of ``detections/mappings/generic.yml`` a draft can name
+_MAPPING = {
+    "fields": {
+        "Image": "process.executable",
+        "CommandLine": "process.command_line",
+        "ParentImage": "process.parent.executable",
+    }
+}
+
+
+def _norm(command: str) -> str:
+    """A command line without quotes or extra spaces, the program by its base name."""
+    parts = command.replace('"', "").replace("'", "").split()
+    if parts:
+        parts[0] = parts[0].rsplit("/", 1)[-1]
+    return " ".join(parts)
+
+
+def of_step(command_line: str, command: str) -> bool:
+    """The process ran the step's command: the same line, or a shell given it with ``-c``."""
+    want, got = _norm(command), _norm(command_line)
+    if not want:
+        return False
+    head, sep, tail = got.partition(" -c ")
+    return got == want or bool(sep and head in _SHELLS and _norm(tail) == want)
+
+
+def _event(row: Mapping[str, Any]) -> dict[str, Any]:
+    name = results.clean(row.get("path") or row.get("name") or "", MAX_TEXT)
+    process: dict[str, Any] = {"command_line": results.clean(row.get("cmd") or "", MAX_TEXT)}
+    if name:
+        process["executable"] = name
+    if row.get("parent"):
+        process["parent"] = {"executable": results.clean(row["parent"], MAX_TEXT)}
+    return {"process": process}
+
+
+def _events_sql(lake: Any, catalog: str, limit: int, order: str) -> str:
+    time = field_expr(dialect_of(lake), ["time"])
+    table = quote_table(f"{catalog}.soc.process_activity")
+    return (
+        f'SELECT "process_cmd_line" AS cmd, "process_path" AS path, "process_name" AS name, '
+        f'"parent_process_name" AS parent, {time} AS t FROM {table} '
+        f'WHERE {time} >= :since AND {time} <= :until AND lower("host_name") = :host '
+        f"ORDER BY {time} {order} LIMIT {int(limit)}"
+    )
+
+
+def _read_events(
+    lake: Any, settings: results.Settings, host: str, since: datetime, until: datetime, *,
+    newest: bool,
+) -> list[dict[str, Any]]:  # fmt: skip
+    """The step's window is read whole or not at all; the earlier events are the newest few."""
+    limit = MAX_EARLIER if newest else settings.read.max_rows + 1
+    sql = _events_sql(lake, settings.read.catalog, limit, "DESC" if newest else "ASC")
+    params = {"since": since, "until": until, "host": host.strip().lower()}
+    rows = results.reader(lake)(sql, params)
+    if not newest and len(rows) > settings.read.max_rows:
+        raise ScoreError("too many process events in a step's window: not read")
+    return rows
+
+
+def draft_rule(
+    record: RunRecord, step: StepRecord, events: Sequence[Mapping[str, Any]]
+) -> tuple[str, str, str]:
+    """``(tactic, slug, yaml text)`` of the draft for a step, from the step's own events."""
+    tactic = step.tactic if _TACTIC.match(step.tactic) else "discovery"
+    mark = hashlib.sha256(record.run_id.encode()).hexdigest()[:8]
+    slug = f"drill-{step.technique.lower().replace('.', '-')}-{mark}-{step.step_no}"
+    processes = [e["process"] for e in events]
+    selection: dict[str, Any] = {
+        "CommandLine": sorted({p["command_line"] for p in processes}),
+    }
+    paths = [str(p.get("executable", "")) for p in processes]
+    if all("/" in p for p in paths):
+        selection = {
+            "Image|endswith": sorted({"/" + p.rsplit("/", 1)[-1] for p in paths})
+        } | selection
+    rule = {
+        "title": f"DRAFT: {step.technique} seen in a drill and not alerted",
+        "det": f"det:{slug}",
+        "description": (
+            f"Drafted from exercise run {record.run_id}, step {step.step_no}. A draft: it matches "
+            "what the drill ran, not the technique at large. Widen it and tune it before use."
+        ),
+        "status": "experimental",
+        "logsource": {"category": "process_creation", "product": "linux"},
+        "detection": {"selection": selection, "condition": "selection"},
+        "level": "low",
+        "tags": [f"attack.{tactic}", f"attack.{step.technique.lower()}"],
+    }  # fmt: skip
+    return tactic, slug, yaml.safe_dump(rule, sort_keys=False, width=100)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def _fixtures(root: Path, slug: str, kind: str, what: str, events: Sequence[Mapping]) -> None:
+    for i, event in enumerate(events, 1):
+        doc = {
+            "schema": "homelabnext.detections.fixture/v1",
+            "name": f"{kind.replace('_', '-')}-{i}",
+            "description": what,
+            "event": event,
+        }
+        _write(root / "fixtures" / slug / kind / f"{i:03}.json", json.dumps(doc, indent=2) + "\n")
+
+
+def write_proposal(
+    root: Path,
+    record: RunRecord,
+    step: StepRecord,
+    verdict: str,
+    matched: Sequence[Mapping[str, Any]],
+    earlier: Sequence[Mapping[str, Any]],
+) -> str:
+    """Write one step's folder; returns one line about it."""
+    host = results.clean(step.target, 253)
+    text = [
+        f"# Exercise run {record.run_id}, step {step.step_no}: {step.technique} {verdict}",
+        "",
+        f"Host: {host}. Command the drill ran:",
+        "",
+        f"    {results.clean(step.command, MAX_TEXT)}",
+        "",
+    ]
+    root.mkdir(parents=True, mode=0o700)
+    if not matched:
+        why = (
+            "the host sent no raw event in the step's window"
+            if verdict == "blind"
+            else "no process event of this step is in soc.process_activity"
+        )
+        text += [
+            "## Telemetry fix",
+            "",
+            f"No rule is drafted: {why}. Check that {host} records program starts and that they "
+            "reach the lake, then run the drill and score it again.",
+        ]
+        _write(root / "proposal.md", "\n".join(text) + "\n")
+        return "telemetry fix"
+    tactic, slug, rule = draft_rule(record, step, matched)
+    _write(root / "sigma" / tactic / f"{slug}.yml", rule)
+    _write(root / "mappings" / "generic.yml", yaml.safe_dump(_MAPPING))
+    _fixtures(root, slug, "must_fire", "a process event of the drill step", matched)
+    _fixtures(root, slug, "must_not_fire", "an earlier process event of the host", earlier)
+    problems = lint_rules(root)
+    try:
+        report = run_all(root)
+        passed, ran = report.ok and not problems, report.render()
+    except (RuleError, ValueError) as exc:
+        passed, ran = False, f"the fixtures could not be run: {exc}"
+    state = "passed" if passed else "FAILED"
+    text += [
+        "## Draft rule (not loaded anywhere)",
+        "",
+        f"sigma/{tactic}/{slug}.yml, from {len(matched)} event(s) of the step; "
+        f"{len(earlier)} earlier event(s) of the host must stay silent.",
+        "",
+        f"Lint and fixtures: {state}.",
+        "",
+        *(f"    {line}" for line in [*problems, *ran.splitlines()]),
+        "",
+        "The fixtures are lab data: read them before they go anywhere public. A `*` or `?` in the "
+        "command reads as a wildcard in the rule.",
+    ]
+    _write(root / "proposal.md", "\n".join(text) + "\n")
+    return f"draft rule det:{slug}, lint and fixtures {state}"
+
+
+def propose_command(args: argparse.Namespace) -> int:
+    try:
+        settings = results.load_settings(args.config)
+        record = results.read_record(args.record)
+        lake = results.open_lake(settings)
+        scored = score_from_lake(results.reader(lake), lake, settings.read, record)
+        rulings = results.open_store(settings).rulings(record.run_id)
+        windows = step_windows(record, settings.read.grace)
+        work = []
+        for v, step in zip(scored.steps, record.steps, strict=True):
+            ruled = rulings.get(v.step_no)
+            verdict = str(ruled["verdict"]) if ruled else v.verdict
+            if verdict not in ("missed", "blind") or v.step_no not in windows:
+                continue
+            start, end = windows[v.step_no]
+            matched, earlier = [], []
+            if verdict == "missed":
+                rows = _read_events(lake, settings, step.target, start, end, newest=False)
+                hits = [r for r in rows if of_step(str(r.get("cmd") or ""), step.command)]
+                matched = [_event(r) for r in hits[:MAX_MATCHES]]
+            if matched:
+                before = record.started_at
+                rows = _read_events(
+                    lake, settings, step.target, before - settings.earlier, before, newest=True
+                )
+                earlier = [_event(r) for r in rows if r.get("cmd")]
+            work.append((step, verdict, matched, earlier))
+    except results.ERRORS as exc:
+        return results.failed(exc)
+    for step, verdict, matched, earlier in work:
+        root = Path(args.out) / f"{record.run_id}-step{step.step_no}"
+        try:
+            line = write_proposal(root, record, step, verdict, matched, earlier)
+        except FileExistsError:
+            line = "already there, left as it is"
+        except OSError as exc:
+            print(f"hnx exercise: cannot write {root}: {exc.strerror}", file=sys.stderr)
+            return 2
+        print(f"step {step.step_no} {step.technique} {verdict}: {line} ({root})")
+    if not work:
+        print("no step is missed or blind: nothing to propose")
+    return 0

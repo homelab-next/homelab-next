@@ -489,7 +489,8 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     "exercise": (
         "the attack-the-lab loop: check-targets (who would pass the target guard), run (one "
         "reviewed chain on range guests), check (one harmless technique on a listed test guest), "
-        "report",
+        "report, score (each step of a run, from the lake), rule (a person's verdict), propose "
+        "(a telemetry fix or a draft rule for each miss)",
         lambda a: importlib.import_module("homelabnext.exercise.cli").main(a),
     ),
     "governance": (
