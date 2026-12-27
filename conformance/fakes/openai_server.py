@@ -136,6 +136,11 @@ MESSAGES_ERROR_TYPES = {
 TOOL_ARGUMENTS = {"city": "Paris"}
 
 
+#: a chat request whose last user message holds this is answered with two tool calls
+#: (``TWO_TOOL_CALLS`` of conformance.protocols.inference; this file runs on its own)
+TWO_TOOL_CALLS = "hnx-two-tool-calls"
+
+
 def _tool_turn(req: dict) -> str | None:
     """The name of the tool a chat request makes the fake call, or None: the first tool, once, while
     the conversation holds no tool result."""
@@ -520,6 +525,17 @@ class FakeOpenAIServer:
                         "function": {"name": tool, "arguments": json.dumps(TOOL_ARGUMENTS)},
                     }
                     choice["message"] = {"role": "assistant", "content": None, "tool_calls": [call]}
+                    choice["finish_reason"] = "tool_calls"
+                if TWO_TOOL_CALLS in last_user:
+                    calls = [
+                        {
+                            "id": f"call_fake_{n}",
+                            "type": "function",
+                            "function": {"name": "lookup", "arguments": "{}"},
+                        }
+                        for n in (1, 2)
+                    ]
+                    choice["message"] = {"role": "assistant", "content": None, "tool_calls": calls}
                     choice["finish_reason"] = "tool_calls"
                 if req.get("logprobs") and lp is not None:
                     toks = text.split() or [text]

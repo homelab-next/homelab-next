@@ -58,7 +58,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from conformance.protocols.inference import TracedCall
+from conformance.protocols.inference import TWO_TOOL_CALLS, TracedCall
 from homelabnext._http import safe_urlopen
 from homelabnext.orchestration.trace import AUDIENCE_GATEWAY, mint_run_token
 from homelabnext.registry.model import secret_env_name
@@ -260,7 +260,9 @@ class GatewayTarget(OpenAICompat):
             key_alias=run.callers[binding][1],
         )  # fmt: skip
 
-    def trace_call(self, binding, fields, *, leaving: bool = False) -> TracedCall:
+    def trace_call(
+        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
+    ) -> TracedCall:
         from .gateway_usage import UsageReader, UsageTurnSource
 
         run = self._runs()
@@ -277,7 +279,8 @@ class GatewayTarget(OpenAICompat):
         )
         mark = secrets.token_hex(8)
         tag = f"hnx-conform-{mark}"
-        prompt = [{"role": "user", "content": f"Say hello. {tag}"}]
+        ask = f"Look up two things. {TWO_TOOL_CALLS}" if two_tool_calls else "Say hello."
+        prompt = [{"role": "user", "content": f"{ask} {tag}"}]
         start = math.floor(self._clock())
         self._keyed(run.callers[binding][0]).chat_fields(
             model, prompt, [*fields, ("X-HNX-Tag", tag)]

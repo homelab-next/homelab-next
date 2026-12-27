@@ -1500,6 +1500,19 @@
             "severity_since": null
           },
           {
+            "id": "trace-context-tool-calls",
+            "severity": "must",
+            "summary": "the turn record of a verified call counts the two tool calls its reply emitted",
+            "requires": [
+              "gateway",
+              "trace-context"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
             "id": "trace-context-traceparent-local-only",
             "severity": "must",
             "summary": "the inference server receives a fresh traceparent, its parent the gateway's span, for a verified call to a role that stays in the lab, and none for one that leaves it",
@@ -1985,7 +1998,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "55e8b9f7316ee5b7e946506477698044cfb03f3697dd3aa0e37138064547d58e",
+          "suite_digest": "946fbf807c8db1cf1a366ca4273c7b280d3e580e919d026e5ff560bee1b04266",
           "closure": [
             "conformance.fakes.inference_target",
             "conformance.fakes.openai_server",

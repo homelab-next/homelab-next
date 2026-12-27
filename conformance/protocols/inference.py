@@ -307,6 +307,10 @@ class TurnRecordsGateway(Protocol):
         ...
 
 
+#: a prompt that holds this is answered with two tool calls by the fake inference server
+TWO_TOOL_CALLS = "hnx-two-tool-calls"
+
+
 @dataclass(frozen=True)
 class TracedCall:
     """What one served chat call left behind, feature ``trace-context``: the ``traceparent``
@@ -323,10 +327,16 @@ class TraceContextGateway(Protocol):
     key whose ``run_binding`` is ``required`` and one whose is ``optional``."""
 
     def trace_call(
-        self, binding: str, fields: Sequence[tuple[str, str]], *, leaving: bool = False
+        self,
+        binding: str,
+        fields: Sequence[tuple[str, str]],
+        *,
+        leaving: bool = False,
+        two_tool_calls: bool = False,
     ) -> TracedCall:
         """A chat call on the key bound ``binding`` with the extra header ``fields``, to a role
-        that stays in the lab, or with ``leaving`` to one that leaves it.  A refusal raises
+        that stays in the lab, or with ``leaving`` to one that leaves it; with ``two_tool_calls``
+        the prompt holds :data:`TWO_TOOL_CALLS`.  A refusal raises
         :class:`InferenceError`."""
         ...
 

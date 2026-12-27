@@ -12,7 +12,7 @@ from dataclasses import replace
 from typing import ClassVar
 
 from conformance.fakes.openai_server import FakeOpenAIServer, Rule, label_rule
-from conformance.protocols.inference import TURN_FIELDS, TracedCall
+from conformance.protocols.inference import TURN_FIELDS, TWO_TOOL_CALLS, TracedCall
 from homelabnext import tlp
 from homelabnext.conform.adapters.anthropic_messages import MessagesClient
 from homelabnext.conform.adapters.openai_classifier import OpenAIClassifier
@@ -80,6 +80,7 @@ class TlpGatewayServer(FakeOpenAIServer):
     binds_trace = True
     refuses_bad_optional = True
     local_only = True
+    counts_tool_calls = True
 
     def __init__(
         self,
@@ -170,6 +171,8 @@ class TlpGatewayServer(FakeOpenAIServer):
             sent = (f"00-{trace['trace_id']}-{trace['span_id']}-01",)
         self.upstream_log.append(sent)
         row = dict.fromkeys(TURN_FIELDS) | trace
+        asked = TWO_TOOL_CALLS in json.dumps(self.requests[-1]["body"])
+        row["tool_calls"] = 2 if asked and self.counts_tool_calls else 0
         row |= {"turn_id": f"run-{len(self.turn_log)}", "status": "success",
                 "gateway_tag": headers.get("X-HNX-Tag") or "run-untagged",
                 "started_at": iso(time.time())}  # fmt: skip
@@ -252,11 +255,14 @@ class FakeInferenceClient(OpenAICompat):
     def messages_tlp(self) -> tuple[MessagesClient, str, str]:
         return MessagesClient(self.server.url, key=lambda: SENDER_KEY), CLOUD_ROLE, MODEL
 
-    def trace_call(self, binding, fields, *, leaving: bool = False) -> TracedCall:
+    def trace_call(
+        self, binding, fields, *, leaving: bool = False, two_tool_calls: bool = False
+    ) -> TracedCall:
         client = self.with_key(RUN_KEYS[binding][0])
         turns, upstream = len(self.server.turn_log), len(self.server.upstream_log)
         model = CLOUD_ROLE if leaving else MODEL
-        client.chat_fields(model, [{"role": "user", "content": "Say hello."}], fields)
+        ask = f"Look up two things. {TWO_TOOL_CALLS}" if two_tool_calls else "Say hello."
+        client.chat_fields(model, [{"role": "user", "content": ask}], fields)
         return TracedCall(
             tuple(self.server.upstream_log[upstream:]), tuple(self.server.turn_log[turns:])
         )
@@ -444,3 +450,4 @@ TraceFirstTokenClient = _trace_mutant("TraceFirstToken", refuses_twice=False)
 TraceAnyTraceClient = _trace_mutant("TraceAnyTrace", binds_trace=False)
 TraceLenientOptionalClient = _trace_mutant("TraceLenientOptional", refuses_bad_optional=False)
 TraceLeakingClient = _trace_mutant("TraceLeaking", local_only=False)
+TraceNoToolCountClient = _trace_mutant("TraceNoToolCount", counts_tool_calls=False)

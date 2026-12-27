@@ -288,10 +288,14 @@ func relayOpenAIReply(w http.ResponseWriter, data []byte, cl *call) result {
 	if !ok {
 		u = estimateUsage(cl, replyContentBytes(last(data, vals["choices"])))
 	}
+	toolCalls := 0
+	if cl.run != nil { // only a bound call's record says how many
+		toolCalls = replyToolCalls(last(data, vals["choices"]))
+	}
 	cl.markServed(w)
 	writeParts(w, http.StatusOK, replaceValues(data, vals["model"], open, "model", mustJSON(cl.alias))...)
 	return result{answered: true, status: http.StatusOK, usage: u,
-		lengthStop: replyLengthStop(last(data, vals["choices"])), toolCalls: replyToolCalls(last(data, vals["choices"]))}
+		lengthStop: replyLengthStop(last(data, vals["choices"])), toolCalls: toolCalls}
 }
 
 // relayDecisionReply returns a decision backend's reply unchanged (it names no model: there is

@@ -23,7 +23,7 @@ MIN_CHECKS, MAX_CHECKS = 6, 24
 #: capability list (docs/interfaces.md section 3) that this decision did not make; the feature
 #: ``trace-context`` (ADR-0047) is the gateway's run token admission.  ``log-pipeline``
 #: has one extra check because the known-guest marker is an independent pipeline-owned label.
-MAX_CHECKS_EXCEPTIONS = {"inference": 39, "log-pipeline": 25}
+MAX_CHECKS_EXCEPTIONS = {"inference": 40, "log-pipeline": 25}
 
 
 @pytest.mark.static

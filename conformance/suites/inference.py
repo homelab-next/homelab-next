@@ -20,6 +20,7 @@ from conformance.fakes.inference_target import (
     TraceFirstTokenClient,
     TraceLeakingClient,
     TraceLenientOptionalClient,
+    TraceNoToolCountClient,
     TraceTokenNotRequiredClient,
     TraceUnverifiedClient,
     WrongModelClient,
@@ -866,6 +867,19 @@ def _(c):
     assert not any(away.upstream), f"a traceparent left the lab: {away.upstream}"
 
 
+@SUITE.check(
+    "trace-context-tool-calls",
+    "the turn record of a verified call counts the two tool calls its reply emitted",
+    requires=_TRACED,
+    since="1.1",
+)
+def _(c):
+    trace_id, _, parent = _trace()
+    fields = _with_token(parent, c.mint_token("required", trace_id))
+    turn = _one_turn(c.trace_call("required", fields, two_tool_calls=True))
+    assert turn.get("tool_calls") == 2, f"tool_calls {turn.get('tool_calls')!r}, not 2"
+
+
 def make_fake():
     return FakeInferenceClient()
 
@@ -926,6 +940,12 @@ MUTANTS = {
         TraceUnverifiedClient,
         "trace-context-verified-turn",
         "a verified call's turn record says the trace is unverified",
+        features=frozenset(_TRACED),
+    ),
+    "trace-tool-calls-uncounted": Mutant(
+        TraceNoToolCountClient,
+        "trace-context-tool-calls",
+        "a reply's tool calls are never counted",
         features=frozenset(_TRACED),
     ),
     "trace-token-not-required": Mutant(

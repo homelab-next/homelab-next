@@ -3,9 +3,11 @@
 package gateway
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -106,25 +108,73 @@ func (c *Config) bindingDue(now time.Time) bool {
 	return !c.requiredFrom.IsZero() && !now.Before(c.requiredFrom)
 }
 
-// refusalLog counts refusals and hands the count out at most once a second, so that a flood of
-// them is one log line a second.
-type refusalLog struct {
-	mu     sync.Mutex
+// refusalKind is what one line of the refusal log is about. Keys are the configured ones and the
+// codes are three, so a refusalLog stays small.
+type refusalKind struct{ key, code string }
+
+type refusalCount struct {
 	n      int
 	logged time.Time
 }
 
-func (l *refusalLog) count(now time.Time) int {
+type refusalLine struct {
+	refusalKind
+	n int
+}
+
+// refusalLog counts refusals by key and code and hands each count out at most once a second, so
+// that a flood of them is a line a second for each.
+type refusalLog struct {
+	mu    sync.Mutex
+	kinds map[refusalKind]*refusalCount
+}
+
+// count counts one refusal and returns the lines that are due: of this kind and of any other
+// with refusals still to be told, so the end of a burst comes out with the next refusal.
+func (l *refusalLog) count(now time.Time, kind refusalKind) []refusalLine {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.n++
-	if now.Sub(l.logged) < time.Second {
-		return 0
+	if l.kinds == nil {
+		l.kinds = map[refusalKind]*refusalCount{}
 	}
-	n := l.n
-	l.n, l.logged = 0, now
-	return n
+	if l.kinds[kind] == nil {
+		l.kinds[kind] = &refusalCount{}
+	}
+	l.kinds[kind].n++
+	return l.take(func(c *refusalCount) bool { return now.Sub(c.logged) >= time.Second }, now)
 }
+
+// rest returns everything not yet told, for a shutdown.
+func (l *refusalLog) rest() []refusalLine {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.take(func(*refusalCount) bool { return true }, time.Time{})
+}
+
+// take is called with mu held.
+func (l *refusalLog) take(due func(*refusalCount) bool, now time.Time) []refusalLine {
+	var out []refusalLine
+	for kind, c := range l.kinds {
+		if c.n > 0 && due(c) {
+			out = append(out, refusalLine{kind, c.n})
+			c.n, c.logged = 0, now
+		}
+	}
+	slices.SortFunc(out, func(a, b refusalLine) int {
+		return cmp.Or(cmp.Compare(a.key, b.key), cmp.Compare(a.code, b.code))
+	})
+	return out
+}
+
+func (s *Server) logRunRefusals(lines []refusalLine) {
+	for _, l := range lines {
+		// the key and the code only: never the header
+		s.log.Warn("calls refused: run token", "key", l.key, "code", l.code, "refused", l.n)
+	}
+}
+
+// LogPendingRefusals writes the run-token refusals counted and not yet logged; for a shutdown.
+func (s *Server) LogPendingRefusals() { s.logRunRefusals(s.runRefusals.rest()) }
 
 // admitRunOrRefuse is admitRun with the refusal written and logged.
 func (s *Server) admitRunOrRefuse(w http.ResponseWriter, r *http.Request, c *caller) (*runTrace, bool) {
@@ -132,10 +182,7 @@ func (s *Server) admitRunOrRefuse(w http.ResponseWriter, r *http.Request, c *cal
 	if refusal == nil {
 		return t, true
 	}
-	if n := s.runRefusals.count(time.Now()); n > 0 {
-		// the key and the code only: never the header
-		s.log.Warn("calls refused: run token", "key", c.alias(), "code", refusal.code, "refused", n)
-	}
+	s.logRunRefusals(s.runRefusals.count(s.now(), refusalKind{c.alias(), refusal.code}))
 	refusal.write(w)
 	return nil, false
 }

@@ -229,6 +229,9 @@ EDITS: list[tuple[str, list[tuple[tuple, Any]], str, str | None]] = [
     ("run-token-value", [(("run_token_keys",), {"k1": "a-literal-value"})], "refuse", None),
     ("run-token-env-null", [(("run_token_keys",), {"k1": None})], "refuse", None),
     ("run-binding-date-shape", [(("run_binding_required_from",), "31.12.2099")], "refuse", None),
+    ("run-binding-date-go-zero", [(("run_binding_required_from",), "0001-01-01")], "refuse", None),
+    ("run-binding-date-2019", [(("run_binding_required_from",), "2019-12-31")], "refuse", None),
+    ("run-binding-date-2020", [(("run_binding_required_from",), "2020-01-01")], "accept", None),
     ("run-binding-date-null", [(("run_binding_required_from",), None)], "refuse", None),
     # -- the reader's own rules: the schema accepts, Go refuses (or, for the minor, the reverse)
     ("thinking-budget-with-fraction", [(_key(1, "thinking_budget_tokens"), 4000.0)],

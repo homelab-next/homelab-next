@@ -52,7 +52,9 @@ func (st *openAIStream) chunk(data string) (out []byte, keep, ok bool) {
 			st.content = st.content || (k != "role" && filled(v))
 		}
 		st.content = st.content || filled(c.Text)
-		st.tools.add(c.Index, c.Delta)
+		if st.cl.run != nil { // only a bound call's record says how many
+			st.tools.add(c.Index, c.Delta)
+		}
 		st.answered = st.answered || hasAnswer(c.Delta) || filled(c.Text)
 		st.cut = st.cut || c.Finish == "length"
 		switch c.Finish {

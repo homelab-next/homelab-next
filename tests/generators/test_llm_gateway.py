@@ -1832,6 +1832,10 @@ def test_the_binding_of_a_profile_key_is_the_one_the_spec_states(tmp_path, bindi
         ({"run_tokens": {**RUN_TOKENS, "profile_keys": "yes"}}, "required or optional"),
         ({"run_tokens": {**RUN_TOKENS, "required_from": "2099-02-30"}}, "must be a date"),
         ({"run_tokens": {**RUN_TOKENS, "keys": {}}}, "one kid, or two"),
+        ({"run_tokens": None}, "all three"),
+        ({"run_tokens": {}}, "all three"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "0001-01-01"}}, "or later"),
+        ({"run_tokens": {**RUN_TOKENS, "required_from": "2019-12-31"}}, "or later"),
         ({"run_tokens": {**RUN_TOKENS, "keys": {"k1": "a-literal"}}}, "secret:<name> reference"),
         (
             {"run_tokens": {**RUN_TOKENS, "keys": {"k1": "secret:llm-gateway/admin-key"}}},
