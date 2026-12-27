@@ -420,3 +420,33 @@ func TestGetJob_AnUnknownCostIsAbsentAndAZeroCostIsZero(t *testing.T) {
 		t.Errorf("a known zero cost = %v, %v", v, ok)
 	}
 }
+
+// A row says which profile file the run resolved only while that profile is the loaded one.
+func TestListJobs_ProfileFileRevision(t *testing.T) {
+	loaded := "rev-a"
+	a := newAPI(t, func(c *Config) {
+		c.LoadedRevision = func(string) (string, string) { return loaded, "file-1" }
+	})
+	_, ok, _ := a.submit("", map[string]any{"agent_key": "watcher", "task_description": "t"})
+	row := func() string {
+		var r ListJobsResponse
+		_, out := a.do(http.MethodGet, "/jobs", "", nil)
+		if err := json.Unmarshal(out, &r); err != nil || len(r.Jobs) != 1 {
+			t.Fatalf("%s: %v", out, err)
+		}
+		return r.Jobs[0].ProfileFileRevision
+	}
+	if got := row(); got != "" {
+		t.Errorf("before the run resolved a profile: %q", got)
+	}
+	if err := a.st.UpdateProfileRevision(ok.RunID, "rev-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(); got != "file-1" {
+		t.Errorf("the loaded revision: %q", got)
+	}
+	loaded = "rev-b"
+	if got := row(); got != "" {
+		t.Errorf("another revision is loaded now: %q", got)
+	}
+}

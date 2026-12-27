@@ -6,6 +6,7 @@ and the lake client. Nothing here holds an admin key or a database right."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import urllib.parse
 import urllib.request
@@ -35,7 +36,7 @@ LONGEST_RUN = timedelta(days=7)
 MAX_REPLY = 16 << 20
 _JOB = (
     "run_id", "trace_id", "state", "created_at", "finished_at", "api_calls",
-    "cloud_fallback_used", "agent_key",
+    "cloud_fallback_used", "profile_file_revision", "agent_key",
 )  # fmt: skip
 
 
@@ -88,14 +89,23 @@ class Sources:
             refused=f"{what} refused the credential",
         )
 
-    def dropped(self) -> tuple[int, datetime | None]:
-        """The gateway's usage_records_dropped, and when it last lost one (None: it does not say)."""
+    def health(self) -> dict[str, Any]:
+        """What the gateway's ``/healthz`` says of its usage log: ``dropped``, ``dropped_at``,
+        ``written_through`` and ``skipped`` (see docs/gateway.md, "Usage records")."""
         url = self.reader.url.removesuffix("/v1/usage") + "/healthz"
         doc = self._get(url, "the gateway's health", self.cfg.gateway.get("ca_file"))
-        value = doc.get("usage_records_dropped") if isinstance(doc, dict) else None
-        if type(value) is not int:
-            raise NotMeasured("the gateway's health holds no usage_records_dropped")
-        return value, when(doc.get("usage_last_dropped"))
+        counts = {}
+        for name in ("usage_records_dropped", "usage_lines_skipped"):
+            value = doc.get(name) if isinstance(doc, dict) else None
+            if type(value) is not int:
+                raise NotMeasured(f"the gateway's health holds no {name}")
+            counts[name] = value
+        return {
+            "dropped": counts["usage_records_dropped"],
+            "dropped_at": when(doc.get("usage_last_dropped")),
+            "written_through": when(doc.get("usage_written_through")),
+            "skipped": counts["usage_lines_skipped"],
+        }
 
     def _controller(self, path: str) -> Any:
         live = self.cfg.controller
@@ -157,10 +167,13 @@ class Sources:
         out = {}
         try:
             for path in sorted(self.cfg.profiles_dir.glob("*.y*ml")):
-                doc = safe_load(path.read_text(encoding="utf-8"))
+                data = path.read_bytes()
+                doc = safe_load(data.decode("utf-8"))
                 out[f"profile:{doc['agent_key']}"] = {
                     "budgets": doc.get("budgets"),
                     "gateway_key_alias": doc.get("gateway_key_alias"),
+                    # the controller's profile.FileRevision
+                    "revision": hashlib.sha256(data).hexdigest()[:12],
                 }
         except Exception as exc:
             raise NotMeasured(f"a profile file cannot be read ({type(exc).__name__})") from None
@@ -177,20 +190,25 @@ class Sources:
             [since]
             + [when(r["created_at"]) for r in runs if (when(r.get("finished_at")) or since) > since]
         )
+        # the watermark before the read, the counters after it: a loss in between is counted
+        before = self.health()
         usage = self.usage(first, now)
+        after = self.health()
         spans = lake.query(
-            "SELECT trace_id, run_id, kind FROM spans WHERE started_at >= :since "
+            "SELECT trace_id, run_id, kind, started_at FROM spans WHERE started_at >= :since "
             "AND kind IN ('run', 'model-call')",
             {"since": first - LONGEST_RUN},
         )
-        dropped, dropped_at = self.dropped()
         return Snapshot(
             now=now,
             runs=runs,
             spans=spans,
             usage=usage,
             audit=self.audit(since),
-            dropped=dropped,
-            dropped_at=dropped_at,
+            dropped=after["dropped"],
+            dropped_at=after["dropped_at"],
+            written_through=before["written_through"],
+            # counted on every read: what rose during this one, or a restart during it
+            skipped=abs(after["skipped"] - before["skipped"]),
             profiles=self.profiles(),
         )

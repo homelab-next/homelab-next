@@ -11,6 +11,7 @@
     {"name": "cost", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "cost_usd": 3.5}], "budgets": {"max_cost_usd": 1.0}, "over": "cost_usd"},
     {"name": "an unverified record of another key counts nothing", "records": [{"turn_id": "a", "trace_id": "t", "key": "other", "input_tokens": 9000}], "budgets": {"max_input_tokens": 100}, "over": ""},
     {"name": "the profile's key counts by tag", "records": [{"turn_id": "a", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 9000}], "budgets": {"max_input_tokens": 100}, "over": "input_tokens"},
-    {"name": "a turn counts once", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}, {"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}], "budgets": {"max_tool_calls": 3}, "over": ""}
+    {"name": "a turn counts once", "records": [{"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}, {"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}, {"turn_id": "a", "trace_id": "t", "trace_verified": true, "tool_calls": 3}], "budgets": {"max_tool_calls": 3}, "over": ""},
+    {"name": "an unverified wrap-up adds nothing", "records": [{"turn_id": "a", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 400}, {"turn_id": "b", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 400}, {"turn_id": "c", "gateway_tag": "run-1", "key": "agent-x", "input_tokens": 401, "budget_phase": "wrap-up"}], "budgets": {"max_input_tokens": 400}, "over": "input_tokens"}
   ]
 }

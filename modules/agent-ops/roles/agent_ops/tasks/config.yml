@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-- name: The secrets, readable by the collector's user alone
+# systemd reads it for the unit; the collector's user cannot
+- name: The secrets, readable by root alone
   ansible.builtin.template:
     src: secrets.env.j2
     dest: "{{ agent_ops_env_file }}"
-    owner: "{{ agent_ops_user }}"
-    group: "{{ agent_ops_group }}"
-    mode: "0400"
+    owner: "{{ agent_ops_root_owner }}"
+    group: "{{ agent_ops_root_owner }}"
+    mode: "0600"
   no_log: true
 
 - name: The table's schema

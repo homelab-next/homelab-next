@@ -13,12 +13,15 @@ it: no read route gives the runner's entries.
 | `agent-ops/trace-complete` | a finished run has no run span, or made model calls and has no model-call span; an agent's call names a trace no run has; from `agent_ops_run_binding_required_from` on, one names none |
 | `agent-ops/within-budget` | a run's recorded usage is past its budget by more than the controller allows for replies in flight |
 
-A check answers pass, red or **could not measure** (a source it cannot read, a usage record the
-gateway lost since the oldest record it reads (`/healthz` `usage_last_dropped`; a restart of the
-gateway forgets an earlier loss), a run older than `agent_ops_measure_from`). A run is judged an
-hour after it finished, for a day. Left out and counted: a profile with no budget (budget check), a
-profile with no `gateway_key_alias` (its records are unverified). Shadow runs are judged like any
-other. A run with a cloud leg is red on what was recorded and otherwise not measured.
+A check answers pass, red or **could not measure**: a source it cannot read; no job at all (none
+ran, or the controller token lacks the read scope and lists only its own); a usage log that is
+not written up to the judged window's end, skipped a line, or lost a record since the oldest one
+read (a restart of the gateway forgets an earlier loss); a run with fewer usage records than API
+calls; a run whose profile is no longer the one it ran with; a run older than
+`agent_ops_measure_from`. A run is judged an hour after it finished, for a day. Left out and
+counted: a profile with no budget (budget check), a profile with no `gateway_key_alias` (its
+records are unverified). Shadow runs are judged like any other. A run with a cloud leg is red on
+what was recorded and otherwise not measured.
 
 ## What a site sets
 
@@ -31,4 +34,6 @@ other. A run with a cloud leg is red on what was recorded and otherwise not meas
 ## Why it runs as the broker's user
 
 Only that user may read the audit records. The unit hides the rest of the broker, as `agent-watch`
-does, but keeps the network.
+does, but keeps the network. Its secrets are in a file only root reads; systemd hands them to
+the unit. While a pass runs, a process of the broker's user could still read them there. Run the
+checks as root.

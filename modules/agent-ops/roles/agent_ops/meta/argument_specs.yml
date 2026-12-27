@@ -27,7 +27,7 @@ argument_specs:
         type: str
         description: A private CA for the lake endpoints; empty for the system's.
         default: ''
-      agent_ops_lake_password_ref:
+      agent_ops_lake_cred:
         type: str
         description: The lake account's password, by name.
         default: secret:agent-ops/lake-password
@@ -43,7 +43,7 @@ argument_specs:
         type: str
         description: A private CA for the gateway.
         default: ''
-      agent_ops_telemetry_key_ref:
+      agent_ops_telemetry_cred:
         type: str
         description: The gateway telemetry reader's key, by name.
         default: secret:agent-ops/telemetry-key
@@ -55,7 +55,7 @@ argument_specs:
         type: str
         description: A private CA for the controller.
         default: ''
-      agent_ops_read_token_ref:
+      agent_ops_read_cred:
         type: str
         description: The token of scope read on the controller, by name.
         default: secret:agent-ops/read-token
@@ -75,7 +75,7 @@ argument_specs:
         type: str
         description: A private CA for the bus.
         default: ''
-      agent_ops_events_password_ref:
+      agent_ops_events_cred:
         type: str
         description: The bus account's password, by name.
         default: secret:agent-ops/events-password

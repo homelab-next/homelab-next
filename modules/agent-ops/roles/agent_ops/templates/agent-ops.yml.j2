@@ -6,19 +6,19 @@ lake:
   warehouse: {{ agent_ops_lake_warehouse | to_json }}
   catalog: {{ agent_ops_lake_catalog | to_json }}
   user: {{ agent_ops_lake_user | to_json }}
-  password_secret: {{ agent_ops_lake_password_ref | to_json }}
+  password_secret: {{ agent_ops_lake_cred | to_json }}
 {% if agent_ops_lake_ca_file %}
   ca_file: {{ agent_ops_lake_ca_file | to_json }}
 {% endif %}
 gateway:
   url: {{ agent_ops_gateway_url | to_json }}
-  key: {{ agent_ops_telemetry_key_ref | to_json }}
+  key: {{ agent_ops_telemetry_cred | to_json }}
 {% if agent_ops_gateway_ca_file %}
   ca_file: {{ agent_ops_gateway_ca_file | to_json }}
 {% endif %}
 controller:
   url: {{ agent_ops_controller_url | to_json }}
-  token: {{ agent_ops_read_token_ref | to_json }}
+  token: {{ agent_ops_read_cred | to_json }}
 {% if agent_ops_controller_ca_file %}
   ca_file: {{ agent_ops_controller_ca_file | to_json }}
 {% endif %}
@@ -26,7 +26,7 @@ events:
   stream: {{ agent_ops_events_stream | to_json }}
   subject_prefix: {{ agent_ops_events_subject_prefix | to_json }}
   user: {{ agent_ops_events_user | to_json }}
-  password_secret: {{ agent_ops_events_password_ref | to_json }}
+  password_secret: {{ agent_ops_events_cred | to_json }}
 {% if agent_ops_events_ca_file %}
   ca_file: {{ agent_ops_events_ca_file | to_json }}
 {% endif %}

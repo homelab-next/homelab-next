@@ -39,6 +39,9 @@ type JobSummary struct {
 	// a reader of many runs needs no detail call (ADR-0047 step 8).
 	TraceID  string `json:"trace_id,omitempty"`
 	APICalls int    `json:"api_calls,omitempty"`
+	// ProfileFileRevision is there only while the profile the run resolved is still the loaded
+	// one: the revision of that profile's file alone.
+	ProfileFileRevision string `json:"profile_file_revision,omitempty"`
 	// ProfileRevisionDrift: a retry that ran another profile revision than its parent.
 	ProfileRevisionDrift bool `json:"profile_revision_drift,omitempty"`
 }
@@ -72,7 +75,7 @@ func sessionFilter(r *http.Request) (string, bool) {
 // seq, so the order is stable and the cursor never skips or repeats a job. limit is 50 by
 // default, at most store.MaxListLimit; an unknown state or a non-positive limit or cursor is a 400,
 // never an empty or unbounded page.
-func handleListJobs(s *store.Store) http.HandlerFunc {
+func handleListJobs(s *store.Store, loaded func(string) (string, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		f := store.ListFilter{State: store.State(q.Get("state")), AgentKey: q.Get("agent"), Limit: DefaultListLimit}
@@ -127,6 +130,11 @@ func handleListJobs(s *store.Store) http.HandlerFunc {
 				FailureClass: j.FailureReason(), ProfileRevisionDrift: j.ProfileRevisionDrift(),
 				TraceID: j.TraceID, APICalls: j.APICalls,
 			})
+			if loaded != nil && j.ProfileRevision != "" {
+				if rev, file := loaded(j.AgentKey); rev == j.ProfileRevision {
+					out.Jobs[len(out.Jobs)-1].ProfileFileRevision = file
+				}
+			}
 		}
 		if len(jobs) == f.Limit {
 			out.NextBeforeSeq = jobs[len(jobs)-1].Seq

@@ -131,6 +131,8 @@ def load_env(path: Path, env: dict[str, str] | None = None) -> None:
             if stat.S_IMODE(os.fstat(handle.fileno()).st_mode) & 0o077:
                 raise SettingsError("env_file is readable by others: refused")
             lines = handle.read(65536).splitlines()
+    except PermissionError:
+        return  # root's file: the unit got its lines from systemd, which reads it
     except (OSError, UnicodeDecodeError) as exc:
         raise SettingsError(f"env_file cannot be read ({type(exc).__name__})") from None
     for line in lines:

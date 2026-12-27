@@ -5,23 +5,23 @@ agent_ops_lake_user: agent-ops
 # A private CA for the lake endpoints; empty for the system's.
 agent_ops_lake_ca_file: ''
 # The lake account's password, by name.
-agent_ops_lake_password_ref: secret:agent-ops/lake-password
+agent_ops_lake_cred: secret:agent-ops/lake-password
 # Create the namespace and the table when missing (never alters one).
 agent_ops_ensure_tables: true
 # A private CA for the gateway.
 agent_ops_gateway_ca_file: ''
 # The gateway telemetry reader's key, by name.
-agent_ops_telemetry_key_ref: secret:agent-ops/telemetry-key
+agent_ops_telemetry_cred: secret:agent-ops/telemetry-key
 # A private CA for the controller.
 agent_ops_controller_ca_file: ''
 # The token of scope read on the controller, by name.
-agent_ops_read_token_ref: secret:agent-ops/read-token
+agent_ops_read_cred: secret:agent-ops/read-token
 # The bus account.
 agent_ops_events_user: agent-ops
 # A private CA for the bus.
 agent_ops_events_ca_file: ''
 # The bus account's password, by name.
-agent_ops_events_password_ref: secret:agent-ops/events-password
+agent_ops_events_cred: secret:agent-ops/events-password
 # The gateway spec's run_binding_required_from; empty while it is not set.
 agent_ops_run_binding_required_from: ''
 # The controller's events.gateway_tag_prefix.

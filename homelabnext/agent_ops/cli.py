@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from homelabnext._cliargs import load_doc
+from homelabnext.conform.adapters.gateway_usage import UsageError
 
 from .judge import CRITERIA, FAIL, PASS, Snapshot, judge
 from .settings import Settings, SettingsError, limits_from, load_env, load_settings
@@ -47,9 +48,20 @@ def control(path: str, names: Sequence[str]) -> int:
         audit=doc.get("audit", []),
         dropped=doc.get("dropped", 0),
         dropped_at=when(doc.get("dropped_at")),
+        written_through=when(doc.get("written_through")),
+        skipped=doc.get("skipped", 0),
         profiles=doc.get("profiles", {}),
     )
     return _report({name: judge(name, snap, limits) for name in names}, "control input: ")
+
+
+def _said(exc: Exception) -> str:
+    """An error by its type, with its message only where the message is made to be shown."""
+    from .sources import NotMeasured
+
+    name = type(exc).__name__
+    ours = isinstance(exc, NotMeasured | SettingsError | UsageError)
+    return f"{name}: {str(exc)[:200]}" if ours else name
 
 
 def _report(verdicts: dict[str, Any], prefix: str = "") -> int:
@@ -65,7 +77,7 @@ def _check(cfg: Settings, names: Sequence[str], now: datetime) -> int:
     try:
         snap = Sources(cfg).snapshot(open_lake(cfg), now)
     except Exception as exc:  # any source that cannot be read: never a pass, never red
-        print(f"could not measure: {type(exc).__name__}: {str(exc)[:200]}")
+        print(f"could not measure: {_said(exc)}")
         return 100
     return _report({name: judge(name, snap, cfg.limits) for name in names})
 
@@ -87,14 +99,18 @@ def _collect(cfg: Settings, now: datetime) -> int:
             **dict(live),
         )
         try:
-            counts = collect(bus, sources, lake, cfg.tlp, cfg.lookback_s, now)
+            counts, unread = collect(bus, sources, lake, cfg.tlp, cfg.lookback_s, now)
         finally:
             bus.close()
     except Exception as exc:
-        print(f"hnx agent-ops collect: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        print(f"hnx agent-ops collect: {_said(exc)}", file=sys.stderr)
         return 100
     keys = ("runs", "calls", "refused", "quarantined", "retried", "untraced")
     print("agent-ops collect: " + ", ".join(f"{counts[k]} {k}" for k in keys))
+    for source, exc in unread.items():
+        print(f"hnx agent-ops collect: {source} failed: {_said(exc)}", file=sys.stderr)
+    if unread:
+        return 100
     return 1 if counts["refused"] or counts["quarantined"] or counts["retried"] else 0
 
 

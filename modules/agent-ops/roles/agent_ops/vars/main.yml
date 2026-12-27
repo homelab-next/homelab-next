@@ -13,8 +13,8 @@ agent_ops_path_pattern: '^(/(?!\.{1,2}(/|\Z))[A-Za-z0-9._-]+){2,}\Z'
 # what a secret may hold, so one environment-file line carries it
 agent_ops_value_form: '^[A-Za-z0-9._~+/=:-]{8,512}\Z'
 # variable name to secret reference, as the command reads them
-agent_ops_secret_refs:
-  - "{{ agent_ops_lake_password_ref }}"
-  - "{{ agent_ops_telemetry_key_ref }}"
-  - "{{ agent_ops_read_token_ref }}"
-  - "{{ agent_ops_events_password_ref }}"
+agent_ops_creds:
+  - "{{ agent_ops_lake_cred }}"
+  - "{{ agent_ops_telemetry_cred }}"
+  - "{{ agent_ops_read_cred }}"
+  - "{{ agent_ops_events_cred }}"

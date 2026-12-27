@@ -56,32 +56,50 @@ def _write(lake: Any, rows: list[dict[str, Any]]) -> int:
     return lake.write_batch(TABLE, rows, idempotency_key=batch).rows_written
 
 
-def collect(bus: Any, sources: Any, lake: Any, tlp: str, lookback_s: int, now: datetime) -> Counter:
-    """Counts: ``runs`` and ``calls`` written, ``refused`` records, and the drain's outcomes."""
+def collect(
+    bus: Any, sources: Any, lake: Any, tlp: str, lookback_s: int, now: datetime
+) -> tuple[Counter, dict[str, Exception]]:
+    """Counts (``runs`` and ``calls`` written, ``refused`` records, and the drain's outcomes) and
+    the sources that failed, by name. Each source is read and written by itself, so that one
+    that fails keeps no other's records out of the table. Only the job list holds the calls back:
+    a row is never changed once written, and without the list it would name no run for good."""
+    unread: dict[str, Exception] = {}
+
+    def part(name: str, step: Callable[[], Any], failed: Any) -> Any:
+        try:
+            return step()
+        except Exception as exc:  # named to the caller, which fails the pass
+            unread[name] = exc
+            return failed
+
     store = _Runs(lake, tlp)
-    counts = drain(bus, store, durable=DURABLE)
+    counts = part("the run events", lambda: drain(bus, store, durable=DURABLE), Counter())
     since = now - timedelta(seconds=lookback_s)
     # the calls first, the runs after: a call's run exists before the call is made
-    usage = sources.usage(since, now)
-    audit = sources.audit(since)
-    runs: Mapping[str, Mapping[str, str]] = {
-        r["trace_id"]: r for r in sources.jobs(since) if r.get("trace_id")
-    }
-    rows: list[dict[str, Any]] = []
+    usage = part("the gateway's usage records", lambda: sources.usage(since, now), [])
+    audit = part("the broker's audit", lambda: sources.audit(since), [])
+    jobs = part("the controller's jobs", lambda: sources.jobs(since), None)
+    if jobs is None:  # the next pass reads the same window again
+        usage, audit, jobs = [], [], []
+    runs: Mapping[str, Mapping[str, str]] = {r["trace_id"]: r for r in jobs if r.get("trace_id")}
 
-    def take(make: Callable[..., Any], record: Mapping[str, Any]) -> None:
-        try:
-            row = make(record, runs, tlp)
-        except spans.Refused:
-            counts["refused"] += 1
-        else:
-            if row is not None:
-                rows.append(row)
+    def rows(make: Callable[..., Any], records: Any) -> list[dict[str, Any]]:
+        out = []
+        for record in records:
+            try:
+                row = make(record, runs, tlp)
+            except spans.Refused:
+                counts["refused"] += 1
+            else:
+                if row is not None:
+                    out.append(row)
+        return out
 
-    for record in usage:
-        take(spans.model_span, record)
-    for record in spans.broker_judged(audit):
-        take(spans.broker_span, record)
-    counts["calls"] = _write(lake, rows)
+    counts["calls"] = 0
+    for name, make, records in (
+        ("the model-call spans' write", spans.model_span, usage),
+        ("the broker spans' write", spans.broker_span, spans.broker_judged(audit)),
+    ):
+        counts["calls"] += part(name, lambda m=make, r=records: _write(lake, rows(m, r)), 0)
     counts["runs"] = store.written
-    return counts
+    return counts, unread

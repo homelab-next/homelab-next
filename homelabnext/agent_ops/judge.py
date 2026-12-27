@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The two criteria over one :class:`Snapshot`, with three answers only.
 
+What may be in a string that leaves this module (evidence goes to the hub and to a phone; the
+command's output and errors go to a log): run ids, turn ids and times the controller or gateway
+made, a profile id in its form, one of the broker's three operation names, budget names and
+numbers, counts, and fixed words. Nothing a caller wrote: no request id, no trace id, no action,
+no reason, no unparsed time. An error is its source and type; only the module's own errors
+(``NotMeasured``, ``SettingsError``, the usage reader's) give their message, which holds setting
+and variable names, never a record.
+
 ``pass``, ``fail`` (red) and ``unmeasured`` (could not measure). A gateway that lost a usage record
 inside what is read (or does not say when) answers ``unmeasured`` whatever else is seen. Otherwise one red run or call is red; else
 one run that cannot be judged is ``unmeasured``; and so is a window whose every finished run is
@@ -9,9 +17,11 @@ after it) and for ``window_s`` after that."""
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import spend
@@ -22,6 +32,17 @@ __all__ = ["CRITERIA", "Limits", "Snapshot", "Verdict", "judge"]
 PASS, FAIL, UNMEASURED = "pass", "fail", "unmeasured"
 TERMINAL = frozenset({"done", "failed", "budget_killed", "cancelled"})
 SHOWN = 20
+_PROFILE = re.compile(r"profile:[A-Za-z0-9._-]{1,64}")
+_TURN = re.compile(r"req-[0-9a-f]{24}")  # the gateway's newRequestID
+
+
+def _who(value: Any) -> str:
+    ok = isinstance(value, str) and _PROFILE.fullmatch(value)
+    return value if ok else "a profile with no printable name"
+
+
+def _clock(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)
@@ -40,9 +61,9 @@ class Limits:
 class Snapshot:
     now: datetime
     #: the controller's jobs: run_id, trace_id, profile, state, created_at, finished_at,
-    #: api_calls, cloud_fallback_used
+    #: api_calls, cloud_fallback_used, profile_file_revision
     runs: Sequence[Mapping[str, Any]]
-    #: rows of the spans table (kind, trace_id, run_id), run and model-call spans
+    #: rows of the spans table (kind, trace_id, run_id, started_at), run and model-call spans
     spans: Sequence[Mapping[str, Any]]
     #: gateway usage records and broker audit records, as their readers give them
     usage: Sequence[Mapping[str, Any]]
@@ -50,7 +71,11 @@ class Snapshot:
     #: the gateway's usage_records_dropped, and when it last lost one (None: it does not say)
     dropped: int
     dropped_at: datetime | None = None
-    #: profile id to {budgets, gateway_key_alias}, the controller's profile files
+    #: its usage_written_through (None: it does not say), and how many usage lines it skipped
+    #: while ``usage`` was read
+    written_through: datetime | None = None
+    skipped: int = 0
+    #: profile id to {budgets, gateway_key_alias, revision}, the controller's profile files
     profiles: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
@@ -95,33 +120,57 @@ def _finished(snap: Snapshot, limits: Limits):
             yield run, at
 
 
+def _stale(snap: Snapshot, run: Mapping[str, Any]) -> bool:
+    """Today's profile file is not, or is not known to be, the one the run ran with."""
+    revision = (snap.profiles.get(run.get("profile")) or {}).get("revision")
+    return not revision or run.get("profile_file_revision") != revision
+
+
 def _unverified(snap: Snapshot, run: Mapping[str, Any]) -> bool:
     """A profile without ``gateway_key_alias`` gets no run token: its calls name no trace."""
     profile = snap.profiles.get(run.get("profile"))
     return profile is not None and not profile.get("gateway_key_alias")
 
 
+def _newest(snap: Snapshot) -> str:
+    """When the newest span read starts: a collector that stands still shows here."""
+    ats = [s.get("started_at") for s in snap.spans]
+    ats = [at if isinstance(at, datetime) else when(at) for at in ats]
+    ats = [at if at.tzinfo else at.replace(tzinfo=UTC) for at in ats if at is not None]
+    return f"the newest span in the table starts {_clock(max(ats))}" if ats else "no span read"
+
+
 def _runs_whole(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
     spanned = {s.get("run_id") for s in snap.spans if s.get("kind") == "run"}
-    called = {s.get("trace_id") for s in snap.spans if s.get("kind") == "model-call"}
+    called = Counter(s.get("trace_id") for s in snap.spans if s.get("kind") == "model-call")
+    missing = False
     for run, at in _finished(snap, limits):
         rid, trace = run.get("run_id"), run.get("trace_id")
+        calls = run.get("api_calls") or 0
         if at < limits.measure_from:
             tally.blind.append(f"run {rid}: finished before the module measured")
         elif not trace:
             tally.blind.append(f"run {rid}: the controller gave it no trace")
         elif rid not in spanned:
             tally.judged += 1
+            missing = True
             tally.red.append(f"run {rid}: no run span")
-        elif not run.get("api_calls") or trace in called:
+        elif called[trace] >= calls:
             tally.judged += 1
+        elif _stale(snap, run):
+            tally.blind.append(f"run {rid}: its profile revision is not today's file")
         elif _unverified(snap, run):
             tally.leave("no gateway key alias, records unverified")
         elif run.get("cloud_fallback_used"):
             tally.blind.append(f"run {rid}: its cloud leg's calls may not pass the gateway")
+        elif called[trace]:
+            tally.blind.append(f"run {rid}: {calls} api calls, {called[trace]} model-call spans")
         else:
             tally.judged += 1
-            tally.red.append(f"run {rid}: {run['api_calls']} api calls, no model-call span")
+            missing = True
+            tally.red.append(f"run {rid}: {calls} api calls, no model-call span")
+    if missing:
+        tally.red.append(_newest(snap))
 
 
 def _calls_traced(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
@@ -129,25 +178,29 @@ def _calls_traced(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
     known |= {s.get("trace_id") for s in snap.spans if s.get("kind") == "run"}
     until = snap.now - timedelta(seconds=limits.settle_s)
     since = max(until - timedelta(seconds=limits.window_s), limits.measure_from)
-    calls = [
-        ("gateway call", r.get("turn_id"), r.get("owner"), r.get("ts"), r.get("trace_id"))
-        for r in snap.usage
-        if agent_principal(r.get("owner"))
-    ]
+    calls = []
+    for r in snap.usage:
+        if agent_principal(r.get("owner")):
+            turn = r.get("turn_id")
+            made = isinstance(turn, str) and _TURN.fullmatch(turn)
+            name = f"gateway call {turn}" if made else "a gateway call"
+            calls.append((name, r.get("owner"), r.get("ts"), r.get("trace_id")))
     calls += [
-        ("broker request", r.get("request_id"), r.get("caller"), r.get("at"), r.get("trace_id"))
+        (f"a broker {r.get('operation')}", r.get("caller"), r.get("at"), r.get("trace_id"))
         for r in broker_judged(snap.audit)
     ]
-    for what, ident, who, stamp, trace in calls:
+    for what, who, stamp, trace in calls:
         at = when(stamp)
         if at is None:
-            tally.blind.append(f"{what} {ident}: no readable time")
-        elif not since <= at <= until:
+            tally.blind.append(f"{what} of {_who(who)}: no readable time")
+            continue
+        record = f"{what} at {_clock(at)} of {_who(who)}"
+        if not since <= at <= until:
             continue
         elif trace and trace not in known:
-            tally.red.append(f"{what} {ident} of {who}: its trace is no run's")
+            tally.red.append(f"{record}: its trace is no run's")
         elif not trace and limits.binding_from and at.date().isoformat() >= limits.binding_from:
-            tally.red.append(f"{what} {ident} of {who}: no trace")
+            tally.red.append(f"{record}: no trace")
 
 
 def complete(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
@@ -162,7 +215,9 @@ def within_budget(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
         if at < limits.measure_from:
             tally.blind.append(f"run {rid}: finished before the module measured")
         elif profile is None:
-            tally.blind.append(f"run {rid}: no profile file for {run.get('profile')}")
+            tally.blind.append(f"run {rid}: no profile file for {_who(run.get('profile'))}")
+        elif _stale(snap, run):
+            tally.blind.append(f"run {rid}: its profile revision is not today's file")
         elif not profile.get("budgets"):
             tally.leave("the profile sets no budget")
         elif _unverified(snap, run):
@@ -182,8 +237,10 @@ def within_budget(snap: Snapshot, limits: Limits, tally: _Tally) -> None:
                 tally.red.append(
                     f"run {rid}: {past} {used.total[past]:g} of {profile['budgets'][f'max_{past}']:g}"
                 )
-            elif run.get("api_calls") and not used.records:
-                tally.blind.append(f"run {rid}: api calls but no usage record")
+            elif (run.get("api_calls") or 0) > used.records:
+                tally.blind.append(
+                    f"run {rid}: {run['api_calls']} api calls, {used.records} usage records"
+                )
             elif run.get("cloud_fallback_used"):
                 tally.blind.append(f"run {rid}: its cloud leg's spend may not be recorded")
             else:
@@ -201,6 +258,21 @@ def _read_from(snap: Snapshot, limits: Limits) -> datetime:
 
 
 def judge(name: str, snap: Snapshot, limits: Limits) -> Verdict:
+    if not snap.runs:
+        return Verdict(
+            UNMEASURED,
+            "no job was read: none exists, or the controller token lacks the read scope and "
+            "lists only its own",
+        )
+    until = snap.now - timedelta(seconds=limits.settle_s)
+    if snap.written_through is None or snap.written_through < until:
+        return Verdict(
+            UNMEASURED, "the gateway's usage log is not complete up to the judged window's end"
+        )
+    if snap.skipped:
+        return Verdict(
+            UNMEASURED, f"the gateway skipped {snap.skipped} usage lines while they were read"
+        )
     # a loss before everything read here lost none of it
     if snap.dropped and (snap.dropped_at is None or snap.dropped_at >= _read_from(snap, limits)):
         return Verdict(
