@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/broker/request/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/broker/request/1.3",
   "title": "Broker request",
-  "description": "A request for one allowlisted action. digest is the sha256 of the canonical JSON of {action, actor, target, params, tlp} (tlp only when present); approvals bind to it, so any change after approval is detectable (homelabnext.broker.request_digest). 1.1 adds tlp (additive, optional; ADR-0033 decisions 4 and 6): the label of the data the params were derived from, set by the reader-to-actor handoff (homelabnext.agent.handoff.build_request) from the reader's ceiling, the pack's label and any marker in the output; a request without it is unlabelled (read as red where a label is needed). 1.2 adds trace (additive, optional; ADR-0047 decisions 2 and 5): the traceparent of the run that asked. It is not in the digest, so it approves nothing. A run token travels beside a request on the broker's socket and is never part of this document.",
+  "description": "A request for one allowlisted action. digest is the sha256 of the canonical JSON of {action, actor, target, params, tlp, related} (target, tlp and related only when present); approvals bind to it, so any change after approval is detectable (homelabnext.broker.request_digest). 1.1 adds tlp (additive, optional; ADR-0033 decisions 4 and 6): the label of the data the params were derived from, set by the reader-to-actor handoff (homelabnext.agent.handoff.build_request) from the reader's ceiling, the pack's label and any marker in the output; a request without it is unlabelled (read as red where a label is needed). 1.2 adds trace (additive, optional; ADR-0047 decisions 2 and 5): the traceparent of the run that asked. It is not in the digest, so it approves nothing. 1.3 adds related (additive, optional; ADR-0044 decision 6): the records note the request carries out; it is in the digest. A run token travels beside a request on the broker's socket and is never part of this document.",
   "type": "object",
   "properties": {
     "request_id": {
@@ -36,6 +36,11 @@
       "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$",
       "maxLength": 55,
       "description": "The traceparent of the run that asked (1.2). Not in the digest."
+    },
+    "related": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,196}\\.md$(?!\\n)",
+      "description": "1.3: the file name of the approved records note the request carries out (ADR-0044). In the digest."
     },
     "created": {
       "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"

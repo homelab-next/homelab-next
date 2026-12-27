@@ -84,7 +84,7 @@ class _Broker(_box.Broker):
         self.sent = 0
         self.pending: dict | None = None
 
-    def _ask(self, op, action, args, target):
+    def _ask(self, op, action, args, target, related):
         if self.pending is not None and self._sticky:
             raise self.Paused(self.pending["action"])
         if self._max_calls is not None and self.sent >= self._max_calls:
@@ -96,6 +96,8 @@ class _Broker(_box.Broker):
             msg["op"] = op
         if target is not None and not self._bare:
             msg["target"] = target
+        if related is not None and not self._bare:
+            msg["related"] = related
         line = json.dumps(msg)
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

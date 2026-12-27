@@ -41,6 +41,7 @@ from homelabnext.status.approvals import (
 )
 from homelabnext.status.model import iso
 from homelabnext.status.serve import LOOPBACK, make_server
+from tests import plain_broker_example
 
 #: a decision posted without the script answers 303 back to the page (no result page to click away from)
 SEE_OTHER = 303
@@ -1012,7 +1013,7 @@ def _supported() -> bool:
 def test_round_trip_through_a_real_broker_socket(tmp_path, clock, registry, short_sock_dir):
     from homelabnext.broker.service import BrokerService
 
-    src = ROOT / "examples" / "broker"
+    src = plain_broker_example.directory()
     dst = tmp_path / "broker"
     shutil.copytree(src, dst)
     doc = yaml.safe_load((src / "manifest.yml").read_text())

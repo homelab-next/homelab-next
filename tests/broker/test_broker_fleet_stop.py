@@ -27,9 +27,10 @@ from homelabnext.broker.server import (
     handle_request,
 )
 from homelabnext.broker.service import BrokerService, load_manifest, validate_manifest
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 AGENT, PERSON = "profile:triage", "sso:operator-one"
 UID, RELAY, RUNNER, SANDBOX, HOST_OP = 4_000_001, 4_000_002, 4_000_003, 4_000_004, 4_000_005
 APPROVER = {"issuer": "sso", "subject": "operator-one"}

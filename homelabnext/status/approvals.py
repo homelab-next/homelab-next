@@ -1473,6 +1473,16 @@ def lock_words(f: Mapping[str, Any], unshown: list[str]) -> str:
     return UNREAD_REASON if f.get("unread_header") else not_shown_words(unshown)
 
 
+def record_line(r: Mapping[str, Any]) -> str:
+    """The broker's sentence about the note the request names, "" when it names none.  A note the
+    broker said nothing about is said to be so, never left out."""
+    name, facts = r.get("related"), r.get("record")
+    if not name:
+        return ""
+    said = facts.get("said") if isinstance(facts, Mapping) else None
+    return str(said or f"Record {name}: the broker did not say what it is.")
+
+
 def request_content(r: Mapping[str, Any], f: Mapping[str, Any]) -> tuple[str, list[str]]:
     """``(the card's text of the request, the names it does not show)``; ``f``: :func:`_facts`."""
     # the proposal text (its header block already stripped) is the card's main content,
@@ -1502,6 +1512,8 @@ def request_content(r: Mapping[str, Any], f: Mapping[str, Any]) -> tuple[str, li
     said = [w for w, on in ((RTL_WORDS, _right_to_left(r)), (UNREAD_WORDS, f.get("unread_header")),
                             (COMPACT_WORDS, compact)) if on]  # fmt: skip
     content = "".join(f'<p class="muted">{w}</p>' for w in said)
+    if record := record_line(r):
+        content += f'<p class="muted">{one_line(record)}</p>'
     if primary:
         content += review_html + _proposal_html(*primary, draw)
         content += "".join(_other_html(k, v, draw) for k, v in others)

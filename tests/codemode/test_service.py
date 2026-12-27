@@ -34,10 +34,11 @@ from homelabnext.codemode.service import (
     open_service,
     read_only_actions_for,
 )
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
-INDEX = ROOT / "examples" / "codemode"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
+INDEX = plain_broker_example.index()
 AGENT = "profile:triage"
 RUNNER = "svc:codemode-runner"
 AGENT_UID, RUNNER_UID, SANDBOX_UID = 2001, 3001, 3102

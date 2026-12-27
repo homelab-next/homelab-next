@@ -7,9 +7,13 @@ these functions without importing this module by name, which is exactly the revi
 Notes are never edited; each move leaves a ``<name>.decision.json`` audit sidecar beside it.
 
 Keeping this module out of the agent's imports is a review signal, not an access control: any
-code in the agent's process could import it.  What actually stops an agent from deciding is
-filesystem ownership: run the decider as a different OS user that owns ``decided/``, and give the
-agent's user write access to ``inbox/`` only.
+code in the agent's process could import it.  What stops an agent from deciding is who can write
+``decided/``.  With the broker's records lifecycle on (ADR-0044) that is the broker's user alone:
+the broker service is the one trusted component for decisions, and it runs this module for a
+person an approval relay authenticated (``homelabnext.broker.records_relay``), never for an
+agent.  The agent API still does not import it, and of the agent-facing packages only the broker
+service does.  Without the lifecycle, run the decider as an OS user of its own that owns
+``decided/``, and give the agent's user write access to ``inbox/`` only.
 
 What a decided note is.  A move never renames the inbox file into a decided lane: that would keep
 the agent's inode (its owner, its mode, any hard link or open descriptor it kept), so the agent
@@ -46,7 +50,7 @@ in ``decided/.claims/`` (the decider's own directory):
    ``decided/`` must therefore be on **one mount**; across mounts the rename fails ``EXDEV`` and
    the move is refused, saying so.
 
-Then the copy is written and its sidecar after it, each a new file that never replaces a name;
+Then the sidecar is written and the copy after it, each a new file that never replaces a name;
 the claimed entry is unlinked, and the lock last.  A move that fails after its claim removes only
 the files it created and renames the claimed entry back.  A crash mid-move leaves the lock (and
 perhaps the claimed entry) in ``decided/.claims/``: that name is refused until the operator looks
@@ -76,7 +80,7 @@ import socket
 import stat
 import sys
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -97,6 +101,8 @@ from .notes import (
 APPROVED, DENIED, COMPLETED = DECIDED_LANES
 #: where a move claims a note: an O_EXCL lock on its name, then a rename of the entry
 CLAIMS = "decided/.claims"
+#: how long a lock that names no process is taken to be in use
+STALE_LOCK_S = 600.0
 
 #: what open(O_NOFOLLOW) fails with on a symlink: ELOOP (Linux, POSIX), EMLINK (FreeBSD),
 #: EFTYPE (NetBSD, macOS); any other error is reported as itself
@@ -119,6 +125,7 @@ class Decider:
         decided_by: str,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         mode: int = 0o640,
+        sidecar: Mapping[str, str] | None = None,
     ):
         if not decided_by:
             raise ValueError("decided_by is required (the audit sidecar names the decider)")
@@ -126,6 +133,8 @@ class Decider:
         self.decided_by = decided_by
         self.clock = clock
         self.mode = mode
+        #: more for each audit sidecar (``channel``, and ``via``: the relay peer)
+        self.sidecar = dict(sidecar or {})
         # (lane, name) -> the note last loaded there, for a move that follows read()
         self._loaded: dict[tuple[str, str], Note] = {}
         # id(note) -> the validated bytes, the O_NOFOLLOW descriptor they were read through and
@@ -162,6 +171,10 @@ class Decider:
             self.close()
 
     # ---------------------------------------------------------------- public movers
+    def data(self, note: Note) -> bytes:
+        """The bytes of a note :meth:`read` returned: what a move of it files."""
+        return self._held[id(note)][0]
+
     def read(self, lane: str, name: str) -> Note:
         """Load ``lane/name`` the way a move does (no symlink, one link, validated) and keep its
         bytes: a following :meth:`approve`, :meth:`deny` or :meth:`fulfil` of that note files
@@ -198,6 +211,9 @@ class Decider:
         bad = [r for r in related if r != f"{APPROVED}/{Path(r).name}"]
         if bad:
             raise NoteError(f"related: not a {APPROVED}/<file>.md entry: {', '.join(bad)}")
+        # a completion that was cut off is finished: what it moved already is not asked again
+        done = [r for r in related if _completed_via(self.root, Path(r).name, name)]
+        related = [r for r in related if r not in done]
         missing = [r for r in related if not os.path.lexists(self.root / r)]
         if missing:
             raise NoteError(f"related: not in the approved lane: {', '.join(missing)}")
@@ -358,18 +374,12 @@ class Decider:
         # 1. the name: one move per note name at a time, whatever its lanes.  Every other move of
         #    this name fails here, before it has touched anything.
         lock = claim_dir / f"{note.name}.lock"
-        try:
-            lfd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:  # written whole, then linked: nobody ever finds it empty
+            _take_lock(lock, _lock_record(note.lane))
         except FileExistsError:
             raise FileNotFoundError(
                 f"{note.lane}/{note.name} is being decided by another move: {_lock_holder(lock)}"
             ) from None
-        try:
-            os.write(lfd, _lock_record().encode("utf-8"))
-        except OSError:
-            pass  # the lock is the name; its content only helps an operator with a stale one
-        finally:
-            os.close(lfd)
         try:
             return self._move_locked(note, dest_lane, decision, reason, via, data, held)
         finally:
@@ -394,8 +404,9 @@ class Decider:
         }
         if reason:
             side["reason"] = reason
-        if via:
-            side["via"] = via
+        side.update(self.sidecar)
+        if via:  # the completion request that moves it; a relay's ``via`` is its peer
+            side["completion" if "via" in self.sidecar else "via"] = via
         src = self.root / note.lane / note.name
         dest_dir = self.root / dest_lane
         claim: Path | None = self.root / CLAIMS / f"{note.name}.{secrets.token_hex(8)}"
@@ -434,12 +445,13 @@ class Decider:
                     raise FileNotFoundError(
                         f"{note.lane}/{note.name} was decided meanwhile (in {', '.join(taken)})"
                     )
-            # 3. the copy, then the sidecar: each a new file that never replaces a name
-            _create(dest_dir, note.name, data, self.mode)
-            made.append(note.name)
+            # 3. the sidecar, then the copy: each a new file that never replaces a name.  In this
+            #    order a note in a decided lane never stands without the record of who decided
             body = json.dumps(side, indent=1, sort_keys=True) + "\n"
             _create(dest_dir, sidecar, body.encode("utf-8"), self.mode)
             made.append(sidecar)
+            _create(dest_dir, note.name, data, self.mode)
+            made.append(note.name)
         except BaseException:
             for name in reversed(made):
                 with contextlib.suppress(FileNotFoundError):
@@ -468,14 +480,17 @@ class Decider:
         return dest_dir / note.name
 
 
-def _lock_record() -> str:
+def _lock_record(lane: str) -> str:
     now = datetime.now(UTC)  # hermetic: allow a lock record names when it was taken
-    return f"pid={os.getpid()} host={socket.gethostname()} since={now:%Y-%m-%dT%H:%M:%SZ}\n"
+    who = f"pid={os.getpid()} host={socket.gethostname()}"
+    start = _started(os.getpid())
+    if start:  # a later process with the same number is not the owner
+        who += f" start={start}"
+    return f"{who} since={now:%Y-%m-%dT%H:%M:%SZ} from={lane}\n"
 
 
-def _lock_holder(lock: Path) -> str:
-    """Who holds ``lock``, as its record says, and whether that pid still runs on this host."""
-    where = f"{CLAIMS}/{lock.name}"
+def _lock_fields(lock: Path) -> dict[str, str] | None:
+    """What a lock record says; None when there is no readable lock."""
     try:
         fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
@@ -483,20 +498,161 @@ def _lock_holder(lock: Path) -> str:
         finally:
             os.close(fd)
     except OSError:
+        return None
+    return dict(f.split("=", 1) for f in text.split() if "=" in f)
+
+
+def recover_claims(root: str | os.PathLike) -> list[str]:
+    """Settle what a crashed move left in the tree, for the broker's start (the one writer of
+    its tree).  A claimed note a decided lane already holds with the same bytes and its sidecar
+    was filed: the claim is removed.  Any other goes back to the lane its lock names, or to the
+    inbox, where it is undecided, and what the move had written is removed.  A temporary file a
+    move left beside its copy is removed, and a completion that moved only some of its notes is
+    named.  A move whose process runs is left alone.  Returns what was done, a line each."""
+    root = Path(root)
+    claims = root / CLAIMS
+    # listed before the locks: a move that starts now made its lock before any temporary file
+    temps = [p for lane in DECIDED_LANES for p in (root / lane).glob(".*.tmp")]
+    names = leftover_claims(root)
+    running = {
+        name.removesuffix(".lock")
+        for name in names
+        if name.endswith(".lock") and _running(claims / name)
+    }
+    done = []
+    for tmp in temps:
+        meant = tmp.name[1:].rsplit(".", 3)[0].removesuffix(".decision.json")
+        if meant not in running:
+            tmp.unlink(missing_ok=True)
+    for entry in names:
+        note, _, tail = entry.rpartition(".")
+        if not (note.endswith(".md") and len(tail) == 16) or note in running:
+            continue
+        claim = claims / entry
+        data = claim.read_bytes()
+        lane = (_lock_fields(claims / f"{note}.lock") or {}).get("from")
+        lane = lane if lane in (AGENT_LANE, *DECIDED_LANES) else AGENT_LANE
+        filed = []
+        for dest in DECIDED_LANES:
+            copy, sidecar = root / dest / note, root / dest / f"{note}.decision.json"
+            if dest == lane:
+                if copy.is_file() and copy.read_bytes() == data:
+                    filed.append(dest)
+            elif copy.is_file() and copy.read_bytes() == data:
+                if sidecar.is_file():
+                    filed.append(dest)
+                else:  # nothing says who decided: it was not decided
+                    copy.unlink()
+            elif not copy.exists():
+                sidecar.unlink(missing_ok=True)  # written for a copy that never was
+        if filed:
+            claim.unlink()
+            done.append(f"{note}: already filed in {filed[0]}/; the claimed copy is removed")
+            continue
+        (root / lane).mkdir(parents=True, exist_ok=True)
+        _unclaim(claim, root / lane / note)
+        where = (
+            f"back in {lane}/" if not os.path.lexists(claim) else "left claimed: the name is taken"
+        )
+        done.append(f"{note}: a move did not finish; {where}")
+    for name in names:
+        if name.endswith(".lock") and name.removesuffix(".lock") not in running:
+            (claims / name).unlink(missing_ok=True)
+        elif name.startswith(".") and name.endswith(".tmp"):
+            meant = name[1:].rsplit(".", 3)[0].removesuffix(".lock")
+            if meant not in running:
+                (claims / name).unlink(missing_ok=True)
+    return done + _half_completed(root)
+
+
+def _completed_via(root: Path, name: str, request: str) -> bool:
+    """``name`` is in completed/ and its sidecar says the completion ``request`` moved it."""
+    try:
+        text = (root / COMPLETED / f"{name}.decision.json").read_text(encoding="utf-8")
+        side = json.loads(text)
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(side, dict)
+        and side.get("completion", side.get("via")) == request
+        and (root / COMPLETED / name).is_file()
+    )
+
+
+def _half_completed(root: Path) -> list[str]:
+    """A line for each completion request still in the inbox that has moved some of its notes."""
+    out = []
+    for side in sorted((root / COMPLETED).glob("*.decision.json")):
+        try:
+            doc = json.loads(side.read_text(encoding="utf-8"))
+            via = doc.get("completion", doc.get("via"))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(via, str) and "/" not in via and (root / AGENT_LANE / via).is_file():
+            line = f"{via}: a completion did not finish; complete it again"
+            if line not in out:
+                out.append(line)
+    return out
+
+
+def _running(lock: Path) -> bool:
+    """Whether the move that holds ``lock`` still runs.  A lock that names no process this can
+    ask after is judged by its age."""
+    fields = _lock_fields(lock) or {}
+    pid = _pid(fields)
+    if pid is None:
+        try:
+            age = datetime.now(UTC).timestamp() - os.lstat(lock).st_mtime  # hermetic: allow age
+        except OSError:
+            return False
+        return age < STALE_LOCK_S
+    if fields.get("host") != socket.gethostname():
+        return False
+    # this process has moved nothing yet: its own pid is an earlier life's
+    return pid != os.getpid() and _owner_alive(pid, fields.get("start", ""))
+
+
+def _pid(fields: dict[str, str]) -> int | None:
+    pid = fields.get("pid", "")
+    return int(pid) if pid.isascii() and pid.isdigit() and len(pid) <= 9 else None
+
+
+def _started(pid: int) -> str:
+    """When the process ``pid`` started, in the kernel's ticks since boot; "" when unknown."""
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return text.rpartition(")")[2].split()[19]  # field 22 of the line
+    except (OSError, IndexError):
+        return ""
+
+
+def _lock_holder(lock: Path) -> str:
+    """Who holds ``lock``, as its record says, and whether that pid still runs on this host."""
+    where = f"{CLAIMS}/{lock.name}"
+    fields = _lock_fields(lock)
+    if fields is None:
         return f"{where} (released meanwhile)"
-    fields = dict(f.split("=", 1) for f in text.split() if "=" in f)
-    pid, host, since = fields.get("pid", ""), fields.get("host", ""), fields.get("since", "?")
-    if not pid.isdigit():
+    pid, host, since = _pid(fields), fields.get("host", ""), fields.get("since", "?")
+    if pid is None:
         return f"{where} (being written, or not a lock this decider wrote)"
     held = f"{where} held by pid {pid} on {host or '?'} since {since}"
     if host != socket.gethostname():
         return f"{held} (another host: its liveness is not checked from here)"
-    if _pid_alive(int(pid)):
+    if _owner_alive(pid, fields.get("start", "")):
         return f"{held} (that process is running)"
     return (
         f"{held} (no such process: a move that crashed; check {CLAIMS}/ for its claimed entry, "
         f"put it back or file it, then remove {where})"
     )
+
+
+def _owner_alive(pid: int, start: str) -> bool:
+    """The process ``pid`` exists and, when ``start`` is given and can be asked, started then:
+    a later process with the same number is not the owner."""
+    now = _started(pid)
+    if start and now and now != start:
+        return False
+    return _pid_alive(pid)
 
 
 def _pid_alive(pid: int) -> bool:
@@ -579,6 +735,21 @@ def _create(dest_dir: Path, name: str, data: bytes, mode: int) -> None:
         os.close(dfd)
 
 
+def _take_lock(lock: Path, record: str) -> None:
+    """Write ``record`` beside ``lock``, then link it there; :class:`FileExistsError` when the
+    name is taken."""
+    dfd = os.open(lock.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        tmp = write_temp(lock.name, record.encode("utf-8"), dir_fd=dfd)
+        try:
+            os.link(tmp, lock.name, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp, dir_fd=dfd)
+    finally:
+        os.close(dfd)
+
+
 def _report_leftovers(root: str) -> None:
     left = leftover_claims(root)
     if left:
@@ -586,6 +757,27 @@ def _report_leftovers(root: str) -> None:
             f"[records] {CLAIMS}/ holds {', '.join(left)}: a move that is running or crashed",
             file=sys.stderr,
         )
+
+
+def served(root: str | os.PathLike) -> bool:
+    """Whether a broker serves the records tree ``root``: the tree names the lock its broker
+    holds (``.served``).  True when that cannot be told."""
+    try:
+        lock = (Path(root) / ".served").read_text(encoding="utf-8").strip()
+        fd = os.open(lock, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    try:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (ImportError, OSError):
+        return True
+    finally:
+        os.close(fd)
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -602,6 +794,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", required=True, help="the records directory (holds inbox/, decided/)")
     ap.add_argument("--by", required=True, help="who decides (recorded in the audit sidecar)")
     ap.add_argument("--reason", default=None, help="why (deny, complete)")
+    ap.add_argument(
+        "--break-glass", action="store_true", help="decide on a tree a broker serves (audited)"
+    )
     try:
         ns = ap.parse_args(argv)
     except SystemExit as exc:
@@ -609,8 +804,18 @@ def main(argv: list[str] | None = None) -> int:
     if ns.action == "approve" and ns.reason:
         print("[records] --reason is for deny and complete", file=sys.stderr)
         return 2
+    sidecar = None
+    if served(ns.root):
+        if not ns.break_glass:
+            print(
+                "[records] refused: a broker serves this tree; decide on the Approvals page, or "
+                "give --break-glass",
+                file=sys.stderr,
+            )
+            return 1
+        sidecar = {"channel": "cli"}
     try:
-        d = Decider(ns.root, decided_by=ns.by)
+        d = Decider(ns.root, decided_by=ns.by, sidecar=sidecar)
     except ValueError as ex:
         print(f"[records] {ex}", file=sys.stderr)
         return 2

@@ -547,7 +547,8 @@ def _value(lane, name):
 
 
 def test_the_documented_lane_params_are_what_the_lane_accepts(synthetic):
-    cases = _lane_cases(synthetic)
+    # a records lane takes a note of its own types or an event: tests/broker covers both
+    cases = [case for case in _lane_cases(synthetic) if case[2].kind != "records"]
     assert {lane.format for _, _, lane in cases} == {"text", "json"}
     assert {lane.kind for _, _, lane in cases} == {"files", "records-inbox"}
     for profile, method, lane in cases:

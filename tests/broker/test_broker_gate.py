@@ -19,10 +19,11 @@ from homelabnext.broker import gate, risk
 from homelabnext.broker.cli import main
 from homelabnext.broker.gate import RiskConfig
 from homelabnext.broker.service import BrokerService
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_POLICY = ROOT / "examples" / "broker" / "risk" / "policy.yml"
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
 AGENT = "profile:triage"
 APPROVER = "sso:operator-one"

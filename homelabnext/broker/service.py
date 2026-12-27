@@ -311,6 +311,21 @@ from .decoys import _TRIP, _DecoysMixin
 from .fleet import START_ACTION, STOP_ACTION, STOP_HANDLER, FleetStop, _FleetMixin, fleet_problems
 from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
+from .preconditions import (
+    _PreconditionsMixin,
+    caller_problems,
+    check_related,
+    printable,
+    requires_problems,
+    storable,
+)
+from .records_relay import _RecordsRelayMixin
+from .records_state import (
+    StateUnavailable,
+    lane_overlaps,
+    records_lanes,
+    tree_problems,
+)
 from .relay import BROKER_SOURCE
 from .requests import _RequestsMixin
 from .runs import _RUN, _RunsMixin, run_problems
@@ -456,13 +471,14 @@ def validate_manifest(
                 f"(now {_exec.file_digest(target)})"
             )
     lanes = {}
-    for ld in manifest.get("lanes", []):
-        if ld["name"] in lanes:
-            problems.append(f"lanes: {ld['name']} declared twice")
-        lane = _lanes.Lane.from_doc(ld)
+    for lane in records_lanes(manifest):
+        if lane.name in lanes:
+            problems.append(f"lanes: {lane.name} declared twice")
         lanes[lane.name] = lane
         problems += lane.problems()
-    problems += _overlapping_lanes(list(lanes.values()))
+    problems += lane_overlaps(list(lanes.values()))
+    problems += tree_problems(list(lanes.values()))
+    problems += requires_problems(manifest, docs) + caller_problems(manifest)
     exec_actions = []
     for a in manifest["actions"]:
         if a["handler"] == STOP_HANDLER or a["action"] in (STOP_ACTION, START_ACTION):
@@ -537,21 +553,6 @@ def _control_problems(what: str, names: Sequence[tuple[str, Any]]) -> list[str]:
     ]
 
 
-def _overlapping_lanes(lanes: Sequence[_lanes.Lane]) -> list[str]:
-    """Two lanes whose roots are the same directory, or one inside the other, are refused: each
-    would keep its own quota, share and write rate over the same files (an actor writing through
-    both would get two of each), and one lane's actor directories could collide with the
-    other's (a profile slug ``inbox``)."""
-    out = []
-    for i, a in enumerate(lanes):
-        for b in lanes[i + 1 :]:
-            pa, pb = a.root.split("/"), b.root.split("/")
-            n = min(len(pa), len(pb))
-            if pa[:n] == pb[:n]:
-                out.append(f"lanes: {a.name} ({a.root}) and {b.name} ({b.root}) overlap")
-    return out
-
-
 def _peer_problems(manifest: Mapping[str, Any]) -> list[str]:
     """Each transport peer (uid or user) is listed once, as a caller, a relay, an operator, a Code
     Mode runner *or* a sandbox: one peer, one identity, so an agent's process can never also be the
@@ -600,6 +601,8 @@ class BrokerService(
     _FleetMixin,
     _RunsMixin,
     _DecoysMixin,
+    _RecordsRelayMixin,
+    _PreconditionsMixin,
 ):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
     the exactly-once guarantees (claims, approvals); the pending quota and the open-page state
@@ -646,9 +649,7 @@ class BrokerService(
         self._init_runs()
         self._init_decoys()
         self._docs = {d["action"]: dict(d) for d in handler_docs}
-        self._lanes = {
-            ld["name"]: _lanes.Lane.from_doc(ld) for ld in self.manifest.get("lanes", [])
-        }
+        self._lanes = {lane.name: lane for lane in records_lanes(self.manifest)}
         self._callables: dict[str, tuple[Callable[..., Any], dict[str, ArgSpec]]] = {}
         self._allow: dict[str, set[str]] = {}
         self._secret_args: dict[str, dict[str, Any]] = {}
@@ -712,6 +713,7 @@ class BrokerService(
         self._lane_logged: set[str] = set()  # lane-quota keys logged (no notifier)
         self._lane_red: dict[str, tuple[str, str]] = {}  # lane-quota key -> (lane, actor)
         self._notify_warned = float("-inf")  # when a failed send was last logged
+        self._records = self._open_records()
         self.prune_retention(force=True)
         try:  # a crash's leftovers are settled before anything is issued
             self.sweep_tokens(force=True)
@@ -1013,24 +1015,27 @@ class BrokerService(
                 raise _Refused("invalid", "invalid-params", f"params: {problems[0]}")
 
     # ---------------------------------------------------------------- admission
-    def _admit(self, caller: Any, action: Any, args: Any, operation: str, target: str | None):
+    def _admit(self, caller, action, args, operation: str, target: str | None, related=None):
         """(action, request, decision) or raise after auditing: the checks call and submit share."""
+        action, target = printable(action), printable(target)
         self.refuse_if_stopped(caller, operation, action)
         # before every check that may refuse, so that a refused request's decoys are seen too
         trip = _TRIP.set(self._trip_of(action, args, target))
         try:
-            return self._admit_scanned(caller, action, args, operation, target)
+            return self._admit_scanned(caller, action, args, operation, target, related)
         finally:
             _TRIP.reset(trip)
 
     def _admit_scanned(
-        self, caller: Any, action: Any, args: Any, operation: str, target: str | None
+        self, caller: Any, action: Any, args: Any, operation: str, target: str | None, related=None
     ):
         self._prune_soon()
         now = self._now()
         rid = new_id("req")
         act = self._action(action) if isinstance(action, str) else None
         spec = act.spec if act else {}  # an unknown command: every argument value is redacted
+        lane = act is not None and act.kind == "lane"
+        args, related, odd = storable(args, related, lane)
         params = dict(args) if isinstance(args, Mapping) else {}
         if spec is not None:  # hidden arguments enter the request, and its digest, keyed: the
             # same redact-by-default rule as the audit view, so a misspelt secret argument (or any
@@ -1045,6 +1050,8 @@ class BrokerService(
         }
         if target is not None:
             request["target"] = target
+        if related is not None:
+            request["related"] = related
         run = _RUN.get()
         if run is not None and run.caller == request["actor"]:
             request["trace"] = run.traceparent  # not in the digest: it approves nothing
@@ -1076,7 +1083,11 @@ class BrokerService(
             # fullmatch: ``$`` would let a trailing newline through ("svc:dns\n")
             if target is not None and not (isinstance(target, str) and _SVC_RE.fullmatch(target)):
                 raise _Refused("invalid", "invalid-target", "target must be a svc: id")
+            self._check_odd(request["actor"], odd, lane)
             self._check_args(act, caller, args, _stamp(now))
+            check_related(related)
+            if decision["enforced"]:
+                self._check_records(request, log_args)
             doc = getattr(act, "handler", None) if act is not None else None
             if target is None and isinstance(doc, Mapping) and doc.get("target") == "required":
                 # handler 1.3: the handler reads its target; without one it reports on nothing
@@ -1211,16 +1222,9 @@ class BrokerService(
             return self._run_stop(request)
         if act.kind == "lane":
             try:
-                written = _lanes.write(
-                    act.handler,
-                    self.data_root,
-                    request["actor"],
-                    args,
-                    request["created"],
-                    key=self._name_key(),
-                    at=self._now().timestamp(),
-                    ledger=self._ledger(),
-                )
+                written = self._write_lane(act.handler, request, args)
+            except StateUnavailable as exc:
+                raise _Refused("denied", "records-state-unavailable", str(exc)) from None
             except _lanes.LaneError as exc:
                 if exc.reason == "lane-quota-exceeded":
                     self._lane_quota(act.handler, request, str(exc))
@@ -1229,7 +1233,7 @@ class BrokerService(
                 raise _Refused("error", "lane-io-error", f"{act.name}: the write failed") from None
             self._lane_quota(act.handler, request, None)
             if (
-                act.handler.kind == "records-inbox"
+                act.handler.record_dir == "inbox"
                 and args["note"].get("type", "proposal") == "proposal"
             ):
                 try:  # the note is filed: its event is a courtesy that must not undo that

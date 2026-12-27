@@ -157,6 +157,7 @@ from conformance.protocols.codemode_executor import (
     Limits,
 )
 from homelabnext.broker import validation
+from homelabnext.broker.preconditions import RELATED_RE
 from homelabnext.broker.state import _alive, process_identity
 
 from .journal import (
@@ -419,11 +420,11 @@ class SocketSandboxBroker:
     def __init__(self, client: Any) -> None:
         self.client = client
 
-    def token_call(self, token, command, args, *, target=None, sandbox_id=None):
-        return self.client.token_call(token, command, args, target=target)
+    def token_call(self, token, command, args, *, target=None, sandbox_id=None, related=None):
+        return self.client.token_call(token, command, args, target=target, related=related)
 
-    def token_submit(self, token, command, args, *, target=None, sandbox_id=None):
-        return self.client.token_submit(token, command, args, target=target)
+    def token_submit(self, token, command, args, *, target=None, sandbox_id=None, related=None):
+        return self.client.token_submit(token, command, args, target=target, related=related)
 
     def token_run(self, token, request_id, *, sandbox_id=None):
         return self.client.token_run(token, request_id)
@@ -954,6 +955,7 @@ class Runner:
             return {"ok": False, "denied": True, "reason": "token-paused"}
         action, args = msg.get("action"), msg.get("args", {})
         op, target = msg.get("op", "call"), msg.get("target")
+        related = msg.get("related")
         if args is None:
             args = {}
         if (
@@ -961,6 +963,7 @@ class Runner:
             or not isinstance(args, Mapping)
             or op not in ("call", "submit")
             or not (target is None or _svc(target))
+            or not (related is None or (isinstance(related, str) and RELATED_RE.match(related)))
         ):
             return self._local(run, "error", "request-malformed")
         if run.failed is not None:
@@ -973,7 +976,7 @@ class Runner:
             run.capped = True  # program is blamed for
             return {"ok": False, "denied": True, "reason": "call-cap-reached"}
         try:
-            fp = self.store.fingerprint(f"{op}:{action}", target, dict(args))
+            fp = self.store.fingerprint(f"{op}:{action}", target, dict(args), related)
         except (TypeError, ValueError):  # args that are not JSON: never sent
             return self._local(run, "error", "request-malformed")
         step = run.next_step
@@ -981,8 +984,8 @@ class Runner:
         try:
             entry = run.journal.get(step)
             if entry is not None:
-                return self._replay(run, step, entry, op, action, target, fp)
-            return self._send(run, step, op, action, target, dict(args), fp)
+                return self._replay(run, step, entry, op, action, target, fp, related)
+            return self._send(run, step, op, action, target, dict(args), fp, related)
         except Exception as exc:  # after the send nothing may pass silently
             return self._broke(run, step, action, target, exc)
 
@@ -1025,10 +1028,11 @@ class Runner:
                 call["delivered_as"] = delivered
         return call
 
-    def _replay(self, run, step, entry, op, action, target, fp) -> dict[str, Any]:
+    def _replay(self, run, step, entry, op, action, target, fp, related) -> dict[str, Any]:
         intent = entry.get("intent") or {}
         want = intent.get("intent") or {}
-        same = (want.get("op"), want.get("action"), want.get("target")) == (op, action, target)
+        sent = tuple(want.get(k) for k in ("op", "action", "target", "related"))
+        same = sent == (op, action, target, related)
         if not same or not hmac.compare_digest(str(intent.get("call")), fp):
             run.mismatch = step
             return _err("replay-mismatch")
@@ -1072,16 +1076,24 @@ class Runner:
             return False
         return True
 
-    def _send(self, run, step, op, action, target, args, fp) -> dict[str, Any]:
+    def _send(self, run, step, op, action, target, args, fp, related) -> dict[str, Any]:
+        linked = {} if related is None else {"related": related}
         if not self._commit(
             run,
             step,
             lambda: self.store.intend(
-                run.actor, run.execution_id, step, op=op, action=action, target=target, call=fp
+                run.actor,
+                run.execution_id,
+                step,
+                op=op,
+                action=action,
+                target=target,
+                call=fp,
+                **linked,
             ),
         ):
             return _err("journal-unavailable")  # nothing was sent
-        kw = {"target": target} if target is not None else {}
+        kw = {"target": target, **linked} if target is not None else linked
         try:
             if op == "submit":
                 answer = self.sandbox_broker.token_submit(run.secret, action, args, **kw)

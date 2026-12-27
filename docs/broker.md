@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:9885850e60831be8
+summary_of: outline:sha256:1566e9d9647dc065
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -120,6 +120,123 @@ edge cannot flap. The usage rows of a shared lane also show each actor against i
 name's tag; `validate --state DIR` reads a shared files lane's owner index). Without
 the share, one looping agent filled the inbox's quota in under a minute and every other agent's
 proposal was refused `lane-quota-exceeded` until someone moved notes out.
+
+## Records: lanes, holds and preconditions
+
+A manifest with a lane of `kind: records` has the records lifecycle on (ADR-0044; manifest 1.14).
+Without one, nothing in this section applies.
+
+```yaml
+lanes:
+  - {name: holds, kind: records, root: records, dir: holds, max_bytes: 65536,
+     note_types: [hold], transitions: [released]}
+actions:
+  - {action: service.restart, tier: execute, requires: {approved_record: true}, ...}
+```
+
+Each records lane writes one directory of the tree (0700, the broker's own): a note, or an event
+on a note there. No lane writes `decided/` or raises a recall, and the writer's identity fields are
+the broker's to set. Events count in the lane's bytes and in their writer's share, at most 200 per
+writer and record. A closing event (`close`, `released`) is never refused for a number.
+
+**Closing on a full lane.** A closing event that does not fit its writer's share or the lane counts
+in the lane's **close reserve** (`max_total_bytes` / 8), which no other write's room comes from. It
+carries at most 500 bytes of text (`lane-quota-exceeded`). Once the reserve is used up a close is
+still taken, with each `note`, `evidence` and `outcome` kept only as its `sha256:` digest (the
+answer says `text: digest`). So what one lane writes never passes
+
+    max_total_bytes + max_total_bytes / 8 + records * 768 bytes
+
+where `records` is `max_files` when set, else `max_total_bytes` / 80 (no note is smaller; a record
+is closed once). That is under 11 times `max_total_bytes` in the worst case. `validate
+--data-root` prints a lane's `reserve_bytes`.
+
+**Preconditions.** A request names the note it carries out in `related` (request 1.3, in the
+digest; `--related` on the command line). `submit`, `call`, `approve` and `run` are refused:
+
+| reason | when |
+|---|---|
+| `record-unlinked` | `requires.approved_record`, and no `related` |
+| `record-held` | an open hold names the action, the request or the record; or the record is not approved |
+| `deconfliction-missing` | `requires.deconflicted: PARAM`, and the caller has no active ledger entry naming that value |
+| `records-state-unavailable` | the tree cannot be read |
+
+A hold placed after an approval stops the run and leaves the approval unused. `validate` wants `requires.approved_record` on every action of tier
+`write`, `execute` or `privileged`, except these, which pass every check above and which it lists:
+lane writes, `incident.recall`, `fleet.stop`, `endpoint.quarantine`, `endpoint.remove-file` and
+`endpoint.kill-process`. The list is in code. A person's hold on one of them has no effect.
+
+`deconflicted` names a parameter of the action, and an action marked `class: emulation` must have
+it. The broker runs the parameters as filed, which are what it checked; the text of an approval
+with changes is for the program that filed the request.
+
+**What an approved note does not do.** It authorises nothing by itself, but it is not bound to an
+action or a target: any approved note satisfies `requires.approved_record` for every marked action,
+any number of times. Each request keeps its own grant, tier and approval, and the person approving
+reads which note it names: the Approvals page, the page message and `hnx broker pending` show the
+note's name, title, approval time and how many runs named it before, or that it cannot be read.
+The `decision.requested` event carries `related`.
+The broker's facts come first and the note's title last, in quotes, with hidden and direction
+characters written as `[U+202E]` and nothing a phone would turn into a link. A run is counted when
+it was let through, on an action with `requires.approved_record`, under the actor that made it;
+once one was not the note's author's, the line says how many each made (`43 (40 by reader, 3 by
+triage)`).
+
+**Naming the note.** Besides `--related`: the MCP tools `broker_call` and `broker_submit` take
+`related` when an action of the caller's needs a record (without the lifecycle the tools are as
+before), and in Code Mode the stub of such an action takes the keyword `related`
+(`broker.call(..., related=NAME)`), apart from the action's parameters and in the same digest.
+
+**Holds from agents.** An agent holds only a record it wrote or is assigned, its own request, or
+an action it is granted and that a hold may stop (`hold-target-not-allowed`). An agent's hold on
+an action name stops **that agent's own requests only**; a hold for everyone is a person's (a note
+with `placed_by`). A hold on a record or a request counts for everyone who names it. The refusal
+says whose hold it is. In the example manifests an agent may hold, each for itself:
+
+| manifest | `profile:triage` | `profile:reader` |
+|---|---|---|
+| `manifest.yml` | `service.status`, `service.restart`, `dns.lookup`, `dhcp.leases`, `hypervisor.guests` | `service.status` |
+| `manifest.production.yml` | `service.status`, `service.restart` | `service.status` |
+
+(Only a profile granted `hold.place` can place one.)
+
+**What a person does, through an approval relay** (ADR-0044 decision 5; the client calls are
+`records_pending`, `records_decide`, `hold_place`, `hold_release`, `recall_raise`,
+`recall_resolve`). Each names the `approver` the relay authenticated. An agent is refused
+(`records-agent-decider`), whatever `allow_agent_approvers` says. Every change and every refusal is
+audited.
+
+| operation | what it takes and refuses |
+|---|---|
+| `records-pending` | `ceiling` (the viewer's TLP ceiling); `name` for one note with its text. Above the ceiling: date, type, requester, digest and label only, no file name (it holds the title) |
+| `records-decide` | `name`, `decision` (`approve`, `deny`, `complete`), `sha256` as shown, `ceiling`, `note`. The approver is judged as for an action (on the list, not an author of the note or of an item: `approval-self-approved`) |
+| `hold-place` | `target`, `title`, `reason`, `until`; the target is filed in the real spelling of the one record, request or action it names; a hold that would stop nothing is not filed (`records-hold-exempt`, `records-hold-spent`) |
+| `hold-release` | `name`, `note` |
+| `recall-raise` | `title`, `parts` (role: its part), `drill`, `exercise_id`, `body` |
+| `recall-resolve` | `name`, `note` |
+
+All but `records-pending` need an approver on the manifest's list. A page answers **409** when what
+it showed is no longer so (`records-digest-mismatch`, `records-state-conflict`,
+`records-related-missing`, `records-not-decidable`, `records-decided-elsewhere`); `RECORDS_HTTP`
+in `homelabnext.broker.client` maps every reason. A register or strategy transition is approved by
+its own decider, never here (a denial is allowed). Denying a completion request that names an item
+above the viewer's ceiling is allowed: the request is under it and a denial moves no item. A
+completion checks every related item first and moves nothing when one is missing; one cut off by a crash is finished by deciding it again. The
+audit sidecar says `decided_by` (`issuer:subject`), `channel: relay`, `via` (the relay peer) and,
+on the items, `completion`.
+
+**The command line on a served tree.** `hnx records decide` is for development and for break-glass:
+while a broker serves the tree (it holds `<state>/broker.lock`, named in `records/.served`) it is
+refused without `--break-glass`, and the sidecar then says `channel: cli`.
+
+**Running it.** The broker reads the whole tree at start, before the socket opens: about 9 s for
+4,000 notes with 12,000 events, 45 s and 200 MiB for 20,000 notes with 60,000 (one 16-CPU
+machine). After that a gated request takes milliseconds. The role waits about 180 s for an answer
+on the socket (a killed broker leaves the file behind); a
+unit is `Type=simple`, so systemd does not stop a slow start. **Restart the broker after you
+changed a file by hand**: holds and incidents are seen at once, another edited file only when
+something asks for it. `hnx broker validate MANIFEST --data-root DIR` names what would hold
+everything.
 
 ## Exec handlers
 
@@ -2110,7 +2227,8 @@ it authenticates a person, then speaks to the socket with `BrokerClient`
 
 - connect to the socket as the relay's user; write one JSON object and a newline (or close the
   write side); read one JSON object and a newline; the server closes;
-- request `{"v": 1, "op": OP, ...}` with these relay operations:
+- request `{"v": 1, "op": OP, ...}` with these relay operations (those on records are under
+  [Records](#records-lanes-holds-and-preconditions)):
 
 | op | fields | result |
 |---|---|---|

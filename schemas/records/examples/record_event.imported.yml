@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+event: decision
+by: legacy:operator
+at: '2026-01-02T00:00:00Z'
+decision: deny
+channel: import

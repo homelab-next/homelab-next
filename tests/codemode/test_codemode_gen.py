@@ -436,9 +436,10 @@ def test_the_index_carries_what_codemode_describe_needs():
     assert restart["kind"] == "exec" and restart["params"] == handler["params_schema"]
     assert restart["result"]["schema"] == handler["result_schema"]
     assert restart["signatures"] == {
-        "python": "service.restart(*, target: str, grace_s: int) -> ServiceRestartResult",
+        "python": "service.restart(*, target: str, grace_s: int, related: str | None = None)"
+        " -> ServiceRestartResult",
         "typescript": (
-            "service.restart(args: { grace_s: number; target: string }): ServiceRestartResult"
+            "service.restart(args: { grace_s: number; related?: string; target: string }): ServiceRestartResult"
         ),
     }
     memory = index["memory.write"]
@@ -458,7 +459,7 @@ def test_calls_are_synchronous_in_both_languages():
         assert not any(isinstance(n, ast.AsyncFunctionDef) for n in ast.walk(tree))
         assert any(isinstance(n, ast.FunctionDef) for n in ast.walk(tree))
     assert (
-        "function restart(args: { grace_s: number; target: string }): ServiceRestartResult;"
-        in files["triage/types.d.ts"]
+        "function restart(args: { grace_s: number; related?: string; target: string }): "
+        "ServiceRestartResult;" in files["triage/types.d.ts"]
     )
     assert "the run pauses until it is decided" in files["triage/types.d.ts"]

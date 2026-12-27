@@ -38,9 +38,10 @@ from homelabnext.orchestration.trace import (
     new_span_id,
     new_trace_id,
 )
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 AGENT, OTHER = "profile:triage", "profile:other"
 RUNNER = "svc:codemode-runner"
 UID, RELAY, STRANGER = 4_000_001, 4_000_002, 4_000_009
@@ -696,7 +697,7 @@ def test_without_keys_a_token_is_not_looked_at_and_nothing_changes(tmp_path):
 
 def test_the_refusal_of_an_unknown_field_is_as_it_was(tmp_path):
     answer = _refused(_call(_svc(tmp_path), extra=1), "request-invalid")
-    assert answer["message"] == "call takes ['action', 'params', 'target']"
+    assert answer["message"] == "call takes ['action', 'params', 'related', 'target']"
 
 
 @pytest.mark.parametrize("values", [{}, {"RUN_TOKEN_A": "short", "RUN_TOKEN_B": "short"}])

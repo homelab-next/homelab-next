@@ -11,9 +11,10 @@ import pytest
 
 from homelabnext.broker.cli import main
 from homelabnext.cli import main as hnx
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 
 
 def test_validate_passes_on_the_example_and_fails_on_a_tampered_copy(tmp_path, capsys):

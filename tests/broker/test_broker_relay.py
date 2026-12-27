@@ -32,9 +32,10 @@ from homelabnext.broker.state import StateDir
 from homelabnext.conform.adapters import nats_jetstream as nj
 from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.events.envelope import build_event
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 STREAM, PREFIX = "HNX", "hnx"
 SECRET = "fake-nats-broker-password-7c1"  # scrub-allow: fake placeholder
 MARKER = "fake-body-marker-should-never-be-logged"

@@ -74,7 +74,7 @@ import secrets
 import shutil
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -385,6 +385,23 @@ class StateDir:
         if not is_id(rid):
             raise StateError(f"not a broker id: {rid!r}")
         return rid
+
+    def known_actions(self, declared: Iterable[str]) -> set[str]:
+        """Every action name this state has been served with, ``declared`` now included: a hold
+        that names an action the manifest has since dropped still names something."""
+        path = self.root / "records-actions.json"
+        try:
+            was = _load(path)
+        except ValueError:
+            was = None  # written again below
+        names = set(was if isinstance(was, list) else ()) | set(declared)
+        if sorted(names) != was:
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                replace_temp(path.name, _dumps(sorted(names)), dir_fd=fd)
+            finally:
+                os.close(fd)
+        return names
 
     # ---------------------------------------------------------------- requests and transitions
     def put_request(self, rid: str, doc: dict[str, Any]) -> bool:

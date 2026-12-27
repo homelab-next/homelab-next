@@ -153,7 +153,7 @@ def as_words(text: str) -> str:
     return _coded(_lf(text), lambda n: f"<U+{n:04X}>")
 
 
-def _codes(text: str) -> str:
+def as_marks(text: str) -> str:
     """What the drawn page reads as: each unseen character as the words of its mark."""
     return _coded(text, lambda n: f"[U+{n:04X}]")
 
@@ -298,7 +298,7 @@ def literal(text: str) -> str:
     src = _lf(text)
     if len(src) <= MAX_CHARS:
         body = _lit_body(src)
-        if html.unescape(re.sub(r"<[^>]*>", "", body)) == _codes(src):
+        if html.unescape(re.sub(r"<[^>]*>", "", body)) == as_marks(src):
             return _pre(' class="md lit"', src, body)
     return _pre(' class="md lit"', src, _draw(src))
 

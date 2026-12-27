@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import contextlib
 import os
-from collections.abc import MutableMapping
+import stat
+from collections.abc import MutableMapping, Sequence
 from typing import Any
 
 from homelabnext._tempfile import write_temp
@@ -47,6 +48,24 @@ def decided_clash(records_fd: int, name: str) -> str | None:
         except FileNotFoundError:
             continue
         return f"{lane}/{name}"
+    return None
+
+
+def unapproved(records_fd: int, related: Sequence[str]) -> str | None:
+    """Why a completion request may not be filed: its first ``related`` entry that is not a note
+    in the approved lane of the records directory ``records_fd``, else None.  The one rule of
+    every writer."""
+    for item in related:
+        try:
+            there = os.stat(item, dir_fd=records_fd)  # a link is left to the decider to refuse
+        except (OSError, ValueError):
+            there = None
+        if (
+            there is None
+            or not stat.S_ISREG(there.st_mode)
+            or item != f"decided/approved/{os.path.basename(item)}"
+        ):
+            return f"related: {item} does not exist in the approved lane"
     return None
 
 

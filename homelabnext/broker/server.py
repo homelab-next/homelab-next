@@ -135,6 +135,7 @@ from typing import Any
 from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 
 from . import approval_note_max
+from .records_relay import RECORDS_RELAY_OPS
 from .service import TRANSPORT_PEER, BrokerService, ManifestError
 from .tokens import BEARER_PREFIX as _TOKEN_PREFIX
 from .tokens import MAX_BEARER_BYTES
@@ -196,8 +197,8 @@ NOT_REFUSALS = frozenset(
 #: what an agent's process may ask, and the fields each operation takes (beyond ``v``, ``op``)
 CALLER_OPS: dict[str, frozenset[str]] = {
     "actions": frozenset(),
-    "call": frozenset({"action", "params", "target"}),
-    "submit": frozenset({"action", "params", "target"}),
+    "call": frozenset({"action", "params", "target", "related"}),
+    "submit": frozenset({"action", "params", "target", "related"}),
     "status": frozenset({"request_id"}),
     "run": frozenset({"request_id"}),
     "cancel": frozenset({"request_id"}),
@@ -213,6 +214,7 @@ RELAY_OPS: dict[str, frozenset[str]] = {
     ),
     "deny": frozenset({"request_id", "approver", "note"}),
     "pending": frozenset(),
+    **{op: fields | {"approver"} for op, fields in RECORDS_RELAY_OPS.items()},
     "audit": frozenset({"action", "caller", "outcome", "operation", "request_id", "tail"}),
     # the fleet stop (ADR-0047 decision 11): the person is the relay's to authenticate
     "fleet-stop": frozenset({"approver"}),
@@ -232,8 +234,8 @@ RUNNER_OPS: dict[str, frozenset[str]] = {
 }
 #: what a sandbox may ask: only calls made with a token (manifest 1.7 ``codemode.sandboxes``)
 SANDBOX_OPS: dict[str, frozenset[str]] = {
-    "token-call": frozenset({"action", "params", "target"}),
-    "token-submit": frozenset({"action", "params", "target"}),
+    "token-call": frozenset({"action", "params", "target", "related"}),
+    "token-submit": frozenset({"action", "params", "target", "related"}),
     "token-run": frozenset({"request_id"}),
 }
 _TABLES = {
@@ -265,6 +267,7 @@ _AUDIT_OPS = frozenset(
         "approvals-waiting",
         "fleet-stop",
         "fleet-start",
+        *RECORDS_RELAY_OPS,
     }
 )
 #: a transport refusal of a token op is audited as the operation it carries
@@ -783,10 +786,10 @@ def _caller_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, An
         action, params = body.get("action"), body.get("params", {})
         if not isinstance(action, str) or not action:
             raise _BadField("action is a non-empty string")
-        target = body.get("target")
+        kw = {"target": body.get("target"), "related": body.get("related")}
         if op == "call":
-            return {"result": svc.call(caller, action, params, target=target)}
-        rid = svc.submit(caller, action, params, target=target)
+            return {"result": svc.call(caller, action, params, **kw)}
+        rid = svc.submit(caller, action, params, **kw)
         waiting = svc.state.get_request(rid)["verdict"] == "needs-approval"
         return {"request_id": rid, "state": "pending", "awaiting_approval": waiting}
     rid = _rid(body)
@@ -835,7 +838,7 @@ def _sandbox_op(
     action, params = body.get("action"), body.get("params", {})
     if not isinstance(action, str) or not action:
         raise _BadField("action is a non-empty string")
-    kw = {"target": body.get("target"), "sandbox_id": sandbox}
+    kw = {"target": body.get("target"), "related": body.get("related"), "sandbox_id": sandbox}
     if op == "token-call":
         return svc.token_call(bearer, action, params, **kw)
     return svc.token_submit(bearer, action, params, **kw)
@@ -878,6 +881,9 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
         if not isinstance(tail, int) or isinstance(tail, bool) or not 0 <= tail <= MAX_AUDIT_TAIL:
             raise _BadField(f"tail is an integer from 0 to {MAX_AUDIT_TAIL}")
         return {"records": svc.audit_documents(limit=tail, **match)}
+    if op in RECORDS_RELAY_OPS:
+        given = {k: v for k, v in body.items() if k not in ("v", "op", "approver")}
+        return svc.records_relay(op, _approver(who, body), given)
     rid = _rid(body)
     approver = _approver(who, body)
     note = body.get("note")
@@ -1179,6 +1185,7 @@ class BrokerServer:
     def bind(self) -> None:
         """Create and bind the socket (listening); :meth:`serve_forever` or :meth:`start` next."""
         self._prepare()
+        self.service.hold_served_lock()
         self._server = _UnixServer(self)
         log.info("broker listening on %s (%d peers mapped)", self.path, len(self.peers))
 

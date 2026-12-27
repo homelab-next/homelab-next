@@ -87,6 +87,10 @@ def test_current_schema_is_additive_over_frozen_v1_0(path):
 
 # examples of a feature added after the 1.0 freeze (1.0 rightly refuses them)
 NEWER_THAN_1_0 = {
+    "note.hold.md": "records/note 1.5: type hold",
+    "note.recall.md": "records/note 1.5: type recall",
+    "note.recall-ack.md": "records/note 1.5: type recall-ack",
+    "note.deconfliction.md": "records/note 1.5: type deconfliction",
     "note.register-transition.md": "records/note 1.1: type register-transition",
     "note.strategy-transition.md": "records/note 1.3: type strategy-transition",
     "note.strategy-rfi.md": "records/note 1.3: type strategy-rfi",

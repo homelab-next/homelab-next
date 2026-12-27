@@ -2,7 +2,7 @@
 summary: Parsers are fuzzed, Go gets CodeQL, cross-language rules share vectors, allowlists grow only by label, security changes get a second model.
 summary_of: outline:sha256:8a785809a505b552
 build: partly
-build_done: 9
+build_done: 10
 build_total: 11
 ---
 # ADR-0048: Verification does not rest on one reviewer
@@ -471,7 +471,7 @@ the steps above; the status line above is unchanged.
 | 3 Event id vectors | Built: `conformance/fixtures/event_id_vectors.json` with refusals; `DeriveID` returns `(string, error)` and `events.New` returns `(Event, error)` (`orchestrator/internal/events/events.go`) |
 | 4 Schema validator and gateway vectors | Built: `orchestrator/internal/schematest`, `conformance/fixtures/gateway_config_vectors.json`, and both halves of `FuzzParseConfig` (`orchestrator/internal/gateway/fuzz_test.go`; the schema half 2026-12-27, judging an accepted config as version 1.0, since the reader serves any 1.x). The property found the reader taking an explicit `priority` or `max_context_tokens` of 0, which the schema refuses; fixed the same day |
 | 5 Go fuzz targets, first set | Built: `FuzzCheck`, `FuzzZones`, `FuzzDeriveID`, `FuzzSchemaSubset`, `FuzzJSONScan`, `FuzzSSE`, `FuzzParseConfig` |
-| 6 `safefs` and graph targets | Part: `safefs.FuzzOps`, `pathin.FuzzClipPath`, `trace.FuzzRunToken` and `trace.FuzzTraceparent` are built; `ClipPath` stands once, in `pathin`, and `safefs` and `pathscope` call it. The start-order graph is Python, so its target is a property test (`tests/recovery/test_order_properties.py`). The honeytoken target comes with the code it tests, which does not exist yet |
+| 6 `safefs` and graph targets | Built: `safefs.FuzzOps`, `pathin.FuzzClipPath`, `trace.FuzzRunToken`, `trace.FuzzTraceparent` and `gateway.FuzzHoneytokenScan`; `ClipPath` stands once, in `pathin`, and `safefs` and `pathscope` call it. The start-order graph is Python, so its target is a property test (`tests/recovery/test_order_properties.py`). |
 | 7 Fuzz CI | Built another way: one workflow, `.github/workflows/fuzz.yml` with `tools/fuzz_targets.py`, for pull requests and nights; it is not a required check |
 | 8 Python properties and containment | Built: Hypothesis in the `test` and `dev` extras, `tests/hypothesis_profiles.py`, the `test_*_properties.py` files, `homelabnext/_paths.py`, the `paths` rule of `tools/shared_helpers_lint.py` and `path_containment_vectors.json`. Open: the broker's `_inside` (`homelabnext/broker/service.py`), listed in `tools/shared_helpers.allow.yml` |
 | 9 CodeQL for Go and the SARIF gate | Built: `go` is in the matrix of `.github/workflows/codeql.yml`; `tools/sarif_gate.py` holds each analysis to `tools/codeql.baseline.json`. Making `analyze (go)` a required check is a ruleset setting outside this repository |

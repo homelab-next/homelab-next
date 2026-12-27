@@ -44,6 +44,7 @@ from test_approvals import (  # noqa: F401
 
 from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 from homelabnext.broker import modified_text_digest
+from tests import plain_broker_example
 
 UNKNOWN = (
     "No answer came back, so it is not known whether your decision arrived. "
@@ -270,7 +271,7 @@ def _real_broker(tmp_path, clock, registry, action="service.restart"):
 
     if not supported():
         pytest.skip("SO_PEERCRED: the broker socket authenticates peers on Linux only")
-    src, dst = ROOT / "examples" / "broker", tmp_path / "broker"
+    src, dst = plain_broker_example.directory(), tmp_path / "broker"
     shutil.copytree(src, dst)
     doc = yaml.safe_load((src / "manifest.yml").read_text())
     doc.update(dev_identity=False, approval_relays=[{"uid": os.getuid(), "issuer": "sso"}])

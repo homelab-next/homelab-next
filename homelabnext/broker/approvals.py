@@ -86,8 +86,10 @@ class _ApprovalsMixin:
             needs = rec["verdict"] == "needs-approval"
             state = self.approval_state(rid, rec["request"]) if needs else "not-required"
             req = rec["request"]
+            related = {"related": req["related"]} if "related" in req else {}
             out.append(
                 {
+                    **related,
                     "request_id": rid,
                     "action": req["action"],
                     "actor": req["actor"],
@@ -122,10 +124,14 @@ class _ApprovalsMixin:
             "approved",
             "approval_state",
         )
-        return [
-            {k: r[k] for k in fields}
+        rows = [
+            {k: r[k] for k in (*fields, "related") if k in r}
             for r in self._open_rows(lambda rec: rec["verdict"] == "needs-approval")
         ]
+        for row in rows:  # the person approving sees the note the request names
+            if "related" in row and self._records is not None:
+                row["record"] = self._record_facts(row["related"], row["request_id"])
+        return rows
 
     def approvals_waiting(self, viewer: str | None = None) -> list[dict[str, Any]]:
         """The requests waiting for an approver, for a caller that may only look (manifest 1.12
@@ -281,6 +287,9 @@ class _ApprovalsMixin:
                 approval_required=self._gate_held(rec),
             )["reason"]
             refused = None if refused == "approved" else refused
+            if refused is None:  # a held or unlinked request is not approved; a denial is free
+                act = self._action(req["action"])
+                self._refuse_by_records(who, req, op, act.spec if act else None)
         else:
             refused = approver_refusal(self._view(), req, doc["approver"])
         if refused:
@@ -374,6 +383,8 @@ class _ApprovalsMixin:
             "actor": request["actor"],
             "request_digest": request["digest"],
         }
+        if "related" in request:
+            data["related"] = request["related"]
         if link:
             data["link"] = link
         self._emit("homelabnext.decision.requested", data, rid, key=f"requested:{rid}")

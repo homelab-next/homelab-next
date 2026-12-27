@@ -113,6 +113,10 @@ class Records:
         fm = dict(note)
         if fm.get("type") == "completion-request":
             raise NoteError("type: use completion_request() for completion requests")
+        if fm.get("type") in ("hold", "recall", "recall-ack", "deconfliction"):
+            raise NoteError(f"type: a {fm['type']} is not filed through the inbox")
+        if "imported" in fm:
+            raise NoteError("imported: only the importer sets it")
         return self._submit(fm, body, slug, expect=None)
 
     def completion_request(
@@ -130,9 +134,13 @@ class Records:
         who = self._profile(agent) if agent is not None else self.agent
         self._bind({"requesting_agent": who})
         rel = [self._normalise_related(r) for r in related]
-        for r in rel:
-            if not (self.root / r).is_file():
-                raise NoteError(f"related: {r} does not exist in the approved lane")
+        root_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            why = _inbox.unapproved(root_fd, rel)
+        finally:
+            os.close(root_fd)
+        if why is not None:
+            raise NoteError(why)
         fm: dict[str, Any] = {
             "type": "completion-request",
             "title": title or (f"Done: {Path(rel[0]).stem}" if rel else "Done"),

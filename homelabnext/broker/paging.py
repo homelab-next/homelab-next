@@ -160,6 +160,8 @@ class _PagingMixin:
                 if len(ids) > _PAGE_IDS:
                     named += f" and {len(ids) - _PAGE_IDS} more"
                 body += f"; {len(ids)} requests await approval from {actor}: {named}"
+            if "related" in request and self._records is not None:
+                body += "\n" + self._record_facts(request["related"], rid)["said"]
             msg = Message(
                 key=key,
                 title=APPROVAL_TITLE,

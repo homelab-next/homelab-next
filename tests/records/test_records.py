@@ -17,6 +17,7 @@ from homelabnext.records import (
     validate_note,
 )
 from homelabnext.records.decider import Decider, init_tree
+from homelabnext.records.state import note_problems
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 1, 1, 9, 30, tzinfo=UTC)
@@ -348,9 +349,15 @@ def test_repo_schema_examples_validate_and_negatives_fail():
     assert ex and neg
     for f in ex:
         validate_note(parse_note(f.read_text())[0])
+        assert note_problems(parse_note(f.read_text())[0]) == []
     for f in neg:
+        if f.name.startswith("record_event"):
+            continue
+        fm = parse_note(f.read_text())[0]
+        if note_problems(fm):  # what the schema cannot say (the window of a ledger entry)
+            continue
         with pytest.raises(ValueError):
-            validate_note(parse_note(f.read_text())[0])
+            validate_note(fm)
 
 
 def test_bound_writer_stamps_its_identity_and_refuses_another(tree):

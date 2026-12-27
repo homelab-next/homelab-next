@@ -78,7 +78,7 @@ ACCESS_OPERATIONS = ("read", "cancel")
 DEFAULT_APPROVAL_TTL_S = 900
 #: what an approval binds; ``tlp`` (request 1.1) only when the request carries one, so a request
 #: without it keeps its digest
-_DIGEST_FIELDS = ("action", "actor", "target", "params", "tlp")
+_DIGEST_FIELDS = ("action", "actor", "target", "params", "tlp", "related")
 _SEP_RE = re.compile(r"[._\s]+")
 
 

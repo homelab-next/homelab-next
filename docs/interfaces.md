@@ -269,6 +269,10 @@ Decider.read(lane, name) -> Note   # the same safe load; a following approve/den
 #   two raced moves exactly one wins), then writes those bytes to a NEW file (mode 0640 less umask) in the
 #   destination lane and its sidecar, and only then removes the claimed entry; inbox/ and decided/ on one mount
 validate_note(note) / parse_note(text) / render_note(...)   # note schema: schemas/records/note.schema.json
+# homelabnext.records.state   (ADR-0044: state folded from notes and their events; writes nothing)
+read_tree(root) -> Tree ; fold(tree, now=, known_targets=None) -> Folded(records, problems, holds, blockers, active_recalls)
+Folded.may_proceed(name) -> reasons it may not (empty = it may) ; Folded.holds_on(target)
+note_problems(frontmatter) -> list[str]                      # what the note schema cannot say
 
 # homelabnext.decide
 load_spec(path) -> DecisionSpec ; Cascade(spec, tiers, scanner=None).decide(Item) -> Decision
@@ -517,12 +521,12 @@ change until its ADR is accepted):
 | `agent/report_result` | 1.3 | `schemas/agent/report_result.schema.json` | stable |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
-| `broker/audit` | 1.8 | `schemas/broker/audit.schema.json` | stable |
+| `broker/audit` | 1.9 | `schemas/broker/audit.schema.json` | stable |
 | `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
-| `broker/manifest` | 1.13 | `schemas/broker/manifest.schema.json` | stable |
-| `broker/request` | 1.2 | `schemas/broker/request.schema.json` | stable |
+| `broker/manifest` | 1.14 | `schemas/broker/manifest.schema.json` | stable |
+| `broker/request` | 1.3 | `schemas/broker/request.schema.json` | stable |
 | `broker/risk_policy` | 1.0 | `schemas/broker/risk_policy.schema.json` | draft |
 | `codemode/execution_request` | 1.0 | `schemas/codemode/execution_request.schema.json` | draft |
 | `codemode/execution_result` | 1.0 | `schemas/codemode/execution_result.schema.json` | draft |
@@ -595,7 +599,8 @@ change until its ADR is accepted):
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/cti-research-match` | 1.0 | `schemas/records/cti_research_match.schema.json` | stable |
-| `records/note` | 1.4 | `schemas/records/note.schema.json` | stable |
+| `records/note` | 1.5 | `schemas/records/note.schema.json` | stable |
+| `records/record_event` | 1.0 | `schemas/records/record_event.schema.json` | stable |
 | `registers/adr_index` | 1.0 | `schemas/registers/adr_index.schema.json` | draft |
 | `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |
 | `registers/cutover_revocation` | 1.0 | `schemas/registers/cutover_revocation.schema.json` | draft |

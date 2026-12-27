@@ -402,6 +402,8 @@ def _notes(r: Mapping[str, Any], f: Mapping[str, Any], texts: A.Texts) -> list[s
         (A.COMPACT_WORDS, texts.compact),
     )
     notes = [words for words, on in said if on]
+    if record := A.record_line(r):
+        notes.append(record)
     if cut := A._cut_words(f):
         notes.append(re.sub(r"<[^>]*>", "", cut))
     raw = r.get("params")

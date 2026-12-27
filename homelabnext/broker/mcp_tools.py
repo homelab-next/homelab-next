@@ -73,6 +73,23 @@ def _result(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=repr)
 
 
+#: added to broker_call and broker_submit where an action of the caller's needs an approved record
+RELATED_TEXT = (
+    "related is the file name of the approved records note the request carries out: an action "
+    "whose row in broker_actions has requires.approved_record is refused without it."
+)
+
+
+def _names_records(client: BrokerClient) -> bool:
+    """Whether an action of this caller's needs an approved record now.  A broker that cannot be
+    asked gets the tools as they are without the lifecycle."""
+    try:
+        rows = client.actions().get("actions", [])
+    except (BrokerError, OSError):
+        return False
+    return any((row.get("requires") or {}).get("approved_record") for row in rows)
+
+
 def build_server(client: BrokerClient) -> Any:
     """An SDK server exposing exactly :data:`TOOLS`, each one request through ``client``."""
     from homelabnext.mcp.server import hints, new_server, register, tool_error
@@ -99,17 +116,36 @@ def build_server(client: BrokerClient) -> Any:
     def broker_actions() -> str:
         return run(client.actions)
 
-    @tool
-    def broker_call(
-        action: str, params: dict[str, Any] | None = None, target: str | None = None
-    ) -> str:
-        return run(lambda: client.call(action, params, target=target))
+    if _names_records(client):
 
-    @tool
-    def broker_submit(
-        action: str, params: dict[str, Any] | None = None, target: str | None = None
-    ) -> str:
-        return run(lambda: client.submit(action, params, target=target))
+        def linked(name: str, send: Callable[..., Any]):
+            def fn(
+                action: str,
+                params: dict[str, Any] | None = None,
+                target: str | None = None,
+                related: str | None = None,
+            ) -> str:
+                return run(lambda: send(action, params, target=target, related=related))
+
+            fn.__name__ = name
+            ann = hints(read_only=False, destructive=name in _DESTRUCTIVE, idempotent=False)
+            return register(server, f"{TOOLS[name]} {RELATED_TEXT}", ann)(fn)
+
+        linked("broker_call", client.call)
+        linked("broker_submit", client.submit)
+    else:
+
+        @tool
+        def broker_call(
+            action: str, params: dict[str, Any] | None = None, target: str | None = None
+        ) -> str:
+            return run(lambda: client.call(action, params, target=target))
+
+        @tool
+        def broker_submit(
+            action: str, params: dict[str, Any] | None = None, target: str | None = None
+        ) -> str:
+            return run(lambda: client.submit(action, params, target=target))
 
     @tool
     def broker_status(request_id: str) -> str:
