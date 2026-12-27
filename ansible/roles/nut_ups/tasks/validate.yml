@@ -10,6 +10,7 @@
       - nut_ups_productid is match('^[0-9a-f]{4}\Z')
       - nut_ups_description is match('^[A-Za-z0-9 ._()/-]*\Z')
       - nut_ups_shutdown_charge_percent | int >= 0 and nut_ups_shutdown_charge_percent | int <= 90
+      - nut_ups_ignorelb_charge_percent | int >= 0 and nut_ups_ignorelb_charge_percent | int <= 90
       - nut_ups_shutdown_cmd is match("^[A-Za-z0-9 /._:+'-]+\Z")
       - nut_ups_cut_power is boolean
       - nut_ups_metrics_only | default(false) is boolean

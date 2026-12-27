@@ -46,10 +46,10 @@ def test_each_control_fails_for_its_own_reason(capsys, criterion, fixture, why):
 def test_good_files_pass_and_missing_ones_could_not_be_measured(tmp_path, capsys):
     good = tmp_path / "good"
     shutil.copytree(FIXTURES / "ups-stale-plan", good)
-    plan = json.loads((good / "ups-plan.json").read_text())
+    plan = json.loads((good / "plan.json").read_text())
     hosts = plan["ups"][0]["hosts"]
     hosts[0], hosts[1] = hosts[1], hosts[0]
-    (good / "ups-plan.json").write_text(json.dumps(plan))
+    (good / "plan.json").write_text(json.dumps(plan))
     for criterion in ("power", "plan"):
         assert CHECK.main(["--criterion", criterion, "--fixture", str(good)]) == 0, (
             capsys.readouterr()
@@ -59,7 +59,25 @@ def test_good_files_pass_and_missing_ones_could_not_be_measured(tmp_path, capsys
 
 
 def test_a_plan_that_does_not_stop_the_fleet_first_is_named():
-    plan = json.loads((FIXTURES / "ups-stale-plan" / "ups-plan.json").read_text())
+    plan = json.loads((FIXTURES / "ups-stale-plan" / "plan.json").read_text())
     main = next(e for e in plan["ups"][0]["hosts"] if e["host"] == "main-1")
     main["steps"].insert(1, main["steps"].pop(0))
     assert CHECK.stop_files_first(plan) == ["main-1: its plan does not create the stop files first"]
+
+
+def test_a_stop_point_nothing_declares_any_more_fails(tmp_path, capsys):
+    good = tmp_path / "good"
+    shutil.copytree(FIXTURES / "ups-stale-plan", good)
+    plan = json.loads((good / "plan.json").read_text())
+    hosts = plan["ups"][0]["hosts"]
+    hosts[0], hosts[1] = hosts[1], hosts[0]
+    (good / "plan.json").write_text(json.dumps(plan))
+    (good / "stop-points").unlink()
+    assert CHECK.main(["--criterion", "plan", "--fixture", str(good)]) == 1
+    assert "is not the plan of these files" in capsys.readouterr().out
+
+
+def test_the_check_judges_the_file_the_runner_reads():
+    role = ROOT / "modules" / "ups" / "roles" / "ups_shutdown" / "vars" / "main.yml"
+    assert 'ups_shutdown_plan_file: "{{ ups_shutdown_config_dir }}/plan.json"' in role.read_text()
+    assert 'default=config / "plan.json"' in Path(CHECK.__file__).read_text()

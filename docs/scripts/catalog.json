@@ -4263,9 +4263,10 @@
         "--site",
         "--guests",
         "--registry",
+        "--stop-points",
         "--plan"
       ],
-      "inputs": "site.yml, the guest directory, services.yml and ups-plan.json",
+      "inputs": "site.yml, the guest directory, services.yml, stop-points and plan.json",
       "invariant": [
         "ups/power-declared",
         "ups/shutdown-plan-current"

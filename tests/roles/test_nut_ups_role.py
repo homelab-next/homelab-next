@@ -257,3 +257,17 @@ def test_serving_without_tls_or_a_reference_is_refused(tmp_path, bad):
     r = run_role(tmp_path, "nut_ups", "config", _vars(tmp_path, **{**SERVING, **bad}), env=HOST_A)
     assert r.returncode != 0
     assert not (tmp_path / "nut/upsd.conf").exists()
+
+
+def test_ignorelb_is_off_unless_asked(tmp_path):
+    v = _vars(tmp_path, nut_ups_ignorelb_charge_percent=30)
+    r = run_role(tmp_path, "nut_ups", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (
+        (tmp_path / "nut/ups.conf")
+        .read_text()
+        .endswith(
+            '  desc = "UPS attached by USB"\n  ignorelb\n'
+            "  override.battery.charge.low = 30\n  override.battery.runtime.low = 0\n"
+        )
+    )

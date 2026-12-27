@@ -60,9 +60,10 @@ def test_enabled_it_installs_a_dry_run(tmp_path):
     assert oct((d / "upsd-password").stat().st_mode & 0o777) == "0o600"
     assert "fake-password" not in r.stdout
     unit = (tmp_path / "units/hnx-ups-shutdown.service").read_text()
+    assert "Before=pve-guests.service" in unit
     assert ": dry run" in unit and "ProtectSystem=strict" in unit
     assert "recovery ups run --config" in unit
-    assert "systemctl enable hnx-ups-shutdown.service" in calls(tmp_path)
+    assert "systemctl enable --now hnx-ups-shutdown.service" in calls(tmp_path)
 
 
 def test_a_host_the_plan_does_not_name_is_refused(tmp_path):
@@ -70,3 +71,22 @@ def test_a_host_the_plan_does_not_name_is_refused(tmp_path):
     r = run_role(tmp_path, str(ROLE), "main", v, env=SECRET)
     assert r.returncode != 0 and "is in no UPS plan" in r.stdout
     assert not (tmp_path / "units/hnx-ups-shutdown.service").exists()
+
+
+def test_switched_off_it_disarms_the_runner_it_installed(tmp_path):
+    v = _vars(tmp_path)
+    r = run_role(tmp_path, str(ROLE), "main", v, env=SECRET)
+    assert r.returncode == 0, r.stdout + r.stderr
+    v["ups_shutdown_systemctl_cli"] = logging_fake(tmp_path, "systemctl", "enabled\n")
+    r = run_role(tmp_path, str(ROLE), "main", {**v, "ups_shutdown_enabled": False})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls(tmp_path)[-1] == "systemctl disable --now hnx-ups-shutdown.service"
+    assert (tmp_path / "etc/ups/plan.json").exists()
+
+
+def test_switched_off_it_leaves_a_unit_it_did_not_write(tmp_path):
+    v = _vars(tmp_path, ups_shutdown_enabled=False)
+    (tmp_path / "units/hnx-ups-shutdown.service").write_text("[Unit]\n")
+    r = run_role(tmp_path, str(ROLE), "main", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls(tmp_path) == []

@@ -15,6 +15,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_ignorelb_charge_percent:
+        type: int
+        description: "Ignore the unit's LB flag and call the battery low under this charge percent (0: off)."
+        default: 0
       nut_ups_listen_addresses:
         type: list
         elements: str
@@ -140,6 +144,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_ignorelb_charge_percent:
+        type: int
+        description: "Ignore the unit's LB flag and call the battery low under this charge percent (0: off)."
+        default: 0
       nut_ups_listen_addresses:
         type: list
         elements: str
@@ -257,6 +265,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_ignorelb_charge_percent:
+        type: int
+        description: "Ignore the unit's LB flag and call the battery low under this charge percent (0: off)."
+        default: 0
       nut_ups_listen_addresses:
         type: list
         elements: str
@@ -374,6 +386,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_ignorelb_charge_percent:
+        type: int
+        description: "Ignore the unit's LB flag and call the battery low under this charge percent (0: off)."
+        default: 0
       nut_ups_listen_addresses:
         type: list
         elements: str
@@ -491,6 +507,10 @@ argument_specs:
         type: str
         description: "The UPS's name in ups.conf and the MONITOR line."
         default: "ups"
+      nut_ups_ignorelb_charge_percent:
+        type: int
+        description: "Ignore the unit's LB flag and call the battery low under this charge percent (0: off)."
+        default: 0
       nut_ups_listen_addresses:
         type: list
         elements: str

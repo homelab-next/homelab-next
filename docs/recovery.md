@@ -59,7 +59,7 @@ default, and switched on it is a dry run ([module ups](../modules/ups/README.md)
 
 ```sh
 hnx recovery ups plan --registry services.yml --guests guests --site site.yml \
-  --monitor ups-a=host-a --out ups-plan.json
+  --monitor ups-a=host-a --out plan.json
 ```
 
 **Order.** Hosts stop in reverse start order: what starts first stops last. Hosts that start
@@ -77,26 +77,35 @@ machine on a UPS that is not read through NUT, and a machine fed by two UPSes.
 | Trigger | Default |
 |---|---|
 | on battery this long | 600 s |
-| `battery.runtime` below this, only while the number moves | 300 s |
-| low battery (`LB`), or the monitor's forced shutdown (`FSD`) | |
+| `battery.runtime` below this, only when the number counts down | 300 s |
+| low battery (`LB`), unless the reported charge is above its low mark (30 when none) | |
+| the monitor's forced shutdown (`FSD`) | |
 
-Some units report a fixed nominal runtime while the battery lasts much longer. A number that
-has not moved on battery within the last 24 polls, or is the one read on line, is not used:
-the log says so, and the other two triggers hold. A missing value is unknown, not zero.
+Some units report a fixed nominal runtime while the battery lasts much longer, and raise `LB`
+from it. A runtime that has not counted down twice on battery (the step away from the on-line
+value not counted) is not used, and `LB` with a high charge is not either; the log says so. A
+missing value is unknown, not zero. During a self-test (`CAL`, `TEST`) only `FSD` counts.
 
-A poll that fails is not a trigger and changes nothing that was counted. So a host that loses
-upsd during an outage, before two polls held, does not shut down by itself: keep the network
-and the monitoring host on the UPS. A return to line power stops a shutdown under way at the
-next step and says what was done.
+The monitoring host's own `upsmon` still acts on `LB`. A unit with a fixed runtime needs NUT's
+own `ignorelb` with a charge limit there: [role nut_ups](../ansible/roles/nut_ups/README.md),
+`nut_ups_ignorelb_charge_percent`.
 
-**After power returns**, the operator removes each stop file by hand, as root (`hnx recovery
-ups plan` lists them), and starts the fleet. Nothing removes a stop file or starts the fleet
-by itself. Guests start in the start order below, behind each guest's `on_boot`.
+A poll that fails is not a trigger. Once on battery has been read twice, the time on battery
+goes on counting while upsd cannot be read. A host that loses upsd before that does not shut
+down by itself: keep the network and the monitoring host on the UPS. A return to line power
+stops a shutdown under way at the next step and says what was done.
+
+**After power returns.** A host that was halted while the UPS never dropped its output does not
+come back by itself: power each one on. The stop files keep the agents stopped until a person
+removes each by hand, as root (`hnx recovery ups plan` lists them), and starts the fleet.
+Nothing removes a stop file or starts the fleet by itself. Guests start in the start order
+below, behind each guest's `on_boot`.
 
 **Limits.** `nut_ups`'s own monitor on the monitoring host still shuts that host down on low
 battery, as before and without the runner's order; its guests' stop files may not be written
-first. A dry run on real hardware is the only proof that a unit's readings are what the
-triggers expect; this has not been run on one.
+first. The order of the runner's unit before the guests' unit (`pve-guests.service`,
+`libvirt-guests.service`) has not been tried on a real host. A dry run on real hardware is the
+only proof that a unit's readings are what the triggers expect; this has not been run on one.
 
 ## The start order
 

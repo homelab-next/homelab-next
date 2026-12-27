@@ -8,15 +8,21 @@ would do and builds nothing that could stop the machine.
 Triggers, each of which must hold on two polls, and none of which counts while on line:
 
 * on battery for ``on_battery_s``;
-* ``battery.runtime`` under ``runtime_below_s``, **if the number is evidence**: it has moved
-  while on battery, within the last ``stale_polls`` polls, and is not what it read on line.
-  Some units report a fixed nominal number while the battery lasts hours.  Such a number is
-  said in the log and ignored; the other triggers still hold;
-* the low-battery flag (``LB``), or the monitor's forced shutdown (``FSD``).
+* ``battery.runtime`` under ``runtime_below_s``, **if the number is evidence**: on battery it
+  has counted down twice (the step away from the value read on line is not one of them), has
+  moved within the last ``stale_polls`` polls and is not what it read on line;
+* the low-battery flag (``LB``), **unless the charge contradicts it**: a reported
+  ``battery.charge`` above ``battery.charge.low`` (30 when the unit names none);
+* the monitor's forced shutdown (``FSD``).
+
+Some units report a fixed nominal runtime while the battery lasts much longer, and raise ``LB``
+from it.  What is not evidence is said in the log once.  During a self-test (``CAL``, ``TEST``)
+only ``FSD`` counts.
 
 A missing variable is unknown, never zero.  A poll that fails or cannot be read is not a
-trigger and changes nothing: what was counted stays counted, and it is logged.  One readable
-on-line reading clears the counts and stops a shutdown under way, saying what was already done.
+trigger, with one exception: once on battery has been read on two polls, the time on battery
+goes on counting while upsd cannot be read.  One readable on-line reading clears the counts and
+stops a shutdown under way, saying what was already done.
 """
 
 from __future__ import annotations
@@ -41,6 +47,18 @@ from . import ups_plan
 
 #: polls in a row a trigger must hold
 CONFIRM = 2
+#: the charge under which ``LB`` is believed when the unit names no ``battery.charge.low``
+CHARGE_LOW = 30
+_TOO_LONG = "on battery too long"
+BACK = (
+    "Stop files, if any were created, keep the agents stopped until a person removes them. A "
+    "host that halted while the UPS never dropped its output does not come back by itself: "
+    "power it on."
+)
+
+
+class LoginRefused(Exception):
+    """upsd will not let this user log in: a set-up fault, never a quiet "unreadable"."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,6 +77,28 @@ class Reading:
     on_battery: bool
     flags: frozenset[str]
     runtime: float | None  # None: the UPS does not say
+    charge: float | None = None
+    charge_low: float | None = None
+
+    @property
+    def testing(self) -> bool:
+        return bool(self.flags & {"CAL", "TEST"})
+
+    @property
+    def low_battery(self) -> bool:
+        """``LB`` that the reported charge does not contradict."""
+        if "LB" not in self.flags or self.testing:
+            return False
+        low = CHARGE_LOW if self.charge_low is None else self.charge_low
+        return self.charge is None or self.charge <= low
+
+
+def _number(var: Mapping[str, str], key: str) -> float | None:
+    try:
+        value = float(var[key])
+    except (KeyError, ValueError):
+        return None
+    return value if 0 <= value < float("inf") else None
 
 
 def reading(var: Mapping[str, str]) -> Reading | None:
@@ -67,13 +107,13 @@ def reading(var: Mapping[str, str]) -> Reading | None:
     flags = frozenset(f.upper() for f in (var.get("ups.status") or "").split())
     if "OL" not in flags and "OB" not in flags:
         return None
-    try:
-        runtime: float | None = float(var["battery.runtime"])
-    except (KeyError, ValueError):
-        runtime = None
-    if runtime is not None and not 0 <= runtime < float("inf"):
-        runtime = None
-    return Reading("OL" not in flags, flags, runtime)
+    return Reading(
+        "OL" not in flags,
+        flags,
+        _number(var, "battery.runtime"),
+        _number(var, "battery.charge"),
+        _number(var, "battery.charge.low"),
+    )
 
 
 class Watch:
@@ -88,36 +128,52 @@ class Watch:
 
     def _clear(self) -> None:
         self.since: float | None = None
+        #: readable on-battery polls since then
+        self.seen = 0
         self.counts: dict[str, int] = {}
-        self._runtime: float | None = None
-        self._moved = False
-        self._same = 0
-        self._said = False
         self.low_battery = False
+        self._said: set[str] = set()
+        self._forget_runtime()
+
+    def _forget_runtime(self) -> None:
+        self._runtime: float | None = None
+        self._drops = 0
+        self._same = 0
+
+    def _once(self, what: str, line: str) -> None:
+        if what not in self._said:
+            self._said.add(what)
+            self.log(line)
 
     def poll(self, r: Reading | None, now: float) -> str | None:
         if r is None:
-            self.failed += 1
-            if self.failed == 1 or self.failed % 12 == 0:
-                self.log(
-                    f"the UPS could not be read ({self.failed} polls): nothing is counted from "
-                    "it and nothing counted is dropped"
-                )
-            return None
+            return self._unread(now)
         self.failed = 0
         if not r.on_battery:
             if self.since is not None:
-                self.log("line power is back: the counts start again")
+                self.log(f"line power is back: the counts start again. {BACK}")
             self._clear()
             self.line_runtime = r.runtime
             return None
-        if self.since is None:
-            self.since = now
-            self.log("on battery")
-        self.low_battery = "LB" in r.flags
+        self.low_battery = r.low_battery
+        if r.testing:
+            self.since, self.seen = None, 0
+            self._forget_runtime()
+            self._once("test", "self-test: only the monitor's forced shutdown counts")
+        else:
+            if self.since is None:
+                self.since = now
+                self.log("on battery")
+            self.seen += 1
+            if "LB" in r.flags and not r.low_battery:
+                self._once(
+                    "lb",
+                    f"LB with battery.charge {r.charge:g} above its low mark: not evidence; "
+                    "waiting on the time on battery",
+                )
         held = {
-            "on battery too long": now - self.since >= self.s.on_battery_s,
-            "runtime below the threshold": self._runtime_low(r.runtime),
+            _TOO_LONG: self.since is not None and now - self.since >= self.s.on_battery_s,
+            "runtime below the threshold": not r.testing and self._runtime_low(r.runtime),
             "low battery": self.low_battery,
             "forced shutdown from the monitor": "FSD" in r.flags,
         }
@@ -125,21 +181,34 @@ class Watch:
             self.counts[why] = self.counts.get(why, 0) + 1 if holds else 0
         return next((why for why in held if self.counts[why] >= CONFIRM), None)
 
+    def _unread(self, now: float) -> str | None:
+        self.failed += 1
+        running = self.since is not None and self.seen >= CONFIRM
+        if self.failed == 1 or self.failed % 12 == 0:
+            clock = "the time on battery goes on" if running else "nothing is counted from it"
+            self.log(f"the UPS could not be read ({self.failed} polls): {clock}")
+        if not running or now - self.since < self.s.on_battery_s:
+            return None
+        self.counts[_TOO_LONG] = self.counts.get(_TOO_LONG, 0) + 1
+        return _TOO_LONG if self.counts[_TOO_LONG] >= CONFIRM else None
+
     def _runtime_low(self, value: float | None) -> bool:
         if value is None:
             return False
         if self._runtime is not None and value != self._runtime:
-            self._moved, self._same = True, 0
+            if value < self._runtime and self._runtime != self.line_runtime:
+                self._drops += 1
+            self._same = 0
         else:
             self._same += 1
         self._runtime = value
-        live = self._moved and self._same < self.s.stale_polls and value != self.line_runtime
+        live = self._drops >= 2 and self._same < self.s.stale_polls and value != self.line_runtime
         low = value < self.s.runtime_below_s
-        if not live and not self._said and (low or self._same >= self.s.stale_polls):
-            self._said = True
-            self.log(
-                f"battery.runtime {value:g} has not moved on battery: not evidence; waiting on "
-                "the time on battery and the low-battery flag"
+        if not live and (low or self._same >= self.s.stale_polls):
+            self._once(
+                "runtime",
+                f"battery.runtime {value:g} has not counted down on battery: not evidence; "
+                "waiting on the time on battery and the low-battery flag",
             )
         return live and low
 
@@ -214,23 +283,30 @@ class Runner:
     def run(self) -> int:
         while True:
             outcome = self.step_once()
-            if outcome == "done" and self.commands:
-                return 0
             if outcome == "failed":
                 return 1
+            if outcome == "done" and self.commands and self._halts():
+                # the host is going down: stay logged in until systemd stops this unit, after
+                # the guests, so the monitor goes on waiting for this host
+                while True:
+                    self.read()
+                    self.sleep(self.s.poll_s)
             if outcome == "done":
-                self.log("dry run complete: watching again once line power returns")
+                self.log("done: watching again once line power returns")
                 while (r := self.read()) is None or r.on_battery:
                     self.sleep(self.s.poll_s)
                 self.watch.poll(r, self.clock())
             self.sleep(self.s.poll_s)
+
+    def _halts(self) -> bool:
+        return any(step["do"] == "self" for step in self.entry["steps"])
 
     def _power_back(self) -> bool:
         r = self.read()
         if r is None:
             return False  # not readable is not line power
         if r.on_battery:
-            self.watch.low_battery = "LB" in r.flags
+            self.watch.low_battery = r.low_battery
             return False
         self.watch.poll(r, self.clock())
         return True
@@ -301,8 +377,8 @@ class Runner:
     def _abort(self, done: list[str], left: str) -> str:
         self.log(
             "line power is back: stopped. Already done: "
-            f"{'; '.join(done) or 'nothing'}. Not done: {left}. Stop files stay until the "
-            "operator removes them, and nothing is started again by itself."
+            f"{'; '.join(done) or 'nothing'}. Not done: {left}. {BACK} Nothing is started "
+            "again by itself."
         )
         return "aborted"
 
@@ -328,6 +404,19 @@ class UpsdLink:
         self.ups, self.user, self.password = ups, user, password
         self.login, self.ca_file, self.timeout = login, ca_file, timeout
         self._session: nut.NutSession | None = None
+        self._logged_in = False
+
+    def _log_in(self, session: nut.NutSession) -> None:
+        try:
+            reply = session.command("LOGIN", self.ups)
+        except nut.NutError as exc:
+            reply = [exc.code]
+        if reply != ["OK"]:
+            raise LoginRefused(
+                f"upsd {self.host} refuses the login of {self.user!r} to {self.ups!r} "
+                f"({' '.join(reply)}): the monitor cannot wait for this host"
+            )
+        self._logged_in = True
 
     def _open(self) -> nut.NutSession:
         if self._session is None:
@@ -340,8 +429,8 @@ class UpsdLink:
                     context.minimum_version = ssl.TLSVersion.TLSv1_2
                     session.starttls(context)
                 session.login(self.user, self.password)
-                if self.login and session.command("LOGIN", self.ups) != ["OK"]:
-                    raise MappingError("upsd: LOGIN was not accepted")
+                if self.login:
+                    self._log_in(session)
             except BaseException:
                 session.close()
                 raise
@@ -352,6 +441,14 @@ class UpsdLink:
     def _ask(self, ask: Callable[[nut.NutSession], Any]) -> Any:
         try:
             return ask(self._open())
+        except LoginRefused as exc:
+            # before any login it is a set-up fault and ends the runner; later, mid-outage,
+            # the runner must not die on it
+            if not self._logged_in:
+                raise
+            _log(str(exc))
+            self.close()
+            return None
         except (OSError, ValueError, MappingError, nut.NutError, TimeoutError):
             self.close()
             return None
@@ -450,15 +547,20 @@ def main(argv: list[str]) -> int:
             ups["nut_name"],
             doc["user"],
             password,
-            login=entry["role"] == "secondary" and not a.check,
+            login=entry["role"] == "secondary",
             ca_file=doc.get("ca_file"),
         )
     except (ups_plan.PlanError, SecretFileError, OSError, ValueError, KeyError) as exc:
         print(f"hnx recovery ups run: {exc}", file=sys.stderr)
         return 2
     if a.check:
-        r = link.read()
-        link.close()
+        try:
+            r = link.read()
+        except LoginRefused as exc:
+            print(f"hnx recovery ups run: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            link.close()
         _log(f"{doc['host']}: {entry['role']} on {ups['id']}; UPS readable: {r is not None}")
         return 0 if r is not None else 1
     commands = commands_for(doc)
@@ -471,7 +573,7 @@ def main(argv: list[str]) -> int:
     )
     try:
         return runner.run()
-    except ups_plan.PlanError as exc:
+    except (ups_plan.PlanError, LoginRefused) as exc:
         print(f"hnx recovery ups run: {exc}", file=sys.stderr)
         return 2
     finally:

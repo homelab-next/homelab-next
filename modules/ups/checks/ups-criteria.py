@@ -7,19 +7,20 @@
 #   owner: platform
 #   trigger: [manual]
 #   invariant: [ups/power-declared, ups/shutdown-plan-current]
-#   inputs: site.yml, the guest directory, services.yml and ups-plan.json
+#   inputs: site.yml, the guest directory, services.yml, stop-points and plan.json
 #   outputs: one line per finding
 #   fixture_arg: --fixture
-#   input_args: [--site, --guests, --registry, --plan]
+#   input_args: [--site, --guests, --registry, --stop-points, --plan]
 #   exit:
 #     "0": the criterion holds
 #     "1": it does not
 #     "100": could not measure (a file is missing or cannot be read)
 """The ups module's two criteria (ADR-0042 decisions 4 and 9).  It runs no command of the plan.
 
-The plan is made again from the files, with the monitors (and the stop points) the installed plan
-names, and compared.  ``--fixture DIR`` reads ``site.yml``, ``guests/``, ``services.yml`` and
-``ups-plan.json`` from a directory.
+The plan is made again from the files and compared: the monitors are those the installed plan
+names; the stop points are the registry's and those of ``stop-points`` (one ``MACHINE=PATH`` a
+line, what was given with ``--stop-point``).  ``--fixture DIR`` reads ``site.yml``, ``guests/``,
+``services.yml``, ``stop-points`` and ``plan.json`` from a directory.
 """
 
 from __future__ import annotations
@@ -89,13 +90,8 @@ def plan_findings(a: argparse.Namespace) -> list[str]:
         selection=None,
         modules=[],
         monitor=[f"{u['id']}={u['monitor']}" for u in held["ups"]],
-        stop_point=sorted(
-            {
-                f"{e['host']}={path}"
-                for u in held["ups"]
-                for e in (*u["hosts"], *u["stop_only"])
-                for path in e["steps"][0]["paths"]
-            }
+        stop_point=(
+            a.stop_points.read_text(encoding="utf-8").split() if a.stop_points.exists() else []
         ),
     )
     try:
@@ -114,16 +110,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--site", default=config / "site.yml", type=Path)
     ap.add_argument("--guests", default=config / "guests", type=Path)
     ap.add_argument("--registry", default=config / "services.yml", type=Path)
-    ap.add_argument("--plan", default=config / "ups-plan.json", type=Path)
+    ap.add_argument("--plan", default=config / "plan.json", type=Path)
+    ap.add_argument("--stop-points", default=config / "stop-points", type=Path)
     ap.add_argument("--fixture", type=Path, help="a directory to judge instead of the lab's files")
     a = ap.parse_args(argv)
     if a.fixture:
         a.site, a.guests = a.fixture / "site.yml", a.fixture / "guests"
-        a.registry, a.plan = a.fixture / "services.yml", a.fixture / "ups-plan.json"
+        a.registry, a.plan = a.fixture / "services.yml", a.fixture / "plan.json"
+        a.stop_points = a.fixture / "stop-points"
     try:
-        findings = (
-            power_findings(a.site, a.guests) if a.criterion == "power" else plan_findings(a)
-        )
+        findings = power_findings(a.site, a.guests) if a.criterion == "power" else plan_findings(a)
     except Exception as exc:  # a crash would exit 1 and read as the check's verdict
         print(f"ups-criteria: could not measure: {type(exc).__name__}: {exc}", file=sys.stderr)
         return COULD_NOT_MEASURE

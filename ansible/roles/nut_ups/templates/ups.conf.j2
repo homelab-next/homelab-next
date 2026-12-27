@@ -7,3 +7,8 @@ maxretry = 3
   vendorid = {{ nut_ups_vendorid }}
   productid = {{ nut_ups_productid }}
   desc = "{{ nut_ups_description }}"
+{% if nut_ups_ignorelb_charge_percent | default(0) | int > 0 %}
+  ignorelb
+  override.battery.charge.low = {{ nut_ups_ignorelb_charge_percent | int }}
+  override.battery.runtime.low = 0
+{% endif %}

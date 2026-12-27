@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         "       hnx recovery ups plan --registry services.yml --guests DIR --site site.yml "
         "--monitor UPS=HOST [--stop-point MACHINE=PATH] [--selection modules.yml --modules DIR] "
-        "[--json] [--out ups-plan.json [--check]]\n"
+        "[--json] [--out plan.json [--check]]\n"
         "       hnx recovery ups run --config ups-runner.json [--check]",
         file=sys.stdout if help_asked else sys.stderr,
     )

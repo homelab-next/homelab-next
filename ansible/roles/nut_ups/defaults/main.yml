@@ -43,6 +43,9 @@ nut_ups_last_run_group: root
 # configuration, no monitor, no driver, no forced shutdown (the floor is forced to 0). The USB ids are still required
 # (validated, unused): pass the UPS's real ones. The UPS must already answer `upsc <nut_ups_name>@localhost`.
 nut_ups_metrics_only: false
+# For a unit that reports a fixed runtime and raises LB from it: NUT ignores the unit's own LB flag and
+# calls the battery low under this charge percent only (ups.conf ignorelb). 0: off, ups.conf unchanged.
+nut_ups_ignorelb_charge_percent: 0
 # Serving other hosts (module ups, ADR-0042 decision 9). Off: nothing below changes a rendered file.
 # Extra addresses upsd listens on; TLS and at least one remote user are then required.
 nut_ups_listen_addresses: []

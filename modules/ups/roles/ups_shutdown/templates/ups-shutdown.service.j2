@@ -4,6 +4,9 @@
 Description=This host's part of the UPS shutdown plan (ADR-0042){{ '' if ups_shutdown_act | bool else ': dry run' }}
 After=network-online.target
 Wants=network-online.target
+# started before the guests' units, so stopped after them at shutdown: the host stays logged in to upsd
+# (and the monitor keeps waiting) until the guests are down
+Before=pve-guests.service libvirt-guests.service
 
 [Service]
 Type=simple
