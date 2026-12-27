@@ -84,6 +84,7 @@ from homelabnext._http import is_loopback
 from homelabnext.edge_identity import IDENTITY_HEADERS
 
 from . import appshell, webapp
+from .agents import boardpage
 from .release import ReleaseError
 from .render import render_html, style_hash
 from .tls import CONNECTION_DEADLINE_S, HANDSHAKE_TIMEOUT_S, TLSSettings
@@ -807,7 +808,11 @@ def make_server(
                 if decision is None or not decision.allowed:
                     plain = 403, "text/plain; charset=utf-8", b"forbidden: private view\n"
                     return appshell.refused(route) or plain
-                if agents is not None and (hit := agents.board.handle(route, query)):
+                # an AgentSite has a board; the stand-in of a hub without an activity store has none
+                board = getattr(agents, "board", None)
+                if board is not None and (
+                    hit := boardpage.handle(route) or board.handle(route, query)
+                ):
                     if agents.access_log is not None:  # polled: one line an hour
                         agents.access_log.append_throttled(decision.user or "", "board")
                     return hit

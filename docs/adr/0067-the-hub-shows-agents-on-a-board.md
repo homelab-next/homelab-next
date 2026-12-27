@@ -1,8 +1,8 @@
 ---
 summary: The hub draws every agent on one view-only board, a page with a packaged script fed by the activity store; the sender says the engine; starting runs is out.
 summary_of: outline:sha256:13568b644a319f5c
-build: partly
-build_done: 2
+build: built
+build_done: 3
 build_total: 3
 ---
 # ADR-0067: The hub shows agents on a board
@@ -68,7 +68,7 @@ does its thinking, and the difference between two subagents of one type.
 |---|---|
 | 1. The fields (`engine`, `workflow`) and the hook's subagent sessions | Built |
 | 2. The data routes | Built |
-| 3. The page | Not built |
+| 3. The page | Built |
 
 ## Consequences
 

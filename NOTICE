@@ -27,6 +27,12 @@ Third-party material
   and the tests are this project's). homelabnext/agent_audit/adapter.py is adapted from its
   apps/orchestrator/core/audit/external.py under the same terms.
 
+- homelabnext/status/agents/static/board/ is a changed copy of the page of wave-viewer, part of
+  wave-factory (https://github.com/georgwinter89-cloud/wave-factory, crates/wave-viewer/web,
+  commit cd251b9), Copyright (c) 2026 The Wave Factory contributors, licensed under MIT or
+  Apache-2.0 (both texts and the list of changes are in that folder). Its app/fonts/ holds cut-down
+  DejaVu fonts under the DejaVu Fonts License (app/fonts/LICENSE-DejaVu.txt).
+
 Separately run software (ADR-0011 decision 4)
 ---------------------------------------------
 Nothing below is distributed with this product; each runs as its own process or service.

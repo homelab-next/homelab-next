@@ -76,7 +76,7 @@ NOT_WAITING = "This request is not waiting for a decision."
 NOT_TOLD = f"{NOT_WAITING} What became of it could not be read."
 NO_VALIDATOR = "no validator answer"
 #: the website's pages of their own, which the app links instead of drawing them
-WIDE_PAGES = REGISTER_PANELS | {"topology", "dataflow", "changes", "approved"}
+WIDE_PAGES = REGISTER_PANELS | {"topology", "dataflow", "changes", "approved", "board"}
 NO_WORK_READ = "Running work could not be measured: no source that reports it has been read."
 WORK_SILENT = "Running work could not be measured: a source that reports it is silent."
 NOT_KNOWN_WHO = "Who decided this, and when, could not be read."

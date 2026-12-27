@@ -29,7 +29,7 @@ from homelabnext.status import (
     sources_from_registry,
     webapp,
 )
-from homelabnext.status.agents import ActivityStore
+from homelabnext.status.agents import ActivityStore, boardpage
 from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.approvals import ApprovalsSite
 from homelabnext.status.approved import ApprovedSite
@@ -263,6 +263,7 @@ PAGES = (
 )  # fmt: skip
 OWN_POLICY = {
     "/approvals": APPROVALS,
+    "/board": boardpage.CSP,
     "/topology": MAP,
     "/dataflow": MAP,
     **dict.fromkeys(("/kanban", "/lessons", "/runbooks", "/invariants"), REGISTERS),

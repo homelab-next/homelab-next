@@ -1,0 +1,41 @@
+/* The switches in the documents, and what stands around them. */
+.main > .about { color: var(--dim); font-size: 13px; margin: 0 0 12px; }
+.point { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid #15302a; align-items: start; }
+.point p { margin: 0; }
+.point p + p { margin-top: 6px; }
+.point.waits { border-left: 3px solid #ffb347; padding-left: 12px; }
+.md .point ul, .md .point ol { margin: 4px 0 0; }
+.sign { color: #5b8272; text-align: center; }
+.sign.good { color: var(--acc); font-weight: 700; }
+.sign.bad { color: #ff8d98; font-weight: 700; }
+.sign.ask, .sign.half { color: #ffb347; }
+.small { color: var(--dim); font-size: 12.5px; margin-top: 2px; }
+.given { margin-top: 5px; color: #b9f5d8; white-space: pre-wrap; }
+.typed { white-space: pre-wrap; margin: 6px 0; }
+.given .link { margin-left: 8px; }
+.own { margin-top: 8px; display: grid; gap: 7px; }
+.own > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.own textarea { width: 100%; min-height: 54px; resize: vertical; }
+.own textarea[readonly] { opacity: .6; }
+[aria-disabled=true] { opacity: .6; cursor: progress; }
+.pick button { color: var(--dim); }
+.pick button.on { color: #fff; }
+.pick button.on.later { background: #5a4010; color: #ffe2b0; }
+.pick button.on.fails { background: #5a1c26; color: #ffd0d5; }
+.pick button.wanted { color: var(--text); background: repeating-linear-gradient(135deg, #1f6048 0 6px, #17382b 6px 12px); }
+.pick button:focus-visible { outline-offset: -2px; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.filters b { color: #fff; margin-left: 6px; }
+.size { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 14px 0; }
+.size .small { margin: 0; }
+.said { position: sticky; top: 0; z-index: 2; box-shadow: 0 6px 18px #000a; }
+.doc .f .n { flex-wrap: nowrap; }
+.f .n > .marks { display: flex; flex: none; align-items: baseline; gap: 5px; }
+.marks .tag { padding: 1px 6px; }
+.marks .waiting { background: #43300d; color: #ffd89a; border-radius: 9px; padding: 0 7px; }
+.own-change b { display: block; font-weight: 600; }
+.own-change .at { color: var(--dim); font-size: 11.3px; font-family: "Board Mono", "DejaVu Sans Mono", monospace; overflow-wrap: anywhere; }
+.md .rule-group { margin: 12px 0 0; }
+.task { margin-top: 6px; padding-left: 12px; border-left: 2px solid #21463a; color: #b7d3c6; }
+.main > hr { border: 0; border-top: 1px solid #2f6450; margin: 22px 0; }
+.md h3 .tag { margin-left: 8px; }

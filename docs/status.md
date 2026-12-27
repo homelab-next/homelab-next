@@ -695,8 +695,7 @@ derives the engine from the runtime or the model's name: without either it is no
 
 ### The agent board's data (ADR-0067)
 
-`/board/runs.json` and `/board/events.json?run=<id>&after=<cursor>` answer the board (its page is
-not built yet). They are withheld (`403` without the front door), never cached, and read the
+`/board/runs.json` and `/board/events.json?run=<id>&after=<cursor>` answer the board. They are withheld (`403` without the front door), never cached, and read the
 summary tier only. `runs.json` is a list of runs: `now` (everything heard in the last 6 hours),
 `w:<run>` for each workflow run and `s:<session>` for each session outside one. `events.json` gives
 one run (`run`, `agents`, `events`), `next` (send it as `after`), `more` (ask again at once),
@@ -704,6 +703,13 @@ one run (`run`, `agents`, `events`), `next` (send it as `after`), `more` (ask ag
 something). Unknown run: `404`; a bad parameter: `400`. An agent's `state` is the session state
 above; `engine` and `model` read `not reported` when nobody said, and `run.tokens` is `null`. Caps
 and the run rules: ADR-0067. Code: `homelabnext.status.agents.board`.
+
+**The page** is `/board` (menu entry `panel: board`, private group; listed as unavailable without an
+activity store). It asks the two routes every 3 s while it is visible and not while it is hidden, and
+nothing on it writes. Its files are under `homelabnext/status/agents/static/board` (a fixed list, in
+the wheel), served with `script-src 'self'; style-src 'self'`; nothing is inline or from elsewhere. It
+is a changed copy of wave-factory's viewer (MIT or Apache-2.0; `NOTICE.txt` there says what differs).
+What the hub has no data for keeps its place and says "not used".
 
 ### Strategy pages
 

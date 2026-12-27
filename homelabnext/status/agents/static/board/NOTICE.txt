@@ -1,0 +1,17 @@
+The page of the agent board is a changed copy of the page of wave-viewer, a part of wave-factory:
+https://github.com/georgwinter89-cloud/wave-factory (crates/wave-viewer/web, commit cd251b9).
+
+Copyright (c) 2026 The Wave Factory contributors.
+Licensed under MIT or Apache-2.0; both texts are beside this file.
+
+app/fonts holds DejaVu Sans and DejaVu Sans Mono, cut down to the characters the page needs, under
+their own licence (app/fonts/LICENSE-DejaVu.txt).
+
+What differs from the base:
+- app/adapter.js, app/lab.js: new, Apache-2.0. They ask the status hub's two data routes and say
+  what the hub has no data for.
+- app/engines.js, app/engines-words.js, app/own.css, app/touch.js: new (engine marks, touch).
+  In app/own.css the second, inline copy of each font was taken out.
+- app/asked.js, app/live.js, app/large.js, app/app.js, app/slots.js, app/panels.js, app/input.js,
+  app/style.css, app/notes.css, index.html: changed.
+- Every other file under app/ is the base's, byte for byte.
