@@ -24,6 +24,8 @@ orchestration_bearer_pattern: '^[A-Za-z0-9._~+/=-]{32,256}\Z'
 # an absolute path the service can read: no .. component, and none the sandbox hides (ProtectHome, PrivateTmp)
 orchestration_readable_path_pattern: '^(?!/(home|root|tmp|run/user)(/|\Z))(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+)+\Z'
 orchestration_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){3,}\Z'
+# the fleet stop's directory may be /etc/<name>: the role empties nothing in it
+orchestration_fleet_stop_path_pattern: '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z'
 orchestration_env_name_pattern: '^[A-Z][A-Z0-9_]{0,63}\Z'
 # an address or a workstation path in a value the role renders: a model or an engine is reached by
 # name through the gateway, and nothing here may depend on an operator's machine

@@ -23,7 +23,7 @@
       - orchestration_config_dir != orchestration_data_root
       # the stop file's directory is no directory, and under none, that a deploy rewrites
       - >-
-        orchestration_fleet_stop_dir == '' or (orchestration_fleet_stop_dir is match(orchestration_path_pattern)
+        orchestration_fleet_stop_dir == '' or (orchestration_fleet_stop_dir is match(orchestration_fleet_stop_path_pattern)
         and [orchestration_install_dir, orchestration_config_dir, orchestration_data_root]
         | map('regex_replace', '$', '/')
         | select('in', orchestration_fleet_stop_dir ~ '/') | list | length == 0)
