@@ -36,6 +36,7 @@ from test_hud import FORGED, NOT_VIEWER, WRONG_SECRET, Lab, d, text_of
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.brief import store
 from homelabnext.status import app as app_module
+from homelabnext.status import approvals as A
 from homelabnext.status import cli, mdsafe
 from homelabnext.status import hud as H
 from homelabnext.status import hud_words as W
@@ -674,13 +675,32 @@ def test_an_item_nobody_reports_any_more_says_so_without_repeating_it(rig):
 
 
 # ---------------------------------------------------------------- what must not leave
-def test_the_list_carries_no_proposal_text_and_no_token(rig):
+def test_the_list_carries_no_proposal_text_and_a_token_only_for_an_approver(rig):
     r = rig()
     r.broker.rows = [proposal_row(), proposal_row(request_id="req-two", digest=OTHER_DIGEST)]
     body = json.dumps(r.get(REQUESTS))
     assert "Rotate the keys on" not in body and "Checked CVE" not in body
-    assert "token" not in body and "_html" not in body
-    assert not re.search(r"\d+\.[0-9a-f]{64}", body)
+    assert "_html" not in body and "proposal_text" not in body
+    for row in r.get(REQUESTS, APPROVER)["requests"]:
+        assert row["token"] and (row["not_shown"], row["more"]) == ([], True)
+        assert (row["action"], row["target"]) == ("vault.gate", r.broker.rows[0].get("target"))
+    seen = r.get(REQUESTS, VIEWER)
+    assert not re.search(r"\d+\.[0-9a-f]{64}", json.dumps(seen))
+    assert [(x["can_decide"], x["token"]) for x in seen["requests"]] == [(False, None)] * 2
+
+
+def test_the_list_judges_a_text_once_and_again_when_it_changes(rig, monkeypatch):
+    r = rig()
+    r.broker.rows = [proposal_row()]
+    judged = []
+    real = A.request_content
+    monkeypatch.setattr(A, "request_content", lambda *a: judged.append(1) or real(*a))
+    first = r.get(REQUESTS)["requests"]
+    assert r.get(REQUESTS)["requests"][0]["not_shown"] == first[0]["not_shown"]
+    assert len(judged) == 1
+    r.broker.rows = [proposal_row(digest=OTHER_DIGEST)]
+    r.get(REQUESTS)
+    assert len(judged) == 2
 
 
 def test_one_request_carries_its_own_text_and_no_other(rig):

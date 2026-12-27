@@ -5,7 +5,8 @@
 * :func:`occurrence_of` names the episode of an item that is not OK; the hub puts it in its form and
   the sender refuses a stale one.
 * :func:`send` hands ``{item, occurrence, person, note}`` to the sender's socket; for several
-  readings at once :func:`send_many` hands ``{items, person, note}``.
+  readings at once :func:`send_many` hands ``{items, person, note}``.  A second send for the same
+  failure adds ``after``: the run id of the job that ended.
 * :func:`job_end` reads how a sent job ended from the agent reports the hub already reads.  It never
   says "solved" on an agent's word: only the item's own reading does.
 """
@@ -26,6 +27,7 @@ from .model import SourceSpec, parse_iso
 from .products import reads_alerts
 
 __all__ = [
+    "AFTER_KEY",
     "GROUP_KEYS",
     "MAX_ITEMS",
     "MAX_NOTE",
@@ -49,6 +51,8 @@ __all__ = [
 REQUEST_KEYS = ("item", "occurrence", "person", "note")
 #: the request for several readings; ``items`` is ``[[item, occurrence], ...]``
 GROUP_KEYS = ("items", "person", "note")
+#: the one key either of them may have besides, for a second send
+AFTER_KEY = "after"
 MAX_ITEMS = 300
 MAX_NOTE = 500
 #: the occurrence of a source that was never read
@@ -72,15 +76,20 @@ UNSENT = {
 }
 
 
-def sent_key(item: str, occurrence: str) -> str:
-    """One job per item and occurrence."""
-    return "hub-" + hashlib.sha256(f"{item}\n{occurrence}".encode()).hexdigest()
+def _key(said: str, after: str) -> str:
+    said += f"\n{after}" if after else ""
+    return "hub-" + hashlib.sha256(said.encode()).hexdigest()
 
 
-def group_key(pairs: Iterable[tuple[str, str]]) -> str:
+def sent_key(item: str, occurrence: str, after: str = "") -> str:
+    """One job per item and occurrence, and one more per run that a second send follows."""
+    return _key(f"{item}\n{occurrence}", after)
+
+
+def group_key(pairs: Iterable[tuple[str, str]], after: str = "") -> str:
     """One job per set of items and occurrences, in the form of :func:`sent_key`."""
     said = "\n".join(f"{item}\n{occurrence}" for item, occurrence in sorted(pairs))
-    return "hub-" + hashlib.sha256(f"group\n{said}".encode()).hexdigest()
+    return _key(f"group\n{said}", after)
 
 
 def group_occurrence(pairs: Iterable[tuple[str, str]]) -> str:
@@ -159,12 +168,14 @@ def send(
     person: str,
     note: str = "",
     *,
+    after: str = "",
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
     """The sender's answer ``{ok, code, message, ...}``; :data:`UNSENT` when it cannot be
-    connected to, :data:`UNREACHABLE` when a request left and no answer came."""
+    connected to, :data:`UNREACHABLE` when a request left and no answer came.  ``after``: of a
+    second send, the run it follows."""
     body = {"item": item, "occurrence": occurrence, "person": person, "note": note}
-    return _ask(socket_path, body, timeout_s)
+    return _ask(socket_path, _following(body, after), timeout_s)
 
 
 def send_many(
@@ -173,14 +184,21 @@ def send_many(
     person: str,
     note: str = "",
     *,
+    after: str = "",
     timeout_s: float = 60.0,
 ) -> dict[str, Any]:
     """:func:`send` for ``[(item, occurrence), ...]``: one job for all of them.  One pair is sent
     in :func:`send`'s own shape, which a sender of an older release reads too."""
     if len(pairs) == 1:
-        return send(socket_path, *pairs[0], person, note, timeout_s=timeout_s)
+        return send(socket_path, *pairs[0], person, note, after=after, timeout_s=timeout_s)
     body = {"items": [list(p) for p in pairs], "person": person, "note": note}
-    return _ask(socket_path, body, timeout_s)
+    return _ask(socket_path, _following(body, after), timeout_s)
+
+
+def _following(body: dict[str, Any], after: str) -> dict[str, Any]:
+    """``body`` with the run a second send follows.  The key is absent otherwise: an older sender
+    refuses one it does not know."""
+    return {**body, AFTER_KEY: after} if after else body
 
 
 def _ask(

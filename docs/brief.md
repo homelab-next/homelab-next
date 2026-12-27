@@ -40,7 +40,13 @@ it says so. **Rising**: today's count is at least 1.5 times the mean of those da
 most half; else **steady**.
 
 A host listed in `fired.private_hosts` is counted and named, but no finding title of it is copied
-into the brief.
+into the brief; a card with no other title names that setting.
+
+A card names up to three hosts, then "and N more", and holds its newest 20 alerts of the 24 hours:
+time, host and title (at most 500 characters, a longer one ending in "…", control characters
+removed). They are read with one more statement, for the rules that have a card; if that one fails
+or runs out of time the cards stay, and an opened card says why its alerts could not be read. If the alerts of all cards would add more than
+about 500 kB to the file, the oldest are left out and counted as not shown.
 
 ## Who wrote it
 

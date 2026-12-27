@@ -187,21 +187,25 @@ class Door:
             )
         return text_response(code, f"forbidden: {reason}")
 
-    def item_token(self, route: str, item: str, occurrence: str, user: str) -> str:
+    def item_token(self, route: str, item: str, occurrence: str, user: str, after: str = "") -> str:
         """The form token of a write on ``item``: bound to the route, the item, the occurrence
-        the person saw and the person."""
-        bound = self._item_bound(route, item, occurrence, user)
+        the person saw, the person and, where the form names one, the run it follows."""
+        bound = self._item_bound(route, item, occurrence, user, after)
         return mint(self._item_key, int(self.clock()), bound)
 
-    def item_token_ok(self, token: str, route: str, item: str, occurrence: str, user: str) -> bool:
-        bound = self._item_bound(route, item, occurrence, user)
+    def item_token_ok(
+        self, token: str, route: str, item: str, occurrence: str, user: str, after: str = ""
+    ) -> bool:
+        bound = self._item_bound(route, item, occurrence, user, after)
         return verify(self._item_key, token, self.clock(), bound)
 
-    def _item_bound(self, route: str, item: str, occurrence: str, user: str) -> str:
+    def _item_bound(
+        self, route: str, item: str, occurrence: str, user: str, after: str = ""
+    ) -> str:
         """The values of an item token as one string no other values give: an item's name may
         hold the line break that :func:`mac` puts between values.  A decision's token keeps the
         bytes it always had."""
-        return json.dumps([route, item, occurrence, self.issuer, user])
+        return json.dumps([route, item, occurrence, self.issuer, user, *([after] if after else [])])
 
 
 class Attempt:

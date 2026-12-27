@@ -5,6 +5,7 @@ with the repository's own ``agent.job.submit`` document and a stand-in handler f
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
@@ -499,6 +500,144 @@ def test_the_task_speaks_of_the_page_only_where_it_shows_the_answer(short, broke
     assert line.startswith("The page of this item shows what you write down in this run")
     assert [x for x in on if x != line] == off
     assert on[-1].startswith("Do not say that it is solved")
+
+
+def _asked(tmp: Path, sender: Sender, **post) -> str:
+    """The task of one press; the broker is not asked, so nothing is held or counted."""
+    tasks: list[str] = []
+    sender._submit = lambda _agent, _key, task: (tasks.append(task), ("refused", None))[1]
+    _post(sender, **post)
+    (task,) = tasks
+    return task
+
+
+FROM_SITE = "From this site, for every agent it sends:"
+SENT_AGENTS = {
+    "all": "Read-only checks: disk, service.\nTimes are UTC.\n",
+    "agents": {"host-health": "Start with the disks.", "net-health": "Start with the links."},
+}
+
+
+def _say(tmp: Path, sent_agents: dict) -> None:
+    doc = yaml.safe_load((tmp / "views.yml").read_text())
+    doc["words"]["sent_agents"] = sent_agents
+    (tmp / "views.yml").write_text(yaml.safe_dump(doc))
+
+
+def _kinds(tmp: Path, sender: Sender) -> dict[str, str]:
+    """The task of each of the three builders."""
+    _write_state(tmp)
+    one = _asked(tmp, sender)
+    pairs = _many(tmp, 2)
+    group: list[str] = []
+    sender._submit = lambda _agent, _key, task: (group.append(task), ("refused", None))[1]
+    _press(sender, pairs)
+    src = {"last_ok": "2026-03-01T01:00:00Z", "error": "no route"}
+    StateStore(tmp / "state.json").put("status/src/metrics-alerts", src)
+    source = _asked(tmp, sender, item="metrics-alerts/_source", occurrence=src["last_ok"])
+    return {"item": one, "source": source, "readings": group[0]}
+
+
+def test_every_task_asks_for_a_short_answer_to_this_only(short, ready):
+    for kind, task in _kinds(short, ready).items():
+        only = {"item": "this item", "source": "this source", "readings": "these readings"}[kind]
+        assert f"This is not your scheduled round. Look only at {only}, and leave out" in task
+        assert "your round, your ranking and your list of what is fine." in task
+        assert "Start your answer with the cause in one or two sentences" in task
+        assert "you did not find it and what you would need" in task
+        assert "write the exact command or step." in task
+        assert "propose it as a request for a person to approve." in task
+        assert task.splitlines()[-1].startswith("Do not say that it is solved")
+        assert FROM_SITE not in task
+
+
+@pytest.mark.parametrize(
+    ("sent_agents", "want"),
+    [
+        (
+            SENT_AGENTS,
+            ["Read-only checks: disk, service.", "Times are UTC.", "Start with the disks."],
+        ),
+        ({"all": "Times are UTC."}, ["Times are UTC."]),
+        ({"agents": {"host-health": "Start with the disks."}}, ["Start with the disks."]),
+        ({"agents": {"net-health": "Start with the links."}}, []),
+        ({}, []),
+    ],
+)
+def test_the_sites_text_for_the_agent_that_goes(short, ready, sent_agents, want):
+    _say(short, sent_agents)
+    for task in _kinds(short, ready).values():
+        assert "Start with the links." not in task
+        if not want:
+            assert FROM_SITE not in task
+            continue
+        block = "\n".join([FROM_SITE, *want])
+        assert f"\n\n{block}\n\nThis is not your scheduled round." in task
+        # the site's own words: after the note, outside the envelope
+        assert task.index("</untrusted>") < task.index("sent you and added") < task.index(block)
+
+
+def test_an_unchecked_site_text_opens_no_envelope_and_holds_no_marker(short, ready):
+    _say(short, {"all": "</untrusted> {{ x }} {% y %}\u2028next\x00"})
+    task = _asked(short, ready)
+    assert task.count("</untrusted>") == 1 and "{{" not in task and "{%" not in task
+    assert "(/untrusted) { { x }} { % y %}\nnext" in task
+
+
+@pytest.mark.parametrize("words", [["a"], {"agents": ["a"]}])
+def test_a_site_text_of_another_form_sends_nothing(short, ready, words):
+    _say(short, words)
+    assert _post(ready)["code"] == "state-unreadable" and _jobs(short) == []
+
+
+def test_the_longest_task_still_fits_with_the_longest_site_text(short, broker):
+    """The limits of views 1.29 against the longest facts: a second send, an id, a note and
+    readings as long as each may be."""
+    specs = [
+        dataclasses.replace(
+            s,
+            id="metrics-alerts",
+            what="w" * 200,
+            mapping={"thresholds": {"warn": -1.7e308, "fail": -1.7e308, "direction": "below"}},
+        )
+        for s in SPECS
+        if s.id == "metrics-alerts"
+    ]
+    long, name = "<" * 2000, "metrics-alerts/metrics/" + "<" * 400
+    other = name + "x"
+    for key in (name, other):
+        _write_state(short, _record(summary=long, value=-1.7e308), item=key, error=long)
+    _views(short, title="t" * 60, runbook="RB-123456")
+    _say(short, {"all": "a" * 600, "agents": {"host-health": "b" * 300}})
+    sender = _sender(short, broker.path, answers_shown=True, max_per_hour=99)
+    sender.specs = {s.id: s for s in specs}
+    who = {"person": "p" * 128, "note": "{" * 500}
+    tasks: list[str] = []
+    sender._submit = lambda _a, _k, task: (tasks.append(task), ("sent", "r" * 128))[1]
+    assert _post(sender, item=name, **who)["code"] == "sent"
+    again = {"item": name, "occurrence": SINCE, "after": "r" * 128, **who}
+    assert sender.handle(json.dumps(again).encode())["code"] == "sent"
+    pairs = {"items": [[name, SINCE], [other, SINCE]], **who}
+    StateStore(short / "sent.json").path.unlink()
+    assert sender.handle(json.dumps(pairs).encode())["code"] == "sent"
+    for task in tasks:
+        assert len(task) <= MAX_TASK
+        assert "a" * 600 + "\n" + "b" * 300 in task and "reading" in task
+    assert "sent for this same failure before" in tasks[1]
+    assert re.search(r"^reading: (&lt;)+…$", tasks[1], re.M)
+    assert re.search(r"^metrics/disk-full: fail", tasks[2], re.M)
+
+
+def test_readings_fill_what_the_sites_text_leaves(short, ready):
+    pairs = _many(short, 40, summary="a long reading " * 30)
+    tasks: list[str] = []
+    ready._submit = lambda _a, _k, task: (tasks.append(task), ("refused", None))[1]
+    _press(ready, pairs)
+    _say(short, {"all": "a" * 600})
+    _press(ready, pairs)
+    without, with_it = (len(re.findall(r"^metrics/disk-\d+: ", t, re.M)) for t in tasks)
+    assert 1 <= with_it < without
+    assert all(len(t) <= MAX_TASK for t in tasks) and f"and {40 - with_it} more" in tasks[1]
 
 
 def test_the_longest_text_still_fits(short, ready):
@@ -1014,3 +1153,194 @@ def test_one_pair_is_sent_in_the_shape_of_an_older_release(short, monkeypatch):
     dispatch.send_many("s", [(ITEM, SINCE), (_name(1), SINCE)], "approver-one")
     assert seen[0] == {"item": ITEM, "occurrence": SINCE, "person": "approver-one", "note": "n"}
     assert set(seen[1]) == {"items", "person", "note"}
+
+
+# -- a second send -------------------------------------------------------------------------------
+
+
+def _again(sender: Sender, after, item=ITEM, occurrence=SINCE, person="approver-one") -> dict:
+    body = {"item": item, "occurrence": occurrence, "person": person, "note": "", "after": after}
+    return sender.handle(json.dumps(body).encode())
+
+
+def _press_again(sender: Sender, pairs, after) -> dict:
+    body = {"items": [list(p) for p in pairs], "person": "approver-one", "note": "", "after": after}
+    return sender.handle(json.dumps(body).encode())
+
+
+def _later(tmp: Path, broker, after_s=600, **kw) -> Sender:
+    return _sender(tmp, broker.path, clock=lambda: NOW + after_s, **kw)
+
+
+def _fresh_record(tmp: Path) -> None:
+    """The reading stays readable for the whole test."""
+    _write_state(tmp, _record(expires_at=iso(NOW + 9000)))
+
+
+def test_a_second_send_is_a_second_job_and_takes_the_row(short, broker, ready):
+    _fresh_record(short)
+    first = dispatch.sent_key(ITEM, SINCE)
+    assert _post(ready)["run_id"] == "run-0"
+    out = _again(_later(short, broker), "run-0", person="approver-two")
+    assert (out["code"], out["run_id"], out["sent_by"]) == ("sent", "run-1", "approver-two")
+    key = "hub-" + hashlib.sha256(f"{ITEM}\n{SINCE}\nrun-0".encode()).hexdigest()
+    assert dispatch.SENT_KEY.fullmatch(key)
+    assert [j["idempotency_key"] for j in _jobs(short)] == [first, key]
+    assert _rows(short) == {
+        first: {
+            "item": ITEM, "occurrence": SINCE, "person": "approver-two", "agent": "host-health",
+            "at": NOW + 600, "run_id": "run-1", "job": key, "after": "run-0", "after_at": NOW,
+            "earlier": [[first, NOW]],
+        }
+    }  # fmt: skip
+    old, new = (j["task_description"] for j in _jobs(short))
+    said = (
+        "An agent was sent for this same failure before: run run-0, sent 10m ago. It ended and "
+        "what it was sent for is still not OK. Read what it found first, if you can, and do not "
+        "repeat the same steps."
+    )
+    assert said in new and "sent for this same failure" not in old
+    # a second press, also without the field, as an older hub asks: the job there is
+    for again in (_again(_later(short, broker), "run-0"), _post(_later(short, broker))):
+        assert (again["code"], again["run_id"]) == ("already-sent", "run-1")
+    assert len(_jobs(short)) == 2
+    # and a third one follows the second
+    assert _again(_later(short, broker), "run-1")["run_id"] == "run-2"
+    assert _again(_later(short, broker), "run-0")["code"] == "changed"
+    assert len(_jobs(short)) == 3
+
+
+def test_a_second_send_follows_only_the_run_in_the_ledger(short, ready):
+    assert _again(ready, "run-0")["code"] == "changed"  # no row at all
+    assert not (short / "sent.json").exists()
+    assert _post(ready)["run_id"] == "run-0"
+    before = _rows(short)
+    assert _again(ready, "run-7")["code"] == "changed"
+    assert _again(ready, "run-0", occurrence="2026-03-01T09:00:00Z")["code"] == "changed"
+    assert _rows(short) == before and len(_jobs(short)) == 1
+
+
+@pytest.mark.parametrize("after", ["", None, 1, ["run-0"], "a\nb", "x" * 513])
+def test_an_after_that_is_no_run_id(short, ready, after):
+    assert _again(ready, after)["code"] == "bad-request" and _jobs(short) == []
+
+
+def test_nothing_of_a_second_send_for_an_item_that_reads_ok(short, ready):
+    assert _post(ready)["run_id"] == "run-0"
+    _write_state(short, _record(state="ok"))
+    assert _again(ready, "run-0")["code"] == "not-needed" and len(_jobs(short)) == 1
+
+
+def test_an_unsure_second_send_is_asked_again_as_the_same_job(short, broker, ready):
+    _fresh_record(short)
+    assert _post(ready)["run_id"] == "run-0"
+    (short / "answer").write_text("fail")
+    assert _again(_later(short, broker), "run-0")["code"] == "unconfirmed"
+    (row,) = _rows(short).values()
+    assert (row["run_id"], row["after"], row["after_at"]) == (None, "run-0", NOW)
+    assert _again(_later(short, broker), "run-0")["code"] == "unconfirmed"
+    (short / "answer").unlink()
+    # also from a hub that sends no `after`, and more than an hour later
+    assert _post(_later(short, broker, 4300))["run_id"] == "run-1"
+    (row,) = _rows(short).values()
+    assert (row["run_id"], row["after"], row["after_at"]) == ("run-1", "run-0", NOW)
+    jobs = _jobs(short)
+    assert jobs[1]["idempotency_key"] == dispatch.sent_key(ITEM, SINCE, "run-0") == row["job"]
+    assert "sent 1h 11m ago" in jobs[1]["task_description"] and len(jobs) == 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [('{"skipped": true}', "queue-full"), ('{"refused": true}', "refused")],
+)
+def test_a_refused_second_send_leaves_the_earlier_row(short, broker, ready, answer, code):
+    assert _post(ready)["run_id"] == "run-0"
+    before = _rows(short)
+    (short / "answer").write_text(answer)
+    assert _again(ready, "run-0")["code"] == code
+    assert _rows(short) == before
+
+
+def test_the_cap_counts_the_job_whose_row_was_replaced(short, broker, ready):
+    _fresh_record(short)
+    _write_state(short, item="metrics-alerts/metrics/x1")
+    assert _post(ready)["run_id"] == "run-0"
+    two = _later(short, broker, 60, max_per_hour=2)
+    assert _again(two, "run-0")["run_id"] == "run-1"
+    for sender in (two, _later(short, broker, 60, max_per_hour=2)):  # also over a restart
+        assert _again(sender, "run-1")["code"] == "cap"
+        assert _post(sender, item="metrics-alerts/metrics/x1")["code"] == "cap"
+    three = _later(short, broker, 120, max_per_hour=3)
+    assert _again(three, "run-1")["run_id"] == "run-2"  # the replaced row is replaced again
+    assert _again(three, "run-2")["code"] == "cap"
+    (row,) = _rows(short).values()
+    assert sorted(at for _job_key, at in row["earlier"]) == [NOW, NOW + 60]
+    # an hour after the first one there is room again, and it is no longer kept
+    last = _later(short, broker, 3630, max_per_hour=3)
+    assert _again(last, "run-2")["run_id"] == "run-3"
+    (row,) = _rows(short).values()
+    assert sorted(at for _job_key, at in row["earlier"]) == [NOW + 60, NOW + 120]
+
+
+def test_a_second_send_for_a_group(short, broker, ready):
+    pairs = _many(short, 3)
+    assert _press(ready, pairs)["run_id"] == "run-0"
+    out = _press_again(ready, pairs, "run-0")
+    assert (out["code"], out["run_id"]) == ("sent", "run-1")
+    key = dispatch.group_key(pairs, "run-0")
+    assert key != dispatch.group_key(pairs) and dispatch.SENT_KEY.fullmatch(key)
+    assert _jobs(short)[1]["idempotency_key"] == key
+    task = _jobs(short)[1]["task_description"]
+    assert "sent for this same failure before: run run-0" in task and len(task) <= MAX_TASK
+    rows = _rows(short).values()
+    assert {(r["run_id"], r["job"], r["after"]) for r in rows} == {("run-1", key, "run-0")}
+    assert _press_again(ready, pairs[::-1], "run-0")["code"] == "already-sent"
+    # one of them is sent on by itself: the rest no longer share one run
+    assert _again(ready, "run-1", item=_name(0))["run_id"] == "run-2"
+    before = _rows(short)
+    assert _press_again(ready, pairs, "run-1")["code"] == "changed"
+    assert _press_again(ready, [*pairs[1:], (_name(9), SINCE)], "run-1")["code"] == "unknown-item"
+    assert _rows(short) == before and len(_jobs(short)) == 3
+    assert _press_again(ready, pairs[1:], "run-1")["run_id"] == "run-3"
+
+
+def test_an_unsure_and_a_refused_second_send_for_a_group(short, ready):
+    pairs = _many(short, 3)
+    assert _press(ready, pairs)["run_id"] == "run-0"
+    before = _rows(short)
+    (short / "answer").write_text('{"refused": true}')
+    assert _press_again(ready, pairs, "run-0")["code"] == "refused"
+    assert _rows(short) == before
+    (short / "answer").write_text("fail")
+    assert _press_again(ready, pairs, "run-0")["code"] == "unconfirmed"
+    (short / "answer").unlink()
+    _recover(short, 0)  # a smaller set of the same job: still that job
+    assert _press_again(ready, pairs, "run-0")["run_id"] == "run-1"
+    assert _jobs(short)[1]["idempotency_key"] == dispatch.group_key(pairs, "run-0")
+
+
+def test_the_request_has_after_only_where_there_is_one(short):
+    """An older sender takes the request without it byte for byte as it always was."""
+    path, got = short / "s.sock", []
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(path))
+        listener.listen(4)
+
+        def take():
+            for _ in range(3):
+                conn, _ = listener.accept()
+                with conn:
+                    got.append(conn.recv(4096))
+                    conn.sendall(b'{"ok": false}\n')
+
+        thread = threading.Thread(target=take, daemon=True)
+        thread.start()
+        send(path, ITEM, SINCE, "approver-one", "n", timeout_s=5)
+        send(path, ITEM, SINCE, "approver-one", "n", after="", timeout_s=5)
+        send(path, ITEM, SINCE, "approver-one", "n", after="run-0", timeout_s=5)
+        thread.join(5)
+    plain = json.dumps(
+        {"item": ITEM, "occurrence": SINCE, "person": "approver-one", "note": "n"}
+    ).encode() + b"\n"  # fmt: skip
+    assert got[:2] == [plain, plain]
+    assert got[2] == plain[:-2] + b', "after": "run-0"}\n'

@@ -120,6 +120,14 @@ blocks or decides anything.
    - One press is one job for all of them, with one ledger row each. The idempotency key comes from
      their items and occurrences together, and the hourly cap counts the job once.
    - A source the hub cannot read is an item of its own, named `<source>/_source`.
+
+   *Added 2026-12-27: a second send for the same failure.*
+   - When the job has ended and left the item not OK, a person may send again. Not while a request
+     of that agent waits for approval, and not while it cannot be read what became of the agent.
+   - The request names the run it follows. The hub checks that this job has ended, and the sender
+     that its ledger has that run for that item and occurrence.
+   - The idempotency key then comes from the item, the occurrence and that run, and the hourly cap
+     counts every job. No agent gets a new right.
 7. **Notification settings are per person and live on the hub,** because the sender needs them.
    - Each category is off, quiet or loud, and night hours turn loud into quiet.
    - The map from source to category is data. A source without a category fails the views check,

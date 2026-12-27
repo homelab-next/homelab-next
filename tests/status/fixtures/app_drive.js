@@ -33,6 +33,7 @@ const seen = [];
 const errors = [];
 let answers = input.answers;
 let clock = 0, wall = input.skew || 0, mono = 0, dom, win, asked, timers, serial = 0, hidden = false, stored = input.stored || {};
+let slid = 0; // how far the buttons to hold moved since the app started
 let session = input.session || {}, endAt = input.endAt === undefined ? 400 : input.endAt;
 const exactAt = input.exactAt === undefined ? 300 : input.exactAt; // the end of an exact text
 const posted = [];
@@ -79,7 +80,7 @@ function start(url) {
         if (this.id === "view") return box(0, 0, 400, 600);
         if (this.classList.contains("end")) return box(0, endAt - this.closest("#view").scrollTop, 400, 1);
         if (this.classList.contains("exactend")) return box(0, exactAt - this.closest("#view").scrollTop, 400, 1);
-        if (this.classList.contains("hold")) return box(0, 0, 200, 50);
+        if (this.classList.contains("hold")) return box(0, slid, 200, 50);
         return box(0, 0, 0, 0);
       };
       for (const [k, v] of Object.entries(session)) w.sessionStorage.setItem(k, v);
@@ -165,10 +166,12 @@ function look() {
   };
 }
 
-function find(what) {
+// "@2 words" is the second that has them
+function find(said) {
   const d = win.document;
-  const hit = [...d.querySelectorAll("#app a, #app button, #app summary")].find((n) => (what.startsWith("=")
-    ? words(n) === what.slice(1) : words(n).includes(what)));
+  const [, nth, what] = /^(?:@(\d+) )?([\s\S]*)$/.exec(said);
+  const hit = [...d.querySelectorAll("#app a, #app button, #app summary")].filter((n) => (what.startsWith("=")
+    ? words(n) === what.slice(1) : words(n).includes(what)))[(nth || 1) - 1];
   if (!hit) throw new Error("nothing to press: " + what + " in " + words(d.getElementById("app")));
   return hit;
 }
@@ -215,6 +218,7 @@ const DO = {
   // the tab's store takes no more
   full: () => { win.Storage.prototype.setItem = () => { throw new Error("quota"); }; },
   endAt: (px) => { endAt = px; },
+  slide: (px) => { slid = px; }, // what stands above a button grew or went
   look: () => seen.push(look()),
   answers: (more) => { answers = { ...answers, ...more }; },
   click: async (what) => { find(what).click(); await tick(0); },

@@ -30,6 +30,7 @@ from homelabnext.status.agents.pages import AgentSite
 from homelabnext.status.app import AppSite
 from homelabnext.status.approvals import ApprovalsSite
 from homelabnext.status.dismiss import DismissSite
+from homelabnext.status.found import Answers
 from homelabnext.status.hud_store import HudStore
 from homelabnext.status.model import iso
 from homelabnext.status.send_site import SendSite
@@ -322,6 +323,20 @@ def test_a_source_with_no_agent_and_an_ok_item_have_no_button(rig):
     assert "Send an agent" not in rig.page()
 
 
+def test_no_page_and_no_app_document_shows_the_sites_text_for_sent_agents(rig):
+    rig.lab.views["words"]["sent_agents"] = {"all": "SITE-ONLY", "agents": {AGENT: "AGENT-ONLY"}}
+    item = f"source={SOURCE}&item={ITEM_ID}"
+    paths = ("/", "/status.json", f"/hud/list?{item}", f"/hud/list?{item}&send=1",
+             "/app/home.json", f"/app/reading.json?{item}")  # fmt: skip
+    for sent in (False, True):
+        if sent:
+            rig.send()
+        for path in paths:
+            code, _head, body = rig.get(path, APPROVER)
+            assert code == 200, path
+            assert "SITE-ONLY" not in body and "AGENT-ONLY" not in body, path
+
+
 # ---------------------------------------------------------------- the door (ADR decision 10)
 def test_a_foreign_origin_and_a_missing_or_foreign_token_send_nothing(rig):
     form = rig.form()
@@ -515,7 +530,9 @@ def test_an_ended_job_puts_the_item_back_on_the_list(rig, state, said):
     else:
         job(rig, "completed" if state == "needs-hands" else "error")
     page = rig.page()
-    assert said in text_of(page) and "Send an agent" not in page
+    assert said in text_of(page)
+    # a waiting request is decided first; the other two ends offer a second send
+    assert ("Send an agent again" in page) == (state != "asks-approval")
     assert ('<a href="/approvals">Read its request</a>' in page) == (state == "asks-approval")
     lanes = rig.lanes()
     assert lanes["lab"] == []
@@ -676,3 +693,166 @@ def test_serve_draws_the_button_only_with_a_socket_a_ledger_and_the_door(capsys,
     args.sender_ledger = None
     assert built(rig.approvals) is None
     assert send_site.READING_PAGE == hud.LIST
+
+
+# ---------------------------------------------------------------- a second send
+AGAIN = "Send an agent again"
+
+
+def ended(rig, outcome="error"):
+    """A job was sent and has ended with the item still not OK."""
+    rig.send()
+    rig.lab.clock.t += 60
+    job(rig, outcome)
+
+
+@pytest.mark.parametrize(
+    "outcome,how",
+    [
+        ("completed", "host-health: it needs your hands."),
+        ("error", "host-health gave up or failed."),
+    ],
+)
+def test_after_an_ended_job_an_agent_can_be_sent_again(rig, outcome, how):
+    ended(rig, outcome)
+    before = f"{how} Sent by you, 1m ago."
+    link = f'href="/hud/list?source={SOURCE}&amp;item={ITEM_ID}&amp;send=1">{AGAIN}</a>'
+    assert link in rig.page() and link in rig.now_page()
+    step = rig.page("&send=1")
+    box = step[step.index("<form") : step.index("</form>")]
+    assert f"<b>{AGAIN}</b><p>{before}</p>" in box and CONFIRM in text_of(box)
+    assert f">Send {AGENT}</button>" in box
+    ask = rig.reading()["send"]["ask"]
+    assert ask["after"] == "run-0"
+    form = rig.form()
+    assert form["after"] == "run-0"
+    page = rig.send(form)
+    assert "The agent has the job." in text_of(page) and f"{AGENT} is on it" in page
+    assert AGAIN not in page and "<form" not in page
+    assert "An agent was already sent for this" in text_of(rig.send(form))  # the same form twice
+    assert len(rig.queue.asked) == 2
+    assert "sent for this same failure before: run run-0" in rig.queue.asked[1]["task_description"]
+    send = rig.reading()["send"]
+    assert (send["state"], send["ask"]) == ("working", None)
+    assert [x["outcome"] for x in rig.log()] == ["sent", "sent", "already-sent"]
+
+
+def test_a_first_send_names_no_run(rig):
+    assert "after" not in rig.form() and "after" not in rig.reading()["send"]["ask"]
+    assert AGAIN not in rig.page("&send=1")
+
+
+@pytest.mark.parametrize("case", ["at work", "asks", "approved", "unreadable", "ok", "viewer"])
+def test_nothing_is_offered_again_before_the_job_has_ended(rig, case):
+    rig.send()
+    rig.lab.clock.t += 60
+    headers = APPROVER
+    if case == "asks":
+        job(rig, "completed", finished_at=iso(rig.lab.clock()))
+        rig.lab.clock.t -= 30
+        ask_row(rig)
+        rig.lab.clock.t += 30
+    elif case == "approved":
+        ask_row(rig, approved=True, approval_state="valid")
+        job(rig, "completed")
+    elif case == "unreadable":
+        job(rig, "error")
+
+        def down():
+            raise RuntimeError("down")
+
+        rig.broker.pending = down
+    elif case == "ok":
+        job(rig, "error")
+        rig.lab.rec(SOURCE, d(ITEM_ID, "ok", "fine"))
+    elif case == "viewer":
+        job(rig, "error")
+        headers = VIEWER
+    assert AGAIN not in rig.page("&send=1", headers) and "<form" not in rig.page("&send=1", headers)
+    send = rig.reading(headers)["send"]
+    assert send["ask"] is None
+    if case == "viewer":
+        return
+    # a form that names the run all the same
+    key = rig.key()
+    occurrence = json.loads(rig.ledger.read_text())["data"]
+    (occurrence,) = [r["occurrence"] for r in occurrence.values()]
+    token = rig.site.token(key, occurrence, "operator", "run-0")
+    form = {"item": key, "occurrence": occurrence, "token": token, "after": "run-0"}
+    assert "This changed, reload the page." in text_of(rig.send(form))
+    assert len(rig.queue.asked) == 1
+
+
+def test_a_missing_or_another_run_is_refused_and_the_token_binds_it(rig):
+    ended(rig)
+    form = rig.form()
+    assert rig.post({**form, "after": "run-7"})[0] == 403
+    assert rig.post({k: v for k, v in form.items() if k != "after"})[0] == 403
+    for after in ("run-7", ""):
+        token = rig.site.token(form["item"], form["occurrence"], "operator", after)
+        other = {**form, "token": token, "after": after}
+        if not after:
+            del other["after"]
+        assert "This changed, reload the page. Nothing was sent." in text_of(rig.send(other))
+    assert len(rig.queue.asked) == 1
+
+
+def test_an_older_sender_refuses_the_second_send_and_sends_nothing(rig):
+    ended(rig)
+    form = rig.form()
+    rig.listener.shutdown(socket.SHUT_RDWR)
+    rig.listener.close()
+    rig.listener = None
+    rig.socket.unlink()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as old:
+        old.bind(str(rig.socket))
+        old.listen(1)
+
+        def refuse():
+            conn, _ = old.accept()
+            with conn:
+                conn.recv(4096)
+                conn.sendall(b'{"ok": false, "code": "bad-request"}\n')
+
+        thread = threading.Thread(target=refuse, daemon=True)
+        thread.start()
+        page = rig.send(form)
+        thread.join(5)
+    assert "The request was not understood, nothing was sent." in text_of(page)
+
+
+def test_an_unsure_second_send_can_be_asked_again_without_a_second_job(rig):
+    ended(rig)
+    rig.queue.output = {}
+    form = rig.form()
+    assert "It is not known whether host-health got this job." in text_of(rig.send(form))
+    assert AGAIN in rig.page() and rig.form()["after"] == "run-0"
+    assert rig.reading()["send"]["ask"]["after"] == "run-0"
+    rig.queue.output = None
+    assert "The agent has the job." in text_of(rig.send(rig.form()))
+    assert len(rig.queue.asked) == 2
+
+
+def test_what_it_found_belongs_to_the_new_run(rig, tmp_path):
+    rig.site.answers = Answers(tmp_path / "answers")
+    ended(rig)
+    assert "What it found" in rig.page() and rig.reading()["found"]["run"] == "run-0"
+    rig.send()
+    assert rig.reading().get("found", {}).get("run") != "run-0"
+    rig.lab.clock.t += 60
+    rig.jobs.append({"run_id": "run-1", "outcome": "completed"})
+    assert rig.reading()["found"]["run"] == "run-1"
+
+
+def test_with_an_item_store_a_second_send_is_for_the_same_episode(make):
+    r = make(items=True)
+    ended(r)
+    form = r.form()
+    assert form["after"] == "run-0" and "." in form["occurrence"]  # an episode, not a time
+    assert "The agent has the job." in text_of(r.send(form))
+    (row,) = json.loads(r.ledger.read_text())["data"].values()
+    assert (row["occurrence"], row["run_id"], row["after"]) == (
+        form["occurrence"],
+        "run-1",
+        "run-0",
+    )

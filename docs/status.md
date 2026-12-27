@@ -1015,6 +1015,8 @@ needs you, then every section with its state as a word: WORKING, STALE, EMPTY, F
 CONNECTED. `/brief/archive` lists every day, newest first, and names a day with no brief. When the
 newest brief ends more than 36 hours ago the page says so. A missing, oversized or malformed file
 is a banner on its page. It is made for a narrow screen: cards, no wide table, no script, no form.
+A card of "What fired" opens in place (`<details>`, in the phone app too) to its alerts, the rule's
+number and its ATT&CK techniques; a brief of an earlier release has none and its cards stay closed.
 
 ### What changed page
 
@@ -1967,12 +1969,22 @@ card and the page say so, to a person who may send.
 | several sources that cannot be read | the same, with each source | each source has its own button on that page; the card has none, because each may name another agent |
 
 No button, though something is wrong: the sender is off or its socket is missing; the sender's ledger
-or the item store cannot be read (said); an agent is on it, or was sent for this occurrence and
-ended; what became of it cannot be read.
+or the item store cannot be read (said); an agent is on it; a request of the agent that was sent waits
+for an approval (that request is decided first); what became of the agent cannot be read.
+
+**A second send.** When the job for this occurrence has ended and left the item with you (it needs
+your hands, or the agent gave up or failed), the button says **Send an agent again**, on a reading, a
+source that cannot be read and a card of several readings. The confirm step says who was sent before
+and how it ended. There is no limit on how often this repeats beyond the hourly one, and each send is
+for a person to press. An agent that no report was heard of for six hours reads as given up, so it can
+be followed too.
 
 **`POST /item/dispatch`** passes the door of every write ([ADR-0065](adr/0065-the-hub-gains-four-guarded-writes.md),
-`homelabnext.status.door`): the fields are `token`, `item`, `occurrence` and `note`, and the person
-is the signed-in name. For a card of several readings `item` is the card's id and `occurrence` a
+`homelabnext.status.door`): the fields are `token`, `item`, `occurrence`, `note` and, for a second
+send, `after` (the run it follows, bound into the token like the others), and the person is the
+signed-in name. The hub checks `after` against its own reading at the time of the press: a different
+or missing run id, or a job that has not ended, answers `changed` and sends nothing. The same form a
+second time goes on to the sender, which answers `already-sent`. For a card of several readings `item` is the card's id and `occurrence` a
 digest of what it holds: the hub works the card out again from its own state, and answers `changed`,
 sending nothing, when the digest differs. So a browser never says what a job is about. Without
 `--sender-socket` the route answers `405` like any unserved write;
@@ -1982,7 +1994,8 @@ script answers `303` to the reading, the source or the card with the sender's se
 **What a page says afterwards** comes from the sender's ledger, which the hub reads through the
 sender's group (the file is `0640`) and never writes; the hub keeps nothing of its own, and shows a
 person's note nowhere. Who sent the agent is named; to that person it says "Sent by you". While the agent works the item stands under "The lab is on it". When it asks
-for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". "Solved"
+for an approval, needs your hands, or gave up or failed, it is back under "Needs you now". After a
+second send all of this, "What it found" too, speaks of the new run. "Solved"
 is said for a day, only when the reading itself is OK. A ledger that cannot be read is said so, and
 no button is drawn. The ledger of a stopped sender is still read. When the waiting requests or the
 agent reports cannot be read, the page says so and the item is with you. A request that is approved
@@ -2025,6 +2038,12 @@ older release sends it too:
 | `person` | the signed-in person the hub authenticated |
 | `note` | their words, at most 500 characters, may be empty |
 
+A second send adds one string, `after`: the run id of the job that ended. A request without it is the
+same, byte for byte, as before the key existed. The sender accepts `after` only when its ledger's row
+for that item and occurrence (for several readings: every row) has that run id, and answers `changed`
+otherwise. An older sender answers `bad-request` to the key and sends nothing; an older hub never
+sends it, so update the two together to get the button to work.
+
 For several readings it is `{items, person, note}`, `items` being `[[item, occurrence], ...]` (2 to
 300). The sender checks each one as it checks a single item. A reading that is OK again, or that an
 agent is already on, is left out; with none left the answer is `not-needed` or `recent`. A sender of an
@@ -2049,6 +2068,44 @@ The task holds the item's facts; everything a reading carried from outside stand
 untrusted-data envelope (`homelabnext.agent.envelope`), the person's note outside it, marked as
 theirs. One job per item and occurrence (the idempotency key is their hash, and the sender keeps a
 ledger), at most `status_hub_sender_max_per_hour` (6) an hour. An unsure send counts.
+
+The task asks for a short answer to this one item: it says that this is not the agent's scheduled
+round, and asks for the cause first (or that it was not found, and what would be needed), then what
+was checked, then what to do. A fix comes as a request to approve; a step that only the person can
+take is written out.
+
+**The site's own text** (views 1.29, optional) is for what every sent agent should know, such as
+which read-only checks the site offers it:
+
+```yaml
+words:
+  sent_agents:
+    all: |                    # every agent the sender sends, at most 600 characters
+      The read-only checks you may run are listed in your notes under "checks".
+    agents:                   # one agent alone, after `all`, at most 300 characters each
+      host-health: Start with the free space and the last restarts of the machine.
+```
+
+It stands in the task under "From this site, for every agent it sends:", outside the envelope, as
+it is the site's own. No page or app shows it, and the public status document never holds it. It may
+have line breaks, and neither `<`, `>` nor a template marker; `hnx status views check` also refuses a
+key under `agents` that no source names as its agent. The limits leave room in the task's 4000
+characters for the longest facts: where it would not fit, the reading's own text is cut shorter
+(never under 100 characters), not the site's. A card of readings from many sources holds a line per
+source as well and can still be too long, which is answered `refused`.
+
+**The job of a second send** has the hash of the same input and the run id it follows as its key, so
+a repeated press or an unconfirmed send asked again makes no further job. Its task says, in the hub's
+own words, that an agent was sent for this same failure before, with that run's id and how long ago,
+that it ended with the item still not OK, and asks to read that finding first and not to repeat the
+same steps. Nothing the earlier agent wrote goes into the task.
+
+**The ledger** holds one row per item and occurrence: `item`, `occurrence`, `person`, `agent`, `at`,
+`run_id` (null while unsure) and, where they apply, `job` (the job's key when it is not the row's),
+`after` and `after_at` (the run a second send followed and when that one was sent) and `earlier`
+(`[job key, time]` of the last hour's jobs whose rows later ones replaced, so that the hourly limit
+still counts them). A second send's row takes the place of the first. A send that is surely refused
+puts the earlier row back.
 
 **One job for several readings.** The task holds each source's facts once, then one line per reading
 (name, state, since, summary) inside the untrusted-data envelope, as many as 4000 characters hold,
@@ -2180,7 +2237,7 @@ state, word and count comes from the function the page draws from.
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`, where a card of several readings or of sources that cannot be read also lists them as `members`, and `send_why` says why there is no button); `found` when there is something to say of what that agent found |
-| `/app/requests.json` | the requests on the Approvals page, without their text and without a token; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
+| `/app/requests.json` | the requests on the Approvals page, without their text, with what a card needs to decide one (the form token for an approver, what cannot be shown); `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
 | `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built |
@@ -2237,7 +2294,7 @@ thing: a person's decision on a request, [sent as the website's own form](#decid
 | Address | View |
 |---|---|
 | `/app` | Now: how many requests wait, then the home page's three lanes |
-| `/app/requests`, `/app/requests?request=` | the requests, and one in full, with its decision and a link to it on `/approvals` |
+| `/app/requests`, `/app/requests?request=` | the requests with their buttons, and one in full, with its decision and a link to it on `/approvals` |
 | `/app/lab` | pins, lines, running jobs, every section, and when each source was last read |
 | `/app/reading?source=&item=` | one reading: what to do, its facts, runbook and trend |
 | `/app/group?card=` | what a card of several readings, or of sources that cannot be read, stands for, with [Send an agent](#send-an-agent) |
@@ -2295,7 +2352,18 @@ The app posts the closed form of the Approvals page to `POST /approvals/decide`.
 as it judges the website's: front door, approver group, origin, form token, digest and the broker.
 The app is only stricter.
 
-- **Only from the opened request.** Nothing in the list or in an address decides anything.
+- **From the request or its card.** A waiting request's card in the list has *Deny* and *Hold to
+  approve* too, for every risk, and *Read all of it* when the request holds more than the card
+  shows; Edit is on the request's own view, and nothing in an address decides anything. The card
+  takes the form token, what cannot be shown and why from `/app/requests.json`; with a part that
+  cannot be shown it has *Deny* and the reason only. The list is what is read again within a minute,
+  and it is the list's digest that is posted. A finger or a button that moves more than 10 px, or a
+  scroll that starts on the button, approves nothing. After a press the card keeps its place and
+  says what was recorded until a later answer of the hub no longer has the request; what was
+  decided stays decided on every view until a list read after it still has the request waiting.
+  Every card names the action and the target in a line of the hub's own, "no target" for none. A
+  changed text waits three seconds on its card; the wait does not run while a filter hides the
+  card, but it does while the card is only scrolled out of sight.
 - **Approve is press and hold, 0.9 s.** A tap does nothing. With a keyboard or a screen reader:
   press twice within 5 seconds. A finger that leaves the button, a second finger, the phone locking
   or the app losing focus cancels the hold.  For 3 s after the text on the screen changed there is

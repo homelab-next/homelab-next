@@ -84,13 +84,15 @@ def test_a_short_ok_keeps_the_episode_and_three_reads_of_ok_allow_a_second_send(
     for _ in range(2):
         read(rig, "ok")
     read(rig)
-    # the same episode: the page offers no second send
-    assert first["occurrence"].endswith(".1") and "/item/dispatch" not in rig.page("&send=1")
+    # the same episode: what is offered follows the job that ended, it is no first send
+    again = rig.form()
+    assert (again["occurrence"], again["after"]) == (first["occurrence"], "run-0")
+    assert first["occurrence"].endswith(".1")
     for _ in range(3):
         read(rig, "ok")
     read(rig)
     second = rig.form()
-    assert second["occurrence"] == f"{item_id(rig.key())}.2"
+    assert second["occurrence"] == f"{item_id(rig.key())}.2" and "after" not in second
     assert "The agent has the job." in text_of(rig.send(second))
     assert len(rig.queue.asked) == 2
 
