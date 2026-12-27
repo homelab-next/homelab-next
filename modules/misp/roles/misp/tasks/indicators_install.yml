@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the settings
+  ansible.builtin.assert:
+    that:
+      - misp_indicators_intel_url is match('^https://[^\s/]+/?\Z')
+      - misp_indicators_lake_domain is match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z')
+      - misp_indicators_lake_warehouse is match('^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,127}\Z')
+      - misp_indicators_lake_user is match('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
+      - misp_indicators_declared_tlp in ['clear', 'green', 'amber', 'amber+strict', 'red']
+      - misp_indicators_full_walk_days | string is match('^[0-9]{1,4}\Z')
+      - misp_indicators_max_pages | int >= 1
+      - misp_indicators_oncalendar is match('^[A-Za-z0-9*:/,. -]{3,80} UTC\Z')
+      - >-
+        [misp_indicators_key_ref, misp_indicators_lake_login_ref]
+        | reject('match', '^secret:[a-z0-9][a-z0-9/_.-]*\Z') | list | length == 0
+    fail_msg: >-
+      misp indicators: an https platform address, a lake domain and warehouse, a TLP label, whole
+      numbers, secret references (never a value) and a calendar ending in UTC are required
+
+- name: The runtime release's python
+  ansible.builtin.stat:
+    path: "{{ misp_indicators_python }}"
+  register: misp_indicators_python_file
+
+- name: It is installed
+  ansible.builtin.assert:
+    that: misp_indicators_python_file.stat.exists
+    fail_msg: "misp indicators: {{ misp_indicators_python }} is missing: apply the role hnx_runtime to this guest first"
+
+- name: The service group
+  ansible.builtin.group:
+    name: "{{ misp_indicators_group }}"
+    system: true
+  when: misp_indicators_manage_accounts | bool
+
+- name: The service user (no login, no home)
+  ansible.builtin.user:
+    name: "{{ misp_indicators_user }}"
+    group: "{{ misp_indicators_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+  when: misp_indicators_manage_accounts | bool
+
+- name: The directories (the mark is the service user's alone)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ misp_indicators_bin_dir }}", owner: "{{ misp_indicators_owner }}", group: "{{ misp_indicators_root_group }}", mode: "0755"}
+    - {path: "{{ misp_indicators_config_dir }}", owner: "{{ misp_indicators_owner }}", group: "{{ misp_indicators_root_group }}", mode: "0755"}
+    - {path: "{{ misp_indicators_config_dir }}/schemas", owner: "{{ misp_indicators_owner }}", group: "{{ misp_indicators_root_group }}", mode: "0755"}
+    - {path: "{{ misp_indicators_state_dir }}", owner: "{{ misp_indicators_user }}", group: "{{ misp_indicators_group }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: The script and the table's schema
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ misp_indicators_owner }}"
+    group: "{{ misp_indicators_root_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: hnx_misp_indicators.py, dest: "{{ misp_indicators_bin_dir }}/hnx-misp-indicators", mode: "0755"}
+    - {src: schemas/indicators.v1.json, dest: "{{ misp_indicators_config_dir }}/schemas/indicators.v1.json", mode: "0644"}
+
+- name: The CA certificates
+  ansible.builtin.copy:
+    dest: "{{ misp_indicators_config_dir }}/{{ item.file }}"
+    content: "{{ lookup('hnx_secret', item.ref) | trim }}\n"
+    owner: "{{ misp_indicators_owner }}"
+    group: "{{ misp_indicators_root_group }}"
+    mode: "0644"
+  loop:
+    - {file: ca.pem, ref: "{{ misp_indicators_ca_ref }}"}
+    - {file: lake-ca.pem, ref: "{{ misp_indicators_lake_ca_ref }}"}
+  when: item.ref != ''
+  no_log: true
+
+- name: The settings (no secret)
+  ansible.builtin.template:
+    src: settings.env.j2
+    dest: "{{ misp_indicators_config_dir }}/settings.env"
+    owner: "{{ misp_indicators_owner }}"
+    group: "{{ misp_indicators_root_group }}"
+    mode: "0644"
+
+# systemd reads this file as root and hands the values to the service: no other user can read them
+- name: The credentials (root alone)
+  ansible.builtin.template:
+    src: credentials.env.j2
+    dest: "{{ misp_indicators_config_dir }}/credentials.env"
+    owner: "{{ misp_indicators_owner }}"
+    group: "{{ misp_indicators_root_group }}"
+    mode: "0600"
+  no_log: true
+
+- name: Install the shared last-run writer and the record directory (role last_run)
+  ansible.builtin.include_role:
+    name: last_run
+  vars:
+    last_run_dir: "{{ misp_indicators_last_run_dir }}"
+    last_run_group: "{{ misp_indicators_last_run_group }}"
+    last_run_writer: "{{ misp_indicators_last_run_writer }}"
+
+- name: The service and the timer
+  ansible.builtin.template:
+    src: "hnx-misp-indicators.{{ item }}.j2"
+    dest: "{{ misp_indicators_unit_dir }}/hnx-misp-indicators.{{ item }}"
+    owner: "{{ misp_indicators_owner }}"
+    group: "{{ misp_indicators_root_group }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: misp_indicators_units
+
+- name: Reload systemd (units changed)
+  ansible.builtin.command:
+    argv: [systemctl, daemon-reload]
+  when: misp_indicators_units is changed and not ansible_check_mode
+  changed_when: true
+
+- name: Enable and start the timer
+  ansible.builtin.command:
+    argv: [systemctl, enable, --now, hnx-misp-indicators.timer]
+  when: not ansible_check_mode
+  changed_when: misp_indicators_units is changed

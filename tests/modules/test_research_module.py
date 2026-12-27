@@ -207,7 +207,8 @@ def test_the_defaults_carry_no_lab_value_and_the_ids_of_the_rows_have_none():
     declared = {c["secret"] for c in manifest["credentials"]}
     assert {d[P + "username_ref"], d[P + "passphrase_ref"]} == declared
     # no address, no private name anywhere in the module (docs/, CONTRIBUTING rule 5)
-    text = "\n".join(p.read_text() for p in MODULE.rglob("*") if p.is_file())
+    files = [p for p in MODULE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    text = "\n".join(p.read_text() for p in files)
     assert not re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", text.replace("0.0.0.0", ""))
 
 

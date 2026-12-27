@@ -102,7 +102,7 @@ GATED += ["F-21", "F-23", "Q-01", "Q-06"]
 # the CLI gates of `make check` and CI (fast: they run in `make invariants`)
 FAST_GATES = ["D-04", "T-07", "R-01", "R-03", "R-04", "R-07", "M-12", "G-01", "G-02", "G-03"]
 FAST_GATES += ["G-11", "G-13", "K-02", "K-03", "K-04", "K-12", "K-15", "L-05", "F-19"]
-FAST_GATES += ["P-14", "R-09", "A-08", "A-10", "A-14"]
+FAST_GATES += ["P-14", "R-09", "A-08", "A-10", "A-14", "G-18"]
 # the rows proven by named tests: the criterion runs that pytest selection (slow, like D-07)
 PYTEST_ROWS = ["T-02", "T-04", "S-06", "S-07", "O-08", "P-02", "P-03", "P-07", "A-03", "A-04"]
 PYTEST_ROWS += [
@@ -121,6 +121,7 @@ PYTEST_ROWS += [
 PYTEST_ROWS += ["M-09", "M-14", "L-03", "L-08"]
 PYTEST_ROWS += ["F-15", "F-22", "O-05", "O-06", "O-07", "O-09", "O-10", "O-11"]
 PYTEST_ROWS += ["P-10", "P-11", "P-12", "P-13", "Q-02", "Q-03", "A-09", "A-11", "A-13"]
+PYTEST_ROWS += ["G-17", "G-19"]
 GATED += FAST_GATES + PYTEST_ROWS + ["M-16"]
 
 

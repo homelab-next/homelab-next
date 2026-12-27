@@ -2,8 +2,9 @@
 # Criteria of the core-recovery module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0042
 # decision 4: F-10, F-14 and X-07 of the checklist; decision 10: end of life). Exit 0 is a pass, 1 a
 # fail, 100 could not measure. They run from a homelabnext checkout; the role core_recovery installs
-# all but the last on the backup host, where the drill records are; the last is run weekly by the
-# workflow end-of-life, since it reads the pins of a source tree. Anywhere else is "could not measure", never a pass.
+# all but the last on the backup host, where the drill records are. The last reads the pins of a source tree, so it
+# runs from a checkout only (weekly, the workflow end-of-life) and a host unit records it as not run (its script says
+# source_tree). Anywhere else is "could not measure", never a pass.
 criteria:
   - id: core-recovery/restores-proven
     cadence: "*-*-* 14:23:00 UTC"

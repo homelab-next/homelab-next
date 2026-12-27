@@ -90,7 +90,7 @@ def _manifest(path: Path, slot: str, fmt: str) -> Doc:
 def _run_hooks(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner,
     name: str, items: list[tuple[str, str, str]], mid: str, key: str, hook: str,
-    paths: dict[str, str],
+    paths: dict[str, str], now: dt.datetime | None = None,
 ) -> None:  # fmt: skip
     """One play per dataset, unless ``state[name]`` says this very playbook ran on the same roles
     and inventory."""
@@ -112,6 +112,8 @@ def _run_hooks(
     book = files.beside(f"{name}.yml")
     atomic_write_text(book, text, mode=0o600)
     files.before_play(name)
+    if name == "export":  # the mark: every write from here on is the switch's delta
+        files.state["mark"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     remove._play(args, run, book)
     if name == "import":  # its time is what a re-export must be newer than
         atomic_write_text(files.beside("imported"), f"{digest}\n", mode=0o600)
@@ -197,7 +199,7 @@ def migrate(
         _hook(r, r.to, slot, "export", "export")
     keys = {k for k, _, _ in items}
     ran_before, last = "export_ran" in files.state, files.state.get("export")
-    _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {})
+    _run_hooks(r, args, files, run, "export", items, r.frm, "export", "export", {}, now)
     if ran_before and files.state["export"] != last:
         raise Stop(
             "what the export ran on changed, or its last run did not finish, so it ran again: "
@@ -212,7 +214,6 @@ def migrate(
             )
         exports[key] = str(path)
     files.state["exports"] = exports
-    files.state.setdefault("mark", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     files.save()
     if missing := sorted(keys - set(exports)):
         raise Stop(

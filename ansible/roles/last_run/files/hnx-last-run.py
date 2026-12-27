@@ -7,6 +7,7 @@
 #   owner: platform
 #   trigger:
 #     - role:last_run
+#     - timer:agent_ops/agent-ops
 #     - timer:agent_watch/agent-watch
 #     - timer:aide/scan
 #     - timer:assemblyline/hnx-assemblyline-handoff
@@ -44,6 +45,7 @@
 #     - timer:media_automation/rename-cleanup
 #     - timer:media_automation/stalled-repair
 #     - timer:misp/hnx-misp-audit-export
+#     - timer:misp/hnx-misp-indicators
 #     - timer:needrestart/check
 #     - timer:needrestart/reboot
 #     - timer:ntfy/deadman

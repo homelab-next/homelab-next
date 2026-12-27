@@ -15,7 +15,7 @@ import sys
 
 from .catalog import CATALOG_JSON, CATALOG_MD, build, check_current, tracked_files, write
 from .reality import ALLOW_FILE, AllowError, discover, load_allow, reality_problems, runner_problems
-from .run import run
+from .run import EXIT_REFUSED, run
 
 
 def _report(name: str, problems: list[str], ok: str) -> int:
@@ -48,8 +48,16 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return 2 if exc.code else 0
     root = pathlib.Path(ns.root)
-    files = tracked_files(root)
-    cat = build(root, files)
+    try:
+        files = tracked_files(root)
+        cat = build(root, files)
+    except Exception as exc:
+        if ns.cmd != "run":
+            raise
+        print(
+            f"hnx scripts run: {type(exc).__name__}: {exc} (looked under {root})", file=sys.stderr
+        )
+        return EXIT_REFUSED  # could not measure, never the check's "red"
 
     if ns.cmd == "run":
         # the words after the id as typed: argparse drops a `--` among them

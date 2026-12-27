@@ -1,0 +1,43 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module misp): one run of the indicator job.
+[Unit]
+Description=Append the threat-intel platform's changed indicators to the lake
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ misp_indicators_user }}
+Group={{ misp_indicators_group }}
+EnvironmentFile={{ misp_indicators_config_dir }}/settings.env
+EnvironmentFile={{ misp_indicators_config_dir }}/credentials.env
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ misp_indicators_last_run_dir }} --group {{ misp_indicators_last_run_group }} --job timer:misp/hnx-misp-indicators --unit %n --calendar "{{ misp_indicators_oncalendar }}" --delay 300
+ExecStart=/usr/local/libexec/homelabnext/hnx-misp-indicators run
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ misp_indicators_last_run_dir }} --group {{ misp_indicators_last_run_group }} --job timer:misp/hnx-misp-indicators --unit %n --calendar "{{ misp_indicators_oncalendar }}" --delay 300
+TimeoutStartSec=55min
+Nice=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths={{ misp_indicators_state_dir }}
+MemoryMax=1G
+TasksMax=64

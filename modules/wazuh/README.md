@@ -267,8 +267,8 @@ It runs under the runtime release at `/opt/hnx/current` (role `hnx_runtime`), as
 
 It is refused unless `wazuh_manager_image` is version 5 or newer: a 4.x manager writes the files itself. It also
 needs `wazuh_network_subnet` and `wazuh_textfile_dir`. **The rest of this module has not been run with a version 5
-image, and this reader was not run as the module installs it** (it was tried against a version 5.0.0 indexer in an
-earlier form).
+image.** This reader was: installed by the role beside a version 5.0.0 stack (2026-12-27), with an unchanged second run and
+one failed login that came through as an alert after about 70 seconds.
 
 | Setting | Default | What it is |
 |---|---|---|

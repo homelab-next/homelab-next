@@ -254,6 +254,15 @@ func (sch *Scheduler) resolve(agentKey string) (*profile.Profile, error) {
 	return reg.Resolve(agentKey)
 }
 
+// LoadedRevision is the loaded profile's Revision and FileRevision, both "" for none.
+func (sch *Scheduler) LoadedRevision(agentKey string) (revision, file string) {
+	p, err := sch.resolve(agentKey)
+	if err != nil {
+		return "", ""
+	}
+	return p.Revision, p.FileRevision
+}
+
 // HasProfile reports whether agentKey resolves to a profile: the API's check that refuses an
 // unknown agent key (404) before anything is stored.
 func (sch *Scheduler) HasProfile(agentKey string) bool {

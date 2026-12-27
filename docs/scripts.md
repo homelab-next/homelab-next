@@ -43,6 +43,10 @@ A script is a file that is executed as a program rather than imported:
 The tree is `git ls-files` in a checkout (a directory walk elsewhere), so scratch files are not
 scripts until they are tracked.
 
+A document is never a script, whatever its first line says: `.md`, `.rst`, `.txt`, `.yml`,
+`.yaml`, `.json`, `.toml`, `.csv` and `.html` files are not read for a header. Two scripts with one
+id are a catalog problem, and `hnx scripts run` runs neither.
+
 ## The header
 
 A YAML block in comments, introduced by the exact line `# hnx-script:` within the first 40 lines
@@ -81,6 +85,8 @@ A YAML block in comments, introduced by the exact line `# hnx-script:` within th
 | `invariant` | checks only | the criteria ids that run it: a central `X-NN` or a module's `<module>/<slug>` |
 | `fixture_arg` | no, checks only | the option through which the check takes a fixture instead of the live source, for example `--input` |
 | `input_args` | no, checks only | its other options that make it judge chosen data or rules instead of the live ones; see "Recorded inputs" below |
+| `data` | no, checks only | files of its module the check reads beside itself, as module-relative paths; `hnx invariants units` installs them with it on a host |
+| `source_tree` | no, checks only | `true`: the check reads the source tree at large, so a host's unit records a criterion that runs it as `skip`, "not run on hosts" |
 | `installs_to` | no | the absolute path a role installs it at, so a unit's `ExecStart` resolves to it |
 
 ## Triggers: callers are discovered, never declared
@@ -174,8 +180,8 @@ observable that already gives a recorded input, or `--`, is refused. The check m
 Two other observables take a fixture. The `installs_to` path of a catalogued check (a role's
 installed copy): the control runs the tree's script. And an `hnx` command listed in
 `PLATFORM_FIXTURE_ARGS` of [`homelabnext/scripts/run.py`](../homelabnext/scripts/run.py), which is no
-script and so has no header: `hnx lake source-census` takes `--control FILE`. A check given a
-recorded input says so on each verdict line, and writes no state.
+script and so has no header: `hnx lake source-census` and `hnx agent-ops check` take
+`--control FILE`. A check given a recorded input says so on each verdict line, and writes no state.
 
 An observable never gives such an option itself: a live run would judge the recorded input and
 read as a pass. `runner-lint` refuses it, for the registers' criteria and the modules'. Two

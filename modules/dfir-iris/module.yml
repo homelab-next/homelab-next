@@ -88,7 +88,7 @@ requires:
 prefers:
   capabilities:
     - cap: cap:threat-intel
-      provisional: true
+      version: "1.0"
       purpose: the product's bundled enrichment module enriches an IOC from the threat-intel platform over HTTPS with a dedicated account's key (dfir_iris_intel_enabled)
       fallback:
         behaviour: the enrichment module stays off and an IOC gets no threat-intel insight; every other function is unchanged

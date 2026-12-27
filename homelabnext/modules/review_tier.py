@@ -108,6 +108,8 @@ HUMAN_REQUIRES = {
 OWNER_CONTRIBUTIONS = frozenset(
     {"detections", "docs", "invariants", "lake_tables", "notify_pairs", "status_sources"}
 )
+#: a criterion's fields that decide what runs on a host and when (ADR-0049 decision 7)
+CRITERION_FIELDS = ("cadence", "runs_on", "observable")
 #: the module roots the tier covers, relative to the repository root
 MODULE_ROOTS = ("modules", "examples/modules")
 SLOTS = "examples/modules/slots.yml"
@@ -165,6 +167,8 @@ GOVERNANCE = (
     "homelabnext/tlp.py",  # the TLP label type the rules read a dataset's declaration with
     "tools/schema_check.py",  # which re-exports it for the repository's tools
     ".github/workflows/ci.yml",  # the step that runs the check
+    # the module criteria excused from "what a criterion runs" (ADR-0049 decision 7)
+    "tools/criterion_observable.allow.yml",
     # what sets up the interpreter and the packages every CI job runs (the jobs take the change's
     # copies, so a change here steers them)
     ".github/actions/python-deps/action.yml",
@@ -476,6 +480,68 @@ def _classify(
     return out
 
 
+# ------------------------------------------------------------------------------- criteria
+
+
+def _by_id(criteria: list) -> dict[str, dict] | None:
+    out: dict[str, dict] = {}
+    for c in criteria:
+        cid = c.get("id") if isinstance(c, dict) else None
+        if not isinstance(cid, str) or cid in out:
+            return None
+        out[cid] = c
+    return out
+
+
+def criterion_changes(old: list, new: list) -> list[Change]:
+    """The human-approve changes between the criteria of a module at the base (``old``) and at the
+    head (``new``), matched by id wherever their files are.  A new criterion is compared with an
+    empty one: each of :data:`CRITERION_FIELDS` it sets could not run anything before, so it is
+    human-approve like a change (ADR-0049 decision 7: an owner-tier change cannot create scheduled
+    execution).  A removed one creates none and keeps its file's tier."""
+    o, n = _by_id(old), _by_id(new)
+    if o is None or n is None:
+        return [Change("criteria", HUMAN, "not criteria with distinct ids (fail closed)")]
+    out = []
+    for cid, b in sorted(n.items()):
+        a = o.get(cid, {})
+        where = f"criteria.{cid}"
+        for f in CRITERION_FIELDS:
+            if not _same(a.get(f), b.get(f)):
+                why = f"{f} decides what runs on a host and when"
+                out.append(Change(f"{where}.{f}", HUMAN, why))
+        if cid in o and not _same(a.get("plugin"), b.get("plugin")):
+            out.append(Change(f"{where}.plugin", HUMAN, "plugin decides what runs"))
+        scheduled = a.get("cadence") or b.get("cadence")
+        if a.get("evidence") != b.get("evidence") == "plugin" and cid in o and scheduled:
+            why = "a scheduled criterion now runs a plugin"
+            out.append(Change(f"{where}.evidence", HUMAN, why))
+        if cid in o and a.get("evidence") != "auto" and b.get("evidence") == "auto":
+            why = "its observable becomes a command that runs"
+            out.append(Change(f"{where}.evidence", HUMAN, why))
+        label = b.get("evidence_tlp", "red")
+        if label != "red" and not _same(a.get("evidence_tlp", "red"), label):
+            why = "a label of the evidence below red (ADR-0033 decision 7)"
+            out.append(Change(f"{where}.evidence_tlp", HUMAN, why))
+    return out
+
+
+def _criteria_files(refs: dict[str, set[str]]) -> list[str]:
+    return sorted(path for path, keys in refs.items() if "invariants" in keys)
+
+
+def _criteria(files: list[str], read) -> list | None:
+    """Every criterion in ``files``, or None when one cannot be read."""
+    out: list = []
+    for rel in files:
+        doc, err = _version(read(rel))
+        found = doc.get("criteria") if isinstance(doc, dict) else None
+        if err or not isinstance(found, list):
+            return None
+        out += found
+    return out
+
+
 # ------------------------------------------------------------------------------- module files
 
 
@@ -753,6 +819,17 @@ def review(root: Path, base: str) -> tuple[list[Result], list[str]]:
             else:
                 changes += classify(old, new, keys, priv)
         base_refs, head_refs = _references(old), _references(new)
+        was, now = _criteria_files(base_refs), _criteria_files(head_refs)
+        touched = {mpath, *(f"{d}/{f}" for f in (*was, *now))} & set(rels)
+        # a new or removed module is human-approve as a whole
+        if touched and isinstance(old, dict) and isinstance(new, dict):
+            a = _criteria(was, lambda f, d=d: _show(root, base, f"{d}/{f}"))
+            b = _criteria(now, lambda f, d=d: ld.read_tree_file(root, f"{d}/{f}"))
+            if a is None or b is None:
+                why = "a criteria file that cannot be read (fail closed)"
+                changes.append(Change("criteria", HUMAN, why))
+            else:
+                changes += criterion_changes(a, b)
         provided = set()
         for doc in (old, new):
             slots = (doc.get("provides") or {}).get("slots") if isinstance(doc, dict) else None

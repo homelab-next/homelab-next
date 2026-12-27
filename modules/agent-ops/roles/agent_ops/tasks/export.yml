@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Say what an export of this role holds
+  ansible.builtin.debug:
+    msg: "agent ops: no data of its own to export (the table's rows are copies; lake maintenance keeps the table)"
+  tags: [export]

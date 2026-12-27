@@ -26,7 +26,8 @@ FORENSICS_CRITERIA = yaml.safe_load((FORENSICS / "invariants/criteria.yml").read
 CRITERIA = (
     yaml.safe_load((CENSUS / "criteria/criteria.yml").read_text())["criteria"] + FORENSICS_CRITERIA
 )
-INSTALLED = FORENSICS_CRITERIA[0]["observable"].split()[0]
+#: where the server role installs the same check: a form an observable may still be judged in
+INSTALLED = "/usr/local/libexec/homelabnext/hnx-" + FORENSICS.name + "-check"
 
 
 @pytest.fixture(scope="module")

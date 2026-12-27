@@ -69,6 +69,7 @@ def sv(tmp: Path, **kw) -> dict:
         "logrotate_dir": str(tmp / "logrotate"),
         "docker_cli": str(tmp / "bin" / "engine"),
         "systemctl_cli": str(tmp / "bin" / "systemctl"),
+        "siem_agent_conf": str(tmp / "ossec.conf"),  # not the one of the machine the tests run on
         "service_manage": False,
         "engine_check": False,
     }

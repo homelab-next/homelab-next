@@ -59,7 +59,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -202,12 +202,21 @@ class UsageReader:
             )
         return doc
 
-    def records(self, start: float, end: float, tag: str) -> Iterator[Mapping[str, Any]]:
-        """Every record of ``tag`` started in ``[start, end]``, page by page, each once."""
+    def records(
+        self,
+        start: float,
+        end: float,
+        tag: str,
+        on_page: Callable[[Mapping[str, Any]], None] | None = None,
+    ) -> Iterator[Mapping[str, Any]]:
+        """Every record of ``tag`` started in ``[start, end]``, page by page, each once.
+        ``on_page`` sees each whole reply."""
         lo, hi = math.floor(start), math.ceil(end)
         seen: set[str] = set()
         for _ in range(self.max_pages):
             doc = self.page(lo, hi, tag)
+            if on_page is not None:
+                on_page(doc)
             last = None
             for r in doc["records"]:
                 if not isinstance(r, Mapping):

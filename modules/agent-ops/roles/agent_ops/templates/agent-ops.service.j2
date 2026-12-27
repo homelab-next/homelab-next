@@ -1,0 +1,49 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (module agent-ops): one pass of the collector (ADR-0047 step 8).
+# It runs as the broker's user, because only that user may read the audit records. So the rest of the
+# broker is taken out of its sight: its state root is an empty folder that holds the audit folder alone,
+# read only; its sockets, settings, the agents' data and the backups are hidden. It writes to no file.
+[Unit]
+Description=Agent ops: agent run spans into the lake
+After=hnx-broker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ agent_ops_user }}
+Group={{ agent_ops_group }}
+# the timer's runs are reported to the shared last-run record (the writer runs privileged: +)
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ agent_ops_last_run_dir }} --group {{ agent_ops_last_run_group }} --job timer:agent_ops/agent-ops --unit %n --calendar "{{ agent_ops_oncalendar }}" --delay 60
+ExecStart={{ agent_ops_hnx_bin }} agent-ops collect --config {{ agent_ops_config_file }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ agent_ops_last_run_dir }} --group {{ agent_ops_last_run_group }} --job timer:agent_ops/agent-ops --unit %n --calendar "{{ agent_ops_oncalendar }}" --delay 60
+TimeoutStartSec=900
+TemporaryFileSystem={{ agent_ops_broker_state_root }}:ro
+BindReadOnlyPaths={{ agent_ops_audit_dir }}
+InaccessiblePaths={{ agent_ops_hidden_paths | map('regex_replace', '^', '-') | join(' ') }}
+Nice=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ProtectProc=invisible
+PrivatePIDs=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=64
