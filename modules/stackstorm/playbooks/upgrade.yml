@@ -12,6 +12,12 @@
   hosts: mod_stackstorm_server
   become: true
   tasks:
+    # before the export, which rotates the earlier archive
+    - name: Refuse a backlog the notifier would work through
+      ansible.builtin.include_role:
+        name: stackstorm
+        tasks_from: notifier_backlog
+      when: not ansible_check_mode and not stackstorm_notifier_checked | default(false)
     - name: Export the database first
       ansible.builtin.include_role:
         name: stackstorm

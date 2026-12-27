@@ -142,7 +142,7 @@
 
         - name: Stop the consumers
           ansible.builtin.command:
-            argv: "{{ stackstorm_rabbitmq_compose + ['stop'] + stackstorm_rabbitmq_consumers }}"
+            argv: "{{ stackstorm_rabbitmq_compose + ['stop'] + stackstorm_rabbitmq_old_consumers }}"
           changed_when: true
 
         # a consumer may have published after the reading above, as it finished its last task
@@ -256,7 +256,7 @@
         - name: Start the services again
           ansible.builtin.command:
             argv: >-
-              {{ stackstorm_rabbitmq_compose + ['up', '-d', '--no-recreate', 'rabbitmq'] + stackstorm_rabbitmq_consumers
+              {{ stackstorm_rabbitmq_compose + ['up', '-d', '--no-recreate', 'rabbitmq'] + stackstorm_rabbitmq_old_consumers
                  + stackstorm_rabbitmq_producers }}
           register: stackstorm_rabbitmq_restarted
           changed_when: true
@@ -285,7 +285,7 @@
           ansible.builtin.set_fact:
             stackstorm_rabbitmq_waiting: >-
               {{ stackstorm_rabbitmq_queues.stdout | from_json | selectattr('durable')
-                 | rejectattr('name', 'in', stackstorm_rabbitmq_unread_queues) | selectattr('messages', 'gt', 0) | list }}
+                 | rejectattr('name', 'in', stackstorm_rabbitmq_skipped_queues) | selectattr('messages', 'gt', 0) | list }}
           when: ansible_failed_task.name in stackstorm_rabbitmq_readings
           ignore_errors: true
 
@@ -297,7 +297,7 @@
               {{ stackstorm_rabbitmq_waiting | map(attribute='messages') | sum }} messages still wait in durable queues
               ({%- for q in stackstorm_rabbitmq_waiting -%}{{ q.name }}: {{ q.messages }}{{ ', ' if not loop.last }}{%- endfor -%}).
               Check that the service reading each queue is up and not stuck (docker compose ps and logs; the
-              consumers are {{ stackstorm_rabbitmq_consumers | join(', ') }})
+              consumers are {{ stackstorm_rabbitmq_old_consumers | join(', ') }})
               {%- elif ansible_failed_task.name in stackstorm_rabbitmq_readings -%}
               the broker gave no readable list of its queues
               {%- else -%}

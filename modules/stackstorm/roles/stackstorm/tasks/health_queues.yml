@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# A durable queue that holds messages and has no consumer only grows. Read only: health never empties one.
+# A consumer that just started gets a minute to attach.
+- name: Read the queues and their consumers
+  ansible.builtin.command:
+    argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", exec, -T, rabbitmq, rabbitmqctl, -q,
+           list_queues, --timeout, "30", name, messages, consumers, durable, --formatter, json]
+  register: stackstorm_health_queues
+  changed_when: false
+  check_mode: false
+  retries: "{{ stackstorm_health_queue_retries | int }}"
+  delay: "{{ stackstorm_health_queue_delay | int }}"
+  until: stackstorm_health_queues_readable and stackstorm_health_queues_starved | length == 0
+  # judged below, with the words for each case
+  ignore_errors: true
+
+- name: The broker gave a readable list of its queues
+  ansible.builtin.assert:
+    that: stackstorm_health_queues_readable
+    fail_msg: >-
+      stackstorm: could not read the broker's queues (rabbitmqctl list_queues):
+      {{ stackstorm_health_queues.stderr | default('') }}
+
+- name: No durable queue holds messages with nothing reading it
+  vars:
+    _starved: >-
+      {%- for q in stackstorm_health_queues_starved -%}{{ q.name }}: {{ q.messages }}{{ ', ' if not loop.last }}{%- endfor -%}
+  ansible.builtin.assert:
+    that: stackstorm_health_queues_starved | length == 0
+    fail_msg: >-
+      stackstorm: messages wait in durable queues that have no consumer ({{ _starved }}). Check the service that
+      reads each queue (docker compose ps and logs). Health never empties a queue.

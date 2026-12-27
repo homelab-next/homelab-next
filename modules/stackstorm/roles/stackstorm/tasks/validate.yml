@@ -33,6 +33,7 @@
       - stackstorm_enabled_rules | reject('string') | list | length == 0
       - stackstorm_enabled_rules | reject('match', stackstorm_rule_pattern) | list | length == 0
       - stackstorm_allow_live_rules | bool is boolean
+      - stackstorm_action_trigger_enabled | bool is boolean
       - >-
         [stackstorm_admin_login_ref, stackstorm_mongo_root_login_ref, stackstorm_mongo_login_ref,
          stackstorm_rabbitmq_login_ref, stackstorm_redis_login_ref, stackstorm_datastore_key_ref, stackstorm_kv_key_ref,

@@ -199,7 +199,7 @@ def test_the_status_fixture_the_hub_already_parses_still_parses():
 
 def test_every_image_is_pinned_by_digest_and_the_release_is_the_products_version():
     release_digests = DEFAULTS[f"{ID}_release_digests"]
-    assert len(release_digests) == 10 and all(
+    assert len(release_digests) == 11 and all(
         d.startswith("sha256:") and len(d) == 71 for d in release_digests.values()
     )
     assert DEFAULTS[f"{ID}_release_tag"] == MANIFEST["product"]["version"]

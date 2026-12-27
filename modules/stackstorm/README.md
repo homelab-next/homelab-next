@@ -14,7 +14,7 @@ this module **deploys** it, it does not define it.
 
 | | |
 |---|---|
-| Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2web`), MongoDB 7.0.50, RabbitMQ 3.13.7, Redis 7.2.17 |
+| Product | StackStorm 3.9.0, the official container images (`st2api`, `st2auth`, `st2stream`, `st2scheduler`, `st2workflowengine`, `st2actionrunner`, `st2rulesengine`, `st2timersengine`, `st2garbagecollector`, `st2notifier`, `st2web`), MongoDB 7.0.50, RabbitMQ 3.13.7, Redis 7.2.17 |
 | Why containers | StackStorm 3.9 packages target Ubuntu 22.04 and Rocky 9; the lab's base is Debian 13 |
 | Runs as | `compose_app`, every container in the module's role slice (`cgroup_parent`), no capability but `st2web`'s four (nginx starts as root), `no-new-privileges`, every image pinned by tag **and** digest |
 | Row | `automation` (`impl: stackstorm`), http, port 9101, `auth: own`, an example `public_hostname` (no route unless the site grants `grants.public_routes`) |
@@ -154,11 +154,12 @@ runs a day, and is all variables:
 | st2api | 512m | st2rulesengine | 256m |
 | st2auth | 192m | st2timersengine | 192m |
 | st2stream | 192m | st2garbagecollector | 192m |
-| st2scheduler | 256m | st2web | 128m |
+| st2scheduler | 256m | st2notifier | 192m |
 | st2workflowengine | 384m | MongoDB | 1024m (cache 0.25 GB) |
 | st2actionrunner | 768m | RabbitMQ / Redis | 512m / 128m |
+| st2web | 128m | | |
 
-Sum 4.7 GB; the module's footprint (`module.yml`) is **4 CPUs, 6 GB, 30 GB disk**, and the role
+Sum 4.9 GB; the module's footprint (`module.yml`) is **4 CPUs, 6 GB, 30 GB disk**, and the role
 refuses limits that add up to more than `stackstorm_footprint_memory_mb` (the placed footprint's
 memory, so a selection's raise raises it; explicitly set, the variable wins). Garbage collection keeps
 executions for 30 days (`stackstorm_retention_days`, 7 or more).
@@ -265,6 +266,30 @@ Both are systemd services on the guest, off with `stackstorm_bridge_enabled: fal
 * **Remove**: exports first, stops the bridge and the forward, removes their units, key and secrets
   file and brings the containers down; the data root is kept.
 
+## The notifier and finished actions
+
+`st2notifier` handles every finished execution: after-run policies, notices and, with
+`stackstorm_action_trigger_enabled` (default off), the trigger `core.st2.generic.actiontrigger`. With it off, a rule
+on finished actions never fires.
+
+An earlier release ran no notifier, so its queue may hold a long backlog, which must not be acted on late. **Install
+the broker upgrade and the notifier in one run**: the new broker starts empty and nothing is purged. A broker that
+already has its fixed hostname is asked first, and the run is refused while the queue holds messages that nothing reads.
+The message names the commands to purge it. The role never empties a queue.
+
+* The check asks on a broker that has data unless a started run has written `<data root>/notifier-started` and the
+  compose file still names `st2notifier` (or there is no compose file left: the marker is proof the notifier ran here).
+  The upgrade playbook asks before its export. Check mode does not ask.
+* `stackstorm_start: false` is refused too, because the next boot or `docker compose up` would start the notifier. The
+  broker must be running to be asked.
+* If the broker's data is there but no compose file can ask it, the run is refused: move
+  `rabbitmq/mnesia/rabbit@rabbitmq` aside (the broker starts empty) or put the compose file back.
+
+**Health reads the queues.** It is red when a durable queue holds messages and nothing reads it, or when the broker gives
+no readable list. A service that just started gets a minute to attach. Nothing in this stack reads
+`st2.resultstracker.work`. StackStorm's own runners do not write to it; only a runner of your own that polls for its
+result could, and health then turns red.
+
 ## Upgrading the broker
 
 The broker is RabbitMQ 3.13.7, the last 3.13 patch. 3.13 is the newest line StackStorm 3.9 is tested with.
@@ -277,10 +302,10 @@ rendered compose file. It runs only with `stackstorm_start` true and not in chec
 1. It fetches the new image, so a failing pull stops the run with everything still running.
 2. It stops the services that put work into the broker, starts the broker and the services that empty it
    if they are stopped, and waits for the broker to have started up.
-3. It waits, for a few minutes at most, until the durable queues hold no messages. `st2.notifiers.execution.work`
-   and `st2.resultstracker.work` are not counted, because nothing in this stack reads them.
-   Their messages are left behind: the new broker starts without them. They stay in the old node's folder and in the
-   copy, which the role never deletes.
+3. It waits, for a few minutes at most, until the durable queues hold no messages. `st2.resultstracker.work` is
+   not counted, because nothing in this stack reads it. `st2.notifiers.execution.work` is not counted when the earlier
+   run had no `st2notifier`. Messages in a queue that is not counted are left behind: the new broker starts without
+   them. They stay in the old node's folder and in the copy, which the role never deletes.
 4. It stops the consumers, reads the queues once more and stops the broker.
 5. It copies `rabbitmq/` to `export/broker-before-<new tag>/rabbitmq-<old tag>.tar`, compares the copy with
    the folder and lists its sha256 in `listing.jsonl`. No copy is ever overwritten.
@@ -322,6 +347,8 @@ container is left, the step is skipped; with containers left, the run is refused
 
 **Removed containers.** After `docker compose down` the step still runs. Before the fixed hostname, though,
 the `rabbitmq` it creates is a new, empty node: what the removed one held is only in the old folder and the copy.
+With the fixed hostname, the notifier check ("The notifier and finished actions") may come first and needs the broker:
+`sudo docker compose up -d --no-deps --no-recreate rabbitmq`.
 
 **Old data.** The role keeps the old node's folders, `rabbitmq/mnesia/rabbit@<old container id>*`, for good. An emptied
 one is small (about 250 KB in a trial). But every container ever created left one, and one with messages in it is as

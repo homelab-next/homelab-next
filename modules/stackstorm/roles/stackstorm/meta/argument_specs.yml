@@ -51,6 +51,7 @@ argument_specs:
           st2rulesengine: sha256:16c010caa06fbb7f82e2c2a1708ec1b2278c4598a9c379bb1f45bac1627aaf02
           st2timersengine: sha256:7bb9c5773b704a743da2db879fe346117baa1d1d439d542e29fd20bbce5f3cc9
           st2garbagecollector: sha256:3a7e0d4b3af4311797472ac93a7401a94e77aebcd95dccfbab0e55b7cc667bad
+          st2notifier: sha256:7f5b7dcc23b9e4e0ce322db2a4a2d9b177aaf8e9e4f1913791ee1e62134a0e00
           st2web: sha256:859ce1d54fc5ae17a6bae2d0afcd13eaca67684a9d80c41fbd369a4cc59893ea
       stackstorm_release_repository: &id009
         type: str
@@ -184,6 +185,7 @@ argument_specs:
           st2rulesengine: 256m
           st2timersengine: 192m
           st2garbagecollector: 192m
+          st2notifier: 192m
           st2web: 128m
           mongo: 1024m
           rabbitmq: 512m
@@ -213,6 +215,10 @@ argument_specs:
       stackstorm_allow_live_rules: &id037
         type: bool
         description: 'Deploy a pack that carries a live rule (shadow-first: off).'
+        default: false
+      stackstorm_action_trigger_enabled: &id_action_trigger
+        type: bool
+        description: Let rules react to finished actions (core.st2.generic.actiontrigger).
         default: false
       stackstorm_retention_days: &id038
         type: int
@@ -456,6 +462,7 @@ argument_specs:
       stackstorm_table_mounts: *idtables
       stackstorm_table_roots: *idtableroots
       stackstorm_allow_live_rules: *id037
+      stackstorm_action_trigger_enabled: *id_action_trigger
       stackstorm_retention_days: *id038
       stackstorm_admin_user: *id039
       stackstorm_admin_login_ref: *id040
@@ -564,6 +571,7 @@ argument_specs:
       stackstorm_table_mounts: *idtables
       stackstorm_table_roots: *idtableroots
       stackstorm_allow_live_rules: *id037
+      stackstorm_action_trigger_enabled: *id_action_trigger
       stackstorm_retention_days: *id038
       stackstorm_admin_user: *id039
       stackstorm_admin_login_ref: *id040
@@ -671,6 +679,7 @@ argument_specs:
       stackstorm_table_mounts: *idtables
       stackstorm_table_roots: *idtableroots
       stackstorm_allow_live_rules: *id037
+      stackstorm_action_trigger_enabled: *id_action_trigger
       stackstorm_retention_days: *id038
       stackstorm_admin_user: *id039
       stackstorm_admin_login_ref: *id040
@@ -778,6 +787,7 @@ argument_specs:
       stackstorm_table_mounts: *idtables
       stackstorm_table_roots: *idtableroots
       stackstorm_allow_live_rules: *id037
+      stackstorm_action_trigger_enabled: *id_action_trigger
       stackstorm_retention_days: *id038
       stackstorm_admin_user: *id039
       stackstorm_admin_login_ref: *id040
@@ -885,6 +895,7 @@ argument_specs:
       stackstorm_table_mounts: *idtables
       stackstorm_table_roots: *idtableroots
       stackstorm_allow_live_rules: *id037
+      stackstorm_action_trigger_enabled: *id_action_trigger
       stackstorm_retention_days: *id038
       stackstorm_admin_user: *id039
       stackstorm_admin_login_ref: *id040
@@ -996,6 +1007,7 @@ argument_specs:
       stackstorm_table_mounts: *idtables
       stackstorm_table_roots: *idtableroots
       stackstorm_allow_live_rules: *id037
+      stackstorm_action_trigger_enabled: *id_action_trigger
       stackstorm_retention_days: *id038
       stackstorm_admin_user: *id039
       stackstorm_admin_login_ref: *id040

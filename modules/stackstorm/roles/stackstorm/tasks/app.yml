@@ -264,6 +264,15 @@
             depends_on: [st2api]
             volumes: ["{{ _conf }}"]
             healthcheck: "{{ {'test': _hc_proc + ['/opt/stackstorm/st2/bin/st2garbagecollector']} | combine(_hc_times) }}"
+          st2notifier:
+            image: "{{ _st2 }}/st2notifier"
+            tag: "{{ stackstorm_release_tag }}"
+            digest: "{{ stackstorm_release_digests.st2notifier }}"
+            user: "{{ _user }}"
+            mem_limit: "{{ stackstorm_mem_limit.st2notifier }}"
+            depends_on: [st2api]
+            volumes: ["{{ _conf }}"]
+            healthcheck: "{{ {'test': _hc_proc + ['/opt/stackstorm/st2/bin/st2notifier']} | combine(_hc_times) }}"
           st2web:
             image: "{{ _st2 }}/st2web"
             tag: "{{ stackstorm_release_tag }}"

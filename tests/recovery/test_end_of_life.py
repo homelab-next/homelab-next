@@ -392,7 +392,7 @@ def test_compose_files_are_read(tmp_path):
 
 def test_the_split_and_compose_pins_of_this_tree_are_judged():
     images = eol.pins(ROOT).images
-    assert len([i for i, tags in images.items() if tags == {"3.9.0"}]) == 10  # split over variables
+    assert len([i for i, tags in images.items() if tags == {"3.9.0"}]) == 11  # split over variables
     lab = (ROOT / "compose" / "lab-in-a-box" / "docker-compose.yml").read_text()
     assert "18.6-alpine" in lab
     assert any("18.6-alpine" in tags for tags in images.values())

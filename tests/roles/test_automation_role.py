@@ -205,7 +205,7 @@ def test_main_renders_the_stack_pinned_contained_and_without_a_secret_in_the_com
     ours = [
         n for n, s in svc.items() if s["image"].startswith(RELEASE_REPOSITORY + "/") and n != FRONT
     ]
-    assert len(ours) == 9
+    assert len(ours) == 10
     for name in ours:
         assert svc[name]["image"].split("@")[0].rsplit(":", 1)[1] == DEFAULTS[v("release_tag")]
         assert svc[name]["user"] == f"{os.getuid()}:{os.getgid()}"
@@ -879,6 +879,9 @@ def test_restore_refuses_a_source_that_is_not_what_its_listing_says_before_touch
     assert r.returncode != 0  # the database's own files are never a source
 
 
+# the notifier's service, by what it is
+NOTIFIER = next(n for n in SERVICES if n.endswith("notifier"))
+
 FAKE_DOCKER = r"""
 import os, sys
 import json
@@ -934,6 +937,11 @@ if sub == "up":
         end(62, "UPGRADE-PROBLEM " + tag(image))
     st.update(running=image, state="running", opened=line(image))
     end(0, "up " + tag(image))
+if sub in ("up", "stop"):  # as docker compose does
+    for name in [a for a in rest if not a.startswith("-") and not a.isdigit()]:
+        if name not in doc["services"]:
+            sys.stderr.write("no such service: " + name)
+            sys.exit(1)
 if sub == "stop":
     if "mongo" in rest:
         st["state"] = "exited"
@@ -952,7 +960,7 @@ if sub == "ps":
             print(json.dumps({"Service": name, "State": "running", "Health": "healthy"}))
     end(0)
 if "list_queues" in rest:
-    print(st["queues"])
+    print(st.get("queues", "[]"))
     end(0, "read queues")
 if sub == "exec" and rest[1] == "mongo":
     if st["state"] != "running":
@@ -990,6 +998,14 @@ def _fake_docker(tmp_path: Path) -> dict:
     return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
+def _installed(tmp_path: Path) -> None:
+    """A compose file from before the last service of the list was added."""
+    (tmp_path / "app").mkdir(exist_ok=True)
+    services = [s for s in SERVICES if s != NOTIFIER]
+    doc = {"services": {name: {"image": name} for name in services}}
+    (tmp_path / "app" / "docker-compose.yml").write_text(yaml.safe_dump(doc))
+
+
 def _real_export(tmp_path: Path) -> Path:
     src = tmp_path / "exp"
     (src / "mongo").mkdir(parents=True, exist_ok=True)
@@ -1006,6 +1022,7 @@ def _docker_calls(tmp_path: Path) -> list[str]:
 
 
 def _first_a_failed_restore_leaves_the_services_stopped_and_names_the_archive(tmp_path):
+    _installed(tmp_path)
     env = SECRETS | _fake_docker(tmp_path)
     src = _real_export(tmp_path)
     (tmp_path / "restore.fails").write_text("")
@@ -1033,6 +1050,7 @@ def test_a_failed_restore_leaves_the_services_stopped_and_names_the_archive(firs
 
 
 def _first_a_successful_restore_starts_the_services_only_after_it(tmp_path):
+    _installed(tmp_path)
     env = SECRETS | _fake_docker(tmp_path)
     src = _real_export(tmp_path)
     return {
@@ -1154,7 +1172,10 @@ def _broker(tmp_path: Path) -> Broker:
         MQ,
         FIXED[v(f"{MQ}_producers")],
         FIXED[v(f"{MQ}_consumers")],
-        {"mongo": {"image": NEW_IMAGE}},  # on its pin: another line is refused before the broker
+        {
+            "mongo": {"image": NEW_IMAGE},
+            "redis": {"image": "redis"},
+        },  # on its pin: another line is refused before the broker
     )
 
 
@@ -1353,11 +1374,17 @@ def test_a_removed_env_file_skips_the_step_only_without_containers(tmp_path, lef
 
 
 @pytest.mark.parametrize(
-    "start, check", [(False, False), (True, True)], ids=["not-started", "check"]
+    "start, check, with_node",
+    # check mode holds even when data on disk would otherwise ask the broker; a run that only renders
+    # is refused when data is present (test_a_run_that_only_renders_is_refused_over_a_backlog)
+    [(False, False, False), (True, True, True)],
+    ids=["not-started", "check"],
 )
-def test_main_does_not_step_a_broker_it_will_not_start(tmp_path, start, check):
+def test_main_does_not_step_a_broker_it_will_not_start(tmp_path, start, check, with_node):
     broker = _broker(tmp_path)
     broker.rendered("3.12.14")
+    if with_node:
+        _node(tmp_path)  # a broker ran here: check mode still does not ask it
     env = SECRETS | {"PATH": broker.path_with_fakes(queues(("work", 1, True)))}
     r = run_role(
         tmp_path, ROLE, "main", pv(tmp_path, **_fast(**{v("start"): start})), env=env, check=check
@@ -1366,6 +1393,7 @@ def test_main_does_not_step_a_broker_it_will_not_start(tmp_path, start, check):
         r.stdout
     )
     assert not [c for c in broker.calls() if "list_queues" in c or " stop " in c]
+    assert not (tmp_path / "data" / "notifier-started").exists()
 
 
 # ----------------------------------------------------------------------------- moving the database a line
@@ -1524,16 +1552,19 @@ WALK = [
     "stop services", "stop mongo", "copy", "compare", "sync mongo-before-7.0.partial", "sync export",
     f"up {T5}", "fcv 5.0", "stop mongo",
     f"up {T6}", "fcv 6.0", "stop mongo",
-    f"up {T7}", "fcv 7.0 confirm", f"dump {T7}",
+    f"up {T7}", "read queues", "fcv 7.0 confirm", f"dump {T7}",  # health reads the queues
 ]  # fmt: skip
 
 
 def test_the_walk_copies_before_the_first_new_binary_and_goes_one_line_at_a_time(tmp_path):
     with site_on(tmp_path) as (bump, env, _):
+        marker = tmp_path / "data" / "notifier-started"
+        assert not marker.exists()  # the install did not start anything
         r = bump_database(tmp_path, bump, env)
         assert r.returncode == 0, _said(r)
     got = events(tmp_path)
     assert got == WALK
+    assert "was started here" in marker.read_text() and oct(marker.stat().st_mode)[-3:] == "640"
     order = ["stop services", "stop mongo", "copy", "compare", f"up {T5}", "fcv 5.0"]
     assert [got.index(x) for x in order] == sorted(got.index(x) for x in order)
     svc = compose(tmp_path)["services"]["mongo"]
@@ -1688,7 +1719,7 @@ def test_a_walk_broken_at_a_line_never_goes_back_and_goes_on_when_started_again(
         assert r.returncode == 0, _said(r)
     assert events(tmp_path) == [
         f"up {T6}", f"pull {T7}", "stop services", "stop mongo", "copy", "compare",
-        "sync mongo-before-7.0.partial", "sync export", f"up {T6}", "fcv 6.0", "stop mongo", f"up {T7}", "fcv 7.0 confirm", f"dump {T7}",
+        "sync mongo-before-7.0.partial", "sync export", f"up {T6}", "fcv 6.0", "stop mongo", f"up {T7}", "read queues", "fcv 7.0 confirm", f"dump {T7}",
     ]  # fmt: skip
     export = tmp_path / "data" / "export"
     images = {p.name: json.loads((p / "listing.jsonl").read_text())["image"].split("@")[0]
@@ -1759,6 +1790,249 @@ def test_a_site_whose_broker_is_old_too_moves_both_and_a_full_queue_only_holds_i
     assert state(tmp_path)["fcv"] == "7.0"
     assert compose(tmp_path)["services"][MQ]["image"] == broker.pin
     assert (broker.copies / f"{MQ}-3.12.14.tar").stat().st_size > 0
+
+
+# ----------------------------------------------------------------------------- the notifier
+
+QUEUE = FIXED[v(f"{MQ}_notifier_queue")]
+
+
+def test_the_step_on_an_earlier_compose_file_names_only_its_services(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14", without=NOTIFIER)
+    r = _step(tmp_path, broker, queues((QUEUE, 7, True)))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [c for c in broker.calls() if NOTIFIER in c], broker.calls()
+
+
+def test_the_step_waits_for_the_notifiers_queue_once_the_service_is_there(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.12.14")
+    r = _step(tmp_path, broker, queues((QUEUE, 7, True)))
+    assert r.returncode != 0 and f"({QUEUE}: 7)" in r.stdout, r.stdout
+
+
+MARKER = "notifier-started"
+
+
+def _node(tmp_path: Path) -> Path:
+    """The data folder of the broker node with the fixed hostname."""
+    node = tmp_path / "data" / MQ / "mnesia" / f"rabbit@{FIXED[v(f'{MQ}_hostname')]}"
+    node.mkdir(parents=True, exist_ok=True)
+    return node
+
+
+def _first_start(tmp_path: Path, broker: Broker, answer: str = EMPTY, rc: int = 0):
+    env = SECRETS | {"PATH": broker.path_with_fakes(answer, rc)}
+    return run_role(tmp_path, ROLE, "notifier_backlog", pv(tmp_path, **_fast()), env=env)
+
+
+@pytest.mark.parametrize(
+    "answer, rc, said",
+    [
+        (queues((QUEUE, 12, True)), 0, "12 messages wait"),
+        ("not a list", 0, "could not read"),
+        ('[{"name": "x"}]', 0, "could not read"),
+        (f'[{{"name": "{QUEUE}", "messages": 12}}]', 0, "could not read"),
+        (EMPTY, 69, "could not read"),
+    ],
+    ids=["backlog", "unreadable", "no-count", "no-consumers", "down"],
+)
+def test_the_notifiers_first_start_is_refused(tmp_path, answer, rc, said):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ, without=NOTIFIER)
+    _node(tmp_path)
+    r = _first_start(tmp_path, broker, answer, rc)
+    assert r.returncode != 0 and said in r.stdout, r.stdout
+    assert not [c for c in broker.calls() if " stop " in c or "purge" in c], broker.calls()
+    if "messages wait" in said:
+        assert f"purge_queue {QUEUE}" in r.stdout
+        named = r.stdout.split("docker compose stop ")[1].split(")")[0].split()
+        every = next(val for name, val in FIXED.items() if name.endswith("_stop_order"))
+        assert named == [n for n in every if n != NOTIFIER], r.stdout
+    else:
+        assert "missing env file" in r.stdout
+
+
+# a run that only rendered the file, or whose `up` failed, leaves it naming a service that never ran
+@pytest.mark.parametrize(
+    "without, marker",
+    [("", False), (NOTIFIER, True)],
+    ids=["rendered-never-started", "older-release-since"],
+)
+def test_a_rendered_file_or_an_old_marker_alone_does_not_pass_a_backlog(tmp_path, without, marker):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ, without=without)
+    _node(tmp_path)
+    if marker:
+        (tmp_path / "data" / MARKER).write_text("x")
+    r = _first_start(tmp_path, broker, queues((QUEUE, 12, True)))
+    assert r.returncode != 0 and "12 messages wait" in r.stdout, r.stdout
+    named = r.stdout.split("docker compose stop ")[1].split(")")[0].split()
+    assert (NOTIFIER in named) is (not without) and FRONT in named and API in named, r.stdout
+
+
+@pytest.mark.parametrize(
+    "answer, without, marker, node, asked",
+    [
+        (queues(("other", 4, True)), NOTIFIER, False, True, True),
+        (queues((QUEUE, 12, True, 1)), "", False, True, True),
+        (queues((QUEUE, 12, True)), "", True, True, False),
+        (queues((QUEUE, 12, True)), NOTIFIER, False, False, False),
+    ],
+    ids=["no-queue", "already-read", "started-before", "no-data-of-that-node"],
+)
+def test_the_notifiers_first_start_passes(tmp_path, answer, without, marker, node, asked):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ, without=without)
+    if node:
+        _node(tmp_path)
+    if marker:
+        (tmp_path / "data" / MARKER).write_text("x")
+    r = _first_start(tmp_path, broker, answer)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert bool(broker.readings()) is asked
+
+
+@pytest.mark.parametrize("hostname", [None, ""], ids=["no-compose-file", "another-hostname"])
+def test_broker_data_that_no_compose_file_can_ask_about_is_refused(tmp_path, hostname):
+    broker = _broker(tmp_path)
+    if hostname is not None:
+        broker.rendered(broker.tag, hostname, without=NOTIFIER)
+    node = _node(tmp_path)
+    r = _first_start(tmp_path, broker)
+    assert r.returncode != 0 and f"{node} holds a broker's data" in r.stdout, r.stdout
+    assert ("there is no " if hostname is None else "another hostname or none") in r.stdout
+    assert broker.calls() == []
+
+
+def test_a_marker_covers_the_run_when_no_compose_file_can_say_the_notifier_went(tmp_path):
+    """The marker is proof the notifier ran against this data: a missing file is no reason to ask."""
+    broker = _broker(tmp_path)
+    _node(tmp_path)
+    (tmp_path / "data" / MARKER).write_text("x")
+    r = _first_start(tmp_path, broker)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert broker.calls() == []
+
+
+def test_a_run_that_only_renders_is_refused_over_a_backlog(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ, without=NOTIFIER)
+    _node(tmp_path)
+    before = (tmp_path / "app" / "docker-compose.yml").read_text()
+    env = SECRETS | {"PATH": broker.path_with_fakes(queues((QUEUE, 3, True)))}
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **_fast(**{v("start"): False})), env=env)
+    assert r.returncode != 0 and "3 messages wait" in r.stdout, r.stdout
+    assert (tmp_path / "app" / "docker-compose.yml").read_text() == before
+
+
+def test_a_failed_start_leaves_no_marker(tmp_path):
+    bin_dir = tmp_path / "failbin"
+    bin_dir.mkdir()
+    fake(bin_dir / "docker", "import sys\nsys.exit('port is taken' if 'up' in sys.argv else 0)\n")
+    python = tmp_path / "data" / "python"
+    python.mkdir(parents=True)
+    (python / f".installed-{DEFAULTS[v('python_version')]}").write_text("x")
+    env = SECRETS | {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **{v("start"): True}), env=env)
+    assert r.returncode != 0 and "Start the application" in r.stdout, r.stdout
+    assert (tmp_path / "app" / "docker-compose.yml").exists()
+    assert not (tmp_path / "data" / MARKER).exists()
+
+
+def test_main_refuses_a_backlog_at_a_patch_of_the_broker_before_anything_changes(tmp_path):
+    broker = _broker(tmp_path)
+    broker.rendered("3.13.1", MQ, without=NOTIFIER)
+    _node(tmp_path)
+    before = (tmp_path / "app" / "docker-compose.yml").read_text()
+    env = SECRETS | {"PATH": broker.path_with_fakes(queues((QUEUE, 3, True)))}
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **_fast()), env=env)
+    assert r.returncode != 0 and "3 messages wait" in r.stdout, r.stdout
+    assert (tmp_path / "app" / "docker-compose.yml").read_text() == before
+    assert not [c for c in broker.calls() if " stop " in c or " up " in c], broker.calls()
+    assert not (tmp_path / "data" / "virtualenvs").exists()
+
+
+@pytest.mark.parametrize("backlog", [False, True], ids=["empty", "backlog"])
+def test_the_walk_looks_at_the_notifiers_queue_before_it_stops_anything(tmp_path, backlog):
+    answer = queues((QUEUE, 5, True)) if backlog else EMPTY
+    hosted = {"queues": answer}
+    with site_on(tmp_path, **hosted) as (bump, env, _):
+        rendered = tmp_path / "app" / "docker-compose.yml"
+        # cut as text: the walk rewrites the file as the role rendered it
+        block = rf'(?m)^  "?{NOTIFIER}"?:\n(?:    .*\n)+'
+        text, cut = re.subn(block, "", rendered.read_text())
+        assert cut == 1
+        rendered.write_text(text)
+        _node(tmp_path)
+        r = bump_database(tmp_path, bump, env)
+    got = events(tmp_path)
+    assert (tmp_path / "data" / MARKER).exists() is not backlog
+    if backlog:
+        assert r.returncode != 0 and "5 messages wait" in _said(r), _said(r)
+        assert got == ["read queues"]
+        assert compose(tmp_path)["services"]["mongo"]["image"] == OLD_IMAGE
+    else:
+        assert r.returncode == 0, _said(r)
+        assert got.index("read queues") < got.index("stop services")
+        # the walk's backlog check reads once and the post-install health reads once;
+        # the install that follows asks no second time (a third would fail this count)
+        assert got.count("read queues") == 2
+
+
+def _queue_health(tmp_path: Path, answer: str, rc: int = 0):
+    broker = _broker(tmp_path)
+    broker.rendered(broker.tag, MQ)
+    env = SECRETS | {"PATH": broker.path_with_fakes(answer, rc)}
+    over = {v("health_queue_retries"): 1, v("health_queue_delay"): 0}
+    r = run_role(tmp_path, ROLE, "health_queues", pv(tmp_path, **over), env=env)
+    return r, broker
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [queues(("work", 4, True, 1)), queues(("work", 0, True, 0)), EMPTY],
+    ids=["read", "empty-unread", "none"],
+)
+def test_health_passes_queues_that_are_read_or_empty(tmp_path, answer):
+    r, broker = _queue_health(tmp_path, answer)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert broker.readings() == 1
+
+
+def test_health_is_red_for_messages_that_nothing_reads(tmp_path):
+    r, broker = _queue_health(tmp_path, queues(("work", 4, True, 0), ("jobs", 2, True, 1)))
+    assert r.returncode != 0 and "(work: 4)" in r.stdout, r.stdout
+    assert "jobs:" not in r.stdout.split("have no consumer (")[1].split(")")[0]
+    assert broker.readings() == 2  # a consumer gets a second try to attach
+    assert not [c for c in broker.calls() if "purge" in c]
+
+
+@pytest.mark.parametrize(
+    "answer, rc",
+    [("not a list", 0), ('[{"name": "work", "messages": 1}]', 0), (EMPTY, 69)],
+    ids=["unparsable", "no-fields", "failed"],
+)
+def test_health_does_not_pass_queues_it_cannot_read(tmp_path, answer, rc):
+    r, _ = _queue_health(tmp_path, answer, rc)
+    assert r.returncode != 0 and "could not read" in r.stdout, r.stdout
+
+
+def test_health_reads_the_queues_after_the_containers():
+    block = _tasks("health.yml")[0]["block"]
+    files = [t.get("ansible.builtin.include_tasks") for t in block]
+    roles = [(t.get("ansible.builtin.include_role") or {}).get("tasks_from") for t in block]
+    assert roles.index("health") < files.index("health_queues.yml")
+
+
+@pytest.mark.parametrize("on, said", [(False, "enable = False"), (True, "enable = True")])
+def test_the_action_trigger_is_off_unless_asked_for(tmp_path, on, said):
+    over = {v("action_trigger_enabled"): on}
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **over), env=SECRETS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    conf = next(tmp_path.rglob("*.user.conf")).read_text()
+    assert f"[action_sensor]\n{said}\n" in conf
 
 
 # ----------------------------------------------------------------------------- lint and shape
@@ -1860,34 +2134,36 @@ DATABASE_BUMPS = {
 }
 
 
+def _upgrade_playbook(tmp_path: Path, bump: dict, env: dict, target: str):
+    given = bump | {
+        v("mongo_image"): target,
+        v("target_image"): target,
+        "hnx_registry_file": str(ROOT / "ansible/inventory/example/registry.yml"),
+        "ansible_become": False,
+        "ansible_python_interpreter": sys.executable,
+    }
+    (tmp_path / "inv.ini").write_text(f"[mod_{ID}_server]\nlocalhost ansible_connection=local\n")
+    (tmp_path / "vars.json").write_text(json.dumps(given))
+    run_env = dict(
+        os.environ,
+        ANSIBLE_CONFIG=str(ROOT / "ansible" / "ansible.cfg"),
+        ANSIBLE_ROLES_PATH=f"{ROLE_DIR.parent}:{ROOT / 'ansible' / 'roles'}",
+        ANSIBLE_HOME=str(tmp_path / ".ansible"),
+        ANSIBLE_NOCOLOR="1",
+        **env,
+    )
+    playbook = MODULE / "playbooks" / "upgrade.yml"
+    return subprocess.run(
+        ["ansible-playbook", "-i", "inv.ini", "-e", "@vars.json", str(playbook)],
+        capture_output=True, text=True, env=run_env, cwd=tmp_path,
+    )  # fmt: skip
+
+
 @pytest.mark.parametrize("kind", DATABASE_BUMPS)
 def test_the_upgrade_playbook_runs_to_the_end_for_the_database(tmp_path, kind):
     have, target = DATABASE_BUMPS[kind]
     with site_on(tmp_path, have) as (bump, env, _):
-        given = bump | {
-            v("mongo_image"): target,
-            v("target_image"): target,
-            "hnx_registry_file": str(ROOT / "ansible/inventory/example/registry.yml"),
-            "ansible_become": False,
-            "ansible_python_interpreter": sys.executable,
-        }
-        (tmp_path / "inv.ini").write_text(
-            f"[mod_{ID}_server]\nlocalhost ansible_connection=local\n"
-        )
-        (tmp_path / "vars.json").write_text(json.dumps(given))
-        run_env = dict(
-            os.environ,
-            ANSIBLE_CONFIG=str(ROOT / "ansible" / "ansible.cfg"),
-            ANSIBLE_ROLES_PATH=f"{ROLE_DIR.parent}:{ROOT / 'ansible' / 'roles'}",
-            ANSIBLE_HOME=str(tmp_path / ".ansible"),
-            ANSIBLE_NOCOLOR="1",
-            **env,
-        )
-        playbook = MODULE / "playbooks" / "upgrade.yml"
-        r = subprocess.run(
-            ["ansible-playbook", "-i", "inv.ini", "-e", "@vars.json", str(playbook)],
-            capture_output=True, text=True, env=run_env, cwd=tmp_path,
-        )  # fmt: skip
+        r = _upgrade_playbook(tmp_path, bump, env, target)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1000:]
     assert compose(tmp_path)["services"]["mongo"]["image"] == target
     seen = events(tmp_path)
@@ -1896,3 +2172,17 @@ def test_the_upgrade_playbook_runs_to_the_end_for_the_database(tmp_path, kind):
     else:  # no copy and no featureCompatibilityVersion step: the install recreates the container
         assert seen == ["dump 7.0.50", "up 7.0.99"]
     assert state(tmp_path)["fcv"] == "7.0"
+
+
+def test_the_upgrade_playbook_refuses_a_backlog_before_its_export(tmp_path):
+    with site_on(tmp_path, NEW_IMAGE, queues=queues((QUEUE, 5, True))) as (bump, env, _):
+        _node(tmp_path)
+        mongo = tmp_path / "data" / "export" / "mongo"
+        mongo.mkdir(parents=True, exist_ok=True)
+        (mongo / ARCHIVE).write_bytes(b"the last export")
+        (mongo / f"{ARCHIVE}.prev").write_bytes(b"the one before")
+        r = _upgrade_playbook(tmp_path, bump, env, f"{REPO}:7.0.99@sha256:{'9' * 64}")
+    assert r.returncode != 0 and "5 messages wait" in r.stdout, r.stdout[-3000:]
+    assert events(tmp_path) == ["read queues"]
+    assert (mongo / ARCHIVE).read_bytes() == b"the last export"
+    assert (mongo / f"{ARCHIVE}.prev").read_bytes() == b"the one before"

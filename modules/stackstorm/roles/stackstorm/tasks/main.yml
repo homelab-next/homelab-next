@@ -13,6 +13,10 @@
 - name: Refuse data of another MongoDB line than the pin's (nothing is written yet)
   ansible.builtin.include_tasks: mongo_guard.yml
 
+- name: Refuse a backlog the notifier would work through
+  ansible.builtin.include_tasks: notifier_backlog.yml
+  when: not ansible_check_mode and not stackstorm_notifier_checked | default(false)
+
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
@@ -74,6 +78,16 @@
     compose_app_bind_extra: "{{ stackstorm_app.compose_app_bind_extra }}"
   no_log: true
 
+# only here, after a start that worked: a rendered compose file alone does not say the notifier ever ran
+- name: Note that the stack was started with the notifier
+  ansible.builtin.copy:
+    dest: "{{ stackstorm_notifier_marker }}"
+    content: "st2notifier was started here: its queue is not checked for an old backlog again.\n"
+    owner: "{{ stackstorm_owner }}"
+    group: "{{ stackstorm_gid | int }}"
+    mode: "0640"
+  when: stackstorm_start | bool and not ansible_check_mode
+
 # The services read st2.user.conf, the htpasswd and the keys at start: a changed one needs them restarted
 # on a stack that was already running (a first install starts them with the files in place). The pack's
 # config file is mounted on its own, and its content is part of the release's name, so compose_app's `up`
@@ -83,7 +97,7 @@
   ansible.builtin.command:
     argv: [docker, compose, -f, "{{ stackstorm_dir }}/docker-compose.yml", up, -d, --force-recreate, --no-deps,
            st2api, st2auth, st2stream, st2scheduler, st2workflowengine, st2actionrunner, st2rulesengine,
-           st2timersengine, st2garbagecollector]
+           st2timersengine, st2garbagecollector, st2notifier]
   changed_when: true
   register: stackstorm_recreated
   when: >-

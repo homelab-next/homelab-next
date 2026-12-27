@@ -117,7 +117,7 @@ def _run_to_its_end(tmp_path, module, roles, given):
         (base / "tasks").mkdir(parents=True)
         (base / "defaults").mkdir()
         (base / "defaults" / "main.yml").write_text("".join(f"{i}: old-{i}\n" for i in images))
-        for hook in ("upgrade", "export"):
+        for hook in ("upgrade", "export", "notifier_backlog"):
             (base / "tasks" / f"{hook}.yml").write_text("[]\n")
         values = ", ".join(f"'{i}': {i}" for i in images)
         (base / "tasks" / "main.yml").write_text(
