@@ -36,6 +36,8 @@ from pathlib import Path
 from typing import Any
 
 _FMT = "%Y-%m-%dT%H:%M:%SZ"
+#: how far a record's clock may run ahead of the reader's
+_SKEW = datetime.timedelta(hours=1)
 _DURATION = re.compile(r"^(\d+)([dh])\Z")
 
 
@@ -48,12 +50,29 @@ def parse_duration(text: str) -> datetime.timedelta:
 
 
 def _ts(value: Any) -> datetime.datetime | None:
+    """A UTC time, ``...Z`` or ``...+00:00``; None for anything else."""
     if not isinstance(value, str):
         return None
+    if value.endswith("+00:00"):
+        value = value[:-6] + "Z"
     try:
         return datetime.datetime.strptime(value, _FMT).replace(tzinfo=datetime.timezone.utc)  # noqa: UP017
     except ValueError:
         return None
+
+
+def _time_problem(row: Any, now: datetime.datetime) -> str | None:
+    """Why the record's times cannot be believed: not UTC, or after now."""
+    for key in ("last_verified", "last_failure"):
+        value = row.get(key) if isinstance(row, dict) else None
+        if value is None:
+            continue
+        at = _ts(value)
+        if at is None:
+            return f"the record's {key} is not a UTC time: {str(value)[:40]!r}"
+        if at - now > _SKEW:
+            return f"the record's {key} is in the future: {value}"
+    return None
 
 
 def judge(
@@ -62,6 +81,9 @@ def judge(
     """``(state, why)`` of one record."""
     if not isinstance(row, dict):
         return "fail", "the record is not a mapping"
+    unbelievable = _time_problem(row, now)
+    if unbelievable:
+        return "fail", unbelievable
     ok, bad = _ts(row.get("last_verified")), _ts(row.get("last_failure"))
     if ok is None:
         return "fail", "never verified" + (f"; last failure {row['last_failure']}" if bad else "")
@@ -171,10 +193,11 @@ def check(
     fresh = 0
     for app in sorted(services):
         state, why = judge(services[app], now, interval, max_age)
-        out.append(
-            (f"export:{app}", state if state != "fail" else "warn", why + " (export restore)")
-        )
         fresh += state in ("ok", "warn")
+        # a stale export is a warning here; a record whose times cannot be believed is not
+        if state == "fail" and not _time_problem(services[app], now):
+            state = "warn"
+        out.append((f"export:{app}", state, why + " (export restore)"))
     if require_export and fresh < require_export:
         out.append(
             (

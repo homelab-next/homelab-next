@@ -183,6 +183,7 @@ gates:
 	$(PY) -m homelabnext.cli docs facts check
 	$(PY) -m homelabnext.cli codemode gen --check
 	$(PY) -m homelabnext.cli golden codemode --check $(CODEMODE_GOLDEN)
+	$(PY) -m homelabnext.cli evals check
 	$(PY) -m homelabnext.cli status catalog check
 	$(PY) -m homelabnext.cli status views check
 	$(PY) -m homelabnext.cli graph check
@@ -402,6 +403,14 @@ models-report:
 models-eval:
 	@test -n "$(REGISTRY)" || { echo "usage: make models-eval REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>]"; exit 2; }
 	$(PY) -m homelabnext.cli golden pins report --roles $(MODEL_ROLES) --registry $(REGISTRY) --report build/models/eval.json
+
+# ADR-0047 decision 9: after changing an agent, its prompt, suite or a pin, regenerate the fake
+# report `gates` checks (`hnx evals run`).  This target is LIVE, never in CI: the harness mode
+# against the real models through the gateway; the runner mode is not built yet.
+.PHONY: agent-evals
+agent-evals:
+	@test -n "$(REGISTRY)" || { echo "usage: make agent-evals REGISTRY=<services.yml> [MODEL_ROLES=<roles.json>] [KEY_ENV=<var>] [PROMPT_CHECK=<settings.json>]"; exit 2; }
+	$(PY) -m homelabnext.cli evals run --registry $(REGISTRY) --roles $(MODEL_ROLES) $(if $(KEY_ENV),--key-env $(KEY_ENV)) $(if $(PROMPT_CHECK),--prompt-check $(PROMPT_CHECK)) --report build/evals/report.json
 
 # LIVE, never in CI: the egress canary against one real role (docs/compute-model.md, "The egress
 # canary"); CI runs it against the fake inside models-check and in tests

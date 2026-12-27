@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Install the recovery criteria as a daily timer on the backup host (opt-in).
+    options: &all
+      core_recovery_logical_id:
+        type: str
+        description: "The instance's id."
+        required: true
+      core_recovery_schedule_enabled:
+        type: bool
+        description: "Install the daily timer of the recovery criteria. Off by default."
+        default: false
+      core_recovery_registry_src:
+        type: str
+        description: "The site's service registry, a file on the controller (needed when enabled)."
+        default: ''
+      core_recovery_required_guests:
+        type: list
+        elements: str
+        description: "Guest ids that must have a drill; empty reads as could not measure."
+        default: []
+      core_recovery_records_file:
+        type: path
+        description: "The drill records (restore_drill_state_file)."
+        default: /var/lib/homelabnext/restore-drill/drills.json
+      core_recovery_manifests_dir:
+        type: str
+        description: "Export manifests the site places on the host; empty, dumps are not judged."
+        default: ''
+      core_recovery_user:
+        type: str
+        description: "The unit's own account."
+        default: hnx-recovery-checks
+      core_recovery_owner:
+        type: str
+        description: "Owner of the installed files."
+        default: root
+      core_recovery_owner_group:
+        type: str
+        description: "Group of the installed files."
+        default: root
+      core_recovery_config_dir:
+        type: path
+        description: "Where the registry and the guest list are written."
+        default: /etc/hnx-modules/core-recovery
+      core_recovery_root_dir:
+        type: path
+        description: "Where the checks and criteria are installed."
+        default: /usr/local/share/homelabnext/core-recovery
+      core_recovery_results_group:
+        type: str
+        description: "The criteria runner's results group."
+        default: hnx-criteria
+      core_recovery_data_dir:
+        type: path
+        description: "The criteria runner's data directory (results/ beneath it)."
+        default: /var/lib/hnx-criteria
+      core_recovery_unit_dir:
+        type: path
+        description: "Where the units are written."
+        default: /etc/systemd/system
+      core_recovery_systemctl_cli:
+        type: str
+        description: "The systemctl command."
+        default: systemctl
+      core_recovery_last_run_dir:
+        type: path
+        description: "The shared last-run record directory (role last_run)."
+        default: /var/lib/homelabnext/last-run
+      core_recovery_last_run_group:
+        type: str
+        description: "The group that reads the last-run records."
+        default: root
+      core_recovery_last_run_writer:
+        type: path
+        description: "The shared last-run writer."
+        default: /usr/local/libexec/homelabnext/hnx-last-run
+  remove:
+    short_description: Take away what main installed, and nothing else; needs no install input.
+    options:
+      core_recovery_user:
+        type: str
+        description: The unit's own account.
+        default: hnx-recovery-checks
+      core_recovery_systemctl_cli:
+        type: str
+        description: The systemctl command.
+        default: systemctl
+      core_recovery_unit_dir:
+        type: path
+        description: Where the units are written.
+        default: /etc/systemd/system
+      core_recovery_config_dir:
+        type: path
+        description: Where the registry and the guest list are written.
+        default: /etc/hnx-modules/core-recovery
+      core_recovery_root_dir:
+        type: path
+        description: Where the checks and criteria are installed.
+        default: /usr/local/share/homelabnext/core-recovery
+      core_recovery_data_dir:
+        type: path
+        description: The criteria runner's data directory (results/ beneath it).
+        default: /var/lib/hnx-criteria
+      core_recovery_last_run_dir:
+        type: path
+        description: The shared last-run record directory (role last_run).
+        default: /var/lib/homelabnext/last-run
+  health:
+    short_description: "The timer is active."
+    options: *all
+  readiness:
+    short_description: "hnx is on the host."
+    options: *all
+  backup:
+    short_description: "Nothing to back up."
+    options: *all
+  restore:
+    short_description: "Nothing to restore."
+    options: *all
+  upgrade:
+    short_description: "Nothing pinned."
+    options: *all
+  export:
+    short_description: "Nothing to export."
+    options: *all

@@ -322,7 +322,11 @@ EMPTY_AGENT_CONF = (
 
 
 def _agent_conf(
-    tmp_path: Path, channels: list[str], verify_fails: bool = False, folders: tuple[str, ...] = ()
+    tmp_path: Path,
+    channels: list[str],
+    verify_fails: bool = False,
+    folders: tuple[str, ...] = (),
+    buffer: dict[str, int] | None = None,
 ):
     """tasks/agent_conf.yml run for real against a data root under tmp_path, with a stand-in docker."""
     from tests.roles.rolerun import logging_fake, run_role
@@ -341,6 +345,7 @@ def _agent_conf(
             P + "dir": str(tmp_path / "compose"),
             P + "windows_event_channels": channels,
             P + "windows_watched_folders": list(folders),
+            P + "windows_agent_buffer": buffer or {},
             P + "manager_service_uid": os.getuid(),
             P + "manager_gid": os.getgid(),
         },
@@ -466,9 +471,7 @@ def test_a_symlink_in_place_of_the_shared_file_is_refused(tmp_path):
     assert conf.is_symlink() and target.read_text() == EMPTY_AGENT_CONF and calls(tmp_path) == []
 
 
-CHANNEL_STEP = (
-    "Give the Windows agents of the group default their extra channels and watched folders"
-)
+CHANNEL_STEP = "Give the Windows agents of the group default their extra channels, watched folders and event buffer"
 
 
 def test_the_event_channels_come_last_and_a_restore_loads_the_index_first():
@@ -664,6 +667,144 @@ def test_validation_takes_folder_paths_and_nothing_the_agent_would_read_otherwis
 
 def test_the_watched_folders_default_to_none():
     assert defaults()[P + "windows_watched_folders"] == []
+
+
+BUFFER = {"queue_size": 50000, "events_per_second": 1000}
+# agent.conf as the version before the event buffer wrote it for [DEFENDER] and (ARCHIVE,), byte for byte
+BEFORE_BUFFER_AGENT_CONF = (
+    f"<!-- Managed by homelabnext (role {ROLE}): {P}windows_event_channels, {P}windows_watched_folders;"
+    " edits here are overwritten. -->\n"
+    '<agent_config os="Windows">\n'
+    "  <localfile>\n"
+    f"    <location>{DEFENDER}</location>\n"
+    "    <log_format>eventchannel</log_format>\n"
+    "  </localfile>\n"
+    "  <syscheck>\n"
+    f'    <directories check_all="yes" realtime="yes">{ARCHIVE}</directories>\n'
+    "  </syscheck>\n"
+    "</agent_config>\n"
+)
+
+
+def _buffer(doc: ET.Element) -> list[tuple[str, str | None]]:
+    (element,) = doc.findall("client_buffer")
+    return [(e.tag, e.text) for e in element]
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_without_the_event_buffer_the_file_is_byte_for_byte_what_it_was(tmp_path):
+    from tests.roles.rolerun import calls
+
+    conf = _shared_conf(tmp_path, EMPTY_AGENT_CONF)
+    out = _agent_conf(tmp_path, [DEFENDER], folders=(ARCHIVE,))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert conf.read_text() == BEFORE_BUFFER_AGENT_CONF and len(calls(tmp_path)) == 1
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_event_buffer_alone_is_written_once_and_taken_back(tmp_path):
+    from tests.roles.rolerun import calls
+
+    conf = _shared_conf(tmp_path, EMPTY_AGENT_CONF)
+    out = _agent_conf(tmp_path, [], buffer=BUFFER)
+    assert out.returncode == 0, out.stdout + out.stderr
+    doc = ET.fromstring(conf.read_text())
+    assert doc.tag == "agent_config" and doc.attrib == {"os": "Windows"}
+    assert [e.tag for e in doc] == ["client_buffer"]
+    assert _buffer(doc) == [
+        ("disabled", "no"),
+        ("queue_size", "50000"),
+        ("events_per_second", "1000"),
+    ]
+    first = conf.read_text().splitlines()[0]
+    assert first.startswith(f"<!-- Managed by homelabnext (role {ROLE}): {P}windows_agent_buffer;")
+    assert len(calls(tmp_path)) == 1 and "verify-agent-conf -f" in calls(tmp_path)[0]
+
+    again = _agent_conf(tmp_path, [], buffer=BUFFER)
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout + again.stderr
+    assert len(calls(tmp_path)) == 1
+
+    one = _agent_conf(
+        tmp_path, [], buffer={"events_per_second": 800}
+    )  # a key left out is not written
+    assert one.returncode == 0, one.stdout + one.stderr
+    assert _buffer(ET.fromstring(conf.read_text())) == [
+        ("disabled", "no"),
+        ("events_per_second", "800"),
+    ]
+
+    back = _agent_conf(tmp_path, [])
+    assert back.returncode == 0, back.stdout + back.stderr
+    assert conf.read_text() == EMPTY_AGENT_CONF
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_channels_folders_and_the_buffer_share_the_one_windows_block(tmp_path):
+    conf = _shared_conf(tmp_path, BEFORE_BUFFER_AGENT_CONF)
+    out = _agent_conf(tmp_path, [DEFENDER], folders=(ARCHIVE,), buffer=BUFFER)
+    assert out.returncode == 0, out.stdout + out.stderr
+    text = conf.read_text()
+    doc = ET.fromstring(text)
+    assert doc.attrib == {"os": "Windows"} and text.count("<agent_config") == 1
+    assert [e.tag for e in doc] == ["localfile", "syscheck", "client_buffer"]
+    assert _buffer(doc)[1:] == [("queue_size", "50000"), ("events_per_second", "1000")]
+    first = text.splitlines()[0]
+    for option in ("event_channels", "watched_folders", "agent_buffer"):
+        assert f"{P}windows_{option}" in first
+
+    out = _agent_conf(tmp_path, [DEFENDER], folders=(ARCHIVE,))  # the buffer taken away again
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert conf.read_text() == BEFORE_BUFFER_AGENT_CONF
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_a_hand_written_shared_file_is_refused_for_the_event_buffer_too(tmp_path):
+    from tests.roles.rolerun import calls
+
+    hand = '<agent_config>\n  <labels><label key="site">example</label></labels>\n</agent_config>\n'
+    conf = _shared_conf(tmp_path, hand)
+    out = _agent_conf(tmp_path, [], buffer=BUFFER)
+    assert out.returncode != 0 and "was not written by this module" in out.stdout
+    assert conf.read_text() == hand and calls(tmp_path) == []
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_validation_takes_the_two_buffer_numbers_in_their_ranges_and_nothing_else(tmp_path):
+    from tests.roles.rolerun import run_cases
+
+    good = [
+        {},
+        BUFFER,
+        {"queue_size": 1, "events_per_second": 1},
+        {"queue_size": 100000},
+        {"events_per_second": 1000},
+    ]
+    bad = [
+        {"queue_size": 0}, {"queue_size": 100001}, {"events_per_second": 0},
+        {"events_per_second": 1001}, {"queue_size": -1}, {"queue_size": "5000"},
+        {"events_per_second": "500"}, {"queue_size": True}, {"events_per_second": True},
+        {"queue_size": 5000.5}, {"queue_size": None}, {"disabled": "yes"},
+        {"queue_size": 5000, "eps": 500}, [], ["queue_size"], "", 5000,
+    ]  # fmt: skip
+    results = run_cases(
+        tmp_path,
+        ROLE,
+        "validate",
+        {P + "logical_id": "siem", "ansible_host": GUEST},
+        [{P + "windows_agent_buffer": v} for v in good + bad],
+        env={"ANSIBLE_ROLES_PATH": str(MODULE / "roles")},
+    )
+    wrong = [
+        v for v, (failed, _), want in zip(good + bad, results, [False] * len(good) + [True] * len(bad), strict=True)
+        if failed is not want
+    ]  # fmt: skip
+    assert wrong == []
+    # refused by the role's own assert, with its message, not by a templating error further down
+    assert all("events_per_second 1 to 1000" in msg for failed, msg in results if failed), results
+
+
+def test_the_event_buffer_defaults_to_nothing():
+    assert defaults()[P + "windows_agent_buffer"] == {}
 
 
 def test_enrolment_needs_the_password_and_the_stack_has_no_demo_accounts():

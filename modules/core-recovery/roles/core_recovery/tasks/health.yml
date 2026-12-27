@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The checker is alive: a red or unmeasured criterion is the results' job, not this hook's.
+- block:
+    - name: Ask systemd about the timer
+      ansible.builtin.command:
+        argv: ["{{ core_recovery_systemctl_cli }}", is-active, "{{ core_recovery_timer }}"]
+      changed_when: false
+      when: core_recovery_schedule_enabled | bool
+  tags: [health]

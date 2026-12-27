@@ -8,6 +8,7 @@
 #   trigger: [make:run-output-lint]
 #   inputs: every Python script with an hnx-script header and tools/run_output_lint.allow.yml
 #   outputs: one line per out-of-run write or stale allowlist entry
+#   input_args: [--allowlist]
 #   exit:
 #     "0": clean
 #     "1": an out-of-run write or a stale allowlist entry

@@ -24,6 +24,7 @@ from homelabnext.projects.events import change_event, change_events
 from homelabnext.projects.markdown import parse_item, render_item
 from homelabnext.projects.measures import completion_reading
 from homelabnext.projects.model import Change
+from homelabnext.projects.store import MemoryBackend
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLE_STRATEGY = REPO / "examples/strategy"
@@ -394,3 +395,19 @@ def test_a_moe_reading_follows_the_doctrine_rule(enforce):
     assert reading["sample"] == 0 and "finding" in reading
     warned = [str(w.message) for w in got if "activity_never_moe" in str(w.message)]
     assert len(warned) == (1 if enforce == "warn" else 0), warned
+
+
+@pytest.mark.parametrize("make", [lambda tmp: MemoryBackend(), lambda tmp: MarkdownBackend(tmp)])
+def test_the_feed_read_a_page_at_a_time_gives_every_change_once(make, tmp_path):
+    s = ProjectStore(make(tmp_path))
+    cursor = s.changes_since(None).cursor
+    made = [s.create("task", f"page {n}").uid for n in range(5)]
+    pages = []
+    while not pages or len(pages[-1].changes) == 2:
+        pages.append(s.changes_page(pages[-1].cursor if pages else cursor, 2))
+    assert [len(p.changes) for p in pages] == [2, 2, 1]
+    assert [c.uid for p in pages for c in p.changes] == made
+    assert s.changes_page(pages[-1].cursor, 2).changes == ()
+    for bad in ((None, 2), (cursor, 0), (cursor, "2")):
+        with pytest.raises(InvalidField):
+            s.changes_page(*bad)

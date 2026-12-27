@@ -33,6 +33,7 @@ def test_expected_schema_set():
                 "prompt_template",
                 "injection_corpus",
                 "handoff",
+                "ledger_value",
             )
         ),
         *(

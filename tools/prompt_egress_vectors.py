@@ -8,6 +8,7 @@
 #   trigger: [make:gates]
 #   inputs: the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress
 #   outputs: the vectors file (--write); one line per disagreement (--check)
+#   input_args: [--file]
 #   exit:
 #     "0": written, or the file, the table and the rule agree
 #     "1": they disagree

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+version: 1
+engines:
+  - product: example-db
+    line: "17"
+    images: [registry.example.com/example-db]
+    end_of_support: "2030-01-31"
+    source: https://example.com/support
+    looked_up: "2026-12-01"
+  - product: example-queue
+    line: "3.1"
+    images: [registry.example.com/example-queue]
+    end_of_support: null
+    source: https://example.com/releases
+    looked_up: null
+  - product: example-graph
+    line: "2"
+    images: [registry.example.com/example-graph]
+    end_of_support: none-published
+    source: https://example.com/graph
+    looked_up: "2026-12-01"
+  - product: example-search
+    line: "8.10"
+    images: [registry.example.com/example-search]
+    end_of_support: "2025-04-15"
+    source: https://example.com/search
+    looked_up: "2026-12-01"
+    rolling: true
+    note: the vendor names no date for this line; this is the latest it can be
+    accepted: {until: "2027-06-30", reason: the application supports no newer one, decided_in: docs/decision.md}
+not_engines: [registry.example.com/example-web]

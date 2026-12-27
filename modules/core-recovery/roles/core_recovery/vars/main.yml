@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Derived, not configurable.
+core_recovery_marker: "homelabnext core_recovery"
+# the cadence of the criteria this unit runs (criteria/criteria.yml); it selects them and times the unit
+core_recovery_cadence: "*-*-* 14:23:00 UTC"
+core_recovery_hnx_bin: /opt/hnx/bin/hnx
+core_recovery_results_dir: "{{ core_recovery_data_dir }}/results"
+core_recovery_results_file: "{{ core_recovery_results_dir }}/recovery-checks.daily.json"
+core_recovery_register: "{{ core_recovery_root_dir }}/modules/core-recovery/criteria/criteria.yml"
+core_recovery_registry_file: "{{ core_recovery_config_dir }}/services.yml"
+core_recovery_guests_file: "{{ core_recovery_config_dir }}/required-guests.txt"
+# not the names the criteria runner gives this module (hnx-inv-core-recovery-*, core-recovery.<cadence>.json,
+# account hnx-core-recovery): both can be on one host
+core_recovery_unit: hnx-recovery-checks.service
+core_recovery_timer: hnx-recovery-checks.timer
+core_recovery_last_run_record: "{{ core_recovery_last_run_dir }}/timer%3Acore_recovery%2Frecovery-checks.json"

@@ -1,0 +1,2 @@
+{"schema": "homelabnext.compose-app.export/1", "app": "tracker", "created": "2026-11-20T12:00:00Z",
+ "jobs": {"postgres": {"engine": "postgres", "files": ["tracker.dump"]}}}

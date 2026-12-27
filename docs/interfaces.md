@@ -173,7 +173,7 @@ Check = Callable[[Mapping[str, Any]], Result]                           # the pl
 imports its package lazily). Current names, in that order: `registry`, `new`, `gen`, `detections`,
 `registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `parley`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
-`site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
+`evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
 `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
 `ssh-ca`, `lake`, `brief`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
@@ -509,10 +509,12 @@ change until its ADR is accepted):
 | `agent/golden_task` | 1.2 | `schemas/agent/golden_task.schema.json` | stable |
 | `agent/handoff` | 1.0 | `schemas/agent/handoff.schema.json` | stable |
 | `agent/injection_corpus` | 1.0 | `schemas/agent/injection_corpus.schema.json` | stable |
+| `agent/ledger_value` | 1.0 | `schemas/agent/ledger_value.schema.json` | draft |
 | `agent/pregate_output` | 1.0 | `schemas/agent/pregate_output.schema.json` | stable |
 | `agent/profile` | 1.7 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.2 | `schemas/agent/report_result.schema.json` | stable |
+| `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.7 | `schemas/broker/audit.schema.json` | stable |
 | `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
@@ -565,6 +567,7 @@ change until its ADR is accepted):
 | `platform/broker_action` | 1.0 | `schemas/platform/broker_action.schema.json` | stable |
 | `platform/capability` | 1.0 | `schemas/platform/capability.schema.json` | stable |
 | `platform/customization` | 1.2 | `schemas/platform/customization.schema.json` | stable |
+| `platform/end_of_life` | 1.0 | `schemas/platform/end_of_life.schema.json` | stable |
 | `platform/export_manifest` | 1.0 | `schemas/platform/export_manifest.schema.json` | draft |
 | `platform/gateway_config` | 1.0 | `schemas/platform/gateway_config.schema.json` | draft |
 | `platform/guest` | 1.13 | `schemas/platform/guest.schema.json` | stable |
@@ -582,7 +585,7 @@ change until its ADR is accepted):
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
-| `platform/script_header` | 1.1 | `schemas/platform/script_header.schema.json` | stable |
+| `platform/script_header` | 1.2 | `schemas/platform/script_header.schema.json` | stable |
 | `platform/service` | 2.20 | `schemas/platform/service.json` | stable |
 | `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |

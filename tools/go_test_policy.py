@@ -8,6 +8,7 @@
 #   trigger: [ci:ci/go]
 #   inputs: go test -json output files (or - for stdin); the module's skips.yml; skip_reasons and quarantine_max_days in pyproject.toml
 #   outputs: one line per problem, notes for tolerated skips and quarantined failures, a summary
+#   input_args: [--policy, --pyproject, --today, --check-sources]
 #   exit:
 #     "0": the run is trustworthy
 #     "1": a failure, a silent skip, a missing privileged run or an invalid quarantine

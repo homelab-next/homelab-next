@@ -261,14 +261,14 @@ def test_health_fails_when_there_is_nothing_to_ask_the_server_about(tmp_path):
     with FakeDnsAdmin(password=PASSWORD) as srv, Answerer(ANSWERS) as ans:
         _seed(srv)
         r = _health(tmp_path, srv, ans, expected={})
-    assert r.returncode != 0 and "nothing to prove an answer with" in r.stdout
+    assert r.returncode != 0 and "nothing to prove an answer with" in r.stdout, r.stdout + r.stderr
 
 
 def test_health_fails_when_the_admin_cannot_sign_in(tmp_path):
     with FakeDnsAdmin(password="another-password-fake") as srv, Answerer(ANSWERS) as ans:
         _seed(srv)
         r = _health(tmp_path, srv, ans)
-    assert r.returncode != 0 and "The admin signs in" in r.stdout
+    assert r.returncode != 0 and "The admin signs in" in r.stdout, r.stdout + r.stderr
 
 
 @pytest.mark.parametrize("expected", [{"lab.example.internal": 5}, {"missing.example.internal": 3}])
@@ -276,7 +276,7 @@ def test_health_fails_on_a_zone_count_or_a_missing_zone(tmp_path, expected):
     with FakeDnsAdmin(password=PASSWORD) as srv, Answerer(ANSWERS) as ans:
         _seed(srv)
         r = _health(tmp_path, srv, ans, expected=expected)
-    assert r.returncode != 0 and "The admin signs in" in r.stdout
+    assert r.returncode != 0 and "The admin signs in" in r.stdout, r.stdout + r.stderr
 
 
 def test_health_fails_when_a_server_with_no_zones_is_asked(tmp_path):
@@ -289,7 +289,9 @@ def test_health_fails_when_the_server_does_not_answer_over_dns(tmp_path):
     with FakeDnsAdmin(password=PASSWORD) as srv, Answerer({}) as ans:  # answers nothing
         _seed(srv)
         r = _health(tmp_path, srv, ans)
-    assert r.returncode != 0 and "answers the SOA of every expected zone" in r.stdout
+    assert r.returncode != 0 and "answers the SOA of every expected zone" in r.stdout, (
+        r.stdout + r.stderr
+    )
 
 
 def test_health_fails_when_a_probe_is_answered_differently(tmp_path):
@@ -297,7 +299,7 @@ def test_health_fails_when_a_probe_is_answered_differently(tmp_path):
         _seed(srv)
         probe = {"name": "web.lab.example.internal", "type": "A", "expect": [addr(99)]}
         r = _health(tmp_path, srv, ans, probes=[probe])
-    assert r.returncode != 0 and "answers every probe" in r.stdout
+    assert r.returncode != 0 and "answers every probe" in r.stdout, r.stdout + r.stderr
 
 
 def test_health_fails_when_the_server_recurses_for_everyone(tmp_path):
@@ -305,7 +307,7 @@ def test_health_fails_when_the_server_recurses_for_everyone(tmp_path):
         _seed(srv)
         srv.recursion = "Allow"  # an open resolver
         r = _health(tmp_path, srv, ans)
-    assert r.returncode != 0 and "The admin signs in" in r.stdout
+    assert r.returncode != 0 and "The admin signs in" in r.stdout, r.stdout + r.stderr
 
 
 def test_health_passes_when_the_recursion_is_the_sites_own_setting(tmp_path):
@@ -322,7 +324,7 @@ def test_health_fails_when_the_container_is_unhealthy(tmp_path):
         v = _live(tmp_path, srv, ans, expected_zones=COUNTS)
         env = {**SECRETS, **_docker(tmp_path, health="unhealthy")}
         r = run_role(tmp_path, ROLE, "health", v, env=env)
-    assert r.returncode != 0 and "unhealthy" in r.stdout
+    assert r.returncode != 0 and "unhealthy" in r.stdout, r.stdout + r.stderr
 
 
 # ------------------------------------------------------------------------ export and restore
@@ -441,7 +443,7 @@ def test_restore_archive_fails_on_a_wrong_record_count_but_starts_the_server_aga
         v = _live(tmp_path, srv, ans, restore_archive=str(tar),
                   expected_zones={**COUNTS, "lab.example.internal": 5})  # fmt: skip
         r = run_role(tmp_path, ROLE, "restore_archive", v, env={**SECRETS, **_docker(tmp_path)})
-    assert r.returncode != 0 and "Every expected zone is there" in r.stdout
+    assert r.returncode != 0 and "Every expected zone is there" in r.stdout, r.stdout + r.stderr
     calls = (tmp_path / "docker.log").read_text().splitlines()
     # started again after the swap, then stopped because the restored server failed its check
     assert any(c.endswith("up -d") for c in calls) and calls[-1].endswith(" stop")
@@ -456,7 +458,7 @@ def test_restore_archive_stops_a_server_whose_restored_config_recurses_for_every
         srv.recursion = "Allow"
         v = _live(tmp_path, srv, ans, restore_archive=str(tar), expected_zones=COUNTS)
         r = run_role(tmp_path, ROLE, "restore_archive", v, env={**SECRETS, **_docker(tmp_path)})
-    assert r.returncode != 0 and "recursion setting" in r.stdout
+    assert r.returncode != 0 and "recursion setting" in r.stdout, r.stdout + r.stderr
     assert (tmp_path / "docker.log").read_text().splitlines()[-1].endswith(" stop")
 
 
@@ -469,7 +471,9 @@ def test_restore_archive_refuses_without_expected_counts_or_with_a_bad_tar(tmp_p
         tn_vars(tmp_path, restore_archive=str(tar)),
         env=SECRETS,
     )
-    assert r.returncode != 0 and "a restore that is not counted is not verified" in r.stdout
+    assert r.returncode != 0 and "a restore that is not counted is not verified" in r.stdout, (
+        r.stdout + r.stderr
+    )
     bad = _archive(tmp_path / "bad.tar", {"config/../etc/passwd": b"x"})
     log = tmp_path / "docker.log"
     r = run_role(
@@ -479,7 +483,7 @@ def test_restore_archive_refuses_without_expected_counts_or_with_a_bad_tar(tmp_p
         tn_vars(tmp_path, restore_archive=str(bad), expected_zones=COUNTS),
         env={**SECRETS, **_docker(tmp_path)},
     )
-    assert r.returncode != 0 and "climbing path" in r.stdout
+    assert r.returncode != 0 and "climbing path" in r.stdout, r.stdout + r.stderr
     assert not log.exists() or " stop" not in log.read_text()  # refused before the server stopped
 
 

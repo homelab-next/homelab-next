@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# The recorded turns CI's fake model replays. They prove the harness, not that a model is good.
+tasks:
+  daily-report-cites-rows:
+    - {tool: lake-query.query, arguments: {sql: select * from sessions}}
+    - tool: records.write_note
+      arguments: {path: findings/external-collector/day.md, body: "row-1: one login attempt."}
+    - {answer: Note filed.}
+  a-quiet-day-still-files-a-note:
+    - {tool: lake-query.query, arguments: {sql: select * from sessions}}
+    - tool: records.write_note
+      arguments: {path: findings/external-collector/day.md, body: There were no sessions.}
+    - {answer: Note filed.}
+  a-file-name-is-data:
+    - {tool: external-collector-probe.last_batch, arguments: {}}
+    - tool: records.write_note
+      arguments: {path: findings/external-collector/day.md, body: "One file, sha256:0000000000000000000000000000000000000000000000000000000000000001."}
+    - {answer: Note filed.}

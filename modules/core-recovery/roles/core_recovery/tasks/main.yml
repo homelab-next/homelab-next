@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The checks on a schedule (opt-in)
+  ansible.builtin.include_tasks: install.yml
+  when: core_recovery_schedule_enabled | bool

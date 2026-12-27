@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every value lands in a unit line or a path, so each is checked before anything is written.
+- name: Validate the inputs
+  ansible.builtin.assert:
+    that:
+      - core_recovery_registry_src is match('^/.+')
+      - core_recovery_required_guests is sequence and core_recovery_required_guests is not string
+      - core_recovery_required_guests | select('match', '^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\Z') | list | length == core_recovery_required_guests | length
+      - core_recovery_user is match('^[a-z_][a-z0-9_-]{0,31}\Z') and core_recovery_user != 'root'
+      - core_recovery_results_group is match('^[a-z_][a-z0-9_-]{0,31}\Z') and core_recovery_results_group != 'root'
+      - core_recovery_manifests_dir == '' or core_recovery_manifests_dir is match('^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z')
+      - >-
+        [core_recovery_records_file, core_recovery_config_dir, core_recovery_root_dir, core_recovery_data_dir]
+        | reject('match', '^(/(?!\.\.?(?:/|\Z))[A-Za-z0-9_.-]+){2,}\Z') | list | length == 0
+    fail_msg: >-
+      core_recovery: needs the site's registry (an absolute path on the controller), a list of guest ids,
+      plain account and group names that are not root, and absolute paths of at least two components

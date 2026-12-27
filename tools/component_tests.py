@@ -9,6 +9,7 @@
 #   invariant: [Q-04]
 #   inputs: the tree under --root; the reviewed ALLOW table in this file
 #   outputs: one line per component without tests or stale ALLOW entry
+#   input_args: [--root]
 #   exit:
 #     "0": every component has tests
 #     "1": some component has none or ALLOW is stale

@@ -253,6 +253,12 @@ The drill records are kept by application name. Where rows on different hosts na
 `app`, or two entries name the same job, `--rto` and `--exports` fail for them, and nothing turns
 that green except giving each its own application name.
 
+**Scheduled.** The core module [`core-recovery`](../modules/core-recovery/README.md) runs these
+daily as criteria: restores proven (F-10), recovery targets met (F-14), export hooks exercised
+(X-07) and dumps current (the recovery half of X-02). Its role `core_recovery` installs them on the
+backup host, opt-in. A file that is missing or cannot be read is exit 100 (could not measure), never
+a pass.
+
 ## What this page does not say
 
 It names no holder, place or host. Those go in the overlay.

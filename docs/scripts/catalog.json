@@ -480,6 +480,9 @@
         "2": "usage error, a bad allowlist or a missing dependency (a caddy binary when HNX_CADDY_REQUIRED is set)"
       },
       "id": "caddy-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tracked tree (Caddyfiles, templates, markdown caddyfile blocks, Caddy JSON/YAML, registries, Dockerfiles, other pins), the caddy generator, tools/caddy_lint.allow.yml and a caddy binary when one is available (required in CI)",
       "invariant": [
         "F-23"
@@ -856,6 +859,9 @@
         "1": "some component has none or ALLOW is stale"
       },
       "id": "component-tests",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "the tree under --root; the reviewed ALLOW table in this file",
       "invariant": [
         "Q-04"
@@ -941,6 +947,9 @@
         "2": "the report could not be produced"
       },
       "id": "conform-coverage",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "the conformance suites and the target (--target, default fake)",
       "kind": "check",
       "language": "python",
@@ -1000,6 +1009,9 @@
         "2": "usage error or an unresolvable range"
       },
       "id": "contract-coverage",
+      "input_args": [
+        "--junit"
+      ],
       "inputs": "schemas/events, schemas/ocsf and the contract-test fixtures",
       "invariant": [
         "Q-05",
@@ -1023,6 +1035,9 @@
         "2": "coverage could not be run"
       },
       "id": "coverage-floor",
+      "input_args": [
+        "--json"
+      ],
       "inputs": "the units listed in this file and their tests (runs pytest with coverage)",
       "invariant": [
         "Q-07"
@@ -1300,6 +1315,9 @@
         "2": "usage error, a bad baseline, an unusable base, or an update that would raise the total"
       },
       "id": "dup-check",
+      "input_args": [
+        "--baseline"
+      ],
       "inputs": "the tracked Python files and tools/dup_check.baseline.json; the base commit's baseline (--base, --ci-base)",
       "invariant": [
         "M-03"
@@ -1315,6 +1333,34 @@
         "make:dup-baseline",
         "make:dup-check",
         "make:ratchets"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every pinned engine is supported (a warning is named in the output)",
+        "1": "an engine is past its end of support, or a pinned image is unclassified",
+        "100": "could not measure (a row nobody looked up or to look at again, no pin, or an unreadable table)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "end-of-life",
+      "input_args": [
+        "--pins",
+        "--table",
+        "--today"
+      ],
+      "inputs": "the image pins of the roles' defaults and vars, and the end-of-life table",
+      "invariant": [
+        "core-recovery/engines-supported"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per pinned engine line",
+      "owner": "platform",
+      "path": "modules/core-recovery/checks/end-of-life.py",
+      "purpose": "Fail when a pinned data engine is past its end of support or no row of the table names it.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -1401,6 +1447,9 @@
         "2": "usage error or an unresolvable range"
       },
       "id": "fix-has-test",
+      "input_args": [
+        "--repo"
+      ],
       "inputs": "git history over a revision range",
       "invariant": [
         "Q-08"
@@ -1581,6 +1630,9 @@
         "2": "the tracked files could not be read"
       },
       "id": "go-modules",
+      "input_args": [
+        "--repo"
+      ],
       "inputs": "the tracked files (git ls-files) of the repository, or of --repo",
       "kind": "check",
       "language": "python",
@@ -1601,6 +1653,12 @@
         "2": "usage error, an unreadable file or a malformed policy"
       },
       "id": "go-test-policy",
+      "input_args": [
+        "--policy",
+        "--pyproject",
+        "--today",
+        "--check-sources"
+      ],
       "inputs": "go test -json output files (or - for stdin); the module's skips.yml; skip_reasons and quarantine_max_days in pyproject.toml",
       "kind": "check",
       "language": "python",
@@ -1659,6 +1717,9 @@
         "1": "findings"
       },
       "id": "hermetic-lint",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "every .py under tests/ and tools/tests/ and homelabnext/ (or the files named)",
       "invariant": [
         "Q-11"
@@ -1954,7 +2015,8 @@
       "status": "active",
       "trigger": [
         "ci:image-pin-liveness/check",
-        "manual"
+        "manual",
+        "code:homelabnext/recovery/eol.py"
       ]
     },
     {
@@ -2400,6 +2462,7 @@
         "timer:compose_app/export-watch-load",
         "timer:compose_app/export-watch-report",
         "timer:context/reindex",
+        "timer:core_recovery/recovery-checks",
         "timer:daily_brief/daily-brief-run",
         "timer:drift_check/hnx-drift-check",
         "timer:garage/hnx-garage-scrub-metrics",
@@ -2462,6 +2525,10 @@
         "2": "misconfiguration"
       },
       "id": "leak-scan",
+      "input_args": [
+        "--stdin",
+        "--exemptions"
+      ],
       "inputs": "paths, --history RANGE, --stdin or --check-authors RANGE; optional HNX_DENYLIST file, optional --exemptions FILE; tools/published_media.json",
       "invariant": [
         "F-05",
@@ -2498,6 +2565,9 @@
         "2": "the register cannot be read"
       },
       "id": "licence-check",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "constraints/*.txt, every go.mod's require lines, compose/**/docker-compose*.yml, compose/**/Dockerfile and tools/licences.yml",
       "kind": "check",
       "language": "python",
@@ -2965,6 +3035,9 @@
         "2": "usage error or bad allowlist"
       },
       "id": "no-raw-endpoints",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tree; tools/no_raw_endpoints.allow.yml; tools/published_media.json",
       "invariant": [
         "X-01"
@@ -3291,6 +3364,12 @@
         "2": "usage error or a bad vocabulary, allowlist, manifest or baseline"
       },
       "id": "product-name-lint",
+      "input_args": [
+        "--baseline",
+        "--roles",
+        "--vocab-root",
+        "--identifier-allow"
+      ],
       "inputs": "the tracked tree; tools/product_names.yml; tools/identifier_names.allow.yml (with --identifiers); tools/product_names.baseline.json; the role table; the base commit's baseline (--base, --ci-base); tools/published_media.json",
       "invariant": [
         "X-11"
@@ -3376,6 +3455,9 @@
         "2": "usage error"
       },
       "id": "prompt-egress-vectors",
+      "input_args": [
+        "--file"
+      ],
       "inputs": "the vector table in this file; conformance/fixtures/prompt_egress_vectors.json; homelabnext.prompt_egress",
       "kind": "check",
       "language": "python",
@@ -3425,6 +3507,63 @@
       "status": "active",
       "trigger": [
         "ci:prune-branches/prune"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every row passes",
+        "1": "a row fails",
+        "100": "could not measure (a file is missing or cannot be read, or nothing says what must be there)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "recovery-drills",
+      "input_args": [
+        "--records",
+        "--registry",
+        "--guests"
+      ],
+      "inputs": "drills.json, the service registry and the list of guests that must have a drill",
+      "invariant": [
+        "core-recovery/exports-exercised",
+        "core-recovery/recovery-targets-met",
+        "core-recovery/restores-proven"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per judged row",
+      "owner": "platform",
+      "path": "modules/core-recovery/checks/recovery-drills.py",
+      "purpose": "Judge the restore drill records for one of F-10, F-14 or X-07, from the lab's records or a fixture.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every entry has a dump by its method, younger than its rpo",
+        "1": "a dump is missing, too old or written by another method",
+        "100": "could not measure (a file is missing or cannot be read, no entry, or an entry nothing can judge)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "recovery-dumps",
+      "input_args": [
+        "--registry",
+        "--manifests"
+      ],
+      "inputs": "the service registry and the export manifests",
+      "invariant": [
+        "core-recovery/dumps-current"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per recovery entry",
+      "owner": "platform",
+      "path": "modules/core-recovery/checks/recovery-dumps.py",
+      "purpose": "Fail when a recovery entry of the registry has no current dump by its method (the recovery half of X-02).",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -3543,6 +3682,9 @@
         "2": "usage error or a bad allowlist"
       },
       "id": "run-output-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "every Python script with an hnx-script header and tools/run_output_lint.allow.yml",
       "kind": "check",
       "language": "python",
@@ -3601,6 +3743,9 @@
         "1": "errors"
       },
       "id": "schema-check",
+      "input_args": [
+        "--root"
+      ],
       "inputs": "schemas/ (with examples/, negative/ and _frozen/)",
       "invariant": [
         "Q-10",
@@ -3684,6 +3829,9 @@
         "2": "usage error or a missing dependency"
       },
       "id": "shared-helpers-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tracked tree and tools/shared_helpers.allow.yml",
       "invariant": [
         "M-03"
@@ -3870,6 +4018,9 @@
         "2": "usage error or a malformed allowlist"
       },
       "id": "table-name-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "schemas/**/*.json (each x-lake.table); the tracked text files outside schemas/ and docs/; tools/table_name.allow.yml",
       "kind": "check",
       "language": "python",
@@ -3948,6 +4099,9 @@
         "2": "usage error or a missing dependency"
       },
       "id": "tls-verify-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "the tracked tree and tools/tls_verify.allow.yml",
       "invariant": [
         "F-07"
@@ -4185,10 +4339,16 @@
         "100": "could not measure (no status file, an unknown schema, or one older than its own bound: the cycle that writes it has stopped)",
         "2": "usage error (an unknown criterion)"
       },
+      "fixture_arg": "--control",
       "id": "velociraptor-check",
-      "inputs": "the status file written by the module's hunt cycle (the criterion's name and, optionally, a path)",
+      "inputs": "the status file written by the module's hunt cycle (the criterion's name and, optionally, a path); or --control with a recorded status file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-check",
-      "kind": "tool",
+      "invariant": [
+        "velociraptor/clients-enrolled",
+        "velociraptor/clients-fresh",
+        "velociraptor/service-up"
+      ],
+      "kind": "check",
       "language": "python",
       "outputs": "one line of evidence",
       "owner": "platform",
@@ -4476,6 +4636,9 @@
         "2": "usage error or a missing dependency"
       },
       "id": "workstation-refs",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "runtime configs (ansible, compose, examples, generators, conformance targets, goldens)",
       "invariant": [
         "F-17"
@@ -4498,6 +4661,9 @@
         "2": "usage error or a malformed allowlist"
       },
       "id": "yaml-loader-lint",
+      "input_args": [
+        "--allowlist"
+      ],
       "inputs": "homelabnext/**/*.py; tools/yaml_loader.allow.yml",
       "kind": "check",
       "language": "python",

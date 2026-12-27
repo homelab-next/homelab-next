@@ -9,6 +9,7 @@
 #   invariant: [M-03]
 #   inputs: the tracked Python files and tools/dup_check.baseline.json; the base commit's baseline (--base, --ci-base)
 #   outputs: one line per new clone (both copies) or stale baseline entry; the rewritten baseline with --update-baseline
+#   input_args: [--baseline]
 #   exit:
 #     "0": no clone beyond the baseline and no stale entry
 #     "1": a new or grown clone, a stale baseline entry, or a baseline loosened against the base

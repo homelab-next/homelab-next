@@ -117,7 +117,7 @@ def _assemble(ns) -> int:
         by_module = {
             m: modsel.load_module_criteria(ns.modules_dir, m) for m in sorted(set(ns.module))
         }
-        doc = modsel.assemble(by_module)
+        doc = modsel.assemble(by_module, tuple(ns.without))
         validate_invariants(doc)
     except (OSError, KeyError, yaml.YAMLError, modsel.CadenceError, RegisterError) as ex:
         print(f"[invariants] FATAL: {ex}", file=sys.stderr)
@@ -248,6 +248,13 @@ def main(argv=None) -> int:
     a.add_argument("--modules-dir", required=True, type=pathlib.Path)
     a.add_argument("--module", action="append", required=True, help="a module id (repeatable)")
     a.add_argument("--out", required=True, type=pathlib.Path)
+    a.add_argument(
+        "--without",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="leave this criterion out, because something else runs it (repeatable)",
+    )
     u = sub.add_parser("units", help="render the per-module, per-cadence criterion units")
     u.add_argument("register", help="the assembled register")
     u.add_argument(

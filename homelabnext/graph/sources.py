@@ -653,6 +653,28 @@ def _id_refs(text: str, inv_ids: set[str], records: dict[str, str]) -> list[str]
     return sorted(set(out))
 
 
+def _read_module_criteria(b: Builder) -> None:
+    """The criteria the public modules contribute (``modules/<id>/module.yml``), ``inv:`` nodes
+    like the register's: a module's check names them in its header."""
+    cmds = _commands(b)
+    for manifest in sorted(b.root.glob("modules/*/module.yml")):
+        for c in ((_yaml(manifest) or {}).get("contributes") or {}).get("invariants") or ():
+            f = manifest.parent / c["file"]
+            at = f.relative_to(b.root).as_posix()
+            for e in (_yaml(f) or {}).get("criteria") or ():
+                nid, where = f"inv:{e['id']}", f"{at}#{e['id']}"
+                b.define(
+                    nid,
+                    "inv",
+                    str(e.get("statement", "")),
+                    at,
+                    where,
+                    evidence=e.get("evidence"),
+                )
+                for ref in cmds.refs(str(e.get("observable") or "")):
+                    b.edge(nid, ref, "checks", f"{where}.observable")
+
+
 def read_registers(b: Builder) -> None:
     """Lessons, runbooks and invariant criteria (``examples/registers/``).
 
@@ -778,6 +800,7 @@ def read_registers(b: Builder) -> None:
             for ref in _id_refs(text, inv_ids, records):
                 if ref != nid:
                     b.edge(nid, ref, "mentions", f"{at}.steps[{i}]")
+    _read_module_criteria(b)
     plugins = _plugin_owners(b)
     for e in criteria:
         nid, at = f"inv:{e['id']}", f"{ip}#{e['id']}"

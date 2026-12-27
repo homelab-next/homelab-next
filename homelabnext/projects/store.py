@@ -69,7 +69,9 @@ class Backend(Protocol):
         """Store ``(document, version it was read at | None for a new item)`` pairs; raise
         Conflict when a stored version moved; return the stored documents by uid."""
 
-    def changes(self, cursor: str | None) -> tuple[list[Change], str]: ...
+    def changes(
+        self, cursor: str | None, *, limit: int | None = None
+    ) -> tuple[list[Change], str]: ...
 
 
 def doc_of(item: WorkItem) -> dict[str, Any]:
@@ -116,7 +118,7 @@ class MemoryBackend:
         self._journal.extend(changes)
         return {d["uid"]: copy.deepcopy(d) for d, _ in docs}
 
-    def changes(self, cursor):
+    def changes(self, cursor, *, limit=None):
         if cursor is None:
             return [], str(len(self._journal))  # the store snapshots the current state itself
         try:
@@ -125,7 +127,8 @@ class MemoryBackend:
             raise InvalidField(f"not a cursor of this store: {cursor!r}") from None
         if not 0 <= n <= len(self._journal):
             raise InvalidField(f"not a cursor of this store: {cursor!r}")
-        return list(self._journal[n:]), str(len(self._journal))
+        page = list(self._journal[n:] if limit is None else self._journal[n : n + limit])
+        return page, str(n + len(page))
 
 
 class ProjectStore:
@@ -434,6 +437,19 @@ class ProjectStore:
                     self._change(i, _snapshot_op(i), i.updated)
                     for i in sorted(items, key=lambda i: (i.updated, i.uid))
                 ]
+        return ChangeSet(tuple(got), nxt)
+
+    def changes_page(self, cursor: str, limit: int) -> ChangeSet:
+        """One page of the feed after ``cursor``: about ``limit`` changes, those that share a
+        position together, and the cursor after them. A page under ``limit`` is the last. A
+        snapshot (no cursor) is never cut: :meth:`changes_since`. Not part of the ``projects``
+        capability contract: a provider that is not this library need not have it."""
+        if not isinstance(cursor, str):
+            raise InvalidField("a page needs a cursor")
+        if type(limit) is not int or limit < 1:
+            raise InvalidField("limit is a whole number, at least 1")
+        with self.backend.lock():
+            got, nxt = self.backend.changes(cursor, limit=limit)
         return ChangeSet(tuple(got), nxt)
 
     def check(self) -> list[str]:

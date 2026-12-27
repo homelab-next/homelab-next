@@ -320,8 +320,9 @@ The operator accepted the recommended answer to each open question on 2026-12-07
   approval. Heavy collections (for example full filesystem scans) run and notify the operator
   ("run and tell" under ADR-0054).
 - **D8. Alert-case budget:** 30 alert cases a day after coalescing, to start. Excess goes to the
-  digest as `deferred`. *State 2026-12-25:* not built; the planner has a limit per run
-  (`max_cases_per_run`) and none per day.
+  digest as `deferred`. *State 2026-12-26:* not built. The planner opens lead cases only (phase 3):
+  there are no alert cases to count (phase 6) and no daily digest (decision 10). Its one limit on
+  cases, `max_cases_per_run`, is per run and for leads. The cap is built with phase 6.
 
 ## Consequences
 

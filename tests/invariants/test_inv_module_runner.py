@@ -467,3 +467,13 @@ def test_a_retired_unit_runs_no_last_run_writer():
         ]
     )
     assert "hnx-last-run" not in files["hnx-x.service"]
+
+
+def test_assemble_leaves_out_what_is_named_without(tmp_path):
+    out = tmp_path / "assembled.yml"
+    argv = ["assemble", "--modules-dir", str(ROOT / "modules"), "--module", "core-recovery"]
+    argv += ["--out", str(out), "--without"]
+    assert main([*argv, "core-recovery/restores-proven"]) == 0
+    ids = [c["id"] for c in yaml.safe_load(out.read_text())["criteria"]]
+    assert "core-recovery/restores-proven" not in ids and "core-recovery/engines-supported" in ids
+    assert main([*argv, "core-recovery/none"]) == 2

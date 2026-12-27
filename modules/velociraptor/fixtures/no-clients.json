@@ -1,0 +1,12 @@
+{
+  "schema": "hnx-velociraptor-status/1",
+  "checked_at": 1768478400,
+  "max_age_s": 1800,
+  "service_up": true,
+  "problems": [],
+  "clients_total": 0,
+  "min_clients": 1,
+  "clients_fresh": 0,
+  "newest_seen_age_s": null,
+  "stale_after_s": 900
+}
