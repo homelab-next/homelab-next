@@ -343,6 +343,7 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 | `negative-version-indexes-from-end` | `missing-secret-raises` | a negative version reads an older version through Python negative indexing |
 | `non-finite-lease-ttl-accepted` | `lease-ttl-must-be-positive` | a nan or inf lease ttl is accepted (the reference fake did this) |
 | `put-after-delete-revives-history` | `put-after-delete-starts-fresh` | delete tombstones the path and a later put revives the deleted versions |
+| `refusal-carries-the-export` | `export-opens-only-for-its-recipient` | a refusal keeps the parser's error and the clear export in it |
 | `stores-caller-mapping` | `stored-data-is-a-copy` | the caller's mapping is stored and returned by reference |
 | `unknown-lease-valid` | `unknown-lease-invalid` | any unknown lease id is valid |
 | `version-coerced` | `missing-secret-raises` | the version is coerced with int(): True reads 1, 1.9 reads 1, '2' reads 2 |

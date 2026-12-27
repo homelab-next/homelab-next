@@ -563,7 +563,7 @@
         },
         {
           "patch": 1,
-          "suite_digest": "253959cc5f5ad490862a876da7c8956c8187e1cffa462d90b4311670c8d31137",
+          "suite_digest": "3da7043d5a0fc7322953ba0d59d5443b87c41880458ed9506b5e32ab39fc35c5",
           "closure": [
             "conformance.fakes.case_store",
             "conformance.fakes.portable",
@@ -571,6 +571,7 @@
             "conformance.fakes.portable_tree",
             "conformance.fakes.project_store",
             "conformance.fakes.records_target",
+            "conformance.fakes.toy_sealer",
             "conformance.protocols",
             "conformance.protocols.cases",
             "conformance.protocols.migration",
@@ -582,6 +583,7 @@
             "homelabnext",
             "homelabnext.modules",
             "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed",
             "homelabnext.projects",
             "homelabnext.projects.model",
             "homelabnext.projects.rules",

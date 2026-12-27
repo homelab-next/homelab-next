@@ -393,7 +393,19 @@ _fill = _portable.register(SUITE, _seed, _held, _change, _empty, probe=_probe)
     since=_portable.SINCE,
 )
 def _(bus):
-    root, name, _ = _fill(bus)
+    root, name, ids = _fill(bus)
+
+    with _portable.second(bus, _empty) as other, _portable.tmp() as d:
+        manifest = _portable.export(bus, d, to=other)
+        worker_there = other.consumer(name, f"{root}.*", max_deliver=3)
+        other.publish(f"{root}.one", b"not yet delivered", msg_id=ids[3])  # here it is number 1
+        worker_there.fetch(1)[0].term()
+        other.import_(d, manifest)
+        got = other.consumer(name, f"{root}.*", max_deliver=3).fetch(10)
+        assert [x.seq for x in got] == [3], (
+            f"after the import {[x.seq for x in got]} is delivered: a dead letter runs again "
+            "under another number"
+        )
 
     def worker():
         return bus.consumer(name, f"{root}.*", max_deliver=3)

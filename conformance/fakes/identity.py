@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from conformance.fakes.portable_defects import (
+    ChainsTheClearExport,
     IgnoresTheSlot,
     ImportsBeforeRefusing,
     ImportsFromMemory,
@@ -349,6 +350,27 @@ class PortableIdentityProvider(TreePortable, FakeIdentityProvider):
     def _token_id(self) -> str:
         return secrets.token_hex(16)
 
+    def revoke(self, token: str) -> None:
+        """A token this provider cannot verify yet, issued by the one it is to import, is
+        remembered by the id it claims."""
+        try:
+            jti = self._decode(token)["jti"]
+        except InvalidToken:
+            jti = self._claimed_id(token)
+        if jti:
+            self._revoked.add(jti)
+
+    def _claimed_id(self, token):
+        """The id a token of this form says it has, unverified, or None."""
+        parts = token.split(".") if isinstance(token, str) else []
+        if len(parts) != 3 or parts[0] != self._HEADER:
+            return None
+        try:
+            jti = self._parse(parts[1]).get("jti")
+        except (InvalidToken, AttributeError):
+            return None
+        return jti if isinstance(jti, str) else None
+
     def revoked_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._revoked))
 
@@ -436,6 +458,13 @@ class KeepingIdentityProvider(KeepsHeldRecords, PortableIdentityProvider):
     pass
 
 
+class ForgetfulRevokeIdentityProvider(PortableIdentityProvider):
+    """Defect: revoking a token it cannot verify yet does nothing, and says nothing."""
+
+    def _claimed_id(self, token):
+        return None
+
+
 class UnrevokingIdentityProvider(PortableIdentityProvider):
     """Defect: the export's revocation list replaces the held one."""
 
@@ -465,4 +494,8 @@ class UnnamedRecipientIdentityProvider(SealsWithoutARecipient, PortableIdentityP
 
 
 class SelfSealingIdentityProvider(SealsForItself, PortableIdentityProvider):
+    pass
+
+
+class ChainingIdentityProvider(ChainsTheClearExport, PortableIdentityProvider):
     pass

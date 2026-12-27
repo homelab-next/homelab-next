@@ -8,9 +8,12 @@ slot's fake does not reach another's code.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from conformance.protocols.migration import ImportRefused
+from homelabnext.modules.sealed import SealError
 
 
 class _Remembers:
@@ -74,3 +77,19 @@ class SealsForItself:
             self._sealer.seal(b"", recipient)  # refuses what is no recipient
             recipient = self.export_recipient()
         return super().export(dest, fmt, recipient=recipient)
+
+
+class ChainsTheClearExport:
+    """Defect: a refusal keeps the parser's error, and with it the document that was opened."""
+
+    def import_(self, src, manifest, limits=None):
+        try:
+            return super().import_(src, manifest, limits)
+        except ImportRefused as refusal:
+            sealed = (Path(src) / manifest["files"][0]["path"]).read_bytes()
+            try:
+                clear = self._sealer.open(sealed).decode("utf-8", "replace")
+            except SealError:
+                raise refusal from None
+            refusal.__context__ = json.JSONDecodeError("broken", clear, 0)
+            raise refusal

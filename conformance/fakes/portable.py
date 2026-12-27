@@ -41,7 +41,7 @@ from conformance.fakes.portable_defects import (
 from conformance.fakes.portable_tree import TREE_LIMITS as _TREE_LIMITS
 from conformance.fakes.portable_tree import begin_export as _begin_export
 from conformance.fakes.portable_tree import canonical_json as _canonical_json
-from conformance.fakes.portable_tree import parsing as _parsing
+from conformance.fakes.portable_tree import parsed as _parsed
 from conformance.fakes.portable_tree import refuse_bad_manifest as _refuse_bad_manifest
 from conformance.fakes.portable_tree import stage as _stage
 from conformance.fakes.project_store import FakeProjectStore
@@ -138,11 +138,14 @@ class PortableCaseStore(FakeCaseStore):
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
         staged = _stage(self, src, manifest, limits)
         _require_files(staged, {"alerts.jsonl", "cases.jsonl", "meta.json"})
-        with _parsing("cases"):
+
+        def load():
             alerts = {a["id"]: _mkalert(a) for a in _parse_jsonl(staged["alerts.jsonl"])}
             cases = {c["id"]: _mkcase(c) for c in _parse_jsonl(staged["cases.jsonl"])}
             meta = json.loads(staged["meta.json"].decode("utf-8"))
-            dedup, counter = dict(meta["dedup"]), int(meta["id_counter"])
+            return alerts, cases, dict(meta["dedup"]), int(meta["id_counter"])
+
+        alerts, cases, dedup, counter = _parsed("cases", load)
         # swap state after everything parses
         self._alerts, self._cases, self._dedup, self._n = alerts, cases, dedup, counter
         return len(manifest["files"])
@@ -156,7 +159,8 @@ def _require_files(staged: Mapping[str, bytes], names: set[str]) -> None:
 def _check_notes(tree: Path) -> None:
     """Every file of a records export is a valid note in one of the lanes, or the decision
     record the decider leaves beside a decided one."""
-    with _parsing("records"):
+
+    def load() -> None:
         for path in tree.rglob("*"):
             if path.is_file():
                 assert path.parent.relative_to(tree).as_posix() in _NOTE_DIRS
@@ -165,6 +169,8 @@ def _check_notes(tree: Path) -> None:
                     assert isinstance(json.loads(text), dict)
                 else:
                     validate_note(parse_note(text)[0])
+
+    _parsed("records", load)
 
 
 def _parse_jsonl(body: bytes) -> list[dict]:
@@ -229,7 +235,8 @@ class PortableProjectStore(FakeProjectStore):
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
         staged = _stage(self, src, manifest, limits)
         docs: dict[str, dict] = {}
-        with _parsing("work items"):
+
+        def load() -> None:
             meta = json.loads(staged["meta.json"].decode("utf-8"))
             assert meta["schema"] == "homelabnext.projects/1"
             for path, body in staged.items():
@@ -239,6 +246,8 @@ class PortableProjectStore(FakeProjectStore):
                 assert path == f"items/{item_of(doc).uid}.json"
                 docs[doc["uid"]] = doc
             assert len(docs) == meta["uid_count"]
+
+        _parsed("work items", load)
         # atomic swap; the change journal is of the replaced data, so its cursors end
         self.backend._docs = docs
         self.backend._journal = []

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from conformance.fakes.portable_defects import (
+    ChainsTheClearExport,
     IgnoresTheSlot,
     ImportsBeforeRefusing,
     ImportsFromMemory,
@@ -418,6 +419,10 @@ class ClearExportSecretStore(PortableSecretStore):
 
 
 class UnnamedRecipientSecretStore(SealsWithoutARecipient, PortableSecretStore):
+    pass
+
+
+class ChainingSecretStore(ChainsTheClearExport, PortableSecretStore):
     pass
 
 

@@ -1064,7 +1064,7 @@
           {
             "id": "import-runs-nothing-again",
             "severity": "must",
-            "summary": "a run cancelled after the export stays cancelled when that export is imported, and a run executing at the export arrives in the other product as failed and is not run there",
+            "summary": "a run cancelled after the export stays cancelled when that export is imported; a run executing at the export arrives in the other product as failed and is not run there, and one that has since succeeded stays succeeded",
             "requires": [
               "portable"
             ],
@@ -1449,11 +1449,12 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "c26c55ebaa1f1b9b3a4b0efe66791bf88c93b271da61311ea01b0f910952036b",
+          "suite_digest": "5b0f002c64630997d075bfe9b288fc79c442e42b90d6d1ee3eec072d615d92ca",
           "closure": [
             "conformance.fakes.orchestrator",
             "conformance.fakes.portable_defects",
             "conformance.fakes.portable_tree",
+            "conformance.fakes.toy_sealer",
             "conformance.protocols",
             "conformance.protocols.migration",
             "conformance.protocols.orchestration",
@@ -1463,7 +1464,8 @@
             "conformance.suites.orchestration",
             "homelabnext",
             "homelabnext.modules",
-            "homelabnext.modules.importcheck"
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed"
           ],
           "date": "2026-12-27",
           "retroactive": []

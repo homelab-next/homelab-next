@@ -560,8 +560,9 @@ _fill = _portable.register(SUITE, _seed, _held, _change, _empty, probe=_probe, s
 
 @SUITE.check(
     "import-runs-nothing-again",
-    "a run cancelled after the export stays cancelled when that export is imported, and a run "
-    "executing at the export arrives in the other product as failed and is not run there",
+    "a run cancelled after the export stays cancelled when that export is imported; a run "
+    "executing at the export arrives in the other product as failed and is not run there, and one "
+    "that has since succeeded stays succeeded",
     requires=_portable.FEATURE,
     since="1.2",
 )
@@ -587,6 +588,11 @@ def _(o):
             assert state == "failed" and not calls, (
                 f"the running run is {state} there, and ran {len(calls)}"
             )
+            gate.set()
+            assert o.wait(run, timeout=5.0).state == "succeeded", "not proved: the run did not end"
+            o.import_(d, manifest)
+            state = o.wait(run, timeout=1.0).state
+            assert state == "succeeded", f"a run that succeeded since the export is {state}"
     finally:
         gate.set()
 
@@ -668,7 +674,7 @@ MUTANTS = {
     ),
     "export-loses-a-record": Mutant(
         LostOrchestrator,
-        "import-restores-every-record",
+        "import-restores-into-a-second-store",
         "the export leaves a record out",
         features=_portable.FEATURE,
     ),

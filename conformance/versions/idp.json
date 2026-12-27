@@ -347,7 +347,7 @@
           {
             "id": "import-keeps-revocations",
             "severity": "must",
-            "summary": "a token revoked after the export is still refused when that export is imported",
+            "summary": "a token revoked after the export is still refused when that export is imported, and so is one revoked in the new provider before it imported the export",
             "requires": [
               "portable"
             ],
@@ -631,7 +631,7 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "46e9efe0eec8aafab924c54272dd9262a81820f8ae33d7ee06a17ea725d91db7",
+          "suite_digest": "28c11756923c7fea3edb8c9da4aa12acb8658e48931ebd05d7d627fa7918e1a6",
           "closure": [
             "conformance.fakes.identity",
             "conformance.fakes.portable_defects",

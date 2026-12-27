@@ -491,11 +491,12 @@
       "patches": [
         {
           "patch": 0,
-          "suite_digest": "2efd2466aaa599ae20632a1c424354e916ad47255b00aeb3b6d4f9113d5fdc37",
+          "suite_digest": "bff95ea26e1db2bef15901e3b1bf814bc1163209fd1c310f46f0c027e20d9d30",
           "closure": [
             "conformance.fakes.detection_target",
             "conformance.fakes.portable_defects",
             "conformance.fakes.portable_tree",
+            "conformance.fakes.toy_sealer",
             "conformance.protocols",
             "conformance.protocols.detections",
             "conformance.protocols.migration",
@@ -509,7 +510,8 @@
             "homelabnext.detections.runner",
             "homelabnext.detections.sigma",
             "homelabnext.modules",
-            "homelabnext.modules.importcheck"
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed"
           ],
           "date": "2026-12-27",
           "retroactive": []

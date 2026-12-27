@@ -392,11 +392,13 @@ hold what the export holds, except that it undoes no safety measure:
 
 * it never lifts a fleet stop: the fleet is stopped afterwards when it was stopped before or
   the export says so (`start` lifts it);
-* it never makes a run execute again: a run the store has ended stays as it ended though the
-  export has it queued, and one the store is executing ends `failed`.
+* it never makes a run execute again: a run the store has ended keeps its whole record,
+  whatever the export says, and one the store is executing ends `failed` unless the export
+  has it ended.  An import that gives another run the id of such a run is refused.
 
-A run the store got after the export is dropped with its key, so submitting that key again
-executes it: stop writes before the last export.  Running it twice changes nothing more.
+A stop that arrives by import does not stop a worker that is already executing, as `stop`
+would.  A run the store got after the export and has not started is dropped with its key: stop
+writes before the last export.  Running it twice changes nothing more.
 It verifies
 the whole tree first and raises `homelabnext.modules.importcheck.ImportRefused`, having
 changed nothing.
@@ -577,7 +579,7 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `import-twice-adds-nothing` | MUST | 1.2 |  | importing one export a second time changes nothing | `portable` |
 | `import-refuses-a-changed-export` | MUST | 1.2 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
 | `import-refuses-another-slots-manifest` | MUST | 1.2 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
-| `import-runs-nothing-again` | MUST | 1.2 |  | a run cancelled after the export stays cancelled when that export is imported, and a run executing at the export arrives in the other product as failed and is not run there | `portable` |
+| `import-runs-nothing-again` | MUST | 1.2 |  | a run cancelled after the export stays cancelled when that export is imported; a run executing at the export arrives in the other product as failed and is not run there, and one that has since succeeded stays succeeded | `portable` |
 | `import-never-lifts-a-stop` | MUST | 1.2 |  | a stopped fleet is still stopped after importing an export of a running one, and a stopped fleet's export arrives stopped | `portable`, `fleet-stop` |
 
 ### Features an adapter may declare
@@ -597,7 +599,7 @@ Each is a deliberately broken fake (`hnx conform run orchestration --target brok
 | Mutant | Must fail | Defect |
 |---|---|---|
 | `attempt-scoped-hold` | `retrying-run-keeps-its-hold` | a failed attempt returns the run's slot and the retry runs holding nothing |
-| `export-loses-a-record` | `import-restores-every-record` | the export leaves a record out |
+| `export-loses-a-record` | `import-restores-into-a-second-store` | the export leaves a record out |
 | `idempotency-ignored` | `idempotency-key-runs-once` | a repeated key starts a second run |
 | `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
 | `import-doubles` | `import-twice-adds-nothing` | an import adds copies of what it already holds |

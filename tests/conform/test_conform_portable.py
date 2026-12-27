@@ -4,6 +4,10 @@ refuse a malformed export without changing anything."""
 
 from __future__ import annotations
 
+import json
+import threading
+from pathlib import Path
+
 import pytest
 
 from conformance.fakes import portable
@@ -54,6 +58,7 @@ def _rule(s):
 
 
 def _message(s):
+    s.consumer("keeper", "not.>")
     s.publish("not.the.checks", b"keep")
     return lambda: {"first": s.inventory()["messages"][0]}
 
@@ -299,3 +304,236 @@ def test_an_imported_queued_run_waits_for_its_job_and_keeps_its_deadline(tmp_pat
     assert other.wait(run_id).state == "succeeded"
     o.close()
     other.close()
+
+
+def _cut(path):
+    """The last line off."""
+    path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
+
+
+@pytest.mark.parametrize(
+    ("capability", "name", "damage"),
+    [
+        ("dns", "zone.db", _cut),
+        ("dns", "zone.db", lambda p: p.write_bytes(p.read_bytes()[:-1])),
+        ("dns", "index.json", Path.unlink),
+        ("events", "messages.jsonl", _cut),
+        ("events", "durables.jsonl", _cut),
+        ("orchestration", "runs.jsonl", _cut),
+        ("detections", "sigma/*/*.yml", Path.unlink),
+        ("detections", "sigma/*/*.yml", _cut),
+        ("detections", "index.json", Path.unlink),
+        ("detections", ".", lambda p: [f.unlink() for f in p.rglob("*") if f.is_file()]),
+        (
+            "detections",
+            ".",
+            lambda p: [f.unlink() for f in p.rglob("*") if f.is_file() and f.name != "index.json"],
+        ),
+        ("object-store", "objects/*", lambda p: p.write_bytes(p.read_bytes()[:-1])),
+        ("idp", "idp.sealed", lambda p: p.write_bytes(p.read_bytes()[:-1])),
+    ],
+)
+def test_a_cut_export_with_a_manifest_that_matches_is_refused(tmp_path, capability, name, damage):
+    kind, put = FOREIGN[capability]
+    store, held = _filled(kind, put, tmp_path)
+    before = held()
+    damage(tmp_path if name == "." else sorted(tmp_path.glob(name))[-1])
+    manifest = build_manifest(tmp_path, store.slot, store.export_formats[0])
+    with pytest.raises(ImportRefused):
+        store.import_(tmp_path, manifest)
+    assert held() == before
+
+
+# ---------------------------------------------------------------- an order walk, not one case
+# the states a run can be in, and what it can become in the store that was exported
+_RUN = ("absent", "queued", "running", "succeeded", "failed", "cancelled")
+_LATER = {
+    "absent": _RUN,
+    "queued": _RUN[1:],
+    "running": ("running", "succeeded", "failed"),
+    "succeeded": ("succeeded",),
+    "failed": ("failed",),
+    "cancelled": ("cancelled",),
+}
+
+
+class _Walk:
+    """An orchestrator with one job, whose body does what ``how`` says at the time it runs."""
+
+    def __init__(self):
+        self.o, self.calls, self.how = PortableOrchestrator(), 0, "succeed"
+        self.gate = threading.Event()
+        self.o.define("walk", self._body)
+
+    def _body(self, params):
+        self.calls += 1
+        if self.how == "block":
+            self.gate.wait(10)
+        if self.how == "fail":
+            raise RuntimeError("no")
+        return "done"
+
+    def submit(self):
+        return self.o.submit("walk", {}, idempotency_key="k")
+
+    def to(self, state):
+        """Takes the run of the key from wherever it is to ``state``."""
+        if state == "absent":
+            return
+        run = self.submit()
+        if state == "running":
+            self.how = "block"
+            assert self.o.wait(run, timeout=0.05).state == "running"
+        elif state in ("succeeded", "failed"):
+            self.how = "fail" if state == "failed" else "succeed"
+            self.gate.set()
+            assert self.o.wait(run, timeout=5).state == state
+        elif state == "cancelled":
+            self.o.cancel(run)
+
+    def row(self):
+        return next((r for r in self.o.inventory()["runs"] if r["idempotency_key"] == "k"), None)
+
+    def close(self):
+        self.gate.set()
+        self.o.close()
+
+
+@pytest.mark.parametrize(
+    ("exported", "later", "same"),
+    [(e, t, True) for e in _RUN for t in _LATER[e]] + [(e, t, False) for e in _RUN for t in _RUN],
+)
+def test_no_order_of_export_change_and_import_runs_a_run_again(tmp_path, exported, later, same):
+    source = _Walk()
+    target = source if same else _Walk()
+    try:
+        source.o.submit("walk", {}, idempotency_key="other")  # both count from one
+        if not same:
+            target.o.submit("walk", {}, idempotency_key="other")
+        source.to(exported)
+        manifest = source.o.export(tmp_path, "jsonl")
+        theirs = source.row()
+        if theirs and theirs["state"] == "running":
+            theirs = {**theirs, "state": "failed", "error": "orchestrator moved: worker lost"}
+        if not same or later != exported:
+            target.to(later)
+        mine, calls = target.row(), target.calls
+        target.o.import_(tmp_path, manifest)
+        state = mine["state"] if mine else "absent"
+        if state in ("succeeded", "failed", "cancelled"):
+            want = mine  # the whole record
+        elif state == "running" and (theirs is None or theirs["state"] == "queued"):
+            want = {**mine, "state": "failed", "error": "orchestrator moved: worker lost"}
+        else:
+            want = theirs
+        assert target.row() == want
+        # act again: the same key, and a new one
+        target.gate.set()
+        target.how = "succeed"
+        ended = want is not None and want["state"] != "queued"
+        before = target.o.inventory()["runs"]
+        if want is not None:
+            target.o.wait(target.submit(), timeout=5)
+            assert not ended or target.calls == calls, "a run executed again"
+            before = target.o.inventory()["runs"]
+        new = target.o.submit("walk", {}, idempotency_key="new")
+        after = target.o.inventory()["runs"]
+        assert after[:-1] == before and after[-1]["run_id"] == new, (
+            "an imported run was written over"
+        )
+    finally:
+        source.close()
+        target.close()
+
+
+@pytest.mark.parametrize("submitted", [-1, 0, 1, 2, 3, 9])
+def test_a_counter_below_the_highest_run_number_is_refused(tmp_path, submitted):
+    source, target = PortableOrchestrator(), PortableOrchestrator()
+    source.define("walk", dict)
+    for key in ("a", "b", "c"):
+        source.submit("walk", {}, idempotency_key=key)
+    source.export(tmp_path, "jsonl")
+    fleet = json.loads((tmp_path / "fleet.json").read_bytes())
+    (tmp_path / "fleet.json").write_text(json.dumps({**fleet, "submitted": submitted}))
+    manifest = build_manifest(tmp_path, "orchestration", "jsonl")
+    if submitted < 3:
+        with pytest.raises(ImportRefused):
+            target.import_(tmp_path, manifest)
+        return
+    target.import_(tmp_path, manifest)
+    target.define("walk", dict)
+    target.submit("walk", {}, idempotency_key="d")
+    keys = [r["idempotency_key"] for r in target.inventory()["runs"]]
+    assert keys == ["a", "b", "c", "d"]
+
+
+def test_an_id_of_an_ended_run_is_not_given_to_another(tmp_path):
+    source, target = _Walk(), _Walk()
+    source.o.submit("walk", {}, idempotency_key="theirs")
+    source.o.export(tmp_path, "jsonl")
+    target.to("succeeded")  # run-1 here too, under another key
+    before = target.o.inventory()
+    with pytest.raises(ImportRefused):
+        target.o.import_(tmp_path, build_manifest(tmp_path, "orchestration", "jsonl"))
+    assert target.o.inventory() == before
+
+
+# a message's states for one durable, and what each can become in the store that was exported
+_MESSAGE = ("absent", "undelivered", "unsettled", "nacked", "acked", "dead")
+_THEN = {
+    "absent": _MESSAGE,
+    "undelivered": _MESSAGE[1:],
+    "unsettled": ("unsettled", "nacked", "acked", "dead"),
+    "nacked": ("nacked", "unsettled", "acked", "dead"),
+    "acked": ("acked",),
+    "dead": ("dead",),
+}
+
+
+def _worker(bus):
+    return bus.consumer("w", "a.*", max_deliver=5)
+
+
+def _take(bus, state, msg_id):
+    """Takes the one message of ``bus``'s subject from wherever it is to ``state``."""
+    if state == "absent":
+        return
+    _worker(bus)
+    if not any(m["subject"] == "a.job" for m in bus.inventory()["messages"]):
+        bus.publish("a.job", b"run me", msg_id=msg_id)
+    if state == "undelivered":
+        return
+    for d in _worker(bus).fetch(10):
+        if d.subject != "a.job":
+            d.ack()
+        elif state != "unsettled":
+            {"nacked": d.nack, "acked": d.ack, "dead": d.term}[state]()
+
+
+@pytest.mark.parametrize("msg_id", [None, "m1"])
+@pytest.mark.parametrize(
+    ("exported", "later", "same"),
+    [(e, t, True) for e in _MESSAGE for t in _THEN[e]]
+    + [(e, t, False) for e in _MESSAGE for t in _MESSAGE],
+)
+def test_no_order_of_export_change_and_import_runs_a_dead_letter_again(
+    tmp_path, exported, later, same, msg_id
+):
+    source = PortableEventBus()
+    target = source if same else PortableEventBus()
+    if not same:  # so that the message has another number here
+        for n in range(3):
+            target.publish("b.filler", bytes([n]))
+    _take(source, exported, msg_id)
+    source.export(tmp_path, "jsonl")
+    if not same or later != exported:
+        _take(target, later, msg_id)
+    dead = later == "dead" or (same and exported == "dead")
+    manifest = build_manifest(tmp_path, "events", "jsonl")
+    for _ in range(2):  # once, and once more after another import of the same export
+        target.import_(tmp_path, manifest)
+        got = [d.data for d in _worker(target).fetch(10) if d.subject == "a.job"]
+        if dead:
+            assert not got, "a dead letter runs again"
+            if exported != "absent":
+                assert [d.data for d in _worker(target).dead_letters()] == [b"run me"]

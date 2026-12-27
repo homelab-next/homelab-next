@@ -12,9 +12,8 @@ anything else) and ``_apply(loaded)`` (replace what it holds, at once); the defe
 
 from __future__ import annotations
 
-import contextlib
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -70,17 +69,17 @@ def stage(adapter: Any, src: Path, manifest: Mapping[str, Any], limits: Limits |
     )
 
 
-@contextlib.contextmanager
-def parsing(what: str) -> Iterator[None]:
-    """Whatever goes wrong while reading an export is a refusal, raised before anything changes;
-    the parser's own message, which may quote the file, is dropped."""
+def parsed(what: str, load: Callable[[], Any]) -> Any:
+    """``load()``: whatever goes wrong while reading an export is a refusal, raised before anything
+    changes.  It is raised outside the ``except`` block, so it chains nothing: a parser's error
+    carries the document it was reading, which for a sealed slot is the clear export.  (A context
+    manager cannot do this: what it raises is chained to what it caught.)"""
     problem = ""
     try:
-        yield
+        return load()
     except Exception:
         problem = f"the export does not hold {what}"
-    if problem:
-        raise ImportRefused([problem])
+    raise ImportRefused([problem])
 
 
 class TreePortable:
@@ -96,8 +95,7 @@ class TreePortable:
 
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
         staged = stage(self, src, manifest, limits)
-        with parsing(self.slot):
-            loaded = self._load(staged)
+        loaded = parsed(self.slot, lambda: self._load(staged))
         self._apply(loaded)
         return len(manifest["files"])
 

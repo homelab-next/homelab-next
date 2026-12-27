@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -19,6 +20,7 @@ from conformance.fakes.portable_tree import (
     DropsDetail,
     LosesARecord,
     TreePortable,
+    canonical_json,
 )
 from homelabnext.detections.fixtures import load_fixtures
 from homelabnext.detections.runner import FakeGenericEngine
@@ -86,9 +88,16 @@ class PortableDetectionTarget(TreePortable, FakeDetectionTarget):
         self._tmp.cleanup()
 
     def _write(self, dest):
-        _write_files(dest, held_files(self.root))
+        held = held_files(self.root)
+        _write_files(dest, held)
+        sizes = {rel: len(body) for rel, body in held.items()}
+        (dest / "index.json").write_bytes(canonical_json({"files": sizes}))
 
     def _load(self, staged):
+        staged = dict(staged)
+        index = json.loads(staged.pop("index.json"))
+        if index["files"] != {rel: len(body) for rel, body in staged.items()}:
+            raise ValueError("the files are not those the index names")
         for rel in staged:
             if PurePosixPath(rel).parts[0] not in HELD:
                 raise ValueError("a file outside the rules directory's three folders")

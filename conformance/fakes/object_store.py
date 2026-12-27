@@ -307,7 +307,8 @@ class PortableObjectStore(TreePortable, FakeObjectStore):
                 n += 1
                 name = f"objects/{n:08d}"
                 (dest / name).write_bytes(data)
-                index[bucket].append({"key": key, "file": name, "metadata": meta})
+                row = {"key": key, "file": name, "metadata": meta, "size": len(data)}
+                index[bucket].append(row)
         doc = {"schema": _EXPORT_SCHEMA, "buckets": index}
         (dest / "index.json").write_bytes(canonical_json(doc))
 
@@ -325,6 +326,8 @@ class PortableObjectStore(TreePortable, FakeObjectStore):
                     raise ValueError("a key or a file is named twice, or a key is not text")
                 if not all(isinstance(x, str) for pair in meta.items() for x in pair):
                     raise ValueError("metadata is text")
+                if len(staged[name]) != row["size"]:
+                    raise ValueError("a file is not as long as the index says")
                 used.add(name)
                 held[bucket][key] = (staged[name], dict(meta))
         if used != set(staged):

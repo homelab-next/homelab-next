@@ -143,7 +143,10 @@ holds and adds the export's, so running it twice changes nothing more.  It takes
 key in place of the held one: where the two differ, tokens issued with the held key no longer
 verify.  Where a store's key was changed on purpose, to end every token of the old one, do not
 import an export that holds the old key: those tokens would verify again, and this contract
-cannot see why a key changed.  It verifies the whole tree first and raises
+cannot see why a key changed.  A revocation made in the new provider before the import holds
+too: `revoke` keeps the id of a token it cannot verify yet.  Sealing hides an export but
+proves no origin: anyone with the public key can seal one, so import an `idp` export only
+from a source you trust.  It verifies the whole tree first and raises
 `homelabnext.modules.importcheck.ImportRefused`, having changed nothing.
 
 **The conformance checks of this feature need a throwaway store of their own**, and a second
@@ -269,7 +272,7 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
 | `export-needs-a-named-recipient` | MUST | 1.1 |  | with no recipient, or something that is not one, the export is refused, nothing is written and the error does not quote what was given | `portable` |
 | `export-opens-only-for-its-recipient` | MUST | 1.1 |  | an export for another store cannot be imported by the one that wrote it | `portable` |
-| `import-keeps-revocations` | MUST | 1.1 |  | a token revoked after the export is still refused when that export is imported | `portable` |
+| `import-keeps-revocations` | MUST | 1.1 |  | a token revoked after the export is still refused when that export is imported, and so is one revoked in the new provider before it imported the export | `portable` |
 | `export-holds-no-clear-value` | MUST | 1.1 |  | no byte of an export or its manifest shows a revoked token's id, as it is, in base64 or in hex | `portable` |
 
 ### Features an adapter may declare
@@ -304,7 +307,9 @@ Each is a deliberately broken fake (`hnx conform run idp --target broken:<mutant
 | `import-renames-revocations` | `import-restores-every-record` | imported revocations name other tokens |
 | `import-replaces-revocations` | `import-keeps-revocations` | the export's revocation list replaces the held one |
 | `non-finite-ttl-accepted` | `issue-validates-input` | a nan or inf ttl mints a token that never expires |
+| `refusal-carries-the-export` | `export-opens-only-for-its-recipient` | a refusal keeps the parser's error and the clear export in it |
 | `revocation-skipped-when-scoped` | `revoked-token-rejected` | revocation is checked only when no scope is required |
+| `revoke-before-import-is-lost` | `import-keeps-revocations` | a token revoked in the new provider before the import is valid after it |
 | `scope-case-insensitive` | `scope-enforced` | scopes are compared case-insensitively, so read satisfies READ |
 | `scope-checked-before-signature` | `payload-splice-rejected` | the scope is read from the unverified payload first, so a forgery is Forbidden |
 | `scope-matched-as-substring` | `scope-enforced` | the required scope is matched as a substring, so readwrite satisfies read |

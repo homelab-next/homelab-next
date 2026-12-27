@@ -11,11 +11,13 @@ from conformance.fakes.identity import (
     AlgNoneIdentityProvider,
     AlgNoneWhenScopedIdentityProvider,
     CaseInsensitiveScopeIdentityProvider,
+    ChainingIdentityProvider,
     CharacterScopesIdentityProvider,
     ClearExportIdentityProvider,
     DecodedSignatureIdentityProvider,
     DoublingIdentityProvider,
     EmptyScopeIsNoScopeIdentityProvider,
+    ForgetfulRevokeIdentityProvider,
     HalfIdentityProvider,
     KeepingIdentityProvider,
     KeylessIdentityProvider,
@@ -323,7 +325,8 @@ _portable.sealed(SUITE, _fill, _held, _change, lambda p: not p.revoked_ids())
 
 @SUITE.check(
     "import-keeps-revocations",
-    "a token revoked after the export is still refused when that export is imported",
+    "a token revoked after the export is still refused when that export is imported, and so is one "
+    "revoked in the new provider before it imported the export",
     requires=_portable.FEATURE,
     since=_portable.SINCE,
 )
@@ -334,6 +337,12 @@ def _(p):
         p.revoke(live)
         p.import_(d, manifest)
     raises(lambda: p.verify(live), "a token revoked after the export, imported over", InvalidToken)
+    early = p.issue(uniq("user"), ["read"], 3600)
+    with _portable.second(p, lambda o: not o.revoked_ids()) as other, _portable.tmp() as d:
+        manifest = _portable.export(p, d, to=other)
+        other.revoke(early)  # before it can verify it
+        other.import_(d, manifest)
+        raises(lambda: other.verify(early), "a token revoked before the import", InvalidToken)
 
 
 @SUITE.check(
@@ -477,6 +486,12 @@ MUTANTS = {
         "the export's revocation list replaces the held one",
         features=_portable.FEATURE,
     ),
+    "revoke-before-import-is-lost": Mutant(
+        ForgetfulRevokeIdentityProvider,
+        "import-keeps-revocations",
+        "a token revoked in the new provider before the import is valid after it",
+        features=_portable.FEATURE,
+    ),
     "export-in-clear": Mutant(
         ClearExportIdentityProvider,
         "export-holds-no-clear-value",
@@ -487,6 +502,12 @@ MUTANTS = {
         UnnamedRecipientIdentityProvider,
         "export-needs-a-named-recipient",
         "with no recipient named the provider seals for itself",
+        features=_portable.FEATURE,
+    ),
+    "refusal-carries-the-export": Mutant(
+        ChainingIdentityProvider,
+        "export-opens-only-for-its-recipient",
+        "a refusal keeps the parser's error and the clear export in it",
         features=_portable.FEATURE,
     ),
     "export-seals-for-itself": Mutant(

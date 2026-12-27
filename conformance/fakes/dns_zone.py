@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import string
 from dataclasses import replace
@@ -19,6 +20,7 @@ from conformance.fakes.portable_tree import (
     DropsDetail,
     LosesARecord,
     TreePortable,
+    canonical_json,
 )
 from conformance.protocols.dns import (
     ConflictingRecord,
@@ -147,14 +149,20 @@ class PortableDnsZone(TreePortable, FakeDnsZone):
                 data = _name_text(r.value)
             lines.append(f"{_name_text(r.name)} {r.ttl} IN {r.rtype} {data}\n")
         (dest / "zone.db").write_bytes("".join(lines).encode("utf-8"))
+        (dest / "index.json").write_bytes(canonical_json({"records": len(lines)}))
 
     def _load(self, staged):
-        if set(staged) != {"zone.db"}:
-            raise ValueError("a zone export is the one file zone.db")
+        if set(staged) != {"index.json", "zone.db"}:
+            raise ValueError("a zone export is zone.db and index.json")
         zone = FakeDnsZone()
-        lines = [x for x in staged["zone.db"].decode("utf-8").split("\n") if x]
+        body = staged["zone.db"].decode("utf-8")
+        if body and not body.endswith("\n"):
+            raise ValueError("zone.db ends in the middle of a line")
+        lines = [x for x in body.split("\n") if x]
         for line in lines:
             zone.add(*_zone_line(line))  # the contract's own checks, CNAME rules included
+        if len(lines) != json.loads(staged["index.json"])["records"]:
+            raise ValueError("zone.db does not hold as many records as the index says")
         if sum(len(have) for have in zone._r.values()) != len(lines):
             raise ValueError("a record is in the file twice")
         return zone._r

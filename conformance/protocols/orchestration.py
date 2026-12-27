@@ -377,11 +377,13 @@ class OrchestrationPortability(Migratable, Protocol):
 
     * it never lifts a fleet stop: the fleet is stopped afterwards when it was stopped before or
       the export says so (``start`` lifts it);
-    * it never makes a run execute again: a run the store has ended stays as it ended though the
-      export has it queued, and one the store is executing ends ``failed``.
+    * it never makes a run execute again: a run the store has ended keeps its whole record,
+      whatever the export says, and one the store is executing ends ``failed`` unless the export
+      has it ended.  An import that gives another run the id of such a run is refused.
 
-    A run the store got after the export is dropped with its key, so submitting that key again
-    executes it: stop writes before the last export.  Running it twice changes nothing more.
+    A stop that arrives by import does not stop a worker that is already executing, as ``stop``
+    would.  A run the store got after the export and has not started is dropped with its key: stop
+    writes before the last export.  Running it twice changes nothing more.
     It verifies
     the whole tree first and raises ``homelabnext.modules.importcheck.ImportRefused``, having
     changed nothing.

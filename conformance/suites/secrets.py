@@ -9,6 +9,7 @@ from conformance.fakes.secret_store import (
     AliasingSecretStore,
     CachedLeaseSecretStore,
     ChainedLeakSecretStore,
+    ChainingSecretStore,
     ClearExportSecretStore,
     ClearPathsSecretStore,
     CoercingVersionSecretStore,
@@ -442,6 +443,12 @@ MUTANTS = {
         SlotlessSecretStore,
         "import-refuses-another-slots-manifest",
         "another slot's export is taken",
+        features=_portable.FEATURE,
+    ),
+    "refusal-carries-the-export": Mutant(
+        ChainingSecretStore,
+        "export-opens-only-for-its-recipient",
+        "a refusal keeps the parser's error and the clear export in it",
         features=_portable.FEATURE,
     ),
     "export-seals-for-itself": Mutant(

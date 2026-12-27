@@ -22,8 +22,10 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
+from conformance.fakes.toy_sealer import ToySealer
 from homelabnext.conform.core import Suite, another_subject
-from homelabnext.modules.importcheck import ImportRefused
+from homelabnext.modules.importcheck import ImportRefused, build_manifest
+from homelabnext.modules.sealed import AgeSealer, recipient_problem
 
 from ._util import exc_text, raises
 
@@ -236,4 +238,22 @@ def sealed(
             change(s, made)
             before = snapshot(s)
             raises(lambda: s.import_(d, manifest), "an export sealed for another", ImportRefused)
+            assert snapshot(s) == before, "a refused import changed the data"
+        fmt = s.export_formats[0]
+        held = "held-in-clear-" + "x" * 8  # what a refusal must not repeat
+        seal = AgeSealer() if not recipient_problem(s.export_recipient()) else ToySealer()
+        broken = (f'{{"a": "{held}', f'{{"schema": "{held}"}}', f'["{held}"]')
+        for body in (*(b.encode() for b in broken), b"\xff" + held.encode()):
+            with tmp() as d:
+                manifest = export(s, d)
+                sealed_file = d / manifest["files"][0]["path"]
+                sealed_file.write_bytes(seal.seal(body, s.export_recipient()))
+                manifest = build_manifest(d, manifest["slot"], fmt)
+                text = ""
+                try:
+                    s.import_(d, manifest)
+                except ImportRefused as exc:
+                    text = exc_text(exc)
+                assert text, "an export that opens to something broken was not refused"
+                assert held not in text, "a refusal carries what the export held"
             assert snapshot(s) == before, "a refused import changed the data"

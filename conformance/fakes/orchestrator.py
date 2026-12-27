@@ -54,6 +54,7 @@ from conformance.protocols.orchestration import (
     ShadowRunPending,
     UnknownJob,
 )
+from homelabnext.modules.importcheck import ImportRefused
 
 #: the fake's backends: two local ones and a cloud one (fictional names)
 BACKENDS = (
@@ -848,7 +849,7 @@ class PortableOrchestrator(TreePortable, FakeOrchestrator):
                 if r["state"] == "running":
                     row["state"], row["error"] = "failed", "orchestrator moved: worker lost"
                 rows.append({"run_id": run_id, "idempotency_key": keys.get(run_id), **row})
-            fleet = {"stopped": self._stopped, "submitted": self._n}
+            fleet = {"stopped": self._stopped, "submitted": self._n, "runs": len(rows)}
         try:
             body = b"".join(map(canonical_json, rows))
         except (TypeError, ValueError):
@@ -869,6 +870,8 @@ class PortableOrchestrator(TreePortable, FakeOrchestrator):
             )
             if run_id in runs or row["state"] not in ("queued", *TERMINAL):
                 raise ValueError("a run is there twice, or in no state a move leaves")
+            if run_id != f"run-{row['seq']}":
+                raise ValueError("a run's id is not its number")
             row["placements"] = [Placement(*p) for p in row["placements"]]
             runs[run_id] = {
                 **row,
@@ -879,13 +882,20 @@ class PortableOrchestrator(TreePortable, FakeOrchestrator):
             }
             if key is not None:
                 keys[(row["name"], key)] = run_id
-        return runs, keys, int(fleet["submitted"]), bool(fleet["stopped"])
+        if len(runs) != fleet["runs"]:
+            raise ValueError("runs.jsonl does not hold as many runs as fleet.json says")
+        submitted = int(fleet["submitted"])
+        # 5: the next run takes the next number, which no run of the export may have
+        if submitted < max((r["seq"] for r in runs.values()), default=0):
+            raise ValueError("the counter is below the highest run number")
+        return runs, keys, submitted, bool(fleet["stopped"])
 
     def _apply(self, loaded):
         with self._cv:
             runs, keys, n, stopped = loaded
             self._keep_ended(runs, keys)
             stopped = self._keep_stop(stopped)
+            n = max(n, self._n)  # a number is never given out twice
             self.close()  # the replaced runs' timers
             self._holds.clear()  # and their workers: what they return is discarded
             self._runs, self._keys, self._n, self._stopped = runs, keys, n, stopped
@@ -903,15 +913,26 @@ class PortableOrchestrator(TreePortable, FakeOrchestrator):
         return imported or self._stopped
 
     def _keep_ended(self, runs, keys):
-        """An import never makes a run execute again: where the export has a key's run queued and
-        it runs or has ended here, it stays ended."""
-        for key, run_id in keys.items():
-            mine = self._runs.get(self._keys.get(key))
-            if mine is None or runs[run_id]["state"] != "queued" or mine["state"] == "queued":
+        """An import never makes a run execute again: a run that has ended here keeps its whole
+        record whatever the export says, and one executing here ends failed unless the export has
+        it ended.  Raises, with nothing changed, where the export has another run under its id."""
+        mine = {run_id: key for key, run_id in self._keys.items()}
+        for run_id, r in self._runs.items():
+            if r["state"] == "queued":
                 continue
-            runs[run_id].update({f: copy.deepcopy(mine[f]) for f in _PUBLIC}, deadline=None)
-            if mine["state"] == "running":
-                runs[run_id].update(state="failed", error="orchestrator moved: worker lost")
+            key = mine[run_id]
+            theirs = keys.get(key)
+            if r["state"] == "running" and theirs and runs[theirs]["state"] != "queued":
+                continue
+            if theirs != run_id and run_id in runs:
+                raise ImportRefused(["the store and the export each have a run of one id"])
+            if theirs:
+                del runs[theirs]
+            record = copy.deepcopy(r)
+            if record["state"] == "running":
+                record.update(state="failed", error="orchestrator moved: worker lost")
+            runs[run_id] = {**record, "deadline": None}
+            keys[key] = run_id
 
     def _place(self, run_id):
         # an imported run waits until its job is defined here

@@ -396,13 +396,19 @@ class PortableEventBus(TreePortable, FakeEventBus):
 
     def _write(self, dest):
         held = self.inventory()
+        counts = {"messages": len(held["messages"]), "durables": len(held["durables"])}
+        (dest / "index.json").write_bytes(canonical_json(counts))
         rows = [{"name": name, **d} for name, d in held["durables"].items()]
         (dest / "messages.jsonl").write_bytes(b"".join(map(canonical_json, held["messages"])))
         (dest / "durables.jsonl").write_bytes(b"".join(map(canonical_json, rows)))
 
     def _load(self, staged):
-        if set(staged) != {"messages.jsonl", "durables.jsonl"}:
-            raise ValueError("an events export is messages.jsonl and durables.jsonl")
+        if set(staged) != {"index.json", "messages.jsonl", "durables.jsonl"}:
+            raise ValueError("an events export is index.json and two .jsonl files")
+        counts = json.loads(staged["index.json"])
+        for kind in ("messages", "durables"):
+            if len(json_lines(staged[f"{kind}.jsonl"])) != counts[kind]:
+                raise ValueError("a file does not hold as many lines as the index says")
         durables = {}
         for row in json_lines(staged["durables.jsonl"]):
             name = row.pop("name")
@@ -441,28 +447,32 @@ class PortableEventBus(TreePortable, FakeEventBus):
         self._log, self._ids, self._consumers = loaded
 
     def _keep_dead(self, loaded):
-        """No dead letter runs again: what a durable has dead-lettered here stays dead where the
-        export holds that message for it."""
+        """No dead letter runs again.  A message of the export that says what a dead letter held
+        here says, whatever its number, is a dead letter of that durable where it was still to be
+        got."""
         log, _, consumers = loaded
         for name, c in consumers.items():
             held = self._consumers.get(name)
             if held is None:
                 continue
-            known = {d.seq for d in c._dead}
             for seq, attempt in self._durable(held)["dead"]:
-                if (
-                    seq in known
-                    or seq > len(log)
-                    or _said(log[seq - 1]) != _said(self._log[seq - 1])
-                ):
-                    continue
-                if c._cursor <= seq:  # not handed out yet: what is before it stays to be got
-                    before = log[c._cursor - 1 : seq - 1]
-                    c._redeliver += [m for m in before if subject_matches(c.pattern, m.subject)]
-                    c._cursor = seq + 1
-                c._redeliver = [m for m in c._redeliver if m.seq != seq]
-                m = log[seq - 1]
-                c._dead.append(Delivery(seq, m.subject, m.data, m.msg_id, attempt))
+                said = _said(self._log[seq - 1])
+                for msg in [m for m in log if _said(m) == said]:
+                    self._dead_letter_again(log, c, msg, attempt)
+
+    def _dead_letter_again(self, log, c, msg, attempt):
+        if any(d.seq == msg.seq for d in c._dead):
+            return
+        waiting = any(m.seq == msg.seq for m in c._redeliver)
+        fresh = c._cursor <= msg.seq and subject_matches(c.pattern, msg.subject)
+        if fresh:  # not handed out yet: what is before it stays to be got
+            before = log[c._cursor - 1 : msg.seq - 1]
+            c._redeliver += [m for m in before if subject_matches(c.pattern, m.subject)]
+            c._cursor = msg.seq + 1
+        elif not waiting and any(_said(d) == _said(msg) for d in c._dead):
+            return  # acked at the export, and its dead letter is kept already
+        c._redeliver = [m for m in c._redeliver if m.seq != msg.seq]
+        c._dead.append(Delivery(msg.seq, msg.subject, msg.data, msg.msg_id, attempt))
 
     # -- what the defects work on --------------------------------------------------------------
 
