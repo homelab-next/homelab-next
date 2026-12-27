@@ -651,8 +651,8 @@ def test_readiness_asks_the_catalog_with_a_token_of_its_own(server, tmp_path, cl
     [
         ("https://idp.example.com/token", "https://catalog.example.com", True),
         ("http://idp.example.com/token", "https://catalog.example.com", False),
-        ("https://idp.example.com/token", "http://catalog.example.com:8181", False),
-        ("http://127.0.0.1.example.com/token", "https://catalog.example.com", False),
+        ("https://idp.example.com/token", "http://catalog.example.com", False),
+        ("http://localhost.example.com/token", "https://catalog.example.com", False),
     ],
 )
 def test_readiness_sends_the_secret_nowhere_over_plain_http(tmp_path, token_url, catalog, goes):

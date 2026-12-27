@@ -34,6 +34,7 @@ def test_expected_schema_set():
                 "injection_corpus",
                 "handoff",
                 "ledger_value",
+                "task_eval",
             )
         ),
         *(
