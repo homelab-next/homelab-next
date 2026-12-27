@@ -1313,7 +1313,7 @@
         },
         {
           "patch": 4,
-          "suite_digest": "47ddfffb424e926112fbf9bae93b09ff80957684bfc45affbbb7b45977021aa8",
+          "suite_digest": "16aebcb31b15e2990599f4f5ad54fd9e2d02200f7f87b5f9628d33c8f042f33c",
           "closure": [
             "conformance.fakes._loopback",
             "conformance.fakes.agent_runner_body",
