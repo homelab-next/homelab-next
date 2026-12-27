@@ -1,6 +1,6 @@
 ---
 summary: 'Module manifest reference: what a module contributes and who approves it, the trust tiers selection grants, names bound to the module, agents.'
-summary_of: outline:sha256:26bdb3ac1856a17c
+summary_of: outline:sha256:f0d90d1cf9be91ff
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: contributions, trust tiers, names and agents
@@ -101,7 +101,8 @@ in the pull request is human-approve unless the base names a directory above it;
 manifest can only add human-rated names, never make a file owner, so a pull request cannot name
 its own unreviewed file as docs. An interface schema, and the conformance target of a module that
 provides a privileged slot, are human-approve files. Detections, docs, criteria, lake
-tables, paging pairs and status sources, and every other field, are **owner**. It fails closed: a
+tables, paging pairs and status sources, and every other field, are **owner**, except these
+criterion fields ([What a criterion runs](#what-a-criterion-runs)). It fails closed: a
 new, removed or renamed manifest, one it cannot read (parsed like the loader: aliases, deep nesting
 and size refused), a symbolic link anywhere on a changed path, a key the module schema does not
 define, a list it cannot key, keys it cannot compare, a path outside a module directory, and,
@@ -149,6 +150,29 @@ split. `make modules-review-tier` runs it locally against `BASE` (default `origi
 part of `make gates`, which has no base to compare with. The gates this table marks as implemented are rules
 (`homelabnext/modules/rules.py`) that the loader runs (`hnx modules check`, over the examples in
 `make gates` and CI, and at deploy time in the private overlay's deploy workflow).
+
+### What a criterion runs
+
+A criterion a module contributes runs its own module's code and nothing else (ADR-0049
+decision 7). `hnx modules check` refuses any other form and names the module and the criterion.
+
+| `evidence` | what it runs |
+|---|---|
+| `auto` | exactly `/opt/hnx/bin/hnx scripts run <module>/<script id> [args]` (`hnx` without the path also), where the script is a file of the module with a `# hnx-script:` header of `kind: check` ([scripts.md](../scripts.md)) |
+| `plugin` | an entry point of the module in `homelabnext.invariants.checks` |
+| `manual` | nothing |
+
+The runner gives the command to a shell, so it is plain words only: letters, digits and
+`_ . , : = @ % + / -`. No quotes, variables, pipes or redirections; put that logic in the script.
+Some in-tree criteria are older than this rule.
+[`tools/criterion_observable.allow.yml`](../../tools/criterion_observable.allow.yml) lists each
+with its exact command and a reason. The list only shrinks, and a site's own module is never on it.
+
+**Who approves a change.** The review tier compares criteria by id with the base commit, whatever
+file holds them. Human-approve: a change of `cadence`, `runs_on` or `observable`; a new criterion
+that sets any of the three; `evidence` changed to `auto`; an `evidence_tlp` set below `red`.
+Removing a criterion and every other edit stay with the owner. A criteria file that cannot be read
+is human-approve. (`honour_item_labels` is part of `data`, which is human-approve as a whole.)
 
 ### Names are bound to the module
 

@@ -1,0 +1,4 @@
+---
+group: Changed
+---
+`hnx modules check` now refuses a module criterion with `evidence: auto` whose `observable` is not `hnx scripts run <module>/<script id> [plain args]` for a `kind: check` script of that module (ADR-0049 decision 7). A site with its own modules under `lab/modules/`: put the command in a script of the module with a `# hnx-script:` header and name it that way, or make the criterion `evidence: plugin` with the module's own entry point. Registers that are not part of a module are not affected. The older in-tree forms are listed in `tools/criterion_observable.allow.yml`, which only shrinks. The review tier now classes a change of a module criterion's `cadence`, `runs_on` or `observable`, a new criterion that sets one, a change to `evidence: auto` and an `evidence_tlp` set below `red` as human-approve.

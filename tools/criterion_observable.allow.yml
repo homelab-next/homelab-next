@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# In-tree module criteria whose observable is not `hnx scripts run <module>/<script id>`
+# (ADR-0049 decision 7; homelabnext.modules.rules, `hnx modules check`). Each was written before
+# the rule. An entry holds the exact observable, so a changed command is refused again. The list
+# only shrinks: a new criterion takes the allowed form. Its size is held by
+# tools/allowlist_counts.yml. A site's own modules are never excused here.
+allow:
+  - id: agent-facts/every-source-measured
+    observable: /opt/hnx/bin/hnx facts mcp --config /etc/hnx-modules/agent-facts/facts.yml --check
+    reason: "`hnx facts mcp --check` is a platform command that reads the server's settings on its host, not a script of the module"
+  - id: agent-ops/trace-complete
+    observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion trace-complete
+    reason: "`hnx agent-ops check` is a platform command (homelabnext.agent_ops), not a script of the module"
+  - id: agent-ops/within-budget
+    observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion within-budget
+    reason: "`hnx agent-ops check` is a platform command (homelabnext.agent_ops), not a script of the module"
+  - id: source-census/sources-flowing
+    observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion sources-flowing --no-notify
+    reason: "`hnx lake source-census` is a platform command (homelabnext.lake), not a script of the module"
+  - id: source-census/all-classes-dark
+    observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion all-classes-dark --no-notify
+    reason: "`hnx lake source-census` is a platform command (homelabnext.lake), not a script of the module"
+  - id: velociraptor/service-up
+    observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check service-up
+    reason: "runs the copy of the module's catalogued check that its role installs on the server guest, where the status file is; `scripts run` would need the source tree there"
+  - id: velociraptor/clients-enrolled
+    observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-enrolled
+    reason: "runs the copy of the module's catalogued check that its role installs on the server guest, where the status file is; `scripts run` would need the source tree there"
+  - id: velociraptor/clients-fresh
+    observable: /usr/local/libexec/homelabnext/hnx-velociraptor-check clients-fresh
+    reason: "runs the copy of the module's catalogued check that its role installs on the server guest, where the status file is; `scripts run` would need the source tree there"

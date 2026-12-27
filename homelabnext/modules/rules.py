@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext import paths, tlp
+from homelabnext._yaml import safe_load
 from homelabnext.modules import claims
 from homelabnext.modules.authority import (
     AUTHORITY_SLOTS,
@@ -30,6 +31,7 @@ from homelabnext.modules.scope import (
     scope_networks,
     scope_problems,
 )
+from homelabnext.scripts import catalog as script_catalog
 
 Doc = dict[str, Any]
 
@@ -634,8 +636,11 @@ def module_problems(
     out += broker_rule_problems(doc, mod_dir, load)
     plugins = {ep["name"] for ep in eps if ep["group"] == "homelabnext.invariants.checks"}
     for e in c.get("invariants", []):
-        for cr in load(mod_dir / e["file"])["criteria"]:
+        criteria = load(mod_dir / e["file"])["criteria"]
+        for cr in criteria:
             out += [f"criterion {cr.get('id')}: {p}" for p in criterion_problems(cr, mid, plugins)]
+        allowed = _observable_allowed() if in_public else set()
+        out += observable_problems(criteria, mid, mod_dir, allowed)
     declared = set()
     instances = {r["instance"] for r in caps if r.get("instance")}
     reachable = {r["cap"].removeprefix("cap:") for r in caps}
@@ -970,6 +975,67 @@ def criterion_problems(cr: Doc, mid: str, plugins: set[str]) -> list[str]:
         out.append("a manual criterion carries a status")
     if cr.get("status") == "deferred" and not cr.get("note"):
         out.append("a deferred criterion says why")
+    return out
+
+
+#: tools/criterion_observable.allow.yml of the checkout: the in-tree criteria that ran another form
+#: before the rule below, each with the exact observable it may keep (tools/allowlist_ratchet.py
+#: holds the count and the entries)
+OBSERVABLE_ALLOW = "tools/criterion_observable.allow.yml"
+#: one word of an observable: nothing a shell reads as more than itself (the runner gives an
+#: observable to ``bash -c``, so no quote, ``$``, backtick, ``#``, glob or operator)
+_WORD = r"[A-Za-z0-9_.,:=@%+/-]+"
+_SCRIPT_RUN = re.compile(rf"(?:/opt/hnx/bin/)?hnx +scripts +run +({_WORD})(?: +{_WORD})*")
+
+
+def _observable_allowed() -> set[tuple[str, str]]:
+    """``(criterion id, observable)`` of :data:`OBSERVABLE_ALLOW`; empty outside a checkout."""
+    root = paths.checkout_root()
+    if root is None or not (root / OBSERVABLE_ALLOW).is_file():
+        return set()
+    doc = safe_load((root / OBSERVABLE_ALLOW).read_text(encoding="utf-8")) or {}
+    return {(e["id"], e["observable"]) for e in doc.get("allow", [])}
+
+
+def _own_checks(mod_dir: Path) -> set[str]:
+    """The ids of the checks ``hnx scripts run <module>/<id>`` can run from the module's files."""
+    files = sorted(
+        p.relative_to(mod_dir).as_posix()
+        for p in mod_dir.rglob("*")
+        if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts
+    )
+    return {
+        e["id"]
+        for e in script_catalog.build(mod_dir, files).entries
+        if e["kind"] == "check" and not e["path"].endswith(".j2")
+    }
+
+
+def observable_problems(
+    criteria: list[Doc], mid: str, mod_dir: Path, allowed: Collection[tuple[str, str]] = ()
+) -> list[str]:
+    """ADR-0049 decision 7: what an ``evidence: auto`` criterion of a module runs is exactly
+    ``hnx scripts run <module>/<script id> [args]`` for a check the module catalogues.  (A
+    ``plugin`` criterion names the module's own entry point: :func:`criterion_problems`.  A
+    ``manual`` one runs nothing.)  ``allowed`` is the reviewed list of older forms."""
+    out, checks = [], None
+    for cr in criteria:
+        text = str(cr.get("observable") or "")
+        if cr.get("evidence") != "auto" or not text or (cr.get("id"), text) in allowed:
+            continue
+        match = _SCRIPT_RUN.fullmatch(text.strip())
+        component, _, script = match.group(1).partition("/") if match else ("", "", "")
+        if component == mid:
+            checks = _own_checks(mod_dir) if checks is None else checks
+            if script in checks:
+                continue
+        out.append(
+            f"criterion {cr.get('id')}: module {mid} may not run this observable. A module's "
+            f"criterion runs `/opt/hnx/bin/hnx scripts run {mid}/<script id> [plain args]` for a "
+            "check in the module's own files (a `# hnx-script:` header with kind: check; no "
+            "quotes, variables or shell operators), or is `evidence: plugin` naming the module's "
+            "own entry point (ADR-0049 decision 7)"
+        )
     return out
 
 
