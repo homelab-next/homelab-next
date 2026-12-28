@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Criteria of the source-census module (registers/invariant 1.1 ids, <module id>/<slug>). Both run the
-# census once with --no-notify: the daily unit is what pages, so an ad-hoc run (hnx invariants, a
+# census once without paging (checks/census-criteria.py): the daily unit is what pages, so an ad-hoc run (hnx invariants, a
 # person) never pages or touches the paging state. Exit 0 is a pass (a source still learning passes
 # and the evidence says so), 1 a fail, 100 could not measure.
 criteria:
@@ -9,7 +9,7 @@ criteria:
     runs_on: checker
     statement: Every source in the raw-archive table arrived within a multiple of its own cadence, learned from the last 8 days; a source still learning passes with a warning, and a flagged source fails unless an unexpired acknowledgement covers it.
     evidence: auto
-    observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion sources-flowing --no-notify
+    observable: /opt/hnx/bin/hnx scripts run source-census/census-criteria --config /etc/hnx-modules/source-census/census.yml --criterion sources-flowing
     positive_control: {fixture: modules/source-census/fixtures/silent-source.json}
     expected: exit 0; the evidence counts the sources still learning
     timeout: 300
@@ -24,7 +24,7 @@ criteria:
     runs_on: checker
     statement: At least one event table has a row in its last 24 hours; no event of any class means the pipeline is down, and this never learns.
     evidence: auto
-    observable: /opt/hnx/bin/hnx lake source-census --config /etc/hnx-modules/source-census/census.yml --criterion all-classes-dark --no-notify
+    observable: /opt/hnx/bin/hnx scripts run source-census/census-criteria --config /etc/hnx-modules/source-census/census.yml --criterion all-classes-dark
     positive_control: {fixture: modules/source-census/fixtures/all-dark.json}
     expected: exit 0
     timeout: 300

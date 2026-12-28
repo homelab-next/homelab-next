@@ -57,6 +57,31 @@
     },
     {
       "exit": {
+        "0": "the criterion holds",
+        "1": "a run or a call breaks it",
+        "100": "could not measure",
+        "2": "the settings are missing or refused"
+      },
+      "fixture_arg": "--control",
+      "id": "agent-run-criteria",
+      "inputs": "the module's settings, the span table and the records it names",
+      "invariant": [
+        "agent-ops/trace-complete",
+        "agent-ops/within-budget"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per criterion",
+      "owner": "platform",
+      "path": "modules/agent-ops/checks/run-criteria.py",
+      "purpose": "Fail when a finished agent run has no whole trace, or used more than its budgets allow.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "the step passed",
         "1": "a digest did not match, a check of the provider did not pass, or upstream as shipped passed a check the module exists for",
         "2": "usage error"
@@ -604,6 +629,31 @@
       "owner": "maintainers",
       "path": "tools/migrate/catalog_register.py",
       "purpose": "Register every table of one lake catalog (a copy of its SQLite file) into another Iceberg REST catalog at its current metadata file, without copying, rewriting or deleting any file, and verify the target against the source.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds (a source still learning passes and the evidence says so)",
+        "1": "a source is flagged, or every class is dark",
+        "100": "could not measure",
+        "2": "the settings are missing or refused"
+      },
+      "fixture_arg": "--control",
+      "id": "census-criteria",
+      "inputs": "the census settings and the lake tables they name",
+      "invariant": [
+        "source-census/all-classes-dark",
+        "source-census/sources-flowing"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "the verdict of the criterion",
+      "owner": "platform",
+      "path": "modules/source-census/checks/census-criteria.py",
+      "purpose": "Fail when a source is quiet past its own cadence, or no event class arrives.",
       "status": "active",
       "trigger": [
         "manual"
@@ -1458,11 +1508,12 @@
       "id": "end-of-life",
       "input_args": [
         "--pins",
+        "--data",
         "--table",
         "--today",
         "--freshness"
       ],
-      "inputs": "the image pins of the roles' defaults and vars, the end-of-life table and the pin-freshness report",
+      "inputs": "the image pins (of the tree, or as read into data/pins.json at deploy time), the end-of-life table and the pin-freshness report",
       "invariant": [
         "core-recovery/engines-supported"
       ],
@@ -1516,6 +1567,30 @@
       "trigger": [
         "make:experimental",
         "make:ratchets"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every granted tool measured its sources",
+        "1": "a source answered, and a fact is not there or is older than it may be",
+        "100": "could not measure (a source could not be asked)",
+        "2": "the settings are missing or refused"
+      },
+      "fixture_arg": "--fixture",
+      "id": "facts-sources",
+      "inputs": "the facts server's settings and what they name (snapshot, repository, controller, fleet record)",
+      "invariant": [
+        "agent-facts/every-source-measured"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per granted tool",
+      "owner": "platform",
+      "path": "modules/agent-facts/checks/facts-sources.py",
+      "purpose": "Fail when a source of the agent-facts server answers with facts missing or too old.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {

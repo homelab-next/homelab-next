@@ -7,12 +7,12 @@
 #   owner: platform
 #   trigger: [manual]
 #   invariant: [core-recovery/engines-supported]
-#   inputs: the image pins of the roles' defaults and vars, the end-of-life table and the pin-freshness report
+#   inputs: the image pins (of the tree, or as read into data/pins.json at deploy time), the end-of-life table and the pin-freshness report
 #   outputs: one line per pinned engine line
 #   fixture_arg: --fixture
 #   data: [data/end-of-life.yml]
 #   source_tree: true
-#   input_args: [--pins, --table, --today, --freshness]
+#   input_args: [--pins, --data, --table, --today, --freshness]
 #   exit:
 #     "0": every pinned engine is supported (a warning is named in the output)
 #     "1": an engine is past its end of support, or a pinned image is unclassified
@@ -23,6 +23,10 @@
 the core's roles only; without it the whole tree is judged, and the first line says so.
 ``--fixture DIR`` reads the roles under ``DIR``, ``DIR/end-of-life.yml``, ``DIR/pin-freshness.json``
 and the date in ``DIR/now``.
+
+With no tree (a host's installed copy) the pins are those ``hnx invariants units`` read into
+``data/pins.json`` beside this check, with the report it found in ``data/pin-freshness.json``
+(``--data FILE`` names another).  Pins that are missing or too old are "could not measure".
 
 The pin-freshness report (``python tools/pin_freshness.py report --json
 build/pin-freshness.json``, or ``--freshness FILE``) must be there and at most 14 days old, else
@@ -36,34 +40,19 @@ import datetime
 import sys
 from pathlib import Path
 
-from homelabnext.modules import loader as ld
 from homelabnext.recovery import eol
 
 COULD_NOT_MEASURE = 100
-TABLE = Path(__file__).resolve().parents[1] / "data" / "end-of-life.yml"
-
-
-def selected(root: Path, path: Path) -> tuple[set[str], list[tuple[str, str]]]:
-    """The modules of the selection ``path`` (as ``hnx modules`` reads it) and every core module of
-    the tree; with them, each selected module the tree does not hold."""
-    site = ld.load_yaml(path)
-    errors = ld._errors(ld._schema("platform", "module_selection.schema.json"), site)
-    if errors:
-        raise ValueError(f"site selection {path}: schema: {errors[0]}")
-    names = {c["provider"] for v in site["slots"].values() if isinstance(v, list) for c in v}
-    names |= set(site.get("features", {})) | set(site.get("core", {}))
-    for manifest in root.glob("modules/*/module.yml"):
-        if ld.load_yaml(manifest).get("kind") == "core":
-            names.add(manifest.parent.name)
-    missing = sorted(n for n in names if not (root / "modules" / n).is_dir())
-    return names, [
-        (f"module {n}", "selected, not in this tree: its pins are unread") for n in missing
-    ]
+MODULE = Path(__file__).resolve().parents[1]
+TABLE = MODULE / "data" / "end-of-life.yml"
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="end-of-life", description=__doc__.split("\n")[0])
-    ap.add_argument("--pins", default=Path("."), type=Path, help="the tree whose roles pin images")
+    ap.add_argument(
+        "--pins", type=Path, help="the tree whose roles pin images (default: this directory)"
+    )
+    ap.add_argument("--data", type=Path, help="pins read at deploy time, in place of a tree")
     ap.add_argument("--table", default=TABLE, type=Path)
     ap.add_argument("--today", help="the date to judge by (YYYY-MM-DD)")
     ap.add_argument("--site", type=Path, help="the site's module selection (lab/modules.yml)")
@@ -84,14 +73,29 @@ def main(argv: list[str] | None = None) -> int:
             if args.today
             else datetime.datetime.now(datetime.timezone.utc).date()  # noqa: UP017
         )
-        modules, absent = selected(args.pins, args.site) if args.site else (None, [])
-        pinned = eol.pins(args.pins, modules)
-        pinned.unread += absent
+        data = args.data
+        if data is None and args.pins is None and not Path("ansible/roles").is_dir():
+            data = MODULE / eol.SITE_DATA
+        if data:
+            # pins already read hold the selection and what was accepted, both of one table
+            if args.site or args.pins or args.table != TABLE:
+                raise ValueError(
+                    "--site, --pins and --table go with a tree, not with pins already read"
+                )
+            pinned, decided, source = eol.load_site_data(data, today)
+            root, default = None, MODULE / eol.SITE_FRESHNESS
+        else:
+            root = args.pins or Path(".")
+            modules, absent = eol.selected(root, args.site) if args.site else (None, [])
+            pinned = eol.pins(root, modules)
+            pinned.unread += absent
+            decided, source = None, f"under {root}"
+            default = root / "build" / "pin-freshness.json"
         if not pinned.images:
-            raise ValueError(f"no image pin found under {args.pins}")
-        rows = eol.judge(eol.load(args.table), pinned, today, args.pins)
+            raise ValueError(f"no image pin found {source}")
+        rows = eol.judge(eol.load(args.table), pinned, today, root, decided)
         report, unread = [], None
-        path = args.freshness or args.pins / "build" / "pin-freshness.json"
+        path = args.freshness or default
         try:
             report = eol.load_freshness(path, today)
         except (OSError, ValueError) as exc:
@@ -99,7 +103,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # a crash would exit 1 and read as the check's verdict
         print(f"end-of-life: could not measure: {type(exc).__name__}: {exc}", file=sys.stderr)
         return COULD_NOT_MEASURE
-    if args.site:
+    if data:
+        print(f"end of life: judging {source}")
+    elif args.site:
         print(
             f"end of life: judging the modules of {args.site}, the core modules and the core's roles"
         )

@@ -36,9 +36,18 @@ never an empty answer. A fleet record whose newest source was read more than 30 
 
 ## Health
 
-`health` runs `hnx facts mcp --config <settings> --check` as the service account (0 every granted tool
-measured, 2 bad settings, 100 a source could not be measured), then that the unit is active. The same check
-is the criterion `agent-facts/every-source-measured`.
+`health` runs `hnx facts mcp --config <settings> --check` as the service account, then that the unit is
+active. The same check is the criterion `agent-facts/every-source-measured`
+([checks/facts-sources.py](checks/facts-sources.py)).
+
+| Exit | Meaning |
+|---|---|
+| 0 | every granted tool measured its sources |
+| 1 | a source answered and a fact is missing (a vault folder or `tasking/queue.md`, a repository file or its entries, the fleet record) or the fleet record is older than 30 minutes |
+| 2 | bad settings |
+| 100 | a source could not be asked (unreadable snapshot or note, repository ref or object, controller, a source the fleet record could not read, even when the record is then old or undated), or answered with what cannot be read as one (an oversized `tasking/queue.md`, a link or folder where a file is expected) |
+
+Its positive control is [fixtures/stale-record](fixtures/stale-record/input.json): a fleet record three hours old.
 
 ## Lifecycle
 

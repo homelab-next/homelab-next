@@ -378,6 +378,9 @@ class Facts:
         self._lookup, self._user_of = lookup, user_of
         self._now = now or (lambda: datetime.now(UTC))
         self._get = get
+        #: a source answered and a fact a tool needs is not there, or is older than it may be;
+        #: :func:`check` tells this from a source that could not be asked
+        self.absent = False
         self._repo = repo_mcp.RepoReader(
             repo_mcp.Settings(
                 repo=settings.repo,
@@ -404,8 +407,16 @@ class Facts:
 
     # -- the repository
 
+    def _gone(self, why: str) -> ToolError:
+        self.absent = True
+        return ToolError(why)
+
     def _file(self, commit: str, path: str) -> str:
-        return self._repo._blob(self._grant, commit, path).decode("utf-8", "replace")
+        try:
+            return self._repo._blob(self._grant, commit, path).decode("utf-8", "replace")
+        except repo_mcp.NoSuchFile:
+            self.absent = True
+            raise
 
     def _yaml_dir(self, commit: str, directory: str) -> Iterator[tuple[str, Any]]:
         """``(file name, document)`` of each YAML file directly in ``directory``."""
@@ -420,7 +431,7 @@ class Facts:
             and not f[len(directory) :].startswith("_")
         ]
         if not names:
-            raise ToolError(f"no file under {directory} at the configured ref (not measured)")
+            raise self._gone(f"no file under {directory} at the configured ref (not measured)")
         for name in names:
             try:
                 yield name[len(directory) :], safe_load(self._file(commit, name))
@@ -465,7 +476,7 @@ class Facts:
             raise ToolError("the schedule file is not JSON") from None
         entries = doc.get("schedules") if isinstance(doc, dict) else None
         if not isinstance(entries, list) or not entries:
-            raise ToolError("the schedule file lists no schedules")
+            raise self._gone("the schedule file lists no schedules")
         keys = ("id", "agent_key", "cron", "oncalendar", "priority", "shadow")
         return [
             {k: e[k] for k in keys if k in e}
@@ -491,7 +502,7 @@ class Facts:
                 }
             )
         if not guests:
-            raise ToolError("no guest record is placed on a measured node (not measured)")
+            raise self._gone("no guest record is placed on a measured node (not measured)")
         by_node = dict(sorted(Counter(g["node"] for g in guests).items()))
         return {"by_node": by_node, "guests": guests}
 
@@ -581,12 +592,14 @@ class Facts:
                 f"the vault snapshot cannot be read ({type(exc).__name__}): not measured"
             ) from None
 
-    @staticmethod
-    def _names(snap: int, directory: str) -> list[str]:
+    def _names(self, snap: int, directory: str) -> list[str]:
+        why = f"{directory} is not in the snapshot: not measured"
         try:
             return _scan(snap, directory)
+        except (FileNotFoundError, NotADirectoryError):
+            raise self._gone(why) from None
         except (OSError, _Refused):
-            raise ToolError(f"{directory} is not in the snapshot: not measured") from None
+            raise ToolError(why) from None
 
     def _notes(self, snap: int, directory: str) -> list[str]:
         found = sorted(
@@ -727,7 +740,7 @@ class Facts:
             raise ToolError("no board_file is configured (not measured)")
         cards = self._yaml_file(self._repo.head(), self.s.board_file).get("cards")
         if not isinstance(cards, list) or not cards:
-            raise ToolError("the board lists no cards (not measured)")
+            raise self._gone("the board lists no cards (not measured)")
 
         def row(card: Mapping[str, Any], *extra: str) -> dict[str, str]:
             keys = ("column", "owner", "date", "title", *extra)
@@ -778,6 +791,8 @@ class Facts:
                     raise ToolError("the fleet record is not a plain file: not measured")
                 raw = fh.read(fleet.BYTES_MAX + 1)
         except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                self.absent = True
             raise ToolError(
                 f"the fleet record cannot be read ({type(exc).__name__}): not measured"
             ) from None
@@ -807,10 +822,16 @@ class Facts:
             raise ToolError(f"section is one of: summary, {', '.join(FLEET_SECTIONS)}")
         doc = self._fleet_record()
         times = [t for t in (_when({"date": str(v)}) for v in doc["read_at"].values()) if t]
+        # a source the record's writer could not read keeps its last good time, or none: that is
+        # "could not ask", not a record nobody writes any more
+        unasked = any(doc[name]["not_measured"] for name in FLEET_SECTIONS)
         if not times:
+            self.absent = not unasked
             raise ToolError("the fleet record does not say when it was read: not measured")
         age = int((self._now() - max(times)).total_seconds() // 60)
         if abs(age) > FLEET_CURRENT_MIN:
+            # a time still to come is a clock to look at, not an old record
+            self.absent = age > 0 and not unasked
             raise ToolError(
                 f"the fleet record is not current: its newest source was read at "
                 f"{max(times):%Y-%m-%dT%H:%M:%SZ}, {age} minutes ago: not measured"
@@ -883,6 +904,13 @@ class Facts:
         snap = self._snapshot()
         try:
             got = self._read(snap, "tasking/queue.md", QUEUE_MAX)
+            if got is None:
+                try:
+                    os.stat("tasking/queue.md", dir_fd=snap, follow_symlinks=False)
+                except FileNotFoundError:
+                    self.absent = True
+                except OSError:
+                    pass  # not known to be gone: could not ask
             if got is None or got[1]:
                 raise ToolError("tasking/queue.md is missing or too large: not measured")
             text = got[0].decode("utf-8", "replace")
@@ -1046,27 +1074,31 @@ def make_server(settings: Settings, facts: Facts | None = None) -> ThreadingHTTP
     )
 
 
-def check(settings: Settings, facts: Facts | None = None) -> int:
-    """The health hook: run each granted tool once (serving nothing). 0 when every source each of
-    them needs was measured, 100 when one was not."""
+def check(settings: Settings, facts: Facts | None = None, mark: str = "") -> int:
+    """The health hook and the module's criterion: run each granted tool once (serving nothing).
+    0 when every source each of them needs was measured. 1 when a source answered and a fact is
+    not there or is older than it may be. 100 when a source could not be asked. ``mark`` starts
+    each line (a recorded input says so)."""
     facts = facts or Facts(settings)
-    bad = 0
+    red = bad = False
     for name in sorted({t for c in settings.callers for t in c.tools}):
+        facts.absent = False
         try:
             missing = getattr(facts, name)({}).get("not_measured")
         except ToolError as exc:
             missing = str(exc)
+        red, bad = red or facts.absent, bad or bool(missing)
         if missing:
-            print(f"hnx facts mcp: {name}: {missing}", file=sys.stderr)
-            bad = 100
+            print(f"{mark}hnx facts mcp: {name}: {missing}", file=sys.stderr)
         else:
-            print(f"hnx facts mcp: {name} ok")
-    return bad
+            print(f"{mark}hnx facts mcp: {name} ok")
+    return 1 if red else 100 if bad else 0
 
 
 def main(argv: list[str]) -> int:
     """``hnx facts mcp --config FILE [--check]``: exit 0 (served until stopped, or every granted
-    tool measured), 2 on usage or settings, 100 when ``--check`` could not measure."""
+    tool measured), 2 on usage or settings; ``--check`` also exits 1 when a source answered with a
+    fact missing or too old, and 100 when a source could not be asked."""
     parsed = command_line(list(argv), "hnx facts mcp", main.__doc__)
     if isinstance(parsed, int):
         return parsed

@@ -3,6 +3,4 @@
 # runner-lint`, docs/scripts.md). Nothing shows that these checks can fail. The list only
 # shrinks: a new scheduled criterion brings its control, and an entry that no longer matches
 # fails the lint. Its size is held by tools/allowlist_counts.yml.
-allow:
-  - id: agent-facts/every-source-measured
-    reason: "`hnx facts mcp --check` exits 0 or 100 and takes no recorded input, so no fixture can turn it red (exit 1 to 99)"
+allow: []

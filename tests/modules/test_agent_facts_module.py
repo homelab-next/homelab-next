@@ -69,7 +69,8 @@ def test_the_public_tree_loads_clean_with_it(capsys):
 @pytest.mark.static
 def test_the_criterion_runs_the_servers_own_check():
     cr = yaml.safe_load((MODULE / "criteria" / "criteria.yml").read_text())["criteria"][0]
-    assert cr["id"].startswith("agent-facts/") and cr["observable"].endswith("--check")
+    assert cr["id"].startswith("agent-facts/")
+    assert "hnx scripts run agent-facts/facts-sources --config " in cr["observable"]
 
 
 def test_off_installs_nothing(tmp_path):
