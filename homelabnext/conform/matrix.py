@@ -105,7 +105,7 @@ _EXAMPLES = (
 
 RULES: tuple[Rule, ...] = (
     # in process, no server
-    *_rules("targets", "broker broker-tokens codemode-runner cases", "precheck", _MAKE),
+    *_rules("targets", "broker broker-tokens codemode-runner cases records", "precheck", _MAKE),
     *_rules("targets", "object-store secrets projects", "precheck", _MAKE),
     *_rules("targets", "context", "precheck", _MAKE, adapter="homelabnext.context"),
     *_rules("targets", "context", None, adapter="homelabnext.context_semantic", why=_MODEL),

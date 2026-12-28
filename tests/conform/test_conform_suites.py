@@ -26,7 +26,8 @@ MIN_CHECKS, MAX_CHECKS = 6, 24
 #: independent pipeline-owned label.
 #: ``broker``'s features ``trace-context`` and ``run-budgets`` (ADR-0047) are its run token
 #: admission and budgets, beside ``fleet-stop``
-MAX_CHECKS_EXCEPTIONS = {"broker": 27, "inference": 51, "log-pipeline": 25}
+#: ``records`` 1.2 (ADR-0044) has one scenario per thing the file vault did and one per refusal
+MAX_CHECKS_EXCEPTIONS = {"broker": 27, "inference": 51, "log-pipeline": 25, "records": 77}
 
 
 @pytest.mark.static

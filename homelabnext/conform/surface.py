@@ -540,7 +540,8 @@ def extract(capability: str, version: str, root: str | Path | None = None) -> di
     ``checks`` (id, severity at the version, summary, required features, skippability, ``since``,
     ``until``), ``members`` (the Protocol members live at it), ``types`` (data types, enums and
     exceptions of the contract module), ``constants``, ``features`` (the feature vocabulary of
-    the live checks) and ``schemas`` (``$id`` name to major, as the suite declares in ``SCHEMAS``).
+    the live checks) and ``schemas`` (``$id`` name to major, as the suite declares in ``SCHEMAS``;
+    one a later minor brought in is left out below the version ``SCHEMA_SINCE`` names).
     Types, fields and constants are those live at ``version`` (:func:`_tagged_types`).
     Documentation is not part of it.
     """
@@ -566,7 +567,11 @@ def extract(capability: str, version: str, root: str | Path | None = None) -> di
             key=lambda c: c["name"],
         ),
         "features": sorted({r for s in specs for r in s.requires}),
-        "schemas": {str(k): int(v) for k, v in sorted(dict(getattr(smod, "SCHEMAS", {})).items())},
+        "schemas": {
+            str(k): int(v)
+            for k, v in sorted(dict(getattr(smod, "SCHEMAS", {})).items())
+            if parse(getattr(smod, "SCHEMA_SINCE", {}).get(k, "1.0")) <= parse(version)
+        },
     }
 
 

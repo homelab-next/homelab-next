@@ -9,10 +9,17 @@ from conformance.fakes.portable import (
     KeepingRecordsTarget,
     LostRecordsTarget,
     MemoryRecordsTarget,
-    PortableRecordsTarget,
     RenamingRecordsTarget,
     SlotlessRecordsTarget,
     UnlinkingRecordsTarget,
+)
+from conformance.fakes.records_lifecycle import (
+    AnyDeciderRecordsTarget,
+    ForgettingRecordsTarget,
+    HoldBlindRecordsTarget,
+    LifecycleRecordsTarget,
+    TrustingRecordsTarget,
+    UngatedRecordsTarget,
 )
 from conformance.fakes.records_target import (
     DeniedCompletingRecordsTarget,
@@ -27,20 +34,30 @@ from conformance.fakes.records_target import (
 )
 from homelabnext.conform.core import Mutant, Skip, Suite
 
-from . import _portable
+from . import _portable, _records_lifecycle
 from ._util import Inconclusive, interleavings, raises, uniq
 
 SUITE = Suite(
     "records",
     "validated proposals in one agent lane; operator-only approve/deny/complete moves",
     "conformance.protocols.records:RecordsTarget",
-    version="1.1.1",
+    version="1.2.0",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
 SCHEMAS = {
     "records/note": 1,
+    # 1.2: the events of the lifecycle, and what the reference broker under the fake reads
+    "records/record_event": 1,
+    "broker/approval": 1,
+    "broker/audit": 1,
+    "broker/handler": 1,
+    "broker/manifest": 1,
+    "events/decision.requested": 1,
+    "events/decision.returned": 1,
+    "events/proposal.created": 1,
 }
+SCHEMA_SINCE = {name: "1.2" for name in SCHEMAS if name != "records/note"}
 
 DECIDED = ("decided/approved", "decided/denied", "decided/completed")
 LANES = ("inbox", *DECIDED)
@@ -353,11 +370,44 @@ def _change(r, made):
 _portable.register(SUITE, _seed, _held, _change, lambda r: not any(r.list(lane) for lane in LANES))
 
 
+_records_lifecycle.register(SUITE)
+
+
 def make_fake():
-    return PortableRecordsTarget()
+    return LifecycleRecordsTarget()
 
 
 MUTANTS = {
+    "holds-stop-nothing": Mutant(
+        HoldBlindRecordsTarget,
+        "vault-a-hold-stops-an-approved-item",
+        "a held item runs",
+        features=("lifecycle", "clock-control"),
+    ),
+    "no-ack-gate": Mutant(
+        UngatedRecordsTarget,
+        "refuses-a-finding-before-the-ack",
+        "a finding is taken before the ack",
+        features=("lifecycle", "clock-control"),
+    ),
+    "anyone-decides": Mutant(
+        AnyDeciderRecordsTarget,
+        "refuses-an-unlisted-approver",
+        "the allowlist is not looked at",
+        features=("lifecycle", "clock-control"),
+    ),
+    "export-forgets-events": Mutant(
+        ForgettingRecordsTarget,
+        "export-keeps-every-event",
+        "the sidecars are left behind",
+        features=("portable", "lifecycle", "clock-control"),
+    ),
+    "import-trusts-events": Mutant(
+        TrustingRecordsTarget,
+        "import-refuses-a-lost-doubled-or-reordered-event",
+        "a harmed sidecar is taken",
+        features=("portable", "lifecycle", "clock-control"),
+    ),
     "overwrites-existing-note": Mutant(
         OverwritingRecordsTarget,
         "propose-never-overwrites",

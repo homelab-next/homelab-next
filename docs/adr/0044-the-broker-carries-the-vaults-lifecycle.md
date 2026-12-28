@@ -2,7 +2,7 @@
 summary: Agents leave the file vault for the broker only once it carries the whole lifecycle (decisions, holds, tasks, findings, ledger, recalls) and its history.
 summary_of: outline:sha256:cbfe42ef018de242
 build: partly
-build_done: 7
+build_done: 8
 build_total: 12
 ---
 # ADR-0044: The broker carries the vault's lifecycle
@@ -87,7 +87,7 @@ they would keep the vault alive behind a module, with its self-asserted identity
    `conformance/protocols/records.py`, the scenarios are added to `conformance/suites/records.py`
    tagged with that minor, and `conformance/fakes/records_target.py` grows to match.
    `conformance/targets/broker-reference.yml` gains `records: {adapter:
-   homelabnext.broker.service:make}`, so the reference broker claims that minor. ADR-0040's
+   conformance.fakes.records_lifecycle:make}`, so the reference broker claims that minor. ADR-0040's
    export and import for `records` (its decision 6) carry the `.events/` sidecars and the new
    directories of decision 2. The suite is the operator's condition written as tests; ADR-0043's
    ledger row for the vault moves to `new-primary` only with both green. No agent prompt is
@@ -517,7 +517,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 5 Relay operations and the decider in the broker | Built: `broker/records_relay.py`, the client calls and their HTTP statuses, `--break-glass`, the decider's trust paragraph and its import tests, and the Approvals page's notes, holds and calls (`status/approvals_records.py`), after the owner saw a drawing of it (below) |
 | 6 MCP tools | Built: `broker/mcp_tools.py` (`RECORDS_TOOLS`), `broker/records_read.py`, the catalog record. The three reads pass every hold, a hold on everything too (an agent has to read `held_by`); the fleet stop refuses them like any agent request, the emergency switch does not raise them |
 | 7 Findings and recall gates, invariants | Built: `broker/recall.py`, `records_checks.py`, the `records-checks` module, checklist rows G-14 to G-16. A hub page is not part of this step (its drawing waits for the owner). **Open:** nothing installs the module's controller settings, so G-15 is "could not measure" until a site writes them; the production example shows the grant the controller needs, commented |
-| 8 The `records` contract minor | Not built |
+| 8 The `records` contract minor | Built: `records` 1.2, `RecordsLifecycleTarget`, the scenarios in `conformance/suites/_records_lifecycle.py`, `conformance/fakes/records_lifecycle.py` (the reference broker over the fake's tree) and `homelabnext/records/export.py`, which checks the events of an export. The refusals of manifest validation, of the CLI and of the MCP front are not records behaviour: their own tests hold them |
 | 9 Vault import | Not built |
 | 10 Overlay | Not built |
 | 11 The canary | Not built |
@@ -532,6 +532,12 @@ not list notes yet, although its count of what waits includes them.
 
 Where the build differs from the decisions:
 
+- Until step 8 no lane took a `completion-request` (the manifest schema did not list it), so an
+  agent could not ask for one. A records inbox lane may list it now; the example manifests do not.
+- An export of the records tree carries `events.index.jsonl`: each event file with its digest, in
+  the order the fold applies them. An import refuses a tree whose events are not exactly those.
+- The reference broker has no export of its own yet: the export and import that the contract
+  tests are the fake's, over the same tree layout.
 - A `hold` may carry `placed_by` and a `finding` may carry `recall`, which decision 3 does not list.
   An events folder is read as `<stem>.events` and as `<name>.md.events`.
 - `validate` refuses an unmarked `execute`, `privileged` or non-lane `write` action only in a
