@@ -73,8 +73,8 @@ A string starting with `$` is a reference - `$event.<path>` or `$steps.<id>.<pat
 indexes a list, a missing part is `null`; `$$` escapes a literal `$`. A step may only read
 earlier steps.
 
-An action step's **`on_hold`** is `submit` (the default: a risky action is filed with the broker and
-waits for a person) or `drop`: the step only ever makes the call, and when the broker answers that
+An action step's **`on_hold`** is `submit` (the default: a risky action, and any other the broker's
+risk gate holds, is filed with the broker and waits for a person) or `drop`: the step only ever makes the call, and when the broker answers that
 an approval is needed the step ends `dropped`, with nothing filed and nobody asked. `drop` is for an
 action not worth a person's time later, and for the [test actions](broker.md#the-test-actions).
 
