@@ -84,6 +84,7 @@ contributes:
     - {timer: timer:media_automation/stalled-repair, unit: hnx-media-automation-stalled-repair}
     - {timer: timer:media_automation/rename-cleanup, unit: hnx-media-automation-rename-cleanup}
     - {timer: timer:media_automation/qbittorrent-ban-reset, unit: hnx-media-automation-qbittorrent-ban-reset}
+    - {timer: timer:media_automation/gap-search, unit: hnx-media-automation-gap-search}
   preflight:
     - {role: role:media_automation, hook: readiness}
   docs:

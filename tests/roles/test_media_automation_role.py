@@ -99,6 +99,10 @@ def mv(tmp_path: Path, **kw) -> dict:
         "media_automation_helper_account_manage": False,  # the test user is no root: no account is created
         "media_automation_start": False,
         "media_automation_validate_with_docker": False,
+        "media_automation_unit_dir": str(tmp_path / "units"),
+        "media_automation_libexec_dir": str(tmp_path / "libexec"),
+        "media_automation_textfile_dir": str(tmp_path / "textfile"),
+        "media_automation_textfile_owner": USER,
         **last_run_vars(tmp_path, "media_automation"),
     }
     v.update(kw)
@@ -1107,6 +1111,7 @@ def test_the_helper_scripts_are_carried_and_run_by_hardened_timers():
     files = MODULE / "roles" / "media_automation" / "files"
     assert sorted(p.name for p in files.iterdir()) == [
         "cleanup-downloads.py",
+        "gap-search.py",
         "qbittorrent-ban-reset.py",
         "qbittorrent-excluded-file-names.txt",
         "qbittorrent-settings.py",
@@ -1207,6 +1212,75 @@ def test_the_helper_env_file_holds_the_client_password_0600_and_nothing_else_sec
             assert d in u, d
     log = calls.read_text()
     assert "daemon-reload" in log and log.count("enable --now") == 4
+
+
+def _gap(tmp_path, on=True, check=False, enabled=False):
+    _helpers(tmp_path)
+    if enabled:  # systemd's answer once the timers are on
+        fake(tmp_path / "bin" / "systemctl", "print('enabled')\n")
+    v = mv(
+        tmp_path,
+        media_automation_helpers_enabled=True,
+        media_automation_helper_gap_search_enabled=on,
+        media_automation_systemctl_cli=str(tmp_path / "bin" / "systemctl"),
+    )
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS, check=check)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r
+
+
+def _gap_files(tmp_path):
+    names = ["units/hnx-media-automation-gap-search.service", "libexec/hnx-media-gap-search"]
+    names += ["units/hnx-media-automation-gap-search.timer"]
+    return [tmp_path / n for n in names]
+
+
+def test_the_missed_episode_search_is_off_by_default(tmp_path):
+    assert DEFAULTS["media_automation_helper_gap_search_enabled"] is False
+    _gap(tmp_path, on=False)
+    assert not any(p.exists() for p in _gap_files(tmp_path))
+    assert "gap-search" not in (tmp_path / "systemctl.log").read_text()
+
+
+def test_the_missed_episode_search_on_twice_then_taken_away(tmp_path):
+    _gap(tmp_path)
+    assert all(p.is_file() for p in _gap_files(tmp_path))
+    svc = _gap_files(tmp_path)[0].read_text()
+    for line in (
+        f"User={os.getuid()}\n",
+        "PrivateUsers=yes\n",
+        "CapabilityBoundingSet=\n",
+        "Environment=GAP_SEARCH_NAME_EPISODES=0\n",
+        "Environment=GAP_SEARCH_MAX=20\n",
+        f"--out {tmp_path}/textfile/media_gap_search.prom --owner {USER}\n",
+    ):
+        assert line in svc, line
+    assert "ReadWritePaths" not in svc and "EnvironmentFile" not in svc
+    log = (tmp_path / "systemctl.log").read_text()
+    assert "enable --now hnx-media-automation-gap-search.timer" in log
+    prom = tmp_path / "textfile" / "media_gap_search.prom"
+    prom.write_text("x")
+    record = tmp_path / "last-run" / "timer%3Amedia_automation%2Fgap-search.json"
+    record.parent.mkdir(exist_ok=True)
+    record.write_text("{}")
+    _gap(tmp_path, on=False)
+    assert not any(p.exists() for p in [*_gap_files(tmp_path), prom, record])
+    assert (
+        "disable --now hnx-media-automation-gap-search.timer"
+        in (tmp_path / "systemctl.log").read_text()
+    )
+
+
+def test_a_second_run_with_the_missed_episode_search_changes_nothing(tmp_path):
+    _gap(tmp_path)
+    r = _gap(tmp_path, enabled=True)
+    assert "changed=0 " in r.stdout, r.stdout
+
+
+def test_a_check_run_on_an_empty_machine_writes_nothing(tmp_path):
+    _gap(tmp_path, check=True)
+    assert not any(p.exists() for p in _gap_files(tmp_path))
+    assert not (tmp_path / "textfile").exists()
 
 
 # ----------------------------------------------------------------------------- torrent client settings

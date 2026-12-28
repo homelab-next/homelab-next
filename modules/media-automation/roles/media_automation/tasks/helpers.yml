@@ -55,6 +55,28 @@
   loop_control:
     label: "{{ item.dest }}"
 
+- name: Install the missing-episode search
+  ansible.builtin.copy:
+    src: gap-search.py
+    dest: "{{ media_automation_libexec_dir }}/hnx-media-gap-search"
+    mode: "0755"
+  when: media_automation_helper_gap_search_enabled | bool
+
+# The exporter's folder is shared, and others may write to it through an ACL (a chmod resets its mask):
+# made only when it is missing, an existing one is never chowned or chmodded.
+- name: Look for the textfile directory
+  ansible.builtin.stat:
+    path: "{{ media_automation_textfile_dir }}"
+  register: media_automation_textfile_stat
+  when: media_automation_helper_gap_search_enabled | bool
+
+- name: Create the textfile directory when it is missing
+  ansible.builtin.file:
+    path: "{{ media_automation_textfile_dir }}"
+    state: directory
+    mode: "0755"
+  when: media_automation_helper_gap_search_enabled | bool and not media_automation_textfile_stat.stat.exists
+
 - name: Write the helper environment (the torrent client login; nothing else)
   ansible.builtin.copy:
     dest: "{{ media_automation_helpers_dir }}/helper.env"
@@ -77,6 +99,8 @@
          enabled: "{{ media_automation_helper_rename_enabled }}"}
       - {id: qbittorrent-ban-reset, script: qbittorrent-ban-reset.py, what: restart the torrent client to clear its banned-peers list, calendar: "*-*-* 12:00:00 UTC", args: "",
          enabled: "{{ media_automation_helper_ban_reset_enabled }}"}
+      - {id: gap-search, script: gap-search.py, what: search for recently aired episodes that are still missing, calendar: "*-*-* 03:40:00 UTC", args: "",
+         enabled: "{{ media_automation_helper_gap_search_enabled }}"}
 
 - name: Install the shared last-run writer and the record directory (role last_run)
   ansible.builtin.include_role:

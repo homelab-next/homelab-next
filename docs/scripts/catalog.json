@@ -2771,6 +2771,7 @@
         "timer:lynis/scan",
         "timer:media/hnx-media-new-files",
         "timer:media_automation/cleanup-downloads",
+        "timer:media_automation/gap-search",
         "timer:media_automation/qbittorrent-ban-reset",
         "timer:media_automation/rename-cleanup",
         "timer:media_automation/stalled-repair",
@@ -3099,6 +3100,26 @@
       "status": "active",
       "trigger": [
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "ran (a search already running starts nothing)",
+        "2": "could not measure (app unreachable, bad answer, cut-off list), or the metrics could not be published"
+      },
+      "id": "media-gap-search",
+      "inputs": "the TV library manager over its web interface (its API key read from its config.xml); \"--publish SRC --out FILE --owner USER\" (root) reads the metrics a run left in SRC",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-media-gap-search",
+      "kind": "job",
+      "language": "python",
+      "outputs": "one EpisodeSearch command (nothing removed, blocklisted or changed), textfile metrics, journal lines with counts",
+      "owner": "operator",
+      "path": "modules/media-automation/roles/media_automation/files/gap-search.py",
+      "purpose": "Start one search each night for recently aired, monitored episodes that are still missing, so a release that passed while the library manager was down is looked for again, and count what stays missing.",
+      "status": "active",
+      "trigger": [
+        "timer:media_automation/gap-search",
+        "role:media_automation"
       ]
     },
     {

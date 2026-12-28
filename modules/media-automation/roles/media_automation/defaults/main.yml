@@ -125,6 +125,26 @@ media_automation_helper_queue_max_removals: 10
 media_automation_qbittorrent_settings: {}
 # Minimum age of a directory/partfile before the cleanup removes it.
 media_automation_helper_min_age_hours: 6
+# Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+media_automation_helper_gap_search_enabled: false
+# How many days back an aired episode is still searched for.
+media_automation_helper_gap_search_days: 60
+# Hours after airing before an episode counts as missed.
+media_automation_helper_gap_search_grace_hours: 24
+# An episode searched less than this many days ago is left alone.
+media_automation_helper_gap_search_again_days: 3
+# At most this many episodes are searched per night (1 to 100).
+media_automation_helper_gap_search_max: 20
+# Episodes of the window that aired longer ago than this are counted as long missing.
+media_automation_helper_gap_search_report_days: 7
+# Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+media_automation_helper_gap_search_name_episodes: false
+# The missing-episode search only logs how many it would search.
+media_automation_helper_gap_search_dry_run: false
+# The host exporter's textfile directory the missing-episode search writes to.
+media_automation_textfile_dir: /var/lib/homelabnext-textfile
+# The user that reads that metrics file (mode 0600).
+media_automation_textfile_owner: root
 # Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
 media_automation_libexec_dir: /usr/local/libexec/homelabnext
 # Where the helper units are installed.
