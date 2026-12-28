@@ -83,6 +83,12 @@ var addedColumns = []column{
 	{"tool_calls_refused", "INTEGER"},
 	// Job.Routine; NULL on a run from before the column: nobody said a schedule started it.
 	{"routine", "INTEGER"},
+	// ADR-0050: the memory index a dispatch's prompt carried, or why it carried none.
+	{"memory_index_digest", "TEXT"},
+	{"memory_block_sha256", "TEXT"},
+	{"memory_index_notice", "TEXT"},
+	// ADR-0045 decision 9: the actor a run was submitted for; NULL when none was named.
+	{"on_behalf_of", "TEXT"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

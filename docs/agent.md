@@ -46,7 +46,7 @@ fakes. Contracts live in `schemas/agent/` and `schemas/broker/`; code in `homela
 
 All are versioned 1.0 except `agent/profile` (1.9), `agent/report_result` (1.3),
 `agent/context_manifest` (1.4), `agent/golden_task` (1.2), `broker/manifest` (1.15),
-`broker/handler` (1.3), `broker/audit` (1.9) and `broker/decision` (1.2); every later minor is
+`broker/handler` (1.3), `broker/audit` (1.10) and `broker/decision` (1.2); every later minor is
 additive, and each schema's `description` says what each minor added. Every version is
 frozen under `schemas/_frozen/`, and registered with `tools/schema_check.py`
 (each has an example and several negatives). `agent/profile` is the compiler's output;
@@ -1117,8 +1117,9 @@ decision.
 ### Consolidation (ADR-0050): what is there
 
 Offline consolidation of memory is being built in steps. The store and the memory index file are
-built. No pass runs yet: nothing builds a pass's pack or calls a model, and the controller does not
-inject the index.
+built, and the controller injects the index ([A job's
+prompt](orchestration-controller.md#a-jobs-prompt)). No pass runs yet: nothing builds a pass's pack
+or calls a model.
 
 A profile opts in with `memory_consolidation`, and may then state `memory_index`:
 
@@ -1176,12 +1177,16 @@ In an opted-in profile's own scopes:
 with `tail: keys` the unconfirmed keys, cut off before the first entry that passes a cap.
 
 ```
-hnx agent memory index render --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json --out DIR
+hnx agent memory index render --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json --out DIR \
+    (--dispatch DISPATCH.yaml ... | --no-dispatch)
+hnx agent memory index block --profile COMPILED.json --policy P --lock L
 hnx agent memory index check DIR [FILE ...] [--owner MEMORY_USER]
 ```
 
 A deploy runs `render`; it renders every profile it is given and fails if one of them did, leaving
-no file for that one. Writers hold a lock on the directory from the read of memory to the rename, so
+no file for that one. It also fails, naming the key, when a dispatch profile given with
+`--dispatch` states a `memory_index` block that is not the compiled profile's; `block` prints the
+right one. A dispatch profile whose ceiling is above `clear` also needs `local_only: true`. Writers hold a lock on the directory from the read of memory to the rename, so
 an older render cannot put a purged value back, and a render reads memory again after its rename.
 A writer that cannot get the lock removes the file without it and fails, saying that a render was
 running: run `render` and check. Every `--apply` of `hnx agent memory` (`retract`, `review`,
@@ -1196,6 +1201,33 @@ owned by root or the memory user and writable by no group or other.
 A pass report is applied with `MemoryStore.apply_report` like any other. Its pack also records,
 for each transcript, that run's pack hash and what it had rendered
 (`assemble_pack(..., transcripts=)`). Only a report with status `ok` moves the pass's cursor.
+
+**What a pass is given** (ADR-0050 plan step 6a; nothing is dispatched yet):
+
+```
+hnx agent memory consolidate COMPILED.json --dry-run --policy P --lock L --state memory.json \
+    --deny memory-deny.json --jobs controller.db --runs RUNS --agents agents.yml --spool SPOOL
+```
+
+It builds the next pass's pack and prints counts: the runs shown, those left out by reason, the
+records dropped, the memory entries shown. It writes no data and calls no model.
+
+- The runs are the finished job rows of the agent key that is the profile's name, after the cursor,
+  oldest first, at most `max_runs` of them. A run left out does not count; it is passed over for
+  good once a later run's report applies.
+- A run without its pack, report or records that ended less than 24 hours ago is waited for, and
+  every run after it with it (`waiting_for` in the counts).
+- A run needs `RUNS/<run_id>/pack.json` and `report.json`, the pack assembled for this profile and
+  the report naming its hash. Nothing delivers a real run's pack and report yet, so a dry run in a
+  live site leaves out every run (`no-pack`) and says so on stderr.
+- Its activity records are read only from a session whose first stored record came from
+  `spool:SPOOL`; a record from another source is dropped and counted. The `approval` payload is
+  never read into the pack, nor is a record older than the store keeps.
+- A run whose pack rendered a retracted source is left out, and so are runs that name one session,
+  whose records cannot be told apart.
+- A run shown in part, redacted by the screen or without any record cannot be a confirmation's
+  only cite. Platform scopes are never in the memory block.
+- `hypothesis_ttl` longer than the activity store's `retention_days` is refused.
 
 ## Prompt templates (G-01)
 

@@ -455,7 +455,8 @@ class _RecordsRelayMixin(_RecordsMixin):
             authors = [str(note.frontmatter.get("requesting_agent", ""))]
             labels = [note.frontmatter.get("tlp")]
             if decision == "complete" and kind == "completion-request":
-                for item in self._items(d, note):
+                for n, item in enumerate(self._items(d, note), 1):
+                    self._not_denied(item.name, n)
                     authors.append(str(item.frontmatter.get("requesting_agent", "")))
                     labels.append(item.frontmatter.get("tlp"))
             self._judge_person(approver, tuple(authors))
@@ -497,6 +498,15 @@ class _RecordsRelayMixin(_RecordsMixin):
             "decision": decision,
             "moved": [p.relative_to(root).as_posix() for p in moved],
         }
+
+    def _not_denied(self, name: str, n: int) -> None:
+        """An item an import holds as denied in the vault is not completed."""
+        folded = self._records.fold([name], now=self._now())
+        for hold in folded.holds_on(name):
+            record = self._records.fold([hold], now=self._now()).records.get(hold)
+            mark = record.frontmatter.get("imported") if record else None
+            if isinstance(mark, Mapping) and str(mark.get("legacy_id")).startswith("denied:"):
+                raise _reasoned(f"related item {n} was denied in the vault", "record-held")
 
     def _loaded(self, d: Decider, name: str) -> Note:
         try:

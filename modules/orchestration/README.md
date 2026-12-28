@@ -379,6 +379,12 @@ store it in OpenBao at `secret/orchestration/<name>` (field `value`):
 A missing or malformed one fails `readiness` (and `main`) naming the form, before any file is
 written. The API is bearer-authenticated; there is no unauthenticated mode here.
 
+The broker's token is marked `names_actors`, so each job it submits records the actor it is for
+(ADR-0045 decision 9), and `orchestration_broker_resubmit_actors` (default the retry pack's,
+`profile:workflow-agents`) may resubmit any of its runs. The role asks the pinned binary which of
+these keys it reads and writes only those, so an older pin gets a file without them.
+All actors behind the broker's token share its per-caller limits (a known limit).
+
 A caller that only needs to stop the fleet gets `scopes: [stop]` in `orchestration_extra_callers`;
 starting it again takes `admin`.
 

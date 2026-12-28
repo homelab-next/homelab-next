@@ -40,6 +40,7 @@ OPTIONAL = {
     "fleet-stop",
     "budgets",
     "trace",
+    "auth",
 }
 
 
@@ -185,3 +186,22 @@ def test_the_placement_check_says_when_it_is_vacuous():
     assert res.status == "pass" and "vacuous" in res.evidence
     (res,) = run_checks(suite.SUITE, FakeOrchestrator, only=["every-attempt-meets-the-constraints"])
     assert res.evidence == "ok"
+
+
+def test_the_controller_passes_the_auth_checks(controller_binary, tmp_path):
+    """On the binary: its tokens file, its scopes and the actor header."""
+    checks = [s.id for s in suite.SUITE.specs if "auth" in s.requires]
+    assert len(checks) == 3
+    work = tmp_path / "work"
+    tokens = {
+        key: lambda name=name: harness.derived_token(work, name)
+        for key, name in (("read_token", "reader"), ("actor_token", "namer"))
+    }
+    with live_controller(controller_binary, work, **tokens) as o:
+        assert "auth" in o.features
+        close, o.close = o.close, lambda: None  # run_checks closes after each check
+        try:
+            res = run_checks(suite.SUITE, lambda: o, only=checks)
+        finally:
+            o.close = close
+    assert all(r.status == "pass" for r in res), [(r.check, r.status, r.evidence) for r in res]

@@ -523,6 +523,10 @@ public view until a transform keeps or withdraws it (a test fails until someone 
 The private pages are unchanged: the detail tier and the access log still show everything, at
 `red`, and only through the front door.
 
+**The detail tier has one reader outside the hub:** a memory-consolidation pass of the owning
+profile (`homelabnext.agent.transcripts`, ADR-0050 decision 3; [agent.md](agent.md)). It reads the
+records of that profile's own spooled sessions, without the `approval` payload, and writes nothing.
+
 **Withheld pages.** The page panels that render inputs of their own rather than a released
 document have no release transform yet, so by decision 8 they are withdrawn from the public view.
 Each sits in the `private` group at `red` (`WITHHELD_PANELS` in `homelabnext/status/views.py`):

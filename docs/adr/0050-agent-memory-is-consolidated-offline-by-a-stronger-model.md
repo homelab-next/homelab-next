@@ -2,7 +2,7 @@
 summary: A scheduled pass, run by a stronger model, checks each agent's memory against its transcripts and promotes, corrects or retires it as sourced revisions.
 summary_of: outline:sha256:597ab90217001f40
 build: partly
-build_done: 4
+build_done: 5
 build_total: 9
 ---
 # ADR-0050: Agent memory is consolidated offline, by a stronger model
@@ -640,8 +640,8 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 2. Contracts | Built: `agent/profile` 1.9, `report_result` 1.3, `context_manifest` 1.4, the draft event. `prompt_context.memory_index` moved to step 5 |
 | 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
 | 4. The renderer and the index file | Built. No deploy role calls `render` yet |
-| 5. The controller's blocks | Not built |
-| 6. The pass | Not built |
+| 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
+| 6. The pass | 6a built (reads and prepares, a dry run); 6b and 6c wait for the delivery of packs and reports to real runs, which no step had; until then a dry run in a live site leaves out every run (`no-pack`). The Stuck counter (`after_pass`) has no caller yet |
 | 7. Counting and the replay | Not built |
 | 8. Memory arms in the task evals | Not built |
 | 9. Docs | Not built: each step brings its own part |
@@ -698,3 +698,59 @@ Where step 4 differs from the text above:
   in `tests/agent/fixtures/memory_index/`, for step 5 to be tested against. The bound is twice
   `max_bytes` (the text is JSON-escaped), 10,240 bytes a row and 4,096.
 - **A retracted revision** in a pack's index leaves the whole index out: one line cannot be cut.
+
+Where step 5 differs from the text above:
+
+- **The block's keys** are `{profile, digest, ceiling, max_bytes, max_entries}` under
+  `prompt_context.memory_index`, all required. No tool renders a dispatch profile, so the block is
+  written by hand and checked: `hnx agent memory index block` prints it, and `render` must be given
+  the dispatch profiles (or `--no-dispatch`) and fails when a block is not the compiled profile's.
+  The directory and the memory user's uid are the controller's `memory_index_dir` and
+  `memory_index_uid`.
+- **Who may be sent it.** The controller has no role table. A block whose ceiling is above `clear`
+  is used only for a `local_only` profile, so memory never takes the cloud leg; a site that raised
+  a cloud role to `green` gets the stricter rule. For another profile the index is
+  left out and the load logs its name; this setting never stops the controller. A file whose `tlp` is above the block's ceiling is left out.
+- **Order.** `[own-state]`, `[memory-purpose]`, `[memory-index]`, `[prior-cursor]`; an incident
+  recall stays ahead of them.
+- **Result.** The job's record holds the digest of the text carried and of the block given, or the
+  class of why none was, and the controller counts the latter. The entries themselves are not in
+  the record until the pack's memory block is (the stage-3 runner contract).
+
+Where step 6, part a, differs from the text above (each is the stricter reading):
+
+- **The owner's job rows** are those whose `agent_key` is the profile's name (`profile:<name>`).
+  The controller's `profile_id` is the dispatch profile's, and nothing else ties the two. Shadow
+  runs are left out.
+- **The pack and the report** of a run are kept nowhere yet. The reader takes them from
+  `<runs>/<run_id>/pack.json` and `report.json`, which the stage-3 runner is to write. A run without
+  both, whose pack is another profile's or a pass's, or whose report names another pack, is left
+  out, and each is counted by reason.
+- **Binding.** A session belongs to the source of the first record stored in it. The spool
+  directory is an argument until the collectors register one source for each profile (part b).
+  A run whose session any other job row names, of any agent and running or not, is left out:
+  their records cannot be told apart, and the other may be a run that is denied.
+- **Retraction.** A run whose pack rendered anything now denied is left out, a knowledge item named
+  by its graph id included, and the exposure of a cited transcript holds that name too.
+- **Labels.** Detail records carry none, so a transcript is shown at the profile's ceiling, and a
+  run whose pack is labelled above it, or not labelled, is left out.
+- **Identity.** A transcript's uid is derived from when its run ended and from what was read of it,
+  so it is the same in every pass until its records change.
+- **The window.** A run that is left out does not count against `max_runs`. The runs also stop at
+  200,000 characters, and one run is cut at 20,000 (it is then `truncated`). The job rows read
+  are those after the cursor.
+- **Order.** Runs are ordered by the time they ended, then by run id, and runs of one instant
+  (a controller restart ends many at once) get times a microsecond apart. The cursor is still one
+  time, and can stand between any two.
+- **Waiting.** A run with no pack, report or bound records that ended less than 24 hours ago ends
+  the window: nothing after it is read, so the cursor cannot pass it. After 24 hours it is left
+  out and counted, and is not read again once a later run is applied.
+- **A stuck window** that the cursor has left is recovered, even when the new one is refused.
+- **The activity store** is opened `mode=rw` with every write refused: it is in WAL mode with no
+  writer holding it between collections, so a read-only open would refuse it. A log a crashed
+  writer left is not checkpointed by this reader (on Python 3.11 it is).
+- **Stated limit.** A tool's output recorded in a transcript may quote a source that is denied or
+  labelled above the ceiling and that the run's pack never rendered. Nothing can tell, so it goes
+  in, shown at the ceiling.
+- **The command** is `hnx agent memory consolidate COMPILED.json --dry-run`; without `--dry-run`
+  it refuses.

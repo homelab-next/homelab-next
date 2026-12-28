@@ -34,7 +34,7 @@ prompt_contracts: []
 api_max_unfinished_per_caller: 1000
 api_auth:
   enabled: true
-  tokens_file: "/T/etc/orchestration/api-tokens.yaml"
+  tokens_file: "/T/etc/orchestration/api-tokens.check.yaml"
 events:
   forwarder_url: "https://events-01.example.internal/v1/events"
   source: "svc:orchestrator"

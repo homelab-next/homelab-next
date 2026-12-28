@@ -76,12 +76,20 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def fake_binary(tmp: Path, name: str = "controller-src") -> Path:
-    """A controller stand-in: ``check`` succeeds when the configuration it is given exists."""
+def fake_binary(tmp: Path, name: str = "controller-src", keys: bool = True) -> Path:
+    """A controller stand-in: ``check`` succeeds when the configuration it is given exists (and
+    no ``check-fails`` file is beside it). With ``keys`` it answers ``token-keys``; without, it is
+    a binary from before that command."""
     p = Path(
         fake(
             tmp / name,
             "import os, sys\n"
+            f"if sys.argv[1:] == ['token-keys']:\n"
+            f"    if not {keys}:\n"
+            "        sys.exit('controller: unknown command')\n"
+            "    print('names_actors'); print('resubmit_actors'); sys.exit(0)\n"
+            f"if os.path.exists({str(tmp / 'check-fails')!r}):\n"
+            "    sys.exit(1)\n"
             "if sys.argv[1:2] == ['check'] and os.path.isfile(sys.argv[3]):\n"
             f"    open({str(tmp / 'check.log')!r}, 'a').write(sys.argv[3] + '\\n')\n"
             "    sys.exit(0)\nsys.exit(1)\n",
@@ -187,7 +195,11 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     )
     # the check judged the copy beside the configuration, and the configuration is the same rendering
     assert (tmp_path / "check.log").read_text().splitlines() == [str(etc / "controller.check.yaml")]
-    assert yaml.safe_load((etc / "controller.check.yaml").read_text()) == cfg
+    checked = cfg | {
+        "api_auth": cfg["api_auth"] | {"tokens_file": str(etc / "api-tokens.check.yaml")}
+    }
+    assert yaml.safe_load((etc / "controller.check.yaml").read_text()) == checked
+    assert (etc / "api-tokens.check.yaml").read_bytes() == (etc / "api-tokens.yaml").read_bytes()
     unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
     assert (
         f"ExecStart={tmp_path}/opt/hnx-orchestration/bin/controller serve --config {etc}/controller.yaml"
@@ -202,6 +214,43 @@ def test_main_renders_the_set_and_a_second_run_changes_nothing(tmp_path, binary)
     assert "EnvironmentFile" not in unit and "Slice=" not in unit
     again = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
     assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_brokers_token_names_actors_unless_turned_off(tmp_path, binary, on):
+    extra = {} if on else {"orchestration_broker_names_actors": False}
+    r, _ = main(tmp_path, binary, **extra)
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = yaml.safe_load((tmp_path / "etc" / "orchestration" / "api-tokens.yaml").read_text())
+    by = {t["caller"]: (t.get("names_actors"), t.get("resubmit_actors")) for t in doc["tokens"]}
+    # off (a binary from before the keys): neither key is in the file at all
+    assert by.pop("broker") == ((True, ["profile:workflow-agents"]) if on else (None, None))
+    assert set(by.values()) == {(None, None)}
+    pack = yaml.safe_load((ROOT / "workflows" / "packs" / "agent-job-retry.yml").read_text())
+    assert pack["actor"] == "profile:workflow-agents"  # the default names the shipped pack's
+
+
+def test_a_binary_from_before_the_keys_gets_a_tokens_file_without_them(tmp_path):
+    r, _ = main(tmp_path, fake_binary(tmp_path, keys=False))
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    for name in ("api-tokens.yaml", "api-tokens.check.yaml"):
+        doc = yaml.safe_load((etc / name).read_text())
+        assert not any({"names_actors", "resubmit_actors"} & set(t) for t in doc["tokens"]), name
+    assert "does not read names_actors" in r.stdout
+
+
+def test_a_refused_tokens_file_never_replaces_the_live_one(tmp_path, binary):
+    r, v = main(tmp_path, binary)
+    assert r.returncode == 0, r.stdout + r.stderr
+    etc = tmp_path / "etc" / "orchestration"
+    live = (etc / "api-tokens.yaml").read_bytes()
+    (tmp_path / "check-fails").write_text("")
+    off = v | {"orchestration_broker_names_actors": False}
+    r = run_role(tmp_path, ROLE, "main", off, env=SECRETS)
+    assert r.returncode != 0
+    assert (etc / "api-tokens.yaml").read_bytes() == live
+    assert (etc / "api-tokens.check.yaml").read_bytes() != live
 
 
 def test_a_second_run_leaves_a_stopped_fleet_stopped(tmp_path):
@@ -727,7 +776,10 @@ def test_a_first_events_deploy_passes_the_real_check_before_the_unit_holds_the_c
     assert cfg["events"]["token_file"] == str(cred)
     assert "token_file" not in checked["events"]
     checked["events"]["token_file"] = str(cred)
-    assert checked == cfg  # the copy differs in the credential path alone
+    # the real check read the copy of the tokens file; the rest differs in the credential alone
+    assert checked["api_auth"].pop("tokens_file") == str(etc / "api-tokens.check.yaml")
+    assert cfg["api_auth"].pop("tokens_file") == str(etc / "api-tokens.yaml")
+    assert checked == cfg
     assert token not in (etc / "controller.check.yaml").read_text()
     unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
     check = f"ExecStartPre={tmp_path}/opt/hnx-orchestration/bin/controller check --config"
@@ -1028,8 +1080,13 @@ def test_a_withdrawn_token_is_reloaded_by_the_next_run(tmp_path, binary, stand, 
         "reload.fails" if stop == "the reload fails" else "profiles-src/hnx-health.yaml"
     )
     broken.write_text(PROFILE)
+    live = tmp_path / "etc" / "orchestration" / "api-tokens.yaml"
+    before = live.read_bytes()
     r, _ = run(secrets)
-    assert r.returncode != 0 and owed(tmp_path) == ["reload-pending"], r.stdout
+    # the live digests are written only once the controller has accepted the whole set
+    written = stop == "the reload fails"
+    assert r.returncode != 0 and (live.read_bytes() != before) is written, r.stdout
+    assert owed(tmp_path) == (["reload-pending"] if written else []), r.stdout
     broken.unlink()
     for told in (["reload"], []):
         r, did = run(secrets)

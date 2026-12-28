@@ -866,13 +866,18 @@ is read only from the `Authorization` header): the handler sends `Authorization:
 broker's `HNX_BROKER_SECRET_ORCHESTRATOR_JOBS_TOKEN`). Issue it with the `jobs` scope and nothing
 else. The handler writes the header to a 0600 file in the run's private `TMPDIR` and passes it as
 `--header @file`, so the token is never in curl's argv (which every local user can read in `ps`)
-or in a log line, and removes the file after the POST. Without the token (or with one that is not
+or in a log line, and removes the file after the POST. Run by the broker, it also sends
+`On-Behalf-Of` with the actor the broker took from the peer (`HNX_BROKER_ACTOR`, never a
+request's field), so the controller records whom the job is for
+([who a job is for](orchestration-controller.md#the-job-api)). The controller must run a release
+that knows this and its tokens file must mark this token `names_actors: true`, else it answers 403. Without the token (or with one that is not
 a single line) the handler exits 1 before any request; set it even while the controller's auth is
 off, so turning auth on breaks nothing. A 2xx (queued, or the idempotency key's
 original run) and 409 `already_retried` (an earlier delivery resubmitted it) are success. 404, 422
 and any other 409 are the controller refusing this resubmit for good: the handler logs it on
 stderr and exits 0 with `{"refused": true, "status", "reason"}`, so nothing retries it. 401 and 403
-are the controller refusing the token (missing, wrong, or without the `jobs` scope): logged as such
+are the controller refusing the token (missing, wrong, without the `jobs` scope, or not marked
+`names_actors` when an actor is named): logged as such
 on stderr, exit 1. Anything else (400, 5xx, no answer) exits 1 too (`handler-failed`).
 
 `notify.page` is `workflows/handlers/notify-page.sh` (`notify-page.handler.json`), built the same

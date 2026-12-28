@@ -522,7 +522,7 @@ change until its ADR is accepted):
 | `agent/report_result` | 1.3 | `schemas/agent/report_result.schema.json` | stable |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
-| `broker/audit` | 1.9 | `schemas/broker/audit.schema.json` | stable |
+| `broker/audit` | 1.10 | `schemas/broker/audit.schema.json` | stable |
 | `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |

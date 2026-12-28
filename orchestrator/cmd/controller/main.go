@@ -8,6 +8,7 @@
 //	controller serve   --config FILE --migrate-only --migrate-backup PATH
 //	controller db-status (--config FILE | --db PATH)
 //	controller check   --config FILE [--production]
+//	controller token-keys
 //	controller migrate --config FILE [--site-renames FILE] [--profile-aliases FILE] [--scope FILE]
 //	                   [--engine-metrics FILE] [--allow-unauthenticated-api] --out FILE
 //	controller agent-units --config FILE --out DIR [--check]
@@ -22,7 +23,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/api"
 	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
 )
 
@@ -42,6 +45,7 @@ const usageText = `usage:
   controller serve   --config FILE [--migrate-backup PATH]
   controller db-status (--config FILE | --db PATH)
   controller check   --config FILE [--production]
+  controller token-keys
   controller migrate --config FILE --out FILE [--site-renames FILE] [--profile-aliases FILE]
                      [--scope FILE] [--engine-metrics FILE] [--allow-unauthenticated-api]
   controller agent-units --config FILE --out DIR [--check]
@@ -57,6 +61,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return serve(args[1:], stderr, nil)
 	case "check":
 		return check(args[1:], stdout, stderr)
+	case "token-keys":
+		// the optional keys of a tokens file entry this binary reads: the deploy asks before it
+		// writes them (a binary from before them answers "unknown command")
+		if len(args) != 1 {
+			fmt.Fprint(stderr, usageText)
+			return exitUsage
+		}
+		fmt.Fprintln(stdout, strings.Join(api.OptionalTokenKeys(), "\n"))
+		return exitOK
 	case "db-status":
 		return dbStatus(args[1:], stdout, stderr)
 	case "migrate":

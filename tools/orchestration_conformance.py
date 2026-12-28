@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -82,6 +83,20 @@ GATEWAY_PORT = 9
 TOKEN_ENV = "HNX_ORCHESTRATION_TOKEN"
 
 
+#: the adapter's read and naming jobs callers: scopes and the extra tokens-file keys
+AUTH_CALLERS = {"reader": (["read"], {}), "namer": (["jobs"], {"names_actors": True})}
+AUTH_ENVS = {"reader": "HNX_ORCHESTRATION_READ_TOKEN", "namer": "HNX_ORCHESTRATION_JOBS_TOKEN"}
+
+
+def derived_token(work: Path, name: str) -> str:
+    return hmac.new(caller_token(work).encode(), name.encode(), hashlib.sha256).hexdigest()
+
+
+def _caller(name: str, token: str, scopes: list[str]) -> dict:
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    return {"caller": name, "sha256": digest, "scopes": scopes}
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind((LOOPBACK, 0))
@@ -107,10 +122,12 @@ def write_config(work: Path, port: int, runner_kind: str = "agent", default: str
     token = work / "api.token"
     token.write_text(secrets.token_hex(32) + "\n", encoding="ascii")
     token.chmod(0o600)
-    digest = hashlib.sha256(caller_token(work).encode()).hexdigest()
-    caller = {"caller": "conformance", "sha256": digest, "scopes": ["jobs", "admin"]}
+    callers = [_caller("conformance", caller_token(work), ["jobs", "admin"])]
+    for name, (scopes, extra) in AUTH_CALLERS.items():
+        # the two callers the `auth` checks need, their tokens derived from the run's own
+        callers.append(_caller(name, derived_token(work, name), scopes) | extra)
     tokens = work / "api-tokens.yaml"
-    tokens.write_text(json.dumps({"tokens": [caller]}) + "\n", encoding="ascii")
+    tokens.write_text(json.dumps({"tokens": callers}) + "\n", encoding="ascii")
     tokens.chmod(0o600)
     agent = {
         "launcher": "development",
@@ -222,7 +239,8 @@ def start(work: Path) -> int:
     """Start the controller of ``work`` in its own session and wait until it answers."""
     binary = (work / "controller.bin").read_text(encoding="utf-8").strip()
     env = dict(os.environ, HNX_CONFORM_PID_DIR=str(work / "pids"))
-    env.pop(TOKEN_ENV, None)  # a restart is a child of the suite, which has it
+    for name in (TOKEN_ENV, *AUTH_ENVS.values()):
+        env.pop(name, None)  # a restart is a child of the suite, which has them
     with open(work / "controller.log", "ab") as log:
         proc = subprocess.Popen(
             [binary, "serve", "--config", str(work / "controller.yaml")],
@@ -501,6 +519,7 @@ def cmd_run(
             os.environ,
             HNX_ENDPOINT_ORCHESTRATION=url,
             **{TOKEN_ENV: token},
+            **{env: derived_token(work, name) for name, env in AUTH_ENVS.items()},
             HNX_ORCHESTRATION_PROFILES_DIR=str(work / "profiles"),
             HNX_ORCHESTRATION_PID_DIR=str(work / "pids"),
             HNX_ORCHESTRATION_RESTART=json.dumps(

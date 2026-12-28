@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,7 @@ type Store interface {
 	ToolEntries(runID string) (string, error)
 	UpdateAcceptance(runID, record string) error
 	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
+	UpdateMemoryProvenance(runID, digest, blockSHA256, notice string) error
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
 	SetDeadline(runID string, at time.Time) error
@@ -86,6 +88,10 @@ type Config struct {
 	// KeyringDir is the directory of the key-ring files a prompt's [key-ring] block is read from
 	// (prompt.Input.KeyringDir); "" = no block.
 	KeyringDir string
+	// MemoryIndexDir and MemoryIndexUID are where a prompt's [memory-index] block is read from
+	// and who beside root owns it (prompt.Input); "" = no index.
+	MemoryIndexDir string
+	MemoryIndexUID int
 	// ProfileSystems maps an agent key to the canonical systems it works on; a record sharing one
 	// scores a bonus in the matcher. nil = none.
 	ProfileSystems map[string][]string
@@ -776,7 +782,13 @@ type Counters struct {
 	// Attempts sums the attempt-chain runs of the finished jobs; Attempts minus the sum of
 	// Finished is the retries.
 	Attempts uint64
+	// MemoryIndexLeftOut counts the dispatches whose memory index was left out, by agent and
+	// class of the reason.
+	MemoryIndexLeftOut map[MemoryLeftOut]uint64
 }
+
+// MemoryLeftOut keys Counters.MemoryIndexLeftOut.
+type MemoryLeftOut struct{ Agent, Reason string }
 
 // LastFinish is how an agent's latest finished job ended: Failed for state failed, At when it
 // was recorded.
@@ -792,6 +804,17 @@ type counters struct {
 	failed   map[string]uint64
 	last     map[string]LastFinish
 	attempts uint64
+
+	memoryLeftOut map[MemoryLeftOut]uint64
+}
+
+func (c *counters) memoryLeftOutOf(agent, reason string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.memoryLeftOut == nil {
+		c.memoryLeftOut = map[MemoryLeftOut]uint64{}
+	}
+	c.memoryLeftOut[MemoryLeftOut{agent, reason}]++
 }
 
 func (c *counters) admit() {
@@ -834,6 +857,7 @@ func (sch *Scheduler) Counters() Counters {
 	for k, v := range c.last {
 		out.LastByAgent[k] = v
 	}
+	out.MemoryIndexLeftOut = maps.Clone(c.memoryLeftOut)
 	for k, v := range c.finished {
 		out.Finished[k] = v
 	}

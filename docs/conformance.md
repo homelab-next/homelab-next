@@ -331,7 +331,7 @@ The <!-- hnx:gen:fact:capability-count-word -->eighteen<!-- /hnx:gen --> names a
 | `broker` | `Broker` | per-command allowlist, validated arguments, one audit record per call, secret arguments redacted by schema on every outcome, handler errors opaque, deferred requests bound to their caller (another caller's read, run or cancel is `Denied` with reason `not-request-owner` and audited) |
 | `secrets` | `SecretStore` | versions, leases (expiry, unknown ids, ttl > 0), **no value in any error, cause chain, traceback or repr** |
 | `idp` | `IdentityProvider` | forged (splice, alg=none, empty or tampered signature), altered, expired, revoked and garbage tokens are always `InvalidToken`, on JWTs and compact tokens alike |
-| `records` | `RecordsTarget` | validated notes, agent lane only, never overwrite, completion of approved notes only and all-or-nothing, `..` names refused on every verb |
+| `records` | `RecordsTarget` | validated notes, agent lane only, never overwrite, completion of approved notes only and all-or-nothing, `..` names refused on every verb; 1.2 (feature `lifecycle`, `RecordsLifecycleTarget`): tasks, holds, findings, the ledger, recalls, a person's decisions and each refusal, and an export that keeps every event |
 | `detections` | `DetectionTarget` | must-fire fire, must-not-fire stay silent, deterministic, no mutation |
 | `context` | `ContextStore` | mandatory exact scope (nothing outside it as a hit, snippet, error or relation path), inactive records excluded, relation outranks keywords, deterministic order with ties by id, budget prefix, re-index replaces, delete removes, hostile text, byte-exact content and digest |
 | `projects` | `ProjectStore` | the board rules (a step belongs to an open project, a project closes in the same write as its last step and stays closed, a finished item carries a result, blocks hold), UUIDv7 uids, idempotent create by external key, optimistic versions (a stale one conflicts, every change adds one), a complete change feed, links that resolve, no cycles; also proved on OpenProject over a recorded fake (`tests/projects`) |
@@ -366,7 +366,7 @@ subject also carries the hooks that add and withdraw records, so a live platform
 contract (clauses f-j): priority ordering (a SHOULD, needing a reported limit), shadow runs on the
 shadow lane only with one unfinished per job, placement constraints (tags, minimum context,
 exclusive), local-only jobs never re-run on cloud, a run list with each run once in its
-state, the fleet stop, run budgets and run traces. Each of its checks requires its own feature, so a target that declares none of them skips
+state, the fleet stop, run budgets, run traces and authentication. Each of its checks requires its own feature, so a target that declares none of them skips
 the suite ([orchestration-controller.md](orchestration-controller.md)). It is a suite of its own
 because the `orchestration` suite would reach the 24-check ceiling with these checks. Its priority check is a
 `should` (ordering is observable only while one slot is free), so its defect, a queue served first

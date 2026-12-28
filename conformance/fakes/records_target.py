@@ -21,14 +21,19 @@ class FakeRecordsTarget:
     features = frozenset()
 
     def __init__(self) -> None:
-        self._dir = Path(tempfile.mkdtemp(prefix="hnx-conform-records-"))
+        self._data = Path(tempfile.mkdtemp(prefix="hnx-conform-records-"))
+        self._dir = self._data / "records"
+        self._dir.mkdir(mode=0o700)
         init_tree(self._dir)
         self._agent = Records(self._dir, lambda: FIXED)
         self._reader = RecordsReader(self._dir)
         self._decider = Decider(self._dir, decided_by="operator", clock=lambda: FIXED)
 
+    def reopen(self) -> None:
+        """The tree was replaced: a subclass that keeps something of it forgets it."""
+
     def close(self) -> None:
-        shutil.rmtree(self._dir, ignore_errors=True)
+        shutil.rmtree(self._data, ignore_errors=True)
 
     def propose(self, note: Mapping[str, Any], body: str = "") -> str:
         return self._agent.submit(note, body=body).name

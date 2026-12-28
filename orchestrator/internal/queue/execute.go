@@ -289,11 +289,14 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 		Lane:      lane,
 		Contracts: sch.cfg.Contracts,
 
-		KeyringDir:   sch.cfg.KeyringDir,
-		Systems:      sch.cfg.ProfileSystems[prof.AgentKey],
-		FullRunbooks: sch.cfg.RunbooksFull,
-		Recall:       recalled,
-		Logf:         sch.logf,
+		KeyringDir: sch.cfg.KeyringDir,
+
+		MemoryIndexDir: sch.cfg.MemoryIndexDir,
+		MemoryIndexUID: sch.cfg.MemoryIndexUID,
+		Systems:        sch.cfg.ProfileSystems[prof.AgentKey],
+		FullRunbooks:   sch.cfg.RunbooksFull,
+		Recall:         recalled,
+		Logf:           sch.logf,
 
 		ReferenceFactsFile: factsFile,
 		MaxFacts:           sch.cfg.MaxFacts,
@@ -302,7 +305,19 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 	if err != nil {
 		return nil, fmt.Sprintf("the prompt cannot be built: %v", err)
 	}
-	// A job requeued and admitted again keeps the provenance of its first dispatch.
+	if meta.MemoryNotice != "" {
+		sch.counters.memoryLeftOutOf(job.AgentKey, meta.MemoryNotice)
+	}
+	memory := prompt.MemoryIndexRef{}
+	if meta.MemoryIndex != nil {
+		memory = *meta.MemoryIndex
+	}
+	// The memory index changes under a queued job, so its record follows the prompt that was
+	// built for this dispatch.
+	if uerr := sch.cfg.Store.UpdateMemoryProvenance(runID, memory.Digest, memory.BlockSHA256, meta.MemoryNotice); uerr != nil {
+		sch.logf("queue: run=%s cannot record the memory index's provenance: %v", runID, uerr)
+	}
+	// A job requeued and admitted again keeps the rest of the provenance of its first dispatch.
 	if job.PromptSHA256 == "" {
 		if uerr := sch.cfg.Store.UpdatePromptProvenance(runID, store.PromptProvenance{
 			LessonIDs: meta.LessonUIDs, RunbookIDs: meta.RunbookUIDs, FactIDs: meta.FactIDs, FactsNotice: meta.FactsNotice,
@@ -655,6 +670,7 @@ func retryOf(job *store.Job) *store.Job {
 		Routine:         job.Routine,
 		RetryOfRunID:    job.RunID,
 		SubmittedBy:     job.SubmittedBy,
+		OnBehalfOf:      job.OnBehalfOf,
 	}
 }
 

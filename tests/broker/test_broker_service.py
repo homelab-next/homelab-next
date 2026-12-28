@@ -20,6 +20,7 @@ from homelabnext.broker import decide, request_digest
 from homelabnext.broker.service import (
     BrokerService,
     ManifestError,
+    _inside,
     load_manifest,
     make,
     validate_manifest,
@@ -1884,6 +1885,15 @@ def test_a_run_whose_approval_was_consumed_elsewhere_is_refused(tmp_path, monkey
 
 
 # -- handler containment: a handler that resolves outside the base never runs --------------------
+
+
+def test_a_handler_path_counts_only_inside_the_base(tmp_path):
+    base = tmp_path / "base"
+    base.mkdir()
+    inside = base.resolve() / "run.sh"
+    assert _inside(base, "run.sh") == _inside(base, str(inside)) == inside
+    for rel in ("../run.sh", str(tmp_path / "run.sh"), "run\0.sh"):
+        assert _inside(base, rel) is None, rel
 
 
 def test_a_handler_symlinked_outside_the_base_fails_validation(tmp_path):

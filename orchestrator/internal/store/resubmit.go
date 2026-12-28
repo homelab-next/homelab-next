@@ -109,9 +109,10 @@ const (
 // retryability from the typed error, and only the one-retry-per-run rule every retry shares
 // bounds them.
 type ResubmitCheck struct {
-	// MayAccess reports whether the caller may see the parent, given its submitter; false is
-	// answered exactly like a missing run, so a caller cannot probe another's run ids.
-	MayAccess func(submittedBy string) bool
+	// MayAccess reports whether the caller may see the parent, given its submitter and the actor
+	// it was submitted for; false is answered exactly like a missing run, so a caller cannot
+	// probe another's run ids.
+	MayAccess func(submittedBy, onBehalfOf string) bool
 	// Reason, when not empty, is the failure class the caller believes the parent failed with;
 	// it must equal the recorded one.
 	Reason string
@@ -158,7 +159,7 @@ func checkResubmit(tx *sql.Tx, j *Job, check *ResubmitCheck) error {
 // state with a retryable class, and no payload of its own. On success j takes its parent's task,
 // owner, profile and lane.
 func checkCallerResubmit(j, parent *Job, check *ResubmitCheck) error {
-	if check.MayAccess != nil && !check.MayAccess(parent.SubmittedBy) {
+	if check.MayAccess != nil && !check.MayAccess(parent.SubmittedBy, parent.OnBehalfOf) {
 		return &ResubmitRefusal{Kind: RefusalNotFound, Reason: RefuseUnknownRun, Detail: "retry_of_run_id names no run of this caller"}
 	}
 	if parent.AgentKey != j.AgentKey {
@@ -195,7 +196,7 @@ func checkCallerResubmit(j, parent *Job, check *ResubmitCheck) error {
 	// The retry belongs to the parent's owner, whoever asked for it (an admin resubmitting
 	// another caller's run), as the scheduler's own retries do; otherwise the owner's next
 	// resubmit would get a 409 naming a run that is a 404 to them.
-	j.SubmittedBy = parent.SubmittedBy
+	j.SubmittedBy, j.OnBehalfOf = parent.SubmittedBy, parent.OnBehalfOf
 	j.ProfileID = parent.ProfileID
 	j.Shadow = parent.Shadow
 	j.Routine = parent.Routine

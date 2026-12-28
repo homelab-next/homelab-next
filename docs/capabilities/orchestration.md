@@ -27,6 +27,7 @@ From the lock, `conformance/versions/orchestration.json`.
 | 1.0 | live |  |  |
 | 1.1 | live |  |  |
 | 1.2 | live |  |  |
+| 1.3 | live |  |  |
 
 ## What it does
 
@@ -110,6 +111,15 @@ k. *Fleet stop* (product feature `fleet-stop`, ADR-0047 decision 11):
    A second `stop` is no error, and a restart while stopped stays stopped.
    `FleetStop.start` ends the stop: queued runs run and submits are accepted again.
 
+l. *Authentication* (product feature `auth`, contract 1.3, ADR-0045 decision 9):
+   `Authentication.as_caller` is the product as one of its callers: no token, a `read`
+   token, or a `jobs` token acting for an `actor`.  A call without a token raises
+   `PermissionError` (the controller's 401) and changes nothing.  A `read` token cannot
+   drain a backend or reload the job definitions (`PermissionError`, its 403).  A `jobs` token reaches only the
+   runs submitted for the actor it names: another actor's run, or one asked for with no actor,
+   raises `UnknownJob` exactly as a run that does not exist, it is left out of the list,
+   and another actor's idempotency key neither finds nor blocks a run.
+
 `shadow`, `constraints` and `local-only` are observed through
 `OrchestrationFeatures.placements` (where each attempt of a run executed: backend and lane)
 and `OrchestrationFeatures.backends`.
@@ -128,6 +138,13 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `Orchestrator.wait` | 1.0 |  |
 | `Orchestrator.cancel` | 1.0 |  |
 | `Admission.capacity` | 1.0 |  |
+| `Authentication.as_caller` | 1.3 |  |
+| `Caller.submit` | 1.3 |  |
+| `Caller.wait` | 1.3 |  |
+| `Caller.cancel` | 1.3 |  |
+| `Caller.runs` | 1.3 |  |
+| `Caller.drain` | 1.3 |  |
+| `Caller.reload` | 1.3 |  |
 | `Deadlines.submit` | 1.0 |  |
 | `DefineOptions.define` | 1.0 |  |
 | `FaultInjection.kill` | 1.0 |  |
@@ -219,6 +236,107 @@ def capacity() -> Capacity
 ```
 
 **Returns:** `Capacity`
+
+### `Authentication` (Protocol)
+
+Defined in [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py).
+
+Product feature `auth`: the product as one of its callers.
+
+#### `Authentication.as_caller`
+
+```python
+def as_caller(token: str | None, *, actor: str | None = None) -> Caller
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `token` | `str \| None` | required | positional or keyword |
+| `actor` | `str \| None` | `None` | keyword-only |
+
+**Returns:** `Caller`
+
+`token` is the caller's scope (`None` for no token, `"read"` or `"jobs"`);
+`actor` is whom a `jobs` caller acts for.
+
+### `Caller` (Protocol)
+
+Defined in [`conformance.protocols.orchestration`](../../conformance/protocols/orchestration.py).
+
+The calls of `Authentication.as_caller`, each made with that caller's token.
+
+#### `Caller.submit`
+
+```python
+def submit(name: str, params: Mapping[str, Any], *, idempotency_key: str) -> str
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `name` | `str` | required | positional or keyword |
+| `params` | `Mapping[str, Any]` | required | positional or keyword |
+| `idempotency_key` | `str` | required | keyword-only |
+
+**Returns:** `str`
+
+#### `Caller.wait`
+
+```python
+def wait(run_id: str, timeout: float = 5.0) -> RunStatus
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `run_id` | `str` | required | positional or keyword |
+| `timeout` | `float` | `5.0` | positional or keyword |
+
+**Returns:** `RunStatus`
+
+#### `Caller.cancel`
+
+```python
+def cancel(run_id: str) -> RunStatus
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `run_id` | `str` | required | positional or keyword |
+
+**Returns:** `RunStatus`
+
+#### `Caller.runs`
+
+```python
+def runs(state: str | None = None) -> list[RunStatus]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `state` | `str \| None` | `None` | positional or keyword |
+
+**Returns:** `list[RunStatus]`
+
+The runs this caller is shown.
+
+#### `Caller.drain`
+
+```python
+def drain() -> None
+```
+
+**Returns:** `None`
+
+Take a backend out of service.
+
+#### `Caller.reload`
+
+```python
+def reload() -> None
+```
+
+**Returns:** `None`
+
+Load the job definitions again.
 
 ### `Deadlines` (Protocol)
 
@@ -635,7 +753,7 @@ Each is a deliberately broken fake (`hnx conform run orchestration --target brok
 The `orchestration` contract on the orchestration controller (`orchestrator/cmd/controller`).
 
 - Target file: [`conformance/targets/orchestration-llm-orchestrator.yml`](../../conformance/targets/orchestration-llm-orchestrator.yml) (target `orchestration-llm-orchestrator`)
-- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None) -> Controller`
+- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None, read_token_env: str | None=None, actor_token_env: str | None=None) -> Controller`
 
 <details><summary>Full adapter notes</summary>
 
@@ -687,6 +805,12 @@ mapping (docs/orchestration-controller.md has the whole table):
   `local-only`) and has no list route (`list-runs`).  Its check needs a reported limit, which
   `capacity()` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* `as_caller` (feature `auth`), only with `read_token_env` and `actor_token_env`: the
+  same calls with no header, with the `read` token, or with a `jobs` token the controller's
+  tokens file marks `names_actors`, its actor in `On-Behalf-Of`.  `401` and `403` are
+  `PermissionError` and `404` on a run
+  `UnknownJob`; `drain` asks to drain a backend that does not exist, since the refusal
+  comes before the name is looked at.
 * `stop` / `start` (feature `fleet-stop`) -> `POST /admin/fleet/stop` and `start`,
   declared when `GET /admin/fleet` answers; a submit's `503 fleet_stopped` is
   `OrchestrationError`.  The token needs the `admin` scope.
@@ -718,8 +842,8 @@ not given and does not retry a failed run itself, so the suite sees what the con
 The `orchestration` contract on the orchestration controller (`orchestrator/cmd/controller`).
 
 - Target file: [`conformance/targets/orchestration-orchestrator.yml`](../../conformance/targets/orchestration-orchestrator.yml) (target `orchestration-orchestrator`)
-- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None) -> Controller`
-- Config in the target: `{wait_floor: 0, fault_injection: true, token_env: HNX_ORCHESTRATION_TOKEN}`
+- Factory: `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None, read_token_env: str | None=None, actor_token_env: str | None=None) -> Controller`
+- Config in the target: `{wait_floor: 0, fault_injection: true, token_env: HNX_ORCHESTRATION_TOKEN, read_token_env: HNX_ORCHESTRATION_READ_TOKEN, actor_token_env: HNX_ORCHESTRATION_JOBS_TOKEN}`
 
 <details><summary>Full adapter notes</summary>
 
@@ -771,6 +895,12 @@ mapping (docs/orchestration-controller.md has the whole table):
   `local-only`) and has no list route (`list-runs`).  Its check needs a reported limit, which
   `capacity()` never has, so it skips; the claim is held on the binary instead
   (tests/conform/test_conform_orchestration_features.py).
+* `as_caller` (feature `auth`), only with `read_token_env` and `actor_token_env`: the
+  same calls with no header, with the `read` token, or with a `jobs` token the controller's
+  tokens file marks `names_actors`, its actor in `On-Behalf-Of`.  `401` and `403` are
+  `PermissionError` and `404` on a run
+  `UnknownJob`; `drain` asks to drain a backend that does not exist, since the refusal
+  comes before the name is looked at.
 * `stop` / `start` (feature `fleet-stop`) -> `POST /admin/fleet/stop` and `start`,
   declared when `GET /admin/fleet` answers; a submit's `503 fleet_stopped` is
   `OrchestrationError`.  The token needs the `admin` scope.
@@ -823,7 +953,7 @@ Provided by (`examples/services.yml`):
    def make(**config) -> Orchestrator: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.orchestrator:make` is `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None) -> Controller`.
+   The factory this repository ships: `homelabnext.conform.adapters.orchestrator:make` is `make(*, profiles_dir: str | None=None, capability: str='orchestration', priority: int=50, poll: float=0.2, wait_floor: float=60.0, fault_injection: bool=False, token_env: str | None=None, read_token_env: str | None=None, actor_token_env: str | None=None) -> Controller`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; the test hooks `fault-injection` are for fakes; `waive:` takes SHOULD check ids with a reason, never a MUST):
 

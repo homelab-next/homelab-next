@@ -299,6 +299,14 @@ with `run_tokens` or `run_usage`, and a profile with `budgets` or `gateway_key_a
 those before rolling back. Both profile keys are now the loader's own, so a site that listed
 either in `profile_extensions` must rename it.
 
+**Going back past job actors.** First let the queue run empty and pause what resends old keys: the
+older controller does not find a key that was stored with its actor, so a resent key starts a
+second job, and its retries of such a job record no actor. The older handler on the newer controller
+does the same to a key it sends again, since it names no actor. Then run the role with the old pin: it
+asks that binary which token keys it reads and leaves `names_actors` out. Put the broker's handler
+back first, or in the same run: between the new tokens file and the restart, the newer controller
+refuses (403) a handler that names an actor.
+
 ## Model calls through the gateway
 
 Today each controller backend is two things:
@@ -739,11 +747,14 @@ stage 3's runner starts sessions as a separate session user. What the runner doe
 - the controller is not dumpable once it serves (`PR_SET_DUMPABLE 0`), so a session of the same user cannot read its `/proc/<pid>/environ` or memory, and `events.token_file` (a systemd credential file) keeps the forwarder's token out of the environment altogether (`events.token_env` and `token_file` are exclusive); a session can still read every file its user can read, and `ProtectProc=invisible` (which hides other users' processes only) is not a boundary between them.
 Run only agents whose output you would let read the controller's state.
 
+- **`controller token-keys`** prints the optional keys of a tokens file entry this binary reads
+  (`names_actors`, `resubmit_actors`), one a line, and does nothing else. The role asks before it
+  renders the file.
 - **`controller check --config FILE`** (ADR-0026 decision 17) loads the configuration, the
   profiles, the catalog of kinds, every profile's two lanes against it, the registers, the prompt
   contracts, the runner and the pool's own settings (`Policy.Validate`), as `serve` would. It opens
-  no database, binds no port and reaches no network. It reads no secret file's contents: the tokens
-  file is checked to be a regular file it may open, and nothing more. Exit 0 when clean, 1 with one
+  no database, binds no port and reaches no network. The tokens file (digests only) is read as
+  `serve` reads it, unknown keys refused; no other secret file's contents are read. Exit 0 when clean, 1 with one
   line per problem, 2 for a usage error or an unreadable file: a file or directory the
   configuration names that is missing or cannot be read is 2, whichever key names it, and one that
   is there but wrong (a directory where a file belongs, content its loader refuses, a mode that is
@@ -1221,7 +1232,7 @@ paths the job names and the profile's systems); the `[reference-facts]` block (o
 `reference_facts_file` is set); the site's contracts; the `[run-budgets]` block (only when the
 profile has `budgets`: the ones it sets, by name, and the wrap-up rule in one sentence); then, each only
 when the profile's `prompt_context` turns it on, `[known-incidents]`, `[deterministic-facts]`,
-`[own-state]` and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
+`[own-state]`, `[memory-purpose]` and `[memory-index]` (`memory_index`, below) and `[prior-cursor]`; then the appendix texts for every lane and for the job's lane.
 It returns the uids of the records it quoted (and which of them rendered in full, and which scored
 the systems bonus), whether a key-ring block was added, the reference facts carried (or why none could
 be), and the sha256 and length of the exact text. A lane
@@ -1236,6 +1247,24 @@ facts command that fails, leaves its block out and never fails a dispatch.
   and free of control characters other than newlines. A missing or invalid file leaves the block out,
   logs one notice and never fails the dispatch, as for a state block; the check fails only when
   `keyring_dir` itself is not a directory.
+- **Memory index** (ADR-0050 decision 6). A profile with `prompt_context.memory_index`
+  (`{profile, digest, ceiling, max_bytes, max_entries}`, the values of its compiled agent profile)
+  always carries `[memory-purpose]` (which says so when there is no index), and `[memory-index]` from
+  `<memory_index_dir>/<profile id, ':' as '-'>.json`, the file `hnx agent memory index render`
+  writes. Every line of it is prefixed with `| `, behind the notice the state blocks use. The file
+  and every directory above it must be owned by root or `memory_index_uid` and writable by no group
+  or other; it must be a plain file within the size bound, naming that profile, digest and ceiling,
+  its `tlp` within that ceiling, its text having its digest and within the caps. Anything else
+  leaves the block out whole; it is never cut, and it also gives way to the prompt's byte bound,
+  after the full runbooks have. The job's record says what was carried (`memory_index_digest`, the
+  file's text; `memory_block_sha256`, the block the session got) or why nothing was
+  (`memory_index_notice`: `no-dir`, `missing`, `untrusted`, `unreadable`, `invalid`, `mismatch`,
+  `label`, `over-cap`, `prompt-bound`), and `memory_index_left_out_total{agent,reason}` counts the
+  second. A ceiling above `clear`, the most a cloud model may be sent, needs `local_only: true`:
+  without it the profile still loads, the log names it, and its prompts carry no index (`label`). The controller does not read compiled
+  profiles, so after a recompile with no `render` it goes on serving the old file under the old
+  block: run `hnx agent memory index render --dispatch` on every recompile; it fails on a block
+  that is not the new profile's.
 - **Contracts.** Three are built in (`prompt.DefaultContracts`): `[evidence-appendix]` (the exact
   query behind every claim a decision could rest on), `[loop-detection]` (stop re-deriving a
   conclusion already reached) and `[required-tool-call]` (a run is done only once it has called its
@@ -1499,13 +1528,35 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   every route but `/health`, `/healthz` and `/admin/backend-health`.
   Off loopback, bearer tokens travel over plain HTTP unless a TLS proxy terminates in front of the
   controller: put one there. Tokens and scopes are the private
-  controller's: `jobs` (one's own jobs), `read` (every caller's job summaries and tool calls, and the
+  controller's: `jobs` (one's own jobs; see "Who a job is for"), `read` (every caller's job summaries and tool calls, and the
   queue summary), `status` (the queue summary only), `metrics`, `stop` (see "Fleet stop"), `admin`; `/health`, `/healthz` and `GET /admin/backend-health` are open, the latter's
   error text for an admin token only. The tokens file is opened without following a link and
   without blocking and checked on the open descriptor: a regular file of at most 1 MiB, decoded
-  strictly (an unknown key is refused), that no one but the controller or root owns or can write,
+  strictly (an unknown key is refused, so a
+  controller from before `names_actors` does not start on a file that has it), that no one but the controller or root owns or can write,
   in a directory the controller or root owns and its group and others cannot write. A route's scope is the scope of the route the
   request reaches (the pattern the mux matches; no route is admin), not of the raw path.
+- **Who a job is for** (ADR-0045 decision 9). Every job records `submitted_by` (the token's
+  caller) and, when the caller names one, `on_behalf_of` (the actor it serves). The actor goes in
+  the `On-Behalf-Of` header, never in the body: one value of 1 to 128 printable ASCII characters
+  with no space or comma, else 400. Only a token whose entry in the tokens file has `names_actors: true`
+  (with the `jobs` or `admin` scope) may send it; any other token is refused (403). A request
+  that names an actor reaches only that actor's runs, whatever the token's scope. A `jobs` token
+  that names none reaches the runs it submitted for no actor, so the broker's token alone does
+  not read what it submitted for someone. `read` and `admin` without the header see every run.
+  Another actor's run answers as an unknown one (404 on read and cancel, `unknown_run` on a
+  resubmit) and is left out of the list. A retry keeps its parent's actor, and an idempotency key
+  is scoped to the submitter and the actor.
+  An entry with `names_actors` may also list `resubmit_actors`: named as the actor, each may
+  resubmit any run the token submitted (the retry of failed jobs, whoever they were for); the new
+  run keeps the parent's actor, and the list gives no read and no cancel.
+  A job for no actor (stored before this, or submitted by a caller that names none) is read by no
+  named actor. Its key still counts for the same submitter's actors: sent again with one, it is
+  answered with that run's id, which that actor cannot then read. A `resubmit_actors` actor may
+  retry it, and the retry has no actor either. A `resubmit_actors` actor learns the agent, the
+  state and the failure class of a run it may retry, from the 422 answers that refuse a retry. With authentication off the header is recorded and filters, but anyone can send it.
+  Known limit: all of a token's actors share its per-caller limits and the one unfinished shadow
+  run per agent (whose 429 tells that some such run exists).
 - **An unauthenticated API binds loopback only.** `NewServer` (`CheckBind`) refuses an address
   whose host is not a loopback IP literal when authentication is off: not `0.0.0.0`, `::`, an empty
   host or a name. The server bounds header reads, reads, writes, idle connections and header size.
@@ -1918,7 +1969,12 @@ only says a budget is spent is not one) and `runtime-budget-is-the-run-deadline`
 `trace(run_id)`, `attempt_traces(run_id)` and `resubmit`, held by
 `every-attempt-shares-the-run-trace` and `resubmit-gets-a-new-linked-trace`.
 
-The `orchestrator` adapter declares `priority` and `fleet-stop`, `budgets` and `trace` when its
+One more (contract 1.3) adds three MUST checks. `auth`: `as_caller(token, actor=...)`, held by
+`no-token-is-refused`, `read-token-cannot-drain-or-reload` and
+`jobs-token-sees-only-its-actors-runs`.
+
+The `orchestrator` adapter declares `auth` when given a `read` token and a `jobs` token that may
+name actors, `priority` and `fleet-stop`, `budgets` and `trace` when its
 harness configures what they need (a stand-in usage route and the session's `traceparent`), and
 none of the others. The job API takes a
 priority from 1 to 100 and admits the lowest number first, then submit order. The adapter sends

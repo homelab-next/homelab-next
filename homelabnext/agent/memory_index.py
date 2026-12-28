@@ -11,8 +11,9 @@ for the controller to be tested against.
 
 Nothing here happens for a profile without ``memory_index``.
 
-``hnx agent memory index render`` writes the files (what a deploy runs); ``check`` checks the
-ownership and mode of a file or directory and everything above it.
+``hnx agent memory index render`` writes the files (what a deploy runs) and holds each dispatch
+profile's ``prompt_context.memory_index`` block to the compiled profile; ``block`` prints that
+block; ``check`` checks the ownership and mode of a file or directory and everything above it.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext import _yaml, tlp
+from homelabnext.modules.rules import CLOUD_CEILING
 from homelabnext.state import StateLockBusy, atomic_write_text
 from homelabnext.state.store import directory_lock
 
@@ -75,6 +77,54 @@ def _quoted(value: str) -> str:
 
 def _size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def dispatch_block(profile: VerifiedProfile) -> dict[str, Any] | None:
+    """What a dispatch profile states under ``prompt_context.memory_index`` for ``profile``: the
+    controller leaves out an index file that names anything else."""
+    block = profile.get("memory_index")
+    if not block:
+        return None
+    return {
+        "profile": profile["id"],
+        "digest": profile["digest"],
+        "ceiling": str(read_ceiling(profile)),
+        "max_bytes": int(block["max_bytes"]),
+        "max_entries": int(block["max_entries"]),
+    }
+
+
+def dispatch_problems(
+    paths: Iterable[str | Path], profiles: Mapping[str, VerifiedProfile]
+) -> list[str]:
+    """Why the dispatch profiles at ``paths`` would not carry the index of ``profiles`` (by id):
+    a ``memory_index`` block that is not :func:`dispatch_block`'s, names none of them, or has a
+    ceiling above :data:`~homelabnext.modules.rules.CLOUD_CEILING` without ``local_only``."""
+    problems = []
+    for path in paths:
+        try:
+            doc = _yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+            stated = (doc.get("prompt_context") or {}).get("memory_index")
+        except Exception as exc:  # unreadable or not a profile: not checked is not right
+            problems.append(f"{path}: not read: {type(exc).__name__}")
+            continue
+        if not isinstance(stated, Mapping):
+            problems.append(f"{path}: has no prompt_context.memory_index")
+            continue
+        profile = profiles.get(str(stated.get("profile")))
+        want = profile and dispatch_block(profile)
+        if not want:
+            problems.append(f"{path}: memory_index names no rendered profile with memory_index")
+            continue
+        wrong = sorted(k for k in {*want, *stated} if stated.get(k) != want.get(k))
+        if wrong:
+            problems.append(
+                f"{path}: memory_index {', '.join(wrong)} differ from {want['profile']} "
+                "(`hnx agent memory index block` prints it)"
+            )
+        if want["ceiling"] != str(CLOUD_CEILING) and doc.get("local_only") is not True:
+            problems.append(f"{path}: ceiling {want['ceiling']} needs local_only: true")
+    return problems
 
 
 def render(store: MemoryStore, profile: VerifiedProfile) -> dict[str, Any] | None:
@@ -328,6 +378,13 @@ def main(argv: list[str]) -> int:
     r.add_argument("--profile", action="append", required=True, help="a compiled profile")
     for name in ("--policy", "--lock", "--state", "--deny", "--out"):
         r.add_argument(name, required=True)
+    g = r.add_mutually_exclusive_group(required=True)
+    g.add_argument("--dispatch", action="append", default=[],
+                   help="a dispatch profile whose memory_index block must be a rendered profile's")  # fmt: skip
+    g.add_argument("--no-dispatch", action="store_true", help="no dispatch profile carries one")
+    b = sub.add_parser("block", help="print the dispatch profile's memory_index block")
+    for name in ("--profile", "--policy", "--lock"):
+        b.add_argument(name, required=True)
     c = sub.add_parser("check", help="check ownership and modes, up to the root directory")
     c.add_argument("paths", nargs="+")
     c.add_argument("--owner", help="the platform's memory user (default: the caller)")
@@ -338,10 +395,25 @@ def main(argv: list[str]) -> int:
             for problem in problems:
                 print(f"hnx agent memory index check: {problem}", file=sys.stderr)
             return 1 if problems else 0
+        if args.cmd == "block":
+            return _block_command(args)
         return _render_command(args)
     except (AgentError, OSError, ValueError) as exc:
         print(f"hnx agent memory index {args.cmd}: {exc}", file=sys.stderr)
         return 1
+
+
+def _block_command(args: argparse.Namespace) -> int:
+    from .cli import _lock, _policy
+
+    profile = load_verified_profile(args.profile, _policy(args.policy), _lock(args.lock))
+    block = dispatch_block(profile)
+    if block is None:
+        raise AgentError(f"{profile['id']} has no memory_index")
+    print("prompt_context:\n  memory_index:")
+    for key, value in block.items():
+        print(f"    {key}: {json.dumps(value)}")
+    return 0
 
 
 def _render_command(args: argparse.Namespace) -> int:
@@ -351,11 +423,13 @@ def _render_command(args: argparse.Namespace) -> int:
     store = MemoryStore(FileBackend(args.state, deny_path=args.deny, quarantine=False))
     files = IndexFiles(args.out, store)
     failed = []
+    rendered: dict[str, VerifiedProfile] = {}
     for path in args.profile:
         profile = None
         try:
             policy, lock = _policy(args.policy), _lock(args.lock)
             profile = load_verified_profile(path, policy, lock)
+            rendered[profile["id"]] = profile
             written = files.renew(profile)
         except Exception as exc:  # named below; the others are still rendered
             failed.append(path)
@@ -369,7 +443,10 @@ def _render_command(args: argparse.Namespace) -> int:
             print(f"{profile['id']}: {written}")
     if failed:
         print(f"hnx agent memory index render: failed: {', '.join(failed)}", file=sys.stderr)
-    return 1 if failed else 0
+    stale = dispatch_problems(args.dispatch, rendered)
+    for problem in stale:
+        print(f"hnx agent memory index render: {problem}", file=sys.stderr)
+    return 1 if failed or stale else 0
 
 
 def _remove_named(files: IndexFiles, path: str) -> None:

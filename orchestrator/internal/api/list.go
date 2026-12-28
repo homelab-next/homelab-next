@@ -86,13 +86,9 @@ func handleListJobs(s *store.Store, loaded func(string) (string, string)) http.H
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		f := store.ListFilter{State: store.State(q.Get("state")), AgentKey: q.Get("agent"), Limit: DefaultListLimit}
-		owner, restricted, allowed := listOwnerFilter(r.Context())
-		if !allowed {
+		if !listFilter(r.Context(), &f) {
 			http.Error(w, "no caller", http.StatusForbidden)
 			return
-		}
-		if restricted {
-			f.SubmittedBy = owner
 		}
 		if f.State != "" && !store.ValidState(f.State) {
 			http.Error(w, "unknown state "+strconv.Quote(string(f.State)), http.StatusBadRequest)

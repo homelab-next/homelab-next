@@ -84,9 +84,22 @@ def test_an_imported_note_is_counted_apart(tmp_path, capsys):
         doc["files"][path] = doc["files"][path].replace(
             "rollback: none\n", "rollback: none\nimported: {from: old}\n"
         )
+        doc["files"][SIDECAR] = '{"channel": "import", "decided_by": "legacy:old"}'
 
     code, out = run(tmp_path, capsys, "decisions", change)
     assert code == 100 and "no decision to judge (1 imported)" in out.err
+
+
+def test_an_imported_note_decided_on_the_command_line_since_is_judged(tmp_path, capsys):
+    def change(doc):
+        path = SIDECAR.removesuffix(".decision.json")
+        doc["files"][path] = doc["files"][path].replace(
+            "rollback: none\n", "rollback: none\nimported: {from: old}\n"
+        )
+        doc["files"][SIDECAR] = '{"channel": "cli", "decided_by": "someone"}'
+
+    code, out = run(tmp_path, capsys, "decisions", change)
+    assert code == 1 and "command line" in out.out + out.err
 
 
 def test_a_tree_with_nothing_decided_is_not_measured(tmp_path, capsys):

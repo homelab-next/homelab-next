@@ -26,7 +26,7 @@ SUITE = Suite(
     "cases",
     "alerts, dismissal with a reason, promotion to cases, notes and the status machine",
     "conformance.protocols.cases:CaseStore",
-    version="1.1.1",
+    version="1.1.3",
 )
 
 

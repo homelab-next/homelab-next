@@ -41,7 +41,7 @@ from homelabnext.conform.runner import claimed_checks
 from homelabnext.conform.target import load_target, make_factory
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
-from tests.conform.controller_rig import controller_binary, live_controller
+from tests.conform.controller_rig import controller_binary, harness, live_controller
 from tests.modules.play_vars import without_footprint
 
 __all__ = ["controller_binary"]  # the session fixture, imported for its test
@@ -299,6 +299,8 @@ def test_the_suite_passes_through_the_modules_target_on_the_repositorys_controll
         monkeypatch.setenv("HNX_ENDPOINT_ORCHESTRATION", live._url)  # the live subject's own URL
         monkeypatch.setenv("HNX_ORCHESTRATION_PROFILES_DIR", str(tmp_path / "work" / "profiles"))
         monkeypatch.setenv("HNX_ORCHESTRATION_TOKEN", live._token())
+        for name, env in harness.AUTH_ENVS.items():
+            monkeypatch.setenv(env, harness.derived_token(tmp_path / "work", name))
         binding = dataclasses.replace(binding, config=config)
         make_subject = make_factory(binding, root=ROOT)
 

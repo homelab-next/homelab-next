@@ -15,7 +15,7 @@ generated_by: hnx docs capabilities generate
 **Validated proposals in one agent lane; operator-only approve/deny/complete moves.**
 
 - Contract: [`conformance.protocols.records`](../../conformance/protocols/records.py) (`conformance.protocols.records:RecordsTarget`)
-- Conformance suite: [`conformance.suites.records`](../../conformance/suites/records.py) (19 checks: 18 MUST, 1 SHOULD)
+- Conformance suite: [`conformance.suites.records`](../../conformance/suites/records.py) (77 checks: 76 MUST, 1 SHOULD)
 - Index: [all capabilities](README.md) ([[capabilities/README|all capabilities]]) · [Conformance harness](../conformance.md) ([[conformance]]) · [Swap procedure](../swap.md) ([[swap]])
 
 ## Contract versions
@@ -26,6 +26,7 @@ From the lock, `conformance/versions/records.json`.
 |---|---|---|---|
 | 1.0 | live |  |  |
 | 1.1 | live |  |  |
+| 1.2 | live |  |  |
 
 ## What it does
 
@@ -50,6 +51,21 @@ file taken by check-then-create), one inside the server behind a remote adapter,
 it does not trace.  This clause is the contract either way.  Subject = `RecordsTarget`, which the fake builds from `homelabnext.records` over a
 temporary directory.
 
+**The lifecycle (contract 1.2, ADR-0044), `RecordsLifecycleTarget`, feature
+`lifecycle`.** The whole tree (findings, tasks, holds, recalls, the deconfliction ledger),
+its events, the person's decisions and the refusals.  A provider of `RecordsTarget` alone
+claims the contract: the lifecycle checks are reported as skipped, "target does not declare
+feature(s) lifecycle".  A refusal raises an exception whose `reason` is the refusal's code
+(as `conformance.protocols.broker.BrokerError` carries it).  The subject is configured with:
+
+- the agents `profile:triage` (addressed by recalls, TLP ceiling red), `profile:scribe` (a
+  grader of the ledger, not addressed, ceiling amber) and `profile:controller` (reads every
+  part of a recall);
+- the people `sso:operator-one` and `sso:operator-two`, and an allowlisted approver that is
+  an agent, `sso:robot`;
+- the actions `service.restart` (execute, needs an approval and an approved record) and
+  `exercise.run` (the same, and needs an active ledger entry for its `host`).
+
 **ADR-0040 decision 6 (leave-the-product export).** `RecordsPortability` (contract 1.1,
 optional, feature `portable`), `markdown-tree` format.
 
@@ -66,6 +82,20 @@ Every operation of the contract. A subject (an adapter's object) implements the 
 | `RecordsTarget.approve` | 1.0 |  |
 | `RecordsTarget.deny` | 1.0 |  |
 | `RecordsTarget.complete` | 1.0 |  |
+| `RecordsLifecycleTarget.act` | 1.2 |  |
+| `RecordsLifecycleTarget.submit` | 1.2 |  |
+| `RecordsLifecycleTarget.approve_request` | 1.2 |  |
+| `RecordsLifecycleTarget.run` | 1.2 |  |
+| `RecordsLifecycleTarget.person` | 1.2 |  |
+| `RecordsLifecycleTarget.now` | 1.2 |  |
+| `RecordsLifecycleTarget.tick` | 1.2 |  |
+| `RecordsLifecycleTarget.propose` | 1.2 |  |
+| `RecordsLifecycleTarget.completion_request` | 1.2 |  |
+| `RecordsLifecycleTarget.list` | 1.2 |  |
+| `RecordsLifecycleTarget.read` | 1.2 |  |
+| `RecordsLifecycleTarget.approve` | 1.2 |  |
+| `RecordsLifecycleTarget.deny` | 1.2 |  |
+| `RecordsLifecycleTarget.complete` | 1.2 |  |
 | `RecordsPortability.export` | 1.1 |  |
 | `RecordsPortability.import_` | 1.1 |  |
 
@@ -176,6 +206,238 @@ def complete(name: str) -> None
 
 **Returns:** `None`
 
+### `RecordsLifecycleTarget` (Protocol)
+
+Defined in [`conformance.protocols.records`](../../conformance/protocols/records.py).
+
+#### `RecordsLifecycleTarget.act`
+
+```python
+def act(actor: str, action: str, params: Mapping[str, Any] | None = None) -> Any
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `actor` | `str` | required | positional or keyword |
+| `action` | `str` | required | positional or keyword |
+| `params` | `Mapping[str, Any] \| None` | `None` | positional or keyword |
+
+**Returns:** `Any`
+
+The agent `actor` does a records action (`finding.file`, `task.update`,
+`records.read`, `recall.ack`, ...) and gets its result.
+
+#### `RecordsLifecycleTarget.submit`
+
+```python
+def submit(
+    actor: str,
+    action: str,
+    params: Mapping[str, Any],
+    *,
+    target: str,
+    related: str | None = None,
+) -> str
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `actor` | `str` | required | positional or keyword |
+| `action` | `str` | required | positional or keyword |
+| `params` | `Mapping[str, Any]` | required | positional or keyword |
+| `target` | `str` | required | keyword-only |
+| `related` | `str \| None` | `None` | keyword-only |
+
+**Returns:** `str`
+
+File a request of a gated action, naming the approved record it carries out.
+
+#### `RecordsLifecycleTarget.approve_request`
+
+```python
+def approve_request(request_id: str, approver: str) -> None
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `request_id` | `str` | required | positional or keyword |
+| `approver` | `str` | required | positional or keyword |
+
+**Returns:** `None`
+
+#### `RecordsLifecycleTarget.run`
+
+```python
+def run(actor: str, request_id: str) -> Any
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `actor` | `str` | required | positional or keyword |
+| `request_id` | `str` | required | positional or keyword |
+
+**Returns:** `Any`
+
+Run an approved request: what a hold, a record or the ledger refuses, refuses here.
+
+#### `RecordsLifecycleTarget.person`
+
+```python
+def person(approver: str, op: str, fields: Mapping[str, Any]) -> Mapping[str, Any]
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `approver` | `str` | required | positional or keyword |
+| `op` | `str` | required | positional or keyword |
+| `fields` | `Mapping[str, Any]` | required | positional or keyword |
+
+**Returns:** `Mapping[str, Any]`
+
+A person's operation: `records-pending`, `records-decide`, `hold-place`,
+`hold-release`, `recall-raise`, `recall-resolve`.
+
+#### `RecordsLifecycleTarget.now`
+
+```python
+def now() -> datetime
+```
+
+**Returns:** `datetime`
+
+The time the store judges by now (UTC); a scenario dates what it files from it.
+
+#### `RecordsLifecycleTarget.tick`
+
+```python
+def tick(seconds: float) -> None
+```
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `seconds` | `float` | required | positional or keyword |
+
+**Returns:** `None`
+
+Test hook (`clock-control`): move the clock the store judges time by.
+
+#### `RecordsLifecycleTarget.propose`
+
+```python
+def propose(note: Mapping[str, Any], body: str = '') -> str
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `note` | `Mapping[str, Any]` | required | positional or keyword |
+| `body` | `str` | `''` | positional or keyword |
+
+**Returns:** `str`
+
+Agent side.  Returns the note name.  Raises ValueError (naming the field) when the
+note is invalid, FileExistsError when the name is taken in any lane, PermissionError for
+a lane violation.
+
+**Raises:** `ValueError`, `FileExistsError`, `PermissionError`
+
+#### `RecordsLifecycleTarget.completion_request`
+
+```python
+def completion_request(related: Sequence[str], body: str, *, agent: str) -> str
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `related` | `Sequence[str]` | required | positional or keyword |
+| `body` | `str` | required | positional or keyword |
+| `agent` | `str` | required | keyword-only |
+
+**Returns:** `str`
+
+#### `RecordsLifecycleTarget.list`
+
+```python
+def list(lane: str) -> Sequence[str]
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `lane` | `str` | required | positional or keyword |
+
+**Returns:** `Sequence[str]`
+
+#### `RecordsLifecycleTarget.read`
+
+```python
+def read(lane: str, name: str) -> tuple[Mapping[str, Any], str]
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `lane` | `str` | required | positional or keyword |
+| `name` | `str` | required | positional or keyword |
+
+**Returns:** `tuple[Mapping[str, Any], str]`
+
+#### `RecordsLifecycleTarget.approve`
+
+```python
+def approve(name: str) -> None
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `name` | `str` | required | positional or keyword |
+
+**Returns:** `None`
+
+Inbox -> approved, atomically.  FileNotFoundError when `name` is not in the inbox.
+
+**Raises:** `FileNotFoundError`
+
+#### `RecordsLifecycleTarget.deny`
+
+```python
+def deny(name: str, reason: str | None = None) -> None
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `name` | `str` | required | positional or keyword |
+| `reason` | `str \| None` | `None` | positional or keyword |
+
+**Returns:** `None`
+
+Inbox -> denied, atomically.  FileNotFoundError when `name` is not in the inbox.
+
+**Raises:** `FileNotFoundError`
+
+#### `RecordsLifecycleTarget.complete`
+
+```python
+def complete(name: str) -> None
+```
+
+Inherited from `RecordsTarget`.
+
+| Parameter | Type | Default | Passing |
+|---|---|---|---|
+| `name` | `str` | required | positional or keyword |
+
+**Returns:** `None`
+
 ### `RecordsPortability` (Protocol)
 
 Defined in [`conformance.protocols.records`](../../conformance/protocols/records.py).
@@ -242,6 +504,7 @@ Schemas the contract's own code loads (found in the source, not curated):
 
 | Schema | Loaded by |
 |---|---|
+| [`schemas/broker/approval.schema.json`](../../schemas/broker/approval.schema.json) | `homelabnext.broker` |
 | [`schemas/records/note.schema.json`](../../schemas/records/note.schema.json) | `homelabnext.records.notes` |
 
 ## Behavioural contract
@@ -269,12 +532,72 @@ What `hnx conform run` proves. A MUST failure fails the capability; a SHOULD fai
 | `import-twice-adds-nothing` | MUST | 1.1 |  | importing one export a second time changes nothing | `portable` |
 | `import-refuses-a-changed-export` | MUST | 1.1 |  | an export with a changed or an added file is refused and nothing changes | `portable` |
 | `import-refuses-another-slots-manifest` | MUST | 1.1 |  | an export whose manifest names another slot is refused and nothing changes | `portable` |
+| `vault-propose-then-decide` | MUST | 1.2 |  | an agent files, a person decides, the state says so | `lifecycle` |
+| `vault-one-completion-closes-many` | MUST | 1.2 |  | one completion request closes every item it names | `lifecycle` |
+| `vault-tasks-are-updated-and-closed` | MUST | 1.2 |  | a task is filed, updated by its addressee, closed | `lifecycle` |
+| `vault-a-task-past-its-time-reads-expired` | MUST | 1.2 |  | expiry is derived, never written | `lifecycle`, `clock-control` |
+| `vault-a-hold-stops-an-approved-item` | MUST | 1.2 |  | a hold placed after the approval still stops it | `lifecycle` |
+| `vault-each-finding-is-one-note` | MUST | 1.2 |  | a finding is a note of findings/, validated | `lifecycle` |
+| `vault-the-ledger-is-checked-and-closed` | MUST | 1.2 |  | an entry matches in its window and is closed | `lifecycle` |
+| `vault-a-window-that-ran-out-is-not-closed` | MUST | 1.2 |  | an unclosed entry reads overdue | `lifecycle`, `clock-control` |
+| `vault-a-recall-is-acked-per-agent` | MUST | 1.2 |  | each addressed agent reads its part and acks once | `lifecycle` |
+| `vault-the-name-says-who-asked` | MUST | 1.2 |  | the requester is the caller, in the note and its name | `lifecycle` |
+| `refuses-an-imported-block` | MUST | 1.2 |  | only the importer says a note was imported | `lifecycle` |
+| `refuses-another-identity` | MUST | 1.2 |  | an agent cannot file as another | `lifecycle` |
+| `refuses-a-second-note-of-one-name` | MUST | 1.2 |  | a note is created once | `lifecycle` |
+| `refuses-a-task-for-nobody` | MUST | 1.2 |  | a task names an agent that exists | `lifecycle` |
+| `refuses-an-untasked-blind-entry` | MUST | 1.2 |  | a blind test is tasked, not self-declared | `lifecycle` |
+| `refuses-a-hold-on-nothing` | MUST | 1.2 |  | a hold names something that exists | `lifecycle` |
+| `refuses-an-agent-hold-on-anothers-record` | MUST | 1.2 |  | an agent holds only what is its own | `lifecycle` |
+| `refuses-a-spent-hold` | MUST | 1.2 |  | a hold that could stop nothing is not filed | `lifecycle` |
+| `refuses-a-persons-hold-on-an-exempt-stop` | MUST | 1.2 |  | a stop is never held | `lifecycle` |
+| `refuses-a-persons-hold-on-nothing` | MUST | 1.2 |  | what a person holds exists | `lifecycle` |
+| `refuses-a-persons-hold-on-a-request-that-ran` | MUST | 1.2 |  | a spent hold is not filed | `lifecycle` |
+| `refuses-a-persons-hold-on-a-record-that-ended` | MUST | 1.2 |  | a hold that could stop nothing | `lifecycle` |
+| `refuses-an-event-from-a-stranger` | MUST | 1.2 |  | only a note's parties write its events | `lifecycle` |
+| `refuses-an-event-of-another-action` | MUST | 1.2 |  | an action writes only its own kind of event | `lifecycle` |
+| `refuses-a-stale-close` | MUST | 1.2 |  | a close names the revision it saw | `lifecycle` |
+| `refuses-a-second-close` | MUST | 1.2 |  | a record is closed once | `lifecycle` |
+| `refuses-an-agents-decision` | MUST | 1.2 |  | no event an agent writes is a decision | `lifecycle` |
+| `refuses-an-agent-releasing-a-persons-hold` | MUST | 1.2 |  | a person's hold is a person's to release | `lifecycle` |
+| `refuses-a-strangers-ledger-close` | MUST | 1.2 |  | only the author or a person closes an entry | `lifecycle` |
+| `refuses-a-release-of-no-hold` | MUST | 1.2 |  | what a person ends exists | `lifecycle` |
+| `refuses-a-second-release` | MUST | 1.2 |  | a hold that is over is not released again | `lifecycle` |
+| `refuses-a-run-with-no-record` | MUST | 1.2 |  | a live action names the record it carries out | `lifecycle` |
+| `refuses-a-run-of-a-record-not-approved` | MUST | 1.2 |  | an approval of nothing runs nothing | `lifecycle` |
+| `refuses-a-run-while-the-action-is-held` | MUST | 1.2 |  | a hold on an action stops it | `lifecycle` |
+| `refuses-an-emulation-with-no-entry` | MUST | 1.2 |  | no entry, no activity | `lifecycle` |
+| `refuses-an-unlisted-approver` | MUST | 1.2 |  | only the allowlist decides | `lifecycle` |
+| `refuses-an-agent-decider` | MUST | 1.2 |  | no agent decides a record | `lifecycle` |
+| `refuses-self-approval` | MUST | 1.2 |  | nobody decides their own note | `lifecycle` |
+| `refuses-a-changed-digest` | MUST | 1.2 |  | a person decides what was shown | `lifecycle` |
+| `refuses-a-decision-above-the-ceiling` | MUST | 1.2 |  | a person decides only what they may read | `lifecycle` |
+| `refuses-a-look-at-no-note` | MUST | 1.2 |  | a person is shown only what is in the inbox | `lifecycle` |
+| `refuses-a-decision-on-no-note` | MUST | 1.2 |  | a person decides only what is in the inbox | `lifecycle` |
+| `refuses-a-second-decision` | MUST | 1.2 |  | a decision is final | `lifecycle` |
+| `refuses-the-wrong-decision-for-the-type` | MUST | 1.2 |  | a proposal is not completed by itself | `lifecycle` |
+| `refuses-a-completion-with-an-item-not-approved` | MUST | 1.2 |  | a completion names approved items | `lifecycle` |
+| `refuses-a-second-completion-of-one-item` | MUST | 1.2 |  | an item is completed once | `lifecycle` |
+| `refuses-a-note-another-decider-applies` | MUST | 1.2 |  | a register change is applied elsewhere | `lifecycle` |
+| `refuses-a-finding-before-the-ack` | MUST | 1.2 |  | an addressed agent acks first | `lifecycle` |
+| `refuses-a-finding-that-names-no-recall` | MUST | 1.2 |  | a finding names the active recall | `lifecycle` |
+| `refuses-an-ack-of-no-recall` | MUST | 1.2 |  | only an active recall is acked | `lifecycle` |
+| `refuses-an-ack-from-an-agent-not-addressed` | MUST | 1.2 |  | only an addressed agent acks | `lifecycle` |
+| `refuses-a-second-ack` | MUST | 1.2 |  | one ack per agent per recall | `lifecycle`, `clock-control` |
+| `refuses-a-recall-view-not-granted` | MUST | 1.2 |  | an agent not addressed reads no parts | `lifecycle` |
+| `hides-what-is-above-the-ceiling` | MUST | 1.2 |  | a read stays under the reader's TLP ceiling | `lifecycle` |
+| `hides-a-recall-from-an-agent-not-addressed` | MUST | 1.2 |  | its title and name are not told | `lifecycle` |
+| `hides-a-blind-entry` | MUST | 1.2 |  | nobody but its author and the graders sees an open blind entry | `lifecycle` |
+| `export-keeps-every-event` | MUST | 1.2 |  | an export and import keep every event, byte for byte | `lifecycle`, `portable` |
+| `import-refuses-a-lost-doubled-or-reordered-event` | MUST | 1.2 |  | a sidecar that is missing, doubled or out of order is refused, not skipped | `lifecycle`, `portable` |
 
 ### Features an adapter may declare
 
 | Feature | Kind | Checks that need it |
 |---|---|---|
-| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest` |
+| `clock-control` | test hook (a MUST check needing it is `untested` without it) | `vault-a-task-past-its-time-reads-expired`, `vault-a-window-that-ran-out-is-not-closed`, `refuses-a-second-ack` |
+| `lifecycle` | product feature (checks skip without it) | `vault-propose-then-decide`, `vault-one-completion-closes-many`, `vault-tasks-are-updated-and-closed`, `vault-a-task-past-its-time-reads-expired`, `vault-a-hold-stops-an-approved-item`, `vault-each-finding-is-one-note`, `vault-the-ledger-is-checked-and-closed`, `vault-a-window-that-ran-out-is-not-closed`, `vault-a-recall-is-acked-per-agent`, `vault-the-name-says-who-asked`, `refuses-an-imported-block`, `refuses-another-identity`, `refuses-a-second-note-of-one-name`, `refuses-a-task-for-nobody`, `refuses-an-untasked-blind-entry`, `refuses-a-hold-on-nothing`, `refuses-an-agent-hold-on-anothers-record`, `refuses-a-spent-hold`, `refuses-a-persons-hold-on-an-exempt-stop`, `refuses-a-persons-hold-on-nothing`, `refuses-a-persons-hold-on-a-request-that-ran`, `refuses-a-persons-hold-on-a-record-that-ended`, `refuses-an-event-from-a-stranger`, `refuses-an-event-of-another-action`, `refuses-a-stale-close`, `refuses-a-second-close`, `refuses-an-agents-decision`, `refuses-an-agent-releasing-a-persons-hold`, `refuses-a-strangers-ledger-close`, `refuses-a-release-of-no-hold`, `refuses-a-second-release`, `refuses-a-run-with-no-record`, `refuses-a-run-of-a-record-not-approved`, `refuses-a-run-while-the-action-is-held`, `refuses-an-emulation-with-no-entry`, `refuses-an-unlisted-approver`, `refuses-an-agent-decider`, `refuses-self-approval`, `refuses-a-changed-digest`, `refuses-a-decision-above-the-ceiling`, `refuses-a-look-at-no-note`, `refuses-a-decision-on-no-note`, `refuses-a-second-decision`, `refuses-the-wrong-decision-for-the-type`, `refuses-a-completion-with-an-item-not-approved`, `refuses-a-second-completion-of-one-item`, `refuses-a-note-another-decider-applies`, `refuses-a-finding-before-the-ack`, `refuses-a-finding-that-names-no-recall`, `refuses-an-ack-of-no-recall`, `refuses-an-ack-from-an-agent-not-addressed`, `refuses-a-second-ack`, `refuses-a-recall-view-not-granted`, `hides-what-is-above-the-ceiling`, `hides-a-recall-from-an-agent-not-addressed`, `hides-a-blind-entry`, `export-keeps-every-event`, `import-refuses-a-lost-doubled-or-reordered-event` |
+| `portable` | product feature (checks skip without it) | `import-restores-every-record`, `import-restores-into-a-second-store`, `import-twice-adds-nothing`, `import-refuses-a-changed-export`, `import-refuses-another-slots-manifest`, `export-keeps-every-event`, `import-refuses-a-lost-doubled-or-reordered-event` |
 
 ### Defects the suite is proven to catch
 
@@ -282,12 +605,15 @@ Each is a deliberately broken fake (`hnx conform run records --target broken:<mu
 
 | Mutant | Must fail | Defect |
 |---|---|---|
+| `anyone-decides` | `refuses-an-unlisted-approver` | the allowlist is not looked at |
 | `approve-overturns-denial` | `decisions-are-final` | approve accepts a denied note and moves it to approved |
 | `completes-denied-notes` | `completion-only-of-approved-notes` | a completion request may name a denied note |
 | `completes-inbox-notes` | `completion-only-of-approved-notes` | a completion request for a note still in the inbox approves it on the agent path |
 | `decide-follows-traversal` | `decide-unknown-note-rejected` | deny/complete join the name onto the lane without refusing '../' |
 | `deny-withdraws-approval` | `decisions-are-final` | deny accepts an approved note and moves it to denied |
+| `export-forgets-events` | `export-keeps-every-event` | the sidecars are left behind |
 | `export-loses-a-record` | `import-restores-every-record` | the export leaves one note out |
+| `holds-stop-nothing` | `vault-a-hold-stops-an-approved-item` | a held item runs |
 | `import-before-refusing` | `import-refuses-a-changed-export` | data is written before the refusal |
 | `import-changes-ids` | `import-restores-every-record` | imported notes get new names |
 | `import-doubles` | `import-twice-adds-nothing` | an import keeps what was there beside the copy it brings |
@@ -295,7 +621,9 @@ Each is a deliberately broken fake (`hnx conform run records --target broken:<mu
 | `import-from-memory` | `import-restores-into-a-second-store` | the export is never read back |
 | `import-ignores-the-slot` | `import-refuses-another-slots-manifest` | another slot's export is taken |
 | `import-keeps-held-records` | `import-restores-every-record` | records already held win over the export's |
+| `import-trusts-events` | `import-refuses-a-lost-doubled-or-reordered-event` | a harmed sidecar is taken |
 | `namesake-overwrites-decision` | `propose-never-overwrites` | a name is checked against the inbox only, so a namesake of an approved note replaces it |
+| `no-ack-gate` | `refuses-a-finding-before-the-ack` | a finding is taken before the ack |
 | `overwrites-existing-note` | `propose-never-overwrites` | a repeated proposal silently replaces the first |
 | `partial-completion` | `completion-only-of-approved-notes` | complete() moves notes one by one and stops halfway on a missing one |
 | `read-follows-traversal` | `unknown-lane-rejected` | read() joins the name onto the lane without refusing '../' |
@@ -304,13 +632,21 @@ Each is a deliberately broken fake (`hnx conform run records --target broken:<mu
 
 ### Built-in fake
 
-`PortableRecordsTarget` in [`conformance.fakes.portable`](../../conformance/fakes/portable.py): `hnx conform run records` (the default target `fake`) runs the suite against it.
+`LifecycleRecordsTarget` in [`conformance.fakes.records_lifecycle`](../../conformance/fakes/records_lifecycle.py): `hnx conform run records` (the default target `fake`) runs the suite against it.
 
-> Records fake with `markdown-tree` export/import: a byte-for-byte copy of the lane layout (`inbox/`, `decided/approved/`, `decided/denied/`, `decided/completed/`) plus the manifest.
+> The `records` fake at 1.2: the lanes, the export and the lifecycle over one tree.
 
 ### Real-product adapters
 
 None yet in this repository. See [Integrating a new product](#integrating-a-new-product).
+
+### Other targets in the repository
+
+Stand-ins wired through target files (fakes or adapters over a local test double).
+
+| Target file | Adapter | What it is |
+|---|---|---|
+| [`conformance/targets/broker-reference.yml`](../../conformance/targets/broker-reference.yml) | [`conformance.fakes.records_lifecycle:make`](../../conformance/fakes/records_lifecycle.py) | The lifecycle half of the `records` fake (contract 1.2, ADR-0044): the reference broker over the fake's own records tree, configured with the suite's fixture from the example broker. |
 
 ### Registry services
 
@@ -330,7 +666,7 @@ No service in `examples/services.yml` declares `capability: records`.
    def make(**config) -> RecordsTarget: ...
    ```
 
-3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
+3. **Describe the target** (YAML; `features` lists only what the product really offers; the test hooks `clock-control` are for fakes; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
    ```yaml
    name: my-target
@@ -339,6 +675,7 @@ No service in `examples/services.yml` declares `capability: records`.
        adapter: my_adapters.my_product:make
        config: {}
        features:
+       - lifecycle
        - portable
    ```
 
@@ -351,4 +688,4 @@ No service in `examples/services.yml` declares `capability: records`.
    hnx conform run records --target path/to/my-target.yml --strict   # SHOULD checks too
    ```
 
-   Every MUST check (18) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.
+   Every MUST check (76) has to pass. Then follow the [swap procedure](../swap.md) ([[swap]]) to replace the incumbent.

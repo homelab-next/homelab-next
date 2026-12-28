@@ -2264,6 +2264,45 @@ def test_the_submit_handler_refuses_params_without_a_key(tmp_path):
     assert got.returncode == 1 and b"no idempotency_key" in got.stderr
 
 
+@pytest.mark.parametrize(
+    ("actor", "exit_code", "sent"),
+    [
+        ("profile:analyst", 0, "On-Behalf-Of: profile:analyst\n"),
+        (None, 0, ""),  # no broker: no actor to name
+        ("alpha\nX-Injected: 1", 1, None),
+        ("two words", 1, None),
+        ("alpha,beta", 1, None),
+    ],
+)
+def test_the_submit_handler_names_the_brokers_actor(tmp_path, actor, exit_code, sent):
+    import os
+    import subprocess
+
+    fake = tmp_path / "bin" / "curl"
+    fake.parent.mkdir()
+    fake.write_text(
+        "#!/bin/sh\ncat >/dev/null\n"
+        f'for a in "$@"; do case $a in @-) ;; @*) cat "${{a#@}}" > "{tmp_path}/hdrs";; esac; done\n'
+        "printf '%s\\n%s' '{}' 201\n"
+    )
+    fake.chmod(0o755)
+    env = {
+        "PATH": f"{fake.parent}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        "ORCHESTRATOR_JOBS_URL": "https://controller.example.invalid/jobs",
+        "ORCHESTRATOR_JOBS_TOKEN": TOKEN,
+        "TMPDIR": str(tmp_path),
+    }
+    if actor is not None:
+        env["HNX_BROKER_ACTOR"] = actor
+    params = b'{"agent_key": "x", "idempotency_key": "k-1", "priority": 40}'
+    got = subprocess.run(["/bin/sh", str(HANDLER)], input=params, env=env, capture_output=True)
+    assert got.returncode == exit_code, got.stderr
+    if sent is None:
+        assert not (tmp_path / "hdrs").exists()  # nothing was posted
+    else:
+        assert (tmp_path / "hdrs").read_text() == f"Authorization: Bearer {TOKEN}\n{sent}"
+
+
 @pytest.mark.parametrize("token", [None, "", "fake-token\r\nX-Injected: 1"])
 def test_the_submit_handler_needs_one_token_and_declares_it(token):
     import subprocess

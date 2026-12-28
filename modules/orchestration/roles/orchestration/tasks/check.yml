@@ -38,6 +38,23 @@
   when: not ansible_check_mode
   tags: [upgrade]
 
+- name: Write the controller's token digests (the ones it accepted)
+  ansible.builtin.template:
+    src: tokens.yaml.j2
+    dest: "{{ orchestration_callers_yaml }}"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_group }}"
+    mode: "0640"
+  register: orchestration_digests_file
+  no_log: true
+  diff: false
+
+- name: Mark a reload of the token digests as owed
+  ansible.builtin.include_tasks: mark_owed.yml
+  vars:
+    orchestration_owed_file: "{{ orchestration_reload_owed_file }}"
+  when: orchestration_digests_file is changed
+
 - name: Write the controller's configuration (the one it accepted, with the events credential path)
   ansible.builtin.template:
     src: controller.yaml.j2

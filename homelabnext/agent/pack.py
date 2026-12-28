@@ -1086,6 +1086,13 @@ def knowledge_names(pack: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(out)
 
 
+def rendered_names(pack: Mapping[str, Any]) -> frozenset[str]:
+    """Every name of what ``pack`` rendered that a retraction can name: each identifier of
+    :func:`rendered_identifiers` and each knowledge item's graph id.  A new kind of name is
+    added here.  Memory revisions are :func:`memory_refs`."""
+    return frozenset(rendered_identifiers(pack)) | knowledge_names(pack)
+
+
 def pack_memory(pack: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The pack's ``memory`` block (empty for a pack without one)."""
     block = pack.get("memory")

@@ -26,6 +26,7 @@ import copy
 import json
 import os
 import shutil
+import stat
 from collections.abc import Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -50,8 +51,11 @@ from conformance.protocols.cases import Alert, Case
 from conformance.protocols.migration import ImportRefused, Limits
 from homelabnext.modules.importcheck import build_manifest, copy_tree
 from homelabnext.projects.store import item_of
-from homelabnext.records.notes import ALL_LANES as _NOTE_DIRS
+from homelabnext.records import state as records_state
+from homelabnext.records.export import INDEX as EVENT_INDEX
+from homelabnext.records.export import check_events, event_index
 from homelabnext.records.notes import parse_note, validate_note
+from homelabnext.records.state import CLAIMS_DIR, NOTE_DIRS
 
 __all__ = [
     "DoublingCaseStore",
@@ -72,25 +76,58 @@ __all__ = [
 ]
 
 
-def _copy_regular_files(root: Path, dest: Path) -> None:
-    """Byte-for-byte copy of every regular file under ``root`` into ``dest``.  Link and
-    special-file entries are skipped (``build_manifest`` is then held to its own refusal rule
-    over ``dest``, so an exporter never writes what its peer must refuse)."""
-    root = Path(root).resolve()
-    for top, dirs, names in os.walk(root, followlinks=False):
-        dirs.sort()
-        rel_dir = os.path.relpath(top, root)
-        for name in sorted(names):
-            src = os.path.join(top, name)
-            st = os.lstat(src)
-            if st.st_mode & 0o170000 != 0o100000:  # regular file only
+def _read_bytes(path: Path) -> bytes:
+    """The bytes of the regular file ``path``; never waits, whatever it was swapped for."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        return handle.read()
+
+
+def _unlisted(exc: OSError) -> None:
+    raise ImportRefused([f"{exc.filename} cannot be listed; export refused"])
+
+
+def _listing(root: Path) -> dict[str, tuple[int, int, int]]:
+    """Every file an export of ``root`` takes, as (inode, size, mtime).  Refuses, by name,
+    whatever it cannot take: a link, a special file, a hard-linked file, a note a decision has
+    claimed.  Hidden files are writers' temporaries and marks, and are no part of the tree."""
+    claims = root / CLAIMS_DIR
+    if claims.is_dir() and (held := [n for n in os.listdir(claims) if not n.endswith(".tmp")]):
+        why = "a decision is under way or was cut off; export refused"
+        raise ImportRefused([f"{CLAIMS_DIR}/{min(held)}: {why}"])
+    out: dict[str, tuple[int, int, int]] = {}
+    for top, dirs, names in os.walk(root, followlinks=False, onerror=_unlisted):
+        dirs[:] = sorted(d for d in dirs if records_state._listed(d))
+        for name in sorted([*dirs, *filter(records_state._listed, names)]):
+            path = Path(top, name)
+            rel = path.relative_to(root).as_posix()
+            st = path.lstat()
+            if stat.S_ISDIR(st.st_mode):
                 continue
+            if not stat.S_ISREG(st.st_mode):
+                raise ImportRefused([f"{rel} is not a regular file; export refused"])
             if st.st_nlink != 1:
-                continue
-            target_dir = dest if rel_dir == "." else dest / rel_dir
-            target_dir.mkdir(parents=True, exist_ok=True)
-            with open(src, "rb") as sh, open(target_dir / name, "wb") as dh:
-                dh.write(sh.read())
+                raise ImportRefused([f"{rel} has {st.st_nlink} hard links; export refused"])
+            out[rel] = (st.st_ino, st.st_size, st.st_mtime_ns)
+    return out
+
+
+def _copy_regular_files(root: Path, dest: Path) -> None:
+    """Byte-for-byte copy of the tree ``root`` into ``dest``: whole, or :class:`ImportRefused`.
+    The tree is listed again afterwards, so a note moved meanwhile is not left out."""
+    root = Path(root).resolve()
+    before = _listing(root)
+    for rel in before:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            target.write_bytes(_read_bytes(root / rel))
+        except OSError:
+            raise ImportRefused([f"{rel} went away while it was exported; export again"]) from None
+    if _listing(root) != before:
+        raise ImportRefused(["the records tree changed while it was exported; export again"])
 
 
 class PortableCaseStore(FakeCaseStore):
@@ -157,18 +194,23 @@ def _require_files(staged: Mapping[str, bytes], names: set[str]) -> None:
 
 
 def _check_notes(tree: Path) -> None:
-    """Every file of a records export is a valid note in one of the lanes, or the decision
-    record the decider leaves beside a decided one."""
+    """Every file of a records export is a valid note in a directory of the tree, the decision
+    record the decider leaves beside a decided one, or an event the index lists (in order)."""
 
     def load() -> None:
         for path in tree.rglob("*"):
-            if path.is_file():
-                assert path.parent.relative_to(tree).as_posix() in _NOTE_DIRS
+            if path.is_file() and path != tree / EVENT_INDEX:
+                folder = path.parent
+                if folder.name.endswith(".events"):
+                    assert folder.parent.relative_to(tree).as_posix() in NOTE_DIRS
+                    continue  # read by check_events
+                assert folder.relative_to(tree).as_posix() in NOTE_DIRS
                 text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
                 if path.name.endswith(".md.decision.json"):
                     assert isinstance(json.loads(text), dict)
                 else:
                     validate_note(parse_note(text)[0])
+        check_events(tree)
 
     _parsed("records", load)
 
@@ -273,9 +315,9 @@ class PortableRecordsTarget(FakeRecordsTarget):
 
     def export(self, dest: Path, fmt: str) -> dict[str, Any]:
         dest = _begin_export(self, dest, fmt)
-        # Walk the live records tree; ``build_manifest`` below refuses any symbolic link or
-        # special file it finds, so an exporter never writes what its peer must refuse.
         _copy_regular_files(self._dir, dest)
+        if index := event_index(dest):
+            (dest / EVENT_INDEX).write_bytes(index)
         return build_manifest(dest, self.slot, fmt, self._limits)
 
     def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
@@ -297,6 +339,7 @@ class PortableRecordsTarget(FakeRecordsTarget):
         except ImportRefused:
             shutil.rmtree(staging)
             raise
+        (staging / EVENT_INDEX).unlink(missing_ok=True)
         # Replace the live tree. The library's own atomic-copy guarantees nothing was partial.
         old = self._dir.parent / f".{self._dir.name}.old"
         if old.exists():
@@ -317,6 +360,7 @@ class PortableRecordsTarget(FakeRecordsTarget):
         from homelabnext.records.decider import Decider, init_tree
 
         init_tree(self._dir)
+        self.reopen()
         clock = lambda: datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)  # noqa: E731
         self._agent = Records(self._dir, clock)
         self._reader = RecordsReader(self._dir)

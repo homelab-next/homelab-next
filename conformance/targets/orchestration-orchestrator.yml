@@ -16,4 +16,9 @@ capabilities:
   orchestration:
     versions: ["1.0"]
     adapter: homelabnext.conform.adapters.orchestrator:make
-    config: {wait_floor: 0, fault_injection: true, token_env: HNX_ORCHESTRATION_TOKEN}
+    config:
+      wait_floor: 0
+      fault_injection: true
+      token_env: HNX_ORCHESTRATION_TOKEN
+      read_token_env: HNX_ORCHESTRATION_READ_TOKEN
+      actor_token_env: HNX_ORCHESTRATION_JOBS_TOKEN

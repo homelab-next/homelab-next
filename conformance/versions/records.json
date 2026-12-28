@@ -600,6 +600,1179 @@
           "retroactive": []
         }
       ]
+    },
+    "1.2": {
+      "status": "live",
+      "surface": {
+        "checks": [
+          {
+            "id": "approve-moves-note",
+            "severity": "must",
+            "summary": "approve takes the note out of the inbox into decided/approved",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "completion-moves-related-notes",
+            "severity": "must",
+            "summary": "completing a request moves each related note to completed",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "completion-needs-existing-approved-notes",
+            "severity": "must",
+            "summary": "a completion request naming a missing note or a path outside approved is refused",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "completion-only-of-approved-notes",
+            "severity": "must",
+            "summary": "completing an inbox or denied note is refused and nothing moves (all-or-nothing)",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "decide-is-atomic",
+            "severity": "should",
+            "summary": "of an approve and a deny raced on one note, never both succeed and the note never ends in two lanes (single-preemption schedules, deterministic; evidence, not proof)",
+            "requires": [],
+            "skippable": true,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "decide-unknown-note-rejected",
+            "severity": "must",
+            "summary": "deciding a name not in the inbox fails; approve/deny/complete refuse '../' names",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "decisions-are-final",
+            "severity": "must",
+            "summary": "approve or deny of a note already decided is refused and nothing moves",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "deny-moves-note",
+            "severity": "must",
+            "summary": "deny moves the note to decided/denied",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "export-keeps-every-event",
+            "severity": "must",
+            "summary": "an export and import keep every event, byte for byte",
+            "requires": [
+              "lifecycle",
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "filename-convention",
+            "severity": "must",
+            "summary": "the name is <date>-<agent>-<slug>.md",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hides-a-blind-entry",
+            "severity": "must",
+            "summary": "nobody but its author and the graders sees an open blind entry",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hides-a-recall-from-an-agent-not-addressed",
+            "severity": "must",
+            "summary": "its title and name are not told",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "hides-what-is-above-the-ceiling",
+            "severity": "must",
+            "summary": "a read stays under the reader's TLP ceiling",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-a-changed-export",
+            "severity": "must",
+            "summary": "an export with a changed or an added file is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-a-lost-doubled-or-reordered-event",
+            "severity": "must",
+            "summary": "a sidecar that is missing, doubled or out of order is refused, not skipped",
+            "requires": [
+              "lifecycle",
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-refuses-another-slots-manifest",
+            "severity": "must",
+            "summary": "an export whose manifest names another slot is refused and nothing changes",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-every-record",
+            "severity": "must",
+            "summary": "after an export, changes and an import the store holds what it exported: nothing lost or added, ids and links unchanged",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-restores-into-a-second-store",
+            "severity": "must",
+            "summary": "an export imported into another, empty store of the same kind arrives whole",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "import-twice-adds-nothing",
+            "severity": "must",
+            "summary": "importing one export a second time changes nothing",
+            "requires": [
+              "portable"
+            ],
+            "skippable": false,
+            "since": "1.1",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "invalid-note-rejected-naming-field",
+            "severity": "must",
+            "summary": "a bad note raises ValueError naming the field and writes nothing",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "note-roundtrip",
+            "severity": "must",
+            "summary": "frontmatter and body read back as written",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "propose-lands-in-inbox-only",
+            "severity": "must",
+            "summary": "a proposal appears in the inbox lane and nowhere else",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "propose-never-overwrites",
+            "severity": "must",
+            "summary": "proposing a name taken in any lane - inbox, approved, denied, completed - fails and keeps the first note",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-changed-digest",
+            "severity": "must",
+            "summary": "a person decides what was shown",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-completion-with-an-item-not-approved",
+            "severity": "must",
+            "summary": "a completion names approved items",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-decision-above-the-ceiling",
+            "severity": "must",
+            "summary": "a person decides only what they may read",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-decision-on-no-note",
+            "severity": "must",
+            "summary": "a person decides only what is in the inbox",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-finding-before-the-ack",
+            "severity": "must",
+            "summary": "an addressed agent acks first",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-finding-that-names-no-recall",
+            "severity": "must",
+            "summary": "a finding names the active recall",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-hold-on-nothing",
+            "severity": "must",
+            "summary": "a hold names something that exists",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-look-at-no-note",
+            "severity": "must",
+            "summary": "a person is shown only what is in the inbox",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-note-another-decider-applies",
+            "severity": "must",
+            "summary": "a register change is applied elsewhere",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-persons-hold-on-a-record-that-ended",
+            "severity": "must",
+            "summary": "a hold that could stop nothing",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-persons-hold-on-a-request-that-ran",
+            "severity": "must",
+            "summary": "a spent hold is not filed",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-persons-hold-on-an-exempt-stop",
+            "severity": "must",
+            "summary": "a stop is never held",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-persons-hold-on-nothing",
+            "severity": "must",
+            "summary": "what a person holds exists",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-recall-view-not-granted",
+            "severity": "must",
+            "summary": "an agent not addressed reads no parts",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-release-of-no-hold",
+            "severity": "must",
+            "summary": "what a person ends exists",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-run-of-a-record-not-approved",
+            "severity": "must",
+            "summary": "an approval of nothing runs nothing",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-run-while-the-action-is-held",
+            "severity": "must",
+            "summary": "a hold on an action stops it",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-run-with-no-record",
+            "severity": "must",
+            "summary": "a live action names the record it carries out",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-second-ack",
+            "severity": "must",
+            "summary": "one ack per agent per recall",
+            "requires": [
+              "clock-control",
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-second-close",
+            "severity": "must",
+            "summary": "a record is closed once",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-second-completion-of-one-item",
+            "severity": "must",
+            "summary": "an item is completed once",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-second-decision",
+            "severity": "must",
+            "summary": "a decision is final",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-second-note-of-one-name",
+            "severity": "must",
+            "summary": "a note is created once",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-second-release",
+            "severity": "must",
+            "summary": "a hold that is over is not released again",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-spent-hold",
+            "severity": "must",
+            "summary": "a hold that could stop nothing is not filed",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-stale-close",
+            "severity": "must",
+            "summary": "a close names the revision it saw",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-strangers-ledger-close",
+            "severity": "must",
+            "summary": "only the author or a person closes an entry",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-a-task-for-nobody",
+            "severity": "must",
+            "summary": "a task names an agent that exists",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-ack-from-an-agent-not-addressed",
+            "severity": "must",
+            "summary": "only an addressed agent acks",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-ack-of-no-recall",
+            "severity": "must",
+            "summary": "only an active recall is acked",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-agent-decider",
+            "severity": "must",
+            "summary": "no agent decides a record",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-agent-hold-on-anothers-record",
+            "severity": "must",
+            "summary": "an agent holds only what is its own",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-agent-releasing-a-persons-hold",
+            "severity": "must",
+            "summary": "a person's hold is a person's to release",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-agents-decision",
+            "severity": "must",
+            "summary": "no event an agent writes is a decision",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-emulation-with-no-entry",
+            "severity": "must",
+            "summary": "no entry, no activity",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-event-from-a-stranger",
+            "severity": "must",
+            "summary": "only a note's parties write its events",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-event-of-another-action",
+            "severity": "must",
+            "summary": "an action writes only its own kind of event",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-imported-block",
+            "severity": "must",
+            "summary": "only the importer says a note was imported",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-unlisted-approver",
+            "severity": "must",
+            "summary": "only the allowlist decides",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-an-untasked-blind-entry",
+            "severity": "must",
+            "summary": "a blind test is tasked, not self-declared",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-another-identity",
+            "severity": "must",
+            "summary": "an agent cannot file as another",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-self-approval",
+            "severity": "must",
+            "summary": "nobody decides their own note",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "refuses-the-wrong-decision-for-the-type",
+            "severity": "must",
+            "summary": "a proposal is not completed by itself",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "unknown-lane-rejected",
+            "severity": "must",
+            "summary": "unknown lanes and '../' reads are refused; a hostile title cannot leave the agent lane",
+            "requires": [],
+            "skippable": false,
+            "since": "1.0",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-a-hold-stops-an-approved-item",
+            "severity": "must",
+            "summary": "a hold placed after the approval still stops it",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-a-recall-is-acked-per-agent",
+            "severity": "must",
+            "summary": "each addressed agent reads its part and acks once",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-a-task-past-its-time-reads-expired",
+            "severity": "must",
+            "summary": "expiry is derived, never written",
+            "requires": [
+              "clock-control",
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-a-window-that-ran-out-is-not-closed",
+            "severity": "must",
+            "summary": "an unclosed entry reads overdue",
+            "requires": [
+              "clock-control",
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-each-finding-is-one-note",
+            "severity": "must",
+            "summary": "a finding is a note of findings/, validated",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-one-completion-closes-many",
+            "severity": "must",
+            "summary": "one completion request closes every item it names",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-propose-then-decide",
+            "severity": "must",
+            "summary": "an agent files, a person decides, the state says so",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-tasks-are-updated-and-closed",
+            "severity": "must",
+            "summary": "a task is filed, updated by its addressee, closed",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-the-ledger-is-checked-and-closed",
+            "severity": "must",
+            "summary": "an entry matches in its window and is closed",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          },
+          {
+            "id": "vault-the-name-says-who-asked",
+            "severity": "must",
+            "summary": "the requester is the caller, in the note and its name",
+            "requires": [
+              "lifecycle"
+            ],
+            "skippable": false,
+            "since": "1.2",
+            "until": null,
+            "severity_since": null
+          }
+        ],
+        "members": [
+          {
+            "name": "RecordsLifecycleTarget.act",
+            "kind": "method",
+            "signature": "def act(actor: str, action: str, params: Mapping[str, Any] | None = None) -> Any",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.approve",
+            "kind": "method",
+            "signature": "def approve(name: str) -> None",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.approve_request",
+            "kind": "method",
+            "signature": "def approve_request(request_id: str, approver: str) -> None",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.complete",
+            "kind": "method",
+            "signature": "def complete(name: str) -> None",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.completion_request",
+            "kind": "method",
+            "signature": "def completion_request(related: Sequence[str], body: str, *, agent: str) -> str",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.deny",
+            "kind": "method",
+            "signature": "def deny(name: str, reason: str | None = None) -> None",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.list",
+            "kind": "method",
+            "signature": "def list(lane: str) -> Sequence[str]",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.now",
+            "kind": "method",
+            "signature": "def now() -> datetime",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.person",
+            "kind": "method",
+            "signature": "def person(approver: str, op: str, fields: Mapping[str, Any]) -> Mapping[str, Any]",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.propose",
+            "kind": "method",
+            "signature": "def propose(note: Mapping[str, Any], body: str = '') -> str",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.read",
+            "kind": "method",
+            "signature": "def read(lane: str, name: str) -> tuple[Mapping[str, Any], str]",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.run",
+            "kind": "method",
+            "signature": "def run(actor: str, request_id: str) -> Any",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.submit",
+            "kind": "method",
+            "signature": "def submit(\n    actor: str,\n    action: str,\n    params: Mapping[str, Any],\n    *,\n    target: str,\n    related: str | None = None,\n) -> str",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsLifecycleTarget.tick",
+            "kind": "method",
+            "signature": "def tick(seconds: float) -> None",
+            "since": "1.2",
+            "until": null
+          },
+          {
+            "name": "RecordsPortability.export",
+            "kind": "method",
+            "signature": "def export(dest: Path, fmt: str) -> dict[str, Any]",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "RecordsPortability.import_",
+            "kind": "method",
+            "signature": "def import_(src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int",
+            "since": "1.1",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.approve",
+            "kind": "method",
+            "signature": "def approve(name: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.complete",
+            "kind": "method",
+            "signature": "def complete(name: str) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.completion_request",
+            "kind": "method",
+            "signature": "def completion_request(related: Sequence[str], body: str, *, agent: str) -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.deny",
+            "kind": "method",
+            "signature": "def deny(name: str, reason: str | None = None) -> None",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.list",
+            "kind": "method",
+            "signature": "def list(lane: str) -> Sequence[str]",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.propose",
+            "kind": "method",
+            "signature": "def propose(note: Mapping[str, Any], body: str = '') -> str",
+            "since": "1.0",
+            "until": null
+          },
+          {
+            "name": "RecordsTarget.read",
+            "kind": "method",
+            "signature": "def read(lane: str, name: str) -> tuple[Mapping[str, Any], str]",
+            "since": "1.0",
+            "until": null
+          }
+        ],
+        "types": [],
+        "constants": [],
+        "features": [
+          "clock-control",
+          "lifecycle",
+          "portable"
+        ],
+        "schemas": {
+          "broker/approval": 1,
+          "broker/audit": 1,
+          "broker/handler": 1,
+          "broker/manifest": 1,
+          "events/decision.requested": 1,
+          "events/decision.returned": 1,
+          "events/proposal.created": 1,
+          "records/note": 1,
+          "records/record_event": 1
+        }
+      },
+      "patches": [
+        {
+          "patch": 0,
+          "suite_digest": "cfdcfb9ae3a108003effbcf54c95211c51a12a19e6da325bc8dad679dda1afea",
+          "closure": [
+            "conformance.fakes.case_store",
+            "conformance.fakes.portable",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.fakes.project_store",
+            "conformance.fakes.records_lifecycle",
+            "conformance.fakes.records_target",
+            "conformance.fakes.toy_sealer",
+            "conformance.protocols",
+            "conformance.protocols.cases",
+            "conformance.protocols.migration",
+            "conformance.protocols.records",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._records_lifecycle",
+            "conformance.suites._util",
+            "conformance.suites.records",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed",
+            "homelabnext.projects",
+            "homelabnext.projects.model",
+            "homelabnext.projects.rules",
+            "homelabnext.projects.store",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.export",
+            "homelabnext.records.notes",
+            "homelabnext.records.state"
+          ],
+          "date": "2026-12-28",
+          "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "afe5f167c3a08a1ec3b3bef8f2d708cb2d5e0f29a08781fbd52c5863d04aa91a",
+          "closure": [
+            "conformance.fakes.case_store",
+            "conformance.fakes.portable",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.fakes.project_store",
+            "conformance.fakes.records_lifecycle",
+            "conformance.fakes.records_target",
+            "conformance.fakes.toy_sealer",
+            "conformance.protocols",
+            "conformance.protocols.cases",
+            "conformance.protocols.migration",
+            "conformance.protocols.records",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._records_lifecycle",
+            "conformance.suites._util",
+            "conformance.suites.records",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed",
+            "homelabnext.projects",
+            "homelabnext.projects.model",
+            "homelabnext.projects.rules",
+            "homelabnext.projects.store",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.export",
+            "homelabnext.records.notes",
+            "homelabnext.records.state"
+          ],
+          "date": "2026-12-28",
+          "retroactive": []
+        }
+      ]
     }
   }
 }

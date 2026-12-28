@@ -374,6 +374,14 @@ argument_specs:
         type: str
         description: 'The directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent''s human_text as a [key-ring] block. Empty: none.'
         default: ''
+      orchestration_memory_index_dir:
+        type: str
+        description: 'The directory of memory index files on the host; a profile with prompt_context.memory_index gets its file as [memory-index]. Empty: none.'
+        default: ''
+      orchestration_memory_index_uid:
+        type: int
+        description: The uid that owns the memory index files beside root (0 = root alone).
+        default: 0
       orchestration_acceptance_dir:
         type: str
         description: 'The directory on the host of acceptance contracts (<agent key>.yml), each naming a registered profile; a run of that profile is verified against it. Empty: no run is verified.'
@@ -395,6 +403,15 @@ argument_specs:
         type: str
         description: 'secret: reference of the broker''s jobs token (ORCHESTRATOR_JOBS_TOKEN).'
         default: secret:orchestration/jobs-token
+      orchestration_broker_names_actors:
+        type: bool
+        description: 'The broker''s token may name the actor a job is for (ADR-0045 decision 9). Written only when the pinned binary reads the key.'
+        default: true
+      orchestration_broker_resubmit_actors:
+        type: list
+        elements: str
+        description: 'Actors that, named by the broker, may resubmit any run it submitted (the retry of failed jobs): no read, no cancel. Rendered only with orchestration_broker_names_actors.'
+        default: [profile:workflow-agents]
       orchestration_status_ref:
         type: str
         description: 'secret: reference of the status hub''s read token.'

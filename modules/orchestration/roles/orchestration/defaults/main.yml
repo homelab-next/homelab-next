@@ -233,6 +233,12 @@ orchestration_reference_facts_max: 12
 orchestration_reference_facts_max_chars: 2500
 # optional: the directory of generated key-ring files (<agent key>.<lane>.yaml); a prompt carries its agent's as [key-ring]
 orchestration_keyring_dir: ""
+# optional: the directory of memory index files (`hnx agent memory index render`, ADR-0050 decision 6), already on the host; a profile with
+# prompt_context.memory_index gets its file as [memory-index]. The directory and everything above it must be owned by root or the uid below and be
+# writable by no group or other. Empty: no prompt carries an index.
+orchestration_memory_index_dir: ""
+# the uid that writes the files (the platform's memory user, none of the agents' users); 0: root alone
+orchestration_memory_index_uid: 0
 # optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once
 # at start (restart the controller after a contract changes). Its finding checks need orchestration_tree_root: without it they stay unchecked.
 orchestration_acceptance_dir: ""
@@ -252,6 +258,14 @@ orchestration_admin_ref: secret:orchestration/admin-token
 orchestration_jobs_ref: secret:orchestration/jobs-token
 orchestration_status_ref: secret:orchestration/status-token
 orchestration_metrics_ref: secret:orchestration/metrics-token
+# ADR-0045 decision 9: the broker's token names the actor each job is for (names_actors in the
+# tokens file). A handler from before actors sends none and is unaffected. Written only when the
+# pinned binary says it reads the key (`controller token-keys`).
+orchestration_broker_names_actors: true
+# The actors that, named by the broker, may resubmit any run it submitted, whoever it was for: the
+# retry of failed jobs (workflows/packs/agent-job-retry.yml runs as this one). No read, no cancel.
+# Rendered only while the token names actors.
+orchestration_broker_resubmit_actors: [profile:workflow-agents]
 # further callers: [{name, secret, scopes}]. A page that shows only the queue's counts needs no more
 # than scopes: [status] (a controller older than that scope refuses the tokens file)
 orchestration_extra_callers: []

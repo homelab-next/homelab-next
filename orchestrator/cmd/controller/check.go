@@ -16,8 +16,9 @@ import (
 
 // check is `controller check --config FILE` (ADR-0026 decision 17): the Go loader's judgement of a
 // site's configuration, every profile it names and their grants, without opening the database,
-// binding a port or reaching the network. A secret file (the tokens file) is checked to be a
-// regular file this process may read; its contents are never read. Exit 0 clean, 1 one line per
+// binding a port or reaching the network. The tokens file (digests only) is read as serve reads
+// it; any other secret file is checked to be a regular file this process may read, its contents
+// never read. Exit 0 clean, 1 one line per
 // problem, 2 a usage error or an unreadable file.
 func check(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("controller check", flag.ContinueOnError)

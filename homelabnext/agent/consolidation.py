@@ -51,6 +51,31 @@ _KEPT = ("rung", "kind", "shadow", "hyp_since", "live_only")
 _FMT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 
+#: refusals of the same window in a row that page the operator
+STUCK_AFTER = 3
+
+
+@dataclass(frozen=True)
+class Stuck:
+    """How often in a row the pass that starts at ``window`` (its cursor) was refused."""
+
+    window: str | None = None
+    refusals: int = 0
+
+
+def after_pass(state: Stuck, window: str | None, applied: bool) -> tuple[Stuck, str | None]:
+    """The state after a pass that started at ``window``, and ``"page"`` (the third refusal in a
+    row, once), ``"recover"`` (a paged window was accepted, or the cursor has left it) or
+    None.  The cursor is not moved
+    here: only the store moves it, in the transaction that applies the report."""
+    if applied:
+        return Stuck(), "recover" if state.refusals >= STUCK_AFTER else None
+    count = state.refusals + 1 if state.refusals and state.window == window else 1
+    if state.refusals >= STUCK_AFTER and state.window != window:  # only an apply moves it
+        return Stuck(window, count), "recover"
+    return Stuck(window, count), "page" if count == STUCK_AFTER else None
+
+
 class Refusal(Exception):
     """An update the rules refuse: ``problem`` (no key, no value) and its reason class, one of
     the ``agent.memory.consolidated`` event's ``refusals``."""

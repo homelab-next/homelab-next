@@ -125,6 +125,19 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "memory_index": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The platform's memory index of this agent (ADR-0050 decision 6), as its compiled agent profile states it. The file is read from the config's memory_index_dir.",
+          "required": ["profile", "digest", "ceiling", "max_bytes", "max_entries"],
+          "properties": {
+            "profile": {"type": "string", "maxLength": 128, "pattern": "^profile:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},
+            "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+            "ceiling": {"enum": ["clear", "green", "amber", "amber+strict", "red"]},
+            "max_bytes": {"type": "integer", "minimum": 1, "maximum": 65536},
+            "max_entries": {"type": "integer", "minimum": 1, "maximum": 512}
+          }
         }
       }
     },

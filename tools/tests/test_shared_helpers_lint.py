@@ -246,7 +246,7 @@ def test_what_is_not_a_private_copy(src, rel):
     assert lint.lint_source(src, rel) == []
 
 
-def test_the_one_open_copy_is_the_brokers():
+def test_the_broker_has_no_copy_left():
     src = (Path(__file__).resolve().parents[2] / "homelabnext/broker/service.py").read_text()
     found = lint.lint_source(src, "homelabnext/broker/service.py")
-    assert [f.detail for f in found if f.rule == "paths"] == ["_inside: judges a path itself"]
+    assert [f.detail for f in found if f.rule == "paths"] == []

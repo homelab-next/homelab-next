@@ -5,6 +5,7 @@
 #   hnx conform run broker --target broker-reference
 #   hnx conform run broker-tokens --target broker-reference
 #   hnx conform run codemode-runner --target broker-reference
+#   hnx conform run records --target broker-reference
 name: broker-reference
 capabilities:
   broker:
@@ -13,6 +14,9 @@ capabilities:
   broker-tokens:
     versions: ["1.0"]
     adapter: homelabnext.broker.service:make
+  records:
+    versions: ["1.2"]
+    adapter: conformance.fakes.records_lifecycle:make
   codemode-runner:
     versions: ["1.0"]
     adapter: conformance.fakes.codemode_runner:make

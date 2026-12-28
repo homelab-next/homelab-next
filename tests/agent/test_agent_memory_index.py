@@ -337,7 +337,7 @@ def test_it_is_rendered_on_deploy(trusted_tmp, capsys):
     out = trusted_tmp / "index"
     out.mkdir(mode=0o755)
     argv = ["agent", "memory", "index", "render", "--profile", str(compiled)]
-    argv += ["--policy", str(policy), "--lock", str(lock), "--state", str(state)]
+    argv += ["--policy", str(policy), "--lock", str(lock), "--state", str(state), "--no-dispatch"]
     assert main([*argv, "--deny", str(deny), "--out", str(out)]) == 0
     assert "z is up" in text_of(out)
     deny.write_text("not a deny file")
@@ -648,10 +648,44 @@ def test_render_tries_every_profile_and_leaves_no_file_for_a_failed_one(tmp_path
     bad.write_text(json.dumps({**dict(prof), "id": "profile:zulu"}))  # not the reviewed digest
     held(tmp_path, "zulu").write_text("OLD")
     argv = ["render", "--profile", str(bad), "--profile", str(compiled)]
-    argv += ["--policy", str(policy), "--lock", str(lock), "--state", str(state)]
+    argv += ["--policy", str(policy), "--lock", str(lock), "--state", str(state), "--no-dispatch"]
     assert memory_index.main([*argv, "--deny", str(deny), "--out", str(tmp_path)]) == 1
     assert "z is up" in held(tmp_path).read_text() and not held(tmp_path, "zulu").exists()
     assert "failed: " + str(bad) in capsys.readouterr().err
+
+
+def test_a_dispatch_block_that_is_not_the_compiled_profiles_fails_the_render(tmp_path, capsys):
+    prof = profile()
+    policy, lock, compiled, state, deny = cli_files(tmp_path, prof)
+    named = ["--profile", str(compiled), "--policy", str(policy), "--lock", str(lock)]
+    assert memory_index.main(["block", *named]) == 0
+    printed = capsys.readouterr().out
+    out = tmp_path / "index"
+    out.mkdir(mode=0o755)
+    argv = ["render", *named, "--state", str(state), "--deny", str(deny), "--out", str(out)]
+    dispatch = tmp_path / "reader.yaml"
+    argv += ["--dispatch", str(dispatch)]
+
+    def rendered(text):
+        dispatch.write_text(text)
+        code = memory_index.main(argv)
+        return code, capsys.readouterr().err
+
+    assert rendered("local_only: true\n" + printed)[0] == 0
+    for old, new, why in [
+        (prof["digest"], "sha256:" + "0" * 64, "digest differ"),
+        ('ceiling: "', 'ceiling: "x', "ceiling differ"),
+        ("max_entries: ", "max_entries: 1", "max_entries differ"),
+        ('"profile:reader"', '"profile:zulu"', "names no rendered profile"),
+        ("  memory_index:", "  other:", "has no prompt_context.memory_index"),
+    ]:
+        code, err = rendered("local_only: true\n" + printed.replace(old, new))
+        assert code == 1 and why in err, (why, err)
+    code, err = rendered(printed)  # its ceiling is above what a cloud model may be sent
+    assert code == 1 and "needs local_only" in err
+    assert rendered("local_only: true\n")[0] == 1
+    dispatch.unlink()
+    assert memory_index.main(argv) == 1 and "not read" in capsys.readouterr().err
 
 
 def test_the_tail_leaves_out_what_a_transcript_or_an_older_mark_taints(tmp_path):

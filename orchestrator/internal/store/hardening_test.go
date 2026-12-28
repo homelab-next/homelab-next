@@ -284,7 +284,7 @@ func TestIdempotencyKey_ScopedToTheSubmitter(t *testing.T) {
 	}
 
 	failedRun(t, s, "p", "alice", StateFailed, FailureCapacity)
-	admin := ResubmitCheck{MayAccess: func(string) bool { return true }}
+	admin := ResubmitCheck{MayAccess: func(string, string) bool { return true }}
 	if _, err := resubmit(s, "p", "evt-1", "admin", admin); err != nil {
 		t.Fatal(err)
 	}

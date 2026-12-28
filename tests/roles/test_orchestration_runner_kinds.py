@@ -110,7 +110,7 @@ def test_a_controller_configured_as_before_renders_the_same_configuration(tmp_pa
     (the exec runner alone: the smoke session, and job units behind the dispatcher with a gateway
     and events). Neither case sets a new variable but the fleet stop's directory, the one setting
     since then that is on by default: without it each must still match byte for byte, and with it
-    only the lines about it are new."""
+    only the lines about it are new. (The check copy names the tokens file's own check copy.)"""
     binary = fake_binary(tmp_path)
     kw = {"orchestration_fleet_stop_dir": ""}
     if case == "exec-dispatch":
@@ -304,7 +304,7 @@ def test_the_selection_renders_both_runners_seals_each_key_and_a_second_run_chan
     calls = (tmp_path / "ctl.log").read_text().splitlines()
     render = f"agent-units --config {check_yaml} --out {out}"
     # asked, rendered, and only then checked
-    assert calls == [f"{render} --check", render, f"check --config {check_yaml}"]
+    assert calls == ["token-keys", f"{render} --check", render, f"check --config {check_yaml}"]
     # each key is sealed with the host's key under the name the template loads, and is nowhere else
     for key, secret in AGENT_KEYS.items():
         assert opened(tmp_path, key) == secret
@@ -323,7 +323,8 @@ def test_the_selection_renders_both_runners_seals_each_key_and_a_second_run_chan
         f"decrypt --name=gateway-key {tmp_path}/etc/credstore.encrypted/hnx-agent-{k}.gateway-key -"
         for k in AGENT_KEYS
     )
-    assert (tmp_path / "ctl.log").read_text().splitlines()[3:] == [
+    assert (tmp_path / "ctl.log").read_text().splitlines()[4:] == [
+        "token-keys",
         f"{render} --check",
         f"check --config {check_yaml}",
     ]

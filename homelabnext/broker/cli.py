@@ -50,10 +50,16 @@ The request commands work two ways:
     gate metrics --audit PATH [--out FILE]
     import-proposals DIR [--apply] [--action proposal.file] [--default-risk R]
                      [--default-rollback TEXT] [--as ACTOR]
+    import-vault DIR --map FILE [--apply] [--incremental | --compare]
+                     [--accept-not-imported N] [--accept-hold ID] [--default-risk R] [--default-rollback TEXT]
 
 ``import-proposals`` reads a directory of vault-style proposal Markdown files (front-matter) and
 files each as a ``proposal.file`` lane record through the broker (dry run unless ``--apply``),
 reporting what it could not map (:mod:`homelabnext.broker.importer`).
+
+``import-vault`` brings a whole file vault's history into the records tree, offline as the broker
+(dry run unless ``--apply``; ``--incremental`` brings an earlier import up to the vault and
+``--compare`` reports where the two differ; :mod:`homelabnext.broker.importer_vault`).
 
 ``agents`` (an operator's: a peer the manifest lists in ``operators``, over ``--socket``) prints
 the agent keys the running broker serves, one per line; without a socket it reads them from the
@@ -314,6 +320,36 @@ def _parser() -> argparse.ArgumentParser:
     imp.add_argument("--default-risk", choices=("low", "medium", "high"))
     imp.add_argument("--default-rollback", help="rollback text for proposals that have none")
     imp.add_argument("--as", dest="who", help="the importing actor (dev identity only)")
+    vault = sub.add_parser(
+        "import-vault",
+        help="bring a file vault's history into the records tree (offline, as the broker)",
+    )
+    vault.add_argument("directory")
+    vault.add_argument("--map", required=True, help="agents:, holds: and the rest (docs/broker.md)")
+    vault.add_argument("--apply", action="store_true", help="write it (default: dry run)")
+    vault.add_argument(
+        "--incremental", action="store_true", help="bring an earlier import up to the vault"
+    )
+    vault.add_argument(
+        "--compare", action="store_true", help="only report where the vault and the tree differ"
+    )
+    vault.add_argument(
+        "--accept-not-imported",
+        type=int,
+        metavar="N",
+        help="with --apply: write although N items cannot be imported (the dry run's number)",
+    )
+    vault.add_argument(
+        "--accept-hold",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="with --apply: this hold may stay out (and what it holds); once per hold",
+    )
+    vault.add_argument("--default-risk", choices=("low", "medium", "high"))
+    vault.add_argument("--default-rollback", help="rollback text for proposals that have none")
+    vault.add_argument("--json", action="store_true", help="machine-readable output")
+    _service_opts(vault)
     gate = sub.add_parser("gate", help="the risk gate (ADR-0054)")
     gates = gate.add_subparsers(dest="gate_cmd", required=True)
     em = gates.add_parser("emergency", help="the emergency switch: its file exists = on")
@@ -377,7 +413,15 @@ def _parser() -> argparse.ArgumentParser:
     ev.add_argument("--lane-write", action="store_true", help="a built-in lane write")
     ev.add_argument("--json", action="store_true", help="machine-readable output")
     for p in sub.choices.values():
-        if p.prog.split()[-1] not in ("validate", "serve", "mcp", "relay", "handler-exec", "gate"):
+        if p.prog.split()[-1] not in (
+            "validate",
+            "serve",
+            "mcp",
+            "relay",
+            "handler-exec",
+            "gate",
+            "import-vault",
+        ):
             _common(p)
     return ap
 
@@ -880,6 +924,60 @@ def _import(args) -> int:
     return 1 if any(r.outcome in bad for r in rows) else 0
 
 
+def _import_vault(args) -> int:
+    from . import importer_vault
+
+    defaults = {"risk": args.default_risk, "rollback": args.default_rollback}
+    accepts = args.accept_not_imported is not None or args.accept_hold
+    writes = args.apply or args.incremental or accepts
+    if args.compare and writes:
+        raise ValueError("--compare writes nothing: give it alone")
+    result, report = importer_vault.run(
+        _service(args),
+        args.directory,
+        args.map,
+        apply=args.apply,
+        defaults=defaults,
+        incremental=args.incremental,
+        accept_not_imported=args.accept_not_imported,
+        accept_holds=tuple(args.accept_hold),
+        comparing=args.compare,
+    )
+    if args.compare:
+        lines = [f"stops the import: {why}" for why in result.vault.stops]
+        lines += result.differences
+        lines += result.scope
+        lines.append(f"{len(result.differences)} differences; report {report}")
+        _out(args, result.as_dict(), "\n".join(lines))
+        return result.exit_code
+    lines = [f"stops the import: {why}" for why in result.stops]
+    lines += [
+        f"not imported  {i.source}  ({i.reason})"
+        for i in result.items
+        if i.outcome == "not-imported"
+    ]
+    lines += [f"kept  {i.source}  ({i.reason})" for i in result.items if i.outcome == "kept"]
+    if gone := [i.legacy_id for i in result.items if i.outcome == "gone"]:
+        lines.append(f"gone from the vault, accepted before: {', '.join(gone)}")
+    lines += [f"the tree would be wrong: {p}" for p in result.problems]
+    lines += [result.refused] * bool(result.refused)
+    lines += [
+        f"an earlier run ({e['run']}) stopped after {e['written']} of {e['of']} items"
+        + ("; this one finished it" if result.applied else "")
+        for e in result.earlier
+    ]
+    for folder, counts in result.counts.items():
+        said = ", ".join(f"{n} {k}" for k, n in sorted(counts.items())) or "nothing"
+        lines.append(f"{folder}: {result.found[folder]} found: {said}")
+    lines += [f"{f}: the counts do not add up" for f in result.unaccounted]
+    mode = "applied" if result.applied else "nothing written"
+    if not result.applied and not args.apply:
+        mode = "dry run, nothing written (use --apply)"
+    lines.append(f"{mode}; report {report}")
+    _out(args, result.as_dict(), "\n".join(lines))
+    return result.exit_code
+
+
 def _serve(args) -> int:
     from .server import DEFAULT_MAX_REQUEST_BYTES, DEFAULT_TIMEOUT_S, BrokerServer
 
@@ -1138,6 +1236,8 @@ def main(
     try:
         if args.cmd == "import-proposals":
             return _import(args)
+        if args.cmd == "import-vault":
+            return _import_vault(args)
         return _serve(args) if args.cmd == "serve" else _run(args)
     except ManifestError as exc:
         print(f"hnx broker: {exc}", file=sys.stderr)

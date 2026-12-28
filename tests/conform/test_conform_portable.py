@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from conformance.fakes import identity, portable
+from conformance.fakes import identity, portable, records_lifecycle
 from conformance.fakes.detection_target import PortableDetectionTarget
 from conformance.fakes.dns_zone import PortableDnsZone
 from conformance.fakes.event_bus import PortableEventBus
@@ -91,7 +91,7 @@ FOREIGN = {
     "object-store": (PortableObjectStore, _object),
     "orchestration": (PortableOrchestrator, _run),
     "projects": (portable.PortableProjectStore, _project),
-    "records": (portable.PortableRecordsTarget, _record),
+    "records": (records_lifecycle.LifecycleRecordsTarget, _record),
     "secrets": (PortableSecretStore, _secret),
 }
 
