@@ -22,6 +22,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -623,6 +624,145 @@ def test_the_identity_provider_source_is_created_then_updated_with_its_secret_in
             assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
             assert len([c for c in calls(tmp_path) if "update-oauth" in c]) == written
         banner.close()
+
+
+# ----------------------------------------------------------------- the source and the restart
+
+_OIDC_SECRET = "o" * 24
+_DISCOVERY = "https://sso.example.internal/realms/lab/.well-known/openid-configuration"
+
+
+def _store_source(tmp_path, cfg):
+    db = tmp_path / "data" / "data" / f"{MID}.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        "DROP TABLE IF EXISTS login_source; CREATE TABLE login_source (name TEXT, cfg TEXT);"
+    )
+    conn.execute("INSERT INTO login_source VALUES ('sso', ?)", (json.dumps(cfg),))
+    conn.commit()
+    conn.close()
+
+
+@contextmanager
+def _installed_with_a_source(tmp_path, **stored):
+    """An installed service (certificates written and read) whose stored source holds the settings,
+    but for ``stored``."""
+    ref = f"secret:{MID}/oidc-client-secret"
+    with Front(PKI[0], PKI[1], tmp_path, password=ADMIN) as front:
+        banner = Banner()
+        env = {
+            **_env(tmp_path, users="ID\tUsername\n1\tadmin\n"),
+            secret_env_name(ref): _OIDC_SECRET,
+        }
+        (tmp_path / "auth.txt").write_text("ID\tName\tType\tEnabled\n7\tsso\tOAuth2\ttrue\n")
+        held = {
+            "Provider": "openidConnect",
+            "ClientID": "forge",
+            "ClientSecret": _OIDC_SECRET,
+            "OpenIDConnectAutoDiscoveryURL": _DISCOVERY,
+            "Scopes": ["openid", "profile", "email"],
+        }
+        _store_source(tmp_path, held)
+        v = _live(
+            tmp_path,
+            front,
+            banner,
+            oidc_enabled=True,
+            oidc_issuer_url="https://sso.example.internal/realms/lab",
+            oidc_client_id="forge",
+        )
+        first = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert first.returncode == 0, first.stdout[-3000:]
+        _store_source(tmp_path, held | stored)
+        before = len(calls(tmp_path))
+
+        def run(**kw):
+            r = run_role(tmp_path, ROLE, "main", v, env=env, **kw)
+            assert _OIDC_SECRET not in r.stdout + r.stderr
+            return r
+
+        def since() -> list[str]:
+            """The writes of the source and the restarts, in order."""
+            return [
+                "write" if "-oauth" in c else "restart"
+                for c in calls(tmp_path)[before:]
+                if "-oauth" in c or " restart " in c
+            ]
+
+        yield run, since
+        banner.close()
+
+
+def _restart_mark(tmp_path) -> Path:
+    return tmp_path / "app" / "oidc-restart.pending"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"ClientSecret": "q" * 24},
+        {"ClientID": "another"},
+        {"OpenIDConnectAutoDiscoveryURL": "https://old.example.internal/x"},
+    ],
+    ids=["secret", "client-id", "discovery-url"],
+)
+def test_a_changed_source_is_written_under_the_mark_and_read_by_one_restart(tmp_path, stored):
+    with _installed_with_a_source(tmp_path, **stored) as (run, since):
+        r = run()
+        assert r.returncode == 0 and "changed=0 " not in r.stdout, r.stdout + r.stderr
+        assert since() == ["write", "restart"] and not _restart_mark(tmp_path).exists()
+        marked = (tmp_path / "marked.log").read_text().splitlines()
+        assert [c for c in marked if "-oauth" in c or " restart " in c] == [
+            c for c in calls(tmp_path) if "-oauth" in c or " restart " in c
+        ][-2:]  # the mark stood before the write and was still there at the restart
+
+
+@pytest.mark.parametrize("stop", ["restart.fails", "restart.never-answers"])
+def test_a_run_that_stopped_before_the_service_answered_is_restarted_by_the_next(tmp_path, stop):
+    with _installed_with_a_source(tmp_path, ClientSecret="q" * 24) as (run, since):
+        (tmp_path / stop).write_text("")
+        assert run().returncode != 0
+        assert _restart_mark(tmp_path).exists()
+        (tmp_path / stop).unlink()
+        (tmp_path / "front.down").unlink(missing_ok=True)
+        _store_source(  # the source is written by now
+            tmp_path,
+            {
+                "Provider": "openidConnect",
+                "ClientID": "forge",
+                "ClientSecret": _OIDC_SECRET,
+                "OpenIDConnectAutoDiscoveryURL": _DISCOVERY,
+                "Scopes": ["openid", "profile", "email"],
+            },
+        )
+        r = run()
+        assert r.returncode == 0 and "changed=0 " not in r.stdout, r.stdout + r.stderr
+        # the write once; the restart that did not get through, and the one that caught up
+        assert since() == ["write", "restart", "restart"]
+        assert not _restart_mark(tmp_path).exists()
+
+
+def test_a_source_that_holds_the_settings_restarts_nothing(tmp_path):
+    with _installed_with_a_source(tmp_path) as (run, since):
+        r = run()
+        assert r.returncode == 0 and "changed=0 " in r.stdout, r.stdout + r.stderr
+        assert since() == []
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["to-write", "mark-left"])
+def test_check_mode_writes_no_mark_and_restarts_nothing_and_says_so(tmp_path, left):
+    with _installed_with_a_source(tmp_path, **({} if left else {"ClientID": "old"})) as (
+        run,
+        since,
+    ):
+        if left:
+            _restart_mark(tmp_path).write_text("")
+        r = run(check=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        source = "" if left else "write the OpenID Connect source sso and "
+        assert f"forge: would {source}restart the service" in r.stdout
+        assert since() == [] and _restart_mark(tmp_path).exists() is left
 
 
 # ----------------------------------------------------------------------------- health
