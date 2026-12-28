@@ -527,9 +527,15 @@ class NoRestartReconcileOrchestrator(FakeOrchestrator):
 class TTLReleaseOrchestrator(FakeOrchestrator):
     """Defect: holds end by a timer, not by events -- each slot is dropped a fixed time after it
     was granted, whether the run is still executing or not, and cancel/kill/deadline/restart
-    release nothing.  The TTL is shorter than the grace, so every release looks prompt."""
+    release nothing.  The TTL is shorter than the grace, so every release looks prompt.  A hold is
+    over once its time is, also when a loaded machine runs the timer's thread late: a check that
+    asks then must see the defect."""
 
     TTL_S = 0.005
+
+    def __init__(self, slots: int = 2) -> None:
+        super().__init__(slots)
+        self._granted: dict[str, tuple[Any, float]] = {}
 
     def _release(self, run_id: str, why: str) -> None:
         if why == "done":
@@ -537,17 +543,23 @@ class TTLReleaseOrchestrator(FakeOrchestrator):
 
     def _start(self, run_id: str) -> None:
         super()._start(run_id)
-        token = self._holds[run_id]
-
-        def expire() -> None:
-            with self._cv:
-                if self._holds.get(run_id) == token:
-                    del self._holds[run_id]
-                    self._cv.notify_all()
-
-        timer = threading.Timer(self.TTL_S, expire)
+        self._granted[run_id] = (self._holds[run_id], time.monotonic())
+        timer = threading.Timer(self.TTL_S, self._drop_expired)
         timer.daemon = True
         timer.start()
+
+    def _drop_expired(self) -> None:
+        with self._cv:
+            for run_id, (token, at) in list(self._granted.items()):
+                if time.monotonic() - at >= self.TTL_S:
+                    del self._granted[run_id]
+                    if self._holds.get(run_id) == token:
+                        del self._holds[run_id]
+                        self._cv.notify_all()
+
+    def capacity(self) -> Capacity:
+        self._drop_expired()
+        return super().capacity()
 
 
 class LyingCapacityOrchestrator(FakeOrchestrator):
