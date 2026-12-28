@@ -357,7 +357,7 @@ Each is a deliberately broken fake (`hnx conform run object-store --target broke
 An `object-store` adapter for S3-compatible servers (written against Garage v1.0), stdlib only.
 
 - Target file: [`compose/lab-in-a-box/targets/object-store.yml`](../../compose/lab-in-a-box/targets/object-store.yml) (target `lab-in-a-box`)
-- Factory: `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False) -> S3ObjectStore`
+- Factory: `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False) -> S3ObjectStore`
 - Config in the target: `{domain: example.internal, bucket_prefix: auto}`
 - Features declared: `metadata`
 
@@ -393,6 +393,25 @@ key no longer signs alike for a v1 server.
 Errors map to the protocol's types: `NoSuchBucket`, `NoSuchKey`, anything else
 `ObjectStoreError` with the HTTP status and the S3 error code, never a credential.  A HEAD has no
 body, so a 404 there is disambiguated with a HeadBucket.
+
+**Export and import** (ADR-0040 decision 6; feature `portable`, off unless the target sets
+`portable`) is the `object-tree` format: every bucket under the adapter's bucket prefix
+(empty ones too), every key as that text in `index.json` beside a numbered file with its bytes,
+and its user metadata.  Objects are streamed both ways; an import first copies the verified tree
+to a temporary directory, so it needs that much free space there.
+
+**An import removes what the export does not hold**: every other object of the buckets under the
+prefix, and every other bucket under it (with an empty `bucket_prefix`, every other bucket the
+key may list).  On a store that is not `disposable` it is refused before the first write,
+naming how many and the first of them, unless `allow_removal` is set.  A key both hold gets
+the export's bytes and metadata.  An export that finds no bucket is refused unless
+`allow_empty_export` is set.  Export and import hold keys, bucket names, sizes and metadata to
+one rule, and each refusal names the object.  Not carried: content types and
+other object headers, versions, tags, locks, policies, ACLs, lifecycle and bucket settings,
+unfinished multipart uploads, access keys, and buckets the key may not list.  Refused: an object
+over 5 GiB (one PUT), over 100,000 files or 64 GiB in all, a key over 1024 bytes, or metadata or
+a bucket name this adapter could not write back (metadata names: `a-z 0-9 _ . -`).  A store in use is not frozen: what changes during an export may or may not
+be in it.  An import is not atomic: one a server error stops is finished by running it again.
 
 Garage specifics the lab relies on: the region is the server's `s3_region` (`LAB_S3_REGION`),
 and the key must hold the `createBucket` permission for the suite's `create_bucket` calls
@@ -440,7 +459,7 @@ Depended on by: [lake-catalog](../systems/lake-catalog.md) ([[systems/lake-catal
    def make(**config) -> ObjectStore: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.s3:make_object_store` is `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False) -> S3ObjectStore`.
+   The factory this repository ships: `homelabnext.conform.adapters.s3:make_object_store` is `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False) -> S3ObjectStore`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 

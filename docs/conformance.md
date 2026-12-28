@@ -106,12 +106,25 @@ def _(store):  # the subject: any implementation of the Protocol
 * **A second subject.** A check about two of them (an export imported into another store) takes
   one with `homelabnext.conform.core.another_subject(subject)`, from the same factory.
 * **The `portable` checks need throwaway stores.**  `import_` replaces all a store holds, so these
-  checks (in `cases`, `records`, `projects` and `secrets`) write only into a store whose adapter
+  checks (in every suite that has them) write only into a store whose adapter
   has `disposable = True` and that shows nothing through its contract; else the check fails as
   *not proved*.  An adapter takes `disposable` from its target's settings and never sets it by
   default.  The look alone is no protection: a contract does not list all a product can hold.  The
   other checks of a suite do write into any store they are given, beside what is there.  A factory
   that cannot make a second such store leaves the two-store checks not proved.
+* **Real products that can leave.**  The `s3`, `openbao` and `dns_zone` adapters in
+  `homelabnext.conform.adapters` have `export` and `import_` when the target's `config` sets
+  `portable: true` (add `portable` to the binding's `features` too); `disposable: true` marks a
+  throwaway store for the checks.  To move a real store, name what is to move: S3
+  `bucket_prefix` (`""` for every bucket the key may list), OpenBao `scratch: false` and
+  `namespace`, DNS `zone`.  A per-run prefix or a scratch namespace without `disposable` is
+  refused.  **An import removes what the export does not hold** (every other bucket under the
+  prefix, so all of them when `bucket_prefix` is empty).  Two settings guard a mistyped name, the
+  same in all three: an export that found nothing is refused without `allow_empty_export: true`,
+  and on a store that is not `disposable` an import that would remove anything is refused before
+  the first write, with the number and the first names, without `allow_removal: true`.  The importing OpenBao store needs `identity_file` (its `age` key).  What each leaves
+  behind and refuses is in its module text, on the capability's page.  None has been run against
+  a real server.
 * **A manifest is not a signature.**  It and an export's index catch damage (a file cut, changed
   or missing), not a person who rewrites both.
 * Each suite has 6 to 24 checks, at least six of them `must`: one check per clause of the

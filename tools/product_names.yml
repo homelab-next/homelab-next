@@ -293,6 +293,8 @@ allow:
     reason: "the lab-in-a-box initialiser's catalog step, beside the object-store step that creates the bucket (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"
   - path: "tests/conform/fake_s3.py"
     reason: "a loopback S3 server shaped like the product's path-style API and its v2 signature rules, for the adapter tests (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"
+  - path: "tests/conform/test_openbao_portable.py"
+    reason: "the secrets adapter's export and import tests, which build that product's adapter against the loopback fake of its API"
   - path: "tests/conform/test_conform_lab_adapters.py"
     products: [garage]
     reason: "the lab adapters' tests, which build the object-store adapter the lab-in-a-box runs against the product (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"

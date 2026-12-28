@@ -19,6 +19,7 @@ from homelabnext.decide.questions import (
     QuestionError,
     load_registry,
     parse_question,
+    wording_hash,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -289,6 +290,7 @@ def test_live_needs_a_measured_block_that_names_the_same_hash():
     with pytest.raises(QuestionError, match="measured"):
         parse_question(copy.deepcopy(doc))
     doc["measured"] = {
+        "wording": wording_hash(load_registry()["dga-domain"]),
         "date": "2026-12-20",
         "gold_sha256": "b" * 64,
         "served_by": "fast",

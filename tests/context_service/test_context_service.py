@@ -14,6 +14,7 @@ import subprocess
 import threading
 import urllib.error
 import urllib.request
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -960,7 +961,57 @@ def test_the_http_server_and_the_commands(routes, tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
-    assert cli.main(["reindex"], env) == 2  # unreachable
+    assert cli.main(["reindex", "1"], env) == 2  # unreachable
+
+
+def test_the_reindex_command_waits_for_the_run_at_work_and_then_takes_its_turn(
+    tmp_path, monkeypatch, capsys
+):
+    """The timer meets the run a server does at its own start: no failure, and no success before
+    a run of its own.  A run that hangs is one, when the time is up."""
+    cfgfile = tmp_path / "config.json"
+    cfgfile.write_text(json.dumps(cfg_raw(tmp_path, tmp_path / "origin")))
+    env = {"CONTEXT_CONFIG": str(cfgfile), "CONTEXT_ADMIN_TOKEN": ADMIN}
+    busy = (409, {"error": "a reindex is already running"})
+    now, answers, asked = [1000.0], [], []
+    clocked = partial(
+        cli._reindex, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)
+    )
+    monkeypatch.setattr(cli, "_reindex", clocked)
+
+    def post(cfg, path, env, timeout):
+        asked.append((path, timeout))
+        got = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    monkeypatch.setattr(cli, "_post", post)
+    answers[:] = [busy, busy, (200, {"ok": True})]
+    assert cli.main(["reindex", "60"], env) == 0
+    assert asked == [("/v1/reindex", 60.0), ("/v1/reindex", 55.0), ("/v1/reindex", 50.0)]
+    asked.clear()
+    answers[:] = [busy, (500, {"ok": False})]
+    assert cli.main(["reindex", "60"], env) == 1  # its own run failed
+    asked.clear()
+    answers[:] = [busy]
+    started = now[0]
+    assert cli.main(["reindex", "60"], env) == 2  # one that never ends
+    assert 50 <= now[0] - started <= 60 and len(asked) == 12
+    assert "already running" in capsys.readouterr().out
+    asked.clear()
+    answers[:] = [(401, {})]
+    assert cli.main(["reindex", "60"], env) == 2 and len(asked) == 1  # a refusal is no wait
+    # a server that starts does not listen yet; one that never does fails long before the time
+    refused = urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+    answers[:] = [refused, busy, (200, {"ok": True})]
+    assert cli.main(["reindex", "1800"], env) == 0
+    answers[:] = [refused]
+    started = now[0]
+    assert cli.main(["reindex", "1800"], env) == 2 and 290 <= now[0] - started <= 300
+    asked.clear()
+    answers[:] = [urllib.error.URLError(TimeoutError())]
+    assert cli.main(["reindex", "1800"], env) == 2 and len(asked) == 1
 
 
 def test_the_commands_refuse_usage_and_configuration_errors(tmp_path, capsys):

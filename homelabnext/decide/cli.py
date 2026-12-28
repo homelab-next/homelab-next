@@ -37,16 +37,18 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     qs = sub.add_parser("questions", help="the decision-question registry (ADR-0055)")
     qs.add_argument(
         "action",
-        choices=("check", "eval", "label", "sample", "sheet", "apply-sheet", "freeze"),
-        help="sample/sheet/apply-sheet/freeze make a gold set; eval grades only a frozen one",
+        choices=("check", "lock", "eval", "label", "sample", "sheet", "apply-sheet", "freeze"),
+        help="lock records a new version's wording; sample/sheet/apply-sheet/freeze make a gold "
+        "set; eval grades only a frozen one",
     )
-    qs.add_argument("question", nargs="?", help="question id (eval, label)")
+    qs.add_argument("question", nargs="?", help="question id (eval, label; lock: default all)")
     qs.add_argument("--dir", type=Path, default=None, help="registry directory (default: built-in)")
     qs.add_argument(
         "--data",
         type=Path,
         help="eval or label set (JSONL); eval defaults to $HNX_DECIDE_DATA/<eval_set.gold>",
     )
+    qs.add_argument("--base", help="check: the commit whose wording record must be kept")
     qs.add_argument("--train-pool", type=Path, help="eval: refuse any overlap with this pool")
     qs.add_argument("--sheet", type=Path, help="apply-sheet: the filled-in sheet (YAML)")
     qs.add_argument("--by", default="label", help="sample: the field to stratify on")
@@ -238,11 +240,8 @@ def _questions(args: argparse.Namespace) -> int:
     except QuestionError as exc:
         print(f"decide questions: {exc}", file=sys.stderr)
         return 1
-    if args.action == "check":
-        for q in reg.values():
-            print(f"{q.id}\tv{q.version}\t{q.status}\t{q.serving}\t{q.answer_type}")
-        print(f"decide questions: {len(reg)} question(s), valid")
-        return 0
+    if args.action in ("check", "lock"):
+        return _wording(args, reg)
     if args.action in ("sample", "sheet", "apply-sheet", "freeze"):
         return _gold_action(args, reg)
     needs_data = args.action == "label" or args.tier == "public-benchmark"
@@ -311,6 +310,48 @@ def _questions(args: argparse.Namespace) -> int:
     )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["verdict"]["passed"] else 1
+
+
+def _wording(args: argparse.Namespace, reg: dict) -> int:
+    """check: the files and their wording record; lock: record what is not yet recorded."""
+    from . import wording
+    from .questions import QUESTIONS_DIR
+    from .safety import SPECS_DIR
+    from .spec import SpecError
+
+    directory = args.dir or QUESTIONS_DIR
+    try:
+        if args.action == "lock":
+            if args.question and args.question not in reg:
+                print("decide questions: lock needs a known QUESTION, or none", file=sys.stderr)
+                return 2
+            chosen = {args.question: reg[args.question]} if args.question else reg
+            added = wording.lock(directory, chosen)
+            print(f"decide questions: recorded {', '.join(added) or 'nothing new'}")
+            return 0
+        record = wording.read_record(directory)
+        problems = wording.check_base(directory, args.base) if args.base else []
+        if record is not None:
+            problems += wording.check(reg, record)
+        elif directory.resolve() == QUESTIONS_DIR:
+            problems.append(f"{wording.RECORD} is missing from {directory}; restore it from git.")
+        if directory.resolve() == QUESTIONS_DIR:
+            problems += wording.check_specs(reg, SPECS_DIR)
+    except (wording.WordingError, SpecError, OSError) as exc:
+        problems, record = [str(exc)], None
+    if problems:
+        for why in problems:
+            print(f"decide questions: {why}", file=sys.stderr)
+        return 1
+    for q in reg.values():
+        print(f"{q.id}\tv{q.version}\t{q.status}\t{q.serving}\t{q.answer_type}")
+    if record is None:
+        print(
+            f"decide questions: note: {directory} has no {wording.RECORD}, so a changed wording "
+            "is not seen; `hnx decide questions lock --dir DIR` starts one"
+        )
+    print(f"decide questions: {len(reg)} question(s), valid")
+    return 0
 
 
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
