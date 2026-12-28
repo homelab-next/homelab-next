@@ -45,6 +45,15 @@ directory names a real host, address, VM id or secret value.
   the first administrator or the provenance retention change (the start-up script's edits only match a
   pristine file, and a file from an older image may not be read by a newer one). The stored flow
   (`flow.json.gz`), `users.xml` and `authorizations.xml` are never touched.
+- **Passwords off command lines.** The image's start-up scripts edit `nifi.properties` with a function
+  that put each value on `sed`'s command line. The role mounts its own copy of the image's
+  `scripts/common.sh` over it, read-only, with that one function changed: the keystore and truststore
+  passwords, the sensitive-properties key and the OpenID Connect client secret reach `sed` on standard
+  input, and the files it writes are the same. An image whose `common.sh` is not the one the copy was
+  made from is refused (also at `upgrade`, before the bump is recorded) until a role release carries the
+  change over. **Known exposure:** with the single-user sign-in, the image's `start.sh` hands the
+  password to `nifi.sh set-single-user-credentials` at every start, which takes it only as an argument:
+  it is in the guest's process list for that moment, and in an audit log that records commands.
 
 ## Sign-in
 
