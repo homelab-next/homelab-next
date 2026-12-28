@@ -16,13 +16,16 @@ DIGEST = "a" * 64
 GOOD = f"registry.example.test/team/tool:1.0@sha256:{DIGEST}"
 SECRET = {"HNX_SECRET_TRIVY_KEY": "k-example-0123456789abcdef"}
 REFUSED = f"registry.example.test/team/limited@sha256:{DIGEST}"
-# writes a report, except for an image whose name says the registry refuses it
+DROPPED = f"registry.example.test/team/dropped@sha256:{DIGEST}"
+# writes a report, except for an image whose name says the registry refuses it or drops its first transfer
 TRIVY = r"""
 import json, sys
 args = sys.argv[1:]
 open(LOG, "a").write(" ".join(args) + "\n")
 if "limited" in args[-1]:
     sys.exit("TOOMANYREQUESTS: 429")
+if "dropped" in args[-1] and open(LOG).read().count(args[-1]) == 1:
+    sys.exit("stream error: INTERNAL_ERROR; received from peer")
 out = args[args.index("--output") + 1]
 found = [{"VulnerabilityID": "CVE-2099-0001", "PkgName": "example-lib", "InstalledVersion": "1", "Severity": "HIGH"}]
 json.dump({"ArtifactName": args[-1], "Results": [{"Vulnerabilities": found}]}, open(out, "w"))
@@ -106,7 +109,7 @@ def test_off_by_default_on_with_a_list_and_gone_again(tmp_path):
 
 def test_an_image_that_cannot_be_read_is_not_scanned_and_never_clean(tmp_path):
     images = tmp_path / "images.list"
-    images.write_text(f"# kept by another job\n{REFUSED}\n--insecure\n{GOOD}\n")
+    images.write_text(f"# kept by another job\n{REFUSED}\n--insecure\n{DROPPED}\n{GOOD}\n")
     config(tmp_path, role_vars(tmp_path, trivy_pinned_refs_file=str(images)))
     r = scan(tmp_path)
     assert r.returncode == 0 and "not an image reference by digest: --insecure" in r.stderr, (
@@ -116,15 +119,16 @@ def test_an_image_that_cannot_be_read_is_not_scanned_and_never_clean(tmp_path):
     assert (state / "last-run").read_text() == "1\n"
     assert (state / "images" / "failed").read_text() == f"{REFUSED}\n"
     runs = (tmp_path / "trivy.log").read_text().splitlines()
-    assert len(runs) == 2 and all(
-        "--image-src remote --cache-backend memory" in run for run in runs
-    )
+    assert all("--image-src remote --cache-backend memory" in run for run in runs)
+    # what failed is tried once more, after all the others
+    assert [run.split()[-1] for run in runs] == [REFUSED, DROPPED, GOOD, REFUSED, DROPPED]
+    assert not (state / "again").exists()
 
     send = _sender()
     doc = send.snapshot(state, "pinned-images", images_only=True)
     # no root filesystem and no kernel: only the image that was not read is missing
     assert doc["not_scanned"] == [REFUSED] and doc["running_kernel"] == ""
-    assert [f["image"] for f in doc["findings"]] == [GOOD]
+    assert sorted(f["image"] for f in doc["findings"]) == sorted([DROPPED, GOOD])
 
 
 def test_no_list_and_no_time_left_are_not_clean_scans(tmp_path):

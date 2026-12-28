@@ -20,29 +20,38 @@ OPTS="--quiet --severity {{ trivy_severity_list | join(',') }}{{ ' --skip-db-upd
 rc=0
 mkdir -p "$STATE"
 # last week's reports and status go first: a run that stops half way must leave nothing the sender could read as this one's
-rm -rf "$STATE/images" "$STATE/last-run" && mkdir -p "$STATE/images"
+rm -rf "$STATE/images" "$STATE/last-run" "$STATE/again" && mkdir -p "$STATE/images"
 # no list is not an empty list
 [ -r "$LIST" ] || { echo "trivy-scan-pinned: the list $LIST cannot be read: nothing was scanned" >&2; exit 1; }
 deadline=$(($(date +%s) + {{ trivy_pinned_max_minutes | int * 60 }}))
+
+scan() {  # scan IMAGE: 0 when its report is there
+  left=$((deadline - $(date +%s)))
+  if [ "$left" -le 0 ]; then
+    echo "trivy-scan-pinned: the run's time is up, not scanned: $1" >&2
+    return 1
+  fi
+  out="$STATE/images/$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_').json"
+  # from the registry only, never an engine's copy; no layer cache on disk, so the nightly scan's is not locked
+  # shellcheck disable=SC2086
+  timeout "$left" {{ trivy_cli | quote }} image $OPTS --image-src remote --cache-backend memory --scanners vuln \
+    --format json --output "$out" "$1" < /dev/null || { rm -f "$out"; return 1; }
+}
 
 while IFS= read -r image; do
   case "$image" in '' | '#'*) continue ;; esac
   # the file may be another job's: only a reference by digest reaches the scanner's command line
   printf '%s\n' "$image" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}' \
     || { echo "trivy-scan-pinned: not an image reference by digest: $image" >&2; rc=1; continue; }
-  left=$((deadline - $(date +%s)))
-  if [ "$left" -le 0 ]; then
-    echo "trivy-scan-pinned: the run's time is up, not scanned: $image" >&2
-    echo "$image" >> "$STATE/images/failed"
-    continue
-  fi
-  out="$STATE/images/$(printf '%s' "$image" | tr -c 'A-Za-z0-9._-' '_').json"
-  # from the registry only, never an engine's copy; no layer cache on disk, so the nightly scan's is not locked
-  # shellcheck disable=SC2086
-  timeout "$left" {{ trivy_cli | quote }} image $OPTS --image-src remote --cache-backend memory --scanners vuln \
-    --format json --output "$out" "$image" < /dev/null \
-    || { rm -f "$out"; echo "$image" >> "$STATE/images/failed"; }
+  scan "$image" || echo "$image" >> "$STATE/again"
 done < "$LIST"
+# a registry may drop one transfer: what failed is tried once more, after all the others
+if [ -e "$STATE/again" ]; then
+  while IFS= read -r image; do
+    scan "$image" || echo "$image" >> "$STATE/images/failed"
+  done < "$STATE/again"
+fi
+rm -f "$STATE/again"
 [ -e "$STATE/images/failed" ] && rc=1
 echo "$rc" > "$STATE/last-run.tmp" && mv "$STATE/last-run.tmp" "$STATE/last-run" || exit 1
 exit 0
