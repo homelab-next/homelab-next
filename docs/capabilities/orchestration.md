@@ -666,8 +666,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   `failed` and `budget_killed` are `failed`, `cancelled` is `cancelled`; `result` is
   the answer decoded from `response_body`, `error` is `local_failed_reason`.  A controller
   that does not report `attempts` gets the number of executions the handler host saw for the
-  run.  The timeout is at least `wait_floor` seconds (0 for the in-repository target: the
-  controller admits on a one-second tick, and a floor would turn a read into a wait).
+  run.  Without a timeout it waits up to `SETTLE_S`.  The timeout is at least `wait_floor`
+  seconds (0 for the in-repository target: the controller admits on a one-second tick, and a
+  floor would turn a read into a wait).
 * `cancel` -> `POST /jobs/{id}/cancel`; `409` (a run that may no longer be cancelled) reads
   the run back unchanged, which is the contract for a finished run.
 * `capacity` (feature `admission`) -> `GET /admin/backend-inflight`: `in_flight` summed
@@ -749,8 +750,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   `failed` and `budget_killed` are `failed`, `cancelled` is `cancelled`; `result` is
   the answer decoded from `response_body`, `error` is `local_failed_reason`.  A controller
   that does not report `attempts` gets the number of executions the handler host saw for the
-  run.  The timeout is at least `wait_floor` seconds (0 for the in-repository target: the
-  controller admits on a one-second tick, and a floor would turn a read into a wait).
+  run.  Without a timeout it waits up to `SETTLE_S`.  The timeout is at least `wait_floor`
+  seconds (0 for the in-repository target: the controller admits on a one-second tick, and a
+  floor would turn a read into a wait).
 * `cancel` -> `POST /jobs/{id}/cancel`; `409` (a run that may no longer be cancelled) reads
   the run back unchanged, which is the contract for a finished run.
 * `capacity` (feature `admission`) -> `GET /admin/backend-inflight`: `in_flight` summed
