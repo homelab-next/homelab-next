@@ -171,6 +171,7 @@ the first deploy confirms the three units run (`systemctl start` each once).
 | `stalled-repair` | removes and re-searches a torrent with no progress for `media_automation_helper_stall_hours` (24), then clears queue items that can never be imported (below) | hourly (at :17 UTC) |
 | `rename-cleanup` | renames release-style file names to the managers' own naming, then rescans | daily 05:30 |
 | `qbittorrent-ban-reset` | restarts only the torrent client's container so its in-memory banned-peers list is cleared (left alone it grows until every download stalls at "downloading metadata"); skips, exit 0, unless the VPN container is healthy; runs as root for the docker command line | daily 12:00 UTC (05:00 Pacific in winter) |
+| `gap-search` | off by default: searches for recently aired episodes that are still missing (below) | daily 03:40 |
 
 Why timers and not StackStorm actions: two of the three work on the library's inodes and file names
 (a hardlink index, `os.rename`), which only a host that has the library mounted can do, and the third needs
@@ -183,6 +184,29 @@ path. The scripts are root-owned code in `/usr/local/libexec/homelabnext/` (`hnx
 `hnx-media-stalled-repair`, `hnx-media-rename-cleanup`, `hnx-media-qbittorrent-ban-reset`) that the apps' user cannot change. (The rename script can also nudge the media server's library scan when
 `MEDIA_SERVER_URL` and `MEDIA_SERVER_ACCESS_KEY` are put in `helpers/helper.env` by hand; the role does not
 wire it, as the key is the media server's.)
+
+### Missed episodes
+
+The TV library manager takes a release only when it passes by in the feed, so what passed while it was down
+stays missing. `media_automation_helper_gap_search_enabled: true` installs `hnx-media-gap-search`, TV only.
+Each night it reads the monitored missing episodes and takes those that aired between
+`..._gap_search_days` (60) and `..._gap_search_grace_hours` (24) ago, are not in the download queue and were
+not searched in the last `..._gap_search_again_days` (3). It starts one search for the newest
+`..._gap_search_max` (20). It removes, blocklists and changes nothing. While another search is queued or
+running it starts none. `..._gap_search_dry_run: true` only logs the number.
+
+Metrics go to `media_gap_search.prom` in `media_automation_textfile_dir` (owner
+`media_automation_textfile_owner`): `hnx_media_gap_search_measured`, `_checked` (missing episodes read),
+`_missing` (in the window), `_searched`, `_long_missing` (in the window and aired more than
+`..._gap_search_report_days` (7) ago) and `_timestamp_seconds`. An unreachable app, a bad answer or a
+cut-off list exits 2, starts nothing and writes `measured 0` with no counts. With
+`..._gap_search_name_episodes: true` (default `false`: what people watch is private) up to 20 long-missing
+episodes are named in `_episode{episode="<show> SxxEyy"}`.
+
+The search runs as the apps' user and can write only its own runtime directory. The textfile folder is
+shared, so one step after it runs as root, accepts only lines in the script's own forms and puts them there.
+Switching it off removes the unit, timer, script, metrics file and last-run record. Like the other helpers,
+it is not removed by the module's remove playbook.
 
 ### Queue items that can never be imported
 

@@ -1,0 +1,56 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by Ansible (role media_automation). Do not edit.
+[Unit]
+Description=media-automation helper: search for recently aired episodes that are still missing
+After=docker.service
+
+[Service]
+Type=oneshot
+User={{ media_automation_uid | int }}
+Group={{ media_automation_gid | int }}
+Environment=APP_CONFIG_ROOT={{ media_automation_data_root }}/config
+Environment=SONARR_URL=http://{{ media_automation_bind }}:{{ media_automation_sonarr_port | int }}
+Environment=GAP_SEARCH_DAYS={{ media_automation_helper_gap_search_days | int }}
+Environment=GAP_SEARCH_GRACE_HOURS={{ media_automation_helper_gap_search_grace_hours | int }}
+Environment=GAP_SEARCH_AGAIN_DAYS={{ media_automation_helper_gap_search_again_days | int }}
+Environment=GAP_SEARCH_MAX={{ media_automation_helper_gap_search_max | int }}
+Environment=GAP_SEARCH_REPORT_DAYS={{ media_automation_helper_gap_search_report_days | int }}
+Environment=GAP_SEARCH_NAME_EPISODES={{ media_automation_helper_gap_search_name_episodes | bool | int }}
+Environment=GAP_SEARCH_DRY_RUN={{ media_automation_helper_gap_search_dry_run | bool | int }}
+# the run's own directory (gone after the unit stops): the metrics it leaves for the publishing step
+RuntimeDirectory=hnx-media-gap-search
+RuntimeDirectoryMode=0700
+# the job's last-run record (role last_run), written on start and on stop; "-+" = a writer problem never
+# fails the job, and the writer runs as root (outside this unit's User= and sandbox) into the root-owned record directory
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ media_automation_last_run_dir }} --group {{ media_automation_last_run_group }} --job timer:media_automation/gap-search --unit %n --calendar "*-*-* 03:40:00 UTC" --delay 300
+ExecStart=/usr/local/libexec/homelabnext/hnx-media-gap-search --out /run/hnx-media-gap-search/metrics.prom
+# the exporter's folder is root's and shared: this one step is root ("+"), takes only lines of the
+# script's own forms and puts them there, after a failed run too
+ExecStopPost=+/usr/local/libexec/homelabnext/hnx-media-gap-search --publish /run/hnx-media-gap-search/metrics.prom --out {{ media_automation_textfile_dir }}/media_gap_search.prom --owner {{ media_automation_textfile_owner }}
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ media_automation_last_run_dir }} --group {{ media_automation_last_run_group }} --job timer:media_automation/gap-search --unit %n --calendar "*-*-* 03:40:00 UTC" --delay 300
+TimeoutStartSec=600
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+ReadOnlyPaths={{ media_automation_data_root }}/config

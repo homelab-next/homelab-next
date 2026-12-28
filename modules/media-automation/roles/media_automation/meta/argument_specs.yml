@@ -247,6 +247,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -513,6 +553,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -779,6 +859,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -1045,6 +1165,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -1311,6 +1471,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -1577,6 +1777,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -1847,6 +2087,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).
@@ -2113,6 +2393,46 @@ argument_specs:
         type: int
         description: Minimum age of a directory/partfile before the cleanup removes it.
         default: 6
+      media_automation_helper_gap_search_enabled:
+        type: bool
+        description: Enable the nightly search for recently aired episodes that are still missing (switched off, the unit, timer, script and metrics file are removed).
+        default: false
+      media_automation_helper_gap_search_days:
+        type: int
+        description: How many days back an aired episode is still searched for.
+        default: 60
+      media_automation_helper_gap_search_grace_hours:
+        type: int
+        description: Hours after airing before an episode counts as missed.
+        default: 24
+      media_automation_helper_gap_search_again_days:
+        type: int
+        description: An episode searched less than this many days ago is left alone.
+        default: 3
+      media_automation_helper_gap_search_max:
+        type: int
+        description: At most this many episodes are searched per night (1 to 100).
+        default: 20
+      media_automation_helper_gap_search_report_days:
+        type: int
+        description: Episodes of the window that aired longer ago than this are counted as long missing.
+        default: 7
+      media_automation_helper_gap_search_name_episodes:
+        type: bool
+        description: Name the long-missing episodes (at most 20) in the metrics; off, because what people watch is private.
+        default: false
+      media_automation_helper_gap_search_dry_run:
+        type: bool
+        description: The missing-episode search only logs how many it would search.
+        default: false
+      media_automation_textfile_dir:
+        type: path
+        description: The host exporter's textfile directory the missing-episode search writes to.
+        default: /var/lib/homelabnext-textfile
+      media_automation_textfile_owner:
+        type: str
+        description: The user that reads that metrics file (mode 0600).
+        default: root
       media_automation_libexec_dir:
         type: path
         description: Where the helper scripts are installed (root-owned; the units run them at this path, fixed in the unit templates).

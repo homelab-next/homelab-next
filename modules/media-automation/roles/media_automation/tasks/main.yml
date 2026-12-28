@@ -66,3 +66,7 @@
 - name: Install the helper scripts and their timers
   ansible.builtin.include_tasks: helpers.yml
   when: media_automation_helpers_enabled | bool
+
+- name: Take the missing-episode search away when it is off
+  ansible.builtin.include_tasks: gap-search-remove.yml
+  when: not (media_automation_helpers_enabled | bool and media_automation_helper_gap_search_enabled | bool)

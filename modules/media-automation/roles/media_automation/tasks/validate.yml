@@ -61,8 +61,17 @@
       - >-
         [media_automation_helpers_enabled, media_automation_helper_cleanup_enabled,
          media_automation_helper_stalled_enabled, media_automation_helper_rename_enabled,
+         media_automation_helper_gap_search_enabled, media_automation_helper_gap_search_name_episodes,
+         media_automation_helper_gap_search_dry_run,
          media_automation_start, media_automation_validate_with_docker, media_automation_tdarr_enabled] | map('type_debug') | unique | list == ['bool']
       - media_automation_helper_queue_max_removals | int >= 0 and media_automation_helper_stalled_dry_run | type_debug == 'bool'
+      - >-
+        media_automation_helper_gap_search_grace_hours | int >= 1 and media_automation_helper_gap_search_again_days | int >= 1
+        and media_automation_helper_gap_search_max | int >= 1 and media_automation_helper_gap_search_max | int <= 100
+        and media_automation_helper_gap_search_report_days | int >= 1
+        and media_automation_helper_gap_search_days | int * 24 > media_automation_helper_gap_search_grace_hours | int
+      - media_automation_textfile_dir is match(media_automation_path_pattern)
+      - media_automation_textfile_owner is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - media_automation_qbittorrent_settings is mapping
       - >-
         media_automation_qbittorrent_settings | list | difference(['download_limit_kib', 'upload_limit_kib', 'queueing_enabled', 'max_active_downloads',
