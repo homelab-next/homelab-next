@@ -340,6 +340,14 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         "--views): an ended dismissal is returned here, and a dismissed item sends nothing",
     )
     p.add_argument(
+        "--dismissal-retention-days",
+        type=int,
+        default=30,
+        metavar="DAYS",
+        help="with --item-store: how long a dismissal that has returned is kept (default 30); "
+        "open ones and the log of who did what are not removed",
+    )
+    p.add_argument(
         "--sender-ledger",
         metavar="FILE",
         help="with --item-store: what 'hnx status sender' sent (read only), so that a dismissal "
@@ -699,6 +707,9 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
     if args.cmd == "collect":
         if args.item_store and not (args.person_store and args.views):
             print("hnx status collect: --item-store needs --person-store, --views", file=sys.stderr)
+            return 2
+        if not 1 <= args.dismissal_retention_days <= 36500:  # further back there is no such date
+            print("hnx status collect: --dismissal-retention-days: 1 to 36500", file=sys.stderr)
             return 2
         if args.sender_ledger and not (
             args.item_store and args.broker_socket and args.agent_reports
@@ -1466,7 +1477,8 @@ def _sweep_items(args, reg, specs, hub, clock: Callable[[], float], read=None, s
     from .dismiss import sweep
 
     try:
-        returned = sweep(*_item_facts(args, reg, specs, hub, clock, read, sends))
+        store, facts = _item_facts(args, reg, specs, hub, clock, read, sends)
+        returned = sweep(store, facts, keep_days=args.dismissal_retention_days)
     except Exception as exc:
         print(f"hnx status collect: item store: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

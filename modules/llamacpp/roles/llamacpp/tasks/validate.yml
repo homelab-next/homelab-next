@@ -179,6 +179,55 @@
       needs llamacpp_image_archive_sha256
   tags: [health, backup, restore, export, upgrade]
 
+# Refuses an llamacpp_adapters list that could not be rendered or served safely, before a file exists.
+# --lora-scaled joins "<path>:<scale>" items with commas, so a comma in a file splits the list,
+# and a colon in a file would terminate the path and start a scale. Decision mode has its own
+# answer type (not /v1/chat), so
+# it does not take adapters. Each entry carries its own digest, checked by the precheck before every start.
+# Two entries whose (store_id, file) are the same would also yield the same container path: the caller
+# then cannot tell the ids apart by file name, so that is refused too. An adapter is a model_store export
+# entry (format: export, laid out under exports/<source.run>), so each entry declares its run; two
+# entries with one store_id must name the same run (the store maps one id to one exports/<run>). The
+# manifest base match (adapter.base equals llamacpp_model_store_id or its converted_from) is checked
+# by homelabnext.models.store.adapter_fits_served in `hnx models store validate --instances`, where
+# the manifest is read; the role keeps its on-disk stat and the ExecStartPre sha256 check.
+- name: Validate the adapter settings
+  vars:
+    _adapter_paths: "{{ llamacpp_adapters | map(attribute='store_id') | zip(llamacpp_adapters | map(attribute='file')) | map('join', '/') | list }}"
+    _adapter_store_runs: "{{ llamacpp_adapters | map(attribute='store_id') | zip(llamacpp_adapters | map(attribute='run')) | map('join', ' ') | list }}"
+    _adapter_store_ids: "{{ llamacpp_adapters | map(attribute='store_id') | unique | list }}"
+  ansible.builtin.assert:
+    that:
+      - llamacpp_adapters is sequence and llamacpp_adapters is not string and llamacpp_adapters is not mapping
+      - llamacpp_adapters | reject('mapping') | list | length == 0
+      - llamacpp_adapters | length == 0 or llamacpp_mode == 'generate'
+      - llamacpp_adapters | map(attribute='id') | list | length == llamacpp_adapters | length
+      - llamacpp_adapters | map(attribute='id') | reject('match', '^[a-z][a-z0-9]*(-[a-z0-9]+)*\Z') | list | length == 0
+      - llamacpp_adapters | map(attribute='id') | unique | list | length == llamacpp_adapters | length
+      - llamacpp_adapters | map(attribute='store_id') | list | length == llamacpp_adapters | length
+      - llamacpp_adapters | map(attribute='store_id') | reject('match', '^[a-z][a-z0-9]*([-.][a-z0-9]+)*\Z') | list | length == 0
+      - llamacpp_adapters | map(attribute='run') | list | length == llamacpp_adapters | length
+      - llamacpp_adapters | map(attribute='run') | reject('match', '^[a-z0-9][a-z0-9._-]{0,63}\Z') | list | length == 0
+      - llamacpp_adapters | map(attribute='file') | list | length == llamacpp_adapters | length
+      - llamacpp_adapters | map(attribute='file') | reject('match', llamacpp_model_file_pattern) | list | length == 0
+      - llamacpp_adapters | map(attribute='file') | select('search', '[,:]') | list | length == 0
+      - llamacpp_adapters | map(attribute='file') | map('length') | select('gt', 255) | list | length == 0
+      - llamacpp_adapters | map(attribute='digest') | list | length == llamacpp_adapters | length
+      - llamacpp_adapters | map(attribute='digest') | reject('match', llamacpp_digest_pattern) | list | length == 0
+      # two adapters cannot resolve to the same container path (same store_id + file under two ids);
+      # GET /lora-adapters names them by path, so a caller must be able to tell the entries apart
+      - _adapter_paths | unique | list | length == _adapter_paths | length
+      # one store_id maps to one run (model_store's manifest is the authority); two entries with one
+      # store_id and different runs would mount two exports/<run> directories under one /adapters/<store_id>
+      - _adapter_store_runs | unique | list | length == _adapter_store_ids | length
+    fail_msg: >-
+      llamacpp: llamacpp_adapters is a list of maps, each with id (lowercase letters, digits, hyphens),
+      store_id (model-store export entry id), run (the export's training run id, [a-z0-9][a-z0-9._-]{0,63}),
+      file (relative, no comma or colon, no ., no .., no // or leading /) and digest (sha256:<64 hex>).
+      Decision mode takes no adapters. Ids are unique in the list, no two entries share (store_id, file),
+      and two entries with one store_id must name the same run.
+  tags: [health, backup, restore, export, upgrade]
+
 # Advisory, never an error: more threads than the placement's vCPUs only contend inside the module's own
 # slice.  The placed footprint is what the module play passes (hnx_module_footprint: the manifest's cpu,
 # or the site's raise of it); outside a module play there is nothing to compare with.

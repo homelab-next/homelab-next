@@ -123,8 +123,9 @@ hygiene:
 # The ratchets that hold a change to its base (BASE=<rev>; tools/precheck.sh sets it from CI's
 # event or the merge base with origin/main): the product-name and copy-paste baselines and the
 # allowlist counts never grow, the leak scan reads every line BASE..HEAD added (LL-686),
-# tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review tier and code owner, and a role-table change's swap record.  With
-# no BASE every line is empty and the target does nothing.
+# tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review
+# tier and code owner, a role-table change's swap record, and the decision questions' wording
+# record only grows.  With no BASE every line is empty and the target does nothing.
 ratchets:
 	$(if $(BASE),$(PY) tools/product_name_lint.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/allowlist_ratchet.py --base $(BASE) .)
@@ -133,6 +134,7 @@ ratchets:
 	$(if $(BASE),$(PY) tools/experimental.py ratchet --base $(BASE) .)
 	$(if $(BASE),$(PY) -m homelabnext.cli modules review-tier --base $(BASE))
 	$(if $(BASE),$(PY) -m homelabnext.cli modules swap-gate --base $(BASE))
+	$(if $(BASE),$(PY) -m homelabnext.cli decide questions check --dir homelabnext/decide/questions --base $(BASE))
 
 # Q-07: each security-critical unit (broker, scope guard, records lifecycle, decide cascade, the
 # agent grant ceiling and the others listed in tools/coverage_floor.py) keeps >= 80% line
@@ -526,9 +528,12 @@ projects:
 # tools/tests/test_experimental.py) are skipped: `make experimental` runs their gates instead.
 INVARIANTS_OUT := build/invariants/results.json
 EXPERIMENTAL_INVARIANTS := P-08
+# INVARIANTS_JOBS command criteria run side by side: one after another they took as long as all of
+# precheck's other targets together.
+INVARIANTS_JOBS := 4
 .PHONY: invariants
 invariants:
-	$(PY) -m homelabnext.invariants run examples/registers/invariants.yml --fast --no-notify --out $(INVARIANTS_OUT) --skip $(EXPERIMENTAL_INVARIANTS) $(INVARIANTS_ARGS)
+	$(PY) -m homelabnext.invariants run examples/registers/invariants.yml --fast --jobs $(INVARIANTS_JOBS) --no-notify --out $(INVARIANTS_OUT) --skip $(EXPERIMENTAL_INVARIANTS) $(INVARIANTS_ARGS)
 
 # M-16, M-17: every record carries its uid and is named <uid>.md, no key occurs twice; with
 # BASE=<rev> also no record that BASE had may vanish (CI: PR base).  Without paths the tool checks

@@ -48,6 +48,11 @@ HEAD (a public file that differs from it stops the run).
    that leaves behind. FROM's data in a slot that does not move stays there, and the plan names it.
    A stop about an export or the round trip says how to begin the data step again.
 
+   Every tree of this step and of the switch and rollback below (`--export`, `--reexport`,
+   `--delta`, `--final`, `--final-reexport`, `--delta-back`, `--final-back`, `--reexport-back`)
+   is taken only from a place that may hold it: see
+   [Where an export may be kept](tlp.md#where-an-export-may-be-kept).
+
    A playbook runs again when its text, its roles' files or the inventory (with `group_vars` and
    `host_vars` beside it) change; a changed export then wants new trees.
 5. **Compare**: under `examples/compare/` (overlay: `lab/compare/`):

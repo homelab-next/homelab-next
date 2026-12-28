@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# The hunt results' way into the lake: a user of its own, the sender, its settings and credentials
+# and a timer. Off unless velociraptor_server_lake_enabled; off, nothing of it is on the host but
+# the status file that says so. The lake itself is never touched by either.
+- name: Find the marks written for their owner alone
+  ansible.builtin.find:
+    paths: "{{ velociraptor_server_data_root }}/state/marks"
+    patterns: "H.*.json"
+  register: velociraptor_server_marks
+
+- name: Let the results group read them
+  ansible.builtin.file:
+    path: "{{ item }}"
+    mode: "0640"
+  loop: "{{ velociraptor_server_marks.files | default([]) | map(attribute='path') | list }}"
+
+- name: Install the lake sender
+  ansible.builtin.include_tasks: lake_on.yml
+  when: velociraptor_server_lake_enabled | bool
+
+- name: Take the lake sender away
+  ansible.builtin.include_tasks: lake_off.yml
+  when: not (velociraptor_server_lake_enabled | bool)

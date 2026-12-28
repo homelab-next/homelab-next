@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import pwd
+import shutil
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,6 +64,16 @@ REFS = dict(
         strict=True,
     )
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _a_docker_without_containers(tmp_path_factory):
+    """The role asks docker for an existing container; never the one of the machine the tests run on."""
+    bindir = tmp_path_factory.mktemp("docker")
+    fake(bindir / "docker", "")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+        yield
 
 
 def mv(tmp_path: Path, **kw) -> dict:
@@ -279,6 +290,168 @@ def test_the_data_directories_and_only_the_missing_downloads_directories_are_cre
         assert (lib / "downloads" / sub).is_dir(), sub
     assert oct((tmp_path / "data" / "config" / "gluetun").stat().st_mode & 0o777) == "0o700"
     assert (tmp_path / "data" / "state").is_dir() and (tmp_path / "cache").is_dir()
+
+
+# ----------------------------------------------------------------------------- the transcode database
+
+
+def test_the_transcode_database_is_mounted_from_the_data_root(tmp_path):
+    main_ok(tmp_path)
+    server = tmp_path / "data" / "config" / "tdarr" / "server"
+    assert f"{server}:/app/server" in compose(tmp_path)["tdarr"]["volumes"]
+    assert server.is_dir()
+
+
+TDARR_DOCKER = r"""
+import os, sys
+a = sys.argv[1:]
+open(LOG, 'a').write(' '.join(a) + '\n')
+if a[0] == 'ps':
+    print('\n'.join(IDS))
+elif a[0] == 'inspect':
+    print('\n'.join(MOUNTS if a[-1] == IDS[0] else ['bind /app/server']))
+elif a[0] == 'image':
+    sys.exit(HERE)
+elif a[0] == 'cp':
+    os.makedirs(a[2])
+    open(os.path.join(a[2], 'database.db'), 'w').write('libraries')
+elif FAIL in a:
+    sys.exit(1)
+"""
+
+
+def _converge_over_a_container(
+    tmp_path: Path, mounts: list[str], ids=("old-id",), here=0, fail="", start=True
+):
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    log = tmp_path / "docker.log"
+    log.unlink(missing_ok=True)
+    body = TDARR_DOCKER.replace("LOG", repr(str(log))).replace("IDS", repr(list(ids)))
+    body = body.replace("HERE", str(here)).replace("FAIL", repr(fail))
+    fake(bindir / "docker", body.replace("MOUNTS", repr(mounts)))
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "main",
+        mv(tmp_path, media_automation_start=start),
+        env={**SECRETS, "PATH": f"{bindir}:{os.environ['PATH']}"},
+    )
+    return r, log.read_text().splitlines()
+
+
+def _tdarr_server(tmp_path: Path) -> Path:
+    return tmp_path / "data" / "config" / "tdarr" / "server"
+
+
+@pytest.mark.parametrize("mount", ["bind /app/logs", "volume /app/server"])
+def test_a_container_without_the_database_mount_is_copied_out_before_it_is_replaced(
+    tmp_path, mount
+):
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs", mount], here=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    server = _tdarr_server(tmp_path)
+    assert (server / "database.db").read_text() == "libraries"
+    assert not server.with_name("server.carry").exists()
+    pull = next(i for i, c in enumerate(calls) if c.startswith("pull "))
+    stop = calls.index("stop old-id")
+    copy = next(i for i, c in enumerate(calls) if c.startswith("cp old-id:/app/server "))
+    up = next(i for i, c in enumerate(calls) if " up -d" in c)
+    assert pull < stop < copy < up
+    # the folder has its mode from the copy on, so the replaced container's next run changes nothing
+    assert oct(server.stat().st_mode & 0o777) == "0o700"
+    r, _ = _converge_over_a_container(tmp_path, ["bind /app/server"])
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_container_with_the_database_mount_is_left_alone(tmp_path):
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs", "bind /app/server"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [c for c in calls if c.startswith(("stop ", "cp ", "pull "))]
+
+
+def test_a_run_that_stopped_before_the_replacement_copies_again(tmp_path):
+    r, _ = _converge_over_a_container(tmp_path, ["bind /app/configs"], fail="up")
+    assert r.returncode != 0
+    server = _tdarr_server(tmp_path)
+    assert (server / "database.db").read_text() == "libraries"
+    (server / "database.db").write_text("the copy of the first run")
+    (server / "only-in-the-first-copy").write_text("x")
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [p.name for p in server.iterdir()] == ["database.db"]
+    assert (server / "database.db").read_text() == "libraries"
+    # another container's copy is not this one's
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs"], ids=("other-id",))
+    assert r.returncode != 0 and "Nothing was changed" in r.stdout
+    assert not [c for c in calls if c.startswith(("stop ", "cp ")) or " up -d" in c]
+
+
+def test_two_transcode_databases_are_not_chosen_between(tmp_path):
+    server = _tdarr_server(tmp_path)
+    server.mkdir(parents=True)
+    (server / "database.db").write_text("kept")
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs"])
+    assert r.returncode != 0 and "Nothing was changed" in r.stdout
+    assert (server / "database.db").read_text() == "kept"
+    assert not [c for c in calls if c.startswith(("stop ", "cp ")) or " up -d" in c]
+
+
+@pytest.mark.parametrize("over", [{"start": False}, {"ids": ("old-id", "second-id")}])
+def test_no_compose_file_is_written_that_would_cost_the_database_later(tmp_path, over):
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs"], **over)
+    assert r.returncode != 0 and "Nothing was changed" in r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+    assert not [c for c in calls if c.startswith(("stop ", "cp "))]
+
+
+def test_without_docker_a_render_goes_through_and_a_start_does_not(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for tool in ("ansible-playbook", "python3", "sh", "env", "sleep", "chmod", "mkdir", "stat"):
+        if found := shutil.which(tool):
+            (bindir / tool).symlink_to(found)
+    env = {**SECRETS, "PATH": str(bindir)}
+    assert shutil.which("docker", path=str(bindir)) is None
+    r = run_role(tmp_path, ROLE, "main", mv(tmp_path), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, ROLE, "main", mv(tmp_path, media_automation_start=True), env=env)
+    assert r.returncode != 0 and "Find the transcode container" in r.stdout
+
+
+def test_a_docker_that_does_not_answer_is_not_taken_for_no_container(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake(bindir / "docker", "import sys\nsys.exit('Cannot connect to the Docker daemon')\n")
+    env = {**SECRETS, "PATH": f"{bindir}:{os.environ['PATH']}"}
+    r = run_role(tmp_path, ROLE, "main", mv(tmp_path), env=env)
+    assert r.returncode != 0 and "Cannot connect to the Docker daemon" in r.stdout
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+@pytest.mark.parametrize("exported", [False, True])
+def test_restore_keeps_the_live_transcode_database_only_when_the_export_has_none(
+    tmp_path, exported
+):
+    _config(tmp_path / "data")
+    server = _tdarr_server(tmp_path)
+    (server / "DB2").mkdir(parents=True)
+    (server / "DB2" / "database.db").write_text("live")
+    members = {f"{a}/config.xml": "<Config/>" for a in (P, "radarr", "lidarr", "prowlarr")}
+    members["tdarr/configs/Tdarr_Server_Config.json"] = "{}"
+    if exported:
+        members["tdarr/server/DB2/database.db"] = "exported"
+    _docker_log(tmp_path)
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "restore",
+        mv(tmp_path, media_automation_restore_source=str(_archive(tmp_path, members))),
+        env={"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"},
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    kept = "exported" if exported else "live"
+    assert (server / "DB2" / "database.db").read_text() == kept
 
 
 # ----------------------------------------------------------------------------- refusals

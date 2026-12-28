@@ -19,6 +19,7 @@ case "$*" in *cyclonedx*) kind=sbom ;; esac
 echo "$kind" >> "HERE/calls"
 out=""; while [ $# -gt 0 ]; do [ "$1" = --output ] && out="$2"; shift; done
 if [ "$kind" = KIND ] && [ "$(grep -c KIND "HERE/calls")" -le FAILS ]; then
+  rm -f "HERE/held/was-here"; touch -d 2020-01-01 "HERE/held"  # as a restore does
   cat "HERE/message" >&2; exit 1
 fi
 echo '{"new": true}' > "$out"
@@ -26,11 +27,15 @@ echo '{"new": true}' > "$out"
 
 WALK = "FATAL Fatal error: walk dir error: unknown error with var/lib/search/index/_0.tmp: x"
 FILTER = "FATAL Fatal error: filesystem walk error: unable to filter filesystem: x"
-GONE = "FATAL Fatal error: open HERE/was-here: no such file or directory"
+GONE = "FATAL Fatal error: open HERE/held/was-here: no such file or directory"
+SPACED = "FATAL Fatal error: scan of the open files: open HERE/held/was here/f 1: no such file or directory"
 AGAIN = "trying again"
 
 
 def scan(tmp_path: Path, message: str, fails: int, kind: str = "vuln"):
+    for folder in ("held", "quiet"):  # held/was-here is what a failing call removes
+        (tmp_path / folder).mkdir()
+    (tmp_path / "held" / "was-here").touch()
     (tmp_path / "message").write_text(message.replace("HERE", str(tmp_path)) + "\n")
     cli = tmp_path / "trivy-cli"
     cli.write_text(
@@ -47,7 +52,9 @@ def scan(tmp_path: Path, message: str, fails: int, kind: str = "vuln"):
     return done.stderr, calls, tmp_path / "state"
 
 
-@pytest.mark.parametrize("message", [WALK, FILTER, GONE], ids=["walk", "filter", "gone"])
+@pytest.mark.parametrize(
+    "message", [WALK, FILTER, GONE, SPACED], ids=["walk", "filter", "gone", "name-with-spaces"]
+)
 def test_a_scan_that_lost_a_file_once_is_tried_again_and_says_so(tmp_path, message):
     journal, calls, state = scan(tmp_path, message, fails=1)
     assert calls == ["vuln", "vuln", "sbom"]
@@ -97,3 +104,26 @@ def test_another_error_fails_at_once(tmp_path, message):
 def test_the_journal_gets_the_error_s_lines_cut_short(tmp_path):
     journal, _, _ = scan(tmp_path, "FATAL " + "x" * 5000, fails=1)
     assert max(len(line) for line in journal.splitlines()) <= 500
+
+
+@pytest.mark.parametrize(
+    "named",
+    ["HERE/quiet/never", "HERE/quiet/no/such/folder", "RELATIVE/quiet/never", "HERE/quiet/a b/c"],
+    ids=["file", "folders", "from-the-root", "name-with-spaces"],
+)
+def test_a_path_that_was_never_there_fails_at_once_and_is_named(tmp_path, named):
+    named = named.replace("RELATIVE", str(tmp_path).lstrip("/"))
+    message = f"FATAL Fatal error: open {named}: no such file or directory"
+    journal, calls, state = scan(tmp_path, message, fails=1)
+    assert calls == ["vuln", "sbom"]
+    assert (state / "last-run").read_text().strip() == "1"
+    path = "/" + named.replace("HERE", str(tmp_path)).lstrip("/")
+    assert f"trivy-scan: {path} was not there when the scan began" in journal
+    assert AGAIN not in journal and not (state / "scan.start").exists()
+
+
+def test_a_path_named_from_the_root_that_vanished_is_tried_again(tmp_path):
+    relative = str(tmp_path).lstrip("/")
+    message = f"FATAL Fatal error: open {relative}/held/was-here: no such file or directory"
+    journal, calls, _ = scan(tmp_path, message, fails=1)
+    assert calls == ["vuln", "vuln", "sbom"] and journal.count(AGAIN) == 1

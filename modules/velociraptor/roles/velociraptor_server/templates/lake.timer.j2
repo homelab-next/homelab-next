@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role velociraptor_server); local changes are overwritten.
+[Unit]
+Description=Append the endpoint-forensics hunt results to the lake, on its calendar
+
+[Timer]
+OnCalendar={{ velociraptor_server_lake_schedule }}
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

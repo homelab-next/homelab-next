@@ -84,6 +84,7 @@
       compose_app_export_files:
         - name: st2-database
           kind: tree
+          compose_service: mongo
           path: "{{ stackstorm_data_root }}/export/nightly"
           exclude: ["*.partial"]
           pre_exec:

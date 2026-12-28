@@ -75,7 +75,8 @@ after 2, 5 and 10 s; a write is never repeated. Once a run has lost 180 s to fai
 | 2 | the configuration cannot be used |
 | 3 | the gate refused an item and nothing failed: a decision for whoever repairs it, not a fault |
 
-The unit fails on 1, 2 and 3. Each run that reaches its report (except one by hand with `--mode`) also
+The unit fails on 1 and 2. A refusal (3) is a decision for a person and no failed unit: the counts below and the
+notify pair report it. Each run that reaches its report (except one by hand with `--mode`) also
 writes `metrics/publishing.prom`, linked into the node exporter's textfile directory
 (`publishing_gate_textfile_dir`, empty turns it off). Numbers and gate rule names only:
 
@@ -105,7 +106,9 @@ assembles at run time. It also judges:
 * **binaries by content**: a suffix proves nothing. The accepted media are MP3, PNG, JPEG and ICO; GIF, WebP
   and fonts are **refused outright** (their bodies are compressed, so their text cannot be read, and a CTI site
   does not need them). Magic bytes must match the type, a text file may not hold binary, and **every printable
-  run of the whole file** (ASCII and both UTF-16 orders) is scanned, wherever it sits, plus the structured
+  run of the whole file** (ASCII and both UTF-16 orders) is scanned, wherever it sits; inside the unbroken row of
+  sound frames of an MP3 an ASCII run counts from 20 characters on, because megabytes of compressed sound spell
+  every short name sooner or later. Scanned as well is the structured
   metadata: ID3 frames (compressed, encrypted or unsynchronised frames, and frame types outside text, URL,
   comment, lyrics and picture are refused; an attached picture is read as the PNG or JPEG it is), PNG text,
   `iCCP` and `eXIf` chunks, JPEG comment and APPn (EXIF, XMP) segments. Any byte after a PNG `IEND` or a JPEG

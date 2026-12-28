@@ -25,7 +25,9 @@ last good dump alone.  What the dump does not carry (bind-mounted files, uploads
 written into ``manifest.json`` (ADR-0008 decision 4); those travel in the guest's image backup.
 
 ``manifest.json`` also says what wrote each dump (ADR-0042 decision 2): per file, the image digest that
-wrote it, the engine version, a fingerprint (row count per table, for the two SQL engines and SQLite) and
+wrote it (a ``sqlite`` or ``tree`` job has one only when its ``compose_service`` names the service whose data
+it copies; the digest is the one pinned for that service in the manifest's ``images``, running or stopped),
+the engine version, a fingerprint (row count per table, for the two SQL engines and SQLite) and
 the owner, group and mode a restore sets.  A manifest written before this carries none of it and still
 reads: every one of these fields is optional to a reader.
 
@@ -347,6 +349,12 @@ def load_manifest(path):
             raise Refused(
                 f"job {name!r}: a manifest with encrypt_to holds sealed jobs, and only those"
             )
+        if kind in ("sqlite", "tree") and "compose_service" in job:
+            owner = job["compose_service"]
+            if not isinstance(owner, str) or owner not in doc.get("images", {}):
+                raise Refused(
+                    f"job {name!r}: compose_service is a service of the application, named in the manifest's images"
+                )
         if kind == "sealed":
             check_sealed_job(name, job, doc)
         elif kind == "sqlite":
@@ -871,7 +879,14 @@ def describe(doc, job, stage, files, info):
     """What wrote each staged dump: image digest, engine version, fingerprint, owner, group, mode."""
     out = os.path.join(stage, job["service"])
     facts = engine_facts(doc, job, out, files)
-    digest = image_digest(doc, job["service"]) if job["engine"] in ENGINES else None
+    # a file job says whose data it copies; one that does not say gets no digest, never a guessed one
+    owner = job["service"] if job["engine"] in ENGINES else job.get("compose_service")
+    digest = image_digest(doc, owner) if owner else None
+    if owner and not digest:  # said, never a reason to lose the copy
+        print(
+            f"hnx-export-run: {job['service']}: no image digest for {owner}: none recorded",
+            file=sys.stderr,
+        )
     dumps = {}
     for name in files:
         entry = dict(info.get(name) or principal(os.lstat(os.path.join(out, name))))

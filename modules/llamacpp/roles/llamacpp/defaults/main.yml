@@ -48,6 +48,24 @@ llamacpp_model_file: Clef-Q4_K_M.gguf
 llamacpp_model_store_id: clef-q4-k-m
 # the entry's digest: sha256 of its sha256sum listing (hnx models store list prints it)
 llamacpp_model_digest: "sha256:e29796ca3b3e2b31cdd32f32347a464d562ae9efaa74f82e21d6610f84b6bf02"
+# LoRA adapters served beside the base, one adapter per decision question (ADR-0055 decision 10).
+# Empty (the default): the role renders no LoRA flags and the rendered compose is byte for byte as
+# it was before this setting (a test holds that). Non-empty: the server starts with ONE
+# --lora-scaled whose comma-joined items are "<container path>:0" for each adapter, and a request's
+# own `lora: [{id: N, scale: 1}]` turns an adapter on by id; an adapter a request does not name
+# stays at scale 0. Each entry: {id, store_id, run, file, digest}. An adapter is a model_store
+# export entry (format: export, layout: gguf, base: the hf entry it was trained from), laid out
+# under exports/<run>/; the role mounts <store_root>/exports/<run> read-only at /adapters/<store_id>
+# and the --lora-scaled path is /adapters/<store_id>/<file>. The id is the stable name a caller
+# refers to; its command-line order (0, 1, ...) is read live from /lora-adapters, never assumed.
+# The base match itself (adapter.base == llamacpp_model_store_id or its converted_from) is checked
+# by homelabnext.models.store.adapter_fits_served in `hnx models store validate --instances`,
+# before anything is deployed; the role keeps its on-disk stat and sha256 precheck. MEASURED on
+# server-b13235 (2026-12-28, modules/llamacpp/tools/lora-proof.py): `--lora <paths>
+# --lora-init-without-apply` leaves every adapter at scale 1.0, so `--lora-scaled <path>:0` is the
+# form that actually keeps adapters off until a request opts in. A comma or a colon in a file
+# would split --lora-scaled's own grammar: both are refused. Generate mode only.
+llamacpp_adapters: []
 # the id /v1/models lists and a reply names: the role table's model id for this backend
 llamacpp_served_model_name: clef
 # the most one request may hold, in tokens. By default each parallel slot gets this much of its

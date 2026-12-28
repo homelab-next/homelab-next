@@ -243,53 +243,12 @@ def test_the_schema_negatives_are_refused_by_the_library_too():
 
 # -- the stateful slots ----------------------------------------------------------------------
 
-#: every stateful slot and what proves its import MUST.  ``reference`` means the slot has no
-#: ``export``/``import_`` yet, for the reason given, and only the reference importer runs as it (the
-#: harness self-check below).  ``adapter`` means its protocol has them (optional, feature
-#: ``portable``) and names what proves them.  A stateful slot missing here fails the test, so a new
-#: one cannot arrive without export and import or a reason why not.
-MIGRATION_PROOF = {
-    "automation": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "backup": "reference: the backup protocol has no export/import_ yet",
-    "broker": "reference: the broker protocol has no export/import_ yet",
-    "cases": "adapter: PortableCaseStore (conformance.fakes.portable) — IRIS-aligned JSONL",
-    "chat": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "case-management": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "cti-graph": "reference: the contract only reads (STIX export of a query), so it has no import_; "
-    "the store moves with the same module's graph-store slot",
-    "dataflow": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "detections": "adapter: PortableDetectionTarget (conformance.fakes.detection_target): the sigma rules directory",
-    "dns": "adapter: PortableDnsZone (conformance.fakes.dns_zone): an RFC 1035 zone file",
-    "forge": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "events": "adapter: PortableEventBus (conformance.fakes.event_bus): messages and durable consumers, jsonl",
-    "hot-index": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "idp": "adapter: PortableIdentityProvider (conformance.fakes.identity), proved by the idp suite: sealed key "
-    "and revocations; the contract shows no clients, groups or users",
-    "lake-catalog": "reference: the slot's one format is parquet, the rows, which needs pyarrow (the `lake` extra) that "
-    "the reference lake does not have; the contract cannot drop rows or restore its batch ledger, and a "
-    "list of table definitions would move nothing",
-    "documents": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "graph-store": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "enrichment": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "ioc-enrichment": "reference: the contract only asks and exports finished jobs, so it has no "
-    "import_; the store moves with the same module's enrichment slot",
-    "feed-reader": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "threat-intel": "reference: the contract only reads (STIX export of indicators), so it has no "
-    "import_; the instance itself moves as an object-tree",
-    "exposure-management": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "endpoint-forensics": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "media": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "media-automation": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "object-store": "adapter: PortableObjectStore (conformance.fakes.object_store): buckets and objects, object-tree",
-    "orchestration": "adapter: PortableOrchestrator (conformance.fakes.orchestrator): runs and idempotency keys, jsonl; "
-    "job definitions are code and are not moved",
-    "projects": "adapter: PortableProjectStore (conformance.fakes.portable) — projects-slot object-tree",
-    "research": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-    "records": "adapter: PortableRecordsTarget (conformance.fakes.portable) — markdown-tree lane copy",
-    "secrets": "adapter: PortableSecretStore (conformance.fakes.secret_store), proved by the secrets suite: "
-    "a sealed export differs every time, so the migration suite's byte round-trip does not apply",
-    "tts": "reference: the slot is provisional (no contract), so nothing can add export/import_",
-}
+#: every stateful slot and what proves its import MUST (tools/slot_exports.yml, which checklist X-14
+#: reads too).  ``reference`` means the slot has no ``export``/``import_`` yet, for the reason given,
+#: and only the reference importer runs as it (the harness self-check below).  ``adapter`` means its
+#: protocol has them (optional, feature ``portable``) and names what proves them.  A stateful slot
+#: missing there fails the test, so a new one cannot arrive without export and import or a reason.
+MIGRATION_PROOF = yaml.safe_load((ROOT / "tools/slot_exports.yml").read_text())["slots"]
 
 
 def _has_export_and_import(contract: str | None) -> bool:

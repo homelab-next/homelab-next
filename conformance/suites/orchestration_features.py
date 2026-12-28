@@ -59,7 +59,7 @@ SUITE = Suite(
     "jobs, the run list, the fleet stop, run budgets and run traces",
     "conformance.protocols.orchestration:OrchestrationFeatures",
     tier="extended",
-    version="1.2.0",
+    version="1.2.1",
 )
 
 

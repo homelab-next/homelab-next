@@ -1,0 +1,26 @@
+{
+  "generated_by": "hnx decide questions lock",
+  "questions": {
+    "alert-triage": {
+      "1": "sha256:d5457140fab5aa7980a0ad4908574f4be00e1fa3ddc8f280c9cf3ce50a4fbcfe"
+    },
+    "dga-domain": {
+      "1": "sha256:733a423703bb26ca90c69d8b9c82c85176a9d991fb75765caae5d75093e77a0d"
+    },
+    "dga-host-window": {
+      "1": "sha256:ad200da73d08d52cfff9f9258552714a2cc96661d4602cf2ba524000e8a67710"
+    },
+    "hostile-content": {
+      "1": "sha256:29b44327ec27b94e1468981a5c7868ff1f09f1f5e6d83d6b1734abd275615c8e"
+    },
+    "malicious-url": {
+      "1": "sha256:7faf8fec84dd58177cb8d85dc223cd52974f7c59cbfdfcfb637e01c8ea9c0f81"
+    },
+    "phishing-email": {
+      "1": "sha256:eec38588e201ea3f3e5e0bc7f859ad5c1f447d72257d0578da3985819a571963"
+    },
+    "vault-overlap": {
+      "1": "sha256:ee910b6bf977c89e565f81b886eed5e63282833aac75d9e10a08b80c1415b788"
+    }
+  }
+}

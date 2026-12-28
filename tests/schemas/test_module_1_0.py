@@ -318,7 +318,15 @@ def test_every_slot_the_examples_name_is_in_the_slot_registry():
 SLOT_SCHEMA = {"$ref": "https://schemas.example.internal/homelabnext/platform/slot/1.0"}
 #: the trust roots docs/modules.md names: never provisional, always a conformance run and the
 #: human review tier, so dropping the flag from one must fail here, not pass silently
-PRIVILEGED = {"secrets", "idp", "edge", "broker", "orchestration", "records"}
+PRIVILEGED = {
+    "secrets",
+    "idp",
+    "edge",
+    "broker",
+    "orchestration",
+    "records",
+    "endpoint-forensics",
+}
 
 
 @pytest.mark.parametrize("slot", sorted(SLOTS))

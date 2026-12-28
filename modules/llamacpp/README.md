@@ -288,6 +288,80 @@ egress canary (`docs/compute-model.md`, "The egress canary"), so `make models-ev
 the live report that lands the role (an `add` leg, `docs/modules/swap-flow.md`). The inference
 conformance suite (chat, streaming, determinism) does not apply to a decision instance.
 
+## LoRA adapters (`llamacpp_adapters`, ADR-0055 decision 10)
+
+An **empty** `llamacpp_adapters:` list is the default: no `--lora*` flags are rendered and the
+compose is byte for byte as it was before this setting (a test holds that).
+
+A **non-empty** list, generate mode only, serves one or more LoRA adapters beside the base. The
+server starts with ONE `--lora-scaled` whose comma-joined items are `<container path>:0` for each
+adapter. The container path is `/adapters/<store_id>/<file>`, mounted read-only from
+`<store>/exports/<run>` on the host (model_store's layout for a `format: export` entry). A caller
+reads `GET /lora-adapters` to learn the numeric id of each entry, and turns one on with
+`lora: [{id: N, scale: 1}]` on its request. Adapters a request does not name stay at scale 0.
+
+**Why `--lora-scaled <path>:0` and not `--lora <path> --lora-init-without-apply`?** MEASURED on
+`server-b13235` (2026-12-28, `modules/llamacpp/tools/lora-proof.py` run with `stories260K.gguf`):
+with `--lora A,B --lora-init-without-apply`, `GET /lora-adapters` reports both entries at scale
+1.0 and a request with no `lora` field answers as if both were on. With `--lora-scaled A:0,B:0`,
+every reported scale is 0.0, the base answers alone when nothing is named, and
+`lora: [{id: N, scale: 1}]` on a request turns one entry on. `--lora-init-without-apply` did not
+keep the adapters off in this measurement (whether it has any other effect was not measured). The
+role therefore uses `--lora-scaled`, and the health task asserts every reported scale is 0.0 so a
+build that quietly goes back to the old behaviour is caught.
+
+| field | |
+|---|---|
+| `id` | the question file's `adapter:` id (lowercase ASCII, digits, single hyphens); unique in the list |
+| `store_id` | the LoRA export entry's id in the model store manifest; one `store_id` names one `run` |
+| `run` | the export's training run id (`[a-z0-9][a-z0-9._-]{0,63}`); its directory under `<store>/exports/` |
+| `file` | the `.gguf` LoRA file inside `<store>/exports/<run>/`, relative, never absolute or `..` |
+| `digest` | `sha256:<64 hex>` of the adapter file; checked before every start (same bytes check the base model has) |
+
+An adapter is a model_store **export** entry (`format: export`, `layout: gguf`, `base:` the hf
+entry it was trained from). The manifest **base match** runs in `hnx models store validate
+--instances`, where both the manifest and the instance's settings are known: every adapter
+must be a gguf export whose `base` is `llamacpp_model_store_id` or that entry's
+`converted_from`, and its role-side `run`, `file` and `digest` match the manifest entry (a
+different `run` or `file` under the same `store_id` would mount the right-named entry and the
+wrong bytes beside it). Nothing in this role runs the command: a mismatch stops a deploy only
+where the site runs it in its own checks before one. The role still keeps its on-disk stat and
+the ExecStartPre sha256 check for every start.
+
+**Refused before anything is written**: a comma or a colon in `file` (either would split
+`--lora-scaled`'s own grammar); a missing or malformed `digest`; two entries with the same `id`;
+two entries that resolve to the same container path (same `store_id` and `file` under two ids);
+two entries with one `store_id` and different `run` values; any entry together with
+`llamacpp_mode: decision` (the decision mode has its own answer type). A missing adapter file is
+also refused before the unit is written (`tasks/main.yml` stat's each host path; a missing file or
+directory fails the role and leaves the old unit untouched).
+
+**What the base match catches, and what it does not.** `adapter_fits_served` refuses an adapter
+whose manifest `base:` is neither the served entry nor its `converted_from`, and an adapter whose
+manifest entry has no `base` at all; it does that from what the store says. It cannot catch a
+**wrong `converted_from`** — the manifest's own claim that this gguf is a quantization of that hf
+entry is taken at face value — so an entry whose `converted_from` names the wrong hf entry would
+let a mismatched adapter through.
+
+**The caller's duty.** The role does not tie the stable `id` to the numeric id the server reports:
+the caller reads `GET /lora-adapters`, matches by `path` (the container path above), picks the
+numeric id, and sends `lora: [{id: N, scale: 1}]` on every request. An **unknown id** is answered
+from the base silently, **no error** (measured on `server-b13235`), so the caller MUST check its
+id against `/lora-adapters` first — a missing or renamed adapter is an error for the caller to
+raise, not a base-only answer to accept. (The base-silent behaviour on an unknown id is upstream;
+the role's health check would catch it at start, the per-request guard is the caller's.)
+
+**Still owed on row 10 before any adapter goes live.**
+
+- **Two servers per card** (ADR-0055 decision 10, "the memory the base leaves free"): today the
+  defaults for `llamacpp_dir`, `llamacpp_data_root`, `llamacpp_port` and the unit name are the
+  same for every instance, and the module declares its host role's GPU as an exclusive resource.
+  A site that puts two instances on one host today must override those four settings per
+  instance, and the exclusive-GPU claim needs a separate change before the card can be shared.
+
+**No adapter ships from this module.** Row 10's `mdl:lora-classifier` model role, its
+distillation loop and its contention baseline remain as the table lists them.
+
 ## A second program: SenseNova-Decision (`llamacpp_program: sensenova-decision`)
 
 **What.** [SenseNova-Decision](https://github.com/OpenSenseNova/SenseNova-Decision) 4B is a decision

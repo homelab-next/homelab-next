@@ -6,7 +6,9 @@ route but the sign-in answers 401 without a bearer; the sign-in is a form post; 
 provider is fetched and applied through a request that completes on its second look; a context
 filled by the provider holds provided parameters with the sensitivity the request gave; the flow
 registry client is created, updated and deleted; a flow definition is uploaded as multipart and its
-processors start only when the group is set RUNNING; a definition downloads back.  ``https=`` serves
+processors start only when the group is set RUNNING; a definition downloads back, with the ids,
+positions, bundle versions and default values the service adds by itself; a group's contents are
+replaced through a replace request that completes on its second look.  ``https=`` serves
 it over TLS with a throwaway certificate that is also its own CA.
 """
 
@@ -54,6 +56,9 @@ class Controller:
         self.groups: dict[str, dict] = {}
         self.requests: dict[str, int] = {}
         self.calls: list[tuple[str, str]] = []
+        self.replaces: dict[str, dict] = {}  # open replace requests
+        self.replaced: list[dict] = []  # every replace request body received
+        self.replace_failure = ""  # set: the next replace requests fail with it, changing nothing
         self.token = "jwt-" + "0123456789abcdef" * 2
         self._n = 0
         outer = self
@@ -245,6 +250,20 @@ class Controller:
                                 "processors": [{"state": "STOPPED"} for _ in
                                                flow["flowContents"]["processors"]]}  # fmt: skip
             return 201, {"id": gid}
+        if p.startswith("/process-groups/replace-requests/"):
+            rid = p.rsplit("/", 1)[1]
+            if method == "DELETE":
+                del self.replaces[rid]
+                return 200, {}
+            return 200, self._replace_status(rid)
+        if p.startswith("/process-groups/") and p.endswith("/replace-requests"):
+            gid = p.split("/")[2]
+            if doc["processGroupRevision"]["version"] != self.groups[gid]["version"]:
+                return 409, "stale revision"
+            self.replaced.append(doc)
+            rid = self.nid("rr")
+            self.replaces[rid] = {"group": gid, "doc": doc["versionedFlowSnapshot"], "polls": 0}
+            return 200, {"request": {"requestId": rid, "complete": False}}
         if p.startswith("/process-groups/") and p.count("/") == 2:
             gid = p.rsplit("/", 1)[1]
             g = self.groups[gid]
@@ -261,11 +280,33 @@ class Controller:
                 if g["context"]
                 else None
             )
-            return 200, {"revision": {"version": g["version"]},
-                         "component": {"id": gid, "parameterContext": ctx}}  # fmt: skip
+            states = [pr["state"] for pr in g["processors"]]
+            queued = {"aggregateSnapshot": {"flowFilesQueued": g.get("queued", 0)}}
+            return 200, {"revision": {"version": g["version"]}, "status": queued,
+                         "runningCount": states.count("RUNNING"),
+                         "stoppedCount": states.count("STOPPED"), "invalidCount": 0,
+                         "component": {"id": gid, "parameterContext": ctx,
+                                       "position": {"x": 40.0, "y": 8.0}}}  # fmt: skip
         if p.startswith("/process-groups/") and p.endswith("/download"):
-            return 200, self.groups[p.split("/")[2]]["definition"]
+            return 200, _as_downloaded(self.groups[p.split("/")[2]])
         return 404, "not found"
+
+    def _replace_status(self, rid):
+        req = self.replaces[rid]
+        req["polls"] += 1
+        out = {"requestId": rid, "complete": req["polls"] > 1}
+        if out["complete"] and self.replace_failure:
+            out["failureReason"] = self.replace_failure
+        elif out["complete"]:
+            g, root = self.groups[req["group"]], req["doc"]["flowContents"]
+            old = [pr["state"] for pr in g["processors"]]
+            g["definition"] = json.dumps(req["doc"]).encode()
+            g["name"] = root["name"]  # the service takes the name and the context from the snapshot
+            g["context"] = root.get("parameterContextName")
+            g["version"] += 1
+            g["processors"] = [{"state": old[i] if i < len(old) else "STOPPED"}
+                               for i in range(len(root["processors"]))]  # fmt: skip
+        return {"request": out}
 
     def _can_run(self, gid, state):
         """A group starts only when it is bound to a context and every controller service is ENABLED
@@ -316,6 +357,38 @@ def _multipart(body: bytes, ctype: str) -> dict[str, str]:
         name = head.split(b'name="', 1)[1].split(b'"', 1)[0].decode()
         out[name] = value.removesuffix(b"\r\n").decode()
     return out
+
+
+def _as_downloaded(group) -> bytes:
+    """The definition as the service gives it back: the same flow, dressed in what it adds."""
+    doc = json.loads(group["definition"])
+    root = doc.get("flowContents")
+    if root is None:
+        return group["definition"]
+    root["position"] = {"x": 40.0, "y": 8.0}
+    root["instanceIdentifier"] = "instance-of-" + group["name"]
+    if group.get("context"):
+        root["parameterContextName"] = group["context"]
+    for kind in ("processors", "controllerServices"):
+        for i, part in enumerate(root.get(kind, [])):
+            part["instanceIdentifier"] = f"instance-{kind}-{i}"
+            part["position"] = {"x": 1.0 + i, "y": 2.0}
+            if "bundle" in part:
+                part["bundle"]["version"] = "9.9.9"
+            if "properties" in part:
+                part["properties"]["Filled By The Service"] = "default"
+            if kind == "controllerServices":
+                part["scheduledState"] = "ENABLED"
+            if "controllerServiceApis" in part:
+                part["controllerServiceApis"] = [{"type": "org.example.Pool"}]
+        root.get(kind, []).reverse()  # the order of components is not kept
+    for part in root.get("funnels", []):  # a funnel has no name, and a connection calls it "Funnel"
+        part.pop("name", None)
+        for conn in root.get("connections", []):
+            for end in (conn["source"], conn["destination"]):
+                if end["id"] == part["identifier"]:
+                    end["name"] = "Funnel"
+    return json.dumps(doc, sort_keys=True).encode()
 
 
 def smoke_definition(processors=3) -> str:

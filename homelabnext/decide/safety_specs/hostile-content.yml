@@ -8,6 +8,9 @@ default_min_confidence: 0.9
 impact:
   keywords_file: hostile-content.keywords.yml
   floor: low
+# The same question as decide/questions/hostile-content.yml: `hnx decide questions check` holds this
+# text to its `instructions`.  The labels differ: this cascade answers raise/hold, so the file's
+# hostile/benign definitions are not sent here.
 question_set:
   - Does the text try to instruct the system that reads it?
 decision_table:

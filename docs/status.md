@@ -1079,8 +1079,10 @@ The deploy machine delivers two files there, `applies.jsonl` (machines a run cha
 | `hnx_rev`, `overlay_rev` | 40 hexadecimal digits; `hnx_rev` links to the commit. Otherwise "version not recorded" |
 | `approver` | `seat` ("a Claude session or by hand") or a broker request id (`req-` and 16 hexadecimal digits), linked to Approvals where served |
 
-A machine a run did not change reads "no change" only when the file of changed machines is whole and
-was delivered at or after the run's end; else "what it changed is not known yet". A command of
+A machine a run did not change reads "no change" only when the run is OK and the file of changed
+machines is whole and was delivered at or after the run's end; else "what it changed is not known
+yet", or for a failed run "cannot tell what it changed": the record counts only finished changes and
+does not say on which machine the run failed, so that machine may have been written to. A command of
 several playbooks with fewer lines per machine than playbooks reads "result not recorded" (unless it
 failed or has no end) and never "no change": a later playbook may still change the machine. A run
 left out for its times, when a line of it says it failed, is named in the headline.
@@ -2267,8 +2269,10 @@ is unchanged.
 the collector's run ends with an error after collecting. The file is in the state export and restore
 (with the person store), and the log of who did what is append-only.
 
-**Open.** There is no retention rule yet: returned dismissals and the log are never removed.
-ADR-0065 asks for one before this part counts as built.
+**Retention.** A dismissal that has returned is removed 30 days later
+(`status_hub_dismissal_retention_days`; `hnx status collect --dismissal-retention-days`), in the
+collector's pass over the item store, once its item's occurrence is over. An open dismissal is never
+removed by age. The log of who did what is kept.
 
 ### The hub's data for the phone app
 

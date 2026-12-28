@@ -106,12 +106,33 @@ def _(store):  # the subject: any implementation of the Protocol
 * **A second subject.** A check about two of them (an export imported into another store) takes
   one with `homelabnext.conform.core.another_subject(subject)`, from the same factory.
 * **The `portable` checks need throwaway stores.**  `import_` replaces all a store holds, so these
-  checks (in `cases`, `records`, `projects` and `secrets`) write only into a store whose adapter
+  checks (in every suite that has them) write only into a store whose adapter
   has `disposable = True` and that shows nothing through its contract; else the check fails as
   *not proved*.  An adapter takes `disposable` from its target's settings and never sets it by
   default.  The look alone is no protection: a contract does not list all a product can hold.  The
   other checks of a suite do write into any store they are given, beside what is there.  A factory
   that cannot make a second such store leaves the two-store checks not proved.
+* **Real products that can leave.**  The `s3`, `openbao` and `dns_zone` adapters in
+  `homelabnext.conform.adapters` have `export` and `import_` when the target's `config` sets
+  `portable: true` (add `portable` to the binding's `features` too); `disposable: true` marks a
+  throwaway store for the checks.  To move a real store, name what is to move: S3
+  `bucket_prefix` (`""` for every bucket the key may list), OpenBao `scratch: false` and
+  `namespace`, DNS `zone`.  A per-run prefix or a scratch namespace without `disposable` is
+  refused.  **An import removes what the export does not hold** (every other bucket under the
+  prefix, so all of them when `bucket_prefix` is empty).  An export needs `export_ceiling: red`
+  (below).  Two settings guard a mistyped name, the
+  same in all three: an export that found nothing is refused without `allow_empty_export: true`,
+  and on a store that is not `disposable` an import that would remove anything is refused before
+  the first write, with the number and the first names, without `allow_removal: true`.  The importing OpenBao store needs `identity_file` (its `age` key).  What each leaves
+  behind and refuses is in its module text, on the capability's page.  None has been run against
+  a real server.
+* **An export goes only to a place that may hold it** (ADR-0040 decision 6, ADR-0033).  These
+  three adapters refuse `export` before they read anything unless the target's `config` sets
+  `export_ceiling`.  Their contracts show no TLP labels, so an export is `red`, a sealed one too,
+  and only `export_ceiling: red` lets one through.  The setting says what the place you pass as
+  the destination may hold; the adapter cannot check that.  The fakes do not check it.  Checklist
+  X-14 (`homelabnext.conform.portability`) reports each stateful slot as there, waived
+  (`tools/slot_exports.yml`), broken or missing.
 * **A manifest is not a signature.**  It and an export's index catch damage (a file cut, changed
   or missing), not a person who rewrites both.
 * Each suite has 6 to 24 checks, at least six of them `must`: one check per clause of the
@@ -334,7 +355,9 @@ provider's target supplies only its runner body's argv and `exit_classes`
 (`adapter: conformance.fakes.agent_runner_launcher:make`) and so runs under the reference
 launcher, which a launcher's own target certifies: no target can skip the checks of the
 launcher's rules) and
-`orchestration-features`, then `ioc-enrichment` (one observable analysed at a TLP label: nothing sent above an analyzer's
+`orchestration-features`, then `endpoint-forensics` (the fleet, and hunts from an allow-listed catalogue: an artifact outside it
+refused before the server is asked, one hunt per caller's key and a limit a day, pages per source with a stated cut and whether the hunt is settled; its subject carries seeding hooks, so a
+live server is not a target), `ioc-enrichment` (one observable analysed at a TLP label: nothing sent above an analyzer's
 maximum, the submitter's ceiling raising the job, no unfinished job read as an answer), `cti-graph` (bounded queries of an intel graph that cannot write: read-only proved in each
 call, every cut said, labels as the graph says them now, a STIX 2.1 export), and `threat-intel` (reading a threat-intelligence platform without
 losing an indicator: lookup, changed since a mark, a STIX 2.1 export, labels never loosened; its

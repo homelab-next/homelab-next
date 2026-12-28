@@ -71,6 +71,7 @@
 #     - timer:trivy/scan
 #     - timer:vector/hnx-vector-liveness
 #     - timer:velociraptor_server/cycle
+#     - timer:velociraptor_server/lake
 #     - timer:vulnerability_scanner/export
 #     - timer:vulnerability_scanner/feeds
 #     - timer:vulnerability_scanner/scan

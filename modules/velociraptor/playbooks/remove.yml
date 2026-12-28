@@ -31,6 +31,10 @@
       ansible.builtin.file:
         path: "{{ velociraptor_server_dir | default('/opt/compose/velociraptor') }}/secrets/velociraptor.env"
         state: absent
+    - name: Remove the lake sender, its user and its credentials (the lake keeps its table)
+      ansible.builtin.include_role:
+        name: velociraptor_server
+        tasks_from: lake_off
     - name: Stop and disable the cycle's timer (a no-op when there never was one)
       ansible.builtin.systemd_service:
         name: hnx-velociraptor-server-cycle.timer

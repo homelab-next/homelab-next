@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Conformance target (docs/conformance.md, Targets) for this provider: the endpoint-forensics suite
+# through the adapter on the module's own program, with a stand-in for the server behind it
+# (conformance/fakes/endpoint_forensics_api.py), a fresh instance per check:
+#   hnx conform run endpoint-forensics --strict --target modules/velociraptor/conformance/target.yml
+# A live server is not a target: the suite starts hunts and needs rows it can choose.
+name: velociraptor
+capabilities:
+  endpoint-forensics:
+    versions: ["1.0"]
+    adapter: homelabnext.conform.adapters.endpoint_forensics:make
+    config: {recorded_fake: true}

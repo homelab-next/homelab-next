@@ -155,6 +155,8 @@ status_hub_person_store: ""
 # names, which has to be set, with the collector (status_hub_collect). Off: no button and no tables. With it
 # on, status_hub_views_file needs a hud: block, and a security: word for every source of alerts.
 status_hub_item_store: false
+# days a dismissal that has returned is kept in that file; open ones and the log of who did what stay
+status_hub_dismissal_retention_days: 30
 # a directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) served as pages
 status_hub_registers_dir: ""
 # the folder `hnx brief write` keeps its dated documents in (module daily-brief, readable by the hub's

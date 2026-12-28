@@ -36,9 +36,9 @@ _log = logging.getLogger(__name__)
 OFFLINE = dict(os.environ, GOFLAGS="-mod=readonly", GOWORK="off", GOPROXY="off")
 
 
-def _builds_offline() -> bool:
+def _builds_offline(package: str = "./cmd/controller") -> bool:
     proc = subprocess.run(
-        ["go", "list", "-deps", "./cmd/controller"],
+        ["go", "list", "-deps", package],
         cwd=ROOT / "orchestrator",
         env=OFFLINE,
         capture_output=True,
@@ -74,6 +74,24 @@ def build_controller(dest: Path) -> Path:
     binary = dest / "controller"
     subprocess.run(
         ["go", "build", "-o", str(binary), "./cmd/controller"],
+        cwd=ROOT / "orchestrator",
+        check=True,
+        env=OFFLINE,
+    )
+    return binary
+
+
+def build_gateway(dest: Path) -> Path:
+    """The gateway of this checkout, built into ``dest`` (standard library only: a quick build).
+    Skipped, like :func:`build_controller`, where the Go toolchain it needs is not there."""
+    require_tool(
+        "go",
+        available=lambda: _builds_offline("./cmd/gateway"),
+        unusable="the orchestrator module's toolchain is not available offline",
+    )
+    binary = dest / "gateway"
+    subprocess.run(
+        ["go", "build", "-o", str(binary), "./cmd/gateway"],
         cwd=ROOT / "orchestrator",
         check=True,
         env=OFFLINE,

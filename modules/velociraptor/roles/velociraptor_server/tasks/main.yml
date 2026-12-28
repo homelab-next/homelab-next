@@ -8,6 +8,13 @@
 - name: Build the application spec
   ansible.builtin.include_tasks: app.yml
 
+# before the directories: they are given to the results group, which a site that sends to the lake names
+- name: Make the results group the lake sender reads by
+  ansible.builtin.group:
+    name: "{{ velociraptor_server_results_group }}"
+    system: true
+  when: velociraptor_server_lake_enabled | bool and velociraptor_server_lake_manage_accounts | bool
+
 - name: Create the data directories
   ansible.builtin.include_tasks: dirs.yml
 
@@ -79,3 +86,6 @@
 
 - name: Install the cycle, the check and their timer
   ansible.builtin.include_tasks: host.yml
+
+- name: The lake sender (on or off)
+  ansible.builtin.include_tasks: lake.yml

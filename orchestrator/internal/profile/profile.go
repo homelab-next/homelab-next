@@ -92,6 +92,9 @@ type Profile struct {
 	// Budgets are the run budgets of the compiled agent profile (ADR-0047 decision 6), copied
 	// as compiled; nil: the run has none. MaxRuntimeS is the run's deadline.
 	Budgets *Budgets `yaml:"budgets"`
+	// MaxRuntimeS is the profile's own time limit for a job's attempts, shortening the job
+	// deadline (timelimit.go); nil: none.
+	MaxRuntimeS *RuntimeLimit `yaml:"max_runtime_s"`
 	// GatewayKeyAlias is the alias of the gateway key this profile's sessions present, which the
 	// run's gateway token is bound to; "": no run token is minted for this profile.
 	GatewayKeyAlias string `yaml:"gateway_key_alias"`

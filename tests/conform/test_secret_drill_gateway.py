@@ -24,8 +24,7 @@ import yaml
 
 from homelabnext.generators.llm_gateway import main as gateway_main
 from homelabnext.secretseed.cli import main
-from tests.conform.controller_rig import OFFLINE, ROOT
-from tests.suite_policy import require_tool
+from tests.conform.controller_rig import ROOT, build_gateway
 
 sys.path.insert(0, str(ROOT / "tests" / "overlay"))
 sys.path.insert(0, str(ROOT / "tests" / "secretseed"))
@@ -152,14 +151,7 @@ def port() -> int:
 
 
 def test_a_gateway_client_key_is_drilled_against_the_gateway(tmp_path, monkeypatch, port, capsys):
-    require_tool("go")
-    binary = tmp_path / "gateway"
-    subprocess.run(
-        ["go", "build", "-o", str(binary), "./cmd/gateway"],
-        cwd=ROOT / "orchestrator",
-        check=True,
-        env=OFFLINE,
-    )
+    binary = build_gateway(tmp_path)
     work = tmp_path / "lab"
     work.mkdir()
     config = lab_files(work, f"http://{LOOPBACK}:{port}/v1/models")

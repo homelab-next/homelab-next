@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: The runtime release's python
+  ansible.builtin.stat:
+    path: "{{ velociraptor_server_lake_python }}"
+  register: velociraptor_server_lake_python_file
+
+- name: It is installed
+  ansible.builtin.assert:
+    that: velociraptor_server_lake_python_file.stat.exists
+    fail_msg: "velociraptor lake: {{ velociraptor_server_lake_python }} is missing: apply the role hnx_runtime to this guest first"
+
+- name: The sender's group
+  ansible.builtin.group:
+    name: "{{ velociraptor_server_lake_account }}"
+    system: true
+  when: velociraptor_server_lake_manage_accounts | bool
+
+- name: The sender's user (no login, no home; reads by the results group)
+  ansible.builtin.user:
+    name: "{{ velociraptor_server_lake_account }}"
+    group: "{{ velociraptor_server_lake_account }}"
+    groups: "{{ velociraptor_server_results_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+  when: velociraptor_server_lake_manage_accounts | bool
+
+# files written before the site named the group keep the old one
+- name: Give the results and the marks to the results group
+  ansible.builtin.file:
+    path: "{{ velociraptor_server_data_root }}/{{ item }}"
+    state: directory
+    group: "{{ velociraptor_server_results_group }}"
+    recurse: true
+    follow: false
+  loop: [results/hunts, state/marks]
+
+- name: The sender's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "0755"
+  loop:
+    - {path: "{{ velociraptor_server_lake_script | dirname }}", owner: "{{ velociraptor_server_owner }}", group: "{{ velociraptor_server_group }}"}
+    - {path: "{{ velociraptor_server_lake_config_dir }}", owner: "{{ velociraptor_server_owner }}", group: "{{ velociraptor_server_group }}"}
+    - {path: "{{ velociraptor_server_lake_config_dir }}/schemas", owner: "{{ velociraptor_server_owner }}", group: "{{ velociraptor_server_group }}"}
+    - {path: "{{ velociraptor_server_data_root }}/lake", owner: "{{ velociraptor_server_lake_account }}", group: "{{ velociraptor_server_lake_account }}"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Find out what the status file says
+  ansible.builtin.stat:
+    path: "{{ velociraptor_server_data_root }}/lake/status.json"
+  register: velociraptor_server_lake_status
+
+- name: Read it
+  ansible.builtin.slurp:
+    src: "{{ velociraptor_server_data_root }}/lake/status.json"
+  register: velociraptor_server_lake_said
+  when: velociraptor_server_lake_status.stat.exists
+
+# until the sender's first run the criterion cannot measure; it must not go on saying "switched off"
+- name: Stop the status file saying the sender is off
+  ansible.builtin.copy:
+    dest: "{{ velociraptor_server_data_root }}/lake/status.json"
+    content: |
+      {"enabled": true}
+    owner: "{{ velociraptor_server_lake_account }}"
+    group: "{{ velociraptor_server_lake_account }}"
+    mode: "0644"
+  when: >-
+    not velociraptor_server_lake_status.stat.exists
+    or '"enabled": false' in (velociraptor_server_lake_said.content | b64decode)
+
+- name: The sender and the table's schema
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: hnx_velociraptor_lake.py, dest: "{{ velociraptor_server_lake_script }}", mode: "0755"}
+    - {src: schemas/hunts.v1.json, dest: "{{ velociraptor_server_lake_config_dir }}/schemas/hunts.v1.json", mode: "0644"}
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: The lake's CA certificate
+  ansible.builtin.copy:
+    dest: "{{ velociraptor_server_lake_config_dir }}/lake-ca.pem"
+    content: "{{ lookup('hnx_secret', velociraptor_server_lake_ca_ref) | trim }}\n"
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "0644"
+  when: velociraptor_server_lake_ca_ref != ''
+  no_log: true
+
+- name: The settings (no secret)
+  ansible.builtin.template:
+    src: lake.env.j2
+    dest: "{{ velociraptor_server_lake_config_dir }}/settings.env"
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "0644"
+
+# systemd reads this file as root and hands the values to the service: no other user can read them
+- name: The credentials (root alone)
+  ansible.builtin.template:
+    src: lake-credentials.env.j2
+    dest: "{{ velociraptor_server_lake_config_dir }}/credentials.env"
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "0600"
+  no_log: true
+
+- name: The sender's service and timer
+  ansible.builtin.template:
+    src: "lake.{{ item }}.j2"
+    dest: "{{ velociraptor_server_unit_dir }}/hnx-velociraptor-server-lake.{{ item }}"
+    owner: "{{ velociraptor_server_owner }}"
+    group: "{{ velociraptor_server_group }}"
+    mode: "0644"
+  loop: [service, timer]
+  register: velociraptor_server_lake_units
+
+- name: Reload systemd (the sender's units changed)
+  ansible.builtin.command:
+    argv: ["{{ velociraptor_server_systemctl_cli }}", daemon-reload]
+  when: velociraptor_server_lake_units is changed
+  changed_when: true
+
+- name: Ask whether the sender's timer is started
+  ansible.builtin.command:
+    argv: ["{{ velociraptor_server_systemctl_cli }}", is-active, hnx-velociraptor-server-lake.timer]
+  register: velociraptor_server_lake_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Enable and start the sender's timer (changed, or not running)
+  ansible.builtin.command:
+    argv: ["{{ velociraptor_server_systemctl_cli }}", enable, --now, hnx-velociraptor-server-lake.timer]
+  when: >-
+    velociraptor_server_lake_units is changed
+    or velociraptor_server_lake_active.stdout | default('') | trim != 'active'
+  changed_when: true

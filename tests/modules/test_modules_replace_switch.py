@@ -6,14 +6,17 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from test_module_replace import DATASETS, FROM, NOW, ROOT, TO, Lab, _git
 
 from homelabnext.conform.report import build_report
-from homelabnext.modules import cli, replace, replace_switch
+from homelabnext.modules import cli, replace, replace_migrate, replace_switch
 from homelabnext.modules import swap as ms
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -645,6 +648,146 @@ def test_both_sides_stopped_has_a_way_out(tmp_path, capsys):
     assert "--undo" in capsys.readouterr().err
     assert lab.go("--undo") == 0
     assert NEW not in lab.stopped and lab.selected() == TO
+
+
+@pytest.mark.parametrize("flag", ["delta", "final", "final-reexport"])
+def test_a_tree_of_the_switch_is_held_to_the_destination(tmp_path, capsys, flag):
+    lab = World(tmp_path)
+    lab.compared()
+    lab.write(OLD, "c.bin", "late")
+    assert lab.go("--switch") == 1
+    mark = lab.state()["mark"]
+    trees = {"delta": lab.fetch("delta", OLD, mark), "final": lab.fetch("final", OLD)}
+    if flag == "final-reexport":
+        assert lab.go("--switch", *trees["delta"], *trees["final"]) == 1
+        trees = {flag: lab.fetch(flag, SHADOW)}
+    with tempfile.TemporaryDirectory() as outside:  # beside tmp, not beneath it
+        key, _, path = trees[flag][1].partition("=")
+        moved = Path(outside) / "tree"
+        shutil.copytree(path, moved)  # copytree keeps the files' times
+        trees[flag][1] = f"{key}={moved}"
+        capsys.readouterr()
+        assert lab.go("--switch", *[x for t in trees.values() for x in t], *lab.claimed()) == 1
+    err = capsys.readouterr().err
+    assert f"--{flag} " in err and "no TLP ceiling is declared" in err
+    assert flag not in lab.state() or not lab.state()[flag]
+
+
+def _green_world(tmp_path: Path, ceiling: str) -> World:
+    """A merge slot whose moved data is green, TO's own undeclared (so red)."""
+    lab = World(tmp_path, merge=True)
+    path = lab.examples / "external-collector" / "module.yml"
+    doc = yaml.safe_load(path.read_text())
+    for d in doc["data"]:
+        d["tlp"] = "green"
+    path.write_text(yaml.safe_dump(doc))
+    _declare(lab, ceiling)
+    return lab
+
+
+def _declare(lab: World, ceiling: str) -> None:
+    site = yaml.safe_load(lab.site.read_text())
+    site["export_destinations"] = [{"path": str(lab.tmp), "ceiling": ceiling, "why": "tests"}]
+    lab.site.write_text(yaml.safe_dump(site, sort_keys=False))
+    lab.commit(f"a {ceiling} destination")
+
+
+def _refused_with_nothing_stopped(lab: World, step: str, capsys) -> None:
+    ran, stopped = lab.playbooks(), set(lab.stopped)
+    capsys.readouterr()
+    assert lab.go(step) == 1
+    err = capsys.readouterr().err
+    assert "nothing was stopped" in err and "(red)" in err, err
+    assert lab.stopped == stopped
+    assert not [p for p in lab.playbooks()[len(ran) :] if "stop" in p]
+
+
+def test_a_switch_whose_rollback_has_no_destination_stops_nothing(tmp_path, capsys):
+    lab = _green_world(tmp_path, "green")
+    lab.compared()
+    _refused_with_nothing_stopped(lab, "--switch", capsys)
+
+
+def test_a_rollback_with_no_destination_stops_nothing(tmp_path, capsys):
+    lab = _green_world(tmp_path, "red")
+    lab.switched()
+    lab.commit("switch merged")
+    _declare(lab, "green")
+    _refused_with_nothing_stopped(lab, "--rollback", capsys)
+
+
+def test_a_half_written_switch_with_no_rollback_destination_stops_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    lab = _green_world(tmp_path, "red")
+    lab.compared()
+    real = replace_switch.atomic_write_text
+
+    def torn(path, text, **kw):
+        if Path(path) == lab.services:
+            raise OSError("disk full")
+        real(path, text, **kw)
+
+    monkeypatch.setattr(replace_switch, "atomic_write_text", torn)
+    assert lab.go("--switch") == 1
+    mark = lab.state()["mark"]
+    lab.go("--switch", *lab.fetch("delta", OLD, mark), *lab.fetch("final", OLD))
+    assert lab.go("--switch", *lab.fetch("final-reexport", SHADOW), *lab.claimed()) != 0
+    monkeypatch.setattr(replace_switch, "atomic_write_text", real)
+    half = lab.site.read_text()
+    _git(lab.root, "stash", "-q")
+    _declare(lab, "green")
+    lab.site.write_text(half.replace("ceiling: red", "ceiling: green"))
+    _refused_with_nothing_stopped(lab, "--switch", capsys)
+
+
+def test_the_plan_names_a_merge_rollbacks_need(tmp_path, capsys):
+    lab = _green_world(tmp_path, "green")
+    assert lab.go(run=False) == 0
+    out = capsys.readouterr().out
+    assert "samples is green: may be kept under" in out
+    assert "samples at a rollback is red: BLOCKED" in out
+
+
+def test_what_to_wrote_takes_its_label_from_tos_datasets_too(tmp_path):
+    def held(label):
+        return (None, {"data": [{"id": "samples", "tlp": label} if label else {"id": "samples"}]})
+
+    def label(frm, to, **kw):
+        r = SimpleNamespace(to="new", trusted_manifest={"old": held(frm), "new": held(to)}.get)
+        return str(replace_migrate.label_of(r, "old.samples@a", **kw))
+
+    assert label("green", None) == "green"
+    assert label("green", None, to_wrote=True) == "red"
+    assert label("green", "amber", to_wrote=True) == "amber"
+    assert label("amber", "clear", to_wrote=True) == "amber"
+    assert label(None, "clear") == "red"
+    nothing = SimpleNamespace(to="new", trusted_manifest=lambda mid: (None, {}))
+    assert str(replace_migrate.label_of(nothing, "old.samples")) == "red"
+    frm_only = {"old": held("clear"), "new": (None, {})}
+    bare = SimpleNamespace(to="new", trusted_manifest=frm_only.get)
+    assert str(replace_migrate.label_of(bare, "old.samples", to_wrote=True)) == "red"
+
+
+def test_the_trees_of_a_rollback_are_judged_as_what_to_wrote(tmp_path, monkeypatch):
+    lab = World(tmp_path, merge=True)
+    lab.switched()
+    lab.commit("switch merged")
+    seen = []
+    real = replace_migrate.may_hold
+
+    def spy(r, flag, trees, **kw):
+        seen.append((flag, kw.get("to_wrote", False)))
+        return real(r, flag, trees, **kw)
+
+    monkeypatch.setattr(replace_migrate, "may_hold", spy)
+    lab.go("--rollback")
+    lab.go(
+        "--rollback",
+        *lab.fetch("delta-back", (TO, "samples")),
+        *lab.fetch("final-back", (TO, "samples")),
+    )
+    assert ("--delta-back", True) in seen and ("--final-back", True) in seen, seen
 
 
 def test_the_window_counts_from_the_merge(tmp_path, capsys, monkeypatch):

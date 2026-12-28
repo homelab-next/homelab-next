@@ -8,6 +8,11 @@
 #   time       clock changes (adjtimex, settimeofday, clock_settime) and the time zone
 #   persistence NOT in the default: writes to the cron tables and to /etc/systemd/system and
 #              /etc/systemd/user, keys cron and systemd_persistence (MITRE T1053.003, T1543.002)
+#   auth_binaries NOT in the default: writes to the PAM module folders, to the OpenSSH server
+#              programs (/usr/sbin/sshd, /usr/lib/openssh), key auth_binaries, and to /etc/pam.d,
+#              key auth_config (MITRE T1556.003, T1554). A folder is watched when it is there at
+#              the time of the run. Package upgrades write these too, and configuration tools
+#              write /etc/pam.d: a rule on these keys has to look at the program.
 #   commands   NOT in the default: every program root executes in the login session of a non-root
 #              account (uid 1000 or above; sudo included, direct root logins not), with its
 #              arguments, key privileged_exec. Arguments can hold secrets, environment values of an
@@ -19,7 +24,7 @@
 #              the files in auditd_log_tamper_history_files, key log_tamper (MITRE T1070). A log
 #              emptied in place (a shell redirect, truncate(1)) is not seen. Each history file's
 #              folder must exist.
-# Every rule but those of `persistence`, `commands` and `log_tamper` carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
+# Every rule but those of `persistence`, `auth_binaries`, `commands` and `log_tamper` carries the key hnx-<group>, so a search (ausearch -k) or a SIEM rule can find it; the
 # SIEM agent reads /var/log/audit/audit.log as an audit log source. The audit log rotates at
 # auditd_max_log_file MB, keeping auditd_num_logs files.
 auditd_rule_groups: [identity, privilege, sshd, modules, time]

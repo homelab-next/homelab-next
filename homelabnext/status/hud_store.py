@@ -7,9 +7,11 @@ episode begins only when the item is not OK again after :data:`OK_PASSES` passes
 which it was OK or not listed.  A **pass** is a new read that worked (the source's ``last_ok``
 moved), not a run of the collector.  ``item_events`` says what happened and is append-only.
 
-``dismissals`` holds one open row per person and item.  :func:`ended` says whether such a row has
+``dismissals`` holds one open row per person and item.  A row that has returned is removed by a
+later sweep, once it is older than the collector keeps them and its occurrence is over;
+``item_events`` is kept.  :func:`ended` says whether such a row has
 ended: a page asks it while it is drawn and writes nothing; the collector writes the return once,
-so a dismissal returns an item at most once.  :meth:`HudStore.undo` is the only thing that deletes.
+so a dismissal returns an item at most once.  Only :meth:`HudStore.undo` deletes an open row.
 A dismissal also ends when the agent sent to its item hands it to the person (:func:`hands_over`):
 that ends the row of this item alone, every other reason ends the whole tap.
 """
@@ -26,6 +28,8 @@ from typing import Any
 from .person_store import _SCHEMA as _SETTINGS
 from .person_store import PersonStore
 
+#: how long a dismissal that has returned is kept, unless the collector is told otherwise
+KEEP_RETURNED_DAYS = 30
 #: the passes of its source an item has to be OK for before it can occur anew
 OK_PASSES = 3
 TEXT_MAX = 500
@@ -284,13 +288,16 @@ class HudStore(PersonStore):
         unmeasured: Iterable[str],
         judge: Callable[[Mapping[str, tuple[str, int]], list[Dismissal]], Mapping[str, str]],
         turned: Mapping[tuple[str, str], str] = MappingProxyType({}),
+        *,
+        keep_days: int = KEEP_RETURNED_DAYS,
     ) -> int:
         """One pass of the collector, one transaction.  ``bad``: every item that is not OK.
         ``reads``: source id to its last read that worked, for the sources that can be read now.
         ``unmeasured``: the sources whose readings cannot be judged (their readings are left as
         they are).  ``judge``: given the items and the open dismissals, tap to why it ended.
         ``turned``: ``(tap, member)`` to the agent's turn that ends this row alone, unless its tap
-        ended.  The number of dismissals that returned something."""
+        ended.  ``keep_days``: see :data:`KEEP_RETURNED_DAYS`.  The number of dismissals that
+        returned something."""
         with self._db(write=True) as db:
             seen = set()
             for t in bad:
@@ -342,6 +349,14 @@ class HudStore(PersonStore):
                     "WHERE tap = ? AND returned_at IS NULL",
                     (self._now(), why, tap),
                 )
+            # Data retention, as of the other records.  A returned row of an occurrence that is not
+            # over stays: it says what the person had seen of the agent (:meth:`dismiss`).
+            db.execute(
+                "DELETE FROM dismissals WHERE returned_at < ? AND NOT EXISTS (SELECT 1 FROM items "
+                "WHERE items.id = dismissals.item_id AND items.phase != 'closed' "
+                "AND items.episodes = dismissals.occurrence)",
+                (stamp(self.clock() - keep_days * 86400),),
+            )
             return len(returned)
 
     def _hand_over(self, db: Any, d: Dismissal, turn: str) -> None:

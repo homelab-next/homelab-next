@@ -1,0 +1,50 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role velociraptor_server); local changes are overwritten.
+[Unit]
+Description=Append the endpoint-forensics hunt results to the lake
+After=network-online.target hnx-velociraptor-server-cycle.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ velociraptor_server_lake_account }}
+Group={{ velociraptor_server_lake_account }}
+SupplementaryGroups={{ velociraptor_server_results_group }}
+EnvironmentFile={{ velociraptor_server_lake_config_dir }}/settings.env
+EnvironmentFile={{ velociraptor_server_lake_config_dir }}/credentials.env
+# of the data root it sees these three directories and no other: the root itself stays closed to it
+RuntimeDirectory=hnx-velociraptor-lake
+BindReadOnlyPaths={{ velociraptor_server_data_root }}/results/hunts:{{ velociraptor_server_lake_run }}/results
+BindReadOnlyPaths={{ velociraptor_server_data_root }}/state/marks:{{ velociraptor_server_lake_run }}/marks
+BindPaths={{ velociraptor_server_data_root }}/lake:{{ velociraptor_server_lake_run }}/status
+ExecStartPre=-+/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ velociraptor_server_last_run_dir }} --group {{ velociraptor_server_last_run_group }} --job timer:velociraptor_server/lake --unit %n --calendar "{{ velociraptor_server_lake_schedule }}" --delay 0
+# named literally: a scheduled exec the script catalog resolves
+ExecStart=/usr/local/libexec/homelabnext/hnx-velociraptor-lake run
+ExecStopPost=-+/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ velociraptor_server_last_run_dir }} --group {{ velociraptor_server_last_run_group }} --job timer:velociraptor_server/lake --unit %n --calendar "{{ velociraptor_server_lake_schedule }}" --delay 0
+TimeoutStartSec=30min
+Nice=10
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths={{ velociraptor_server_lake_run }}/status
+MemoryMax=1G
+TasksMax=64

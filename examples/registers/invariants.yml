@@ -1807,3 +1807,10 @@ criteria:
     Run `hnx registry standing REGISTRY --overdue`, then promote each row it names (the switch's
     plan_promote), remove it with the support code only it used, or give it a new until and why in
     a reviewed change; a standing that outlives its date is a decision nobody made.
+- id: X-14
+  statement: Every stateful slot can be left, or says why not.
+  evidence: plugin
+  plugin: X-14
+  remediation: >-
+    For a missing slot, give its protocol export and import (ADR-0040 decision 6) or say why not in
+    tools/slot_exports.yml; for a broken one, fix what the evidence names in its suite or its fake.

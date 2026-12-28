@@ -383,6 +383,26 @@ def test_script_to_script_calls_ignore_comments(tmp_path):
     ]
 
 
+def test_a_script_call_is_its_name_beside_it_or_its_path_never_part_of_a_word(tmp_path):
+    root = good_tree(tmp_path)
+    tree(
+        root,
+        {
+            "lab/run.sh": header(id="lab-run")
+            + "./near.sh\nbash other/far.sh\n./myquiet.sh\nquiet.sh.bak\n",
+            "lab/near.sh": header(id="lab-near", trigger=["script:lab-run"]),
+            "other/far.sh": header(id="lab-far", trigger=["script:lab-run"]),
+            "lab/quiet.sh": header(id="lab-quiet"),
+            "tools/scripts.allow.yml": "uncalled:\n  lab-run: started by hand\n",
+        },
+    )
+    # near.sh and far.sh are found (their declared trigger holds); quiet.sh is only part of words
+    assert verdicts(root)[1] == [
+        "lab/quiet.sh: active script with no caller; add one, mark it deprecated, or "
+        "allowlist it under uncalled with a reason"
+    ]
+
+
 # ---- M-04 ------------------------------------------------------------------------------------
 
 

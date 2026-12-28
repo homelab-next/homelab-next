@@ -854,6 +854,172 @@ def test_the_flows_restore_hands_the_run_choice_to_the_script_and_reports_a_chan
         c.__exit__()
 
 
+# ----------------------------------------------------------------------------- replacing a flow
+
+
+def _definition(path="/in", *, attributes=("kind",), pool_url="jdbc:one", failed_to="f-1") -> str:
+    """A flow as the service exports it: ids, properties and their descriptors."""
+    values = {"Directory": path, **dict.fromkeys(attributes, "v")}
+    described = {"Directory": {"dynamic": False}, **{a: {"dynamic": True} for a in attributes}}
+    described["Password"] = {"sensitive": True, "dynamic": False}
+    bundle = {"group": "org.example", "artifact": "a-nar", "version": "1.0.0"}
+    processors = [
+        {"identifier": i, "name": i, "bundle": dict(bundle), "properties": dict(values),
+         "propertyDescriptors": described, "autoTerminatedRelationships": ["success", "failure"]}
+        for i in ("p-1", "p-2")
+    ]  # fmt: skip
+    services = [{"identifier": "s-1", "name": "pool", "scheduledState": "DISABLED",
+                 "controllerServiceApis": [], "properties": {"URL": pool_url}}]  # fmt: skip
+    connections = [{"identifier": "c-1", "name": "", "source": {"id": "p-1", "name": "p-1"},
+                    "destination": {"id": failed_to, "name": failed_to}}]  # fmt: skip
+    return json.dumps({"flowContents": {
+        "identifier": "g-1", "name": "as-built", "processors": processors,
+        "connections": connections, "funnels": [{"identifier": "f-1", "name": "failed"}],
+        "controllerServices": services}, "parameterContexts": {}})  # fmt: skip
+
+
+def _imported(c, *, run=True, **definition):
+    """A converged service that already runs the flow ``feed-one``; its group."""
+    items = [{"name": "feed-one", "text": _definition(**definition), "run": run}]
+    run_script("converge", cfg_for(c))
+    run_script("import-flows", cfg_for(c, flows=items))
+    return _states(c)[0]
+
+
+def _update(c, text, *, run=False, check=True):
+    items = [{"name": "feed-one", "text": text, "run": run}]
+    cfg = cfg_for(c, flows=items, update=["feed-one"], service_wait_s=5)
+    return run_script("import-flows", cfg, check=check)
+
+
+def _writes(c, since):
+    return [x for x in c.calls[since:] if x[0] != "GET" and not x[1].endswith("/access/token")]
+
+
+NOTHING = {"imported": [], "updated": [], "bound": [], "enabled": [], "started": []}
+
+
+def test_an_unchanged_flow_is_not_replaced_whatever_the_service_added_to_it():
+    with Controller() as c:
+        _imported(c)
+        calls = len(c.calls)
+        assert _update(c, _definition()) == NOTHING
+        assert _writes(c, calls) == [] and c.replaced == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"path": "/elsewhere"},
+        {"pool_url": "jdbc:two"},
+        {"attributes": ("kind", "added")},
+        {"attributes": ()},  # a property a person added, taken away again
+        {"failed_to": "p-2"},  # a connection that ends somewhere else
+    ],
+)
+def test_a_changed_flow_is_replaced_once_and_keeps_running(change):
+    with Controller() as c:
+        _imported(c)
+        calls = len(c.calls)
+        out = _update(c, _definition(**change))
+        assert out["updated"] == ["feed-one"] and out["imported"] == []
+        (body,) = c.replaced
+        sent = body["versionedFlowSnapshot"]["flowContents"]
+        # the group keeps its own name, place and context, whatever the file says
+        assert sent["name"] == "feed-one" and sent["parameterContextName"] == "ctx"
+        assert sent["position"] == {"x": 40.0, "y": 8.0}
+        assert [m for m, _ in _writes(c, calls) if m == "DELETE"] == ["DELETE"]
+        assert c.replaces == {}
+        g, states = _states(c)
+        assert g["context"] == "ctx" and states == {"RUNNING"}  # running before, not declared
+        calls = len(c.calls)
+        assert _update(c, _definition(**change)) == NOTHING
+        assert _writes(c, calls) == []
+
+
+def test_a_new_processor_of_a_running_flow_is_started_and_of_a_stopped_one_is_not():
+    bigger = json.loads(_definition())
+    bigger["flowContents"]["processors"].append({"identifier": "p-3", "name": "p-3"})
+    with Controller() as c:
+        _imported(c)
+        assert _update(c, json.dumps(bigger))["started"] == ["feed-one"]
+        assert _states(c)[1] == {"RUNNING"}
+    with Controller() as c:
+        _imported(c, run=False)
+        out = _update(c, json.dumps(bigger))
+        assert out["updated"] == ["feed-one"] and out["started"] == []
+        assert _states(c)[1] == {"STOPPED"}
+
+
+def test_a_failed_replace_fails_with_the_reason_and_says_the_old_flow_is_there():
+    with Controller() as c:
+        g = _imported(c)
+        before = g["definition"]
+        c.replace_failure = "a processor of an unknown type\ncannot be added"
+        r = _update(c, _definition("/secret-directory"), check=False)
+        assert r.returncode != 0
+        assert "a processor of an unknown type cannot be added" in r.stderr
+        assert "the old flow is still there" in r.stderr
+        assert "secret-directory" not in r.stderr and len(r.stderr.strip().splitlines()) == 1
+        assert g["definition"] == before and c.replaces == {}
+
+
+def test_a_group_with_queued_data_is_not_replaced():
+    with Controller() as c:
+        g = _imported(c)
+        g["queued"] = 3
+        calls = len(c.calls)
+        r = _update(c, _definition("/elsewhere"), check=False)
+        assert r.returncode != 0 and "3 queued" in r.stderr and "feed-one" in r.stderr
+        assert c.replaced == [] and _writes(c, calls) == []
+        assert _update(c, _definition()) == NOTHING  # queued data does not matter when equal
+
+
+def test_with_no_flow_named_nothing_is_compared():
+    with Controller() as c:
+        _imported(c)
+        items = [{"name": "feed-one", "text": _definition("/elsewhere"), "run": True}]
+        calls = len(c.calls)
+        out = run_script("import-flows", cfg_for(c, flows=items, update=[]))
+        assert out == {"imported": [], "bound": [], "enabled": [], "started": []}
+        assert not [x for x in c.calls[calls:] if x[1].endswith("/download")]
+
+
+def test_the_flows_restore_replaces_a_named_flow_once_and_refuses_an_unknown_name(tmp_path):
+    c = converged_controller(tmp_path)
+    try:
+        prepare(tmp_path, c)
+        seed_state(tmp_path)
+        env = hook_env(tmp_path)
+        assert run_role(tmp_path, ROLE, "export", hook_vars(tmp_path, c), env=env).returncode == 0
+        src = tmp_path / "export"
+        flows = {"restore_source": str(src), "restore_mode": "flows"}
+        calls = len(c.calls)
+        r = run_role(tmp_path, ROLE, "restore",
+                     hook_vars(tmp_path, c, **flows, flow_update=["hnx-smoke", "no-such"]), env=env)  # fmt: skip
+        assert r.returncode != 0 and "no-such" in r.stdout and _writes(c, calls) == []
+        # the source moves on: one processor more than the running group has
+        body = smoke_definition(4).encode()
+        (src / "flows" / "hnx-smoke.json").write_bytes(body)
+        listing = src / "listing.jsonl"
+        rows = [json.loads(x) for x in listing.read_text().splitlines()]
+        for row in rows:
+            if row["key"] == "flows/hnx-smoke.json":
+                row["sha256"] = hashlib.sha256(body).hexdigest()
+        listing.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        v = hook_vars(tmp_path, c, **flows, flow_update=["hnx-smoke"])
+        first = run_role(tmp_path, ROLE, "restore", v, env=env)
+        assert first.returncode == 0, first.stdout + first.stderr
+        assert len(c.replaced) == 1 and len(_states(c, "hnx-smoke")[0]["processors"]) == 4
+        assert _states(c, "hnx-smoke")[1] == {"RUNNING"}
+        second = run_role(tmp_path, ROLE, "restore", v, env=env)
+        assert second.returncode == 0, second.stdout + second.stderr
+        assert re.search(r"changed=0\s", second.stdout), second.stdout
+        assert not re.search(r"changed=0\s", first.stdout) and len(c.replaced) == 1
+    finally:
+        c.__exit__()
+
+
 # ----------------------------------------------------------------------------- the hooks, end to end
 
 

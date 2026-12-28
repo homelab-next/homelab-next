@@ -56,6 +56,12 @@
   no_log: true
   diff: false
 
+- name: Mark a reload of the token digests as owed
+  ansible.builtin.include_tasks: mark_owed.yml
+  vars:
+    orchestration_owed_file: "{{ orchestration_reload_owed_file }}"
+  when: orchestration_digests_file is changed
+
 # Not controller.yaml itself: that is written by check.yml only once the controller has accepted
 # this copy, so a refused configuration never replaces the one the running controller restarts on
 # (LL-658: the check refused the first events deploy after controller.yaml was already written).
@@ -69,87 +75,104 @@
   vars:
     orchestration_controller_check_copy: true
 
-- name: Write the events token's credential file
-  ansible.builtin.copy:
-    dest: "{{ orchestration_events_token_file }}"
-    content: "{{ lookup('hnx_secret', orchestration_events_ref) }}\n"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_owner_group }}"
-    mode: "0600"
-  register: orchestration_events_env
-  no_log: true
-  diff: false
-  when: orchestration_events_forwarder_url != ''
+# read at start only. Marked however far the writing got: a key written before a later step stopped the
+# run is unchanged for the next run, which would never restart the controller on it
+- name: Write what the controller reads at start
+  block:
+    - name: Write the events token's credential file
+      ansible.builtin.copy:
+        dest: "{{ orchestration_events_token_file }}"
+        content: "{{ lookup('hnx_secret', orchestration_events_ref) }}\n"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_owner_group }}"
+        mode: "0600"
+      register: orchestration_events_env
+      no_log: true
+      diff: false
+      when: orchestration_events_forwarder_url != ''
 
-- name: Write the gateway's telemetry reader key (the controller's read of usage records)
-  ansible.builtin.copy:
-    dest: "{{ orchestration_config_dir }}/gateway-usage-key"
-    content: "{{ lookup('hnx_secret', orchestration_gateway_usage_key_ref) }}"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_group }}"
-    mode: "0640"
-  no_log: true
-  diff: false
-  when: orchestration_gateway_usage_key_ref != ''
+    - name: Write the gateway's telemetry reader key (the controller's read of usage records)
+      ansible.builtin.copy:
+        dest: "{{ orchestration_config_dir }}/gateway-usage-key"
+        content: "{{ lookup('hnx_secret', orchestration_gateway_usage_key_ref) }}"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_group }}"
+        mode: "0640"
+      no_log: true
+      diff: false
+      when: orchestration_gateway_usage_key_ref != ''
 
-- name: No telemetry reader key without its reference
-  ansible.builtin.file:
-    path: "{{ orchestration_config_dir }}/gateway-usage-key"
-    state: absent
-  when: orchestration_gateway_usage_key_ref == ''
+    - name: No telemetry reader key without its reference
+      ansible.builtin.file:
+        path: "{{ orchestration_config_dir }}/gateway-usage-key"
+        state: absent
+      when: orchestration_gateway_usage_key_ref == ''
 
-- name: Write the run tokens' signing keys (root's, the unit takes them as credentials)
-  ansible.builtin.copy:
-    dest: "{{ orchestration_config_dir }}/run-token-{{ item.kid }}.key"
-    content: "{{ lookup('hnx_secret', item.secret) }}\n"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_owner_group }}"
-    mode: "0600"
-  loop: "{{ orchestration_run_token_keys }}"
-  loop_control:
-    label: "{{ item.kid }}"
-  register: orchestration_run_token_files
-  no_log: true
-  diff: false
+    - name: Write the run tokens' signing keys (root's, the unit takes them as credentials)
+      ansible.builtin.copy:
+        dest: "{{ orchestration_config_dir }}/run-token-{{ item.kid }}.key"
+        content: "{{ lookup('hnx_secret', item.secret) }}\n"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_owner_group }}"
+        mode: "0600"
+      loop: "{{ orchestration_run_token_keys }}"
+      loop_control:
+        label: "{{ item.kid }}"
+      register: orchestration_run_token_files
+      no_log: true
+      diff: false
 
-- name: Write the broker's run token signing keys (root's, the unit takes them as credentials)
-  ansible.builtin.copy:
-    dest: "{{ orchestration_config_dir }}/broker-run-token-{{ item.kid }}.key"
-    content: "{{ lookup('hnx_secret', item.secret) }}\n"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_owner_group }}"
-    mode: "0600"
-  loop: "{{ orchestration_broker_run_token_keys }}"
-  loop_control:
-    label: "{{ item.kid }}"
-  register: orchestration_broker_run_token_files
-  no_log: true
-  diff: false
+    - name: Write the broker's run token signing keys (root's, the unit takes them as credentials)
+      ansible.builtin.copy:
+        dest: "{{ orchestration_config_dir }}/broker-run-token-{{ item.kid }}.key"
+        content: "{{ lookup('hnx_secret', item.secret) }}\n"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_owner_group }}"
+        mode: "0600"
+      loop: "{{ orchestration_broker_run_token_keys }}"
+      loop_control:
+        label: "{{ item.kid }}"
+      register: orchestration_broker_run_token_files
+      no_log: true
+      diff: false
 
-- name: Write the backstop's telemetry reader key (root's)
-  ansible.builtin.copy:
-    dest: "{{ orchestration_config_dir }}/run-usage.key"
-    content: "{{ lookup('hnx_secret', orchestration_run_usage_key_ref) }}\n"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_owner_group }}"
-    mode: "0600"
-  register: orchestration_run_usage_file
-  no_log: true
-  diff: false
-  when: orchestration_run_usage_gateway_url != ''
+    - name: Write the backstop's telemetry reader key (root's)
+      ansible.builtin.copy:
+        dest: "{{ orchestration_config_dir }}/run-usage.key"
+        content: "{{ lookup('hnx_secret', orchestration_run_usage_key_ref) }}\n"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_owner_group }}"
+        mode: "0600"
+      register: orchestration_run_usage_file
+      no_log: true
+      diff: false
+      when: orchestration_run_usage_gateway_url != ''
 
-- name: Copy the MCP catalog
-  ansible.builtin.copy:
-    src: "{{ orchestration_grants_catalog_src }}"
-    dest: "{{ orchestration_config_dir }}/mcp-catalog.yaml"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_group }}"
-    mode: "0640"
-  register: orchestration_catalog_file
-  when: orchestration_grants_catalog_src != ''
+    - name: Copy the MCP catalog
+      ansible.builtin.copy:
+        src: "{{ orchestration_grants_catalog_src }}"
+        dest: "{{ orchestration_config_dir }}/mcp-catalog.yaml"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_group }}"
+        mode: "0640"
+      register: orchestration_catalog_file
+      when: orchestration_grants_catalog_src != ''
 
-- name: Write each backend's runner home (the gateway's URL and the backend's role alias)
-  ansible.builtin.include_tasks: homes.yml
+    - name: Write each backend's runner home (the gateway's URL and the backend's role alias)
+      ansible.builtin.include_tasks: homes.yml
+  always:
+    - name: Mark a restart as owed
+      ansible.builtin.include_tasks: mark_owed.yml
+      vars:
+        orchestration_owed_file: "{{ orchestration_restart_owed_file }}"
+      no_log: true  # the condition names the run key results (RL011)
+      when: >-
+        orchestration_events_env | default({}) is changed
+        or orchestration_run_token_files | default({}) is changed
+        or orchestration_broker_run_token_files | default({}) is changed
+        or orchestration_run_usage_file | default({}) is changed
+        or orchestration_catalog_file | default({}) is changed
+        or orchestration_home_files | default({}) is changed
 
 - name: Install the profiles
   ansible.builtin.include_tasks: profiles.yml

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from homelabnext import tlp
 from homelabnext.decommission import contributions as mc
 from homelabnext.modules import loader as ld
 from homelabnext.modules import remove, rules
@@ -61,6 +62,14 @@ class Replacement:
     slots: dict[str, Doc]  # the slot registry, read from the base
     pairs: list[tuple[str, str]] = field(default_factory=list)  # the moving (slot, instance)
     switched: bool = False  # the site already selects TO, by the recorded switch
+    site_file: Path | None = None
+
+    def destinations(self) -> list[Doc]:
+        """The site's ``export_destinations`` as committed, so a change cannot vouch for
+        itself."""
+        data = self.trusted(Path(self.site_file))
+        doc = remove._site(ld.parse_yaml(ld._decoded(data)), f"{self.site_file} at the base")
+        return doc.get("export_destinations", [])
 
     @property
     def mods(self) -> dict[str, Doc]:
@@ -113,7 +122,7 @@ def load(args: argparse.Namespace, switched: Doc | None = None) -> Replacement:
     site = remove._site(ld.load_input(site_path), str(site_path))
     r = Replacement(
         args.from_module, args.to_module, root, repo, sha, places, tree, site,
-        ld.inputs(tree).rows, {},
+        ld.inputs(tree).rows, {}, site_file=Path(site_path),
     )  # fmt: skip
     registry = root / "examples" / "modules" / "slots.yml"
     r.slots = ld.parse_yaml(ld._decoded(r.trusted(registry)))["slots"]
@@ -253,6 +262,19 @@ def plan_record(r: Replacement) -> Doc:
     return doc
 
 
+def _destination_lines(r: Replacement, moving: list[tuple[str, str, str]]) -> list[str]:
+    from homelabnext.modules import replace_migrate, replace_switch
+
+    if not moving:
+        return []
+    destinations = r.destinations()
+    out = remove.destination_lines(destinations, replace_migrate.labels_of(r, moving))
+    if not replace_switch.merges(r):
+        back = replace_migrate.labels_of(r, moving, to_wrote=True)
+        out += remove.destination_lines(destinations, {f"{k} at a rollback": back[k] for k in back})
+    return out
+
+
 def plan_text(r: Replacement, doc: Doc) -> list[str]:
     out = [
         f"plan: replace {r.frm} with {r.to} as of {r.sha[:12]} (nothing is changed without --run)"
@@ -269,6 +291,7 @@ def plan_text(r: Replacement, doc: Doc) -> list[str]:
         out.append(f"BLOCKED: {stuck_text(r, stuck)}")
     if moving or stuck:
         out += left_behind(r)
+    out += _destination_lines(r, moving)
     for mid in (r.frm, r.to):
         rows = ", ".join(sorted(r.rows.get(mid, {}))) or "none"
         out.append(f"contributions of {mid} to regenerate (service rows): {rows}")
@@ -424,9 +447,20 @@ def abandon(
             raise Stop(f"record {files.path} does not exist: nothing was deployed to abandon")
         files.state["abandoned"] = True
         files.save()
+    from homelabnext.modules import replace_migrate
+
+    # an abandoned removal keeps the base its record began with; the destinations are the newest
+    base = r.sha
+    kept = files and files.beside("abandon.json")
+    if kept and kept.is_file():
+        base = str(ld.load_json(kept).get("base", r.sha))
+    # TO may hold what was imported: its exports are at least as strict as what moved
+    moved = [] if files and "start_empty" in files.doc else datasets(r)[0]
+    holds = tlp.strictest(replace_migrate.labels_of(r, moved).values()).value if moved else None
     argv = {
+        "holds": holds, "destinations_base": r.sha, "declare_how": replace_migrate.DECLARE,
         "module": r.to, "run": args.run, "root": args.root, "overlay": args.overlay,
-        "examples": args.examples, "site": args.site, "services": args.services, "base": r.sha,
+        "examples": args.examples, "site": args.site, "services": args.services, "base": base,
         "ci_base": False, "record": args.run and files.beside("abandon.json"),
         "inventory": args.inventory, "ansible_playbook": args.ansible_playbook,
         "running": args.running, "snapshot": None, "export": [], "approval": [],

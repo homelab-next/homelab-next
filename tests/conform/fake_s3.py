@@ -50,6 +50,7 @@ class FakeS3:
         self.access, self.secret, self.region = access, secret, region
         self.quote = {"garage": urllib.parse.quote, "aws": urllib.parse.quote_plus}[list_encoding]
         self.allow_create = allow_create
+        self.bucket_page = 2  # small, so a listing of buckets is paged in the tests
         self.tamper = tamper  # callable(handler) -> None, to break a reply on purpose
         self.buckets: dict[str, dict[str, tuple[bytes, dict[str, str]]]] = {}
         self.requests: list[tuple[str, str]] = []
@@ -137,6 +138,8 @@ class FakeS3:
         q = dict(urllib.parse.parse_qsl(raw_query, keep_blank_values=True))
         if self.tamper is not None and self.tamper(h, self) is True:
             return None
+        if not bucket:
+            return self._list_buckets(h, q)
         objs = self.buckets.get(bucket)
         if key is None:
             if h.command == "PUT":
@@ -148,6 +151,11 @@ class FakeS3:
                 return self._err(h, 404, "NoSuchBucket", bucket)
             if h.command == "HEAD":
                 return self._send(h, 200)
+            if h.command == "DELETE":
+                if objs:
+                    return self._err(h, 409, "BucketNotEmpty", bucket)
+                del self.buckets[bucket]
+                return self._send(h, 204)
             if h.command == "GET" and q.get("list-type") == "2":
                 return self._list(h, objs, q)
             return self._err(h, 400, "NotImplemented")
@@ -180,6 +188,20 @@ class FakeS3:
             h.end_headers()
             return None
         return self._send(h, 200, data, headers)
+
+    def _list_buckets(self, h, q):
+        start = q.get("continuation-token", "")
+        names = sorted(n for n in self.buckets if n > start)
+        page = names[: self.bucket_page]
+        items = "".join(f"<Bucket><Name>{escape(n)}</Name></Bucket>" for n in page)
+        token = ""
+        if len(names) > len(page):
+            token = f"<ContinuationToken>{escape(page[-1])}</ContinuationToken>"
+        body = (
+            f'<?xml version="1.0"?><ListAllMyBucketsResult xmlns="{NS}">'
+            f"<Buckets>{items}</Buckets>{token}</ListAllMyBucketsResult>"
+        )
+        return self._send(h, 200, body.encode(), {"Content-Type": "application/xml"})
 
     def _list(self, h, objs, q):
         prefix = q.get("prefix", "")

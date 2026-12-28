@@ -196,10 +196,12 @@
         and status_hub_person_store.startswith(status_hub_state_dir ~ '/') and '/../' not in status_hub_person_store)
       - status_hub_person_store == '' or (status_hub_views_file | length > 0 and status_hub_approvals_socket | length > 0)
       - not (status_hub_item_store | bool) or (status_hub_person_store | length > 0 and status_hub_collect | bool)
+      - 0 < status_hub_dismissal_retention_days | int <= 36500
     fail_msg: >-
       status_hub: status_hub_messages is "off", "shadow" or "on" and needs status_hub_views_file and the collector;
       status_hub_person_store is a file under status_hub_state_dir and needs status_hub_views_file and the Approvals page;
-      status_hub_item_store needs status_hub_person_store and the collector
+      status_hub_item_store needs status_hub_person_store and the collector;
+      status_hub_dismissal_retention_days is 1 to 36500
 
 # A task of its own: the folder is served with or without the collector.
 - name: Validate the apply record's folder
@@ -208,11 +210,29 @@
       - status_hub_applies_dir is match('^/[A-Za-z0-9._/-]+\Z')
       # "//", "." and ".." would get a path into the state folder past the next line
       - status_hub_applies_dir is not search('//|(^|/)\.\.?(/|$)')
-      # the hub's own user owns the state folder: a record in it could be rewritten by what it reports on
-      - not (status_hub_applies_dir ~ '/').startswith(status_hub_state_dir ~ '/')
     fail_msg: >-
-      status_hub: status_hub_applies_dir is an absolute path without "//", "." or ".." parts, outside
-      status_hub_state_dir
+      status_hub: status_hub_applies_dir is an absolute path without "//", "." or ".." parts
+  when: status_hub_applies_dir | length > 0
+
+# The hub's own user owns the state folder: a record in it could be rewritten by what it reports on. Both
+# paths are compared as the host resolves them: a trailing slash, "//", "." or a link hides nothing.
+- name: Resolve the state folder and the apply record's folder
+  ansible.builtin.command:
+    argv: [realpath, -m, --, "{{ status_hub_state_dir }}", "{{ status_hub_applies_dir }}"]
+  register: status_hub_applies_real
+  changed_when: false
+  check_mode: false  # read-only
+  when: status_hub_applies_dir | length > 0
+
+- name: Refuse an apply record's folder inside the state folder
+  ansible.builtin.assert:
+    that:
+      - >-
+        not (status_hub_applies_real.stdout_lines[1] ~ '/').startswith(
+        (status_hub_applies_real.stdout_lines[0] ~ '/') | regex_replace('/+$', '/'))
+    fail_msg: >-
+      status_hub: status_hub_applies_dir ({{ status_hub_applies_real.stdout_lines[1] }}) must be outside
+      status_hub_state_dir ({{ status_hub_applies_real.stdout_lines[0] }})
   when: status_hub_applies_dir | length > 0
 
 # The same check but for the state folder: this record says nothing about the hub, and the hub's own pull

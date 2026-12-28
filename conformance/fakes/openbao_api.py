@@ -5,7 +5,8 @@ Shaped after OpenBao 2.7 (``internal/vault/token_store.go``, the KV v2 plugin un
 ``internal/builtin/logical/kv/``; the handlers it models answer as they did in 2.1): KV v2
 data/metadata endpoints with versions, ``?list=true`` folder listings (keys, sub-folders with a
 trailing ``/``, 404 for an empty folder), ``DELETE metadata`` answering 204 whether or not the path
-exists, ``sys/mounts``, ACL policies with ``path "<glob>*"`` read rules, child tokens with a TTL and
+exists, ``destroy`` and ``delete`` of single versions (a gone version reads 404), ``cas``,
+``sys/mounts``, ACL policies with ``path "<glob>*"`` read rules, child tokens with a TTL and
 metadata, ``lookup-accessor`` (400 ``invalid accessor``; 403 ``bad token`` once the TTL lapsed) and
 ``revoke-accessor``. Error bodies are ``{"errors": [...]}``; with ``echo_errors`` they also echo the
 request body, so a test can prove the adapter never surfaces a server's error text.
@@ -47,6 +48,14 @@ class FakeOpenBao:
             self.mounts["secret"] = {"type": "kv", "options": {"version": "2"}}
         self.kv: dict[tuple[str, str], list[dict[str, str]]] = {}
         self.policies: dict[str, str] = {}
+        #: version numbers destroyed or soft-deleted, per secret
+        self.destroyed: dict[tuple[str, str], set[int]] = {}
+        self.deleted: dict[tuple[str, str], set[int]] = {}
+        #: a path's own settings, as written to its metadata
+        self.settings: dict[tuple[str, str], dict[str, Any]] = {}
+        #: what a token may do on a path (``sys/capabilities-self``); None: all of it
+        self.rights: Callable[[str], list[str]] | None = None
+        self.max_versions = 0  # the mount's setting; 0 is the server's default (not pruned here)
         self.tokens: dict[str, dict[str, Any]] = {}  # token -> entry
         self.ignore_ttl = ignore_ttl
         self.echo_errors = echo_errors
@@ -113,7 +122,7 @@ class FakeOpenBao:
         if parts[0] in self.mounts and len(parts) >= 2:
             mount, kind, rest = parts[0], parts[1], "/".join(parts[2:])
             if kind == "config":
-                return 200, {"data": {"max_versions": 0}}
+                return 200, {"data": {"max_versions": self.max_versions}}
             if not (
                 is_root or (method == "GET" and kind == "data" and self._may_read(token, path))
             ):
@@ -121,6 +130,9 @@ class FakeOpenBao:
             return self._kv(method, mount, kind, rest, query, body)
         if not is_root and path not in ("auth/token/lookup-self",):
             return 403, {"errors": ["permission denied"]}
+        if path == "sys/capabilities-self":
+            asked = {p: self.rights(p) if self.rights else ["root"] for p in body.get("paths")}
+            return 200, {**asked, "data": asked}
         if parts[:2] == ["sys", "mounts"] and len(parts) == 3:
             if method == "GET":
                 m = self.mounts.get(parts[2])
@@ -176,7 +188,15 @@ class FakeOpenBao:
         self, method: str, mount: str, kind: str, rest: str, query: dict[str, str], body: dict
     ) -> tuple[int, Any]:
         key = (mount, rest)
+        gone = self.destroyed.get(key, set()) | self.deleted.get(key, set())
+        if kind in ("destroy", "delete") and method == "POST":
+            marks = self.destroyed if kind == "destroy" else self.deleted
+            marks.setdefault(key, set()).update(int(v) for v in body.get("versions") or [])
+            return 204, None
         if kind == "data" and method in ("POST", "PUT"):
+            cas = (body.get("options") or {}).get("cas")
+            if cas is not None and cas != len(self.kv.get(key, ())):
+                return 400, {"errors": ["check-and-set parameter did not match"]}
             versions = self.kv.setdefault(key, [])
             versions.append(dict(body.get("data") or {}))
             return 200, {"data": {"version": len(versions), "destroyed": False}}
@@ -185,7 +205,7 @@ class FakeOpenBao:
             if not versions:
                 return 404, {"errors": []}
             v = int(query.get("version") or 0) or len(versions)
-            if not 1 <= v <= len(versions):
+            if not 1 <= v <= len(versions) or v in gone:
                 return 404, {"errors": []}
             return 200, {"data": {"data": versions[v - 1], "metadata": {"version": v}}}
         if kind == "metadata" and method == "GET" and query.get("list") == "true":
@@ -198,13 +218,37 @@ class FakeOpenBao:
             if not keys:
                 return 404, {"errors": []}
             return 200, {"data": {"keys": sorted(keys)}}
+        if kind == "metadata" and method == "POST":
+            self.kv.setdefault(key, [])
+            self.settings.setdefault(key, {}).update(body)
+            return 204, None
         if kind == "metadata" and method == "GET":
             versions = self.kv.get(key)
-            if not versions:
+            if versions is None:
                 return 404, {"errors": []}
-            return 200, {"data": {"current_version": len(versions), "versions": {}}}
+            rows = {
+                str(n): {
+                    "destroyed": n in self.destroyed.get(key, ()),
+                    "deletion_time": "2026-01-01T00:00:00Z"
+                    if n in self.deleted.get(key, ())
+                    else "",
+                }
+                for n in range(1, len(versions) + 1)
+            }
+            own = {
+                "max_versions": 0,
+                "cas_required": False,
+                "delete_version_after": "0s",
+                "custom_metadata": None,
+                **self.settings.get(key, {}),
+            }
+            data = {"current_version": len(versions), "oldest_version": 0, "versions": rows, **own}
+            return 200, {"data": data}
         if kind == "metadata" and method == "DELETE":
             self.kv.pop(key, None)
+            self.destroyed.pop(key, None)
+            self.deleted.pop(key, None)
+            self.settings.pop(key, None)
             return 204, None
         return 405, {"errors": ["unsupported operation"]}
 

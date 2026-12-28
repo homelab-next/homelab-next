@@ -1,0 +1,11 @@
+{
+  "schema": "hnx-velociraptor-lake/1",
+  "enabled": true,
+  "checked_at": 1767225600,
+  "max_age_s": 10800,
+  "grace_s": 21600,
+  "problems": ["hunt H.EXAMPLE1: 0 of 12400 rows are in"],
+  "hunts": {
+    "H.EXAMPLE1": {"rows": 12400, "in_lake": 0, "bad_lines": 0, "pending_since": 1767139200}
+  }
+}

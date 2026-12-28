@@ -34,7 +34,7 @@ P9 --> S2.6 staging on the real server --> S3.. capability swaps --> S8 cutover
 | P1 | Contracts: schemas in git | logical ids, event envelope, pinned OCSF subsets, agent, broker and records schemas | every schema has examples and negatives; additive evolution is checked against frozen baselines | `schemas/`, `tools/schema_check.py` | T, X-03 |
 | P2 | Names: registry, aliases, generators | `services.yml`, resolver, generated DNS/hosts/scrape targets, the no-raw-endpoint gate | golden outputs from a synthetic example lab | `homelabnext/registry/`, `examples/` | X-01, X-11, X-12 |
 | P3 | One shared client library per seam | lake, notify, state, records, events, decision cascade | each ships an in-memory fake; crash-safety and idempotency tests | `homelabnext/` | S, O, P, R, A, K |
-| P4 | Conformance harness | one swap test per capability, each with a fake | the suites pass against fakes in CI | `conformance/` | X-04, X-10 |
+| P4 | Conformance harness | one swap test per capability, each with a fake | the suites pass against fakes in CI | `conformance/` | X-04, X-10, X-14 |
 | P5 | Role interface and IaC conventions | role argument spec and hooks, capability inventory groups, scaffolds | role and playbook linter with passing and failing roles | `ansible/`, `tools/role_lint.py` | X-05, X-09 |
 | P6 | Detections as code, model-role aliases | Sigma plus fixtures, logical-id map, role resolver, golden tasks | fixture runner against an engine adapter; a fake inference server | `detections/`, `homelabnext/golden/` | D, G, X-06 |
 | P7 | Registers and invariants | generated registers, an invariants runner, the modularity-pillar checks | fixture pass and fail for each check | `homelabnext/registers/`, `homelabnext/invariants/` | L, M |

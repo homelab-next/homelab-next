@@ -167,6 +167,12 @@
       "type": "integer",
       "minimum": 0
     },
+    "max_runtime_s": {
+      "description": "A time limit of the profile's own for a job's whole attempt chain, in seconds, meaning what budgets.max_runtime_s means: it only shortens the controller's job deadline, and the smaller of the two keys holds.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000000
+    },
     "budgets": {
       "description": "The compiled agent profile's run budgets (ADR-0047 decision 6), copied as compiled: max_runtime_s is the run's deadline, and the run's token carries them all.",
       "type": "object",

@@ -28,6 +28,10 @@ os_hardening_sysctl:
 # Filesystems a server never mounts; their modules are refused (install ... /bin/false).
 # squashfs is left alone (snaps use it) and so is vfat (EFI system partitions).
 os_hardening_filesystems: [cramfs, freevxfs, hfs, hfsplus, jffs2, udf]
+# Kernel modules this host refuses, added to the same modprobe file; a loaded or builtin one fails validation, none is unloaded.
+os_hardening_kernel_modules: []
+# true: LLMNR off in systemd-resolved (one drop-in, removed again on false); mDNS is left alone.
+os_hardening_llmnr_off: false
 # Desktop and printing services, stopped, disabled and masked when present.
 os_hardening_services: [avahi-daemon.service, avahi-daemon.socket, cups.service, cups.socket, cups-browsed.service]
 # Files whose mode is set when they exist (owners are never changed).
@@ -41,5 +45,11 @@ os_hardening_file_modes:
 os_hardening_sysctl_file: /etc/sysctl.d/60-homelabnext-hardening.conf
 os_hardening_modprobe_file: /etc/modprobe.d/homelabnext-hardening.conf
 os_hardening_limits_file: /etc/security/limits.d/60-homelabnext-hardening.conf
+os_hardening_resolved_file: /etc/systemd/resolved.conf.d/60-homelabnext-hardening.conf
 os_hardening_sysctl_cli: sysctl
+os_hardening_systemctl_cli: systemctl
+os_hardening_resolvectl_cli: resolvectl
+# Where the loaded modules and the running kernel's builtin ones are read.
+os_hardening_proc_modules_file: /proc/modules
+os_hardening_modules_dir: /lib/modules
 os_hardening_state_dir: /var/lib/homelabnext/os-hardening

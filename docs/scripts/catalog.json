@@ -1039,7 +1039,7 @@
       "exit": {
         "0": "the reindex succeeded",
         "1": "the reindex failed (the index is unchanged; the report says why)",
-        "2": "the service was busy, unreachable or refused the call"
+        "2": "the service was unreachable, refused the call, or was still busy with another run when the time was up"
       },
       "id": "context-reindex",
       "inputs": "the context container (its configuration and the admin token in its own environment)",
@@ -2709,6 +2709,7 @@
         "timer:trivy/scan",
         "timer:vector/hnx-vector-liveness",
         "timer:velociraptor_server/cycle",
+        "timer:velociraptor_server/lake",
         "timer:vulnerability_scanner/export",
         "timer:vulnerability_scanner/feeds",
         "timer:vulnerability_scanner/scan",
@@ -2823,7 +2824,7 @@
         "2": "usage error"
       },
       "id": "llamacpp-precheck",
-      "inputs": "the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory",
+      "inputs": "the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory, and when the role has adapters an --adapter PATH=sha256:HEX per entry (checked the same way as the model bytes)",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-precheck",
       "kind": "job",
       "language": "shell",
@@ -2872,6 +2873,25 @@
       "status": "active",
       "trigger": [
         "role:llamacpp"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every question the row owes a measurement on answered the way the row expected",
+        "1": "a question disagreed with the row, or a precondition failed (missing docker, ...)",
+        "2": "usage error"
+      },
+      "id": "lora-proof",
+      "inputs": "--base <tiny-base>.gguf, --image <pinned llama-server image>, --docker <docker command, e.g. \"sudo -n docker\"), --rank <int> (default 4), --alpha <float> (default 4.0), --sigma <float> (default 0.3)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "Q1 / Q2 / Q3 verdicts on stdout; the raw /lora-adapters body and the /completion comparisons printed too",
+      "owner": "platform",
+      "path": "modules/llamacpp/tools/lora-proof.py",
+      "purpose": "On a seat with docker, prove the live LoRA flag semantics of the pinned llama-server build (ADR-0055 decision 10) \u2014 the three questions the serving path row owes a measurement on.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -4658,11 +4678,12 @@
       },
       "fixture_arg": "--control",
       "id": "velociraptor-check",
-      "inputs": "the status file written by the module's hunt cycle (the criterion's name and, optionally, a path); or --control with a recorded status file",
+      "inputs": "the status file written by the module's hunt cycle or lake sender (the criterion's name and, optionally, a path); or --control with a recorded status file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-check",
       "invariant": [
         "velociraptor/clients-enrolled",
         "velociraptor/clients-fresh",
+        "velociraptor/results-in-lake",
         "velociraptor/service-up"
       ],
       "kind": "check",
@@ -4670,7 +4691,7 @@
       "outputs": "one line of evidence",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_check.py",
-      "purpose": "Decide whether the endpoint-forensics server is up, has clients enrolled and has heard from one recently, from the status file the hunt cycle writes.",
+      "purpose": "Decide whether the endpoint-forensics server is up, has clients enrolled and has heard from one recently, from the status file the hunt cycle writes, and whether the hunt results a site sends to the lake are all there, from the sender's status file.",
       "status": "active",
       "trigger": [
         "role:velociraptor_server"
@@ -4687,14 +4708,35 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor",
       "kind": "job",
       "language": "python",
-      "outputs": "the status file, the hunt state, one JSONL file per finished hunt under the results directory, and listed exports",
+      "outputs": "the status file, the hunt state, one JSONL file and one mark per hunt under the results and state directories, and listed exports",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor.py",
-      "purpose": "Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, collect it once into JSONL for the log pipeline, record the fleet's state), check its allow-list and hunt principal, and export or import its server state.",
+      "purpose": "Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, read its results into one JSONL file, read again the hunts whose file is not known to be complete, record the fleet's state; accept what a hunt's file is missing), answer the endpoint-forensics contract's calls, check its allow-list and hunt principal, and export or import its server state.",
       "status": "active",
       "trigger": [
         "timer:velociraptor_server/cycle",
         "role:velociraptor_server"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every row of every result file is in the lake",
+        "1": "a hunt's rows are not all in the lake (the next run sends the file again)",
+        "2": "refused before anything was read (a missing or malformed setting)"
+      },
+      "id": "velociraptor-lake",
+      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY and HNX_ENDPOINT_LAKE_CATALOG; the results and marks directories of the hunt cycle; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-lake",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rows written through LakeClient.write_batch; the status file (per hunt, counts only); one line per problem on stderr, never a row or a value",
+      "owner": "platform",
+      "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_lake.py",
+      "purpose": "Append the rows of the baseline hunts' result files to endpoint_forensics.hunts through the lake library, credentials masked, and record for each hunt how many of its rows the lake holds.",
+      "status": "active",
+      "trigger": [
+        "role:velociraptor_server",
+        "timer:velociraptor_server/lake"
       ]
     },
     {

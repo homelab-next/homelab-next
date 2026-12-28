@@ -707,6 +707,19 @@ def prune_handoff(dest_kind_dir: str, current: set, keep: int, now_s: float) -> 
     return removed
 
 
+@contextlib.contextmanager
+def _one_handoff(lane_root: str):
+    """One handoff of a lane at a time.  Two jobs that end together find the same new item, and the
+    second rename meets the first one's directory; pruning meets the same.  The lock is on the lane
+    root, which is the lane user's alone (0700): a reader of the handoff directory cannot hold it."""
+    fd = os.open(lane_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def handoff(spec: dict, now_s: float | None = None, ids: dict | None = None) -> dict | None:
     """Carry this lane's staged items to the lane's handoff directory (``spec["handoff"]``), where the
     publishing module's group reads them.  Runs as the lane's user after the steps all succeeded.
@@ -720,10 +733,13 @@ def handoff(spec: dict, now_s: float | None = None, ids: dict | None = None) -> 
     the counters (copied, unchanged, conflicts, refused, skipped, pruned), or None without a handoff
     block; raises :class:`HandoffError` for what it cannot judge.  ``ids``, when given, is filled
     with the ``conflicts`` and ``refused`` item names (never content)."""
-    h = spec.get("handoff")
-    if h is None:
+    if spec.get("handoff") is None:
         return None
-    now_s = time.time() if now_s is None else now_s
+    with _one_handoff(spec["lane_root"]):
+        return _handoff(spec["handoff"], time.time() if now_s is None else now_s, ids)
+
+
+def _handoff(h: dict, now_s: float, ids: dict | None) -> dict:
     if ids is not None:
         ids.update({"conflicts": [], "refused": []})
     counts = {"copied": 0, "unchanged": 0, "conflicts": 0, "refused": 0, "skipped": 0, "pruned": 0}

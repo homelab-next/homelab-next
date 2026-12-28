@@ -7,9 +7,9 @@
 # digests: the sha256 of each entry list's sorted entries, so an entry edited in place (a glob
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
-  product-names-allow: 154
+  product-names-allow: 159
   no-raw-endpoints-allow: 97
-  scripts-allow: 47
+  scripts-allow: 48
   caddy-lint-allow: 4
   credential-headers-allow: 1
   criterion-observable-allow: 5
@@ -27,12 +27,12 @@ counts:
   in-house-waivers: 51
   in-house-ledger: 1
   scrub-allow-markers: 102
-  no-raw-endpoint-markers: 434
+  no-raw-endpoint-markers: 437
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:86e53d14dc4659d6d58864e27c8ca687a6c0164a5cf5535dd310e8d8d5db9ea7
+  product-names-allow: sha256:80a508015d656e7715f0fe2b735ee7604d5348cc79d2d7efa7e2ee178c1745f9
   no-raw-endpoints-allow: sha256:f5b6d0ae45fa6e6d692bb496b1b58c855298f51b184842b87d7bf19487d04e3d
-  scripts-allow: sha256:db05e8487583a44c9d0df23eeede8ca75bc38b7ef1209a8b4715601d578149c9
+  scripts-allow: sha256:c740483177976815a6b4d1c0d51d016228a954eaa00b0c1eca13540b078abce5
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   criterion-observable-allow: sha256:b3b5bc6a2fd23033580d574d66932bb9c132f8de7cbe12c0f3a91119a242eb7e
@@ -46,6 +46,6 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:388154541b15647ec1ee61f7577d16de8239ee71335d36f7e1e4a1b79a1473fb
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
-  codeql-baseline: sha256:831e490257dcc7c01215953e642f22c3bf0e13675083b393804fae52b264f61c
+  codeql-baseline: sha256:86414585595bb98fbd12973bd3ab5553bffed4ae5b55aa2d9864a63557c7780d
   in-house-waivers: sha256:bbd7e138e6d64fb02a9be00c98f3dfe613cb8858845b9b319b30f26dec80b4e4
   in-house-ledger: sha256:05a5f0261351893983edd5e2ba616d7715efe1f6f4e4271c97be21b63a7ca03c

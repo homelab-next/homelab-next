@@ -46,3 +46,9 @@
     group: "{{ orchestration_group }}"
     mode: "0640"
   register: orchestration_config_file
+
+- name: Mark a restart as owed
+  ansible.builtin.include_tasks: mark_owed.yml
+  vars:
+    orchestration_owed_file: "{{ orchestration_restart_owed_file }}"
+  when: orchestration_config_file is changed
