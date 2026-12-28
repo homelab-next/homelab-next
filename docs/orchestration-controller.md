@@ -180,6 +180,22 @@ Its attempts and its cloud leg share it, each session with a span of its own, an
 return to the queue keeps it. A retry is a new run with a new trace that names its parent
 (`parent_trace_id`). A run from before the column has none and runs as before.
 
+**A profile's own time limit.** `max_runtime_s`, a top-level key of the dispatch profile, bounds
+a job of that agent (whole seconds, from 1), with or without `budgets`; it has the meaning of
+`budgets.max_runtime_s` below, and where both are set the smaller holds. It only shortens: the
+job deadline (`runner.job_timeout_seconds`) still holds, and `controller check` notes a longer
+value. Waiting in the queue before the first session does not count; a run that goes back to the
+queue after one keeps its end, so that wait does. Time inside a session counts, a wait for an
+approval included. A job the key ends is `failed` with class `deadline`, like any
+job deadline, and its reason names `the profile's max_runtime_s of N seconds`. A run token's
+`budgets.max_runtime_s` is cut to the limit the run has. A job a profile's agent submits has its
+own profile's limit; nothing is inherited. A site that lists `max_runtime_s` in
+`profile_extensions` has to rename its key.
+
+```yaml
+max_runtime_s: 900   # a job of this agent ends after 15 minutes of work
+```
+
 **Budgets** come from the dispatch profile, copied from the compiled agent profile. Nothing
 writes them there; `hnx mcp catalog render --client orchestrator` refuses a copy that differs
 ([MCP catalog](mcp-catalog.md)). The run's prompt names them (`[run-budgets]`):
