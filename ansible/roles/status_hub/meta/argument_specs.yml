@@ -146,6 +146,10 @@ argument_specs:
         type: bool
         description: "Dismiss and Undo: the item tables in the status_hub_person_store file (hnx status serve and collect --item-store). Needs status_hub_person_store, status_hub_collect and a views file with a hud: block that says security: true or false for every source of alerts."
         default: false
+      status_hub_dismissal_retention_days:
+        type: int
+        description: "Days a dismissal that has returned is kept in the item store (hnx status collect --dismissal-retention-days); 1 to 36500."
+        default: 30
       status_hub_guests_src:
         type: str
         description: "A directory on the controller of guest files (guests/*.yml, flat, with the _nodes.yml, _baselines.yml and _backup_policies.yml beside them) copied to <status_hub_config_dir>/guests: the Topology and Baselines pages and the topology, dataflow and schedule JSON (hnx status serve --guests). Needs status_hub_site_src; empty: none."

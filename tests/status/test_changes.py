@@ -69,7 +69,7 @@ def test_one_card_per_run_over_both_files_newest_first(tmp_path):
     assert text.count('class="hcard') == 3
     assert text.index("core base: everything") < text.index("\u25a0 FAILED")
     assert "site: status hub" in text and "<p>changed: alpha; no change: beta</p>" in text
-    assert "<p>no change: gamma</p>" in text
+    assert "<p>the run failed: cannot tell what it changed on gamma</p>" in text
     assert f'href="{changes.COMMIT_URL}{REV}"' in text and ">abababab</a>" in text
     assert "overlay cdcdcdcd" in text and "started by a Claude session or by hand" in text
     assert "Record delivered 2 Mar 11:55 UTC." in text
@@ -349,7 +349,8 @@ def test_two_playbooks_of_one_command_are_one_run(tmp_path):
     )
     text = page(tmp_path)
     assert "1 deployment on 2 machines, 1 failed." in text
-    assert "changed: alpha; no change: beta" in text and "<span>2 Mar 11:00 UTC</span>" in text
+    assert "changed: alpha; the run failed: cannot tell what it changed on beta" in text
+    assert "<span>2 Mar 11:00 UTC</span>" in text
 
 
 def test_no_change_is_said_only_when_the_changed_file_is_whole(tmp_path):
@@ -406,7 +407,12 @@ def test_a_command_that_stopped_in_its_second_playbook_is_never_no_change(tmp_pa
     write(tmp_path, CHANGED, line("old", ago=30))
     write(tmp_path, SAME, both("r1", 1, failed=failed))
     text = page(tmp_path)
-    assert "no change:" not in text and "<p>alpha: what it changed is not known yet</p>" in text
+    said = (
+        "the run failed: cannot tell what it changed on alpha"
+        if failed
+        else "alpha: what it changed is not known yet"
+    )
+    assert "no change:" not in text and f"<p>{said}</p>" in text
 
 
 def untimed(ident, ago, **over):
@@ -538,3 +544,12 @@ def test_a_changed_file_with_a_bad_line_says_no_change_of_nothing(tmp_path):
         fh.write("not a record\n")
     text = page(tmp_path)
     assert "no change:" not in text and "beta: what it changed is not known yet" in text
+
+
+@pytest.mark.parametrize("over", [{"failed": True}, {"failed": ...}, {"finished": ...}])
+def test_a_run_that_is_not_ok_never_reads_no_change(tmp_path, over):
+    # one playbook: a task that wrote and then failed is counted as no change by the recorder
+    record(tmp_path, line(ago=30), same=[line("r2", "beta", **over)])
+    text = page(tmp_path)
+    assert "no change" not in text and "beta" in text
+    assert ("cannot tell what it changed on beta" in text) is (over.get("failed") is True)

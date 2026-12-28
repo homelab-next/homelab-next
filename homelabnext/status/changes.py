@@ -399,13 +399,16 @@ def _version(run: _Run) -> str:
 
 def _machines(run: _Run, known_until: dt.datetime | None) -> str:
     """Which machines, and whether the run changed them.  A machine without a line in the file of
-    changed machines is "no change" only when that file is whole and was delivered at or after the
-    run's end (``known_until``: its delivery, None when it is not whole), and no playbook of the
-    command lacks its lines (``run.short``)."""
+    changed machines is "no change" only when the run is OK, that file is whole and it was delivered
+    at or after the run's end (``known_until``: its delivery, None when it is not whole).  The record
+    counts only finished changes, and says only of the whole run that it failed: after a failure a
+    machine may have been written to and have no line in that file."""
     said = [f"changed: {', '.join(sorted(run.changed))}"] if run.changed else []
     if run.same:
         same = ", ".join(sorted(run.same))
-        if not run.short and known_until and run.finished and run.finished <= known_until:
+        if run.outcome == "failed":
+            said.append(f"the run failed: cannot tell what it changed on {same}")
+        elif run.outcome == "ok" and known_until and run.finished <= known_until:
             said.append(f"no change: {same}")
         else:
             said.append(f"{same}: what it changed is not known yet")

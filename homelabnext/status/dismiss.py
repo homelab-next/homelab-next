@@ -30,7 +30,17 @@ from . import door, messages
 from . import hud as H
 from . import hud_words as W
 from .approvals import ApprovalsSite
-from .hud_store import Dismissal, HudStore, Thing, ended, episode, hands_over, item_id, stamp
+from .hud_store import (
+    KEEP_RETURNED_DAYS,
+    Dismissal,
+    HudStore,
+    Thing,
+    ended,
+    episode,
+    hands_over,
+    item_id,
+    stamp,
+)
 from .person_store import StoreError
 from .render import _e, style_hash
 
@@ -371,8 +381,9 @@ def _judge(facts: Facts, now: str) -> Callable[..., dict[str, str]]:
     return judge
 
 
-def sweep(store: HudStore, facts: Facts) -> int:
-    """One pass of the collector: the items' episodes and the dismissals that ended; how many."""
+def sweep(store: HudStore, facts: Facts, *, keep_days: int = KEEP_RETURNED_DAYS) -> int:
+    """One pass of the collector: the items' episodes, the dismissals that ended (how many) and the
+    removal of those that returned more than ``keep_days`` ago."""
     ctx = facts.ctx
     # before the store is locked: the broker may take seconds to say what waits
     turns = turned(facts, store.read()[1])
@@ -384,7 +395,8 @@ def sweep(store: HudStore, facts: Facts) -> int:
     reads = {
         sid: str(s.get("last_ok") or "") for sid, s in facts.sources.items() if sid not in silent
     }
-    return store.sweep(bad, reads, silent, _judge(facts, stamp(store.clock())), turns)
+    judge = _judge(facts, stamp(store.clock()))
+    return store.sweep(bad, reads, silent, judge, turns, keep_days=keep_days)
 
 
 def muted(store: HudStore, facts: Facts) -> set[str]:
