@@ -99,4 +99,58 @@
               ({{ os_hardening_llmnr_live.stdout_lines | first | default('no output') }}); look for a
               later drop-in that sets it, then restart systemd-resolved
           when: os_hardening_resolved_active.rc | default(1) == 0
+    - name: The linger rule is there where it was asked for
+      when: os_hardening_linger_off | bool
+      block:
+        - name: Read the linger rule
+          ansible.builtin.slurp:
+            src: "{{ os_hardening_polkit_file }}"
+          register: os_hardening_polkit_text
+          failed_when: false  # absent: the assert below says so
+          when: os_hardening_polkit.rc == 0
+        - name: Fail unless the linger rule is as written
+          ansible.builtin.assert:
+            that: (os_hardening_polkit_text.content | default('') | b64decode) == os_hardening_polkit_content
+            fail_msg: "os_hardening: {{ os_hardening_polkit_file }} is missing or does not refuse linger"
+          when: os_hardening_polkit.rc == 0
+    - name: Look for start limit drop-ins
+      ansible.builtin.find:
+        paths: "{{ os_hardening_systemd_dir }}"
+        patterns: "{{ os_hardening_start_limit_name }}"
+        recurse: true
+        depth: 2
+      register: os_hardening_found_dropins
+    - name: Fail on a drop-in of an account no longer listed
+      ansible.builtin.assert:
+        that: os_hardening_stale_dropins | length == 0
+        fail_msg: "os_hardening: {{ os_hardening_stale_dropins | join(', ') }} belongs to no listed account"
+    - name: Read the drop-ins
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop: "{{ os_hardening_start_limit_dropins }}"
+      register: os_hardening_dropin_texts
+      failed_when: false  # absent: the assert below says so
+    # The live value: a later drop-in may override ours, or a daemon-reload may still be owed.
+    - name: Read the live start limit of each listed account's units
+      ansible.builtin.command:
+        argv:
+          - "{{ os_hardening_systemctl_cli }}"
+          - show
+          - -p
+          - StartLimitIntervalUSec
+          - --value
+          - "{{ item | dirname | basename | regex_replace('[.]d$', '') }}"
+      loop: "{{ os_hardening_start_limit_dropins }}"
+      register: os_hardening_live_limits
+      changed_when: false
+      check_mode: false
+    - name: Fail unless each drop-in is there and in force
+      ansible.builtin.assert:
+        that:
+          - (item.0.content | default('') | b64decode) == os_hardening_start_limit_content
+          - item.1.stdout == '0'
+        fail_msg: "os_hardening: {{ item.0.item }} is missing or not in force (live: {{ item.1.stdout }})"
+      loop: "{{ os_hardening_dropin_texts.results | zip(os_hardening_live_limits.results) | list }}"
+      loop_control:
+        label: "{{ item.0.item }}"
   tags: [health]

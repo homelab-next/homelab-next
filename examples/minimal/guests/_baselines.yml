@@ -46,7 +46,7 @@ controls:
     layer: host
     description: A hardened operating-system profile (kernel settings, services, file modes).
     role: os_hardening
-    settings: [items, sysctl, filesystems, services, file_modes, kernel_modules, llmnr_off]
+    settings: [items, sysctl, filesystems, services, file_modes, kernel_modules, llmnr_off, linger_off, linger_allowed, login_start_limit_off_users]
     verify: the host-assessment audit (Lynis) reports a hardening index of at least 60 and no warning
   host-assessment:
     layer: host

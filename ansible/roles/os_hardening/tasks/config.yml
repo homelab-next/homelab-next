@@ -40,6 +40,9 @@
 - name: LLMNR in systemd-resolved
   ansible.builtin.include_tasks: llmnr.yml
 
+- name: Linger and the start limit of login units
+  ansible.builtin.include_tasks: logins.yml
+
 - name: No core dumps for any user
   ansible.builtin.copy:
     dest: "{{ os_hardening_limits_file }}"

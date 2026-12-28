@@ -43,6 +43,40 @@ argument_specs:
         type: bool
         description: Turn LLMNR off in systemd-resolved (one drop-in, removed again when false; skipped where the unit is absent).
         default: false
+      os_hardening_linger_off: &linger
+        type: bool
+        description: "Refuse switching linger on or off by anyone but root with a polkit rule (removed again when false; skipped without polkit; refused with polkit older than 0.106)."
+        default: false
+      os_hardening_linger_allowed: &allowed
+        type: list
+        elements: str
+        description: Users that may linger already; any other one fails validation and health while linger_off is true.
+        default: []
+      os_hardening_login_start_limit_off_users: &limit_users
+        type: list
+        elements: str
+        description: "Accounts whose user@<uid> and user-runtime-dir@<uid> units get StartLimitIntervalSec=0; removed when a name leaves."
+        default: []
+      os_hardening_polkit_file: &polkit_file
+        type: path
+        description: The role's polkit rule.
+        default: /etc/polkit-1/rules.d/10-homelabnext-hardening.rules
+      os_hardening_linger_dir: &linger_dir
+        type: path
+        description: Where systemd keeps one file per lingering user.
+        default: /var/lib/systemd/linger
+      os_hardening_systemd_dir: &systemd_dir
+        type: path
+        description: Holds the unit drop-in folders.
+        default: /etc/systemd/system
+      os_hardening_getent_cli: &getent
+        type: str
+        description: The getent command (looks up each account's uid).
+        default: getent
+      os_hardening_pkaction_cli: &pkaction
+        type: str
+        description: The pkaction command (says polkit's version).
+        default: pkaction
       os_hardening_services:
         type: list
         elements: str
@@ -81,7 +115,7 @@ argument_specs:
         default: sysctl
       os_hardening_systemctl_cli: &systemctl
         type: str
-        description: The systemctl command (finds and restarts systemd-resolved).
+        description: The systemctl command (asks about units, clears failed ones, restarts systemd-resolved, reloads).
         default: systemctl
       os_hardening_resolvectl_cli: &resolvectl
         type: str
@@ -100,7 +134,7 @@ argument_specs:
         description: Where the hooks write their records.
         default: /var/lib/homelabnext/os-hardening
   config:
-    short_description: Write and apply the file-based items (sysctl, filesystems, file modes, core dumps), the module list and LLMNR.
+    short_description: Write and apply the file-based items (sysctl, filesystems, file modes, core dumps), the module list, LLMNR, linger and start limits.
     options:
       os_hardening_items: *items
       os_hardening_sysctl: *sysctl
@@ -116,8 +150,16 @@ argument_specs:
       os_hardening_systemctl_cli: *systemctl
       os_hardening_proc_modules_file: *proc_modules
       os_hardening_modules_dir: *modules_dir
+      os_hardening_linger_off: *linger
+      os_hardening_linger_allowed: *allowed
+      os_hardening_login_start_limit_off_users: *limit_users
+      os_hardening_polkit_file: *polkit_file
+      os_hardening_linger_dir: *linger_dir
+      os_hardening_systemd_dir: *systemd_dir
+      os_hardening_getent_cli: *getent
+      os_hardening_pkaction_cli: *pkaction
   health:
-    short_description: Fail unless the chosen kernel settings, file modes, refused modules and LLMNR setting hold.
+    short_description: Fail unless the chosen kernel settings, file modes, refused modules, LLMNR, linger and start limit settings hold.
     options:
       os_hardening_items: *items
       os_hardening_sysctl: *sysctl
@@ -132,6 +174,14 @@ argument_specs:
       os_hardening_resolvectl_cli: *resolvectl
       os_hardening_proc_modules_file: *proc_modules
       os_hardening_modules_dir: *modules_dir
+      os_hardening_linger_off: *linger
+      os_hardening_linger_allowed: *allowed
+      os_hardening_login_start_limit_off_users: *limit_users
+      os_hardening_polkit_file: *polkit_file
+      os_hardening_linger_dir: *linger_dir
+      os_hardening_systemd_dir: *systemd_dir
+      os_hardening_getent_cli: *getent
+      os_hardening_pkaction_cli: *pkaction
   readiness:
     short_description: No dependency; succeeds.
     options: {}

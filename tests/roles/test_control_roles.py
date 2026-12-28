@@ -1097,6 +1097,17 @@ def osh_modules(tmp_path, loaded="", builtin=""):
     (release / "modules.builtin").write_text(builtin)
 
 
+# getent passwd NAME over a fixed table; 2 for a name it does not have, as getent does.
+GETENT = r"""
+import sys
+uids = {"deploy": 1000, "puller": 1001, "twin": 1000}
+name = sys.argv[2]
+if name not in uids:
+    sys.exit(2)
+print(f"{name}:x:{uids[name]}:{uids[name]}::/home/{name}:/bin/sh")
+"""
+
+
 def osh_vars(tmp_path, **kw):
     secret = tmp_path / "shadow"
     secret.write_text("x\n")
@@ -1117,6 +1128,11 @@ def osh_vars(tmp_path, **kw):
         "os_hardening_resolvectl_cli": fake(tmp_path / "resolvectl", "print('Global: no')\n"),
         "os_hardening_proc_modules_file": str(tmp_path / "proc-modules"),
         "os_hardening_modules_dir": str(tmp_path / "lib-modules"),
+        "os_hardening_polkit_file": str(tmp_path / "rules.d" / "10-hardening.rules"),
+        "os_hardening_linger_dir": str(tmp_path / "linger"),
+        "os_hardening_systemd_dir": str(tmp_path / "system"),
+        "os_hardening_getent_cli": fake(tmp_path / "getent", GETENT),
+        "os_hardening_pkaction_cli": fake(tmp_path / "pkaction", "print('pkaction version 124')\n"),
     }
     d.update(kw)
     return d
@@ -1333,6 +1349,357 @@ def test_os_hardening_health_checks_llmnr_and_the_module_list(first):
     Path(v["os_hardening_resolved_file"]).unlink()
     r = run_role(tmp_path, "os_hardening", "health", v)
     assert r.returncode != 0 and "is missing or does not turn LLMNR off" in r.stdout
+
+
+# A fake systemctl over <tmp>/units.json, put on PATH for Ansible's own modules too. As seen on
+# real hosts: a unit masked while it runs is "failed" once stopped, and so is a socket that still
+# listens when its service is stopped.
+UNITS_SYSTEMCTL = r"""
+import json, sys
+FILE = TMP + "/units.json"
+units = json.load(open(FILE))
+argv = sys.argv[1:]
+args = [a for a in argv if not a.startswith("-")]
+verb = args[0]
+name = argv[-1] if verb == "show" and not argv[-1].startswith("-") else (args + [""])[1]
+u = units.get(name)
+if verb == "list-units":
+    for n, u in units.items():
+        if n.endswith(".service"):
+            load = "masked" if u["masked"] else "loaded"
+            sub = "running" if u["active"] == "active" else "dead"
+            print(n, load, u["active"], sub, n)
+elif verb == "list-unit-files":
+    for n, u in units.items():
+        if n.endswith(".service"):
+            print(n, "masked" if u["masked"] else u["enabled"])
+elif verb == "show":
+    load = "not-found" if u is None else "masked" if u["masked"] else "loaded"
+    got = {"LoadState": load, "ActiveState": u["active"] if u else "inactive"}
+    asked = [a for a in argv if a in got or a.startswith("--property=")]
+    asked = [a.split("=")[-1] for a in asked] or list(got)
+    for k in asked:
+        print(got[k] if "--value" in argv else k + "=" + got[k])
+elif verb == "is-enabled":
+    state = "masked" if u["masked"] else u["enabled"]
+    print(state)
+    sys.exit(0 if state == "enabled" else 1)
+elif verb == "is-active":
+    sys.exit(0 if u and u["active"] == "active" else 3)
+else:
+    open(TMP + "/calls.log", "a").write("systemctl " + verb + " " + name + "\n")
+    if verb == "mask":
+        u["masked"] = True
+        u["bad"] = u["active"] == "active"
+    elif verb == "disable":
+        u["enabled"] = "disabled"
+    elif verb == "stop":
+        u["active"] = "failed" if u.get("bad") else "inactive"
+        sock = units.get(name.replace(".service", ".socket"))
+        if name.endswith(".service") and sock and sock["active"] == "active":
+            sock["active"] = "failed"
+    elif verb == "reset-failed":
+        u["active"] = "inactive"
+    else:
+        sys.exit("unexpected " + verb)
+    json.dump(units, open(FILE, "w"))
+"""
+
+
+def osh_units(tmp_path, **units):
+    """``name=(active, masked)`` units, a dot written as ``_``, and the vars and PATH to use them."""
+    state = {
+        name.replace("__", "-").replace("_", "."): {
+            "active": active,
+            "masked": masked,
+            "enabled": "disabled" if masked else "enabled",
+        }
+        for name, (active, masked) in units.items()
+    }
+    (tmp_path / "units.json").write_text(json.dumps(state))
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    body = UNITS_SYSTEMCTL.replace("TMP", repr(str(tmp_path)))
+    cli = fake(tmp_path / "bin" / "systemctl", body)
+    v = osh_vars(tmp_path, os_hardening_systemctl_cli=cli)
+    env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    return {"role": "os_hardening", "tasks_from": "services", "extra_vars": v, "env": env}
+
+
+def unit_states(tmp_path):
+    units = json.loads((tmp_path / "units.json").read_text())
+    return {n: (u["active"], u["masked"]) for n, u in units.items()}
+
+
+def _first(tmp_path):
+    spec = osh_units(
+        tmp_path,
+        avahi__daemon_service=("active", False),
+        avahi__daemon_socket=("active", False),
+        cups_service=("failed", True),  # left behind by an earlier mask
+        other_service=("failed", False),  # not the role's to clear
+    )
+    return {**spec, "setup": {"spec": spec}}
+
+
+@first_run(_first)
+def test_os_hardening_masks_stopped_units_and_leaves_none_failed(first):
+    r, tmp_path = first
+    spec = first.setup["spec"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert unit_states(tmp_path) == {
+        "avahi-daemon.service": ("inactive", True),
+        "avahi-daemon.socket": ("inactive", True),
+        "cups.service": ("inactive", True),
+        "other.service": ("failed", False),
+    }
+    done = calls(tmp_path)
+    order = [c.split()[1:] for c in done]
+    assert (
+        order.index(["stop", "avahi-daemon.socket"])
+        < order.index(["stop", "avahi-daemon.service"])
+        < order.index(["mask", "avahi-daemon.socket"])
+    )
+    assert [c for c in done if "reset-failed" in c] == ["systemctl reset-failed cups.service"]
+    assert run_role(tmp_path, **spec).returncode == 0
+    assert calls(tmp_path) == done  # a second run changes nothing
+
+
+def _first(tmp_path):
+    spec = osh_units(
+        tmp_path, avahi__daemon_socket=("active", False), cups_service=("failed", True)
+    )
+    return {**spec, "check": True}
+
+
+@first_run(_first)
+def test_os_hardening_services_in_check_mode_tell_and_touch_nothing(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls(tmp_path) == []
+    assert "would clear the failed state of cups.service" in r.stdout
+
+
+# systemctl for the start limit: <tmp>/live is what `show` answers (0 when absent).
+LIMIT_SYSTEMCTL = r"""
+import os, sys
+args = sys.argv[1:]
+if args[0] == "show":
+    print(open(TMP + "/live").read() if os.path.exists(TMP + "/live") else "0")
+else:
+    open(TMP + "/calls.log", "a").write("systemctl " + " ".join(args) + "\n")
+"""
+RELOAD = "systemctl daemon-reload"
+
+
+def osh_logins(tmp_path):
+    """Both settings on for ``deploy`` and ``puller``, with polkit and one allowed lingering user."""
+    (tmp_path / "rules.d").mkdir()
+    (tmp_path / "linger").mkdir()
+    (tmp_path / "linger" / "worker").touch()
+    body = LIMIT_SYSTEMCTL.replace("TMP", repr(str(tmp_path)))
+    v = osh_vars(
+        tmp_path,
+        os_hardening_items=["core_dumps"],
+        os_hardening_systemctl_cli=fake(tmp_path / "systemctl-limit", body),
+    )
+    on = {
+        "os_hardening_linger_off": True,
+        "os_hardening_linger_allowed": ["worker"],
+        "os_hardening_login_start_limit_off_users": ["deploy", "puller"],
+    }
+    return v, on
+
+
+def dropins(tmp_path):
+    return sorted(str(p.relative_to(tmp_path / "system")) for p in tmp_path.glob("system/*/*"))
+
+
+def own_dropin(tmp_path):
+    """Somebody else's drop-in beside one of ours, and its path below <tmp>/system."""
+    path = tmp_path / "system" / f"user@{1001}.service.d" / "10-own.conf"
+    path.write_text("x\n")
+    return str(path.relative_to(tmp_path / "system"))
+
+
+def dropins_of(*uids):
+    name = "60-homelabnext-hardening-start-limit.conf"
+    return sorted(
+        f"{unit}@{uid}.service.d/{name}" for uid in uids for unit in ("user", "user-runtime-dir")
+    )
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    return {
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "extra_vars": {**v, **on},
+        "check": True,
+        "setup": {"v": v, "on": on},
+    }
+
+
+@first_run(_first)
+def test_os_hardening_linger_and_start_limit_on_twice_and_off(first):
+    dry, tmp_path = first
+    v, on = first.setup["v"], first.setup["on"]
+    rule = tmp_path / "rules.d" / "10-hardening.rules"
+
+    def run(**kw):
+        r = run_role(tmp_path, "os_hardening", "config", {**v, **on, **kw})
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r
+
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert not rule.exists() and dropins(tmp_path) == [] and calls(tmp_path) == []
+    assert "changed=0" not in dry.stdout
+    run()
+    assert "org.freedesktop.login1.set-self-linger" in rule.read_text()
+    assert "org.freedesktop.login1.set-user-linger" in rule.read_text()
+    assert oct(rule.stat().st_mode & 0o777) == "0o644"
+    assert dropins(tmp_path) == dropins_of(1000, 1001)
+    assert (tmp_path / "system" / dropins_of(1000)[0]).read_text() == (
+        "[Unit]\nStartLimitIntervalSec=0\n"
+    )
+    assert calls(tmp_path) == [RELOAD]
+    assert "changed=0" in run().stdout and calls(tmp_path) == [RELOAD]
+    # a name off the list takes its two files with it; somebody else's drop-in stays
+    other = own_dropin(tmp_path)
+    run(os_hardening_login_start_limit_off_users=["deploy"])
+    assert dropins(tmp_path) == sorted([*dropins_of(1000), other])
+    assert calls(tmp_path) == [RELOAD] * 2
+    r = run_role(tmp_path, "os_hardening", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not rule.exists() and dropins(tmp_path) == [other]
+    assert calls(tmp_path) == [RELOAD] * 3
+    assert (tmp_path / "linger" / "worker").exists()  # nothing that lingers is ended
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    (tmp_path / "linger" / "stranger").touch()
+    return {
+        "runner": run_cases,
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "base_vars": {**v, **on},
+        "overrides": [
+            {},
+            {
+                "os_hardening_linger_off": False,
+                "os_hardening_login_start_limit_off_users": ["ghost"],
+            },
+            {
+                "os_hardening_linger_off": False,
+                "os_hardening_login_start_limit_off_users": ["deploy", "twin"],
+            },
+            {
+                "os_hardening_linger_off": False,
+                "os_hardening_login_start_limit_off_users": ["1000"],
+            },
+        ],
+    }
+
+
+@first_run(_first)
+def test_os_hardening_refuses_a_foreign_linger_and_bad_accounts_before_writing(first):
+    results, tmp_path = first
+    assert all(failed for failed, _ in results), results
+    assert "lingering user stranger is not in" in results[0][1]
+    assert "no account named ghost" in results[1][1]
+    assert "have the same uid" in results[2][1] and "twin=1000" in results[2][1]
+    assert "lists of account names" in results[3][1]
+    assert not list(tmp_path.glob("rules.d/*")) and dropins(tmp_path) == []
+    assert not (tmp_path / "limits.conf").exists()
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    return {
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "extra_vars": {**v, **on},
+        "setup": {"v": {**v, **on}},
+    }
+
+
+@first_run(_first)
+def test_os_hardening_health_and_restore_with_linger_and_start_limit(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    def health():
+        return run_role(tmp_path, "os_hardening", "health", v)
+
+    r = health()
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "linger" / "stranger").touch()
+    r = health()
+    assert r.returncode != 0 and "lingering user stranger is not in" in r.stdout
+    (tmp_path / "linger" / "stranger").unlink()
+    (tmp_path / "live").write_text("10s")
+    r = health()
+    assert r.returncode != 0 and "not in force (live: 10s)" in r.stdout
+    (tmp_path / "live").unlink()
+    stale = tmp_path / "system" / dropins_of(999)[0]
+    stale.parent.mkdir()
+    stale.write_text("[Unit]\nStartLimitIntervalSec=0\n")
+    r = health()
+    assert r.returncode != 0 and "belongs to no listed account" in r.stdout
+    stale.unlink()
+    (tmp_path / "system" / dropins_of(1000)[0]).unlink()
+    r = health()
+    assert r.returncode != 0 and "is missing or not in force" in r.stdout
+    r = run_role(tmp_path, "os_hardening", "restore", {})
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout + r.stderr
+    (tmp_path / "rules.d" / "10-hardening.rules").unlink()
+    r = health()
+    assert r.returncode != 0 and "does not refuse linger" in r.stdout
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    (tmp_path / "rules.d").rmdir()
+    (tmp_path / "linger" / "worker").unlink()
+    (tmp_path / "linger").rmdir()  # a host where nobody ever lingered has no such folder
+    on["os_hardening_pkaction_cli"] = str(tmp_path / "no-such-pkaction")
+    return {
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "extra_vars": {**v, **on},
+        "setup": {"v": {**v, **on}},
+    }
+
+
+@first_run(_first)
+def test_os_hardening_writes_no_linger_rule_without_polkit(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "found no polkit" in r.stdout and not (tmp_path / "rules.d").exists()
+    r = run_role(tmp_path, "os_hardening", "health", first.setup["v"])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _first(tmp_path, version, ok):
+    v, on = osh_logins(tmp_path)
+    cli = fake(tmp_path / "pkaction-v", f"print('pkaction version {version}')\n")
+    v = {**v, **on, "os_hardening_pkaction_cli": cli}
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@pytest.mark.parametrize(("version", "ok"), [("0.105", False), ("0.106", True), ("124", True)])
+@first_run(_first)
+def test_os_hardening_refuses_linger_off_with_a_polkit_without_rules_files(first, version, ok):
+    r, tmp_path = first
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
+    assert (tmp_path / "rules.d" / "10-hardening.rules").exists() is ok
+    assert (dropins(tmp_path) != []) is ok and (tmp_path / "limits.conf").exists() is ok
+    health = run_role(tmp_path, "os_hardening", "health", first.setup["v"])
+    assert (health.returncode == 0) is ok, health.stdout + health.stderr
+    if not ok:
+        for run in (r, health):
+            assert "older than 0.106" in run.stdout
 
 
 # ---------------------------------------------------------------- ssh_hardening

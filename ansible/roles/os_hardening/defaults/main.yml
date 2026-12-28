@@ -32,7 +32,14 @@ os_hardening_filesystems: [cramfs, freevxfs, hfs, hfsplus, jffs2, udf]
 os_hardening_kernel_modules: []
 # true: LLMNR off in systemd-resolved (one drop-in, removed again on false); mDNS is left alone.
 os_hardening_llmnr_off: false
-# Desktop and printing services, stopped, disabled and masked when present.
+# true: a polkit rule refuses switching linger on, so only root can give a user a service manager
+# that outlives its login. Who lingers already is not changed.
+os_hardening_linger_off: false
+# Users that may linger already; any other one fails validation and health while linger_off is true.
+os_hardening_linger_allowed: []
+# Accounts whose user@<uid> and user-runtime-dir@<uid> units get no start limit (many short logins).
+os_hardening_login_start_limit_off_users: []
+# Desktop and printing units, stopped (sockets first), disabled and masked when present.
 os_hardening_services: [avahi-daemon.service, avahi-daemon.socket, cups.service, cups.socket, cups-browsed.service]
 # Files whose mode is set when they exist (owners are never changed).
 os_hardening_file_modes:
@@ -46,6 +53,11 @@ os_hardening_sysctl_file: /etc/sysctl.d/60-homelabnext-hardening.conf
 os_hardening_modprobe_file: /etc/modprobe.d/homelabnext-hardening.conf
 os_hardening_limits_file: /etc/security/limits.d/60-homelabnext-hardening.conf
 os_hardening_resolved_file: /etc/systemd/resolved.conf.d/60-homelabnext-hardening.conf
+os_hardening_polkit_file: /etc/polkit-1/rules.d/10-homelabnext-hardening.rules  # sorts early: polkit's first answer wins
+os_hardening_linger_dir: /var/lib/systemd/linger
+os_hardening_systemd_dir: /etc/systemd/system
+os_hardening_getent_cli: getent
+os_hardening_pkaction_cli: pkaction  # read for polkit's version
 os_hardening_sysctl_cli: sysctl
 os_hardening_systemctl_cli: systemctl
 os_hardening_resolvectl_cli: resolvectl
