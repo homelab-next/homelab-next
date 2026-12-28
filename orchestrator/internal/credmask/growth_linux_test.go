@@ -66,12 +66,14 @@ func TestTimeGrowsWithTheLengthNotItsSquare(t *testing.T) {
 			size *= 2
 			short = min(took(size), took(size), took(size))
 		}
-		limit := 9 * max(short, 5*time.Millisecond)
+		// A shared machine is slower for some milliseconds at a time, and then only one of the two lengths
+		// is measured slow.  So both are measured again, side by side: a quadratic pattern fails every round.
 		long := took(4 * size)
-		for try := 1; long >= limit && try < 3; try++ {
-			long = min(long, took(4*size))
+		for round := 1; long >= 9*max(short, 5*time.Millisecond) && round < 8; round++ {
+			short = min(took(size), took(size), took(size))
+			long = min(took(4*size), took(4*size))
 		}
-		if long >= limit {
+		if long >= 9*max(short, 5*time.Millisecond) {
 			t.Errorf("%s: %d bytes %v, %d bytes %v", p.id, size, short, 4*size, long)
 		}
 	}
