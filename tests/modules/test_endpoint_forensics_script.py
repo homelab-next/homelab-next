@@ -798,12 +798,17 @@ def test_a_reading_never_leaves_less_than_the_file_held(tmp_path):
     assert (USERS, "") in parts and len(parts) == 2  # the server has no Users row any more
 
 
-def test_no_repair_when_the_setting_is_zero(tmp_path):
+def test_no_repair_when_the_setting_is_zero(tmp_path, capsys):
     """Only the newest due hunt is read then."""
     srv = two_parts()
     old_site(tmp_path, srv)
     assert collect(tmp_path, srv, 0, repair_per_cycle=0) == 0
     assert [p.name for p in (tmp_path / "state" / "marks").iterdir()] == ["H.TEST3.json"]
+    # the older ones are counted as unread with the repair off, not as still to read
+    status = status_of(tmp_path)
+    assert status["repair"] == {"off": True, "unread": 2, "given_up": {}}
+    assert status["problems"] == []
+    assert "repair: 2 older hunt(s) unread (the repair is off)" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

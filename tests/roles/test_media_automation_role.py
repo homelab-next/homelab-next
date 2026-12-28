@@ -358,6 +358,10 @@ def test_a_container_without_the_database_mount_is_copied_out_before_it_is_repla
     copy = next(i for i, c in enumerate(calls) if c.startswith("cp old-id:/app/server "))
     up = next(i for i, c in enumerate(calls) if " up -d" in c)
     assert pull < stop < copy < up
+    # the folder has its mode from the copy on, so the replaced container's next run changes nothing
+    assert oct(server.stat().st_mode & 0o777) == "0o700"
+    r, _ = _converge_over_a_container(tmp_path, ["bind /app/server"])
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout + r.stderr
 
 
 def test_a_container_with_the_database_mount_is_left_alone(tmp_path):

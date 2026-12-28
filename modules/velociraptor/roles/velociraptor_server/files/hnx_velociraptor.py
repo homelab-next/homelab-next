@@ -970,10 +970,14 @@ def _hunts(cfg, run, catalog, now, status, may_start: bool, write, begun: float)
     newest = max(every, key=every.get, default=None)
     status["reading"] = None
     old = [i for i in ripe if i != newest]
+    per_cycle = int(cfg.get("repair_per_cycle", REPAIR_PER_CYCLE))
+    # with the repair off, the older hunts that are not done are not "to read": nothing will read them
+    left = "to_read" if per_cycle else "unread"
 
     def report():
         status["repair"] = {
-            "to_read": sum(1 for i in old if not marks.get(i, {}).get("done")),
+            **({} if per_cycle else {"off": True}),
+            left: sum(1 for i in old if not marks.get(i, {}).get("done")),
             "given_up": {
                 i: m["missing"]
                 for i, m in marks.items()
@@ -1020,15 +1024,16 @@ def _hunts(cfg, run, catalog, now, status, may_start: bool, write, begun: float)
         (i for i in old if not marks.get(i, {}).get("done")),
         key=lambda i: (marks.get(i, {}).get("tries", 0), -ripe[i]),
     )
-    for hunt_id in todo[: int(cfg.get("repair_per_cycle", REPAIR_PER_CYCLE))]:
+    for hunt_id in todo[:per_cycle]:
         if time.monotonic() - begun > UNIT_LIMIT_S / 3:
             break
         _try_hunt(cfg, run, catalog, hunt_id, ripe[hunt_id], marks, now)
     alarm()
     report()
     save()
-    if status["repair"]["to_read"] or status["repair"]["given_up"]:
-        print(f"repair: {status['repair']['to_read']} older hunt(s) still to read, given up: "
+    if status["repair"][left] or status["repair"]["given_up"]:
+        said = "still to read" if per_cycle else "unread (the repair is off)"
+        print(f"repair: {status['repair'][left]} older hunt(s) {said}, given up: "
               f"{', '.join(sorted(status['repair']['given_up'])) or 'none'}", file=sys.stderr)  # fmt: skip
     if status["bad_lines"]:
         print(f"lines that were no row, left out: {status['bad_lines']}", file=sys.stderr)

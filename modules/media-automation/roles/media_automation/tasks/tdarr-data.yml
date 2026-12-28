@@ -103,6 +103,11 @@
       ansible.builtin.command:
         argv: [chown, -R, "{{ media_automation_uid | int }}:{{ media_automation_gid | int }}", "{{ media_automation_tdarr_server }}.carry"]
       changed_when: true
+    - name: Give the copy the mode of the folder it becomes (dirs.yml), not the one it had in the container
+      ansible.builtin.file:
+        path: "{{ media_automation_tdarr_server }}.carry"
+        state: directory
+        mode: "0700"
     - name: Name the container the copy comes from
       ansible.builtin.copy:
         content: "{{ media_automation_tdarr_container }}\n"

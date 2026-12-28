@@ -385,9 +385,8 @@ def test_the_telemetry_reader_key_is_off_by_default_and_the_controller_only_read
         orchestration_gateway_usage_key_ref="secret:gateway/r", orchestration_config_dir="/etc/x"
     )
     assert yaml.safe_load(on) == {"gateway_usage_key_file": "/etc/x/gateway-usage-key"}
-    tasks = {
-        t["name"]: t for t in yaml.safe_load((role / "tasks" / "config.yml").read_text("utf-8"))
-    }
+    top = yaml.safe_load((role / "tasks" / "config.yml").read_text("utf-8"))
+    tasks = {t["name"]: t for top_task in top for t in top_task.get("block", [top_task])}
     write = tasks[
         "Write the gateway's telemetry reader key (the controller's read of usage records)"
     ]

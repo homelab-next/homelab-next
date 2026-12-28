@@ -44,6 +44,12 @@ orchestration_run_bin: >-
   {{ orchestration_release_dir ~ '/controller' if orchestration_migration_pending | default([]) | length > 0 else orchestration_bin }}
 # the owner-only copy of the configuration directory while a migration is under way (migrating.yml)
 orchestration_pre_migration_dir: "{{ orchestration_install_dir }}/pre-migration-config"
+# there while the running controller has not been restarted onto what a run wrote, has not been told to
+# reload the token digests, or the profiles (units.yml removes each once done); root's, outside the
+# configuration directory a migration swaps back
+orchestration_restart_owed_file: "{{ orchestration_install_dir }}/restart-pending"
+orchestration_reload_owed_file: "{{ orchestration_install_dir }}/reload-pending"
+orchestration_profiles_owed_file: "{{ orchestration_install_dir }}/profiles-reload-pending"
 orchestration_controller_yaml: "{{ orchestration_config_dir }}/controller.yaml"
 # what `controller check` judges before controller.yaml is written (tasks/check.yml): the same
 # rendering, beside it so relative paths resolve alike, without the events credential path

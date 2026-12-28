@@ -155,7 +155,9 @@ The server role installs `hnx-velociraptor` (`/usr/local/libexec/homelabnext/hnx
 4. reads again up to `velociraptor_server_repair_per_cycle` (2, 0 to 10) older hunts of the module that
    the server still lists and whose file is not marked: those with the fewest tries first, then the
    newest. It starts no further one once a third of the unit's 600 s is used. One command in the
-   container may take 120 s. Only one run works at a time: a second one says so and exits 0.
+   container may take 120 s. Only one run works at a time: a second one says so and exits 0. With 0 the repair is off: an
+   older hunt that was not read whole is left as it is, the status says so (`repair.off`) with how many
+   (`repair.unread`, in place of `to_read`), and nothing turns red over them.
 
 **Complete or named.** The server answers a source only by its full name (`artifact='Name/Source'`), and
 a failed query exits 0 and says so only in its log (`-v`): the cycle reads that log. A hunt is marked
