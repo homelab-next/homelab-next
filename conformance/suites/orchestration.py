@@ -48,7 +48,7 @@ SUITE = Suite(
     "named jobs: run once per idempotency key, retry a bounded number of times, cancel, isolate, "
     "and hold capacity only for live work",
     "conformance.protocols.orchestration:Orchestrator",
-    version="1.2.0",
+    version="1.2.1",
 )
 
 
@@ -227,14 +227,14 @@ def _capacity(o: Any) -> tuple[int | None, int, frozenset[str]]:
 
 
 def _until(pred: Callable[[], bool], seconds: float, step: float = 0.01) -> bool:
-    """Poll ``pred`` every ``step`` seconds for up to ``seconds``."""
+    """Poll ``pred`` every ``step`` seconds for up to ``seconds``, and look once more when the time
+    is over: a loaded machine may spend all of it between two looks."""
     end = time.monotonic() + seconds
-    while True:
+    while time.monotonic() < end:
         if pred():
             return True
-        if time.monotonic() >= end:
-            return False
         time.sleep(step)
+    return pred()
 
 
 def _drive(o: Any, run_id: str, seconds: float) -> threading.Thread:

@@ -80,4 +80,4 @@
 
 - name: The hub's reader account
   ansible.builtin.include_tasks: reader.yml
-  when: criteria_runner_readers | length > 0
+  when: criteria_runner_readers | length > 0 or criteria_runner_reader_principal | length > 0

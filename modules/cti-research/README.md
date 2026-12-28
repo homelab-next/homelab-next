@@ -130,7 +130,8 @@ the path unit is down waits for the next one.
   `http-error`, `blocked` (401, 403, 429, 451, or a short page that is an access wall), `too-large`, `not-text`, `empty` (under 200 characters:
   a consent wall or a script page), `refused-address`. **A PDF is `not-text`** (a later step). Text past 200,000
   characters is cut and the manifest says so (`cut`). A page's own word for its character set counts only for the usual ones.
-- **Matcher:** plain code, the same inputs give the same file. A **claim** is what a sentence says up to a
+- **Matcher:** plain code, the same inputs give the same file. It has a process view of its own (`PrivatePIDs=`,
+  systemd 257; an older one starts it without), because the lane's job runs as the same user. A **claim** is what a sentence says up to a
   group of citations, so a sentence that names a source for each of its parts is judged part by part; what
   follows the last citations is judged by itself.
   Names, numbers, dates, CVE, ATT&CK and hash ids and rare words of a claim are looked for in passages of

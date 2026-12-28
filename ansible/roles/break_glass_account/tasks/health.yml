@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# The same refusals on the host as it is now, and the account itself: there, not expired or locked,
+# its key as sshd reads it and not revoked, its sudo rule in force.
+- name: Fail unless the account can still be used
+  when: (break_glass_account_public_key ~ break_glass_account_password_ref) | length > 0
+  ansible.builtin.include_tasks:
+    file: preflight.yml
+    apply:
+      tags: [health]
+  vars:
+    break_glass_account_checking_health: true
+  tags: [health]

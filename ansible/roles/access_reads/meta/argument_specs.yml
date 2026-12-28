@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Nothing to do; the role is shared module code.
+    options:
+      access_reads_for:
+        type: str
+        required: true
+        description: The role whose modules import the code; its meta/main.yml passes it.
+  health:
+    short_description: Nothing to check.
+    options: {}
+  readiness:
+    short_description: Nothing to wait for.
+    options: {}
+  backup:
+    short_description: Nothing to back up.
+    options: {}
+  restore:
+    short_description: Nothing to restore.
+    options: {}
+  upgrade:
+    short_description: Nothing to upgrade.
+    options: {}
+  export:
+    short_description: Nothing to export.
+    options: {}

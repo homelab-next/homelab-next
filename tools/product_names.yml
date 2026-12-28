@@ -40,6 +40,10 @@ allow:
     reason: "the alert forwarder's never-muted list: it matches the security monitoring by the product names that appear in alert labels (a stopped SIEM or sensor part must still ring), so the names are its data; the role, its variables and every other file of the module name slots only"
   - path: "modules/core-recovery/data/end-of-life.yml"
     reason: "the end-of-life table: one row per pinned data engine and every other pinned image under not_engines, so the image repositories, which carry product names, are its data; no code of the check names a product"
+  - path: "compose/lab-in-a-box/server-secrets.yml"
+    reason: "the server-mode override of the lab's secret store: the paths inside that product's image, as in docker-compose.yml"
+  - path: "compose/lab-in-a-box/config/secret-store/server.hcl"
+    reason: "the lab's secret store's server configuration: the data path is inside that product's image"
   - path: "homelabnext/autodecide/hardnever.py"
     reason: "the auto-decide evaluator's hard never-automatic list: it matches the sign-in, host-access and network products by the names that appear in proposal text (the operator's lock-out list), so the names are its data; the policy file, schema, docs and every other file of the package name slots only"
   - path: "tests/roles/test_no_secret_in_task_environment.py"
@@ -142,6 +146,14 @@ allow:
     reason: "the regression tests of the two ACME renewal scripts' install under their unit's capability set (modules/caddy's and role openbao's), named for the two products whose templates they render"
   - path: "tests/roles/test_caddy_role.py"
     reason: "the tests of the caddy module's roles (modules/caddy/roles/caddy and caddy_auth_proxy), named for the module id as a module role must be (role:<module id>)"
+  - path: "tests/modules/test_llamacpp_lora_proof.py"
+    reason: "the unit tests of the llamacpp provider module's own LoRA proof script (modules/llamacpp/tools/lora-proof.py), which is loaded by its path; the provider module's tests are named for the provider"
+  - path: "tests/models/test_model_store.py"
+    reason: "the unit tests of the model_store library (homelabnext.models.store) name the example entry ids each case exercises (example-4b-bf16, example-4b-q4km, example-4b-triage, example-27b-fp8, ...), the engines they resolve to (vllm) and the llamacpp provider the ADR-0055 decision-10 adapter check targets; a subset `products:` entry is refused by the lint for a product already linted at the base"
+  - path: "homelabnext/models/store.py"
+    reason: "the model store library (homelabnext.models.store) names llama.cpp in its pre-existing split-GGUF comment and the llamacpp_adapters setting in its ADR-0055 decision-10 adapter_fits_served docstring; a subset `products:` entry is refused by the lint for a product already linted at the base"
+  - path: "homelabnext/models/cli.py"
+    reason: "the `hnx models store validate --instances` subcommand for the llamacpp provider's adapter base match (ADR-0055 decision 10) names the llamacpp_adapters setting in its docstring; a subset `products:` entry is refused by the lint for a product already linted at the base"
   - path: "homelabnext/conform/adapters/caddy.py"
     reason: "the edge provider module's conformance adapter (modules/caddy's provides.slots.edge.adapter), a shared adapter as the module rules require, named for its module like the ntfy one; it drives the product's own binary"
   - path: "homelabnext/generators/realm_format.py"
@@ -291,6 +303,8 @@ allow:
     reason: "the lab-in-a-box initialiser's catalog step, beside the object-store step that creates the bucket (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"
   - path: "tests/conform/fake_s3.py"
     reason: "a loopback S3 server shaped like the product's path-style API and its v2 signature rules, for the adapter tests (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"
+  - path: "tests/conform/test_openbao_portable.py"
+    reason: "the secrets adapter's export and import tests, which build that product's adapter against the loopback fake of its API"
   - path: "tests/conform/test_conform_lab_adapters.py"
     products: [garage]
     reason: "the lab adapters' tests, which build the object-store adapter the lab-in-a-box runs against the product (the object-store provider module modules/garage makes the name a linted product; these files were counted debt before it)"
@@ -365,6 +379,9 @@ allow:
 
 # moved: a reviewed split whose new path may carry the counts its source had at the base commit
 moved:
+  - from: ansible/roles/suricata_enroll/meta/argument_specs.yml
+    to: ansible/ansible.cfg
+    reason: "the central sensor role moved into its provider module; the roles path of this repository's own plays names that folder"
   - {from: tests/conform/test_conform_litellm_turn_source.py, to: tests/conform/test_conform_turn_records.py, reason: "the tests of the turn-records checks and of the name rule are not about the spend-log adapter and outlive it, with the model identifiers they list"}
   - {from: conformance/fixtures/litellm_spend_logs_v2.json, to: tests/orchestration/orch_helpers.py, reason: "the orchestration tests' calls of the example jobs, the same model names, now written where the tests build them"}
   - from: tests/workflows/test_workflows_st2.py

@@ -328,3 +328,49 @@ func TestLoadAuthenticator_RefusesAForeignOwner(t *testing.T) {
 		t.Fatalf("a foreign owner = %v", err)
 	}
 }
+
+// A run's tool calls are read by its submitter, an admin and a read token (the list's reader,
+// which gets no task or answer here either), and by no other caller.
+func TestAuth_ToolCalls(t *testing.T) {
+	a := newAPI(t, func(c *Config) {
+		c.Auth = tokens(t, map[string][]string{"alice": {"jobs"}, "bob": {"jobs"}, "ops": {"admin"}, "hub": {"read"}, "page": {"status"}})
+	})
+	_, mine, _ := a.submit("tok-alice", map[string]any{"agent_key": "watcher"})
+	path := "/jobs/" + mine.RunID + "/tool-calls"
+	read := func(tok string) (int, ToolCallsResponse) {
+		code, body := a.do(http.MethodGet, path, tok, nil)
+		var out ToolCallsResponse
+		if code == http.StatusOK {
+			if err := json.Unmarshal(body, &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return code, out
+	}
+	if code, out := read("tok-hub"); code != http.StatusOK || out.Reported != 0 || string(out.Calls) != "[]" || out.RunID != mine.RunID {
+		t.Fatalf("a run with none: %d %+v", code, out)
+	}
+	if err := a.st.UpdateToolCalls(mine.RunID, 3, 1, `{"reported":3,"calls":[{"tool":"unknown"}],"left_out":2,"verified":true,"run_id":"x"}`); err != nil {
+		t.Fatal(err)
+	}
+	for tok, want := range map[string]int{"tok-alice": 200, "tok-ops": 200, "tok-hub": 200, "tok-bob": 404, "tok-page": 403, "": 401} {
+		if code, _ := read(tok); code != want {
+			t.Errorf("%q = %d, want %d", tok, code, want)
+		}
+	}
+	// the route says what it is itself, whatever was stored
+	_, out := read("tok-hub")
+	if out.Reported != 3 || out.LeftOut != 2 || out.Verified != false || out.RunID != mine.RunID {
+		t.Errorf("%+v", out)
+	}
+	if code, _ := a.do(http.MethodGet, "/jobs/none/tool-calls", "tok-hub", nil); code != http.StatusNotFound {
+		t.Errorf("no such run: %d", code)
+	}
+	if code, _ := a.do(http.MethodPost, path, "tok-hub", nil); code == http.StatusOK {
+		t.Errorf("a read token posts: %d", code)
+	}
+	code, body := a.do(http.MethodGet, "/jobs", "tok-hub", nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"tool_calls":3,"tool_calls_refused":1`) {
+		t.Errorf("the list: %d %s", code, body)
+	}
+}

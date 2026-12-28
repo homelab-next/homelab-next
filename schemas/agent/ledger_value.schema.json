@@ -66,6 +66,18 @@
           "minimum": 0,
           "maximum": 1000000
         },
+        "approval": {
+          "const": true,
+          "description": "The broker's audit trail shows that the run needed or used an approval."
+        },
+        "denied": {
+          "const": true,
+          "description": "The broker's audit trail shows that the run was refused something."
+        },
+        "report_at": {
+          "$ref": "#/$defs/time",
+          "description": "The job record's time of the report named here."
+        },
         "report_digest": {
           "oneOf": [
             {
@@ -162,6 +174,10 @@
           "minimum": 0,
           "maximum": 1000000
         },
+        "report_at": {
+          "$ref": "#/$defs/time",
+          "description": "The job record's time of the report named here."
+        },
         "report_digest": {
           "oneOf": [
             {
@@ -229,6 +245,10 @@
               "$ref": "#/$defs/profile"
             }
           ]
+        },
+        "report_at": {
+          "$ref": "#/$defs/time",
+          "description": "The job record's time of the report named here."
         },
         "report_digest": {
           "oneOf": [

@@ -45,6 +45,15 @@ directory names a real host, address, VM id or secret value.
   the first administrator or the provenance retention change (the start-up script's edits only match a
   pristine file, and a file from an older image may not be read by a newer one). The stored flow
   (`flow.json.gz`), `users.xml` and `authorizations.xml` are never touched.
+- **Passwords off command lines.** The image's start-up scripts edit `nifi.properties` with a function
+  that put each value on `sed`'s command line. The role mounts its own copy of the image's
+  `scripts/common.sh` over it, read-only, with that one function changed: the keystore and truststore
+  passwords, the sensitive-properties key and the OpenID Connect client secret reach `sed` on standard
+  input, and the files it writes are the same. An image whose `common.sh` is not the one the copy was
+  made from is refused (also at `upgrade`, before the bump is recorded) until a role release carries the
+  change over. **Known exposure:** with the single-user sign-in, the image's `start.sh` hands the
+  password to `nifi.sh set-single-user-credentials` at every start, which takes it only as an argument:
+  it is in the guest's process list for that moment, and in an audit log that records commands.
 
 ## Sign-in
 
@@ -129,6 +138,21 @@ as `heartbeat.txt` (replace), with the failure relationship retried back into th
 persistent failure shows as a queue and a bulletin. Health reads that file's age (a flow that stops, or
 cannot write, fails health after `nifi_smoke_max_age_minutes`). `nifi_smoke_enabled: false` stops it.
 
+### Updating a flow
+
+A restore never touches an existing process group unless `nifi_flow_update` names it (names from the
+listing; default `[]`). For a named group that differs from its definition, the role replaces the
+group's contents with NiFi's replace request: changes made to that group in the service are lost, NiFi
+stops and restarts what it must, and a group that was wholly running is running afterwards. NiFi refuses
+a group under version control, and the role refuses one that holds queued FlowFiles (it never empties a
+queue).
+
+"Differs" means the file says something the running group does not. Ignored: ids NiFi assigns, canvas
+positions, bundle versions, sensitive values, the group's own name and parameter context, whether a
+controller service is enabled, and settings the file does not mention (defaults NiFi filled in). Use
+definitions exported from NiFi: in a hand-written file, a key left out is not noticed (except a dynamic
+property), and a value NiFi stores differently would be replaced on every run.
+
 ## The events contract (what a flow emits)
 
 **Events are off by default.** This section is a contract; no emitter flow ships yet, and the
@@ -191,7 +215,7 @@ matches**, and mounts the directory **read-only** at `<container home>/drivers/<
 | `health` | the container healthy; the API **refuses an anonymous request** (verified against the lab CA) and, with the credential, reports the expected version, a single node (not clustered), no invalid component and no failed registry sync, the parameter context holding every parameter with the right sensitivity, the registry client present exactly when one is configured, the smoke flow running, and its file younger than `nifi_smoke_max_age_minutes`. Read-only |
 | `backup` | the backup manifest names the same state the export keeps (the stored flow, users and policies, and the state and repositories), a crash-consistent copy which NiFi recovers from; `conf/nifi.properties`, `conf/login-identity-providers.xml` and the other seeded files (the sensitive-props key, the keystore passwords, the single-user hash), the `tls/` directory and the logs are left out and rebuilt |
 | `export` | `flows/*.json` (every top-level group through the API, sensitive values blank), `state.tar.gz` (the stored flow, users and policies, state, flowfile, content and database repositories, and provenance when `nifi_export_provenance`) taken **with the service stopped** and started again whatever happened, and `listing.jsonl` (key, size, sha256). The seeded configuration files, which hold the container's passwords, are left out. The previous archive is kept as `state.tar.gz.prev` (one generation; the generation before it is replaced), each flow file is replaced atomically, and the listing is written last. The listing's hash detects corruption and half-written exports, not tampering: it is stored beside the archive |
-| `restore` | `nifi_restore_source` (an export directory); mode `state` checks the archive's hash against the listing and its members (no link, no path outside the state's own), extracts beside the live data, then with the service stopped moves every replaced path aside under `<data root>/before-restore` (never deleted: move it away before the next restore, which refuses to go over it) and the staged ones in; mode `flows` imports the portable definitions by name where absent, then for every named flow binds the group to the provider's parameter context, enables its controller services (waiting for ENABLED) and starts it only when `nifi_flow_run` names it true (a second run changes nothing). The sensitive-props key must be the one the export was taken under |
+| `restore` | `nifi_restore_source` (an export directory); mode `state` checks the archive's hash against the listing and its members (no link, no path outside the state's own), extracts beside the live data, then with the service stopped moves every replaced path aside under `<data root>/before-restore` (never deleted: move it away before the next restore, which refuses to go over it) and the staged ones in; mode `flows` imports the portable definitions by name where absent, then for every named flow binds the group to the provider's parameter context, enables its controller services (waiting for ENABLED) and starts it only when `nifi_flow_run` names it true (a second run changes nothing); a flow named in `nifi_flow_update` whose running group differs from its definition first has its contents replaced (see "Updating a flow"). The sensitive-props key must be the one the export was taken under |
 | `upgrade` | refuses a target that is not pinned by tag and digest, is another repository, is older, or has the running tag at another digest (unless `nifi_allow_same_tag_rebuild`); records the bump; the playbook exports first, then converges (the configuration files are taken afresh from the new image; NiFi migrates its repositories forward on first start) |
 
 ## The scheduled copy

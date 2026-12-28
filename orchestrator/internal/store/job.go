@@ -100,6 +100,10 @@ type Job struct {
 	// BudgetExhausted names the run budget that was spent (decision 7), "" when none was, or none
 	// is known.
 	BudgetExhausted string
+	// ToolCalls is how many tool calls the run's runner reported, 0 when it reports none.
+	ToolCalls int
+	// ToolCallsRefused is how many of them the controller refused.
+	ToolCallsRefused int
 
 	// RetryOfRunID is set when this job retries another run: the scheduler's own retry of a
 	// run its environment failed (capacity, an unreachable backend), or a caller's resubmit

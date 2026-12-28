@@ -84,6 +84,8 @@ class Lab:
         _role(self.examples, TO, "export", *(["import"] if import_hook else []), named=named)
         self.site = self.root / "site.yml"
         self.doc = yaml.safe_load((self.examples / "sites/small-lab.yml").read_text())
+        #: every tree a test fetches lies under tmp
+        self.doc["export_destinations"] = [{"path": str(tmp), "ceiling": "red", "why": "tests"}]
         if change:
             change(self)
         self.site.write_text(yaml.safe_dump(self.doc))
@@ -498,6 +500,116 @@ def test_a_migration_is_read_again_on_every_run(tmp_path, capsys):
     lab.tree(f"export-{DATASET}", {"c.bin": "late"})
     assert lab.go() == 1
     assert "not the copy that was imported" in capsys.readouterr().err
+
+
+def _destinations(*entries):
+    def change(lab: Lab) -> None:
+        lab.doc["export_destinations"] = [
+            {"path": str(lab.tmp / name), "ceiling": ceiling, "why": "tests"}
+            for name, ceiling in entries
+        ]
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("entries", "said"),
+    [
+        ((("elsewhere", "red"),), "no TLP ceiling is declared"),
+        (((".", "red"), ("export-external-collector.samples", "amber")), "ceiling is amber"),
+    ],
+)
+def test_an_export_from_a_place_that_may_not_hold_it_is_not_taken(tmp_path, capsys, entries, said):
+    lab = Lab(tmp_path, change=_destinations(*entries))
+    args = ["--report", lab.report(), *lab.fetched("--export", "export")]
+    assert lab.go(*args) == 1
+    assert said in capsys.readouterr().err
+    assert "swap.import.yml" not in lab.playbooks()
+    assert not json.loads(lab.record.with_name("swap.state.json").read_text()).get("exports")
+
+
+@pytest.mark.parametrize("entries", [(), ((".", "amber"),)])
+def test_with_no_destination_for_an_export_nothing_is_installed(tmp_path, capsys, entries):
+    lab = Lab(tmp_path, change=_destinations(*entries))
+    assert lab.go("--report", lab.report()) == 1
+    err = capsys.readouterr().err
+    assert "no directory under export_destinations" in err and f"{DATASET} (red)" in err
+    assert "run again with the new --base" in err
+    assert lab.playbooks() == []
+
+
+def test_the_plan_says_which_destination_the_export_needs(tmp_path, capsys):
+    assert Lab(tmp_path / "a").go(run=False) == 0
+    out = capsys.readouterr().out
+    assert f"export {DATASET} is red: may be kept under {tmp_path / 'a'}" in out
+    assert "at a rollback" not in out  # the slot cannot merge
+    assert Lab(tmp_path / "b", change=_destinations()).go(run=False) == 0
+    assert f"export {DATASET} is red: BLOCKED" in capsys.readouterr().out
+
+
+def test_abandoning_holds_tos_exports_to_what_it_imported_too(tmp_path, capsys):
+    def change(lab: Lab) -> None:
+        own = OWN | {"tlp": "clear", "prefix": "other-object-store/blobs/"}
+        for part in ("export", "import"):
+            own[part] = own[part] | {"via": "role:other_object_store"}
+        lab.module(TO, lambda d: d.__setitem__("data", [own]))
+
+    lab = Lab(tmp_path, change=change)
+    services = lab.root / "services.yml"
+    services.write_text("services: {}\n")
+    book = lab.examples / TO / "playbooks" / "remove.yml"
+    book.parent.mkdir()
+    book.write_text("- hosts: all\n  tasks: []\n")
+    lab.commit("registry")
+    lab.go(*lab.imported())  # TO holds what FROM's red datasets held
+    _destinations((".", "amber"))(lab)
+    lab.site.write_text(yaml.safe_dump(lab.doc))
+    lab.commit("only an amber destination")
+    capsys.readouterr()
+    ran = lab.playbooks()
+    assert lab.go("--abandon", "--services", str(services)) == 1
+    assert "export of blobs (red)" in capsys.readouterr().err
+    assert lab.playbooks() == ran
+    assert json.loads(lab.record.with_name("swap.abandon.json").read_text())["holds"] == "red"
+    # as the message says: declare it, and run again with the new base
+    _destinations((".", "red"))(lab)
+    lab.site.write_text(yaml.safe_dump(lab.doc))
+    lab.commit("a red destination")
+    assert lab.go("--abandon", "--services", str(services)) == 1
+    assert "waiting for the export of blobs" in capsys.readouterr().err
+
+
+def test_the_datasets_declared_label_decides_what_the_destination_needs(tmp_path, capsys):
+    def change(lab: Lab) -> None:
+        _destinations((".", "green"))(lab)
+
+        def green(doc):
+            for d in doc["data"]:
+                d["tlp"] = "green"
+
+        lab.module("external-collector", green)
+
+    lab = Lab(tmp_path, change=change)
+    lab.imported()
+    assert "swap.import.yml" in lab.playbooks()
+
+
+def test_a_destination_the_working_tree_alone_declares_counts_for_nothing(tmp_path, capsys):
+    lab = Lab(tmp_path, change=_destinations())
+    _destinations((".", "red"))(lab)
+    lab.site.write_text(yaml.safe_dump(lab.doc))
+    assert lab.go("--report", lab.report(), *lab.fetched("--export", "export")) == 1
+    assert "no directory under export_destinations" in capsys.readouterr().err
+
+
+def test_a_reexport_is_held_to_the_destination_too(tmp_path, capsys):
+    change = _destinations(*[(f"export-{d}", "red") for d in DATASETS])
+    lab = Lab(tmp_path, change=change)
+    given = lab.imported()
+    assert lab.go(*given, *lab.fetched("--reexport", "back")) == 1
+    err = capsys.readouterr().err
+    assert "--reexport" in err and "no TLP ceiling is declared" in err
+    assert "migration" not in lab.swap()
 
 
 def test_evidence_that_arrives_with_the_change_counts_for_nothing(tmp_path, capsys):

@@ -11,6 +11,9 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Read and check the rendered realm
       ansible.builtin.include_tasks: realm.yml
+    # a secret that is missing or malformed is found here, not after the database was replaced
+    - name: Every credential resolves in its form (nothing is written)
+      ansible.builtin.include_tasks: credentials.yml
     - name: Build the application spec
       ansible.builtin.include_tasks: app.yml
     - name: Create the data directories

@@ -103,6 +103,8 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		sch.failRunning(runID, "no profile is registered for agent key "+job.AgentKey)
 		return
 	}
+	// what the prompt and the run's token name is no longer than the run has
+	prof = prof.WithinRuntime(sch.jobDeadline())
 	d, reason := sch.prepare(ctx, job, prof)
 	if reason != "" {
 		sch.failRunning(runID, reason)
@@ -116,7 +118,7 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	// The job's deadline bounds its whole attempt chain, every max_attempts retry included: it
 	// goes on the context once, here, so a retry gets no fresh budget.
 	limit, started := sch.runLimit(job, prof)
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, prof.RuntimeCause(sch.jobDeadline()))
 	defer cancel()
 	if started != nil {
 		ctx = backends.WithStarted(ctx, started)
@@ -136,10 +138,12 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	}
 	if outcome == retryRequeued {
 		requeued = true
+		sch.recordToolCalls(d, res) // the run may be cancelled before it runs again
 		return
 	}
 	if err != nil && sch.requeueBackendDown(d, err, attempt, &reserved) {
 		requeued = true
+		sch.recordToolCalls(d, res)
 		return
 	}
 	class := ""
@@ -161,7 +165,11 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 			}
 		}
 	}
+	if class == store.FailureDeadline {
+		res.LocalFailedReason = profile.NameRuntimeLimit(ctx, res.LocalFailedReason)
+	}
 	sch.record(runID, res, err, class)
+	sch.recordToolCalls(d, res)
 	sch.mu.Lock()
 	entry := sch.execs[runID]
 	sch.mu.Unlock()
@@ -209,11 +217,17 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 
 // jobDeadline is the pool's job deadline, or the ceiling when the pool sets none.
 func (sch *Scheduler) jobDeadline() time.Duration {
-	if jt := sch.cfg.Pool.JobTimeout(); jt > 0 {
-		return jt
+	return JobLimit(sch.cfg.Pool.JobTimeout(), sch.cfg.JobCeiling)
+}
+
+// JobLimit is a job's deadline from the pool's job timeout and Config.JobCeiling, either 0 when
+// unset.
+func JobLimit(pool, ceiling time.Duration) time.Duration {
+	if pool > 0 {
+		return pool
 	}
-	if sch.cfg.JobCeiling > 0 {
-		return sch.cfg.JobCeiling
+	if ceiling > 0 {
+		return ceiling
 	}
 	return DefaultJobCeiling
 }

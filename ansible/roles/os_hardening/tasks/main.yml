@@ -9,14 +9,4 @@
   ansible.builtin.include_tasks: config.yml
 
 - name: Stop, disable and mask the unused services that are present
-  when: "'services' in os_hardening_items"
-  block:
-    - name: List the units
-      ansible.builtin.service_facts:
-    - name: Stop, disable and mask each one present
-      ansible.builtin.systemd_service:
-        name: "{{ item }}"
-        state: stopped
-        enabled: false
-        masked: true
-      loop: "{{ os_hardening_services | select('in', ansible_facts.services) | list }}"
+  ansible.builtin.include_tasks: services.yml

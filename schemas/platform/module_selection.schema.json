@@ -1106,6 +1106,44 @@
       },
       "description": "Mounts and volumes the hosts report that no module declares and the lab keeps (ADR-0040 plan step 4): the check does not report them."
     },
+    "export_destinations": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "ceiling",
+          "why"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "pattern": "^/.*$(?!\\n)",
+            "description": "An absolute directory on the machine that runs hnx modules replace and remove; what lies beneath it is the same destination."
+          },
+          "ceiling": {
+            "enum": [
+              "clear",
+              "green",
+              "amber",
+              "amber+strict",
+              "red"
+            ],
+            "description": "The most restrictive TLP label an export kept there may carry."
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What this place is and why it may hold such a copy."
+          }
+        }
+      },
+      "description": "Where an export may be kept, with each place's TLP ceiling (ADR-0040 decision 6, ADR-0033). hnx modules replace and remove read it from the committed base and take no export from a directory that is not listed: a place with no declared ceiling holds none."
+    },
     "tlp_readers": {
       "type": "array",
       "uniqueItems": true,

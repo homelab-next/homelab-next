@@ -45,8 +45,7 @@ from homelabnext.broker.server import BrokerServer
 from homelabnext.broker.service import BrokerService, load_manifest
 from homelabnext.orchestration.trace import make_traceparent, new_span_id
 from tests import plain_broker_example
-from tests.conform.controller_rig import OFFLINE, ROOT, build_controller, harness
-from tests.suite_policy import require_tool
+from tests.conform.controller_rig import ROOT, build_controller, build_gateway, harness
 
 MODEL = "main-reasoner"
 AGENT = "triage"
@@ -404,19 +403,6 @@ class Rig:
         self.stop_gateway()
         self.events.close()
         self.model.stop()
-
-
-def build_gateway(dest: Path) -> Path:
-    """The gateway of this checkout (standard library only: a quick build)."""
-    require_tool("go")
-    binary = dest / "gateway"
-    subprocess.run(
-        ["go", "build", "-o", str(binary), "./cmd/gateway"],
-        cwd=ROOT / "orchestrator",
-        check=True,
-        env=OFFLINE,
-    )
-    return binary
 
 
 @pytest.fixture

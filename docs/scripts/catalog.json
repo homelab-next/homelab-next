@@ -3,6 +3,42 @@
   "scripts": [
     {
       "exit": {
+        "0": "the run finished (problems are a result, not a failure)",
+        "1": "the arguments are unusable"
+      },
+      "id": "access-audit",
+      "inputs": "sudo, the account file and sshd's effective settings",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the accounts, their keys, what could not be read and the findings (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/break_glass_account/library/hnx_access_audit.py",
+      "purpose": "List who is root without a password and who has authorized keys on a host, read-only (the F-04 probe).",
+      "status": "active",
+      "trigger": [
+        "role:break_glass_account"
+      ]
+    },
+    {
+      "exit": {
+        "0": "imported; it runs nothing by itself",
+        "1": "import failed"
+      },
+      "id": "access-reads",
+      "inputs": "the sshd binary and configuration, account names and key files (imported by the roles' modules)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "settings, key file paths, key blobs and refusal reasons to the importing module",
+      "owner": "platform",
+      "path": "ansible/roles/access_reads/module_utils/hnx_access.py",
+      "purpose": "Read sshd's effective settings and key files and name the programs no bounded sudo command may be.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "done (for stage, rejected rows are reported in the summary, not an error)",
         "2": "usage error, an unreadable database, a mismatching checkpoint or a failed upload"
       },
@@ -325,6 +361,24 @@
       "status": "active",
       "trigger": [
         "make:brand"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the run finished (problems are a result, not a failure)",
+        "1": "the arguments are unusable"
+      },
+      "id": "break-glass-checks",
+      "inputs": "the account and deploy names, the public key, the password hash, the account files and sshd",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one sentence per problem (JSON, as an Ansible module); the role fails when there is any",
+      "owner": "platform",
+      "path": "ansible/roles/break_glass_account/library/hnx_break_glass.py",
+      "purpose": "Read everything that would refuse a break-glass account on a host, before anything changes (ADR-0045 decision 8).",
+      "status": "active",
+      "trigger": [
+        "role:break_glass_account"
       ]
     },
     {
@@ -985,7 +1039,7 @@
       "exit": {
         "0": "the reindex succeeded",
         "1": "the reindex failed (the index is unchanged; the report says why)",
-        "2": "the service was busy, unreachable or refused the call"
+        "2": "the service was unreachable, refused the call, or was still busy with another run when the time was up"
       },
       "id": "context-reindex",
       "inputs": "the context container (its configuration and the admin token in its own environment)",
@@ -1231,6 +1285,23 @@
     },
     {
       "exit": {
+        "0": "done"
+      },
+      "id": "dataflow-start-common",
+      "inputs": "the values the start-up scripts hand its functions",
+      "kind": "tool",
+      "language": "shell",
+      "outputs": "the edited property files",
+      "owner": "platform",
+      "path": "modules/nifi/roles/nifi/files/common.sh",
+      "purpose": "The functions the dataflow image's start-up scripts load, with values kept off command lines.",
+      "status": "active",
+      "trigger": [
+        "role:nifi"
+      ]
+    },
+    {
+      "exit": {
         "0": "no reference remains",
         "1": "references remain",
         "2": "usage error"
@@ -1381,16 +1452,17 @@
       "exit": {
         "0": "every pinned engine is supported (a warning is named in the output)",
         "1": "an engine is past its end of support, or a pinned image is unclassified",
-        "100": "could not measure (a row nobody looked up or to look at again, no pin, or an unreadable table)"
+        "100": "could not measure (a row nobody looked up or to look at again, no pin, an unreadable table, or a pin-freshness report that is missing, unreadable or too old)"
       },
       "fixture_arg": "--fixture",
       "id": "end-of-life",
       "input_args": [
         "--pins",
         "--table",
-        "--today"
+        "--today",
+        "--freshness"
       ],
-      "inputs": "the image pins of the roles' defaults and vars, and the end-of-life table",
+      "inputs": "the image pins of the roles' defaults and vars, the end-of-life table and the pin-freshness report",
       "invariant": [
         "core-recovery/engines-supported"
       ],
@@ -1536,13 +1608,13 @@
         "2": "usage error"
       },
       "id": "forge-helper",
-      "inputs": "wait | health | signin | dbcounts | strip | secretfp | appkey, with the settings as JSON on standard input (the credential is among them)",
+      "inputs": "wait | health | signin | setpassword | oidc | dbcounts | strip | secretfp | appkey, with the settings as JSON on standard input (the credential is among them)",
       "kind": "tool",
       "language": "python",
       "outputs": "JSON of facts on stdout; a one-line reason on stderr",
       "owner": "platform",
       "path": "modules/gitea/roles/gitea/files/hnx_gitea.py",
-      "purpose": "Read-only checks of the forge service (wait, health, signin) and the counts and content fingerprint of its database, read from a dump or a database file.",
+      "purpose": "Checks of the forge service (wait, health, signin, oidc), the administrator's password (setpassword), and the counts and content fingerprint of its database, read from a dump or a database file.",
       "status": "active",
       "trigger": [
         "role:gitea"
@@ -1990,7 +2062,7 @@
         "2": "usage or configuration error"
       },
       "id": "hub-pull",
-      "inputs": "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, entries: [{name, address, user, dest, ask?: NAME} or {name, address, user, bundle: {dir, modules}}]}",
+      "inputs": "--config FILE: JSON {key_file, known_hosts, root, group, ssh?: PATH, ssh_keygen?: PATH, certificates?: {address, ca_file, approle_mount, role_id, secret_id_file, ssh_mount, sign_role}, entries: [{name, address, user, principal?: NAME, dest, ask?: NAME} or {name, address, user, principal?: NAME, bundle: {dir, modules}}]}; key_file is needed by the entries without a principal, certificates by those with one",
       "installs_to": "/usr/local/libexec/hnx-hub/hnx-hub-pull",
       "kind": "tool",
       "language": "python",
@@ -2305,7 +2377,7 @@
         "2": "usage"
       },
       "id": "lab-cold-start",
-      "inputs": "the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings",
+      "inputs": "the compose command after --, docker-compose.yml, examples/services.yml, LAB_ settings; --server-secrets",
       "kind": "tool",
       "language": "python",
       "outputs": "cold-start.json in --report-dir",
@@ -2406,6 +2478,24 @@
       "status": "active",
       "trigger": [
         "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "unsealed, with KV v2 at secret/ and the lab's token",
+        "1": "it could not be unsealed or set up"
+      },
+      "id": "lab-server-secrets",
+      "inputs": "LAB_BIND, LAB_PORT_SECRETS and LAB_SECRETS_DEV_TOKEN; the running store (server-secrets.yml)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "one line; no share or token",
+      "owner": "lab-in-a-box",
+      "path": "compose/lab-in-a-box/server_secrets.py",
+      "purpose": "Initialise and unseal the lab's secret store in server mode with throw-away shares.",
+      "status": "active",
+      "trigger": [
+        "script:lab-smoke"
       ]
     },
     {
@@ -2636,6 +2726,7 @@
         "timer:trivy/scan",
         "timer:vector/hnx-vector-liveness",
         "timer:velociraptor_server/cycle",
+        "timer:velociraptor_server/lake",
         "timer:vulnerability_scanner/export",
         "timer:vulnerability_scanner/feeds",
         "timer:vulnerability_scanner/scan",
@@ -2750,7 +2841,7 @@
         "2": "usage error"
       },
       "id": "llamacpp-precheck",
-      "inputs": "the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory",
+      "inputs": "the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory, and when the role has adapters an --adapter PATH=sha256:HEX per entry (checked the same way as the model bytes)",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-precheck",
       "kind": "job",
       "language": "shell",
@@ -2799,6 +2890,25 @@
       "status": "active",
       "trigger": [
         "role:llamacpp"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every question the row owes a measurement on answered the way the row expected",
+        "1": "a question disagreed with the row, or a precondition failed (missing docker, ...)",
+        "2": "usage error"
+      },
+      "id": "lora-proof",
+      "inputs": "--base <tiny-base>.gguf, --image <pinned llama-server image>, --docker <docker command, e.g. \"sudo -n docker\"), --rank <int> (default 4), --alpha <float> (default 4.0), --sigma <float> (default 0.3)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "Q1 / Q2 / Q3 verdicts on stdout; the raw /lora-adapters body and the /completion comparisons printed too",
+      "owner": "platform",
+      "path": "modules/llamacpp/tools/lora-proof.py",
+      "purpose": "On a seat with docker, prove the live LoRA flag semantics of the pinned llama-server build (ADR-0055 decision 10) \u2014 the three questions the serving path row owes a measurement on.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -3412,14 +3522,15 @@
       "inputs": "the tree (role defaults, the public modules' role defaults, workflow env, the Terraform provider block, the Makefile); upstream release lists over HTTPS (report only)",
       "kind": "tool",
       "language": "python",
-      "outputs": "inventory - the pins found, as JSON; report - a Markdown report for the tracking issue",
+      "outputs": "inventory - the pins found, as JSON; report - a Markdown report for the tracking issue, and with --json the same as data",
       "owner": "maintainers",
       "path": "tools/pin_freshness.py",
       "purpose": "Report the version pins dependabot cannot parse against their upstream's newest release past the 14-day cooldown.",
       "status": "active",
       "trigger": [
         "ci:pin-freshness/report",
-        "manual"
+        "manual",
+        "script:end-of-life"
       ]
     },
     {
@@ -4025,6 +4136,24 @@
     },
     {
       "exit": {
+        "0": "the run finished (problems are a result, not a failure)",
+        "1": "the arguments are unusable"
+      },
+      "id": "scoped-sudo-plan",
+      "inputs": "the handlers' commands, the broker manifest's actions and the account files",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "the sudoers text, the accounts kept and removed and every problem (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/scoped_sudo/library/hnx_scoped_sudo.py",
+      "purpose": "Turn the commands a site lists per broker handler into sudoers text, or refuse them (ADR-0045 decision 8).",
+      "status": "active",
+      "trigger": [
+        "role:scoped_sudo"
+      ]
+    },
+    {
+      "exit": {
         "0": "every copy opened and is what its manifest says (or was put back)",
         "1": "a copy did not open, or is not what its manifest says",
         "2": "bad arguments, a missing program, or a folder that is there already"
@@ -4208,6 +4337,54 @@
       "status": "active",
       "trigger": [
         "role:stratus"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the drop-in is as asked",
+        "1": "a check refused, and the old file stands"
+      },
+      "id": "sudoers-dropin",
+      "inputs": "the destination, the text or absence, the main sudoers file and visudo",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "whether anything changed (JSON, as an Ansible module)",
+      "owner": "platform",
+      "path": "ansible/roles/scoped_sudo/library/hnx_sudoers.py",
+      "purpose": "Put one sudoers drop-in in place or take it away, checked by visudo alone and with the whole set.",
+      "status": "active",
+      "trigger": [
+        "role:scoped_sudo"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read, or too little has been written yet)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "suricata-criteria",
+      "input_args": [
+        "--config",
+        "--now"
+      ],
+      "inputs": "criteria.json (written by role suricata), the eve log's stats records and the rules file's age",
+      "invariant": [
+        "suricata/capture-running",
+        "suricata/capture-drops",
+        "suricata/rules-current",
+        "suricata/rules-loaded"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line saying what was counted",
+      "owner": "platform",
+      "path": "modules/suricata/checks/suricata-criteria.py",
+      "purpose": "Fail when the sensor's capture stopped, drops too much, runs old rules or could not load some of them.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
@@ -4631,11 +4808,12 @@
       },
       "fixture_arg": "--control",
       "id": "velociraptor-check",
-      "inputs": "the status file written by the module's hunt cycle (the criterion's name and, optionally, a path); or --control with a recorded status file",
+      "inputs": "the status file written by the module's hunt cycle or lake sender (the criterion's name and, optionally, a path); or --control with a recorded status file",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-check",
       "invariant": [
         "velociraptor/clients-enrolled",
         "velociraptor/clients-fresh",
+        "velociraptor/results-in-lake",
         "velociraptor/service-up"
       ],
       "kind": "check",
@@ -4643,7 +4821,7 @@
       "outputs": "one line of evidence",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_check.py",
-      "purpose": "Decide whether the endpoint-forensics server is up, has clients enrolled and has heard from one recently, from the status file the hunt cycle writes.",
+      "purpose": "Decide whether the endpoint-forensics server is up, has clients enrolled and has heard from one recently, from the status file the hunt cycle writes, and whether the hunt results a site sends to the lake are all there, from the sender's status file.",
       "status": "active",
       "trigger": [
         "role:velociraptor_server"
@@ -4660,14 +4838,35 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor",
       "kind": "job",
       "language": "python",
-      "outputs": "the status file, the hunt state, one JSONL file per finished hunt under the results directory, and listed exports",
+      "outputs": "the status file, the hunt state, one JSONL file and one mark per hunt under the results and state directories, and listed exports",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor.py",
-      "purpose": "Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, collect it once into JSONL for the log pipeline, record the fleet's state), check its allow-list and hunt principal, and export or import its server state.",
+      "purpose": "Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, read its results into one JSONL file, read again the hunts whose file is not known to be complete, record the fleet's state; accept what a hunt's file is missing), answer the endpoint-forensics contract's calls, check its allow-list and hunt principal, and export or import its server state.",
       "status": "active",
       "trigger": [
         "timer:velociraptor_server/cycle",
         "role:velociraptor_server"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every row of every result file is in the lake",
+        "1": "a hunt's rows are not all in the lake (the next run sends the file again)",
+        "2": "refused before anything was read (a missing or malformed setting)"
+      },
+      "id": "velociraptor-lake",
+      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; runs under the hnx runtime release python",
+      "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-lake",
+      "kind": "job",
+      "language": "python",
+      "outputs": "rows written through LakeClient.write_batch; the status file (per hunt, counts only); one line per problem on stderr, never a row or a value",
+      "owner": "platform",
+      "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor_lake.py",
+      "purpose": "Append the rows of the baseline hunts' result files to endpoint_forensics.hunts through the lake library, credentials masked, and record for each hunt how many of its rows the lake holds.",
+      "status": "active",
+      "trigger": [
+        "role:velociraptor_server",
+        "timer:velociraptor_server/lake"
       ]
     },
     {
@@ -5038,6 +5237,34 @@
       "status": "active",
       "trigger": [
         "make:gates"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the criterion holds",
+        "1": "it does not",
+        "100": "could not measure (a file is missing or cannot be read, or too little has been written yet)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "zeek-criteria",
+      "input_args": [
+        "--config",
+        "--now"
+      ],
+      "inputs": "criteria.json (written by role zeek) and each capture's stats.log",
+      "invariant": [
+        "zeek/capture-running",
+        "zeek/capture-drops"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per capture",
+      "owner": "platform",
+      "path": "modules/zeek/checks/zeek-criteria.py",
+      "purpose": "Fail when a capture of the network monitor stopped or drops too much.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     }
   ]

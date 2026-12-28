@@ -366,7 +366,7 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 The `secrets` contract on OpenBao (pinned: openbao 2.7, dev mode in the lab), stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/secrets.yml`](../../compose/lab-in-a-box/targets/secrets.yml) (target `lab-secrets`)
-- Factory: `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets') -> OpenBaoStore`
+- Factory: `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets', portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None, identity_file: str | None=None) -> OpenBaoStore`
 - Config in the target: `{token_env: LAB_SECRETS_DEV_TOKEN, mount: secret}`
 
 **Product limits recorded by the adapter:**
@@ -394,10 +394,10 @@ Mapping:
   KV v2 answers 204 to deleting a path that is not there, so `delete` reads the metadata first
   to raise `SecretNotFound`.
 * **Leases.**  KV v2 has no leases: its reads carry no lease id and nothing to revoke.  The
-  mechanism OpenBao does have for "time-limited access" is a **token**: `lease(path, ttl)`
+  mechanism the server does have for "time-limited access" is a **token**: `lease(path, ttl)`
   creates a non-renewable child token with `ttl` and a policy that may only read this
   namespace, reads the value *with that token*, and returns the token's **accessor** as the lease
-  id (an accessor is OpenBao's non-secret handle on a token; the token itself is dropped).
+  id (an accessor is the server's non-secret handle on a token; the token itself is dropped).
   `lease_valid` is `auth/token/lookup-accessor` (valid while the token lives, and only for
   tokens this store minted, recognised by their metadata); `revoke` is
   `auth/token/revoke-accessor`, and an accessor already gone counts as revoked.  Expiry is the
@@ -405,6 +405,44 @@ Mapping:
 * **Redaction.**  Errors carry the operation, path and HTTP status only, never a request or
   response body, and are raised outside any `except` block so no exception that saw a body is
   on the chain.  `Secret`/`Lease` reprs are the contract's redacted ones.
+
+**Export and import** (ADR-0040 decision 6; feature `portable`, off unless the target sets
+`portable`) is the `json` format: one file, sealed with `age` for a named recipient,
+holding every path below the mount and namespace with every version that can still be read, under
+its own number; a version that was deleted or destroyed is a gap, and an import makes it again
+with a placeholder that it destroys at once.  Values are only ever in memory, on `age`'s
+standard input and in requests to the server.  Not carried: the values of deleted and destroyed
+versions (a deleted one cannot be undeleted afterwards), a path with no readable version,
+the source's per-path settings and custom metadata, creation times, leases and tokens, policies, sign-in
+methods, and everything outside the mount and namespace.  Refused: a value that is not text, a
+path that keeps more than 1000 versions (each number costs a request, a gap three), and an
+import into a path or mount that keeps fewer versions than the export holds.  A history past
+version 1000 starts again at 1 with the oldest version kept, so a reader that asks for a version
+by number has to be told the new one; it is refused where a number would then name another value.  Every reply must
+be JSON with the keys it has to have, and a listing that a missing right cuts is an error that
+names the folder; a reply over 1 MiB is refused.
+
+**An import removes what the export does not hold**: a path, and a path's history that has a
+value the export lacks at that number (a newer version there).  On a store that is not
+`disposable` it is refused before the first change, naming how many and the first paths, unless
+`allow_removal` is set.  A path equal to the export's is left alone; another is deleted and
+written again, keeping the target's own `custom_metadata`, `max_versions`, `cas_required`
+and `delete_version_after` for it (the last also sets a deletion time on the new versions).  An
+export that finds no secret is refused unless `allow_empty_export` is set.
+
+An export also needs `export_ceiling`, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only `red` lets one through.
+
+Before the first change the token's rights are asked for (`sys/capabilities-self`): create and
+update on `<mount>/data/<path>`, read and delete on `<mount>/metadata/<path>` (create and
+update where settings are kept), update on `<mount>/destroy/<path>` where there is a gap; and
+it reads `<mount>/config`.  A gap's placeholder is destroyed before the next version is
+written.  Paths are written before any is removed.  If anything stops a path's rewrite, its
+versions are destroyed and its settings kept, and one error names the path and says whether it is
+absent or partly written; run the import again.  Where the versions cannot be destroyed the
+history is removed, and the error prints the settings.  A process killed between the two requests
+of a gap leaves the placeholder readable until the import is run again.  Leases
+given before an import stay until they expire.
 
 Findings: KV v2 keeps `max_versions` versions per path (10 by default); older ones are pruned,
 so "old versions remain readable" holds only within that bound.  Token TTLs are whole seconds,
@@ -449,7 +487,7 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
    def make(**config) -> SecretStore: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.openbao:make` is `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets') -> OpenBaoStore`.
+   The factory this repository ships: `homelabnext.conform.adapters.openbao:make` is `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets', portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None, identity_file: str | None=None) -> OpenBaoStore`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
@@ -463,7 +501,7 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
        - portable
    ```
 
-   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved. The product adapters also refuse to export without `export_ceiling: red` in the target.
 
 4. **Prove it:**
 

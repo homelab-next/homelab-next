@@ -447,7 +447,7 @@ def test_a_dump_changed_after_it_was_taken_is_not_restored(tmp_path):
 
 @pytest.mark.parametrize(
     ("change", "reason"),
-    [({"fingerprint": None}, "no-fingerprint"), ({"image_digest": None}, "no-digest")],
+    [({"fingerprint": None}, "no-fingerprint")],
 )
 def test_a_dump_that_cannot_be_judged_is_not_restored(tmp_path, change, reason):
     fake = Fake()
@@ -473,7 +473,7 @@ def two_dumps(tmp_path, **second):
 
 @pytest.mark.parametrize(
     ("second", "reason"),
-    [({"image_digest": "sha256:bbbb"}, "no-digest"), ({"fingerprint": None}, "no-fingerprint")],
+    [({"fingerprint": None}, "no-fingerprint")],
 )
 def test_every_dump_of_a_job_is_judged(tmp_path, second, reason):
     fake = Fake()
@@ -693,3 +693,154 @@ def test_the_command_warns_of_a_never_drilled_row_and_does_not_fail_for_it(
     out = capsys.readouterr().out
     assert "WARN  service:lake-catalog: never drilled as a service (not judged)" in out
     assert drills.main(base) == 0 and "never drilled" not in capsys.readouterr().out
+
+
+class Upgrading(Fake):
+    """A :class:`Fake` that keeps every start; ``gone`` are digests no registry holds, ``bad``
+    digests whose restore fails."""
+
+    def __init__(self, gone=(), bad=(), **kwargs):
+        super().__init__(**kwargs)
+        self.gone, self.bad, self.started = set(gone), set(bad), []
+
+    def start(self, digests):
+        self.started.append(dict(digests))
+        self._do("start")
+        if self.gone & set(digests.values()):
+            raise service_drill.ImageGone
+
+    def restore(self, entry, dumps):
+        self._do("restore")
+        if self.bad & set(self.started[-1].values()):
+            raise RuntimeError(CONTENT)
+
+
+OLD = {"catalog-db": "sha256:aaaa"}
+NEW = {"catalog-db": "sha256:cccc"}
+
+
+def drill_pinned(tmp_path, fake, current, **facts):
+    folder = export_folder(tmp_path, **facts)
+    return service_drill.run(
+        ENTRY,
+        render=render,
+        dumps_of=lambda app, job: service_drill.newest([folder], app, job),
+        instance=fake,
+        clock=fake.clock,
+        now=NOW,
+        current=current,
+    )
+
+
+def test_a_differing_current_pin_is_restored_after_the_writing_digest(tmp_path):
+    fake = Upgrading()
+    record = drill_pinned(tmp_path, fake, NEW)
+    assert fake.started == [OLD, NEW]
+    assert record["verified"] is True and record["current_pin"] == "restored"
+    assert record["duration"] == 60 and fake.calls.count("teardown") == 2
+
+
+def test_the_same_current_pin_is_restored_once(tmp_path):
+    fake = Upgrading()
+    record = drill_pinned(tmp_path, fake, OLD)
+    assert fake.started == [OLD]
+    assert record["verified"] is True and record["current_pin"] == "same"
+
+
+def test_a_current_pin_that_does_not_restore_fails_the_drill(tmp_path):
+    record = drill_pinned(tmp_path, Upgrading(bad=["sha256:cccc"]), NEW)
+    failed(record, "restore-failed")
+    assert record["current_pin"] == "failed" and "current pin failed" in record["failure"]
+    assert CONTENT not in json.dumps(record)
+
+
+@pytest.mark.parametrize("broken", [{"bad": ["sha256:aaaa"]}, {"left": ["volumes"]}])
+def test_no_second_restore_after_a_failed_first_or_a_dirty_teardown(tmp_path, broken):
+    fake = Upgrading(**broken)
+    record = drill_pinned(tmp_path, fake, NEW)
+    assert fake.started == [OLD] and record["current_pin"] == "not-tried"
+    assert record["verified"] is False
+
+
+def test_a_writing_image_that_is_gone_is_its_own_outcome(tmp_path):
+    fake = Upgrading(gone=["sha256:aaaa"])
+    record = drill_pinned(tmp_path, fake, NEW)
+    failed(record, "image-gone")
+    assert record["outcome"] == "image-gone"
+    assert service_drill.REASONS["image-gone"] in record["failure"]
+    # the current pin is still tried: it is what would be restored with
+    assert fake.started == [OLD, NEW] and record["current_pin"] == "restored"
+
+
+def test_a_current_image_that_is_gone_says_which(tmp_path):
+    record = drill_pinned(tmp_path, Upgrading(gone=["sha256:cccc"]), NEW)
+    failed(record, "current-image-gone")
+    assert record["outcome"] == "image-gone"
+
+
+@pytest.mark.parametrize("digest", [None, "latest"])
+def test_a_dump_with_no_digest_is_not_proven(tmp_path, digest):
+    fake = Upgrading()
+    record = drill_pinned(tmp_path / "a", fake, None, image_digest=digest)
+    assert record["outcome"] == "not-proven" and record["verified"] is False
+    assert not {"last_failure", "failure", "last_verified"} & set(record)
+    assert record["not_proven"].startswith("no-digest: ") and fake.started == []
+    # with a current pin it is restored with that, and still proves nothing about the writer
+    fake = Upgrading()
+    record = drill_pinned(tmp_path / "b", fake, NEW, image_digest=digest)
+    assert fake.started == [NEW] and record["outcome"] == "not-proven"
+    assert record["verified"] is False and "last_failure" not in record
+    assert record["current_pin"] == "not-tried"
+
+
+def test_a_dump_with_no_digest_that_does_not_restore_fails(tmp_path):
+    record = drill_pinned(tmp_path, Upgrading(bad=["sha256:cccc"]), NEW, image_digest=None)
+    failed(record, "restore-failed")
+    assert "outcome" not in record
+
+
+def test_a_not_proven_drill_is_neither_a_pass_nor_a_failure_to_the_reader(tmp_path):
+    path = tmp_path / "drills.json"
+    unproven = drill_pinned(tmp_path / "a", Upgrading(), None, image_digest=None)
+
+    def judged():
+        row = json.loads(path.read_text())["services"]["lake-catalog"]["service"]
+        month = datetime.timedelta(days=30)
+        return drills.judge(row, NOW, month, 3 * month)
+
+    service_drill.save(path, "lake-catalog", unproven)
+    state, why = judged()
+    assert state == "fail" and "never verified" in why and "not proven" in why
+    service_drill.save(path, "lake-catalog", drill(tmp_path / "b", Fake()))
+    service_drill.save(path, "lake-catalog", unproven)
+    state, why = judged()
+    assert state == "warn" and "not proven" in why
+    # a failure it has not answered stays
+    service_drill.save(path, "lake-catalog", drill(tmp_path / "c", Fake(passed=False)))
+    service_drill.save(path, "lake-catalog", unproven)
+    state, why = judged()
+    assert state == "fail" and "suite" in why
+
+
+def test_the_hub_shows_a_not_proven_drill():
+    row = {"last_verified": "2026-03-01T04:00:00Z"}
+    row |= {"last_not_proven": "2026-03-01T05:00:00Z", "not_proven": "no-digest: x"}
+    never = {k: v for k, v in row.items() if k != "last_verified"}
+    out = drill_records(
+        {"services": {"a": {"service": row}, "b": {"service": never}}}, {}, NOW.timestamp()
+    )
+    got = {d.item: (d.state, d.summary) for d in out}
+    assert got["service:a"][0] == "warn" and "not proven" in got["service:a"][1]
+    assert got["service:b"][0] == "unknown" and "not proven" in got["service:b"][1]
+
+
+@pytest.mark.parametrize("method", ["restore", "fingerprint", "serve", "suite"])
+def test_an_image_gone_after_the_start_of_the_current_pin_says_which(tmp_path, method):
+    class Late(Upgrading):
+        def _do(self, name):
+            super()._do(name)
+            if name == method and self.started[-1] == NEW:
+                raise service_drill.ImageGone
+
+    record = drill_pinned(tmp_path, Late(), NEW)
+    failed(record, "current-image-gone")

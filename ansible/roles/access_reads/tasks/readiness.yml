@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to wait for
+  ansible.builtin.debug:
+    msg: "Nothing to wait for; the role starts nothing"
+  tags: [readiness]

@@ -15,7 +15,7 @@ examples use, and the contract-test rules read it. The fields and their rules ar
 of their own, `platform/slot` 1.0 (`schemas/platform/slot.schema.json`, `x-draft`): every
 `slots.yml` entry validates against it (the loader checks every entry before a rule reads it and
 reports one that does not, leaving it out of the registry), each contract names a real protocol
-file, and the privileged set is pinned to the six trust roots named below, each with a
+file, and the privileged set is pinned to the seven trust roots named below, each with a
 conformance suite.
 `platform/capability` stays 1.0 until the ADR is accepted: 1.0 allows undeclared keys, so adding
 these fields' rules to it would refuse a 1.0 descriptor that happened to carry one, which is not
@@ -30,7 +30,7 @@ something (non-empty `in` and `out`). The fields:
 | `formats: {in, out}` | boundary formats | pass-through is legal only when the selected upstream's out meets the downstream's in |
 | `stateful`, `export_formats` | whether providers carry a migration, and in which neutral formats | no fictional migrations for stateless slots (notify, static hosting, edge, inference) |
 | `required_in_core` | a site must select a provider, or declare the slot an incumbent ([selection](selection.md#incumbents-slots-served-outside-modules)), or plan it, a warning until its review date ([planned](planned.md)) | a selection cannot silently omit dns or backup |
-| `privileged` | secrets, idp, edge (the front door), broker, orchestration, records | never provisional; always a conformance run and the human review tier |
+| `privileged` | secrets, idp, edge (the front door), broker, orchestration, records, endpoint-forensics | never provisional; always a conformance run and the human review tier |
 | `pass_through` | the stage may be skipped | |
 | `authority` | broker, secrets, idp, edge, remote-admin, mcp-catalog (each that the registry holds) | never in an agent's `needs`; an authority for the site rules; must agree with `homelabnext.modules.authority`, the one list the schema generator and the rules read (the loader refuses a registry that disagrees, either way) |
 | `granted_upstream` | broker, idp, remote-admin (each also `authority`) | a service row names it as an upstream only with `grants.upstreams`; agrees with the same list |

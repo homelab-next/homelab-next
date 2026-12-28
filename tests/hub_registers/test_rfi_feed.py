@@ -182,6 +182,15 @@ def test_an_empty_but_present_approved_folder_is_zero(snap):
     assert feed["counts"]["total"] == 0 and feed["approved"] == [] and feed["tasks"] == []
 
 
+def test_the_folders_own_readme_is_no_item(snap):
+    _queue(snap, "")
+    _approved(snap, "2026-12-01-a-lead-x.md")
+    (snap / "human" / "approved" / "README.md").write_text("# What this folder is for\n")
+    feed = _export(snap)
+    assert [a["file"] for a in feed["approved"]] == ["2026-12-01-a-lead-x.md"]
+    assert rf.recount(snap)[0] == feed["counts"]["approved"] == 1
+
+
 def test_a_missing_approved_folder_is_a_failed_measurement(snap):
     _queue(snap, "")
     (snap / "human" / "approved").rmdir()

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The module's capture-health criteria (ADR-0049 decision 8), in the invariant register's shape:
+# The module's capture-health criteria, and one over the lake (ADR-0049 decision 8), in the invariant register's shape:
 # ids are velociraptor/<slug>. Each runs the module's check script (installed with the units), which reads the
 # status file the hunt cycle writes; the runner must therefore run on the server's guest (or be
 # given a copy of the status file by the path argument). Exit 100 (the cycle stopped, so the file
@@ -43,3 +43,15 @@ criteria:
       The client list keeps the last-known state of a client that stopped answering, so a server whose
       authority changed still looks populated: when no client is fresh, run the server role's health hook
       first (the authority), then a client's (journalctl -u velociraptor-client on an endpoint).
+  - id: velociraptor/results-in-lake
+    cadence: "*-*-* *:17:00 UTC"
+    runs_on: server
+    statement: Hunt results a site sends to the lake are all there; a site that sends none says so.
+    observable: /opt/hnx/bin/hnx scripts run velociraptor/velociraptor-check results-in-lake
+    positive_control: {fixture: modules/velociraptor/fixtures/results-not-in-lake.json}
+    expected: exit 0 while no hunt has rows missing from the lake past the grace time, or while the site's switch is off
+    evidence: auto
+    remediation: >-
+      The evidence names the hunt and how many of its rows are in. Read the sender's unit log and its status file
+      (lake/status.json under the data root): the query engine did not answer, the table is not made yet, the lake login lacks a right,
+      or a result file holds lines that cannot become rows. The next run sends the file again; only missing rows land.

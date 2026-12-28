@@ -38,6 +38,11 @@ velociraptor_server_accept_new_ca: false
 velociraptor_server_schedule: "*-*-* *:0/5:00 UTC"
 velociraptor_server_hunt_interval_hours: 24
 velociraptor_server_collect_after_minutes: 60
+# hunts whose file is not known to be complete that one cycle reads again (0: none)
+velociraptor_server_repair_per_cycle: 2
+# hunts the endpoint-forensics contract's start_hunt may start in 24 hours (0: it starts none); the
+# cycle's own hunt is not counted
+velociraptor_server_api_hunts_per_day: 6
 velociraptor_server_stale_after_minutes: 15
 velociraptor_server_min_clients: 1
 velociraptor_server_systemctl_cli: systemctl
@@ -48,3 +53,17 @@ velociraptor_server_last_run_group: root
 # count clients; a site that has enrolled its fleet sets it, so a fleet that never reached the
 # server cannot read green)
 velociraptor_server_health_min_clients: 0
+# the hunt results into the lake (endpoint_forensics.hunts, TLP red): off unless true. On, a site also
+# makes the table, sets the domain, stores the login's password, lists the login as a lake reader and
+# names a results group that is not root (README "The hunt results in the lake")
+velociraptor_server_lake_enabled: false
+velociraptor_server_lake_domain: ""
+velociraptor_server_lake_user: "module:velociraptor"
+velociraptor_server_lake_query_id: lake-query
+velociraptor_server_lake_login_ref: secret:velociraptor/lake-password
+velociraptor_server_lake_ca_ref: ""
+velociraptor_server_lake_schedule: "*-*-* *:02/15:00 UTC"
+velociraptor_server_lake_account: hnx-velociraptor-lake
+velociraptor_server_lake_manage_accounts: true
+velociraptor_server_lake_python: /opt/hnx/current/bin/python
+velociraptor_server_lake_config_dir: /etc/hnx-modules/velociraptor-lake

@@ -26,12 +26,12 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from homelabnext import paths
+from homelabnext import paths, tlp
 from homelabnext.broker import digest_of
 from homelabnext.decommission import contributions as mc
 from homelabnext.decommission.engine import render
 from homelabnext.decommission.model import Status
-from homelabnext.modules import apply, rules
+from homelabnext.modules import apply, export_ceiling, rules
 from homelabnext.modules import loader as ld
 from homelabnext.modules import swap_evidence as se
 from homelabnext.modules.census import NAME_RE
@@ -94,6 +94,16 @@ def checkouts(args: argparse.Namespace) -> tuple[Path, Path | None]:
     return root, args.overlay.resolve() if args.overlay else None
 
 
+def _later_site(repo: Path, base: str, later: str, site_path: Path) -> Doc:
+    """The site as committed at ``later``, a commit that has ``base`` in its history: only its
+    ``export_destinations`` are read, so that a removal whose base lists none can go on."""
+    sha = se.resolve_base(repo, later)
+    if se._git(repo, "merge-base", "--is-ancestor", base, sha).returncode:
+        raise ValueError(f"--destinations-base {later}: it does not come after --base")
+    data = se.read_base(repo, sha, site_path.resolve().relative_to(repo).as_posix())
+    return _site(ld.parse_yaml(ld._decoded(data)), f"{site_path} at --destinations-base")
+
+
 def load(args: argparse.Namespace) -> Removal:
     """Everything the plan and the run read, or a sentence why not."""
     mid = args.module
@@ -125,6 +135,9 @@ def load(args: argparse.Namespace) -> Removal:
     doc = ld.parse_yaml(ld._decoded(data))  # subject_at held it to the schema
     site = _site(ld.load_input(site_path), str(site_path))
     before = _site(at_base(Path(site_path)), f"{site_path} at the base")
+    listing = before
+    if later := getattr(args, "destinations_base", None):
+        listing = _later_site(repo, subject.sha, later, Path(site_path))
     out = Removal(
         module=mid,
         sha=subject.sha,
@@ -135,6 +148,7 @@ def load(args: argparse.Namespace) -> Removal:
         ids=set(tree.mods) | mc.module_ids_at(repo, subject.sha, places),
         rows_before=mc.service_rows(at_base(Path(services_path)), "at the base"),
         rows_now=mc.read_services(services_path),
+        destinations=listing.get("export_destinations", []),
     )
     instances = {
         c["instance"]
@@ -186,7 +200,48 @@ def datasets(r: Removal) -> tuple[list[Doc], str | None]:
     return r.doc.get("data", []), None
 
 
-def plan_text(r: Removal, inventory: Mapping[str, Any] | None) -> list[str]:
+def export_labels(owned: list[Doc], holds: str | None) -> dict[str, tlp.Label]:
+    """Each dataset's export and its label: the dataset's declaration, and at least ``holds``
+    when the module holds another's data (an abandoned replacement)."""
+    labels = {d["id"]: rules.dataset_label(d)[0] for d in owned}
+    return {k: tlp.strictest([v, holds]) if holds else v for k, v in labels.items()}
+
+
+def destination_lines(destinations: list[Doc], wanted: Mapping[str, tlp.Label]) -> list[str]:
+    """For a plan: what each export needs, and where the site lets it be kept."""
+    out = []
+    for name, label in sorted(wanted.items()):
+        where = ", ".join(export_ceiling.holding(destinations, label))
+        said = f"may be kept under {where}" if where else "BLOCKED: no declared directory holds it"
+        out.append(f"export {name} is {label}: {said}")
+    return out
+
+
+def need_destinations(
+    destinations: list[Doc], wanted: Mapping[str, tlp.Label], how: str, then: str
+) -> None:
+    """Stop, before ``then`` is done, when the site lists no directory for one of ``wanted``."""
+    lacking = [
+        f"{name} ({label})"
+        for name, label in sorted(wanted.items())
+        if not export_ceiling.holding(destinations, label)
+    ]
+    if lacking:
+        raise Stop(
+            f"no directory under export_destinations in the site may hold the export of "
+            f"{', '.join(lacking)}; {then}. {how}"
+        )
+
+
+DECLARE = (
+    "List such a directory there, merge that, and run again with the same --base and --record, "
+    "adding --destinations-base COMMIT (the merged commit)"
+)
+
+
+def plan_text(
+    r: Removal, inventory: Mapping[str, Any] | None, holds: str | None = None
+) -> list[str]:
     owned, discard = datasets(r)
     found, unread = lists(r, inventory)
     remove = r.doc.get("lifecycle", {}).get("remove", {})
@@ -196,6 +251,7 @@ def plan_text(r: Removal, inventory: Mapping[str, Any] | None) -> list[str]:
         if discard is not None
         else f"export: {', '.join(d['id'] for d in owned) or 'no datasets'}"
     )
+    out += destination_lines(r.destinations, export_labels(owned, holds))
     out.append(f"playbook: {remove.get('playbook', 'none')}")
     for kind, names in found.items():
         need = " (needs an approval)" if kind in DESTRUCTIVE and names else ""
@@ -209,6 +265,18 @@ def plan_text(r: Removal, inventory: Mapping[str, Any] | None) -> list[str]:
 
 
 # ------------------------------------------------------------------------- the run
+
+
+def may_hold(
+    destinations: list[Doc], what: str, path: Path, label: object, how: str = DECLARE
+) -> None:
+    """Stop unless the site declares a destination at ``path`` that may hold ``label``."""
+    why = export_ceiling.problem(export_ceiling.ceiling_at(destinations, path), label)
+    if why:
+        raise Stop(
+            f"{what}: {path}: {why}; nothing was read from it. A directory that may hold it "
+            f"stands under export_destinations in the site. {how}"
+        )
 
 
 def receipt(path: Path) -> Doc:
@@ -372,7 +440,13 @@ def run_removal(
                     f"export {name} ({kept['path']}) is not the copy the record holds; nothing "
                     "was removed (a new copy needs a new record)"
                 )
+    how = getattr(args, "declare_how", None) or DECLARE
+    if holds := getattr(args, "holds", None):
+        record.doc["holds"] = holds  # kept: a later run on this record counts it too
+        record.save()
+    labels = export_labels(owned, record.doc.get("holds"))
     if "export" not in done:
+        need_destinations(r.destinations, labels, how, "nothing was exported")
         plays = export_playbook(r, owned)
         if plays and "export-run" not in done:
             with record.step("export-run"):
@@ -384,6 +458,9 @@ def run_removal(
         given = dict(x.partition("=")[::2] for x in args.export)
         if unknown := sorted(set(given) - {d["id"] for d in owned}):
             raise ValueError(f"--export: no dataset {', '.join(unknown)} to export")
+        held = {name: kept["path"] for name, kept in record.doc["exports"].items()}
+        for name, path in (held | given).items():
+            may_hold(r.destinations, f"--export {name}", Path(path), labels.get(name), how)
         for name, path in given.items():
             record.doc["exports"][name] = receipt(Path(path))
         record.save()
@@ -471,6 +548,11 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     which.add_argument("--base", help="the commit that still selects the module")
     which.add_argument("--ci-base", action="store_true", help="pick the base as CI does")
     p.add_argument("--record", type=Path, help="the removal's record file (needed with --run)")
+    p.add_argument(
+        "--destinations-base",
+        metavar="REV",
+        help="a later commit whose site lists export_destinations (default: --base)",
+    )
     p.add_argument("--inventory", type=Path, help="the Ansible inventory the playbooks run on")
     p.add_argument("--ansible-playbook", default="ansible-playbook")
     p.add_argument("--running", type=Path, help="the census (platform/module_inventory)")
@@ -487,7 +569,7 @@ def main(args: argparse.Namespace, *, run: Runner = _run, now: dt.datetime | Non
         r = load(args)
         if not args.run:
             inventory = mc.read_inventory(args.running) if args.running else None
-            print("\n".join(plan_text(r, inventory)))
+            print("\n".join(plan_text(r, inventory, getattr(args, "holds", None))))
             return 0
         if not args.record:
             raise ValueError("--run needs --record FILE")

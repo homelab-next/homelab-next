@@ -2,8 +2,8 @@
 """Records to rows of ``table:agent_ops.spans`` (schema ``agent_span`` 1.0). Names and numbers
 only: every row is held to the schema, and a record that carries text is refused whole, never cut.
 
-The runner's tool-call entries are not here: no read route gives them (the controller reads the
-usage stream in the run's home and passes on counts alone)."""
+A tool call's row is the runtime's own claim, as the controller checked it: never ``verified``.
+Its ``component`` is the server (``svc:<catalog id>``), its ``name`` the tool."""
 
 from __future__ import annotations
 
@@ -15,10 +15,20 @@ from typing import Any
 from homelabnext.agent_watch.audit import when
 from homelabnext.schema_registry import validator
 
-__all__ = ["Refused", "agent_principal", "broker_span", "model_span", "run_span", "when"]
+__all__ = [
+    "Refused",
+    "agent_principal",
+    "broker_span",
+    "model_span",
+    "run_span",
+    "tool_span",
+    "when",
+]
 
 GATEWAY = "svc:llm-gateway"
 BROKER = "svc:broker"
+#: the controller's word for a tool or server it could not name
+UNKNOWN_TOOL = "unknown"
 #: the keys a usage record never has: one of them means something else put words in it
 TEXT_KEYS = frozenset(
     {
@@ -150,6 +160,34 @@ def model_span(
         cost_usd=rec.get("cost_usd"),
         tool_calls=rec.get("tool_calls"),
         verified=rec.get("trace_verified") is True,
+    )
+
+
+def tool_span(entry: Any, run: Mapping[str, Any], tlp: str) -> dict[str, Any]:
+    """The tool-call span of one entry of ``run`` (a row of the controller's job list). Its parent
+    is the run's span: no entry says which model call asked for it, and there are no attempt
+    spans."""
+    if not isinstance(entry, Mapping):
+        raise Refused("not an entry")
+    trace, own = run["trace_id"], entry.get("span_id")
+    server, status = entry.get("server"), entry.get("outcome")
+    if not isinstance(own, str) or not isinstance(server, str) or not isinstance(trace, str):
+        raise Refused("no span id, server or trace")
+    return _row(
+        tlp,
+        trace_id=trace,
+        # derived: an id the agent chose never meets a run's or a model call's
+        span_id=_derived("tool-call", trace, own),
+        parent_span_id=_derived("run", trace),
+        kind="tool-call",
+        component=f"svc:{server}",
+        profile=run.get("profile"),
+        run_id=run.get("run_id"),
+        name=entry.get("tool"),
+        started_at=_stamp(entry.get("start")),
+        duration_ms=entry.get("duration_ms"),
+        status=status,
+        verified=False,
     )
 
 

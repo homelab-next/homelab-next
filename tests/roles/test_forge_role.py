@@ -19,6 +19,7 @@ import json
 import os
 import pwd
 import re
+import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
@@ -390,8 +391,21 @@ def _env(tmp_path, **kw):
     return {**SECRETS, **docker(tmp_path, **kw)}
 
 
+def _sets(tmp_path, since=0) -> list[str]:
+    """The passwords set with the product's command line, in order."""
+    return [
+        c.split("--password=")[1].split()[0]
+        for c in calls(tmp_path)[since:]
+        if "user change-password" in c
+    ]
+
+
+def _mark(tmp_path) -> Path:
+    return tmp_path / "app" / "admin-password.pending"
+
+
 def test_the_first_administrator_is_created_once_from_a_password_in_no_command_line(tmp_path):
-    with Front(PKI[0], PKI[1], tmp_path, password=ADMIN) as front:
+    with Front(PKI[0], PKI[1], tmp_path, password="v" * 20) as front:
         banner = Banner()
         env = _env(tmp_path)
         v = _live(tmp_path, front, banner)
@@ -400,15 +414,49 @@ def test_the_first_administrator_is_created_once_from_a_password_in_no_command_l
         log = calls(tmp_path)
         creates = [c for c in log if "user create" in c]
         assert len(creates) == 1 and ADMIN not in "\n".join(log)
-        assert "-e HNX_FORGE_PASSWORD" in creates[0]
-        assert (tmp_path / "env.log").read_text().splitlines() == ["HNX_FORGE_PASSWORD=set"]
+        assert "--random-password " in creates[0]
+        (throwaway,) = _sets(tmp_path)  # one value nobody keeps, then the secret's over the API
+        assert throwaway != ADMIN and throwaway not in r.stdout + r.stderr
+        assert front.patched == [{"password": ADMIN, "must_change_password": False}]
+        assert front.password == ADMIN and not _mark(tmp_path).exists()
         assert any(" restart " in c for c in log)  # the first certificate is read at the next start
-        before = len(log)
         again = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert again.returncode == 0 and "changed=0 " in again.stdout, again.stdout + again.stderr
+        new = calls(tmp_path)[len(log) :]
+        assert not any("user create" in c or "user change-password" in c for c in new)
+        banner.close()
+
+
+def test_a_run_that_stopped_after_the_create_is_mended_by_the_next(tmp_path):
+    with Front(PKI[0], PKI[1], tmp_path, password="v" * 20) as front:
+        banner = Banner()
+        env = _env(tmp_path)
+        v = _live(tmp_path, front, banner)
+        (tmp_path / "cli.fails").write_text("")
+        failed = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert failed.returncode != 0 and "nothing was changed" in failed.stdout
+        assert ADMIN not in failed.stdout + failed.stderr and _mark(tmp_path).exists()
+        (tmp_path / "cli.fails").unlink()
+        again = run_role(tmp_path, ROLE, "main", v, env=env)  # the sync is off
         assert again.returncode == 0, again.stdout + again.stderr
-        new = calls(tmp_path)[before:]
-        assert not any("user create" in c for c in new)  # the account exists now
-        assert not any(" restart " in c for c in new)  # nothing changed
+        assert front.password == ADMIN and not _mark(tmp_path).exists()
+        assert len([c for c in calls(tmp_path) if "user create" in c]) == 1
+        banner.close()
+
+
+@pytest.mark.parametrize("refusal", ["api", "second-factor"])
+def test_a_change_the_api_does_not_take_ends_with_the_secrets_password(tmp_path, refusal):
+    with Front(PKI[0], PKI[1], tmp_path, password="v" * 20) as front:
+        banner = Banner()
+        if refusal == "api":
+            front.refuse_change = True
+        else:
+            front.refused = (401, "invalid username, password or token")
+        r = run_role(tmp_path, ROLE, "main", _live(tmp_path, front, banner), env=_env(tmp_path))
+        assert r.returncode == 0, r.stdout + r.stderr
+        throwaway, last = _sets(tmp_path)
+        assert last == ADMIN and throwaway != ADMIN and front.password == ADMIN
+        assert "set with the product's command line" in r.stdout and not _mark(tmp_path).exists()
         banner.close()
 
 
@@ -417,17 +465,110 @@ def test_a_password_that_does_not_sign_in_is_set_only_when_the_sync_is_on(tmp_pa
         banner = Banner()
         env = _env(tmp_path, users="ID\tUsername\n1\tadmin\n")
         off = run_role(tmp_path, ROLE, "main", _live(tmp_path, front, banner), env=env)
-        assert off.returncode == 0 and not any("change-password" in c for c in calls(tmp_path))
-        on = run_role(
-            tmp_path,
-            ROLE,
-            "main",
-            _live(tmp_path, front, banner, admin_password_sync=True),
-            env=env,
+        assert off.returncode == 0 and not _sets(tmp_path)
+        sync = _live(tmp_path, front, banner, admin_password_sync=True)
+        on = run_role(tmp_path, ROLE, "main", sync, env=env)
+        assert on.returncode == 0 and "changed=0 " not in on.stdout, on.stdout + on.stderr
+        assert front.password == ADMIN and ADMIN not in "\n".join(calls(tmp_path))
+        again = run_role(tmp_path, ROLE, "main", sync, env=env)
+        assert again.returncode == 0 and "changed=0 " in again.stdout, again.stdout
+        assert len(_sets(tmp_path)) == 1  # it signs in now
+        banner.close()
+
+
+def _accounts(tmp_path, prohibited=0, active=1, login_type=0, totp=False, webauthn=False):
+    """The service's own database, with what says why the administrator's sign-in would fail."""
+    db = tmp_path / "data" / "data" / f"{MID}.db"
+    db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        'CREATE TABLE "user" (id INTEGER, lower_name TEXT, prohibit_login INTEGER,'
+        " is_active INTEGER, login_type INTEGER);"
+        "CREATE TABLE two_factor (uid INTEGER); CREATE TABLE webauthn_credential (user_id INTEGER);"
+    )
+    conn.execute(
+        "INSERT INTO \"user\" VALUES (1, 'admin', ?, ?, ?)", (prohibited, active, login_type)
+    )
+    if totp:
+        conn.execute("INSERT INTO two_factor VALUES (1)")
+    if webauthn:
+        conn.execute("INSERT INTO webauthn_credential VALUES (1)")
+    conn.commit()
+    conn.close()
+
+
+_REFUSED = (401, "invalid username, password or token")
+
+
+@pytest.mark.parametrize(
+    ("account", "refused", "why"),
+    [
+        ({"totp": True}, _REFUSED, "it has a second factor"),
+        ({"active": 0}, _REFUSED, "it is not activated"),
+        ({"webauthn": True}, _REFUSED, "a security key"),
+        ({"prohibited": 1}, _REFUSED, "prohibited"),
+        ({"login_type": 2}, _REFUSED, "another sign-in source"),
+        (None, (401, "not allowed while WebAuthn enrolled"), "a security key"),
+        (None, (403, "This account is not activated."), "may not sign in"),
+    ],
+    ids=["second-factor", "inactive", "security-key", "prohibited", "ldap", "no-db-key", "no-db-403"],
+)  # fmt: skip
+def test_an_account_whose_sign_in_cannot_be_checked_is_left_alone(tmp_path, account, refused, why):
+    # the stand-in words its refusal only for the right password
+    password = ADMIN if account is None else "v" * 20
+    with Front(PKI[0], PKI[1], tmp_path, password=password) as front:
+        banner = Banner()
+        front.refused = refused
+        if account is not None:
+            _accounts(tmp_path, **account)
+        v = _live(tmp_path, front, banner, admin_password_sync=True)
+        # an account without an e-mail address: the listing's columns say nothing here
+        env = _env(tmp_path, users="ID\tUsername\n1\tadmin\n")
+        r = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert not _sets(tmp_path) and why in r.stdout and "left as it is" in r.stdout
+        banner.close()
+
+
+@pytest.mark.parametrize("code", ["1", "137"])
+def test_a_command_the_limit_ended_is_not_called_nothing_changed(tmp_path, code):
+    with Front(PKI[0], PKI[1], tmp_path, password="v" * 20) as front:
+        banner = Banner()
+        (tmp_path / "cli.fails").write_text(code)
+        r = run_role(tmp_path, ROLE, "main", _live(tmp_path, front, banner), env=_env(tmp_path))
+        assert r.returncode != 0 and _mark(tmp_path).exists()
+        said = "nothing was changed" if code == "1" else "temporary password is in place"
+        assert said in r.stdout
+        assert all(
+            f" timeout -s KILL 100 {MID} " in c for c in calls(tmp_path) if "user change" in c
         )
-        assert on.returncode == 0, on.stdout + on.stderr
-        changes = [c for c in calls(tmp_path) if "change-password" in c]
-        assert len(changes) == 1 and ADMIN not in changes[0]
+        banner.close()
+
+
+@pytest.mark.parametrize("users", ["ID\tUsername\n", "ID\tUsername\n1\tadmin\n"])
+def test_check_mode_sets_no_password_and_says_what_a_run_would_do(tmp_path, users):
+    with Front(PKI[0], PKI[1], tmp_path, password="v" * 20) as front:
+        banner = Banner()
+        env = _env(tmp_path, users=users)
+        v = _live(tmp_path, front, banner, admin_password_sync=True)
+        (tmp_path / "app" / "tls").mkdir(parents=True)  # an installed service has its CA on disk
+        (tmp_path / "app" / "tls" / "ca.pem").write_text(PKI[2])
+        r = run_role(tmp_path, ROLE, "main", v, env=env, check=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "would set the password" in r.stdout and front.password == "v" * 20
+        assert not any("user change-password" in c or "user create" in c for c in calls(tmp_path))
+        assert not _mark(tmp_path).exists()
+        banner.close()
+
+
+def test_the_mark_of_an_account_that_is_not_there_sets_nothing(tmp_path):
+    with Front(PKI[0], PKI[1], tmp_path, password=ADMIN) as front:
+        banner = Banner()
+        env = _env(tmp_path, users="ID\tUsername\n2\tsomeone\n3\tother\n")
+        _mark(tmp_path).parent.mkdir(parents=True)
+        _mark(tmp_path).write_text("")
+        r = run_role(tmp_path, ROLE, "main", _live(tmp_path, front, banner), env=env)
+        assert r.returncode == 0 and not _sets(tmp_path), r.stdout + r.stderr
         banner.close()
 
 
@@ -461,6 +602,26 @@ def test_the_identity_provider_source_is_created_then_updated_with_its_secret_in
             and updates[0].rstrip().endswith("openid-configuration")
         )
         assert " 7 " in updates[0]
+        # a source that already holds the settings is left alone: the secret is on no command line again
+        db = tmp_path / "data" / "data" / f"{MID}.db"
+        db.parent.mkdir(parents=True, exist_ok=True)
+        cfg = {
+            "Provider": "openidConnect",
+            "ClientID": "forge",
+            "ClientSecret": secret,
+            "OpenIDConnectAutoDiscoveryURL": "https://sso.example.internal/realms/lab/.well-known/openid-configuration",
+            "Scopes": ["openid", "profile", "email"],
+        }
+        for stored, written in ((cfg, 1), (cfg | {"ClientSecret": "q" * 24}, 2)):
+            conn = sqlite3.connect(db)
+            conn.executescript(
+                "DROP TABLE IF EXISTS login_source; CREATE TABLE login_source (name TEXT, cfg TEXT);"
+            )
+            conn.execute("INSERT INTO login_source VALUES ('sso', ?)", (json.dumps(stored),))
+            conn.commit()
+            conn.close()
+            assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+            assert len([c for c in calls(tmp_path) if "update-oauth" in c]) == written
         banner.close()
 
 
@@ -682,6 +843,7 @@ def test_restore_places_verifies_and_only_then_starts_the_service(tmp_path):
             tmp_path, ROLE, "main", _live(tmp_path, front, banner, start=False), env=env
         )
         assert installed.returncode == 0, installed.stdout[-2000:]
+        _mark(tmp_path).write_text("")  # an unfinished password of the instance that is replaced
         r = _restore(tmp_path, env, src, front, banner, start=True)
         banner.close()
     assert r.returncode == 0, r.stdout + r.stderr
@@ -691,6 +853,7 @@ def test_restore_places_verifies_and_only_then_starts_the_service(tmp_path):
     up = next(i for i, c in enumerate(log) if " up " in c)
     assert run and stop < run[0] and run[-1] < up  # verified while stopped, then started
     assert any("regenerate hooks" in c for c in log[up:])
+    assert not _mark(tmp_path).exists()
     data = tmp_path / "data" / "data"
     assert (data / "git" / "repositories" / "labs" / "alpha.git" / "HEAD").is_file()
     assert (data / "avatars" / "a.png").is_file() and (data / "jwt" / "private.pem").is_file()
@@ -699,6 +862,17 @@ def test_restore_places_verifies_and_only_then_starts_the_service(tmp_path):
     db = __import__("sqlite3").connect(str(data / f"{P}.db"))
     assert db.execute('SELECT count(*) FROM "user"').fetchone()[0] == 3
     db.close()
+
+
+def test_a_restore_that_keeps_the_old_data_keeps_its_mark(tmp_path):
+    env = _stood(tmp_path)
+    src = _export(tmp_path, env)
+    (tmp_path / "data" / "data" / ".restore-stage").mkdir(parents=True)  # the placing refuses
+    _mark(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    _mark(tmp_path).write_text("")
+    r = _restore(tmp_path, env, src)
+    assert r.returncode != 0 and "left by an earlier restore" in r.stdout + r.stderr
+    assert _mark(tmp_path).exists()
 
 
 def test_restore_leaves_the_service_stopped_when_a_repository_differs(tmp_path):

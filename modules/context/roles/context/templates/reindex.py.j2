@@ -12,7 +12,7 @@
 #   exit:
 #     "0": the reindex succeeded
 #     "1": the reindex failed (the index is unchanged; the report says why)
-#     "2": the service was busy, unreachable or refused the call
+#     "2": the service was unreachable, refused the call, or was still busy with another run when the time was up
 # Managed by homelabnext (module context, role context); local changes are overwritten.
 """Run by the hnx-context-reindex timer: ``python -m homelabnext.context_service reindex`` inside the
 container, which posts to the service on loopback with the admin token the container already holds,

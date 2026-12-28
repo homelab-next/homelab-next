@@ -43,6 +43,8 @@ from pathlib import Path
 FORMAT = 1
 TIMINGS_FORMAT = 1
 TIMINGS_FILE = Path(__file__).with_name("shard_timings.json")
+#: the seconds from which a test is recorded, and the share of the time unknown tests may take
+FLOOR, UNKNOWN_AT = 1.0, 0.2
 
 
 def parse_shard(text: str) -> tuple[int, int]:
@@ -107,7 +109,7 @@ def load_timings(path: Path) -> tuple[dict[str, float], float] | None:
     return {k: float(v) for k, v in data["seconds"].items()}, float(data["default"])
 
 
-def timings_from(reports: list[dict], floor: float = 1.0) -> dict:
+def timings_from(reports: list[dict], floor: float = FLOOR) -> dict:
     """The timings file's content from shard reports that carry ``durations``: every test that took
     at least ``floor`` seconds, by :func:`timing_key` (the rest weigh ``default``, the mean of those that did not)."""
     seconds: dict[str, float] = {}
@@ -120,6 +122,25 @@ def timings_from(reports: list[dict], floor: float = 1.0) -> dict:
                 quick.append(secs)
     default = round(sum(quick) / len(quick), 3) if quick else 0.1
     return {"format": TIMINGS_FORMAT, "default": default, "seconds": dict(sorted(seconds.items()))}
+
+
+def outdated_timings(reports: list[dict], timings: tuple[dict[str, float], float] | None) -> str:
+    """Why the recorded timings should be written again, or ``""``: tests the file does not know take
+    more than ``UNKNOWN_AT`` of the time, so the split no longer evens out the shards (2026-12-28, a
+    week after the last recording: 2300 of 6000 such tests, the longest shard 1.4 times the mean)."""
+    seen = [
+        (secs, timing_key(node) in timings[0])
+        for r in reports
+        for node, secs in (r.get("durations") or {}).items()
+        if timings and secs >= FLOOR
+    ]
+    total, unknown = sum(s for s, _ in seen), sum(s for s, known in seen if not known)
+    if not total or unknown / total <= UNKNOWN_AT:
+        return ""
+    return (
+        f"tests/shard_timings.json does not know tests that take {unknown / total:.0%} of the time: "
+        "write it again (CONTRIBUTING.md, Shards)"
+    )
 
 
 def digest(nodeids: Iterable[str]) -> str:
@@ -372,6 +393,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     for p in problems:
         print(p, file=sys.stderr)
+    if stale := outdated_timings(reports, load_timings(TIMINGS_FILE)):
+        print(warning(stale))
     return 1 if problems else 0
 
 

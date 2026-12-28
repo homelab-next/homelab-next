@@ -179,8 +179,8 @@ jobs:
 
   # The specs the operator applies by hand (docs/private-overlay.md, "SSH certificates" and
   # "Seeding the credentials"): the SSH certificate roles (`hnx ssh-ca check`) and how each
-  # credential is seeded (`hnx secrets plan --spec`, which reads names only and reaches no
-  # store), so a broken one shows on the pull request, not on the day it is applied.  Both files
+  # credential is seeded (`hnx secrets plan --spec --strict`, which reads names only, reaches no
+  # store and fails on an unowned or unclassified name), so a broken one shows on the pull request, not on the day it is applied.  Both files
   # are optional.  hnx is the pinned commit, no secret.
   lab-specs:
     name: lab specs
@@ -198,6 +198,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0  # when a transitional exception of lab/secrets.yml was set is read from git
 
       - name: refuse an hnx/ the change itself carries
         # the pinned checkout goes to hnx/ and is installed from there: a pull request that
@@ -230,7 +231,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -e lab/ssh-ca.yml ] || [ -L lab/ssh-ca.yml ]; then hnx ssh-ca check lab/ssh-ca.yml; fi
-          if [ -e lab/secrets.yml ] || [ -L lab/secrets.yml ]; then hnx secrets plan lab --spec lab/secrets.yml; fi
+          if [ -e lab/secrets.yml ] || [ -L lab/secrets.yml ]; then
+            args=(lab --spec lab/secrets.yml --strict)
+            if [ -e lab/services.yml ] || [ -L lab/services.yml ]; then args+=(--registry lab/services.yml); fi
+            hnx secrets plan "${args[@]}"
+          fi
 
   # The review tier of a change to what the lab claims (docs/private-overlay.md, "What a change to
   # the lab claims"): every change to the site, the selection, the registry, the guests and the

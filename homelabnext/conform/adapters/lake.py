@@ -47,12 +47,20 @@ from homelabnext.lake.client_credentials import ClientCredentials
 from homelabnext.lake.errors import LakeError
 from homelabnext.lake.rest_catalog import RestCatalog
 from homelabnext.lake.trino_http import TrinoHTTP, engine_login, password_auth
-from homelabnext.lake.trino_rest import TrinoRestLake
+from homelabnext.lake.trino_rest import InsertOnlyLake, TrinoRestLake
 from homelabnext.registry.model import secret_env_name
 
 from ._env import AdapterConfigError, env_secret, resolve, run_token
 
-__all__ = ["READERS", "engine_login", "make_clients", "make_lake", "password_auth", "reader_secret"]
+__all__ = [
+    "READERS",
+    "engine_login",
+    "make_clients",
+    "make_insert_lake",
+    "make_lake",
+    "password_auth",
+    "reader_secret",
+]
 
 #: the secret-store area holding each reader's engine password (:func:`reader_secret`)
 READERS = "lake-query/readers"
@@ -134,7 +142,8 @@ def make_clients(
     ca_file: str | None = None,
     engine_options: Mapping[str, Any] | None = None,
     catalog_max_bytes: int | None = None,
-) -> tuple[Any, RestCatalog]:
+    with_catalog: bool = True,
+) -> tuple[Any, RestCatalog | None]:
     """The engine client and the catalog client :func:`make_lake` reads and writes through, as
     ``user`` (see the module doc for ``credential`` and ``catalog_credential``); nothing is sent
     while they are built.  ``engine_options`` are the engine client's own settings among
@@ -161,18 +170,22 @@ def make_clients(
         )
     catalog_signs_in = catalog_credential is not None or any(signs)
     wh = warehouse or os.environ.get(warehouse_env, "")
-    if not wh:
+    if not wh and with_catalog:
         raise LookupError(f"no warehouse: pass warehouse= or set {warehouse_env}")
     query_url = _url("lake-query", resolver, domain, allow_plaintext)
     # the catalog is sent only its own bearer token (never the engine's password): a catalog without
     # sign-in (a network-only catalog, the site's choice) may be plain http when no token goes to it
-    catalog_url = _url(
-        "lake-catalog",
-        resolver,
-        domain,
-        allow_plaintext,
-        credentials=catalog_signs_in,
-    )
+    if not with_catalog and catalog_signs_in:
+        raise AdapterConfigError("a catalog sign-in without a catalog")
+    catalog_url = None
+    if with_catalog:
+        catalog_url = _url(
+            "lake-catalog",
+            resolver,
+            domain,
+            allow_plaintext,
+            credentials=catalog_signs_in,
+        )
     if credential is None and not is_loopback(urllib.parse.urlsplit(query_url).hostname):
         raise LakeError(
             f"lake-query endpoint is not loopback, so {user!r} must sign in to the engine: pass "
@@ -184,6 +197,8 @@ def make_clients(
         ("lake-catalog", catalog_url, catalog_signs_in),
     )
     for capability, url, sent in sends:
+        if url is None:
+            continue
         parts = urllib.parse.urlsplit(url)
         if sent and parts.scheme != "https" and not is_loopback(parts.hostname):
             # allow_plaintext cannot send a password in clear to another host (the engine's
@@ -212,6 +227,8 @@ def make_clients(
             ca_file=ca_file,
         )
     engine = TrinoHTTP(query_url, user=user, auth=auth, opener=opener, **extra)
+    if catalog_url is None:
+        return engine, None
     catalog = RestCatalog(
         catalog_url,
         warehouse=wh,
@@ -262,5 +279,25 @@ def make_lake(
         evolve_additive=evolve_additive,
         dedupe_lookup_off=dedupe_lookup_off,
         host=host,
+        **({} if max_query_length is None else {"max_query_length": max_query_length}),
+    )
+
+
+def make_insert_lake(
+    *,
+    namespace: str,
+    engine_catalog: str | None = None,
+    schemas: Any = None,
+    max_query_length: int | None = None,
+    **clients: Any,
+) -> InsertOnlyLake:
+    """A writer that reaches the query engine only (:class:`.trino_rest.InsertOnlyLake`): no
+    catalog, no warehouse.  ``clients`` are :func:`make_clients`' keywords for the engine."""
+    engine, _ = make_clients(with_catalog=False, **clients)
+    return InsertOnlyLake(
+        engine,
+        namespace=namespace,
+        engine_catalog=engine_catalog,
+        schemas=schemas,
         **({} if max_query_length is None else {"max_query_length": max_query_length}),
     )

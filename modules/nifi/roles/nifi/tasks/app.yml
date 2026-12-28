@@ -77,6 +77,7 @@
       compose_app_export_files:
         - name: dataflow-state
           kind: tree
+          compose_service: nifi
           path: "{{ nifi_data_root }}"
           stop_service: true
           exclude: [provenance_repository, logs, smoke, drivers]
@@ -100,6 +101,7 @@
             ports: ["{{ nifi_bind }}:{{ nifi_port | int }}:{{ nifi_container_port }}"]
             volumes:
               - "{{ nifi_dir }}/tls:{{ nifi_container_tls }}:ro"
+              - "{{ nifi_dir }}/scripts/common.sh:{{ nifi_common_sh_path }}:ro"
               - "{{ nifi_data_root }}/conf:{{ nifi_container_home }}/conf"
               - "{{ nifi_data_root }}/state:{{ nifi_container_home }}/state"
               - "{{ nifi_data_root }}/flowfile_repository:{{ nifi_container_home }}/flowfile_repository"

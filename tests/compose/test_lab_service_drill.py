@@ -47,6 +47,9 @@ args = sys.argv[1:]
 with (d / "calls").open("a") as f:
     f.write(json.dumps([args, os.environ.get("LAB_DRILL_DB_IMAGE", "")]) + "\\n")
 fail = os.environ.get("FAKE_FAIL", "")
+if args[0] == "pull" and os.environ.get("FAKE_PULL"):
+    print(os.environ["FAKE_PULL"], file=sys.stderr)
+    sys.exit(1)
 if args[0] != "compose":
     if os.environ.get("FAKE_LEFT") == args[0]:
         print("abc123")
@@ -246,3 +249,34 @@ def test_the_drill_s_query_port_is_one_the_lab_does_not_publish():
     mounted = [v.split(":") for v in DRILL["services"]["drill-query"]["volumes"]]
     (target,) = [to for source, to, *_ in mounted if source == "./config/drill-query.properties"]
     assert target.endswith("/config.properties")
+
+
+@pytest.mark.parametrize(
+    ("said", "reason"),
+    [
+        ("Error: manifest unknown", "image-gone"),
+        ("Error: dial tcp: connection refused", "start-failed"),
+    ],
+)
+def test_an_image_the_registry_no_longer_holds_is_said(tmp_path, lab, said, reason):
+    p, record, _ = drill(tmp_path, {**lab, "FAKE_FAIL": "up -d", "FAKE_PULL": said})
+    assert p.returncode == 1 and record["failure"].startswith(f"{reason}: "), record
+
+
+def test_the_teardown_leaves_the_dumps_for_a_second_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(_SERVICE, "command", lambda *a, **k: "")
+    work = tmp_path / "work"
+    (work / "export").mkdir(parents=True)
+    (work / "export" / "dump").write_text("x")
+    instance = _SERVICE.Instance(["docker", "compose"], None, work)
+    instance.env["LAB_DRILL_DB_IMAGE"] = "x"
+    instance.mount.mkdir()
+    assert instance.teardown() == []
+    assert (work / "export" / "dump").exists() and not instance.mount.exists()
+
+
+def test_lab_down_and_the_refusal_name_the_override():
+    make = (ROOT / "Makefile").read_text().split("\nlab-down:\n", 1)[1].split("\n", 1)[0]
+    assert "-f $(LAB_DIR)/server-secrets.yml down --volumes" in make
+    said = (LAB / "server_secrets.py").read_text()
+    assert ".env.example -f docker-compose.yml -f server-secrets.yml down --volumes" in said

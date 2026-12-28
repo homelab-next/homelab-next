@@ -137,9 +137,9 @@ Both sit under `data`, so any change to them, tightening included, is human-appr
   manifest is the outgoing provider's own claim: the check proves the tree is safe to read and is
   what the manifest says, not where it came from. The extended conformance suite `migration`
   (`conformance/protocols/migration.py`) states the MUST; five deliberately broken importers, one
-  defect each, are each caught by exactly the check that names it. **No provider proves it yet**:
-  no slot protocol has `export` and `import_` (below), so the suite runs only the reference
-  importer, labelled as each stateful slot (a harness self-check), and the test's
+  defect each, are each caught by exactly the check that names it. That suite runs only the
+  reference importer, labelled as each stateful slot (a harness self-check); where a slot's
+  protocol has `export` and `import_`, its own suite holds them to it. The test's
   `MIGRATION_PROOF` table records, per stateful slot, what proves it, so a new stateful slot cannot
   arrive without that decision. The format-specific parse stays the slot's own suite.
 - "Start empty" after a swap is a recorded decision with a reason (swap record 1.2).

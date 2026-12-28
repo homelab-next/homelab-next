@@ -5,7 +5,8 @@ The list is data, ``credential_patterns.json`` beside this module: values of key
 ``password``, ``token`` or ``authorization`` (JSON, YAML, ``key=value``, HTTP headers), secrets that
 are recognisable by shape (JWTs, private key blocks, AWS access key ids, GitHub, Slack and provider
 keys, bearer tokens) and the password in ``scheme://user:password@host``. A credential becomes
-``[redacted credential]``; keys and structure stay. The result is the masked text and a count: the
+``[redacted credential]``; keys and structure stay. The list's ``keep_matches`` are the exceptions: a
+command path after the sudo tag ``NOPASSWD:`` is not a password. The result is the masked text and a count: the
 count is the only thing to log, never a value.
 
 The gateway (``orchestrator/internal/credmask``, the one point every agent model call passes)
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -33,6 +35,23 @@ class _Pattern:
     id: str
     regex: re.Pattern[str]
     group: str | int
+    #: ``(end, regex)``: behind the last match of ``end``, ``regex`` matches what the pattern does
+    unclosed: tuple[re.Pattern[str], re.Pattern[str]] | None = None
+
+    def matches(self, s: str) -> Iterator[re.Match[str]]:
+        """``regex.finditer(s)``, in time that grows with the text's length for a block too: with no
+        end behind it, ``regex`` would search the whole rest of the text from every opening."""
+        if self.unclosed is None:
+            yield from self.regex.finditer(s)
+            return
+        end, short = self.unclosed
+        last = max((m.start() for m in end.finditer(s)), default=-1)
+        pos = 0
+        while m := short.search(s, pos):
+            if m.start() < last:
+                m = self.regex.match(s, m.start()) or m
+            yield m
+            pos = m.end()
 
 
 class Masker:
@@ -53,11 +72,18 @@ class Masker:
         names = "(?:" + "|".join(doc["key_names"]) + ")"
         self._key_re = re.compile(rf"(?i)^{_KEY_PREFIX}{names}$")
         self._keep = {v.lower() for v in doc.get("keep_values", [])}
+        # whole matches that are no credential (a sudo tag and its command); "next" is what the match
+        # holds of a following line written as an escape, and must name no key
+        self._keep_matches = tuple(re.compile(r) for r in doc.get("keep_matches", []))
+        self._names_re = re.compile("(?i)" + names)
         self._patterns = tuple(
             _Pattern(
                 p["id"],
                 re.compile(p["regex"].replace("{key}", _KEY_PREFIX + names)),
                 p.get("group", 0),
+                (re.compile(p["unclosed"]["end"]), re.compile(p["unclosed"]["regex"]))
+                if "unclosed" in p
+                else None,
             )
             for p in doc["patterns"]
         )
@@ -66,15 +92,22 @@ class Masker:
         trimmed = value.strip().strip("\"'")
         return not trimmed or trimmed.lower() in self._keep or self.replacement in value
 
+    def _keep_match(self, matched: str) -> bool:
+        for r in self._keep_matches:
+            m = r.fullmatch(matched)
+            if m and not self._names_re.search(m.groupdict().get("next") or ""):
+                return True
+        return False
+
     def text(self, s: str) -> tuple[str, int]:
         """``s`` with every credential replaced, and how many were."""
         count = 0
         for p in self._patterns:
             out: list[str] = []
             last = 0
-            for m in p.regex.finditer(s):
+            for m in p.matches(s):
                 lo, hi = m.span(p.group)
-                if lo < 0 or self._leave_alone(s[lo:hi]):
+                if lo < 0 or self._leave_alone(s[lo:hi]) or self._keep_match(m.group(0)):
                     continue
                 out.append(s[last:lo])
                 out.append(self.replacement)

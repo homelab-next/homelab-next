@@ -19,6 +19,10 @@ allow:
     reason: the reference environment binds published ports to loopback, probes its own containers and names the in-network capability aliases; an environment definition, not a code default
   - path: "compose/lab-in-a-box/drill.yml"
     reason: the throw-away instance of the restore drill, on an internal network of its own, where the reference environment's capability aliases name the drill's own services (the restored catalog stores the object store by that alias); an environment definition, not a code default
+  - path: "compose/lab-in-a-box/server-secrets.yml"
+    reason: the secret store's own health check inside its container
+  - path: "compose/lab-in-a-box/config/secret-store/server.hcl"
+    reason: the lab's secret store's own addresses (its compose alias and its cluster listener on loopback); an environment definition, not a code default
   - path: "tests/modules/test_cti_research_pages.py"
     reason: the page reader's address refusals are tested on private, loopback, metadata and public-resolver literals; the only server dialled is on loopback
   - path: "tests/recovery/test_service_drill.py"

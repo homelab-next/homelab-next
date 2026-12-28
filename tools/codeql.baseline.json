@@ -8,6 +8,12 @@
     },
     {
       "rule": "py/overly-permissive-file",
+      "path": "ansible/roles/scoped_sudo/library/hnx_sudoers.py",
+      "fingerprint": "d813a5f8142de53d:1",
+      "reason": "A sudoers drop-in is root:root and mode 0440: `visudo -c` calls any other mode wrong."
+    },
+    {
+      "rule": "py/overly-permissive-file",
       "path": "conformance/fakes/agent_runner_unit.py",
       "fingerprint": "c09569a79b0425c6:1",
       "reason": "Test fixture: the mode is required by the conformance check."
@@ -57,7 +63,7 @@
     {
       "rule": "py/clear-text-logging-sensitive-data",
       "path": "homelabnext/modules/remove.py",
-      "fingerprint": "5efc7b5cdd1efcff:1",
+      "fingerprint": "7ceed3e1f6530082:1",
       "reason": "The plan prints the NAMES of the secrets a removed module declared in its manifest, so a person can approve the list. No value is read or known here."
     },
     {

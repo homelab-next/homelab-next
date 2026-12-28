@@ -106,9 +106,22 @@ func TestFieldWithNothingToMaskReturnsTheInputUntouched(t *testing.T) {
 func TestBadFileIsRefused(t *testing.T) {
 	for _, bad := range []string{`{`, `{"version":2}`,
 		`{"version":1,"replacement":"x","key_names":["a"],"patterns":[{"id":"p","regex":"(","group":""}]}`,
-		`{"version":1,"replacement":"x","key_names":["a"],"patterns":[{"id":"p","regex":"a","group":"nope"}]}`} {
+		`{"version":1,"replacement":"x","key_names":["a"],"patterns":[{"id":"p","regex":"a","group":"nope"}]}`,
+		`{"version":1,"replacement":"x","key_names":["a"],"keep_matches":["("],"patterns":[{"id":"p","regex":"a"}]}`} {
 		if _, err := New([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+// The gateway masks decoded strings: a sudo rule in a tool result keeps its command, the password
+// beside it does not get through.
+func TestFieldKeepsTheCommandOfASudoRule(t *testing.T) {
+	m := mustMasker(t)
+	raw := json.RawMessage(`[{"role":"tool","content":"a ALL=(root) NOPASSWD: \/usr\/bin\/true\npassword=fake-pw-0001"}]`)
+	got, n, err := m.Field("messages", raw)
+	want := `[{"content":"a ALL=(root) NOPASSWD: /usr/bin/true\npassword=[redacted credential]","role":"tool"}]`
+	if err != nil || n != 1 || string(got) != want {
+		t.Fatalf("got %s %d %v", got, n, err)
 	}
 }

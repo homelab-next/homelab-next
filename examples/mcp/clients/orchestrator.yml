@@ -8,6 +8,7 @@ catalog: ..
 policy: policy/ceilings.yml          # the ceilings its profiles are judged against
 npm_prefix: /var/lib/hnx/npm-prefix # an empty directory every npx launch reads its config from
 lanes: [real, shadow]
+tool_names: true                     # each kind lists its record's tools (docs/orchestration-controller.md)
 profiles:
   - file: profile.collector.json
     grants_file: orchestrator/profiles/collector.yaml

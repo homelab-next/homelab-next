@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """python -m homelabnext.invariants run REGISTER [--module ID --cadence NAME] [--root DIR] [--out FILE] [--only A-01,B-02]
-[--skip C-01,D-02] [--fast] [--plugins-dir DIR] [--state FILE --notify-cmd CMD | --no-notify]
+[--skip C-01,D-02] [--fast] [--jobs N] [--plugins-dir DIR] [--state FILE --notify-cmd CMD | --no-notify]
 [--notify-ceiling LABEL] [--baseline] [--ring-id A-01,B-02 --ring-cmd CMD --ring-channel NAME]
 
 A page is a notification channel, an egress point (ADR-0033 decision 13): every page goes through
@@ -252,6 +252,13 @@ def _main(argv=None) -> int:
     )
     r.add_argument("--fast", action="store_true")
     r.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="run up to N command criteria side by side (default 1); plugins stay one after another",
+    )
+    r.add_argument(
         "--metrics-out",
         metavar="FILE",
         help="also write the results as a metrics textfile; not with --only, --fast, --skip or "
@@ -432,6 +439,7 @@ def _main(argv=None) -> int:
         previous=previous,
         skip=skip,
         not_on_host={i for arg in ns.not_on_host or () for i in arg.split(",") if i},
+        jobs=ns.jobs,
     )
     if ns.module:
         # a scheduled per-module document says when it ran and until when it counts, so a reader

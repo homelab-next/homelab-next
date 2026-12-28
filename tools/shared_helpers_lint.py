@@ -191,9 +191,9 @@ def _dotted(node: ast.AST, aliases: dict[str, str]) -> str:
     return ".".join(reversed(parts))
 
 
-def _aliases(tree: ast.AST) -> dict[str, str]:
+def _aliases(every: list[ast.AST]) -> dict[str, str]:
     out: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in every:
         if isinstance(node, ast.Import):
             for a in node.names:
                 out[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
@@ -203,9 +203,9 @@ def _aliases(tree: ast.AST) -> dict[str, str]:
     return out
 
 
-def _docstrings(tree: ast.AST) -> set[int]:
+def _docstrings(every: list[ast.AST]) -> set[int]:
     ids: set[int] = set()
-    for node in ast.walk(tree):
+    for node in every:
         if isinstance(node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             body = node.body
             if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
@@ -213,7 +213,7 @@ def _docstrings(tree: ast.AST) -> set[int]:
     return ids
 
 
-def _scopes(tree: ast.Module):
+def _scopes(tree: ast.Module, every: list[ast.AST]):
     """The module body (minus nested defs) and every function, each as (node, inner nodes)."""
 
     def inner(root: ast.AST):
@@ -225,7 +225,7 @@ def _scopes(tree: ast.Module):
                 stack.extend(ast.iter_child_nodes(n))
 
     yield tree, list(inner(tree))
-    for node in ast.walk(tree):
+    for node in every:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             yield node, list(inner(node))
 
@@ -362,11 +362,12 @@ def _installed_script(rel: str) -> bool:
 
 def lint_source(source: str, rel: str = "<string>") -> list[Finding]:
     tree = ast.parse(source, filename=rel)
-    aliases = _aliases(tree)
-    docs = _docstrings(tree)
+    every = list(ast.walk(tree))  # once: a walk is most of the time this check takes
+    aliases = _aliases(every)
+    docs = _docstrings(every)
     found: list[Finding] = []
 
-    for node in ast.walk(tree):
+    for node in every:
         mods: list[str] = []
         if isinstance(node, ast.Import):
             mods = [a.name for a in node.names]
@@ -393,7 +394,7 @@ def lint_source(source: str, rel: str = "<string>") -> list[Finding]:
         ):
             found.append(Finding(rel, node.lineno, "tiers", "ranks the broker tiers itself"))
 
-    for node in ast.walk(tree):
+    for node in every:
         if isinstance(node, ast.Call):
             name = _dotted(node.func, aliases)
             if name in SCHEMA_BUILD or (
@@ -401,7 +402,7 @@ def lint_source(source: str, rel: str = "<string>") -> list[Finding]:
             ):
                 found.append(Finding(rel, node.lineno, "schema", f"calls {name}"))
 
-    for node in ast.walk(tree):
+    for node in every:
         if (
             isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
             and CONTAINMENT_NAME.fullmatch(node.name)
@@ -411,7 +412,7 @@ def lint_source(source: str, rel: str = "<string>") -> list[Finding]:
         ):
             found.append(Finding(rel, node.lineno, "paths", f"{node.name}: judges a path itself"))
 
-    for scope, nodes in _scopes(tree):
+    for scope, nodes in _scopes(tree, every):
         calls = [n for n in nodes if isinstance(n, ast.Call)]
         sends = [c for c in calls if _dotted(c.func, aliases) in HTTP_SEND]
         ntfy = any(

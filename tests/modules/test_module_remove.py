@@ -44,6 +44,8 @@ class Lab:
         extra: dict | None = None,
         others: tuple[dict, ...] = (),
         swap: tuple[str, str] | None = None,
+        ceiling: str | None = "red",
+        where: str = ".",
         rows_now: dict | None = None,
         row: dict | None = None,
     ) -> None:
@@ -60,6 +62,10 @@ class Lab:
         else:
             rows = {k: v | (row or {}) for k, v in rows.items()}
         site = yaml.safe_load((examples / "sites/small-lab.yml").read_text())
+        if ceiling:  # every copy a test fetches lies under tmp
+            site["export_destinations"] = [
+                {"path": str(tmp / where), "ceiling": ceiling, "why": "tests"}
+            ]
         self.mod_dir = examples / module
         for doc in (extra, *others):
             if doc is not None:
@@ -241,6 +247,67 @@ def test_a_copy_that_is_no_export_stops_it(tmp_path, bad):
         args = ["--export", f"nothing={tmp_path / 'copy-report'}"]
     assert lab.go(*args) in (1, 2)
     assert "remove.yml" not in lab.playbooks()
+
+
+@pytest.mark.parametrize("ceiling", [None, "amber"])
+def test_with_no_destination_for_an_export_nothing_is_run(tmp_path, capsys, ceiling):
+    lab = Lab(tmp_path, ceiling=ceiling)
+    assert lab.go(*lab.exports()) == 1
+    err = capsys.readouterr().err
+    assert "no directory under export_destinations" in err and "sessions (red)" in err
+    assert lab.playbooks() == []
+
+
+def test_a_copy_outside_the_declared_directory_is_not_taken(tmp_path, capsys):
+    lab = Lab(tmp_path, where="kept")
+    assert lab.go(*lab.exports()) == 1
+    assert "no TLP ceiling is declared" in capsys.readouterr().err
+    assert lab.doc()["exports"] == {} and "export" not in lab.doc()["done"]
+
+
+def test_the_plan_says_what_each_export_needs(tmp_path, capsys):
+    assert Lab(tmp_path / "a").go(run=False) == 0
+    assert f"export sessions is red: may be kept under {tmp_path / 'a'}" in capsys.readouterr().out
+    assert Lab(tmp_path / "b", ceiling="amber").go(run=False) == 0
+    assert "export sessions is red: BLOCKED" in capsys.readouterr().out
+
+
+def test_a_destination_declared_after_the_removal_began_is_reached_as_the_message_says(
+    tmp_path, capsys
+):
+    """The module is already deselected and that is committed: no later commit can be --base,
+    and the record belongs to the one it began with."""
+    lab = Lab(tmp_path, ceiling=None)
+    _git(lab.root, "commit", "-qam", "the module is deselected")
+    assert lab.go(*lab.exports()) == 1
+    assert "--destinations-base COMMIT" in capsys.readouterr().err
+    site = yaml.safe_load(lab.site.read_text())
+    site["export_destinations"] = [{"path": str(tmp_path), "ceiling": "red", "why": "tests"}]
+    lab.site.write_text(yaml.safe_dump(site))
+    _git(lab.root, "commit", "-qam", "an export destination")
+    merged = _git(lab.root, "rev-parse", "HEAD")
+    lab.go(*lab.exports(), "--destinations-base", merged)
+    assert "export" in lab.doc()["done"], capsys.readouterr().err
+
+
+def test_a_destinations_commit_that_does_not_follow_the_base_is_refused(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    other = _git(lab.root, "commit-tree", "HEAD^{tree}", "-m", "of no history")
+    assert lab.go("--destinations-base", other) == 2
+    assert "does not come after --base" in capsys.readouterr().err
+
+
+def test_a_copy_recorded_before_is_judged_again_before_the_export_step_is_done(tmp_path, capsys):
+    lab = Lab(tmp_path)
+    assert lab.go(*lab.exports()[:2]) == 1  # one of the copies: the step waits for the rest
+    doc = lab.doc()
+    (name,) = doc["exports"]
+    doc["exports"][name]["path"] = "/srv/not-declared"
+    lab.record.write_text(json.dumps(doc))
+    capsys.readouterr()
+    assert lab.go(*lab.exports()[2:]) == 1
+    assert "/srv/not-declared: no TLP ceiling is declared" in capsys.readouterr().err
+    assert "export" not in lab.doc()["done"]
 
 
 def test_a_dataset_with_no_export_stops_it(tmp_path, capsys):

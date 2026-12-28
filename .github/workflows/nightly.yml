@@ -107,7 +107,7 @@ jobs:
       - name: the rehearsal, then the smoke's checks
         env:
           MODE: ${{ matrix.mode }}
-        run: compose/lab-in-a-box/smoke.sh "--$MODE" --require-conformance --report-dir build/lab-smoke
+        run: compose/lab-in-a-box/smoke.sh "--$MODE" --require-conformance --server-secrets --report-dir build/lab-smoke
       - name: upload the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -189,8 +189,10 @@ jobs:
         env:
           HNX_REQUIRE_TOOLS: bao
           RECOVERY_TESTS: >-
+            tests/roles/test_secret_store_lab.py
             tests/roles/test_secret_store_recovery.py
             tests/roles/test_secret_store_restore.py
+            tests/roles/test_secret_store_drill.py
         # the report is read back, so a skip for any reason fails this step
         run: |
           set -euo pipefail

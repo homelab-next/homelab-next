@@ -12,12 +12,13 @@ import grp
 import ipaddress
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, host_writes_into_mounts, run_role
 
 from tests.modules.network_sensor_module import MID, ROLE_DIR, P
 
@@ -89,6 +90,8 @@ def sv(tmp: Path, **kw) -> dict:
         "log_dir": str(tmp / "log"),
         "lib_dir": str(tmp / "lib"),
         "logrotate_dir": str(tmp / "logrotate"),
+        "criteria_config_dir": str(tmp / "modcfg"),
+        "criteria_manage_account": False,  # an account needs root
         "siem_agent_conf": str(tmp / "ossec" / "ossec.conf"),
         "install_packages": False,
         "service_manage": False,
@@ -113,6 +116,14 @@ def prepare(tmp: Path) -> None:
 def case(tmp: Path, hook: str = "main", **kw) -> dict:
     prepare(tmp)
     return {"role": ROLE, "tasks_from": hook, "extra_vars": sv(tmp, **kw), "env": setup_fakes(tmp)}
+
+
+def test_main_finds_the_enroll_role_beside_itself_with_only_the_core_on_the_roles_path(tmp_path):
+    """A site's ansible.cfg names ansible/roles; this role is reached by its path."""
+    kw = case(tmp_path)
+    env = {**kw["env"], "ANSIBLE_ROLES_PATH": str(ROOT / "ansible" / "roles")}
+    r = run_role(tmp_path, ROLE, "main", kw["extra_vars"], env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def _first_main_renders_the_sensor_and_a_second_run_changes_nothing(tmp_path):
@@ -173,6 +184,12 @@ def test_main_writes_the_rotation_rule_and_starts_nothing(first):
         {"eve_types": ["alert", "nonsense"]},
         {"rule_sources": ["et open"]},
         {"max_drop_ratio": 0},
+        {"criteria_stopped_minutes": 4},
+        {"criteria_drop_minutes": 5, "stats_interval": 200, "eve_max_age_seconds": 600},
+        {"criteria_min_packets": -1},
+        {"criteria_user": "Bad User"},
+        {"criteria_config_dir": "relative"},
+        {"criteria_max_rules_failed": -1},
         {"eve_max_age_seconds": 30, "stats_interval": 60},
         {"package_version": "latest*"},
         {"log_dir": "relative/dir"},
@@ -374,3 +391,24 @@ def test_health_judges_the_age_of_the_ruleset(tmp_path, age_hours, healthy):
     extra = sv(tmp_path, rules_update=True)
     r = run_role(tmp_path, ROLE, "health", extra, env=setup_fakes(tmp_path))
     assert (r.returncode == 0) is healthy, r.stdout + r.stderr
+
+
+def test_check_mode_goes_through_on_an_install_without_the_criteria(tmp_path):
+    prepare(tmp_path)
+    first = run_role(tmp_path, ROLE, "main", sv(tmp_path), env=setup_fakes(tmp_path))
+    assert first.returncode == 0, first.stdout + first.stderr
+    wanted = sv(tmp_path, criteria_manage_account=True, criteria_user="hnx-no-such-group")
+    shutil.rmtree(wanted[P + "criteria_config_dir"])
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path), check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_no_unit_has_the_host_write_where_a_container_can_plant_a_link(tmp_path):
+    prepare(tmp_path)
+    wanted = sv(tmp_path, rules_update=True, textfile_dir=str(tmp_path / "textfile"))
+    r = run_role(tmp_path, ROLE, "main", wanted, env=setup_fakes(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    units = list((tmp_path / "units").glob("*.service"))
+    assert len(units) == 2
+    for unit in units:
+        assert host_writes_into_mounts(unit.read_text(), "docker")[1] == [], unit

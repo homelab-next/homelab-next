@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # The unit, and what changed decides how the running controller is moved onto it: a new binary,
-# unit, configuration, home, catalog or events token restarts it (which ends the running jobs, the
-# controller cancelling them itself); a changed token file is SIGHUP (systemctl reload); a changed
-# profile set is POST /admin/reload-profiles. Nothing restarts a controller that is converged. A
-# controller stopped for a migration (migrate.yml) is started, not restarted.
+# unit, configuration, home, catalog, key or events token leaves a restart owed, which ends the
+# running jobs, the controller cancelling them itself; a changed token file is SIGHUP (systemctl
+# reload); a changed profile set is POST /admin/reload-profiles. Each stays owed (a mark) until it has
+# succeeded. Nothing restarts a controller that is converged. A controller stopped for a migration
+# (migrate.yml) is started, not restarted.
 - name: Write the unit
   ansible.builtin.template:
     src: orchestration.service.j2
@@ -13,11 +14,27 @@
     mode: "0644"
   register: orchestration_unit_file
 
+- name: Mark a restart as owed
+  ansible.builtin.include_tasks: mark_owed.yml
+  vars:
+    orchestration_owed_file: "{{ orchestration_restart_owed_file }}"
+  when: orchestration_unit_file is changed
+
+- name: Look for what the running controller is still owed
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: orchestration_owed
+  loop:
+    - "{{ orchestration_restart_owed_file }}"
+    - "{{ orchestration_reload_owed_file }}"
+    - "{{ orchestration_profiles_owed_file }}"
+
+# also with a restart owed from before: that run may have stopped between the unit and this
 - name: Reload systemd when the unit changed
   ansible.builtin.command:
     argv: ["{{ orchestration_systemctl_cli }}", daemon-reload]
   changed_when: true
-  when: orchestration_unit_file is changed and orchestration_start | bool
+  when: orchestration_start | bool and (orchestration_unit_file is changed or orchestration_owed.results[0].stat.exists)
 
 - name: Ask whether the unit is enabled
   ansible.builtin.command:
@@ -44,23 +61,16 @@
   when: orchestration_start | bool
 
 - name: Decide how the running controller moves onto what was written
-  no_log: true  # names the run key settings (RL011); no key is in it
   ansible.builtin.set_fact:
     orchestration_do_start: "{{ orchestration_start | bool and (orchestration_active.stdout | trim != 'active' or orchestration_migrated | default(false) | bool) }}"
     orchestration_do_restart: >-
       {{ orchestration_start | bool and orchestration_active.stdout | trim == 'active'
          and not orchestration_migrated | default(false) | bool
-         and (orchestration_unit_file is changed or orchestration_current_link is changed
-              or orchestration_config_file is changed or orchestration_catalog_file | default({}) is changed
-              or orchestration_events_env | default({}) is changed
-              or orchestration_run_token_files | default({}) is changed
-              or orchestration_broker_run_token_files | default({}) is changed
-              or orchestration_run_usage_file | default({}) is changed
-              or orchestration_home_files | default({}) is changed) }}
+         and orchestration_owed.results[0].stat.exists }}
     orchestration_do_reload: >-
       {{ orchestration_start | bool and orchestration_active.stdout | trim == 'active'
          and not orchestration_migrated | default(false) | bool
-         and orchestration_digests_file is changed }}
+         and orchestration_owed.results[1].stat.exists }}
 
 - name: Start the controller
   ansible.builtin.command:
@@ -84,6 +94,16 @@
   ansible.builtin.include_tasks: healthz.yml
   when: orchestration_start | bool and not ansible_check_mode
 
+# a start or restart read everything; without one, the SIGHUP above was the digests' turn
+- name: The controller answers, so no restart and no reload of the digests is owed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ orchestration_restart_owed_file }}"
+    - "{{ orchestration_reload_owed_file }}"
+  when: orchestration_start | bool and not ansible_check_mode
+
 - name: Reload the profiles through the admin route (a converged set is not touched)
   ansible.builtin.uri:
     url: "{{ orchestration_base_url }}/admin/reload-profiles"
@@ -95,8 +115,14 @@
   changed_when: true
   no_log: true
   when: >-
-    orchestration_start | bool and not ansible_check_mode and orchestration_profiles_changed | bool
+    orchestration_start | bool and not ansible_check_mode and orchestration_owed.results[2].stat.exists
     and not (orchestration_do_start | bool or orchestration_do_restart | bool)
+
+- name: The controller has read the profile set, so no reload of it is owed
+  ansible.builtin.file:
+    path: "{{ orchestration_profiles_owed_file }}"
+    state: absent
+  when: orchestration_start | bool and not ansible_check_mode
 
 # The verdict notifier's timer, when the site names one: enabled only after its own dry pass reads a verdict (LL-707).
 - name: Enable the verdict notifier's timer once the newest finished run's answer parses

@@ -66,6 +66,9 @@ def _invocation(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False,
         # read the remote command lines Ansible prints, which a piped module does not have
         ANSIBLE_PIPELINING="False" if verbose else "True",
     )
+    if not (ANSIBLE / "roles" / role).is_dir():  # a module's role: its folder joins the roles path
+        where = [p.parent for p in ROOT.glob(f"modules/*/roles/{role}")]
+        run_env["ANSIBLE_ROLES_PATH"] = os.pathsep.join(map(str, [ANSIBLE / "roles", *where]))
     run_env.update(env or {})  # after the defaults: a test may set its own pipelining
     cmd = ["ansible-playbook", "-i", "localhost,", "-e", f"@{ev}", str(pb)]
     if verbose:
@@ -79,6 +82,15 @@ def run_role(tmp_path, role, tasks_from, extra_vars, env=None, verbose=False, ch
     """One hook of ``role`` on localhost (``check``: in ``--check`` mode)."""
     cmd, run_env = _invocation(tmp_path, role, tasks_from, extra_vars, env, verbose, check)
     return subprocess.run(cmd, capture_output=True, text=True, env=run_env, cwd=tmp_path)
+
+
+def tree(root) -> dict:
+    """Every file and directory under ``root`` with its mode and content: equal before and after a
+    run that changed nothing."""
+    return {
+        str(p.relative_to(root)): (p.lstat().st_mode, p.read_bytes() if p.is_file() else None)
+        for p in sorted(root.rglob("*"))
+    }
 
 
 def first_run(case):
@@ -349,3 +361,59 @@ def _run_case_chunk(tmp_path, tag, role, tasks_from, base_vars, overrides, env):
     return [
         (c["failed"], c["msg"]) for c in json.loads((tmp_path / f"cases{tag}.json").read_text())
     ]
+
+
+def role_module(role, name):
+    """One role-local module, imported for direct calls, with the repo's module_utils."""
+    import importlib.util
+
+    import pytest
+
+    pytest.importorskip("ansible.module_utils.basic")
+
+    def load(spec_name, path):
+        spec = importlib.util.spec_from_file_location(spec_name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    load(
+        "ansible.module_utils.hnx_access",
+        ANSIBLE / "roles" / "access_reads" / "module_utils" / "hnx_access.py",
+    )
+    return load(f"hnx_test_{name}", ANSIBLE / "roles" / role / "library" / f"{name}.py")
+
+
+def bare_site_config(tmp_path) -> dict:
+    """The environment of a site whose ansible.cfg names ``roles_path`` and nothing else."""
+    cfg = tmp_path / "bare.cfg"
+    cfg.write_text(f"[defaults]\nroles_path = {ANSIBLE / 'roles'}\n")
+    return {"ANSIBLE_CONFIG": str(cfg)}
+
+
+def host_writes_into_mounts(unit_text: str, engine: str) -> tuple[list[str], list[str]]:
+    """``(mounted, offending)`` of one unit: the host folders its container mounts writable, and the lines by which the
+    host (not the engine) names a path below one of them.  A container can plant a link there that root then follows."""
+    text = unit_text.replace("\\\n", " ").replace("%S", "/var/lib")
+    mounted = [
+        m.group(1)
+        for m in re.finditer(r"(?:^|\s)(?:-v|--volume)[ =](/[^:\s]*):[^:\s]+(?::([\w,]+))?", text)
+        if "ro" not in (m.group(2) or "").split(",")
+    ]
+    offending = []
+    for line in text.splitlines():
+        key, eq, value = line.partition("=")
+        if not eq or line.startswith("#"):
+            continue
+        if key.startswith("Exec"):
+            if value.lstrip("-@+!:").split()[0] == engine:
+                continue
+        elif key in ("StateDirectory", "LogsDirectory"):
+            base = "/var/lib" if key == "StateDirectory" else "/var/log"
+            value = " ".join(f"{base}/{v}" for v in value.split())
+        elif key not in ("WorkingDirectory", "StandardOutput", "StandardError", "ReadWritePaths"):
+            continue
+        if any(re.search(re.escape(path) + r"(?![\w.-])", value) for path in mounted):
+            offending.append(line)
+    return mounted, offending

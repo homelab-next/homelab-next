@@ -23,18 +23,43 @@ rc=0
 rm -rf "$STATE/images" && mkdir -p "$STATE/images"
 
 # The machine is in use while it is read: a file or folder that vanishes or changes under the scanner ends the
-# whole scan.  Such an error, and no other, is worth another try.
+# whole scan.  Such an error, and no other, is worth another try.  A path an error names as missing vanished
+# only if the nearest folder above it that is still there has changed since the scan began (its change time: a
+# program that restores a folder sets the modification time back): else it was never there, which another try
+# cannot mend.  Paths the settings name are not looked for before the scan: a directory to skip may be absent
+# from a machine.
+named_missing() {  # the paths of the "no such file or directory" lines, spaces in a name included
+  grep 'no such file or directory' "$1" | while IFS= read -r line; do
+    path=$(printf '%s\n' "$line" |
+      sed -nE 's#^(.*[[:space:]])?(open|stat|lstat|readlink|exec) (.*/.*): no such file or directory.*$#\3#p')
+    if [ -n "$path" ]; then printf '%s\n' "$path"
+    else printf '%s\n' "$line" | grep -oE '[^[:space:]:"]*/[^[:space:]:"]+' || true; fi
+  done
+}
+
 changed_while_read() {
   # the walk's error also wraps the scanner's own time limit and a failing disk: another try would not help
   grep -qE 'context deadline exceeded|input/output error' "$1" && return 1
   grep -qE 'walk dir error: unknown error with |unable to filter filesystem' "$1" && return 0
-  grep 'no such file or directory' "$1" | grep -oE '/[^[:space:]:"]+' |
-    while read -r path; do [ -e "$path" ] || echo gone; done | grep -q gone
+  # the scanner names a path of the walk from /, without the leading slash
+  named_missing "$1" |
+    while IFS= read -r path; do
+      path="/${path#/}"
+      [ -e "$path" ] && continue
+      above=$(dirname "$path")
+      while [ ! -e "$above" ]; do above=$(dirname "$above"); done
+      if [ "$(stat -c %Z "$above")" -lt "$began" ]; then
+        echo "trivy-scan: $path was not there when the scan began: look for the setting that names it" >&2
+      else
+        echo gone
+      fi
+    done | grep -q gone
 }
 
 # One scan of the machine's own file system, tried at most three times.  The scanner's error lines go to the
 # journal, the last of them and each cut short.
 scan_machine() {
+  began=$(date +%s)
   for attempt in 1 2 3; do
     code=0
     {{ trivy_cli | quote }} rootfs "$@" --skip-dirs {{ trivy_skip_dirs | join(',') | quote }} / 2> "$STATE/scan.err" || code=$?

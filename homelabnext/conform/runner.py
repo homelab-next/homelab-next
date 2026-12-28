@@ -389,11 +389,10 @@ def mutation_runs(capability: str, root: str | Path | None = None) -> list[Mutan
     out: list[MutantRun] = []
     specs = {s.id: s for s in suite.specs}
     newest = suite_ceiling(suite)
-    major = parse(newest)[0]
-    live = [v for v in live_versions(capability, root) if parse(v)[0] == major] or [newest]
+    live = live_versions(capability, root) or [newest]  # of every major still held
     for name, m in mod.MUTANTS.items():
         spec = specs.get(m.fails)
-        # at every live minor the check runs at: a check weakened at an older one is caught too
+        # at every version held that runs the check: one weakened at an older one is caught too
         at = [v for v in live if spec is None or spec.live_at(v)] or [newest]
         failed, caught_at = [], None
         for version in at:

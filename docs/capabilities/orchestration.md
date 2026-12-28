@@ -666,8 +666,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   `failed` and `budget_killed` are `failed`, `cancelled` is `cancelled`; `result` is
   the answer decoded from `response_body`, `error` is `local_failed_reason`.  A controller
   that does not report `attempts` gets the number of executions the handler host saw for the
-  run.  The timeout is at least `wait_floor` seconds (0 for the in-repository target: the
-  controller admits on a one-second tick, and a floor would turn a read into a wait).
+  run.  Without a timeout it waits up to `SETTLE_S`.  The timeout is at least `wait_floor`
+  seconds (0 for the in-repository target: the controller admits on a one-second tick, and a
+  floor would turn a read into a wait).
 * `cancel` -> `POST /jobs/{id}/cancel`; `409` (a run that may no longer be cancelled) reads
   the run back unchanged, which is the contract for a finished run.
 * `capacity` (feature `admission`) -> `GET /admin/backend-inflight`: `in_flight` summed
@@ -749,8 +750,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   `failed` and `budget_killed` are `failed`, `cancelled` is `cancelled`; `result` is
   the answer decoded from `response_body`, `error` is `local_failed_reason`.  A controller
   that does not report `attempts` gets the number of executions the handler host saw for the
-  run.  The timeout is at least `wait_floor` seconds (0 for the in-repository target: the
-  controller admits on a one-second tick, and a floor would turn a read into a wait).
+  run.  Without a timeout it waits up to `SETTLE_S`.  The timeout is at least `wait_floor`
+  seconds (0 for the in-repository target: the controller admits on a one-second tick, and a
+  floor would turn a read into a wait).
 * `cancel` -> `POST /jobs/{id}/cancel`; `409` (a run that may no longer be cancelled) reads
   the run back unchanged, which is the contract for a finished run.
 * `capacity` (feature `admission`) -> `GET /admin/backend-inflight`: `in_flight` summed
@@ -838,7 +840,7 @@ Provided by (`examples/services.yml`):
        - portable
    ```
 
-   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved. The product adapters also refuse to export without `export_ceiling: red` in the target.
 
 4. **Prove it:**
 

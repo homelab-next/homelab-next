@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
@@ -168,13 +169,17 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 			out[k] = nil
 		}
 		out["estimated_cost_usd"], out["cost_usd"] = nil, nil
+		// the last session's entries alone are kept, so the count of those left out is too low
+		out[runner.UsageToolEntriesLowerBound] = true
 		out[summedUsageKey] = true
 		return out, true
 	}
 	paths = append(paths, more...)
 	sums := map[string]float64{}
 	unknown := map[string]bool{}
-	var cost float64
+	var cost, dropped float64
+	var lowerBound bool
+	var entries []any
 	costUnknown, found := false, false
 	for _, p := range paths {
 		u, ok := readUsageFile(p)
@@ -182,6 +187,15 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 			continue
 		}
 		found = true
+		if _, lower := leftOut(u); lower {
+			lowerBound = true
+		}
+		if list, ok := u[runner.UsageToolEntries].([]any); ok {
+			keep := min(len(list), runner.MaxToolEntries-len(entries))
+			entries = append(entries, list[:keep]...)
+			n, _ := leftOut(u)
+			dropped += n + float64(len(list)-keep)
+		}
 		for _, k := range additiveCounters {
 			v, ok := usageCount(u, k)
 			if !ok || (k == "cache_read_tokens" && v == 0 && cacheReadZeroUntrusted(u)) {
@@ -214,6 +228,15 @@ func sumRunUsage(dir, runID string, last map[string]any) (map[string]any, bool) 
 		out["estimated_cost_usd"], out["cost_usd"] = nil, nil
 	} else {
 		out["estimated_cost_usd"], out["cost_usd"] = cost, cost
+	}
+	delete(out, runner.UsageToolEntries)
+	delete(out, runner.UsageToolEntriesLeftOut)
+	delete(out, runner.UsageToolEntriesLowerBound)
+	if len(entries) > 0 {
+		out[runner.UsageToolEntries], out[runner.UsageToolEntriesLeftOut] = entries, dropped
+	}
+	if lowerBound {
+		out[runner.UsageToolEntriesLowerBound] = true
 	}
 	out[summedUsageKey] = true
 	return out, true

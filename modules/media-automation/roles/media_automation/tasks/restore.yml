@@ -109,6 +109,53 @@
           ansible.builtin.command:
             argv: [docker, compose, -f, "{{ media_automation_dir }}/docker-compose.yml", stop]
           changed_when: true
+        # an export made before the database was mounted holds none; without one the first visitor of
+        # the web interface creates the administrator. Before the swap, so that a stop here leaves
+        # the live config in place
+        - name: Look for a transcode database in the staged and in the live config
+          ansible.builtin.command:
+            argv: [find, "{{ media_automation_data_root }}/{{ item }}/tdarr/server", -type, f, -print, -quit]
+          loop: [config.restoring, config]
+          register: media_automation_tdarr_databases
+          changed_when: false
+          failed_when: false
+          when: media_automation_tdarr_enabled | bool
+        - name: Keep the live transcode database when the export holds none
+          when:
+            - media_automation_tdarr_enabled | bool
+            - media_automation_tdarr_databases.results[0].stdout | default('') | length == 0
+            - media_automation_tdarr_databases.results[1].stdout | default('') | length > 0
+          block:
+            - name: Create its directory
+              ansible.builtin.file:
+                path: "{{ media_automation_data_root }}/config.restoring/{{ item }}"
+                state: directory
+                owner: "{{ media_automation_uid | int }}"
+                group: "{{ media_automation_gid | int }}"
+                mode: "0700"
+              loop: [tdarr, tdarr/server]
+            - name: Copy it over
+              ansible.builtin.command:
+                argv: [cp, -a, "{{ media_automation_data_root }}/config/tdarr/server/.", "{{ media_automation_data_root }}/config.restoring/tdarr/server/"]
+              changed_when: true
+        # switched off, the transcode server's folder is not the restore's business: the live one goes on
+        # as it is (the staged config is a fresh extraction of the archive, which stays as it was)
+        - name: Look for the folder of a switched-off transcode server
+          ansible.builtin.stat:
+            path: "{{ media_automation_data_root }}/config/tdarr"
+          register: media_automation_tdarr_left
+          when: not (media_automation_tdarr_enabled | bool)
+        - name: Keep that folder as it is
+          when: media_automation_tdarr_left.stat.exists | default(false)
+          block:
+            - name: Drop the export's version of it
+              ansible.builtin.file:
+                path: "{{ media_automation_data_root }}/config.restoring/tdarr"
+                state: absent
+            - name: Copy the live one over
+              ansible.builtin.command:
+                argv: [cp, -a, "{{ media_automation_data_root }}/config/tdarr", "{{ media_automation_data_root }}/config.restoring/tdarr"]
+              changed_when: true
         - name: Move the live config aside (never deleted)
           ansible.builtin.command:
             argv: [mv, "{{ media_automation_data_root }}/config", "{{ media_automation_data_root }}/config.before-restore"]

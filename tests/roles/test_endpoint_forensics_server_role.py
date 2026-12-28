@@ -22,6 +22,7 @@ import os
 import pwd
 import shutil
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,7 @@ from tests.modules.endpoint_forensics_module import (
     ref,
     server_defaults,
 )
-from tests.modules.endpoint_forensics_script import catalog_doc, catalog_names
+from tests.modules.endpoint_forensics_script import catalog_doc, catalog_names, load
 from tests.roles.endpoint_forensics_docker import body
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -162,7 +163,7 @@ def test_main_renders_the_guarded_server_with_the_credential_only_in_the_env_fil
     assert f"{MID.upper()}_INITIAL_ADMIN_PASSWORD='{PASSWORD}'" in secrets.read_text()
     assert oct(secrets.stat().st_mode & 0o777) == "0o600"
     for sub, mode in (("etc", "0o700"), ("datastore", "0o700"), ("results/hunts", "0o2750"),
-                      ("client", "0o750"), ("state", "0o700"), ("custom_artifacts", "0o755")):  # fmt: skip
+                      ("client", "0o750"), ("state", "0o700"), ("state/marks", "0o2750"), ("custom_artifacts", "0o755")):  # fmt: skip
         assert oct((tmp_path / "data" / sub).stat().st_mode & 0o7777) == mode, sub
     art = tmp_path / "data" / "custom_artifacts"
     assert [p.name for p in art.iterdir()] == [
@@ -491,3 +492,111 @@ def test_upgrade_accepts_only_a_pinned_bump_of_the_same_repository(tmp_path, tar
     v = sv(tmp_path, **{f"{SP}target_image": target})
     r = run(tmp_path, "upgrade", v, env)
     assert (r.returncode == 0) == ok, r.stdout + r.stderr
+
+
+# --- the lake sender -----------------------------------------------------------------------------
+
+LAKE_PASSWORD = "lake-password-fake"
+SENDER_ENV = {env_for(ref("lake-password")): LAKE_PASSWORD}
+LAKE_UNIT = f"hnx-{MID}-server-lake"
+
+
+def lake_vars(tmp_path: Path, env: dict, on: bool) -> dict:
+    registry = tmp_path / "registry.yml"
+    row = {"host": "query.example.com", "port": 443, "scheme": "https"}
+    # the query engine alone: the sender has no use for a catalog
+    registry.write_text(yaml.safe_dump({"services": {"lake-query": row}}))
+    v = sv(
+        tmp_path,
+        **{
+            f"{SP}systemctl_cli": env["SYSTEMCTL"],
+            f"{SP}lake_script": str(tmp_path / "libexec" / "sender"),
+            f"{SP}lake_config_dir": str(tmp_path / "lake-etc"),
+            f"{SP}lake_manage_accounts": False,
+            f"{SP}lake_account": USER,
+        },
+    )
+    if on:
+        v |= {
+            f"{SP}lake_enabled": True,
+            f"{SP}lake_domain": "example.com",
+            f"{SP}lake_python": sys.executable,
+            "hnx_registry_file": str(registry),
+        }
+    return v
+
+
+def installed(tmp_path: Path) -> dict:
+    """Every file the role put on the host: path -> (mode, content)."""
+    return {
+        str(p.relative_to(tmp_path)): (stat.S_IMODE(p.stat().st_mode), p.read_bytes())
+        for top in ("units", "etc", "data", "libexec", "lake-etc")
+        for p in sorted((tmp_path / top).rglob("*"))
+        if p.is_file()
+    }
+
+
+def test_the_lake_sender_is_off_unless_switched_on_and_goes_again(tmp_path, monkeypatch):
+    env = tools(tmp_path)
+    mark = tmp_path / "data" / "state" / "marks" / "H.OLD.json"
+    mark.parent.mkdir(parents=True)
+    mark.write_text("{}")
+    mark.chmod(0o600)  # as the cycle wrote it before
+    status = tmp_path / "data" / "lake" / "status.json"
+
+    # off: no lake secret is there to be asked for, and the status file is all that is new
+    off = run(tmp_path, "main", lake_vars(tmp_path, env, False), env)
+    assert off.returncode == 0, off.stdout + off.stderr
+    assert json.loads(status.read_text()) == {"enabled": False}
+    assert stat.S_IMODE(mark.stat().st_mode) == 0o640
+    before = installed(tmp_path)
+    assert [p for p in before if "lake" in p or "sender" in p] == ["data/lake/status.json"]
+    assert "lake" not in (tmp_path / "sc.log").read_text()
+
+    v = lake_vars(tmp_path, env, True)
+    on = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **SENDER_ENV, **env})
+    assert on.returncode == 0, on.stdout + on.stderr
+    assert LAKE_PASSWORD not in on.stdout
+    assert json.loads(status.read_text()) == {"enabled": True}  # no longer says it is off
+    holding = [
+        p for p, (_, body_) in installed(tmp_path).items() if LAKE_PASSWORD.encode() in body_
+    ]
+    assert holding == ["lake-etc/credentials.env"]
+    assert installed(tmp_path)["lake-etc/credentials.env"][0] == 0o600
+    unit = (tmp_path / "units" / f"{LAKE_UNIT}.service").read_text()
+    data = tmp_path / "data"
+    assert f"User={USER}" in unit and f"SupplementaryGroups={GROUP}" in unit
+    assert f"BindReadOnlyPaths={data}/state/marks:/run/" in unit
+    assert f"BindPaths={data}/lake:/run/" in unit and f"{data}/state:" not in unit
+    assert "NoNewPrivileges=yes" in unit and "ProtectSystem=strict" in unit
+    assert (
+        "OnCalendar=*-*-* *:02/15:00 UTC" in (tmp_path / "units" / f"{LAKE_UNIT}.timer").read_text()
+    )
+    assert f"enable --now {LAKE_UNIT}.timer" in (tmp_path / "sc.log").read_text()
+    # the settings are the ones the sender reads: it runs on them, with nothing to send
+    for line in (tmp_path / "lake-etc" / "settings.env").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, _, value = line.partition("=")
+            monkeypatch.setenv(name, value.replace(f"/run/hnx-{MID}-lake", str(tmp_path / "run")))
+    (tmp_path / "run" / "results").mkdir(parents=True)
+    copy = tmp_path / "run" / "sender.py"  # the installed bytes, under a name that imports
+    shutil.copy(tmp_path / "libexec" / "sender", copy)
+    sender = load("role_sender", copy)
+    assert sender.main(["run"]) == 0
+    monkeypatch.undo()  # the settings are the unit's, not the next play's
+    again = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **SENDER_ENV, **env})
+    assert again.returncode == 0 and "changed=0" in again.stdout, again.stdout
+
+    (data / "lake" / "item.key").write_bytes(bytes(32))  # as a run that masked something left it
+    gone = run(tmp_path, "main", lake_vars(tmp_path, env, False), env)
+    assert gone.returncode == 0, gone.stdout + gone.stderr
+    assert installed(tmp_path) == before and not (tmp_path / "lake-etc").exists()
+    said = (tmp_path / "sc.log").read_text()
+    assert f"disable --now {LAKE_UNIT}.timer" in said and f"stop {LAKE_UNIT}.service" in said
+
+
+def test_the_switch_is_refused_while_the_results_group_is_root(tmp_path):
+    env = tools(tmp_path)
+    v = lake_vars(tmp_path, env, True) | {f"{SP}results_group": "root"}
+    r = run_role(tmp_path, ROLE, "main", v, env={**SECRETS, **SENDER_ENV, **env})
+    assert r.returncode != 0 and "results_group other than root" in r.stdout

@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# `tasks_from: remove`: takes away what the role made and nothing else. An account it did not make
+# (no marker) is left alone. Make sure another way in works first.
+- name: Look for the record of what the role made
+  ansible.builtin.stat:
+    path: "{{ break_glass_account_state_dir }}/account.json"
+  register: break_glass_account_marker
+
+- name: Take the account away
+  when: break_glass_account_marker.stat.exists
+  block:
+    - name: Read the record
+      ansible.builtin.slurp:
+        src: "{{ break_glass_account_state_dir }}/account.json"
+      register: break_glass_account_record
+    - name: Refuse a record that is for another account
+      ansible.builtin.assert:
+        that: (break_glass_account_record.content | b64decode | from_json).name == break_glass_account_name
+        fail_msg: "break_glass_account: the role made another account here; set break_glass_account_name to it"
+    - name: Take its sudo rule away
+      ansible.builtin.include_role:
+        name: scoped_sudo
+        tasks_from: install
+      vars:
+        scoped_sudo_install_dest: "{{ break_glass_account_sudoers_dropin }}"
+        scoped_sudo_install_state: absent
+        scoped_sudo_install_content: ""
+        scoped_sudo_sudoers_file: "{{ break_glass_account_sudoers_file }}"
+        scoped_sudo_visudo_cli: "{{ break_glass_account_visudo_cli }}"
+        scoped_sudo_owner_uid: "{{ break_glass_account_owner_uid }}"
+        scoped_sudo_owner_gid: "{{ break_glass_account_owner_gid }}"
+    - name: Remove its key
+      ansible.builtin.file:
+        path: "{{ break_glass_account_home_dir }}/{{ break_glass_account_name }}/.ssh/authorized_keys"
+        state: absent
+    - name: Remove the account (files in its home stay)
+      ansible.builtin.user:
+        name: "{{ break_glass_account_name }}"
+        state: absent
+        remove: false
+    - name: Remove the empty directories
+      ansible.builtin.command:
+        argv: [rmdir, "{{ break_glass_account_home_dir }}/{{ break_glass_account_name }}{{ item }}"]
+        removes: "{{ break_glass_account_home_dir }}/{{ break_glass_account_name }}{{ item }}"
+      loop: [/.ssh, ""]
+      register: break_glass_account_rmdir
+      changed_when: break_glass_account_rmdir.rc == 0
+      failed_when: false
+    - name: Forget the record
+      ansible.builtin.file:
+        path: "{{ break_glass_account_state_dir }}/account.json"
+        state: absent

@@ -384,12 +384,33 @@ class FakeLab:
                     "snapshots": [],
                 }
             return [], [], {"updateType": "CREATE TABLE"}
+        if m := re.match(r'SHOW COLUMNS FROM "\w+"\."(\w+)"\."(\w+)"\Z', sql):
+            return self._columns(*m.groups())
         if sql.count("?") != len(args):
             raise _TrinoFail("Incorrect number of parameters", "INVALID_PARAMETER_USAGE")
         ins = _parse_insert(sql) or _parse_guarded_insert(sql)
         if ins:
             return self._insert(*ins, args, qid)
         return self._select(ns, sql, args)
+
+    def _columns(self, ns, t):
+        """``SHOW COLUMNS``: each column's name and type, as the engine words them."""
+
+        def text(c):
+            if c.type == "struct":
+                return "row(" + ", ".join(f'"{f.name}" {text(f)}' for f in c.fields) + ")"
+            if c.type.startswith("list<"):
+                return f"array({text(Column(c.name, c.type[5:-1]))})"
+            if c.type == "timestamp":
+                return "timestamp(6) with time zone"
+            return _sig(c.type)["rawType"]
+
+        self._lake(ns)
+        if (ns, t) not in self.tables:
+            self._select(ns, f"SELECT 1 FROM {t}", [])  # raises the engine's "no such table"
+        names = ("Column", "Type", "Extra", "Comment")
+        columns = [{"name": n, "typeSignature": _sig("string")} for n in names]
+        return columns, [[c.name, text(c), "", ""] for c in self.schemas[t].columns], None
 
     def _insert(self, ns, t, cols, guarded, bounded, args, qid):
         schema = self.schemas[t]

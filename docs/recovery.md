@@ -51,6 +51,15 @@ The secret store starts sealed. It does not unseal itself, by design.
 
 Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
 
+**In lab-in-a-box.** The default lab runs the store in dev mode, unsealed from the start.
+`compose/lab-in-a-box/smoke.sh --server-secrets` runs it in server mode (`server-secrets.yml`):
+`server_secrets.py` initialises it with 3 throw-away shares at a threshold of 2, checks that one
+share leaves it sealed, and revokes the initial root token. The nightly cold-start and power-cut
+runs use it, so the restart has to unseal before the next tier starts and read back what was
+written. The shares stay in that process's memory, so a lab left up with `--keep` cannot be
+unsealed after a restart: remove its volume. It does not test a root token from the shares or a
+snapshot restore; the rehearsals in `tests/roles/` do.
+
 ## When the power fails: the UPS plan
 
 Each host a UPS feeds shuts itself down, in an order made from the site's `power` section and
@@ -376,6 +385,18 @@ that green except giving each its own application name.
 capability's suite on it. Only the lab-in-a-box runs one so far (`smoke.sh --service-drill`); no
 real host does. Its record is `services.<row>.service` in the drill records, judged as
 `service:<row>`. The drill's target file comes from the row's conformance target:
+
+A drill restores with the image digest the dump's manifest says wrote it. Given the current pins
+that differ, it then restores again with those (`rto` and `duration` are of the first restore).
+Two outcomes are neither a plain pass nor a plain failure (`outcome` in the record):
+
+- `not-proven`: the manifest records no digest (the export runner records one for database engine
+  jobs only, so a file or SQLite job is always this). It is not counted as a pass or as a failed
+  restore: the status source and `drills check` warn, and a row with no earlier pass stays failed
+  as never verified.
+- `image-gone`: an image the restore needs can no longer be pulled. The drill fails.
+
+The lab-in-a-box dumps from the running stack, so its writing and current pins are one.
 
 ```sh
 hnx recovery drills target --registry services.yml --site site.yml --row NAME --target FILE \

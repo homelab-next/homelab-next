@@ -5,9 +5,9 @@
 #   kind: tool
 #   purpose: Report the version pins dependabot cannot parse against their upstream's newest release past the 14-day cooldown.
 #   owner: maintainers
-#   trigger: [ci:pin-freshness/report, manual]
+#   trigger: [ci:pin-freshness/report, manual, script:end-of-life]
 #   inputs: the tree (role defaults, the public modules' role defaults, workflow env, the Terraform provider block, the Makefile); upstream release lists over HTTPS (report only)
-#   outputs: inventory - the pins found, as JSON; report - a Markdown report for the tracking issue
+#   outputs: inventory - the pins found, as JSON; report - a Markdown report for the tracking issue, and with --json the same as data
 #   exit:
 #     "0": inventory listed, or report written (pins that are behind are reported, never a failure)
 #     "1": inventory --check found a pin with no upstream source, or a source with no pin
@@ -15,7 +15,7 @@
 """Which pins are behind upstream, for the ones dependabot cannot see.
 
     python tools/pin_freshness.py inventory [--check]
-    python tools/pin_freshness.py report [--out FILE] [--cooldown-days 14] [--now ISO]
+    python tools/pin_freshness.py report [--out FILE] [--json FILE] [--cooldown-days 14] [--now ISO]
 
 Dependabot updates actions, the hashed constraints, compose images, Dockerfiles and pre-commit
 hooks.  It cannot parse these, so they drift unseen:
@@ -35,7 +35,9 @@ constraints`` (a release younger than 14 days is held back, and listed as such),
 Markdown report: for each pin the newest release on its own line (same major.minor) and the
 newest overall.  Being behind is reported, never an exit status: the scheduled workflow puts the
 report in one tracking issue, and an upstream release never turns a pull request red.  A source
-that cannot be read is reported as not checked.
+that cannot be read is reported as not checked.  ``--json`` also writes the report as data
+(``schemas/platform/pin_freshness.schema.json``: when it was made and one row for each pin), which
+the end-of-life check reads.
 
 The GitHub token (``GH_TOKEN`` or ``GITHUB_TOKEN``) is sent to the GitHub API only.
 """
@@ -1158,6 +1160,30 @@ def render(findings: list[Finding], now: datetime, cooldown: int = COOLDOWN_DAYS
     return "\n".join(out) + "\n"
 
 
+def document(findings: list[Finding], now: datetime) -> dict[str, Any]:
+    """The report as data (``platform/pin_freshness`` 1.0); no upstream error text is carried."""
+
+    def tag(r: Release | None) -> str | None:
+        return r.tag[:128] if r else None
+
+    return {
+        "schema_version": "1.0",
+        "made": f"{now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}",
+        "pins": [
+            {
+                "id": f.pin.id,
+                "path": f.pin.path,
+                "line": f.pin.line,
+                "pinned": f.pin.value,
+                "status": f.status,
+                "newest_on_line": tag(f.line_latest),
+                "newest": tag(f.newest),
+            }
+            for f in sorted(findings, key=lambda f: (f.pin.id, f.pin.path, f.pin.line))
+        ],
+    }
+
+
 # --- command line --------------------------------------------------------------------------
 
 
@@ -1173,6 +1199,7 @@ def main(
     inv.add_argument("--check", action="store_true", help="fail on a pin with no upstream source")
     rep = sub.add_parser("report", help="compare each pin with its upstream (network)")
     rep.add_argument("--out", type=Path, help="write the Markdown here (default: stdout)")
+    rep.add_argument("--json", type=Path, help="also write the report as data here")
     rep.add_argument("--cooldown-days", type=int, default=COOLDOWN_DAYS)
     rep.add_argument("--now", help="ISO 8601 time to judge the cooldown from (default: now)")
     args = ap.parse_args(argv)
@@ -1199,7 +1226,15 @@ def main(
             print(f"pin_freshness: --now is not an ISO 8601 time: {args.now}", file=sys.stderr)
             return 2
     now = now or _utcnow()
-    text = render(build(pins, fetch, now, args.cooldown_days), now, args.cooldown_days)
+    findings = build(pins, fetch, now, args.cooldown_days)
+    text = render(findings, now, args.cooldown_days)
+    if args.json:
+        try:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(document(findings, now), indent=2) + "\n")
+        except OSError as exc:
+            print(f"pin_freshness: cannot write {args.json}: {exc}", file=sys.stderr)
+            return 2
     if args.out:
         try:
             args.out.write_text(text)

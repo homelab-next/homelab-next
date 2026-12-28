@@ -55,6 +55,8 @@ type Store interface {
 	UpdateTelemetry(runID, localBackendUsed string, c store.TokenCounts) error
 	UpdateUsageFields(runID string, u store.UsageFields) error
 	UpdateCallSizing(runID string, c store.CallSizing) error
+	UpdateToolCalls(runID string, reported, refused int, entries string) error
+	ToolEntries(runID string) (string, error)
 	UpdateAcceptance(runID, record string) error
 	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
 	UpdateProfileRevision(runID, revision string) error

@@ -45,6 +45,8 @@ import hashlib
 import json
 import math
 import re
+import selectors
+import socket
 import sys
 import threading
 import time
@@ -218,6 +220,7 @@ class FakeOpenAIServer:
         self._lock = threading.Lock()
         self._httpd = ThreadingHTTPServer((host, port), self._handler())
         self._thread: threading.Thread | None = None
+        self._wake: tuple[socket.socket, socket.socket] | None = None
 
     # -------------------------------------------------------------- lifecycle
     @property
@@ -231,17 +234,30 @@ class FakeOpenAIServer:
         return f"http://{host}:{port}"
 
     def start(self) -> FakeOpenAIServer:
-        self._thread = threading.Thread(
-            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
-        )
+        self._wake = socket.socketpair()
+        self._thread = threading.Thread(target=self._serve, args=(self._wake[0],), daemon=True)
         self._thread.start()
         return self
 
+    def _serve(self, wake: socket.socket) -> None:
+        """Accept until ``wake`` is written to.  Not ``serve_forever``, whose ``shutdown`` waits
+        for the next poll: a suite that stops many fakes spends most of that time waiting."""
+        self._httpd.timeout = 0  # a caller gone again before it was accepted: back to the select
+        with selectors.DefaultSelector() as sel:
+            sel.register(self._httpd, selectors.EVENT_READ)
+            sel.register(wake, selectors.EVENT_READ)
+            while all(key.fileobj is not wake for key, _ in sel.select()):
+                self._httpd.handle_request()
+
     def stop(self) -> None:
-        self._httpd.shutdown()
+        with self._lock:  # of two callers at once only the first stops the thread
+            thread, wake, self._thread, self._wake = self._thread, self._wake, None, None
+        if thread and wake:
+            wake[1].send(b"x")
+            thread.join(timeout=5)
+            for end in wake:
+                end.close()
         self._httpd.server_close()
-        if self._thread:
-            self._thread.join(timeout=5)
 
     def __enter__(self) -> FakeOpenAIServer:
         return self.start()

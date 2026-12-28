@@ -5,7 +5,10 @@ Shaped after what the pinned server (15.4.0) answered when the module was built,
 answers that are not obvious: every reply is ``{"status": "ok"|"error"|"invalid-token", ...}``; a
 sign-in answers a flat ``token``; a new primary zone holds its NS and SOA records (so a zone's
 record count is never zero); adding an identical record is an error (``record already exists``);
-a CNAME cannot share a name with other records; a name with no record is an empty list, not an
+a CNAME cannot share a name with other records; a record set has one ttl, the last one added
+(``AuthZone.AddRecord`` in the server's source); a TXT record of several strings has
+``splitText`` and its ``text`` joins them, and a delete by ``text`` alone does not match it
+(``WebServiceZonesApi.cs`` and ``DnsTXTRecordData.cs``); a name with no record is an empty list, not an
 error; and a zone exports as a zone file (``$ORIGIN``) that imports back to the same records.
 
 Not shaped after it: recursion, zone transfers and the web console; it speaks the API only.
@@ -78,6 +81,7 @@ class FakeDnsAdmin:
     def __init__(self, *, user: str = "admin", password: str = "admin-password-fake"):
         self.user, self.password = user, password
         self.zones: dict[str, list[dict[str, Any]]] = {}
+        self.zone_types: dict[str, str] = {}  # zones that are not Primary
         self.tokens: set[str] = set()
         self.logins = 0
         self.recursion = "AllowOnlyForPrivateNetworks"
@@ -156,7 +160,8 @@ class FakeDnsAdmin:
             self.apps[name] = json.loads(form["config"])
             return 200, {"response": {}, "status": "ok"}, "json"
         if path == "zones/list":
-            zs = [{"name": n, "type": "Primary"} for n in sorted(self.zones)]
+            kinds = self.zone_types
+            zs = [{"name": n, "type": kinds.get(n, "Primary")} for n in sorted(self.zones)]
             return 200, {"response": {"zones": zs}, "status": "ok"}, "json"
         if path == "zones/create":
             if zone in self.zones:
@@ -232,8 +237,13 @@ class FakeDnsAdmin:
                 )
             rec = _rec(domain, rtype, {_FIELD[rtype]: value}, int(form.get("ttl", "3600")))
             have.append(rec)
+            for r in same:
+                if r["type"] == rtype:
+                    r["ttl"] = rec["ttl"]
             return 200, {"response": {"addedRecord": rec}, "status": "ok"}, "json"
         for r in same:  # delete
+            if r["rData"].get("splitText"):  # the server compares the list of strings
+                continue
             if r["type"] == rtype and r["rData"][_FIELD[rtype]].lower() == value.lower():
                 have.remove(r)
                 return 200, {"response": {}, "status": "ok"}, "json"

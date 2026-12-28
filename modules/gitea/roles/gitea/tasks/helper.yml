@@ -11,7 +11,7 @@
           'wait_s': gitea_ready_timeout | int, 'ssh_port': gitea_ssh_port | int,
           'ssh_keys': dict(gitea_ssh_host_key_refs.keys() | list | zip(gitea_ssh_host_key_refs.keys() | map('regex_replace', '^', gitea_dir ~ '/sshkeys/gitea.') | list)),
           'expect_version': gitea_product_version, 'admin_user': gitea_admin_user,
-          'admin_password': (lookup('hnx_secret', gitea_admin_login_ref) if gitea_helper_cmd in ['health', 'signin'] else ''),
+          'admin_password': (lookup('hnx_secret', gitea_admin_login_ref) if gitea_helper_cmd in ['health', 'signin', 'setpassword'] else ''),
           'pull_user': gitea_registry_pull_user,
           'pull_token': (lookup('hnx_secret', gitea_pull_auth_ref) if gitea_registry_pull_user != '' and gitea_helper_cmd == 'health' else '')}
          | combine(gitea_helper_extra | default({})) | to_json }}
@@ -24,7 +24,8 @@
     argv: [python3, -I, -c, "{{ lookup('ansible.builtin.file', 'hnx_gitea.py') }}", "{{ gitea_helper_cmd }}"]
     stdin: "{{ gitea_helper_input }}"
   register: gitea_helper_result
-  changed_when: false
+  # only setpassword changes anything
+  changed_when: gitea_helper_cmd == 'setpassword' and gitea_helper_result.rc == 0
   failed_when: false
   check_mode: false
   no_log: true

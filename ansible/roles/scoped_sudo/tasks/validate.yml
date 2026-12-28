@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The inputs and every refusal, changing nothing.
+- name: Validate the inputs
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Work out the rules and refuse what is unsafe
+  ansible.builtin.include_tasks:
+    file: plan.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Fail on what would give a handler more than its commands
+  ansible.builtin.include_tasks:
+    file: refuse.yml
+    apply:
+      tags: [validate]
+  tags: [validate]

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Names and paths reach useradd, a sudoers file and the file system.
+- name: Validate the account, group and paths
+  ansible.builtin.assert:
+    that:
+      - break_glass_account_name is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - break_glass_account_name != 'root'
+      - break_glass_account_ssh_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - break_glass_account_ssh_group not in ['root', 'sudo', 'wheel', 'admin']
+      - break_glass_account_public_key | length > 0
+      - break_glass_account_password_ref is match('^secret:[A-Za-z0-9][A-Za-z0-9._/-]*\Z')
+      - break_glass_account_shell is match('^/[A-Za-z0-9._/-]+\Z')
+      - not break_glass_account_shell.endswith('nologin') and not break_glass_account_shell.endswith('false')
+      - break_glass_account_home_dir is match('^/[A-Za-z0-9._/-]*[A-Za-z0-9_-]\Z')
+      - break_glass_account_state_dir is match('^/[A-Za-z0-9._/-]+\Z')
+    fail_msg: >-
+      break_glass_account: a plain account name (never root), an ssh group that grants no sudo, a
+      public key, a secret:<name> reference for the password hash, a login shell and absolute paths
+  tags: [validate]

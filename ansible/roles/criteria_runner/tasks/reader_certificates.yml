@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+# The reader account and certificates (ADR-0049 decision 7). A principals line without the forced
+# command would give its certificate a shell, so any line there must carry it, switched or not. With
+# criteria_runner_reader_principal set the standing keys are about to go: sshd must trust an authority
+# and read this principals file, and the file must admit that principal, or nothing is changed.
+- name: Look for the reader's principals file
+  ansible.builtin.stat:
+    path: "{{ criteria_runner_reader_principals_dir }}/{{ criteria_runner_reader_user }}"
+  register: criteria_runner_reader_principals
+
+- name: Read the reader's principals
+  ansible.builtin.slurp:
+    src: "{{ criteria_runner_reader_principals_dir }}/{{ criteria_runner_reader_user }}"
+  register: criteria_runner_reader_principals_text
+  when: criteria_runner_reader_principals.stat.exists
+
+- name: Refuse a principals line that is not bound to the reader command
+  vars:
+    criteria_runner_bound: 'restrict,command="{{ criteria_runner_reader_command }}" '
+    criteria_runner_lines: >-
+      {{ (criteria_runner_reader_principals_text.content | default('') | b64decode).splitlines()
+         | reject('match', '^\s*(#|$)') | list }}
+  ansible.builtin.assert:
+    that:
+      - criteria_runner_lines | reject('match', '^' ~ (criteria_runner_bound | regex_escape) ~ '[a-z_][a-z0-9_.-]*$') | list | length == 0
+      - criteria_runner_reader_principal == '' or (criteria_runner_bound ~ criteria_runner_reader_principal) in criteria_runner_lines
+    fail_msg: >-
+      criteria_runner: {{ criteria_runner_reader_principals_dir }}/{{ criteria_runner_reader_user }} does not
+      bind its principals to the reader command{{ (', or does not list ' ~ criteria_runner_reader_principal)
+      if criteria_runner_reader_principal else '' }}. Set, for ssh_hardening and run it first:
+      ssh_hardening_authorized_principals.{{ criteria_runner_reader_user }} and
+      ssh_hardening_forced_commands.{{ criteria_runner_reader_user }}: "{{ criteria_runner_reader_command }}".
+      Nothing was changed
+
+- name: Ask sshd what it does for the reader account
+  ansible.builtin.command:
+    argv: ["{{ criteria_runner_sshd_cli }}", -T, -C, "user={{ criteria_runner_reader_user }}"]
+  register: criteria_runner_sshd
+  changed_when: false
+  check_mode: false
+  when: criteria_runner_reader_principal | length > 0
+
+- name: Refuse to remove the standing keys while certificates cannot get in
+  ansible.builtin.assert:
+    that:
+      - criteria_runner_sshd.stdout_lines | select('match', '(?i)^trustedusercakeys /') | list | length == 1
+      - >-
+        criteria_runner_sshd.stdout_lines | select('match', '(?i)^authorizedprincipalsfile ')
+        | map('split', ' ', 1) | map('last') | list == [criteria_runner_reader_principals_dir ~ '/%u']
+    fail_msg: >-
+      criteria_runner: sshd here trusts no user certificate authority, or does not read
+      {{ criteria_runner_reader_principals_dir }}/%u, so the hub could not sign in once its key is
+      removed. Run ssh_hardening with ssh_hardening_trusted_user_ca_keys first. Nothing was changed
+  when: criteria_runner_reader_principal | length > 0
+
+# The hub switches first. Whether it has is in this host's journal: the account admits certificates for
+# its listed principals only, so one accepted certificate sign-in is the hub's. Asked only while the
+# reader still has a key line to lose (a journal rotates; a switched host is not asked again).
+- name: Look for the standing keys about to be removed
+  ansible.builtin.slurp:
+    src: "{{ criteria_runner_reader_home }}/.ssh/authorized_keys"
+  register: criteria_runner_reader_keys
+  failed_when: false
+  when: criteria_runner_reader_principal | length > 0
+
+- name: Ask the journal for an accepted certificate sign-in of the reader account
+  ansible.builtin.command:
+    argv:
+      - "{{ criteria_runner_journalctl_cli }}"
+      - --quiet
+      - --no-pager
+      - --identifier=sshd
+      - --identifier=sshd-session
+      - --output=cat
+      # from the first character: sshd also logs "Invalid user <what the client typed>"
+      - "--grep=^Accepted publickey for {{ criteria_runner_reader_user }} from [^ ]+ port [0-9]+ ssh2: [A-Z0-9-]+-CERT "
+      - --lines=1
+      - _UID=0
+  register: criteria_runner_reader_login
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: >-
+    criteria_runner_reader_principal | length > 0
+    and (criteria_runner_reader_keys.content | default('') | b64decode).splitlines()
+    | reject('match', '^\s*(#|$)') | list | length > 0
+
+- name: Refuse to remove the standing keys before the hub has signed in with a certificate
+  ansible.builtin.assert:
+    that:
+      - >-
+        criteria_runner_reader_login.stdout is match('Accepted publickey for ' ~ criteria_runner_reader_user
+        ~ ' from [^ ]+ port [0-9]+ ssh2: [A-Z0-9-]+-CERT ')
+    fail_msg: >-
+      criteria_runner: no certificate sign-in of {{ criteria_runner_reader_user }} is in this host's
+      journal, so the hub has not switched yet (or its sshd logs less than LogLevel INFO). Give the hub's pull entry its principal first, see one
+      pull succeed, then run this again. Nothing was changed
+  when: criteria_runner_reader_login is not skipped

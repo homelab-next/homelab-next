@@ -105,4 +105,4 @@ def test_the_role_passes_the_folder_to_the_hub_only_when_set():
         yaml.safe_load((role / "defaults" / "main.yml").read_text())["status_hub_applies_dir"] == ""
     )
     checks = (role / "tasks" / "validate.yml").read_text()
-    assert "not (status_hub_applies_dir ~ '/').startswith(status_hub_state_dir ~ '/')" in checks
+    assert "Refuse an apply record's folder inside the state folder" in checks

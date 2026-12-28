@@ -13,6 +13,10 @@ a ``measured`` block within ``pass_bar`` and, when the caller hands one in, an e
 version that passed.  Any other question is asked of ``fallback_role`` alone, as is a
 ``small-lora`` one (that serving path is not built).
 
+With a sample directory, a share of the fast role's answers (``sample_audit_pct``) is written down
+for the audit (``homelabnext.decide.samples``).  The fallback role is not asked for it here, and a
+sample that cannot be written changes nothing but a count and one line on stderr.
+
 Every ask is counted in a node-exporter textfile: names and numbers only, never the input.  The
 judged text travels only as the request's ``state`` (fast) or the user message's input (fallback),
 and only an exact label of the question is ever an answer.
@@ -27,16 +31,20 @@ import json
 import os
 import re
 import stat
+import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from homelabnext.registry.models import Transport
 from homelabnext.state.store import atomic_write_text
 
+from . import samples as sample_store
+from .cascade import audit_selected
 from .question_eval import Answer, Clock, make_asker
 from .questions import Question
 
@@ -51,6 +59,8 @@ MAX_DEPTH = 64
 LOCK_WAIT_S = 2.0
 SHARED_MODE = 0o660  # the lock and the totals: every user of the folder's group counts
 _TIMEOUTS = ("timeout", "TimeoutError")
+#: what became of an answer chosen for the audit
+SAMPLE_RESULTS = ("sampled", "not_written")
 
 
 class CouldNotAsk(Exception):
@@ -154,6 +164,33 @@ def _too_deep(state: Any) -> bool:
     return False
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _sample(
+    q: Question,
+    directory: str | Path,
+    item_id: str | None,
+    state: Any,
+    found: Mapping[str, Any],
+    now: Callable[[], datetime],
+) -> str:
+    """Write a chosen fast answer down for the audit; one of :data:`SAMPLE_RESULTS`, or ``""``.
+    It never raises: the caller has its answer."""
+    try:
+        item = item_id or sample_store.default_item(state)
+        if not audit_selected(q.id, item, q.sample_audit_pct):
+            return ""
+        args = (found["label"], found["confidence"], now())
+        return "sampled" if sample_store.record(directory, q, item, state, *args) else ""
+    except Exception as exc:  # only our own words or the fault's kind: never the input
+        why = str(exc) if isinstance(exc, sample_store.SampleError) else type(exc).__name__
+        with contextlib.suppress(OSError, ValueError):
+            print(f"decide ask: the audit sample was not written: {why}", file=sys.stderr)
+        return "not_written"
+
+
 def ask_question(
     q: Question,
     state: Any,
@@ -167,11 +204,16 @@ def ask_question(
     fallback_timeout_ms: float | None = None,
     transport: Transport | None = None,
     clock: Clock = time.monotonic,
+    samples: str | Path | None = None,
+    item_id: str | None = None,
+    now: Callable[[], datetime] = _utc_now,
 ) -> Outcome:
     """Ask ``q`` about ``state``.  The fast call has the question's ``latency_p95_ms`` in all,
     the fallback call ``fallback_timeout_ms`` (the argument, else the question's, else
     :data:`FALLBACK_TIMEOUT_MS`); an answer that comes later does not count.  ``usable``: the labels the caller can act on (default: all).  ``metrics`` is the
-    ``.prom`` file the counts go to.  Raises :class:`CouldNotAsk`."""
+    ``.prom`` file the counts go to.  ``samples``: the audit's private directory; ``item_id``
+    names the item in the choice of what is sampled (default: a hash of ``state``).  Raises
+    :class:`CouldNotAsk`."""
     want = str if q.input["state"] == "string" else dict
     if not isinstance(state, want) or not state:
         raise CouldNotAsk(f"{q.id} takes a non-empty {q.input['state']} as its input")
@@ -218,8 +260,12 @@ def ask_question(
         counter = "fallback_only" if skipped else found["tier"]
     else:
         result = counter = "person" if q.fail_direction == "closed" else "let_through"
+    sampled = None
+    if samples is not None:
+        fast = found.get("tier") == "fast"
+        sampled = _sample(q, samples, item_id, state, found, now) if fast else ""
     try:
-        count(metrics, q.id, counter, misses)
+        count(metrics, q.id, counter, misses, sampled)
         counted = True
     except OSError:
         counted = False
@@ -239,18 +285,21 @@ _ASK_KEY = re.compile(rf"[a-z0-9-]+ ({'|'.join(RESULTS)})")
 _FELL_KEY = re.compile(rf"[a-z0-9-]+ ({'|'.join(TIERS)}) ({'|'.join(REASONS)})")
 
 
-def _totals(path: Path) -> tuple[dict[str, int], dict[str, int]]:
+_SAMPLE_KEY = re.compile(rf"[a-z0-9-]+ ({'|'.join(SAMPLE_RESULTS)})")
+
+
+def _totals(path: Path) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
     """The stored totals.  None yet, or a file that is not totals: they start again (a counter
     reset, which the rules allow for).  A file that may not be read raises OSError."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-        found = (doc["asks"], doc["fallthrough"])
-        for table, shape in zip(found, (_ASK_KEY, _FELL_KEY), strict=True):
+        found = (doc["asks"], doc["fallthrough"], doc.get("audit", {}))
+        for table, shape in zip(found, (_ASK_KEY, _FELL_KEY, _SAMPLE_KEY), strict=True):
             for key, n in table.items():
                 if not shape.fullmatch(key) or type(n) is not int or n < 0:
-                    return {}, {}
+                    return {}, {}, {}
     except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return {}, {}
+        return {}, {}, {}
     return found
 
 
@@ -286,9 +335,16 @@ def _lock(fd: int, clock: Clock = time.monotonic) -> None:
             time.sleep(0.02)
 
 
-def count(metrics: str | Path, question: str, result: str, misses: Collection[Miss]) -> None:
+def count(
+    metrics: str | Path,
+    question: str,
+    result: str,
+    misses: Collection[Miss],
+    sampled: str | None = None,
+) -> None:
     """Add one ask to the totals kept beside ``metrics`` and rewrite the textfile.  The totals
-    outlive a run; the lock makes concurrent asks add up."""
+    outlive a run; the lock makes concurrent asks add up.  ``sampled``: None without an audit
+    directory, else one of :data:`SAMPLE_RESULTS` or ``""``."""
     prom = Path(metrics)
     state_path = prom.with_name(prom.name + ".state.json")
     gid = prom.parent.stat().st_gid
@@ -296,7 +352,7 @@ def count(metrics: str | Path, question: str, result: str, misses: Collection[Mi
     try:
         _share(fd, gid)
         _lock(fd)
-        asks, fell = _totals(state_path)
+        asks, fell, audit = _totals(state_path)
         for r in RESULTS:  # from 0, so that a later increase is seen
             asks.setdefault(f"{question} {r}", 0)
         for tier in TIERS:
@@ -305,19 +361,27 @@ def count(metrics: str | Path, question: str, result: str, misses: Collection[Mi
         asks[f"{question} {result}"] += 1
         for m in misses:
             fell[f"{question} {m.tier} {m.reason}"] += 1
-        totals = json.dumps({"asks": asks, "fallthrough": fell}) + "\n"
+        if sampled is not None:
+            for r in SAMPLE_RESULTS:
+                audit.setdefault(f"{question} {r}", 0)
+            if sampled:
+                audit[f"{question} {sampled}"] += 1
+        totals = {"asks": asks, "fallthrough": fell} | ({"audit": audit} if audit else {})
+        totals = json.dumps(totals) + "\n"
         atomic_write_text(state_path, totals, mode=SHARED_MODE)
         written = _open_own(state_path, os.O_RDONLY)
         try:
             _share(written, gid)
         finally:
             os.close(written)
-        atomic_write_text(prom, _render(asks, fell), mode=0o644)  # the exporter's own user reads it
+        atomic_write_text(
+            prom, _render(asks, fell, audit), mode=0o644
+        )  # the exporter's own user reads it
     finally:
         os.close(fd)
 
 
-def _render(asks: Mapping[str, int], fell: Mapping[str, int]) -> str:
+def _render(asks: Mapping[str, int], fell: Mapping[str, int], audit: Mapping[str, int]) -> str:
     lines = [
         "# HELP hnx_decide_asks_total Questions asked, by how each ended.",
         "# TYPE hnx_decide_asks_total counter",
@@ -333,4 +397,12 @@ def _render(asks: Mapping[str, int], fell: Mapping[str, int]) -> str:
         q, tier, reason = key.split()
         labels = f'question="{q}",tier="{tier}",reason="{reason}"'
         lines.append(f"hnx_decide_fallthrough_total{{{labels}}} {n}")
+    if audit:
+        lines += [
+            "# HELP hnx_decide_audit_samples_total Fast answers chosen for the audit.",
+            "# TYPE hnx_decide_audit_samples_total counter",
+        ]
+    for key, n in sorted(audit.items()):
+        q, result = key.split()
+        lines.append(f'hnx_decide_audit_samples_total{{question="{q}",result="{result}"}} {n}')
     return "\n".join(lines) + "\n"

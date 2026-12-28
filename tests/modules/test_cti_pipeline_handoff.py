@@ -100,6 +100,33 @@ def test_handed_off_dirs_are_the_lane_out_group_at_0750_with_no_setgid_bit(tmp_p
         assert f.stat().st_gid == out_gid and oct(f.stat().st_mode & 0o777) == "0o640"
 
 
+def test_two_jobs_of_a_lane_that_end_together_hand_off_one_after_the_other(tmp_path, monkeypatch):
+    """The hourly site build and a rotation of one lane both found the same new item; the second
+    rename met the first one's directory (ENOTEMPTY) and its job, all work done, was a failure."""
+    import threading
+
+    _p, body, root, dest = _with_handoff(tmp_path)
+    _item(root, "site", "b1")
+    real_copy, second = run._copy_item, {}
+
+    def other_job():
+        second["counts"] = _hand(body)
+
+    def copy_while_the_other_job_starts(*args):
+        monkeypatch.setattr(run, "_copy_item", real_copy)
+        second["thread"] = threading.Thread(target=other_job)
+        second["thread"].start()
+        second["thread"].join(0.5)  # without the lock it is through by now
+        real_copy(*args)
+
+    monkeypatch.setattr(run, "_copy_item", copy_while_the_other_job_starts)
+    first = _hand(body)
+    second["thread"].join(30)
+    assert first["copied"] == 1 and second["counts"]["unchanged"] == 1
+    assert second["counts"]["copied"] == second["counts"]["conflicts"] == 0
+    assert [p.name for p in (dest / "site").iterdir()] == ["b1"]
+
+
 def test_handoff_survives_a_sandbox_that_refuses_any_setgid_chmod(tmp_path, monkeypatch):
     """The job unit runs with RestrictSUIDSGID=yes: a chmod that sets S_ISGID fails with EPERM.
     The handoff must not ask for it, and must still hand off every entry with its group."""

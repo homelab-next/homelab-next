@@ -12,6 +12,12 @@
     group: "{{ orchestration_owner_group }}"
   register: orchestration_current_link
 
+- name: Mark a restart as owed
+  ansible.builtin.include_tasks: mark_owed.yml
+  vars:
+    orchestration_owed_file: "{{ orchestration_restart_owed_file }}"
+  when: orchestration_current_link is changed
+
 - name: Link the command the unit runs
   ansible.builtin.file:
     src: ../current/controller

@@ -10,4 +10,11 @@
       ansible.builtin.include_tasks: validate.yml
     - name: Every credential resolves in its form
       ansible.builtin.include_tasks: credentials.yml
+    - name: The lake login's password resolves, where the switch is on
+      ansible.builtin.assert:
+        that: lookup('hnx_secret', velociraptor_server_lake_login_ref) | length > 0
+        fail_msg: "velociraptor lake: {{ velociraptor_server_lake_login_ref }} has no value"
+        quiet: true
+      when: velociraptor_server_lake_enabled | bool
+      no_log: true
   tags: [readiness]

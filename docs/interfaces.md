@@ -175,7 +175,7 @@ imports its package lazily). Current names, in that order: `registry`, `new`, `g
 `registers`, `invariants`, `lab`, `strategy`, `projects`, `records`, `parley`, `orchestration`, `reviews`, `ids`, `decide`, `models`,
 `golden`,
 `evals`, `site`, `guests`, `schema-check`, `secrets`, `swap`, `conform`, `fleet`, `honeytokens`, `decommission`, `cutover`, `docs`, `agent`, `workflows`,
-`recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
+`pins`, `recovery`, `scripts`, `events`, `status`, `publishing`, `graph`, `mcp`, `broker`, `codemode`, `modules`, `custom`,
 `ssh-ca`, `lake`, `brief`, `agent-ops`, `agent-watch`, `risk`, `metrics`, `clients`, `dns`, `vault`, `tasking`, `cases`, `backups`, `repo`, `facts`, `ghidra`, `logbursts`, `novelty`, `grounding`, `prompt-check`, `hunt`, `retro`, `github-usage`, `drift`, `range`, `exercise`, `governance`.
 `parity` is a library only (the swap runner calls it; no sub-command).
 Exit codes everywhere: `0` ok, `1` a check failed, `2` misconfiguration or bad input, `>=100` the
@@ -283,6 +283,7 @@ Cascade(spec, tiers, scanner, corroborators={name: fn})      # noise_gate specs:
 ModelTier(...).decide(item)                                  # schema-validated reply, retried once, then invalid -> escalate (A-04)
 annotate(records, cascade) -> [records + decide_* columns]   # batch/ingest: records in == records out (K-13)
 provenance.from_decision(decision) -> dict                  # the ai_answer record (ADR-0061): source, producer, model_role, why; names only
+samples.record|run|held|label|flush(directory, ...)          # the audit share and operator queue (ADR-0055 4d)
 safety.check() -> [SpecResult]                               # hnx decide safety: REQUIRED safety specs pass their cases (K-15)
 
 # homelabnext.golden
@@ -388,7 +389,7 @@ Suite(name, summary, protocol) ; @suite.check(id, summary, *, severity="must", r
 run(capability, binding_mapping, root=None) -> list[CheckResult]           # {"fake": True} or {"adapter": "pkg.mod:factory", ...}
 run_capability(capability, target, root=None, *, only=None) -> CapabilityRun  # target: "fake" | "broken[:M]" | file | name
 build_report(root=None, target="fake", ...) -> dict                          # capabilities_without_passing_test
-CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner, threat-intel, cti-graph, ioc-enrichment) ; ConformError (misconfiguration, exit 2)
+CAPABILITIES (eighteen) / EXTENDED (backup, dns, edge, broker-tokens, orchestration-features, migration, log-pipeline, agent-runner, threat-intel, cti-graph, ioc-enrichment, endpoint-forensics) ; ConformError (misconfiguration, exit 2)
 # agent-runner is the agent-runtime slot's contract (cap:agent-runtime 1.0); it tracks the x-draft
 # schemas/runner (ADR-0051, accepted)
 # the suites, Protocols and fakes live in conformance/ of the source tree (hnx conform --root DIR); an
@@ -584,7 +585,7 @@ change until its ADR is accepted):
 | `platform/mcp_server` | 1.4 | `schemas/platform/mcp_server.schema.json` | stable |
 | `platform/model_roles` | 1.5 | `schemas/platform/model_roles.json` | stable |
 | `platform/model_serving` | 2.0 | `schemas/platform/model_serving.schema.json` | stable |
-| `platform/model_store` | 1.2 | `schemas/platform/model_store.schema.json` | stable |
+| `platform/model_store` | 1.3 | `schemas/platform/model_store.schema.json` | stable |
 | `platform/module` | 1.0 | `schemas/platform/module.schema.json` | draft |
 | `platform/module_inventory` | 1.0 | `schemas/platform/module_inventory.schema.json` | draft |
 | `platform/module_lock` | 1.0 | `schemas/platform/module_lock.schema.json` | draft |
@@ -592,10 +593,11 @@ change until its ADR is accepted):
 | `platform/module_swap` | 1.0 | `schemas/platform/module_swap.schema.json` | draft |
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
+| `platform/pin_freshness` | 1.0 | `schemas/platform/pin_freshness.schema.json` | stable |
 | `platform/role_interface` | 1.0 | `schemas/platform/role_interface.schema.json` | stable |
 | `platform/script_header` | 1.3 | `schemas/platform/script_header.schema.json` | stable |
-| `platform/service` | 2.22 | `schemas/platform/service.json` | stable |
-| `platform/site` | 1.6 | `schemas/platform/site.schema.json` | stable |
+| `platform/service` | 2.23 | `schemas/platform/service.json` | stable |
+| `platform/site` | 1.7 | `schemas/platform/site.schema.json` | stable |
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/cti-research-match` | 1.0 | `schemas/records/cti_research_match.schema.json` | stable |
@@ -682,7 +684,7 @@ change until its ADR is accepted):
 - Operator review tier for contracts (ADR-0041 decision 9): a change to `conformance/versions/`,
   a retroactive check, or anything in the import closure of the suites of the privileged slots
   (`secrets`, `idp`, `edge`, `broker`, `broker-tokens`, `orchestration`, `orchestration-features`,
-  `records`). `.github/CODEOWNERS` lists those paths, and a test holds the list to the closures.
+  `records`, `endpoint-forensics`). `.github/CODEOWNERS` lists those paths, and a test holds the list to the closures.
 - ADRs are append-only. A reversal is a new ADR that supersedes the old one.
 
 ## 7. Extending this page

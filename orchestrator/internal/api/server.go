@@ -190,6 +190,7 @@ func newMux(cfg Config) *http.ServeMux {
 	}
 	handle("GET /jobs", handleListJobs(s, cfg.LoadedRevision))
 	handle("GET /jobs/{id}", handleGetJob(s))
+	handle("GET /jobs/{id}/tool-calls", handleToolCalls(s))
 	handle("POST /jobs/{id}/cancel", handleCancel(s, cfg.CancelRun))
 	handle("POST /admin/reload-profiles", handleReloadProfiles(cfg.ReloadProfiles))
 	handle("GET /admin/backend-status", handleBackendStatus(cfg.BackendStatus))

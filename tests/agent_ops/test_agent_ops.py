@@ -442,7 +442,7 @@ def test_one_pass_over_many_jobs_makes_one_request_a_page(tmp_path, monkeypatch)
     got = source.jobs(NOW)
     assert len(asked) == 3 and len(got) == 1005
     assert got[0] == run(run_id="run-1005", api_calls=3, cloud_fallback_used=None,
-                         profile_file_revision=None,
+                         profile_file_revision=None, tool_calls=None, tool_calls_refused=None,
                          finished_at="2025-12-30T09:00:00Z")  # fmt: skip
 
 
@@ -696,6 +696,314 @@ def test_the_readme_says_what_the_brokers_user_can_read():
     assert "reads every job's task and answer" in text
     for right in ("lake: in the namespace `agent_ops` only", "bus: on the durable `hnx-agent-ops`"):
         assert right in text
+
+
+# -- tool calls ------------------------------------------------------------------------------------
+
+
+def entry(**over):
+    base = {
+        "span_id": "00f067aa0ba902b7",
+        "server": "notes",
+        "tool": "notes_query",
+        "start": "2026-01-02T08:01:00Z",
+        "duration_ms": 40,
+        "outcome": "refused",
+    }
+    return base | over
+
+
+class Tools(Sources):
+    """A controller whose job list counts tool calls and lists them by run."""
+
+    from homelabnext.agent_ops.sources import Sources as _Live
+
+    tooled = staticmethod(_Live.tooled)
+
+    def __init__(self, jobs, entries):
+        super().__init__([])
+        self.rows, self.entries, self.asked = jobs, entries, []
+
+    def jobs(self, _since):
+        return self.rows
+
+    def tool_calls(self, run_id):
+        self.asked.append(run_id)
+        got = self.entries[run_id]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+
+def collected(sources, lake=None):
+    lake = lake or FakeLake(load_schemas(SCHEMAS))
+    got, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW)
+    return got, unread, lake
+
+
+def test_a_tool_call_is_a_span_under_its_run():
+    one = spans.tool_span(entry(), run(), "red")
+    assert (one["kind"], one["component"], one["name"]) == (
+        "tool-call",
+        "svc:notes",
+        "notes_query",
+    )
+    assert (one["status"], one["duration_ms"], one["verified"]) == ("refused", 40, False)
+    assert one["parent_span_id"] == hashlib.sha256(f"run\x00{TRACE}".encode()).hexdigest()[:16]
+    # an id the agent chose is never the id of another span
+    assert (
+        spans.tool_span(entry(span_id=one["parent_span_id"]), run(), "red")["span_id"]
+        != (one["parent_span_id"])
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"tool": "the secret is in /etc/x"},
+        {"server": "Not A Server"},
+        {"server": None},
+        {"span_id": 7},
+        {"start": "soon"},
+        {"duration_ms": -1},
+        {"outcome": "it said no"},
+    ],
+)
+def test_an_entry_that_is_no_span_is_refused_without_repeating_it(bad):
+    with pytest.raises(spans.Refused) as caught:
+        spans.tool_span(entry(**bad), run(), "red")
+    value = next(iter(bad.values()))
+    assert not isinstance(value, str) or value not in str(caught.value)
+
+
+def test_the_tool_calls_of_a_run_are_written_once():
+    sources = Tools([run(tool_calls=3)], {"run-0007": [entry(), entry(span_id="1" * 16), "text"]})
+    got, unread, lake = collected(sources)
+    # an entry that is no span is a number in a note, not a failing pass
+    assert not unread and (got["tools"], got["refused"]) == (2, 0)
+    again, unread, _ = collected(sources, lake)
+    assert not unread and again["tools"] == 0
+    assert len(lake.query("SELECT kind FROM spans WHERE kind = 'tool-call'")) == 2
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {},  # an older controller's list says nothing of tool calls
+        {"tool_calls": 0},
+        {"tool_calls": 2, "finished_at": None},
+        {"tool_calls": 2, "finished_at": "2025-12-30T09:00:00Z"},  # before the look-back window
+    ],
+)
+def test_only_a_run_that_just_finished_with_tool_calls_is_asked(row):
+    sources = Tools([run(**row)], {})
+    got, unread, _ = collected(sources)
+    assert (sources.asked, got["tools"], unread) == ([], 0, {})
+
+
+def test_one_runs_unreadable_tool_calls_keep_no_others_out():
+    rows = [run(tool_calls=1), run(tool_calls=1, run_id="run-2", trace_id=OTHER)]
+    sources = Tools(rows, {"run-0007": OSError("down"), "run-2": [entry()]})
+    got, unread, _ = collected(sources)
+    assert got["tools"] == 1 and list(unread) == ["the tool calls"]
+
+
+def test_the_controller_is_asked_for_one_run_by_its_id(tmp_path, monkeypatch):
+    from homelabnext.agent_ops.sources import NotMeasured
+
+    source, asked = live(tmp_path), []
+
+    def controller(path):
+        asked.append(path)
+        return {"calls": [entry()], "reported": 1, "new_field": 1}
+
+    monkeypatch.setattr(source, "_controller", controller)
+    assert source.tool_calls("run:a/b") == [entry()]
+    assert asked == ["/jobs/run%3Aa%2Fb/tool-calls"]
+    monkeypatch.setattr(source, "_controller", lambda _path: {"error": "x"})
+    with pytest.raises(NotMeasured):
+        source.tool_calls("run-1")
+
+
+def test_tool_calls_without_a_tool_call_span_are_red():
+    spanned = [{"kind": k, "trace_id": TRACE, "run_id": "run-0007"} for k in ("run", "model-call")]
+    got = complete(runs=[run(tool_calls=4)], spans=spanned)
+    assert got.status == "fail" and "4 reported tool calls, no tool-call span" in got.evidence
+    tooled = [*spanned, {"kind": "tool-call", "trace_id": TRACE, "run_id": "run-0007"}]
+    assert complete(runs=[run(tool_calls=4)], spans=tooled).status == "pass"
+    # a runtime that reports no entries gives no count, and is no finding
+    assert complete(runs=[run()], spans=spanned).status == "pass"
+    # nor is the budget's concern a tool-call span
+    assert budget(runs=[run(tool_calls=4)], spans=spanned).status == "pass"
+
+
+def test_the_collector_names_the_servers_whose_tools_have_no_name():
+    entries = [entry(), entry(span_id="1" * 16, server="mail", tool="unknown")]
+    sources = Tools([run(tool_calls=2)], {"run-0007": entries})
+    notes = []
+    lake = FakeLake(load_schemas(SCHEMAS))
+    got, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW, notes)
+    assert (got["tools"], unread) == (2, {})
+    assert "tool calls read `unknown`: no listed name for server mail" in notes
+    # it is no finding
+    spanned = [
+        {"kind": k, "trace_id": TRACE, "run_id": "run-0007"}
+        for k in ("run", "model-call", "tool-call")
+    ]
+    assert complete(runs=[run(tool_calls=2)], spans=spanned).status == "pass"
+
+
+def many(n):
+    """``n`` finished runs with one tool call each, listed newest first."""
+    jobs, entries = [], {}
+    for i in reversed(range(n)):
+        trace = f"{i + 1:032x}"
+        finished = f"2026-01-02T08:{i:02d}:00Z"
+        jobs.append(run(run_id=f"run-{i}", trace_id=trace, tool_calls=1, finished_at=finished))
+        entries[f"run-{i}"] = [entry()]
+    return Tools(jobs, entries)
+
+
+def test_tool_calls_are_read_once_bounded_and_oldest_first(monkeypatch):
+    monkeypatch.setattr(collect, "TOOL_RUNS", 3)
+    monkeypatch.setattr(collect, "TOOL_BATCH", 2)
+    writes = []
+
+    class Lake(FakeLake):
+        def write_batch(self, name, rows, **kwargs):
+            writes.append(len(rows))
+            return super().write_batch(name, rows, **kwargs)
+
+    sources, lake = many(7), Lake(load_schemas(SCHEMAS))
+    for wrote, waiting in ((3, 4), (3, 1), (1, 0), (0, 0)):
+        sources.asked.clear()
+        notes = []
+        got, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW, notes)
+        assert (got["tools"], len(sources.asked), unread) == (wrote, wrote, {})
+        assert any(f"{waiting} runs wait" in n for n in notes) is bool(waiting)
+        if waiting == 4:
+            assert sources.asked == ["run-0", "run-1", "run-2"]
+    assert writes == [2, 1, 2, 1, 1]
+
+
+def test_a_pass_that_died_goes_on_where_it_stopped(monkeypatch):
+    monkeypatch.setattr(collect, "TOOL_BATCH", 1)
+
+    class Dies(FakeLake):
+        left = 2
+
+        def write_batch(self, *args, **kwargs):
+            if not self.left:
+                raise OSError("killed")
+            self.left -= 1
+            return super().write_batch(*args, **kwargs)
+
+    sources, lake = many(4), Dies(load_schemas(SCHEMAS))
+    got, unread, _ = collected(sources, lake)
+    assert got["tools"] == 2 and list(unread) == ["the tool-call spans' write"]
+    lake.left = 9
+    sources.asked.clear()
+    got, unread, _ = collected(sources, lake)
+    assert (sources.asked, got["tools"], unread) == (["run-2", "run-3"], 2, {})
+
+
+def test_refused_entries_are_a_number_and_stand_next_to_the_gateways_count():
+    rows = [run(tool_calls=3, tool_calls_refused=3), run(run_id="run-2", trace_id=OTHER)]
+    sources = Tools(rows, {})
+    sources._usage = [call(tool_calls=5)]
+    notes = []
+    lake = FakeLake(load_schemas(SCHEMAS))
+    got, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW, notes)
+    assert (sources.asked, got["refused"], unread) == ([], 0, {})
+    assert "3 tool-call entries of finished runs refused (no finding)" in notes
+    assert any("5 in the gateway's model calls, 3 reported" in n for n in notes)
+    # a run whose every entry was refused is no red of the check
+    spanned = [{"kind": k, "trace_id": TRACE, "run_id": "run-0007"} for k in ("run", "model-call")]
+    assert complete(runs=rows[:1], spans=spanned).status == "pass"
+
+
+def test_the_check_reads_one_row_a_run_of_the_tool_calls(tmp_path, monkeypatch):
+    lake = FakeLake(load_schemas(SCHEMAS))
+    entries = [entry(), entry(span_id="1" * 16)]
+    collected(Tools([run(tool_calls=2)], {"run-0007": entries}), lake)
+    source = live(tmp_path)
+    monkeypatch.setattr(source, "jobs", lambda _since: [])
+    health = {"dropped": 0, "dropped_at": None, "written_through": None}
+    monkeypatch.setattr(source, "health", lambda: health)
+    for name, value in (("usage", []), ("audit", []), ("profiles", {})):
+        monkeypatch.setattr(source, name, lambda *_a, value=value: value)
+    got = source.snapshot(lake, NOW)
+    assert [s for s in got.spans if s["kind"] == "tool-call"] == [
+        {"trace_id": TRACE, "kind": "tool-call"}
+    ]
+
+
+def passed(sources, lake=None):
+    notes = []
+    lake = lake or FakeLake(load_schemas(SCHEMAS))
+    got, unread = collect.collect(Bus([]), sources, lake, "red", 86400, NOW, notes)
+    return got, unread, notes
+
+
+def test_failing_reads_of_the_oldest_runs_do_not_block_the_newer(monkeypatch):
+    monkeypatch.setattr(collect, "TOOL_FAILURES", 2)
+    sources = many(6)
+    for i in range(3):
+        sources.entries[f"run-{i}"] = OSError("a cut answer")
+    got, unread, _ = passed(sources)
+    assert sources.asked == ["run-0", "run-1", "run-5", "run-4", "run-3", "run-2"]
+    assert got["tools"] == 3 and list(unread) == ["the tool calls"]
+
+
+def test_a_controller_that_answers_nothing_ends_the_pass_soon(monkeypatch):
+    monkeypatch.setattr(collect, "TOOL_FAILURES", 2)
+    sources = many(20)
+    sources.entries = dict.fromkeys(sources.entries, OSError("down"))
+    _, _, notes = passed(sources)
+    assert sources.asked == ["run-0", "run-1", "run-19", "run-18"]
+    assert "the tool calls of 16 runs wait for the next pass" in notes
+
+
+def test_runs_that_give_no_row_are_bounded_and_block_no_newer_one(monkeypatch):
+    monkeypatch.setattr(collect, "TOOL_RUNS", 2)
+    sources = many(8)
+    for i in range(5):
+        sources.entries[f"run-{i}"] = []
+    got, _, _ = passed(sources)
+    assert sources.asked == ["run-0", "run-1", "run-7", "run-6"] and got["tools"] == 2
+    empty = many(9)
+    empty.entries = {k: [] for k in empty.entries}
+    passed(empty)
+    assert len(empty.asked) == 4
+
+
+def test_a_run_written_in_part_is_read_again(monkeypatch):
+    class Splits(FakeLake):
+        fail = True
+
+        def write_batch(self, name, rows, **kwargs):
+            if self.fail:  # the first of two statements is stored, the second fails
+                self.fail = False
+                super().write_batch(name, rows[:1], idempotency_key="part")
+                raise OSError("the second statement")
+            return super().write_batch(name, rows, **kwargs)
+
+    sources = Tools([run(tool_calls=2)], {"run-0007": [entry(), entry(span_id="1" * 16)]})
+    lake = Splits(load_schemas(SCHEMAS))
+    _, unread, _ = passed(sources, lake)
+    assert list(unread) == ["the tool-call spans' write"]
+    got, unread, _ = passed(sources, lake)
+    assert (got["tools"], unread) == (1, {})
+    sources.asked.clear()
+    passed(sources, lake)
+    assert sources.asked == []
+
+
+def test_the_check_says_how_many_entries_were_refused_and_stays_green():
+    spanned = [{"kind": k, "trace_id": TRACE, "run_id": "run-0007"} for k in ("run", "model-call")]
+    got = complete(runs=[run(tool_calls=3, tool_calls_refused=3)], spans=spanned)
+    assert got.status == "pass" and "3 tool-call entries refused (no finding)" in got.evidence
+    assert "refused" not in complete(runs=[run()], spans=spanned).evidence
 
 
 def test_the_root_span_of_a_recall_run_names_the_recall():

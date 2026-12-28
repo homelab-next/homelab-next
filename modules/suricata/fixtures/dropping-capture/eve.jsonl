@@ -1,0 +1,15 @@
+{"timestamp":"2025-12-31T22:50:00.000000+0000","event_type":"stats","stats":{"uptime":95800,"capture":{"kernel_packets":0,"kernel_drops":0}}}
+{"timestamp":"2025-12-31T22:55:00.000000+0000","event_type":"stats","stats":{"uptime":96100,"capture":{"kernel_packets":15000,"kernel_drops":5000}}}
+{"timestamp":"2025-12-31T23:00:00.000000+0000","event_type":"stats","stats":{"uptime":96400,"capture":{"kernel_packets":30000,"kernel_drops":10000}}}
+{"timestamp":"2025-12-31T23:05:00.000000+0000","event_type":"stats","stats":{"uptime":96700,"capture":{"kernel_packets":45000,"kernel_drops":15000}}}
+{"timestamp":"2025-12-31T23:10:00.000000+0000","event_type":"stats","stats":{"uptime":97000,"capture":{"kernel_packets":60000,"kernel_drops":20000}}}
+{"timestamp":"2025-12-31T23:15:00.000000+0000","event_type":"stats","stats":{"uptime":97300,"capture":{"kernel_packets":75000,"kernel_drops":25000}}}
+{"timestamp":"2025-12-31T23:20:00.000000+0000","event_type":"stats","stats":{"uptime":97600,"capture":{"kernel_packets":90000,"kernel_drops":30000}}}
+{"timestamp":"2025-12-31T23:25:00.000000+0000","event_type":"stats","stats":{"uptime":97900,"capture":{"kernel_packets":105000,"kernel_drops":35000}}}
+{"timestamp":"2025-12-31T23:30:00.000000+0000","event_type":"stats","stats":{"uptime":98200,"capture":{"kernel_packets":120000,"kernel_drops":40000}}}
+{"timestamp":"2025-12-31T23:35:00.000000+0000","event_type":"stats","stats":{"uptime":98500,"capture":{"kernel_packets":135000,"kernel_drops":45000}}}
+{"timestamp":"2025-12-31T23:40:00.000000+0000","event_type":"stats","stats":{"uptime":98800,"capture":{"kernel_packets":150000,"kernel_drops":50000}}}
+{"timestamp":"2025-12-31T23:45:00.000000+0000","event_type":"stats","stats":{"uptime":99100,"capture":{"kernel_packets":165000,"kernel_drops":55000}}}
+{"timestamp":"2025-12-31T23:50:00.000000+0000","event_type":"stats","stats":{"uptime":99400,"capture":{"kernel_packets":180000,"kernel_drops":60000}}}
+{"timestamp":"2025-12-31T23:55:00.000000+0000","event_type":"stats","stats":{"uptime":99700,"capture":{"kernel_packets":195000,"kernel_drops":65000}}}
+{"timestamp":"2026-01-01T00:00:00.000000+0000","event_type":"stats","stats":{"uptime":100000,"capture":{"kernel_packets":210000,"kernel_drops":70000}}}

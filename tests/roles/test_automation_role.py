@@ -359,15 +359,43 @@ def test_check_mode_passes_for_an_unchanged_and_a_new_release_and_writes_neither
     assert wrong.returncode != 0 and "the pin is" in wrong.stdout + wrong.stderr
 
 
-def test_a_rule_without_exactly_one_enabled_line_still_fails_the_run(tmp_path):
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda text: text + "enabled: true\n",
+        lambda text: text + "enabled : true\n",  # another form of the key: the last one counts
+        lambda text: text.replace(
+            "\nenabled: true\n", "\nenabled: true \n"
+        ),  # the switch misses it
+    ],
+    ids=["twice", "twice-another-form", "trailing-space"],
+)
+def test_a_rule_that_does_not_read_back_as_set_fails_the_run(tmp_path, change):
     src = tmp_path / "pack"
     shutil.copytree(PACK_SRC, src)
     rule = sorted((src / "homelabnext" / "rules").glob("*.yaml"))[0]
-    rule.write_text(rule.read_text() + "enabled: true\n")
+    changed = change(rule.read_text())
+    assert changed != rule.read_text() and yaml.safe_load(changed)["enabled"] is True
+    rule.write_text(changed)
     r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **{v("pack_src"): str(src)}), env=SECRETS)
     assert r.returncode != 0 and "Read the rules back" in r.stdout
     assert not list((tmp_path / "data" / "pack-releases").glob("*/.complete"))
     assert not (tmp_path / "data" / "pack-release.current").exists()
+
+
+def test_a_rules_folder_with_anything_but_plain_yaml_files_is_refused(tmp_path):
+    # the application loads these too, and the role would not have switched them off
+    src = tmp_path / "pack"
+    shutil.copytree(PACK_SRC, src)
+    rules = src / "homelabnext" / "rules"
+    text = sorted(rules.glob("*.yaml"))[0].read_text()
+    (tmp_path / "elsewhere.yaml").write_text(text)
+    (rules / "linked.yaml").symlink_to(tmp_path / "elsewhere.yaml")
+    (rules / "other.yml").write_text(text)
+    (rules / ".hidden.yaml").write_text(text)
+    r = run_role(tmp_path, ROLE, "main", pv(tmp_path, **{v("pack_src"): str(src)}), env=SECRETS)
+    assert r.returncode != 0 and "(.hidden.yaml, linked.yaml, other.yml)" in r.stdout + r.stderr
+    assert not list((tmp_path / "data" / "pack-releases").glob("*"))  # nothing staged
 
 
 def _first_the_rbac_definitions_bound_who_may_do_what(tmp_path):

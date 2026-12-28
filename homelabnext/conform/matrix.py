@@ -110,6 +110,7 @@ RULES: tuple[Rule, ...] = (
     *_rules("targets", "context", "precheck", _MAKE, adapter="homelabnext.context"),
     *_rules("targets", "context", None, adapter="homelabnext.context_semantic", why=_MODEL),
     *_rules("modules", "log-pipeline threat-intel cti-graph ioc-enrichment", "precheck", _MAKE),
+    *_rules("modules", "endpoint-forensics", "precheck", _MAKE),
     # a real web server, installed in this job alone
     *_rules("modules", "edge", "precheck", "tests/modules/test_edge_module.py"),
     # tests with a stand-in server

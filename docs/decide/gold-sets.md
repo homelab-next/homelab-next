@@ -1,6 +1,6 @@
 ---
 summary: How to make, check, freeze and run a question gold set; eval refuses a changed file or any overlap with training data.
-summary_of: outline:sha256:fb7ac930e001009b
+summary_of: outline:sha256:17bad673de9ae5d2
 ---
 # Gold sets for decision questions
 
@@ -40,5 +40,37 @@ relative to it. Without the setting, pass `--data`.
 ## What the question file records
 
 - `eval_set.gold_sha256`: the frozen hash. Required once `status` is `eval` or `live`.
-- `measured`: required for `live`: `{date, gold_sha256, served_by, headline, macro_f1}`, with
-  the same hash as `eval_set.gold_sha256`.
+- `measured`: required for `live`: `{wording, version, date, gold_sha256, served_by, items,
+  headline, macro_f1, latency_p95_ms, error_rate}`, and `label_recall` (label to recall) when the
+  bar has `label_recall_min`. Copy them from the eval report (`headline` is `headline.rate`,
+  `latency_p95_ms` is `latency_ms.p95`, the recalls are `per_label.<label>.recall`). `wording`
+  and `version` must be the question's own, `gold_sha256` is `eval_set.gold_sha256`, and for
+  `live` every number passes the file's `pass_bar`.
+
+## Candidates from the audit
+
+`hnx decide audit queue label` (see [decide](../decide.md#the-audit-of-live-answers)) writes what a
+person labelled to `candidates.<question>.v<next version>.jsonl` in the sample directory. It is not
+a gold set: join the rows you want into the next version's set, outside that directory, and freeze
+it as above.
+
+## Change a question's wording
+
+`wording.lock.json`, beside the question files, holds a hash for every question and version: of
+what the request carries (`type`, `instructions`, `criteria`), every label's id and definition in
+order, and the kind of `state`. `summary`, `notes` and `input.description` are not in it.
+
+1. Change the wording and raise `version` by one.
+2. Remove `measured`; set `status` to `eval` or lower.
+3. `hnx decide questions lock QUESTION` adds the entry. It never replaces one. Commit both files.
+4. Check the gold set against the new wording and run it again.
+
+`hnx decide questions check` (and the tests) refuses a changed wording under the same version, a
+version that goes back or skips, a removed entry between two others, a question without an
+entry and an entry without its file (a question that ends gets `status: retired`; its file
+stays). For the built-in questions it also holds the text of a safety spec of the same name to
+`instructions`. With `--base REV` it also refuses any entry of that commit that was changed or removed;
+CI runs that against the base of a change.
+
+A directory of your own (`--dir`) without a record is accepted with a note.
+`hnx decide questions lock --dir DIR` starts its record; from then on the same rules hold.

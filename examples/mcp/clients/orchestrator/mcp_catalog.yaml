@@ -13,6 +13,8 @@ kinds:
     - --
     - mcp-browser
     command: npx
+    tools:
+    - navigate
   cases:
     args:
     - --no-config
@@ -22,6 +24,9 @@ kinds:
     command: uvx
     env:
       CASES_TOKEN: ${HNX_SECRET_MCP_CASES_TOKEN}
+    tools:
+    - add_case_note
+    - open_case
   fetch:
     args:
     - -y
@@ -30,6 +35,8 @@ kinds:
     - --
     - mcp-fetch
     command: npx
+    tools:
+    - fetch
   hnx-broker:
     args:
     - broker
@@ -37,6 +44,30 @@ kinds:
     - --socket
     - /run/hnx-broker/broker.sock
     command: hnx
+    tools:
+    - broker_actions
+    - broker_call
+    - broker_cancel
+    - broker_pending
+    - broker_run
+    - broker_status
+    - broker_submit
+    - deconfliction_close
+    - deconfliction_match
+    - deconfliction_register
+    - finding_file
+    - finding_write
+    - hold_place
+    - hold_release
+    - memory_write
+    - proposal_file
+    - recall_ack
+    - recall_status
+    - records_list
+    - records_read
+    - task_close
+    - task_file
+    - task_update
   hnx-codemode:
     args:
     - codemode
@@ -46,6 +77,9 @@ kinds:
     - --socket
     - /run/hnx-broker/broker.sock
     command: hnx
+    tools:
+    - codemode_describe
+    - codemode_search
   notes:
     allowed_env:
     - NOTES_MODE
@@ -70,6 +104,9 @@ kinds:
       writable:
       - NOTES_WRITABLE_PREFIX
     timeout: 120
+    tools:
+    - read_note
+    - write_note
   playwright:
     args:
     - -y
@@ -78,6 +115,8 @@ kinds:
     - --
     - mcp-playwright
     command: npx
+    tools:
+    - browser_navigate
   records:
     args:
     - --no-config
@@ -87,6 +126,10 @@ kinds:
     command: uvx
     env:
       RECORDS_TOKEN: ${HNX_SECRET_MCP_RECORDS_TOKEN}
+    tools:
+    - add_note
+    - link_records
+    - propose_record
   web:
     args:
     - -y
@@ -95,3 +138,5 @@ kinds:
     - --
     - mcp-web
     command: npx
+    tools:
+    - fetch_page

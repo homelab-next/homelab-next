@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Fail unless the sudoers set passes visudo
+  ansible.builtin.command:
+    argv: ["{{ break_glass_account_visudo_cli }}", -c, -f, "{{ break_glass_account_sudoers_file }}"]
+  changed_when: false
+  tags: [readiness]

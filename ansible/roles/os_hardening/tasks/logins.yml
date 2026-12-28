@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: Apache-2.0
+# Two settings about logins, each off by default, one file each, removed again when switched off.
+# polkit reads its rules by itself. Without polkit only root can set linger, so nothing is written.
+- name: Remove the linger rule (not asked for)
+  ansible.builtin.file:
+    path: "{{ os_hardening_polkit_file }}"
+    state: absent
+  when: not os_hardening_linger_off | bool
+
+- name: Keep users from switching linger on
+  when: os_hardening_linger_off | bool
+  block:
+    - name: Say that there is no polkit to set
+      ansible.builtin.debug:
+        msg: os_hardening found no polkit; nothing written (only root can set linger here)
+      when: os_hardening_polkit.rc != 0
+    - name: Write the linger rule
+      ansible.builtin.copy:
+        dest: "{{ os_hardening_polkit_file }}"
+        content: "{{ os_hardening_polkit_content }}"
+        mode: "0644"
+      when: os_hardening_polkit.rc == 0
+
+- name: Look for start limit drop-ins written earlier
+  ansible.builtin.find:
+    paths: "{{ os_hardening_systemd_dir }}"
+    patterns: "{{ os_hardening_start_limit_name }}"
+    recurse: true
+    depth: 2
+  register: os_hardening_found_dropins
+
+- name: Remove the drop-ins of accounts no longer listed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ os_hardening_stale_dropins }}"
+  register: os_hardening_dropins_removed
+
+- name: Ensure the drop-in folders exist
+  ansible.builtin.file:
+    path: "{{ item | dirname }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ os_hardening_start_limit_dropins }}"
+
+- name: Take the start limit off the user units of each listed account
+  ansible.builtin.copy:
+    dest: "{{ item }}"
+    content: "{{ os_hardening_start_limit_content }}"
+    mode: "0644"
+  loop: "{{ os_hardening_start_limit_dropins }}"
+  register: os_hardening_dropins_written
+
+# Nothing is restarted: logind starts these units at the next login.
+- name: Let systemd read the drop-ins
+  ansible.builtin.command:
+    argv: ["{{ os_hardening_systemctl_cli }}", daemon-reload]
+  when: os_hardening_dropins_written is changed or os_hardening_dropins_removed is changed
+  changed_when: true

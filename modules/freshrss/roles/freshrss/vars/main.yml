@@ -43,20 +43,31 @@ freshrss_refs: >-
      + (freshrss_accounts | map(attribute='api_password_ref') | select | list) }}
 # the script the role runs in the container (as the web server's user) for each account: create it on
 # an empty database, update it when a password differs, else change nothing. The values arrive in the
-# environment of the one command, never an argument of it; inside the container the product's own
-# tools take a password as an option, so it is visible to that container's own processes for the
-# moment the tool runs, and to nobody else. Every user-supplied value is ONE argv word in the
-# `--option=VALUE` form: as a separate word, a value beginning with "-" is parsed as an option.
+# environment of the one command. The product's tools cli/create-user.php and cli/update-user.php take a
+# password only as an option (a command line every local account can read), and PHP's option reader
+# cannot be fed from inside the process: freshrss_account_php makes the same calls those two tools make,
+# reading the values from the environment. An upgrade of the application is checked against them.
+freshrss_account_php: >-
+  require "/var/www/FreshRSS/cli/_cli.php";
+  $u = (string)getenv("HNX_USER"); $p = (string)getenv("HNX_PW"); $a = (string)getenv("HNX_APIPW");
+  $new = $argv[1] === "create";
+  if ($new && preg_grep("/^" . preg_quote($u, "/") . "$/i", FreshRSS_user_Controller::listUsers())) { fail("FreshRSS: the account exists"); }
+  if ($new) { $ok = FreshRSS_user_Controller::createUser($u, null, $p, array_filter(["language" => (string)getenv("HNX_LANG")]), false); }
+  else { $u = cliInitUser($u); $ok = FreshRSS_user_Controller::updateUser($u, null, $p, []); }
+  if (!$ok) { fail("FreshRSS could not " . $argv[1] . " the account"); }
+  if ($a !== "") { if ($new) { $u = cliInitUser($u); }
+  $e = FreshRSS_api_Controller::updatePassword($a); if ($e !== false) { fail($e); } }
+  invalidateHttpCache($new ? FreshRSS_Context::systemConf()->default_user : $u);
 freshrss_user_script: |
   set -eu
   cd /var/www/FreshRSS
   if ! php cli/list-users.php 2>/dev/null | grep -qxF -- "$HNX_USER"; then
-    php cli/create-user.php "--user=$HNX_USER" ${HNX_PW:+"--password=$HNX_PW"} ${HNX_APIPW:+"--api-password=$HNX_APIPW"} "--language=$HNX_LANG" --no-default-feeds >/dev/null
+    php -r '{{ freshrss_account_php }}' -- create >/dev/null
     echo "HNX-USER created"
   elif php -r '$u = getenv("HNX_USER"); $c = @include "/var/www/FreshRSS/data/users/" . $u . "/config.php"; if (!is_array($c)) exit(1); $p = getenv("HNX_PW"); $a = getenv("HNX_APIPW"); if ($p !== false && $p !== "" && !password_verify($p, (string)($c["passwordHash"] ?? ""))) exit(1); if ($a !== false && $a !== "" && !password_verify($a, (string)($c["apiPasswordHash"] ?? ""))) exit(1); exit(0);'; then
     echo "HNX-USER unchanged"
   else
-    php cli/update-user.php "--user=$HNX_USER" ${HNX_PW:+"--password=$HNX_PW"} ${HNX_APIPW:+"--api-password=$HNX_APIPW"} >/dev/null
+    php -r '{{ freshrss_account_php }}' -- update >/dev/null
     echo "HNX-USER updated"
   fi
 freshrss_counts_php: >-

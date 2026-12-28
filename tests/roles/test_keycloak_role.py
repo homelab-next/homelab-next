@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, run_role
+from rolerun import fake, run_role, tree
 
 from homelabnext.generators import generate
 from homelabnext.registry import load
@@ -215,6 +215,11 @@ def _with_otp(d):
         ({}, {"HNX_SECRET_KEYCLOAK_DB_PASSWORD": "short"}),
         ({}, {"HNX_SECRET_KEYCLOAK_TLS_KEY": "not a key"}),
         ({}, {"HNX_SECRET_IDP_CLIENTS_AUTH_PROXY": "too-short"}),
+        # another entry for a client's secret: not a map, a value instead of a reference, a short secret there
+        ({"keycloak_client_secret_refs": ["secret:idp/clients/auth-proxy-2"]}, {}),
+        ({"keycloak_client_secret_refs": {"auth-proxy": "a-value-not-a-reference"}}, {}),
+        ({"keycloak_client_secret_refs": {"auth-proxy": "secret:idp/clients/auth-proxy-2"}},
+         {"HNX_SECRET_IDP_CLIENTS_AUTH_PROXY_2": "too-short"}),
     ],
 )  # fmt: skip
 def test_main_refuses_bad_inputs_realms_and_credentials(tmp_path, pki, over, env):
@@ -228,7 +233,109 @@ def test_main_refuses_bad_inputs_realms_and_credentials(tmp_path, pki, over, env
         assert value not in r.stdout
 
 
+def test_a_client_secret_ref_for_no_client_of_the_realm_is_refused_by_name(tmp_path, pki):
+    v = kc_vars(
+        tmp_path, keycloak_client_secret_refs={"auth-prxy": "secret:idp/clients/auth-proxy-2"}
+    )
+    r = run_role(tmp_path, ROLE, "main", v, env=secrets_env(pki))
+    assert r.returncode != 0, r.stdout
+    assert "keycloak_client_secret_refs names auth-prxy: no client" in " ".join(r.stdout.split())
+    assert not (tmp_path / "app" / "docker-compose.yml").exists()
+
+
+def _engine(tmp_path: Path) -> dict:
+    """The engine's two read-only calls, faked, for the readiness hook."""
+    return {
+        "docker_engine_systemctl_cli": fake(tmp_path / "systemctl", "print('active')\n"),
+        "docker_engine_cli": fake(tmp_path / "engine", 'print(\'{"ServerVersion": "1"}\')\n'),
+    }
+
+
+#: a secret put where its reference belongs (built here: nothing in the file looks like one)
+PASTED = "pasted-client-value-" + "q" * 32
+
+
+@pytest.mark.parametrize("verbosity", ["0", "3"])
+@pytest.mark.parametrize(
+    "refs,says",
+    [
+        ({"auth-proxy": PASTED}, "not a secret: reference for client auth-proxy"),
+        ({PASTED: "auth-proxy"}, "for an entry that is no client"),
+        ({"auth-proxy": [PASTED]}, "not a secret: reference for client auth-proxy"),
+        (PASTED, None),
+        ([PASTED], None),
+    ],
+    ids=["value", "swapped", "list-value", "string", "list"],
+)
+def test_readiness_never_prints_what_stands_where_a_reference_belongs(
+    tmp_path, pki, refs, says, verbosity
+):
+    env = {**secrets_env(pki), "ANSIBLE_VERBOSITY": verbosity}
+    ok = kc_vars(tmp_path, **_engine(tmp_path))
+    v = {**ok, "keycloak_client_secret_refs": refs}
+    r = run_role(tmp_path, ROLE, "readiness", v, env=env)
+    assert r.returncode != 0, r.stdout
+    assert PASTED not in r.stdout + r.stderr
+    assert "keycloak_client_secret_refs" in r.stdout
+    if says:
+        assert says in " ".join(r.stdout.split())
+
+
+def test_readiness_passes_with_another_entry_for_a_client(tmp_path, pki):
+    env = {**secrets_env(pki), "HNX_SECRET_IDP_CLIENTS_AUTH_PROXY_2": "r" * 40}
+    refs = {"auth-proxy": "secret:idp/clients/auth-proxy-2"}
+    v = kc_vars(tmp_path, keycloak_client_secret_refs=refs, **_engine(tmp_path))
+    r = run_role(tmp_path, ROLE, "readiness", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 # ----------------------------------------------------------------------------- live (stand-in)
+
+
+def test_another_entry_for_one_client_reaches_the_live_realm_and_restarts_nothing(tmp_path, pki):
+    new = "auth-proxy-replaced-secret-" + "z" * 32
+    with StandIn(tmp_path, ADMIN, pki=pki) as kc:
+        env = {
+            **secrets_env(pki),
+            **_docker(tmp_path),
+            "HNX_SECRET_IDP_CLIENTS_AUTH_PROXY_2": new,
+        }
+        old = env["HNX_SECRET_IDP_CLIENTS_AUTH_PROXY"]
+        v = _live(tmp_path, kc, keycloak_start=True)
+        first = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert first.returncode == 0, first.stdout + first.stderr
+        client = kc.realms[REALM].by_client_id("auth-proxy")
+        assert client["secret"] == old
+        # what compose would recreate a container from, and the calls made to docker so far
+        app = tmp_path / "app"
+
+        def rendered():
+            return {
+                str(p): (p.read_bytes(), p.stat().st_mtime_ns)
+                for p in app.rglob("*")
+                if p.is_file()
+            }
+
+        before, log = rendered(), tmp_path / "docker.log"
+        assert str(app / "docker-compose.yml") in before
+        log.write_text("")
+        v["keycloak_client_secret_refs"] = {"auth-proxy": "secret:idp/clients/auth-proxy-2"}
+        second = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert second.returncode == 0, second.stdout + second.stderr
+        assert client["secret"] == new
+        assert f'realm {REALM}: client auth-proxy secret"' in second.stdout
+        assert " changed=1 " in " ".join(second.stdout.split()) + " "
+        assert rendered() == before
+        assert "restart" not in log.read_text() and "--force-recreate" not in log.read_text()
+        third = run_role(tmp_path, ROLE, "main", v, env=env)
+        assert third.returncode == 0, third.stdout + third.stderr
+        assert f"realm {REALM}: unchanged" in third.stdout and " changed=0 " in " ".join(
+            third.stdout.split()
+        )
+        assert client["secret"] == new and rendered() == before
+        for r in (first, second, third):
+            for value in (old, new, ADMIN[1]):
+                assert value not in r.stdout + r.stderr
 
 
 def test_main_imports_the_realm_then_converges_it_and_health_passes(tmp_path, pki):
@@ -449,7 +556,7 @@ def test_sync_refuses_a_drifted_flow_and_never_edits_it(tmp_path, pki):
 def test_sync_refuses_a_missing_client_secret_and_a_literal_one(tmp_path, pki):
     with StandIn(tmp_path, ADMIN, pki=pki) as kc:
         r = _script("sync", _settings(kc, pki, client_secrets={}))
-        assert r.returncode == 1 and "idp/clients area" in r.stderr
+        assert r.returncode == 1 and "keycloak_client_secret_refs" in r.stderr
         doc = json.loads(_realm_text())
         doc["clients"][0]["secret"] = "a-literal-value"
         r = _script("sync", _settings(kc, pki, doc=doc))
@@ -500,6 +607,20 @@ def test_export_writes_an_object_tree_and_restore_checks_it(tmp_path, pki):
                        env=env)  # fmt: skip
         assert bad.returncode != 0 and "not the listed size" in bad.stdout + bad.stderr
         assert "stop keycloak" not in (tmp_path / "docker.log").read_text()
+
+
+def test_restore_resolves_every_client_secret_before_it_touches_anything(tmp_path, pki):
+    with StandIn(tmp_path, ADMIN, pki=pki) as kc:
+        env = {**secrets_env(pki), **_docker(tmp_path)}
+        v = _live(tmp_path, kc, keycloak_start=True)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        assert run_role(tmp_path, ROLE, "export", v, env=env).returncode == 0
+        (tmp_path / "docker.log").write_text("")
+        v["keycloak_restore_source"] = str(tmp_path / "data" / "export")
+        v["keycloak_client_secret_refs"] = {"auth-proxy": "secret:idp/clients/not-made-yet"}
+        r = run_role(tmp_path, ROLE, "restore", v, env=env)
+        assert r.returncode != 0, r.stdout
+        assert (tmp_path / "docker.log").read_text() == ""  # no stop, no pg_restore
 
 
 def test_upgrade_refuses_an_unpinned_target_and_records_a_pinned_one(tmp_path, pki):
@@ -578,3 +699,19 @@ def test_creating_the_exempt_flow_sets_every_requirement_and_the_conditions_conf
         (2, "step", "conditional-user-role", "REQUIRED"),
         (2, "step", "webauthn-authenticator", "REQUIRED"),
     ]
+
+
+def test_dry_runs_of_health_and_export_sign_in_nowhere_and_write_nothing(tmp_path, pki):
+    with StandIn(tmp_path, ADMIN, pki=pki) as kc:
+        env = {**secrets_env(pki), **_docker(tmp_path)}
+        v = _live(tmp_path, kc, keycloak_start=True)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        assert run_role(tmp_path, ROLE, "export", v, env=env).returncode == 0
+        before = tree(tmp_path / "data")
+        (tmp_path / "docker.log").write_text("")
+        for hook in ("health", "export", "main"):
+            r = run_role(tmp_path, ROLE, hook, v, env=env, check=True)
+            assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+            assert "the admin API was not asked" in r.stdout
+        assert tree(tmp_path / "data") == before
+        assert "pg_dump" not in (tmp_path / "docker.log").read_text()

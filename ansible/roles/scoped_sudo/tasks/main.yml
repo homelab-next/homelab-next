@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nothing happens until scoped_sudo_manifest is set.
+- name: Validate the inputs
+  when: scoped_sudo_manifest | length > 0
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Converge the handlers' accounts and rules
+  when: scoped_sudo_manifest | length > 0
+  ansible.builtin.include_tasks: apply.yml

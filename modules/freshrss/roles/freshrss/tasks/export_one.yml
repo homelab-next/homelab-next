@@ -28,6 +28,7 @@
     freshrss_acct_counts: "{{ freshrss_exported.stdout_lines | select('match', '^HNX-COUNTS ') | first | regex_replace('^HNX-COUNTS ', '') | from_json }}"
     freshrss_acct_copy: "{{ freshrss_exported.stdout_lines | select('match', '^HNX-EXPORT ') | first | regex_replace('^HNX-EXPORT ', '') | from_json }}"
   no_log: true
+  when: not ansible_check_mode
 
 - name: The copy is whole and the account holds the subscriptions it is expected to
   ansible.builtin.assert:

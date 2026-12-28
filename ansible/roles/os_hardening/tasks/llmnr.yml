@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# One drop-in, owned by the role: written when os_hardening_llmnr_off, removed when not. The
+# resolver's servers, stub listener and /etc/resolv.conf are never touched. A restart, not a
+# reload: systemd-resolved reloads its configuration only from systemd 256 on.
+- name: Remove the LLMNR drop-in (not asked for)
+  ansible.builtin.file:
+    path: "{{ os_hardening_resolved_file }}"
+    state: absent
+  register: os_hardening_llmnr_removed
+  when: not os_hardening_llmnr_off | bool
+
+- name: Turn LLMNR off
+  when: os_hardening_llmnr_off | bool
+  block:
+    - name: Look for systemd-resolved
+      ansible.builtin.command:
+        argv: ["{{ os_hardening_systemctl_cli }}", cat, systemd-resolved.service]
+      register: os_hardening_resolved_unit
+      changed_when: false
+      failed_when: os_hardening_resolved_unit.rc not in [0, 1]
+      check_mode: false  # read-only: it runs in --check too
+    - name: Say that there is no systemd-resolved to set
+      ansible.builtin.debug:
+        msg: os_hardening found no systemd-resolved on this host; nothing written for LLMNR
+      when: os_hardening_resolved_unit.rc != 0
+    - name: Ensure the drop-in directory exists
+      ansible.builtin.file:
+        path: "{{ os_hardening_resolved_file | dirname }}"
+        state: directory
+        mode: "0755"
+      when: os_hardening_resolved_unit.rc == 0
+    - name: Write the LLMNR drop-in
+      ansible.builtin.copy:
+        dest: "{{ os_hardening_resolved_file }}"
+        content: "[Resolve]\nLLMNR=no\n"
+        mode: "0644"
+      register: os_hardening_llmnr_written
+      when: os_hardening_resolved_unit.rc == 0
+
+- name: Restart systemd-resolved after a change, if it runs
+  when: os_hardening_llmnr_written is changed or os_hardening_llmnr_removed is changed
+  block:
+    - name: See whether systemd-resolved runs
+      ansible.builtin.command:
+        argv: ["{{ os_hardening_systemctl_cli }}", is-active, --quiet, systemd-resolved.service]
+      register: os_hardening_resolved_active
+      changed_when: false
+      failed_when: os_hardening_resolved_active.rc not in [0, 3, 4]
+      check_mode: false
+    - name: Restart systemd-resolved
+      ansible.builtin.command:
+        argv: ["{{ os_hardening_systemctl_cli }}", restart, systemd-resolved.service]
+      changed_when: true
+      when: os_hardening_resolved_active.rc == 0

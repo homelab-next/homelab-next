@@ -50,6 +50,7 @@ Suites that ship with the harness beside the core capabilities. A page that exte
 | [threat-intel](threat-intel.md) ([[capabilities/threat-intel\|threat-intel]]) | looking up indicators, listing what changed since a mark and exporting STIX, read-only | 3 | 10 | 0 | none yet | none |
 | [cti-graph](cti-graph.md) ([[capabilities/cti-graph\|cti-graph]]) | bounded, read-only queries of an intel graph and their export as STIX | 2 | 17 | 0 | none yet | none |
 | [ioc-enrichment](ioc-enrichment.md) ([[capabilities/ioc-enrichment\|ioc-enrichment]]) | analysis of one observable at a TLP label, never sent above an analyzer's maximum | 2 | 24 | 0 | none yet | none |
+| [endpoint-forensics](endpoint-forensics.md) ([[capabilities/endpoint-forensics\|endpoint-forensics]]) | the fleet, and hunts from an allow-listed catalogue, one hunt per key | 5 | 21 | 0 | none yet | none |
 
 ## Registry services and their capability
 

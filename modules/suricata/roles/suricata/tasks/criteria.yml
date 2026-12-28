@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# The module's criteria (criteria/criteria.yml) run as their own account, never root, and read their settings
+# from a file this role writes: without it they could not measure, never a pass.
+- name: The criteria's group
+  ansible.builtin.group:
+    name: "{{ suricata_criteria_user }}"
+    system: true
+  when: suricata_criteria_manage_account | bool
+
+- name: The criteria's account
+  ansible.builtin.user:
+    name: "{{ suricata_criteria_user }}"
+    group: "{{ suricata_criteria_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    home: /nonexistent
+  when: suricata_criteria_manage_account | bool
+
+- name: The settings directory
+  ansible.builtin.file:
+    path: "{{ suricata_criteria_config_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: The criteria's settings
+  ansible.builtin.copy:
+    dest: "{{ suricata_criteria_config_dir }}/criteria.json"
+    content: |
+      {
+      "eve": {{ (suricata_log_dir ~ '/' ~ suricata_eve_file) | to_json }},
+      "rules": {{ (suricata_lib_dir ~ '/rules/suricata.rules') | to_json }},
+      "max_rules_age_hours": {{ (suricata_rules_max_age_hours | int) if (suricata_rules_update | bool) else 0 }},
+      "max_rules_failed": {{ suricata_criteria_max_rules_failed | int }},
+      "stopped_minutes": {{ suricata_criteria_stopped_minutes | int }},
+      "drop_minutes": {{ suricata_criteria_drop_minutes | int }},
+      "min_packets": {{ suricata_criteria_min_packets | int }},
+      "max_drop_ratio": {{ suricata_max_drop_ratio | float }}
+      }
+    mode: "0644"

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Leaves a mark that the running controller has not yet been moved onto what was written
+# (orchestration_owed_file: which mark). units.yml removes it once it has been. No name or key in it.
+- name: Mark what the running controller is still owed
+  ansible.builtin.copy:
+    dest: "{{ orchestration_owed_file }}"
+    content: "owed\n"
+    owner: "{{ orchestration_owner }}"
+    group: "{{ orchestration_owner_group }}"
+    mode: "0600"
+  when: not ansible_check_mode

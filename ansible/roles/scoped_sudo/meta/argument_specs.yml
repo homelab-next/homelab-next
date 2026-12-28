@@ -1,0 +1,280 @@
+# SPDX-License-Identifier: Apache-2.0
+argument_specs:
+  main:
+    short_description: Sudo rules and accounts for the broker's remote-host handlers; off until the manifest
+      is named.
+    options:
+      scoped_sudo_manifest:
+        type: str
+        required: true
+        description: 'Path on the controller of the broker manifest. Empty: the role does nothing.'
+      scoped_sudo_handlers:
+        type: list
+        description: '[{action, account, commands: [[absolute path, fixed arguments...]]}], one account
+          per handler.'
+        default: []
+        elements: raw
+      scoped_sudo_ssh_group:
+        type: str
+        description: The group sshd admits; each handler account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      scoped_sudo_reserved_accounts:
+        type: list
+        description: Accounts that are never a handler's.
+        default:
+        - root
+        - '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+        - '{{ break_glass_account_name | default(''hnx-breakglass'') }}'
+        elements: str
+      scoped_sudo_shell:
+        type: str
+        description: A handler account's shell.
+        default: /bin/sh
+      scoped_sudo_dropin:
+        type: str
+        description: The role's one sudoers drop-in.
+        default: /etc/sudoers.d/hnx-scoped-sudo
+      scoped_sudo_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      scoped_sudo_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      scoped_sudo_principals_dir:
+        type: str
+        description: ssh_hardening's principals directory.
+        default: '{{ ssh_hardening_principals_dir | default(''/etc/ssh/hnx_principals'') }}'
+      scoped_sudo_state_dir:
+        type: str
+        description: Where the accounts the role made are recorded.
+        default: /var/lib/homelabnext/scoped-sudo
+      scoped_sudo_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      scoped_sudo_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      scoped_sudo_path_root:
+        type: str
+        description: Where the path check starts.
+        default: /
+      scoped_sudo_root_uid:
+        type: int
+        description: Who must own each part of a command's path (root).
+        default: 0
+      scoped_sudo_owner_uid:
+        type: int
+        description: Owner of the rule file (root).
+        default: 0
+      scoped_sudo_owner_gid:
+        type: int
+        description: Group of the rule file (root).
+        default: 0
+  validate:
+    short_description: The inputs and every refusal; changes nothing.
+    options:
+      scoped_sudo_manifest:
+        type: str
+        description: 'Path on the controller of the broker manifest. Empty: the role does nothing.'
+        default: ''
+      scoped_sudo_handlers:
+        type: list
+        description: '[{action, account, commands: [[absolute path, fixed arguments...]]}], one account
+          per handler.'
+        default: []
+        elements: raw
+      scoped_sudo_ssh_group:
+        type: str
+        description: The group sshd admits; each handler account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      scoped_sudo_reserved_accounts:
+        type: list
+        description: Accounts that are never a handler's.
+        default:
+        - root
+        - '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+        - '{{ break_glass_account_name | default(''hnx-breakglass'') }}'
+        elements: str
+      scoped_sudo_shell:
+        type: str
+        description: A handler account's shell.
+        default: /bin/sh
+      scoped_sudo_dropin:
+        type: str
+        description: The role's one sudoers drop-in.
+        default: /etc/sudoers.d/hnx-scoped-sudo
+      scoped_sudo_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      scoped_sudo_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      scoped_sudo_principals_dir:
+        type: str
+        description: ssh_hardening's principals directory.
+        default: '{{ ssh_hardening_principals_dir | default(''/etc/ssh/hnx_principals'') }}'
+      scoped_sudo_state_dir:
+        type: str
+        description: Where the accounts the role made are recorded.
+        default: /var/lib/homelabnext/scoped-sudo
+      scoped_sudo_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      scoped_sudo_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      scoped_sudo_path_root:
+        type: str
+        description: Where the path check starts.
+        default: /
+      scoped_sudo_root_uid:
+        type: int
+        description: Who must own each part of a command's path (root).
+        default: 0
+      scoped_sudo_owner_uid:
+        type: int
+        description: Owner of the rule file (root).
+        default: 0
+      scoped_sudo_owner_gid:
+        type: int
+        description: Group of the rule file (root).
+        default: 0
+  remove:
+    short_description: Take away the rule file and the access of every account the role made.
+    options:
+      scoped_sudo_ssh_group:
+        type: str
+        description: The group sshd admits; each handler account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      scoped_sudo_reserved_accounts:
+        type: list
+        description: Accounts that are never a handler's.
+        default:
+        - root
+        - '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+        - '{{ break_glass_account_name | default(''hnx-breakglass'') }}'
+        elements: str
+      scoped_sudo_shell:
+        type: str
+        description: A handler account's shell.
+        default: /bin/sh
+      scoped_sudo_dropin:
+        type: str
+        description: The role's one sudoers drop-in.
+        default: /etc/sudoers.d/hnx-scoped-sudo
+      scoped_sudo_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+      scoped_sudo_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      scoped_sudo_principals_dir:
+        type: str
+        description: ssh_hardening's principals directory.
+        default: '{{ ssh_hardening_principals_dir | default(''/etc/ssh/hnx_principals'') }}'
+      scoped_sudo_state_dir:
+        type: str
+        description: Where the accounts the role made are recorded.
+        default: /var/lib/homelabnext/scoped-sudo
+      scoped_sudo_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      scoped_sudo_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      scoped_sudo_path_root:
+        type: str
+        description: Where the path check starts.
+        default: /
+      scoped_sudo_root_uid:
+        type: int
+        description: Who must own each part of a command's path (root).
+        default: 0
+      scoped_sudo_owner_uid:
+        type: int
+        description: Owner of the rule file (root).
+        default: 0
+      scoped_sudo_owner_gid:
+        type: int
+        description: Group of the rule file (root).
+        default: 0
+  health:
+    short_description: Fail unless every command is still safe.
+    options:
+      scoped_sudo_manifest:
+        type: str
+        description: 'Path on the controller of the broker manifest. Empty: the role does nothing.'
+        default: ''
+      scoped_sudo_handlers:
+        type: list
+        description: '[{action, account, commands: [[absolute path, fixed arguments...]]}], one account
+          per handler.'
+        default: []
+        elements: raw
+      scoped_sudo_ssh_group:
+        type: str
+        description: The group sshd admits; each handler account is in this one and its own.
+        default: '{{ (ssh_hardening_allow_groups | default([''hnx-ssh''])) | first }}'
+      scoped_sudo_reserved_accounts:
+        type: list
+        description: Accounts that are never a handler's.
+        default:
+        - root
+        - '{{ ssh_hardening_keep_user | default(ansible_user | default(''ansible'')) }}'
+        - '{{ break_glass_account_name | default(''hnx-breakglass'') }}'
+        elements: str
+      scoped_sudo_state_dir:
+        type: str
+        description: Where the accounts the role made are recorded.
+        default: /var/lib/homelabnext/scoped-sudo
+      scoped_sudo_accounts_file:
+        type: str
+        description: The account database read.
+        default: /etc/passwd
+      scoped_sudo_group_file:
+        type: str
+        description: The group database read.
+        default: /etc/group
+      scoped_sudo_path_root:
+        type: str
+        description: Where the path check starts.
+        default: /
+      scoped_sudo_root_uid:
+        type: int
+        description: Who must own each part of a command's path (root).
+        default: 0
+  readiness:
+    short_description: The sudoers set passes visudo.
+    options:
+      scoped_sudo_visudo_cli:
+        type: str
+        description: visudo.
+        default: visudo
+      scoped_sudo_sudoers_file:
+        type: str
+        description: The main sudoers file.
+        default: /etc/sudoers
+  backup:
+    short_description: Nothing to back up.
+    options: {}
+  restore:
+    short_description: Nothing to restore.
+    options: {}
+  upgrade:
+    short_description: Nothing to upgrade.
+    options: {}
+  export:
+    short_description: Nothing to export.
+    options: {}

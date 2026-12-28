@@ -44,6 +44,14 @@
 -w /etc/systemd/system -p wa -k systemd_persistence
 -w /etc/systemd/user -p wa -k systemd_persistence
 {% endif %}
+{% if 'auth_binaries' in auditd_rule_groups %}
+## auth_binaries: PAM modules, the OpenSSH server programs and the PAM configuration written
+## (MITRE T1556.003, T1554). Watches only; a folder that is not there is left out.
+-w /usr/sbin/sshd -p wa -k auth_binaries
+{% for found in auditd_auth_folders.results if found.stat.isdir | default(false) %}
+-w {{ found.item.path }} -p wa -k {{ found.item.key }}
+{% endfor %}
+{% endif %}
 {% if 'commands' in auditd_rule_groups %}
 ## commands: what root runs in a login session of a non-root account (uid 1000 or above), with its
 ## arguments; a direct root login is not covered. Opt-in: arguments can hold secrets. The login

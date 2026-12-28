@@ -23,7 +23,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import jinja2
 import pytest
 import yaml
 from rolerun import fake, run_cases, run_role
@@ -833,8 +832,18 @@ def test_readiness_reads_the_brokers_keys_and_refuses_a_gateway_keys_value(tmp_p
 
 
 def _role_tasks(name: str) -> list[dict]:
+    """The tasks of one file, those inside a block too (never the block itself)."""
     path = ROOT / "modules" / "orchestration" / "roles" / "orchestration" / "tasks" / name
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    def flat(tasks: list[dict]) -> list[dict]:
+        parts = ("block", "rescue", "always")
+        return [
+            f
+            for t in tasks
+            for f in (flat([s for k in parts for s in t.get(k, [])]) if "block" in t else [t])
+        ]
+
+    return flat(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 def test_every_task_that_writes_a_secret_hides_it():
@@ -842,25 +851,10 @@ def test_every_task_that_writes_a_secret_hides_it():
     assert len(reading) >= 3 and all(t.get("no_log") is True for t in reading), reading
 
 
-def test_a_changed_broker_key_restarts_the_unit_and_nothing_changed_does_not():
+def test_a_changed_broker_key_leaves_a_restart_owed():
     (write,) = [t for t in _role_tasks("config.yml") if "broker-run-token-" in str(t)]
-    (decide,) = [t for t in _role_tasks("units.yml") if "orchestration_do_restart" in str(t)
-                 and "ansible.builtin.set_fact" in t]  # fmt: skip
-    env = jinja2.Environment(autoescape=jinja2.select_autoescape(default_for_string=False))
-    env.filters["bool"] = bool
-    env.tests["changed"] = lambda result: result.get("changed", False)
-    rule = env.from_string(decide["ansible.builtin.set_fact"]["orchestration_do_restart"])
-    same = {"changed": False}
-    steady = {
-        "orchestration_start": True,
-        "orchestration_active": {"stdout": "active"},
-        "orchestration_unit_file": same,
-        "orchestration_current_link": same,
-        "orchestration_config_file": same,
-    }
-    assert rule.render(**steady).strip() == "False"
-    assert rule.render(**steady, **{write["register"]: same}).strip() == "False"
-    assert rule.render(**steady, **{write["register"]: {"changed": True}}).strip() == "True"
+    (mark,) = [t for t in _role_tasks("config.yml") if t["name"] == "Mark a restart as owed"]
+    assert f"or {write['register']} | default({{}}) is changed" in mark["when"]
 
 
 def test_the_recall_setting_is_off_until_the_site_names_the_brokers_socket(tmp_path):

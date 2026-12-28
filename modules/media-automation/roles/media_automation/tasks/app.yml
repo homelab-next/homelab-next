@@ -229,6 +229,8 @@
             volumes:
               - "{{ media_automation_data_root }}/config/tdarr/configs:/app/configs"
               - "{{ media_automation_data_root }}/config/tdarr/logs:/app/logs"
+              # the database: libraries, accounts, flows (tasks/tdarr-data.yml carries an older container's)
+              - "{{ media_automation_data_root }}/config/tdarr/server:/app/server"
               - "{{ media_automation_cache_dir }}:/temp"
               - "{{ media_automation_library_path }}:{{ media_automation_library_path }}"
             healthcheck:
@@ -237,4 +239,17 @@
               timeout: 10s
               retries: 3
               start_period: 60s
+  tags: [health, backup, restore, export, upgrade]
+
+# Without the transcode server the other services' definitions stay exactly as they are, so compose
+# recreates none of them, and `up --remove-orphans` (compose_app) removes its container.
+- name: Leave the transcode server and its scratch directory out
+  ansible.builtin.set_fact:
+    media_automation_app: >-
+      {{ media_automation_app | combine({
+           'compose_app_bind_extra': media_automation_app.compose_app_bind_extra
+             | rejectattr('path', 'eq', media_automation_cache_dir) | list,
+           'compose_app_spec': {'services': media_automation_app.compose_app_spec.services
+             | dict2items | rejectattr('key', 'eq', 'tdarr') | items2dict}}) }}
+  when: not (media_automation_tdarr_enabled | bool)
   tags: [health, backup, restore, export, upgrade]

@@ -134,6 +134,47 @@
       register: llamacpp_metrics
       changed_when: false
       failed_when: "'llamacpp:requests_processing' not in llamacpp_metrics.content"
+    # The adapter route: ADR-0055 decision 10. The role configured a list of LoRA adapters, so the
+    # server must answer /lora-adapters (a server started without --lora-scaled would 404 or
+    # answer [] — neither is the list we asked for). The set of `path` values the server returns
+    # must equal the set of container paths the role rendered on --lora-scaled: fewer paths means
+    # an adapter is missing, more means one the role did not ask for, and a different path means
+    # a renamed file.
+    - name: The adapter route answers (llamacpp_adapters is non-empty)
+      when: llamacpp_program == 'llama-server' and (llamacpp_adapters | length) > 0
+      ansible.builtin.uri:
+        url: "http://{{ llamacpp_bind }}:{{ llamacpp_port | int }}/lora-adapters"
+        return_content: true
+        status_code: 200
+        timeout: "{{ llamacpp_health_timeout | int }}"
+      register: llamacpp_lora
+      changed_when: false
+    - name: The adapter list the server reports equals the one the role configured
+      when: not ansible_check_mode and llamacpp_program == 'llama-server' and (llamacpp_adapters | length) > 0
+      ansible.builtin.assert:
+        that:
+          - llamacpp_lora.json is sequence
+          - (llamacpp_lora.json | map(attribute='path') | list | sort) == (llamacpp_adapter_container_paths | sort)
+        fail_msg: >-
+          llamacpp: /lora-adapters reports
+          {{ llamacpp_lora.json | default([]) | map(attribute='path', default='no path') | list }}
+          but the role rendered --lora-scaled with {{ llamacpp_adapter_container_paths }}; an entry is
+          missing, extra or renamed.
+    # The scale the role asked for on every entry is 0.0: a caller opts in with per-request `lora:`.
+    # MEASURED on server-b13235 (2026-12-28, modules/llamacpp/tools/lora-proof.py): --lora alongside
+    # --lora-init-without-apply leaves every scale at 1.0 (the flag's name is misleading), so the role
+    # renders --lora-scaled <path>:0 instead. This check catches a build that goes back to that old
+    # behaviour, or a site override that reintroduces --lora without --lora-scaled.
+    - name: Every adapter's scale in /lora-adapters is 0 (what --lora-scaled <path>:0 asked)
+      when: not ansible_check_mode and llamacpp_program == 'llama-server' and (llamacpp_adapters | length) > 0
+      ansible.builtin.assert:
+        that:
+          - llamacpp_lora.json | map(attribute='scale') | reject('equalto', 0.0) | list | length == 0
+        fail_msg: >-
+          llamacpp: /lora-adapters reports adapter scales
+          {{ llamacpp_lora.json | default([]) | map(attribute='scale', default='no scale') | list }},
+          every scale must be 0.0 (the role renders --lora-scaled <path>:0 on every entry, after measuring
+          on server-b13235 that --lora + --lora-init-without-apply leaves scales at 1.0).
     - name: Warm the server with one request that may take as long as a cold first request does (generate mode)
       ansible.builtin.uri:
         url: "http://{{ llamacpp_bind }}:{{ llamacpp_port | int }}/v1/chat/completions"

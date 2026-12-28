@@ -42,6 +42,10 @@ type JobSummary struct {
 	// Recall is the incident recall the run belongs to.
 	Recall   string `json:"recall,omitempty"`
 	APICalls int    `json:"api_calls,omitempty"`
+	// ToolCalls is how many tool calls the runner reported; GET /jobs/{id}/tool-calls lists them.
+	ToolCalls int `json:"tool_calls,omitempty"`
+	// ToolCallsRefused is how many of them had a bad id, time, duration or outcome.
+	ToolCallsRefused int `json:"tool_calls_refused,omitempty"`
 	// ProfileFileRevision is there only while the profile the run resolved is still the loaded
 	// one: the revision of that profile's file alone.
 	ProfileFileRevision string `json:"profile_file_revision,omitempty"`
@@ -131,7 +135,7 @@ func handleListJobs(s *store.Store, loaded func(string) (string, string)) http.H
 				SessionID: j.SessionID, LegacySessionID: j.SessionID,
 				RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 				FailureClass: j.FailureReason(), ProfileRevisionDrift: j.ProfileRevisionDrift(),
-				TraceID: j.TraceID, APICalls: j.APICalls, Recall: j.Recall,
+				TraceID: j.TraceID, APICalls: j.APICalls, ToolCalls: j.ToolCalls, ToolCallsRefused: j.ToolCallsRefused, Recall: j.Recall,
 			})
 			if loaded != nil && j.ProfileRevision != "" {
 				if rev, file := loaded(j.AgentKey); rev == j.ProfileRevision {

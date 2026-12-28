@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# The break-glass account (ADR-0045 decision 8): one local account with the site's break-glass key
+# and sudo behind a password. Off until both the public key and the password hash's reference are
+# set. The private key and the password are held offline (ADR-0042 decision 6).
+break_glass_account_name: hnx-breakglass
+# The break-glass key's PUBLIC half: one line "<type> <base64> [comment]".
+break_glass_account_public_key: ""
+# secret:<name> of the account password's HASH (yescrypt or sha512crypt), never the password.
+break_glass_account_password_ref: ""
+# The account the deploy signs in as: the break-glass account is never it, and never has its key.
+break_glass_account_deploy_user: "{{ ssh_hardening_keep_user | default(ansible_user | default('ansible')) }}"
+# Public keys the break-glass key must differ from (the static deploy key, agents' keys).
+break_glass_account_refused_keys: []
+# Accounts that may hold the same key for now (a new guest's cloud-init account). Never an agent.
+break_glass_account_key_also_on: []
+# The group sshd admits (ssh_hardening's first allow group); the account is in no other.
+break_glass_account_ssh_group: "{{ (ssh_hardening_allow_groups | default(['hnx-ssh'])) | first }}"
+break_glass_account_shell: /bin/bash
+break_glass_account_home_dir: /home
+# The probe's only: true once the deploy account's authorized_keys entry is meant to be gone.
+break_glass_account_deploy_keys_gone: "{{ ssh_hardening_keep_user_cert_only | default(false) }}"
+# One address of each network people sign in from (the management network): sshd is asked what it
+# would do for each, so a `Match Address` is seen. Empty: only a sign-in from the host itself.
+break_glass_account_from_addresses: []
+break_glass_account_shadow_file: /etc/shadow
+break_glass_account_state_dir: /var/lib/homelabnext/break-glass
+break_glass_account_accounts_file: /etc/passwd
+break_glass_account_group_file: /etc/group
+break_glass_account_sudoers_file: /etc/sudoers
+break_glass_account_sudoers_dropin: /etc/sudoers.d/hnx-break-glass
+break_glass_account_visudo_cli: visudo
+break_glass_account_sudo_cli: sudo
+break_glass_account_sshd_cli: sshd
+break_glass_account_sshd_config: ""
+break_glass_account_keygen_cli: ssh-keygen
+# Owner of the files the role writes (root; only tests change it).
+break_glass_account_owner_uid: 0
+break_glass_account_owner_gid: 0

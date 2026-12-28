@@ -64,6 +64,9 @@
                    "select count(*) from information_schema.tables where table_schema = 'public' and table_name in ('{{ intelowl_count_tables.users }}', '{{ intelowl_count_tables.jobs }}')"]
           register: intelowl_target_tables
           changed_when: false
+          check_mode: false  # read-only: it runs in --check too
+          # a dry run starts no database: one that is down is reported below, not a failure
+          failed_when: intelowl_target_tables.rc != 0 and not ansible_check_mode
         - name: Count what the target holds
           ansible.builtin.command:
             argv: [docker, compose, -f, "{{ intelowl_dir }}/docker-compose.yml", exec, -T, postgres,
@@ -72,9 +75,20 @@
           register: intelowl_target_rows
           changed_when: false
           when: intelowl_target_tables.stdout | trim | int == 2
+          check_mode: false  # read-only: it runs in --check too
         - name: Take a safety export of the live database before it is replaced
           ansible.builtin.include_tasks: safety.yml
-          when: intelowl_target_tables.stdout | trim | int == 2 and intelowl_target_rows.stdout | trim | int > 0
+          when:
+            - not ansible_check_mode
+            - intelowl_target_tables.stdout | trim | int == 2 and intelowl_target_rows.stdout | trim | int > 0
+        - name: Say what a dry run found in the target
+          ansible.builtin.debug:
+            msg: >-
+              intelowl (dry run): {{ 'the database did not answer, so what it holds was not looked at'
+              if intelowl_target_tables.rc != 0 else 'not both of the product tables are there, so no rows were counted'
+              if intelowl_target_tables.stdout | trim | int != 2 else 'a real run would first export the live database'
+              if intelowl_target_rows.stdout | default('0') | trim | int > 0 else 'the target holds no rows' }}
+          when: ansible_check_mode
         - name: Stop the application and its front
           ansible.builtin.command:
             argv: [docker, compose, -f, "{{ intelowl_dir }}/docker-compose.yml", stop, nginx, worker, beat, daphne, uwsgi]
@@ -96,6 +110,7 @@
           ansible.builtin.assert:
             that: intelowl_staged.stat.checksum == intelowl_restore_sha256
             fail_msg: "intelowl: the staged dump differs from the checked one"
+          when: not ansible_check_mode
         - name: Read the dump's table of contents
           ansible.builtin.command:
             argv: [docker, compose, -f, "{{ intelowl_dir }}/docker-compose.yml", exec, -T, postgres,
@@ -142,6 +157,11 @@
           ansible.builtin.file:
             path: "{{ intelowl_data_root }}/export/db/.restore.dump"
             state: absent
+    - name: Say what a dry run did not do
+      ansible.builtin.debug:
+        msg: >-
+          intelowl (dry run): nothing was restored; the dump's contents, restored counts, stored keys and health were not looked at
+      when: ansible_check_mode
     - name: Start the application and its front (the first start migrates the restored schema to the running image)
       ansible.builtin.command:
         argv: [docker, compose, -f, "{{ intelowl_dir }}/docker-compose.yml", up, -d, --wait,
@@ -168,9 +188,12 @@
     - name: Say which analyzers lost a stored key
       ansible.builtin.debug:
         msg: "intelowl: {{ intelowl_exec_out.stdout_lines | select('match', '^HNX-STRIP ') | first }} (analyzers that need a key of their own fail until one is set: intelowl_otx_key_ref, or intelowl_restore_keep_keys)"
-      when: not (intelowl_restore_keep_keys | bool)
+      when:
+        - not ansible_check_mode
+        - not (intelowl_restore_keep_keys | bool)
     - name: Seed the API token
       ansible.builtin.include_tasks: token.yml
     - name: Prove the restored service (health)
       ansible.builtin.include_tasks: health.yml
+      when: not ansible_check_mode
   tags: [restore]

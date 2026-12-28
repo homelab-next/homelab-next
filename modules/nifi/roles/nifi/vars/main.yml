@@ -4,6 +4,10 @@
 nifi_container_home: /opt/nifi/nifi-current
 nifi_container_tls: /opt/nifi/tls
 nifi_container_port: 9443
+# files/common.sh stands in for the image's own (it keeps passwords off command lines): the sha256 of
+# the file it was made from. An image that brings another one is refused (tasks/start_scripts.yml).
+nifi_common_sh_path: /opt/nifi/scripts/common.sh
+nifi_common_sh_sha256: 4131e9eccd55e8934e0d48e2a7302822ac8d849afbb4709095ce90463e25a711
 # the product version the health hook expects the service to report
 nifi_product_version: "2.12.0"
 nifi_ref_pattern: '^secret:[a-z0-9][a-z0-9/_.-]*\Z'
@@ -69,7 +73,8 @@ nifi_stores_script: |
 # on its standard input, so no credential is on a command line): wait for the API; converge (the
 # parameter provider and its context, the flow registry client, the smoke flow); health (the
 # authenticated checks); export (every top-level process group's definition); import-flows (the groups
-# the service lacks, then for every named group: bind the provider's parameter context, enable its
+# named in "update" whose definition differs have their contents replaced, the groups
+# the service lacks are imported, then for every named group: bind the provider's parameter context, enable its
 # controller services and wait for ENABLED, start it only when its item says run)
 nifi_api_script: |
   import hashlib, json, os, re, ssl, sys, time, urllib.error, urllib.parse, urllib.request, uuid
@@ -331,6 +336,135 @@ nifi_api_script: |
       return done
 
 
+  # what NiFi changes or fills in by itself: ids and groups it assigns, the canvas, where a flow was
+  # versioned, the interfaces of a service
+  NOISE = ("instanceIdentifier", "groupIdentifier", "position", "bends", "labelIndex", "zIndex", "versionedFlowCoordinates", "controllerServiceApis")
+
+
+  def flow_view(doc):
+      """A definition reduced to what it says about the flow, for comparing."""
+      root = dict(doc["flowContents"])
+      # a reference to a service outside the group is an id of the instance it was written on
+      ids = {k: "external:" + v.get("name", "") for k, v in (doc.get("externalControllerServices") or {}).items()}
+      if "identifier" in root:
+          ids[root["identifier"]] = "root"
+      # the group's own name and context are the role's (the listing's name, the provider's context)
+      for k in ("identifier", "name", "parameterContextName", "scheduledState"):
+          root.pop(k, None)
+
+      def clean(x, key):
+          if isinstance(x, dict):
+              out = {k: v if k == "propertyDescriptors" else clean(v, k) for k, v in x.items() if k not in NOISE}
+              if key == "bundle":
+                  out.pop("version", None)  # NiFi picks the version it has
+              if key in ("source", "destination", "funnels"):
+                  out.pop("name", None)  # a connection's end is its id, and NiFi calls every funnel "Funnel"
+              if key in ("controllerServices", "processGroups"):
+                  out.pop("scheduledState", None)  # whether it is enabled now, which flow_settle decides
+              if out.get("scheduledState") == "RUNNING":
+                  out["scheduledState"] = "ENABLED"
+              return out
+          if isinstance(x, list):
+              out = [clean(v, key) for v in x]
+              if key == "prioritizers":  # the one list whose order means something
+                  return out
+              return sorted(out, key=lambda v: json.dumps([v.get("identifier"), v.get("name"), v] if isinstance(v, dict) else v, sort_keys=True))
+          return ids.get(x, x) if isinstance(x, str) else x
+
+      return clean(root, "flowContents")
+
+
+  def same_properties(want, have):
+      w, h = want.get("properties") or {}, have.get("properties") or {}
+
+      def described(name, what):
+          return any(((d.get("propertyDescriptors") or {}).get(name) or {}).get(what) for d in (want, have))
+
+      for k in set(w) | set(h):
+          a, b = w.get(k), h.get(k)
+          if a and b is None and described(k, "sensitive") and "#{" not in a:
+              continue  # NiFi never gives a sensitive value back
+          if k not in w and not described(k, "dynamic"):
+              continue  # a default NiFi filled in; a property a person added is dynamic
+          if a != b:
+              return False
+      return True
+
+
+  def holds(want, have):
+      """Whether the running flow (have) says all the file (want) says; what only NiFi adds is ignored."""
+      if want in (None, "", [], {}) and have in (None, "", [], {}):
+          return True
+      if isinstance(want, dict):
+          if not isinstance(have, dict) or ("properties" in want and not same_properties(want, have)):
+              return False
+          return all(holds(v, have.get(k)) for k, v in want.items() if k not in ("properties", "propertyDescriptors"))
+      if isinstance(want, list):
+          return isinstance(have, list) and len(want) == len(have) and all(map(holds, want, have))
+      return want == have
+
+
+  def download(gid):
+      return call("GET", "/process-groups/%s/download" % gid)[1]
+
+
+  def flow_replace(name, gid, ent, want, running, wait_s):
+      """Replace the group's contents through a replace request; NiFi stops and restarts what it must."""
+      root = dict(want["flowContents"], name=name)
+      # NiFi takes these from the snapshot: keep the group where it is, under its name and context
+      root["position"] = ent["component"]["position"]
+      context = (ent["component"].get("parameterContext") or {}).get("component", {}).get("name")
+      if context:
+          root["parameterContextName"] = context
+      doc = dict(want, flowContents=root)
+      doc.setdefault("parameterContexts", {})
+      body = {"processGroupRevision": ent["revision"], "versionedFlowSnapshot": doc, "disconnectedNodeAcknowledged": False}
+      st, d = call("POST", "/process-groups/%s/replace-requests" % gid, body=body, ok=(200, 201, 202, 400, 403, 404, 409, 500))
+      if st > 202:
+          # the first line only: a parse error goes on to quote the flow it was sent
+          why = str(d).split(" at [Source")[0].strip().split("\n")[0][:300]
+          fail("replacing %s was refused (HTTP %d), the old flow is still there: %s" % (name, st, why))
+      path = "/process-groups/replace-requests/" + d["request"]["requestId"]
+      end = time.time() + wait_s
+      while True:
+          r = call("GET", path)[1]["request"]
+          if r.get("complete") or r.get("failureReason"):
+              break
+          if time.time() > end:
+              fail("replacing %s did not finish in %ss (NiFi goes on with it)" % (name, int(wait_s)))
+          time.sleep(1)
+      call("DELETE", path, ok=(200, 404))
+      if r.get("failureReason"):
+          same = flow_view(download(gid)) == flow_view(running)
+          now = "the old flow is still there" if same else "the flow in the service is no longer the old one"
+          fail("replacing %s failed, %s: %s" % (name, now, " ".join(str(r["failureReason"]).split())[:300]))
+
+
+  def flow_update(items, names, wait_s):
+      """Replace each named group that differs from its definition. Returns the names replaced and, of
+      those, the ones that were wholly running (they are to be running afterwards)."""
+      have = groups(root_id())
+      todo, ran = [], set()
+      for name, text, _run in items:
+          if name not in names or name not in have:
+              continue
+          gid = have[name]["id"]
+          want, running = json.loads(text), download(gid)
+          if holds(flow_view(want), flow_view(running)):
+              continue
+          _, ent = call("GET", "/process-groups/%s" % gid)
+          # NiFi will not remove a connection that holds data; say so before anything is stopped
+          queued = ent["status"]["aggregateSnapshot"]["flowFilesQueued"]
+          if queued:
+              fail("%s differs from its definition but has %s queued FlowFiles; let them drain, or empty the queues, then run again" % (name, queued))
+          if ent["runningCount"] and not ent["stoppedCount"] and not ent["invalidCount"]:
+              ran.add(name)
+          todo.append((name, gid, ent, want, running))
+      for row in todo:
+          flow_replace(*row, wait_s)
+      return [row[0] for row in todo], ran
+
+
   def context_id(name):
       _, d = call("GET", "/flow/parameter-contexts")
       ids = [c["id"] for c in d["parameterContexts"] if c["component"]["name"] == name]
@@ -419,7 +553,11 @@ nifi_api_script: |
           items = []
           for row in cfg["flows"]:
               items.append((row["name"], row["text"], bool(row.get("run", False))))
-          out = {"imported": flow_import(items)}
+          out = {}
+          if cfg.get("update"):
+              out["updated"], ran = flow_update(items, cfg["update"], float(cfg.get("service_wait_s", 120)))
+              items = [(name, text, run or name in ran) for name, text, run in items]
+          out["imported"] = flow_import(items)
           out.update(flow_settle(items, cfg["provider"]))
           print(json.dumps(out))
           return

@@ -11,6 +11,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/backends"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/queue"
 )
 
 // check is `controller check --config FILE` (ADR-0026 decision 17): the Go loader's judgement of a
@@ -41,7 +42,11 @@ func check(args []string, stdout, stderr io.Writer) int {
 		problems = append(problems, productionProblems(s.cfg)...)
 	}
 	if s != nil {
-		for _, n := range s.notes {
+		notes := s.notes
+		if s.profiles != nil {
+			notes = append(notes, profile.RuntimeNotes(s.profiles.All(), queue.JobLimit(backends.JobLimitFromConfig(s.cfg.Runner), 0))...)
+		}
+		for _, n := range notes {
 			fmt.Fprintln(stderr, "note:", n)
 		}
 	}

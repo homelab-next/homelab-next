@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1071,6 +1072,42 @@ def test_unattended_upgrades_health_reads_the_stamp(first):
 ALL_ITEMS = ["sysctl", "filesystems", "services", "file_modes", "core_dumps"]
 
 
+# systemctl for systemd-resolved: <tmp>/no-unit takes the unit away, <tmp>/inactive stops it;
+# only a restart is logged.
+RESOLVED_SYSTEMCTL = r"""
+import os, sys
+args = sys.argv[1:]
+if args[0] == "cat":
+    sys.exit(1 if os.path.exists(TMP + "/no-unit") else 0)
+if args[0] == "is-active":
+    sys.exit(3 if os.path.exists(TMP + "/inactive") else 0)
+open(TMP + "/calls.log", "a").write("systemctl " + " ".join(args) + "\n")
+"""
+RESTART = "systemctl restart systemd-resolved.service"
+
+
+def resolved_systemctl(tmp_path):
+    return fake(tmp_path / "systemctl", RESOLVED_SYSTEMCTL.replace("TMP", repr(str(tmp_path))))
+
+
+def osh_modules(tmp_path, loaded="", builtin=""):
+    (tmp_path / "proc-modules").write_text(loaded)
+    release = tmp_path / "lib-modules" / os.uname().release
+    release.mkdir(parents=True, exist_ok=True)
+    (release / "modules.builtin").write_text(builtin)
+
+
+# getent passwd NAME over a fixed table; 2 for a name it does not have, as getent does.
+GETENT = r"""
+import sys
+uids = {"deploy": 1000, "puller": 1001, "twin": 1000}
+name = sys.argv[2]
+if name not in uids:
+    sys.exit(2)
+print(f"{name}:x:{uids[name]}:{uids[name]}::/home/{name}:/bin/sh")
+"""
+
+
 def osh_vars(tmp_path, **kw):
     secret = tmp_path / "shadow"
     secret.write_text("x\n")
@@ -1086,6 +1123,16 @@ def osh_vars(tmp_path, **kw):
         "os_hardening_modprobe_file": str(tmp_path / "modprobe.conf"),
         "os_hardening_limits_file": str(tmp_path / "limits.conf"),
         "os_hardening_sysctl_cli": logging_fake(tmp_path, "sysctl"),
+        "os_hardening_resolved_file": str(tmp_path / "resolved.conf.d" / "60-hardening.conf"),
+        "os_hardening_systemctl_cli": resolved_systemctl(tmp_path),
+        "os_hardening_resolvectl_cli": fake(tmp_path / "resolvectl", "print('Global: no')\n"),
+        "os_hardening_proc_modules_file": str(tmp_path / "proc-modules"),
+        "os_hardening_modules_dir": str(tmp_path / "lib-modules"),
+        "os_hardening_polkit_file": str(tmp_path / "rules.d" / "10-hardening.rules"),
+        "os_hardening_linger_dir": str(tmp_path / "linger"),
+        "os_hardening_systemd_dir": str(tmp_path / "system"),
+        "os_hardening_getent_cli": fake(tmp_path / "getent", GETENT),
+        "os_hardening_pkaction_cli": fake(tmp_path / "pkaction", "print('pkaction version 124')\n"),
     }
     d.update(kw)
     return d
@@ -1171,6 +1218,488 @@ def test_os_hardening_health_compares_the_live_settings(first, live, ok):
     (tmp_path / "shadow").chmod(0o644)
     r = run_role(tmp_path, "os_hardening", "health", {**v, "os_hardening_items": ["file_modes"]})
     assert r.returncode != 0 and "has mode 0644, not 0640" in r.stdout
+
+
+OSH_BOTH = {"os_hardening_llmnr_off": True, "os_hardening_kernel_modules": ["usb-storage", "dccp"]}
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path)
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_os_hardening_llmnr_and_modules_off_by_default_and_taken_back(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    modprobe, dropin = tmp_path / "modprobe.conf", Path(v["os_hardening_resolved_file"])
+    before = modprobe.read_text()
+    # nothing of either switch: the file is the filesystem items alone, no drop-in, no restart
+    assert before.splitlines()[1:] == [
+        line
+        for fs in ("cramfs", "freevxfs", "hfs", "hfsplus", "jffs2", "udf")
+        for line in (f"install {fs} /bin/false", f"blacklist {fs}")
+    ]
+    assert not dropin.parent.exists() and RESTART not in calls(tmp_path)
+    dry = run_role(tmp_path, "os_hardening", "config", {**v, **OSH_BOTH}, check=True)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert not dropin.parent.exists() and modprobe.read_text() == before
+    assert RESTART not in calls(tmp_path)
+    on = run_role(tmp_path, "os_hardening", "config", {**v, **OSH_BOTH})
+    assert on.returncode == 0, on.stdout + on.stderr
+    assert dropin.read_text() == "[Resolve]\nLLMNR=no\n"
+    assert modprobe.read_text() == before + (
+        "# os_hardening_kernel_modules\n"
+        "install usb-storage /bin/false\nblacklist usb-storage\n"
+        "install dccp /bin/false\nblacklist dccp\n"
+    )
+    assert calls(tmp_path).count(RESTART) == 1
+    assert run_role(tmp_path, "os_hardening", "config", {**v, **OSH_BOTH}).returncode == 0
+    assert calls(tmp_path).count(RESTART) == 1  # unchanged: not restarted again
+    off = run_role(tmp_path, "os_hardening", "config", v)
+    assert off.returncode == 0, off.stdout + off.stderr
+    assert not dropin.exists() and modprobe.read_text() == before
+    assert calls(tmp_path).count(RESTART) == 2
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path, os_hardening_items=["core_dumps"], **OSH_BOTH)
+    (tmp_path / "inactive").touch()
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_os_hardening_module_list_and_llmnr_stand_without_items(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    modprobe = tmp_path / "modprobe.conf"
+    assert "install dccp /bin/false" in modprobe.read_text()
+    assert "cramfs" not in modprobe.read_text()
+    assert Path(v["os_hardening_resolved_file"]).exists()
+    assert calls(tmp_path) == []  # written, but a stopped resolver is not started
+    r = run_role(tmp_path, "os_hardening", "config", {**v, "os_hardening_kernel_modules": []})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "dccp" not in modprobe.read_text()
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path, os_hardening_llmnr_off=True)
+    (tmp_path / "no-unit").touch()
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v}
+
+
+@first_run(_first)
+def test_os_hardening_leaves_llmnr_where_there_is_no_resolved(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "nothing written for LLMNR" in r.stdout
+    assert not (tmp_path / "resolved.conf.d").exists() and RESTART not in calls(tmp_path)
+
+
+def _first(tmp_path):
+    osh_modules(
+        tmp_path,
+        loaded="usb_storage 90112 0 - Live 0x0\n",
+        builtin="kernel/fs/ext4/ext4.ko\nkernel/drivers/x/nvme-core.ko\n",
+    )
+    return {
+        "runner": run_cases,
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "base_vars": osh_vars(tmp_path),
+        "overrides": [
+            {"os_hardening_kernel_modules": ["dccp", "usb-storage"]},
+            {"os_hardening_kernel_modules": ["nvme_core"]},
+            {"os_hardening_kernel_modules": ["dccp /bin/true"]},
+            {"os_hardening_kernel_modules": ["dccp\ninstall x /bin/sh"]},
+        ],
+    }
+
+
+@first_run(_first)
+def test_os_hardening_refuses_a_loaded_builtin_or_malformed_module(first):
+    results, tmp_path = first
+    assert all(failed for failed, _ in results), results
+    assert "kernel module usb-storage is loaded now" in results[0][1]
+    assert "kernel module nvme_core is builtin" in results[1][1]
+    assert all("os_hardening: items among" in m for _, m in results[2:]), results
+    assert not list(tmp_path.glob("*.conf"))
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path, os_hardening_items=["core_dumps"], **OSH_BOTH)
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_os_hardening_health_checks_llmnr_and_the_module_list(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, "os_hardening", "health", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    on = {**v, "os_hardening_resolvectl_cli": fake(tmp_path / "rc-on", "print('Global: yes')\n")}
+    r = run_role(tmp_path, "os_hardening", "health", on)
+    assert r.returncode != 0 and "still has LLMNR on" in r.stdout
+    more = {**v, "os_hardening_kernel_modules": ["dccp", "sctp"]}
+    r = run_role(tmp_path, "os_hardening", "health", more)
+    assert r.returncode != 0 and "does not refuse kernel module sctp" in r.stdout
+    Path(v["os_hardening_resolved_file"]).unlink()
+    r = run_role(tmp_path, "os_hardening", "health", v)
+    assert r.returncode != 0 and "is missing or does not turn LLMNR off" in r.stdout
+
+
+# A fake systemctl over <tmp>/units.json, put on PATH for Ansible's own modules too. As seen on
+# real hosts: a unit masked while it runs is "failed" once stopped, and so is a socket that still
+# listens when its service is stopped.
+UNITS_SYSTEMCTL = r"""
+import json, sys
+FILE = TMP + "/units.json"
+units = json.load(open(FILE))
+argv = sys.argv[1:]
+args = [a for a in argv if not a.startswith("-")]
+verb = args[0]
+name = argv[-1] if verb == "show" and not argv[-1].startswith("-") else (args + [""])[1]
+u = units.get(name)
+if verb == "list-units":
+    for n, u in units.items():
+        if n.endswith(".service"):
+            load = "masked" if u["masked"] else "loaded"
+            sub = "running" if u["active"] == "active" else "dead"
+            print(n, load, u["active"], sub, n)
+elif verb == "list-unit-files":
+    for n, u in units.items():
+        if n.endswith(".service"):
+            print(n, "masked" if u["masked"] else u["enabled"])
+elif verb == "show":
+    load = "not-found" if u is None else "masked" if u["masked"] else "loaded"
+    got = {"LoadState": load, "ActiveState": u["active"] if u else "inactive"}
+    asked = [a for a in argv if a in got or a.startswith("--property=")]
+    asked = [a.split("=")[-1] for a in asked] or list(got)
+    for k in asked:
+        print(got[k] if "--value" in argv else k + "=" + got[k])
+elif verb == "is-enabled":
+    state = "masked" if u["masked"] else u["enabled"]
+    print(state)
+    sys.exit(0 if state == "enabled" else 1)
+elif verb == "is-active":
+    sys.exit(0 if u and u["active"] == "active" else 3)
+else:
+    open(TMP + "/calls.log", "a").write("systemctl " + verb + " " + name + "\n")
+    if verb == "mask":
+        u["masked"] = True
+        u["bad"] = u["active"] == "active"
+    elif verb == "disable":
+        u["enabled"] = "disabled"
+    elif verb == "stop":
+        u["active"] = "failed" if u.get("bad") else "inactive"
+        sock = units.get(name.replace(".service", ".socket"))
+        if name.endswith(".service") and sock and sock["active"] == "active":
+            sock["active"] = "failed"
+    elif verb == "reset-failed":
+        u["active"] = "inactive"
+    else:
+        sys.exit("unexpected " + verb)
+    json.dump(units, open(FILE, "w"))
+"""
+
+
+def osh_units(tmp_path, **units):
+    """``name=(active, masked)`` units, a dot written as ``_``, and the vars and PATH to use them."""
+    state = {
+        name.replace("__", "-").replace("_", "."): {
+            "active": active,
+            "masked": masked,
+            "enabled": "disabled" if masked else "enabled",
+        }
+        for name, (active, masked) in units.items()
+    }
+    (tmp_path / "units.json").write_text(json.dumps(state))
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    body = UNITS_SYSTEMCTL.replace("TMP", repr(str(tmp_path)))
+    cli = fake(tmp_path / "bin" / "systemctl", body)
+    v = osh_vars(tmp_path, os_hardening_systemctl_cli=cli)
+    env = {"PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"}
+    return {"role": "os_hardening", "tasks_from": "services", "extra_vars": v, "env": env}
+
+
+def unit_states(tmp_path):
+    units = json.loads((tmp_path / "units.json").read_text())
+    return {n: (u["active"], u["masked"]) for n, u in units.items()}
+
+
+def _first(tmp_path):
+    spec = osh_units(
+        tmp_path,
+        avahi__daemon_service=("active", False),
+        avahi__daemon_socket=("active", False),
+        cups_service=("failed", True),  # left behind by an earlier mask
+        other_service=("failed", False),  # not the role's to clear
+    )
+    return {**spec, "setup": {"spec": spec}}
+
+
+@first_run(_first)
+def test_os_hardening_masks_stopped_units_and_leaves_none_failed(first):
+    r, tmp_path = first
+    spec = first.setup["spec"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert unit_states(tmp_path) == {
+        "avahi-daemon.service": ("inactive", True),
+        "avahi-daemon.socket": ("inactive", True),
+        "cups.service": ("inactive", True),
+        "other.service": ("failed", False),
+    }
+    done = calls(tmp_path)
+    order = [c.split()[1:] for c in done]
+    assert (
+        order.index(["stop", "avahi-daemon.socket"])
+        < order.index(["stop", "avahi-daemon.service"])
+        < order.index(["mask", "avahi-daemon.socket"])
+    )
+    assert [c for c in done if "reset-failed" in c] == ["systemctl reset-failed cups.service"]
+    assert run_role(tmp_path, **spec).returncode == 0
+    assert calls(tmp_path) == done  # a second run changes nothing
+
+
+def _first(tmp_path):
+    spec = osh_units(
+        tmp_path, avahi__daemon_socket=("active", False), cups_service=("failed", True)
+    )
+    return {**spec, "check": True}
+
+
+@first_run(_first)
+def test_os_hardening_services_in_check_mode_tell_and_touch_nothing(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls(tmp_path) == []
+    assert "would clear the failed state of cups.service" in r.stdout
+
+
+# systemctl for the start limit: <tmp>/live is what `show` answers (0 when absent).
+LIMIT_SYSTEMCTL = r"""
+import os, sys
+args = sys.argv[1:]
+if args[0] == "show":
+    print(open(TMP + "/live").read() if os.path.exists(TMP + "/live") else "0")
+else:
+    open(TMP + "/calls.log", "a").write("systemctl " + " ".join(args) + "\n")
+"""
+RELOAD = "systemctl daemon-reload"
+
+
+def osh_logins(tmp_path):
+    """Both settings on for ``deploy`` and ``puller``, with polkit and one allowed lingering user."""
+    (tmp_path / "rules.d").mkdir()
+    (tmp_path / "linger").mkdir()
+    (tmp_path / "linger" / "worker").touch()
+    body = LIMIT_SYSTEMCTL.replace("TMP", repr(str(tmp_path)))
+    v = osh_vars(
+        tmp_path,
+        os_hardening_items=["core_dumps"],
+        os_hardening_systemctl_cli=fake(tmp_path / "systemctl-limit", body),
+    )
+    on = {
+        "os_hardening_linger_off": True,
+        "os_hardening_linger_allowed": ["worker"],
+        "os_hardening_login_start_limit_off_users": ["deploy", "puller"],
+    }
+    return v, on
+
+
+def dropins(tmp_path):
+    return sorted(str(p.relative_to(tmp_path / "system")) for p in tmp_path.glob("system/*/*"))
+
+
+def own_dropin(tmp_path):
+    """Somebody else's drop-in beside one of ours, and its path below <tmp>/system."""
+    path = tmp_path / "system" / f"user@{1001}.service.d" / "10-own.conf"
+    path.write_text("x\n")
+    return str(path.relative_to(tmp_path / "system"))
+
+
+def dropins_of(*uids):
+    name = "60-homelabnext-hardening-start-limit.conf"
+    return sorted(
+        f"{unit}@{uid}.service.d/{name}" for uid in uids for unit in ("user", "user-runtime-dir")
+    )
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    return {
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "extra_vars": {**v, **on},
+        "check": True,
+        "setup": {"v": v, "on": on},
+    }
+
+
+@first_run(_first)
+def test_os_hardening_linger_and_start_limit_on_twice_and_off(first):
+    dry, tmp_path = first
+    v, on = first.setup["v"], first.setup["on"]
+    rule = tmp_path / "rules.d" / "10-hardening.rules"
+
+    def run(**kw):
+        r = run_role(tmp_path, "os_hardening", "config", {**v, **on, **kw})
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r
+
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert not rule.exists() and dropins(tmp_path) == [] and calls(tmp_path) == []
+    assert "changed=0" not in dry.stdout
+    run()
+    assert "org.freedesktop.login1.set-self-linger" in rule.read_text()
+    assert "org.freedesktop.login1.set-user-linger" in rule.read_text()
+    assert oct(rule.stat().st_mode & 0o777) == "0o644"
+    assert dropins(tmp_path) == dropins_of(1000, 1001)
+    assert (tmp_path / "system" / dropins_of(1000)[0]).read_text() == (
+        "[Unit]\nStartLimitIntervalSec=0\n"
+    )
+    assert calls(tmp_path) == [RELOAD]
+    assert "changed=0" in run().stdout and calls(tmp_path) == [RELOAD]
+    # a name off the list takes its two files with it; somebody else's drop-in stays
+    other = own_dropin(tmp_path)
+    run(os_hardening_login_start_limit_off_users=["deploy"])
+    assert dropins(tmp_path) == sorted([*dropins_of(1000), other])
+    assert calls(tmp_path) == [RELOAD] * 2
+    r = run_role(tmp_path, "os_hardening", "config", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not rule.exists() and dropins(tmp_path) == [other]
+    assert calls(tmp_path) == [RELOAD] * 3
+    assert (tmp_path / "linger" / "worker").exists()  # nothing that lingers is ended
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    (tmp_path / "linger" / "stranger").touch()
+    return {
+        "runner": run_cases,
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "base_vars": {**v, **on},
+        "overrides": [
+            {},
+            {
+                "os_hardening_linger_off": False,
+                "os_hardening_login_start_limit_off_users": ["ghost"],
+            },
+            {
+                "os_hardening_linger_off": False,
+                "os_hardening_login_start_limit_off_users": ["deploy", "twin"],
+            },
+            {
+                "os_hardening_linger_off": False,
+                "os_hardening_login_start_limit_off_users": ["1000"],
+            },
+        ],
+    }
+
+
+@first_run(_first)
+def test_os_hardening_refuses_a_foreign_linger_and_bad_accounts_before_writing(first):
+    results, tmp_path = first
+    assert all(failed for failed, _ in results), results
+    assert "lingering user stranger is not in" in results[0][1]
+    assert "no account named ghost" in results[1][1]
+    assert "have the same uid" in results[2][1] and "twin=1000" in results[2][1]
+    assert "lists of account names" in results[3][1]
+    assert not list(tmp_path.glob("rules.d/*")) and dropins(tmp_path) == []
+    assert not (tmp_path / "limits.conf").exists()
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    return {
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "extra_vars": {**v, **on},
+        "setup": {"v": {**v, **on}},
+    }
+
+
+@first_run(_first)
+def test_os_hardening_health_and_restore_with_linger_and_start_limit(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    def health():
+        return run_role(tmp_path, "os_hardening", "health", v)
+
+    r = health()
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "linger" / "stranger").touch()
+    r = health()
+    assert r.returncode != 0 and "lingering user stranger is not in" in r.stdout
+    (tmp_path / "linger" / "stranger").unlink()
+    (tmp_path / "live").write_text("10s")
+    r = health()
+    assert r.returncode != 0 and "not in force (live: 10s)" in r.stdout
+    (tmp_path / "live").unlink()
+    stale = tmp_path / "system" / dropins_of(999)[0]
+    stale.parent.mkdir()
+    stale.write_text("[Unit]\nStartLimitIntervalSec=0\n")
+    r = health()
+    assert r.returncode != 0 and "belongs to no listed account" in r.stdout
+    stale.unlink()
+    (tmp_path / "system" / dropins_of(1000)[0]).unlink()
+    r = health()
+    assert r.returncode != 0 and "is missing or not in force" in r.stdout
+    r = run_role(tmp_path, "os_hardening", "restore", {})
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout + r.stderr
+    (tmp_path / "rules.d" / "10-hardening.rules").unlink()
+    r = health()
+    assert r.returncode != 0 and "does not refuse linger" in r.stdout
+
+
+def _first(tmp_path):
+    v, on = osh_logins(tmp_path)
+    (tmp_path / "rules.d").rmdir()
+    (tmp_path / "linger" / "worker").unlink()
+    (tmp_path / "linger").rmdir()  # a host where nobody ever lingered has no such folder
+    on["os_hardening_pkaction_cli"] = str(tmp_path / "no-such-pkaction")
+    return {
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "extra_vars": {**v, **on},
+        "setup": {"v": {**v, **on}},
+    }
+
+
+@first_run(_first)
+def test_os_hardening_writes_no_linger_rule_without_polkit(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "found no polkit" in r.stdout and not (tmp_path / "rules.d").exists()
+    r = run_role(tmp_path, "os_hardening", "health", first.setup["v"])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _first(tmp_path, version, ok):
+    v, on = osh_logins(tmp_path)
+    cli = fake(tmp_path / "pkaction-v", f"print('pkaction version {version}')\n")
+    v = {**v, **on, "os_hardening_pkaction_cli": cli}
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@pytest.mark.parametrize(("version", "ok"), [("0.105", False), ("0.106", True), ("124", True)])
+@first_run(_first)
+def test_os_hardening_refuses_linger_off_with_a_polkit_without_rules_files(first, version, ok):
+    r, tmp_path = first
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
+    assert (tmp_path / "rules.d" / "10-hardening.rules").exists() is ok
+    assert (dropins(tmp_path) != []) is ok and (tmp_path / "limits.conf").exists() is ok
+    health = run_role(tmp_path, "os_hardening", "health", first.setup["v"])
+    assert (health.returncode == 0) is ok, health.stdout + health.stderr
+    if not ok:
+        for run in (r, health):
+            assert "older than 0.106" in run.stdout
 
 
 # ---------------------------------------------------------------- ssh_hardening
@@ -3053,6 +3582,9 @@ def scanner_vars(tmp_path, role, **kw):
             trivy_intake_script=str(tmp_path / "bin" / "intake-send"),
             trivy_intake_config=str(tmp_path / "etc" / "trivy-intake.conf"),
         )
+    if role == "clamav":
+        # no known files means the role removes the file that holds them: the default is a real machine's own
+        d["clamav_database_dir"] = str(tmp_path / "clamav-db")
     (tmp_path / "units").mkdir(exist_ok=True)
     d.update(kw)
     return d
@@ -3870,6 +4402,82 @@ def test_auditd_health_wants_both_keys_of_the_persistence_group(first):
     results, _ = first
     assert [not f for f, _ in results] == [True, False], results
     assert "no rule is loaded for systemd_persistence" in results[1][1]
+
+
+def _first(tmp_path):
+    there = [tmp_path / "lib" / "security", tmp_path / "pam.d"]
+    for folder in there:
+        folder.mkdir(parents=True)
+    plain = tmp_path / "a-file"
+    plain.write_text("")
+    # one folder whose parent is missing too: the kernel would refuse its watch
+    others = [tmp_path / "other-arch" / "security", plain]
+    v = auditd_vars(
+        tmp_path,
+        auditd_rule_groups=["auth_binaries"],
+        auditd_auth_binary_folders=[
+            {"path": str(p), "key": "auth_config" if p == there[1] else "auth_binaries"}
+            for p in [there[0], *others, there[1]]
+        ],
+    )
+    return {"role": "auditd", "tasks_from": "config", "extra_vars": v, "setup": {"v": v, "there": there}}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_auth_binaries_group_watches_only_the_folders_that_are_there(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = tmp_path / "50-homelabnext.rules"
+    lines = [line for line in rules.read_text().splitlines() if line.startswith("-")]
+    modules, config = first.setup["there"]
+    assert lines == [
+        "-w /usr/sbin/sshd -p wa -k auth_binaries",
+        f"-w {modules} -p wa -k auth_binaries",
+        f"-w {config} -p wa -k auth_config",
+    ]
+    # the look at the folders happens in a check run too: it finds nothing to change
+    again = run_role(tmp_path, "auditd", "config", first.setup["v"], check=True)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert re.search(r"changed=0\s", again.stdout), again.stdout
+
+
+@pytest.mark.static
+def test_auditd_auth_binaries_folders_cover_the_architectures_and_the_group_is_opt_in():
+    import yaml
+
+    role = Path(__file__).resolve().parents[2] / "ansible" / "roles" / "auditd"
+    fixed = yaml.safe_load((role / "vars" / "main.yml").read_text(encoding="utf-8"))
+    assert {f["path"]: f["key"] for f in fixed["auditd_auth_binary_folders"]} == {
+        "/usr/lib/x86_64-linux-gnu/security": "auth_binaries",
+        "/usr/lib/aarch64-linux-gnu/security": "auth_binaries",
+        "/usr/lib/security": "auth_binaries",
+        "/usr/lib64/security": "auth_binaries",
+        "/usr/lib/openssh": "auth_binaries",
+        "/etc/pam.d": "auth_config",
+    }
+    assert "auth_binaries" in fixed["auditd_known_groups"]
+    defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    assert "auth_binaries" not in defaults["auditd_rule_groups"]
+
+
+def _first(tmp_path):
+    programs = "-w /usr/sbin/sshd -p wa -k auth_binaries\n"
+    config = "-w /etc/pam.d -p wa -k auth_config\n"
+    cases = [
+        {"auditd_auditctl_cli": fake(tmp_path / f"auditctl-{i}",
+                                     f"import sys\nprint('enabled 1\\n' if sys.argv[1] == '-s' else {loaded!r}, end='')\n")}
+        for i, loaded in enumerate([programs + config, programs])
+    ]  # fmt: skip
+    v = auditd_vars(tmp_path, auditd_rule_groups=["auth_binaries"])
+    return {"runner": run_cases, "role": "auditd", "tasks_from": "health", "base_vars": v,
+            "overrides": cases}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_health_wants_both_keys_of_the_auth_binaries_group(first):
+    results, _ = first
+    assert [not f for f, _ in results] == [True, False], results
+    assert "no rule is loaded for auth_config" in results[1][1]
 
 
 AUDIT_STATES = [

@@ -69,6 +69,22 @@ suricata_siem_agent_unit: ""
 suricata_max_drop_ratio: 0.05
 suricata_eve_max_age_seconds: 300
 suricata_health_timeout: 20
+# The health criteria (criteria/criteria.yml, checks/suricata-criteria.py). They read the eve log's stats heartbeat
+# and the rules file; this role writes their settings. The drop bound is suricata_max_drop_ratio and the rules' age
+# bound suricata_rules_max_age_hours (not judged while suricata_rules_update is false), as for health.
+suricata_criteria_config_dir: /etc/hnx-modules/suricata
+# the account the criteria units run as; the role creates it unless the site manages it
+suricata_criteria_user: hnx-suricata
+suricata_criteria_manage_account: true
+# no packet counted for this long is a stopped capture. Half an hour: a mirrored home network is never that quiet
+# (ARP, DNS, time sync and chatty devices go on all night), and a restart or a rule reload is far shorter.
+suricata_criteria_stopped_minutes: 30
+# drops are judged over this window, so one burst between two heartbeats is not a finding
+suricata_criteria_drop_minutes: 60
+# below this many packets in the window the drop share is not judged: a few drops of a few packets say nothing
+suricata_criteria_min_packets: 1000
+# rules the running engine could not load. 0: the upstream set loads whole, so any failure is a rule not watching
+suricata_criteria_max_rules_failed: 0
 # Capture-counter metrics for the metrics service (alerts on the drop ratio and on stream reassembly
 # insert failures). The node exporter's textfile directory; empty turns the timer off.
 suricata_textfile_dir: /var/lib/homelabnext-textfile

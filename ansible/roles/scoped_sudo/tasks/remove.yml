@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# `tasks_from: remove`: the rule file goes, and every account the role made loses its access
+# (expired, not deleted). Nothing else is touched.
+- name: Take the handlers' rules and access away
+  ansible.builtin.include_tasks: apply.yml
+  vars:
+    scoped_sudo_removing: true

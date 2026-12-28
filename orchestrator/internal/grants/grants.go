@@ -66,6 +66,39 @@ type Kind struct {
 	// FreeEnv lists the allowed_env keys a grant may set to a value of its own choosing, each with
 	// the shape that value must have (freeShapes: "name", "int").
 	FreeEnv map[string]string `yaml:"free_env"`
+	// Tools are the names of the server's tools (names only, at most MaxTools), as the render
+	// writes them from its record. They grant and deny nothing: a run's reported tool calls are
+	// named by them (ADR-0047 step 8).
+	Tools []string `yaml:"tools"`
+}
+
+// MaxTools bounds a kind's tools list.
+const MaxTools = 256
+
+// ToolNamePattern is a tool's name: what a server record's schema takes
+// (schemas/platform/mcp_server.schema.json) and the render writes; a test holds the three equal.
+const ToolNamePattern = `^[A-Za-z][A-Za-z0-9_.-]{0,63}$`
+
+var toolNameRe = regexp.MustCompile(ToolNamePattern)
+
+// IsToolName reports whether s is a tool's name.
+func IsToolName(s string) bool { return toolNameRe.MatchString(s) }
+
+func (k Kind) checkTools() error {
+	if len(k.Tools) > MaxTools {
+		return fmt.Errorf("tools lists %d names, at most %d", len(k.Tools), MaxTools)
+	}
+	seen := make(map[string]bool, len(k.Tools))
+	for _, t := range k.Tools {
+		if !toolNameRe.MatchString(t) {
+			return fmt.Errorf("tools: %q is not a tool name", clip(t))
+		}
+		if seen[t] {
+			return fmt.Errorf("tools: %s is listed twice", t)
+		}
+		seen[t] = true
+	}
+	return nil
 }
 
 // freeShapes are the value shapes a FreeEnv key may declare.
@@ -414,6 +447,9 @@ func ParseCatalog(data []byte, zones pathscope.Zones) (*Catalog, error) {
 func (c *Catalog) checkKind(name string, k Kind) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("kind %q: bad name", name)
+	}
+	if err := k.checkTools(); err != nil {
+		return fmt.Errorf("kind %s: %w", name, err)
 	}
 	if k.URL != "" {
 		if err := k.checkNames(); err != nil {
@@ -1084,7 +1120,7 @@ func (c *Catalog) Render(gs []Grant, o Owner) (map[string]runner.Server, error) 
 			if len(g.Env) > 0 {
 				return nil, fmt.Errorf("%w: server %q (kind %s) is a network server: a grant sets no env on it", ErrInvalid, g.Name, g.Kind)
 			}
-			s := runner.Server{Kind: g.Kind, URL: k.URL, Addresses: addrs, Timeout: k.Timeout}
+			s := runner.Server{Kind: g.Kind, URL: k.URL, Addresses: addrs, Timeout: k.Timeout, Tools: slices.Clone(k.Tools)}
 			if g.Timeout > 0 {
 				s.Timeout = g.Timeout
 			}
@@ -1131,7 +1167,7 @@ func (c *Catalog) Render(gs []Grant, o Owner) (map[string]runner.Server, error) 
 		if err := k.checkOwner(g, env, o, c.zones); err != nil {
 			return nil, err
 		}
-		s := runner.Server{Kind: g.Kind, Command: k.Command, Args: append([]string{}, k.Args...)}
+		s := runner.Server{Kind: g.Kind, Command: k.Command, Args: append([]string{}, k.Args...), Tools: slices.Clone(k.Tools)}
 		if len(env) > 0 {
 			s.Env = env
 		}

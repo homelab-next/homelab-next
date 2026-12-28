@@ -22,7 +22,7 @@ TASKS = next(
 )
 ROLE = TASKS.parents[1]
 PFX = ROLE.name
-ENROLL = ROOT / "ansible" / "roles" / (PFX + "_enroll")
+ENROLL = ROLE.parent / (PFX + "_enroll")
 DEFAULTS = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
 SPECS = yaml.safe_load((ROLE / "meta" / "argument_specs.yml").read_text())["argument_specs"]
 # the stream events that fire per packet once a flow is desynchronised (bounded by default) and the

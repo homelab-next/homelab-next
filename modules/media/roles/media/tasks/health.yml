@@ -66,6 +66,7 @@
         timeout: "{{ media_health_timeout | int }}"
       register: media_info
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: It is the media server, and the expected one
       ansible.builtin.assert:
         that:
@@ -97,6 +98,7 @@
       register: media_qc
       changed_when: false
       when: media_quick_connect | bool
+      check_mode: false  # read-only: it runs in --check too
     - name: Quick Connect answers true
       ansible.builtin.assert:
         that: (media_qc.content | default('') | trim | lower) == 'true'
@@ -114,6 +116,7 @@
       changed_when: false
       no_log: true
       when: media_health_min_libraries | int > 0
+      check_mode: false  # read-only: it runs in --check too
     - name: The server serves at least the expected libraries
       ansible.builtin.assert:
         that:

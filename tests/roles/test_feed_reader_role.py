@@ -792,7 +792,7 @@ def test_restore_refuses_a_manifest_file_name_that_is_not_a_listed_plain_name(tm
     assert r.returncode != 0 and not (dst / "import.log").exists()
 
 
-# ------------------------------------------------- a value that begins with "-" is never an option
+# ------------------------------------------------------------- a password is in no command line
 
 
 def _run_cli_script(tmp_path: Path, script: str, env: dict) -> list[list[str]]:
@@ -809,10 +809,8 @@ def _run_cli_script(tmp_path: Path, script: str, env: dict) -> list[list[str]]:
         f"""
 import json, sys
 a = sys.argv[1:]
-if a[:1] == ["-r"]:
-    sys.exit(1)
 open({str(log)!r}, "a").write(json.dumps(a) + "\\n")
-sys.exit(0)
+sys.exit(1 if a[:1] == ["-r"] and "password_verify" in a[1] else 0)
 """,
     )
     body = "".join(ln for ln in script.splitlines(True) if not ln.startswith("cd /"))
@@ -828,24 +826,17 @@ sys.exit(0)
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_a_password_or_name_that_begins_with_a_dash_is_one_option_word(tmp_path, existing):
-    pw, api, name = "-" + "p" * 20, "-" + "a" * 20, "-reader"
-    env = {"HNX_USER": name, "HNX_PW": pw, "HNX_APIPW": api, "HNX_LANG": "en"}
-    script = VARS[P + "user_script"]
-    if existing:  # make list-users name the account, so the update tool runs
+def test_no_password_is_an_argument_of_any_command_in_the_container(tmp_path, existing):
+    pw, api = "-'\"$x\\:" + "p" * 20, "-" + "a" * 20
+    env = {"HNX_USER": "reader", "HNX_PW": pw, "HNX_APIPW": api, "HNX_LANG": "en"}
+    script = VARS[P + "user_script"].replace("{{ " + P + "account_php }}", VARS[P + "account_php"])
+    if existing:  # make list-users name the account, so it is updated
         script = script.replace(
-            "php cli/list-users.php 2>/dev/null | grep -qxF --", f"echo {name} | grep -qxF --"
+            "php cli/list-users.php 2>/dev/null | grep -qxF --", "echo reader | grep -qxF --"
         )
-    calls = [c for c in _run_cli_script(tmp_path, script, env) if c[0] != "cli/list-users.php"]
-    assert len(calls) == 1
-    argv = calls[0]
-    assert argv[0] == ("cli/update-user.php" if existing else "cli/create-user.php")
-    assert f"--user={name}" in argv
-    assert f"--password={pw}" in argv and f"--api-password={api}" in argv
-    # no value ever stands as its own word, where the tool would take it for an option
-    assert not [w for w in argv[1:] if w.startswith("-") and not w.startswith("--")]
-    assert not {"--user", "--password", "--api-password", "--language"} & set(argv)
-    assert not [w for w in argv if w in {name, pw, api}]
+    calls = _run_cli_script(tmp_path, script, env)
+    assert [c[-1] for c in calls if c[-2:-1] == ["--"]] == ["update" if existing else "create"]
+    assert not [w for c in calls for w in c if pw in w or api in w]
 
 
 def test_every_cli_invocation_in_the_role_uses_the_single_word_option_form():

@@ -69,6 +69,8 @@ property each and are kept.  A batch replayed after its entry was dropped is wri
 (every row is skipped by its content key) and reported as ``replayed=False``, exactly as in
 ``IcebergLake`` once its snapshots have expired.
 One writer per ``(table, source)`` is assumed, as everywhere in the lake library.
+
+:class:`InsertOnlyLake` is the writer without the catalog: its docstring says what it gives up.
 """
 
 from __future__ import annotations
@@ -83,11 +85,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .base import AdapterBase
-from .ddl import _trino_type, add_column_sql, trino_ddl
+from .ddl import _column_sql, _trino_type, add_column_sql, trino_ddl
 from .errors import (
     LakeError,
     SchemaMismatch,
     UnknownTable,
+    WriteNotSupported,
     check_replay_source,
     claimed_source,
 )
@@ -98,7 +101,7 @@ from .tables import Column, TableSchema, column_diffs, load_schemas, table_name
 from .trino_http import Row, TrinoHTTP, execute_immediate, literal
 from .validate import content_key, normalize_rows
 
-__all__ = ["TrinoRestLake", "rest_schema_diffs"]
+__all__ = ["InsertOnlyLake", "TrinoRestLake", "rest_schema_diffs"]
 
 PROP_BATCH = "hnx.batch."
 PROP_MARK = "hnx.mark."
@@ -410,7 +413,7 @@ class TrinoRestLake(AdapterBase):
             if total is not None:
                 count = int(total)
             else:
-                (row,) = self._trino.execute(f"SELECT count(*) AS n FROM {self._fq(s.name)}").rows
+                (row,) = self.query(f"SELECT count(*) AS n FROM {self._fq(s.name)}")
                 count = int(row["n"])
         committed: dict[str, Mark] = {}
         for k, v in sorted((meta.get("properties") or {}).items()):
@@ -538,6 +541,18 @@ class TrinoRestLake(AdapterBase):
                 claimed,
             )
             return WriteResult(len(norm), 0, len(norm), True, entry.get("snapshot_id"))
+        fresh = self._fresh(table, s, norm)
+        if not fresh:  # nothing new: no commit (same as the other adapters)
+            return WriteResult(len(norm), 0, len(norm), False, None)
+        self._observe_foreign(s, meta)
+        query_id, written, exact = self._append(s, fresh, idempotency_key)
+        snap_id = self._record(s, query_id, idempotency_key, source, high_water)
+        return WriteResult(len(norm), written, len(norm) - written, False, snap_id, exact)
+
+    def _fresh(
+        self, table: str, s: TableSchema, norm: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``norm`` without the rows whose key is stored (when the table is looked up) or repeats."""
         fresh: list[dict[str, Any]] = []
         if norm:
             have: set[tuple] = set()
@@ -555,9 +570,12 @@ class TrinoRestLake(AdapterBase):
                     continue
                 seen.add(k)
                 fresh.append(r)
-        if not fresh:  # nothing new: no commit (same as the other adapters)
-            return WriteResult(len(norm), 0, len(norm), False, None)
-        self._observe_foreign(s, meta)
+        return fresh
+
+    def _append(
+        self, s: TableSchema, fresh: list[dict[str, Any]], idempotency_key: str
+    ) -> tuple[str, int, bool]:
+        """``fresh`` in guarded INSERTs: the last query id, the rows written, whether counted."""
         query_id, written, exact = "", 0, True
         before = 0
         tags = (BATCH_TAG + _digest(idempotency_key, 32),)
@@ -592,8 +610,7 @@ class TrinoRestLake(AdapterBase):
                 # inexact: a statement the engine refused may have landed without a reply
                 before, exact = before + written, False
         written = min(before + written, len(fresh))
-        snap_id = self._record(s, query_id, idempotency_key, source, high_water)
-        return WriteResult(len(norm), written, len(norm) - written, False, snap_id, exact)
+        return query_id, written, exact
 
     def _halve_cap(self, s: TableSchema, exc: LakeError) -> bool:
         """Handle the engine's "query text too long" refusal: its ``query.max-length`` is below
@@ -780,3 +797,83 @@ def _ledger(props: Mapping[str, Any], *, exclude: str) -> list[tuple[int, str]]:
             seq = 0
         out.append((seq, k))
     return sorted(out)
+
+
+class InsertOnlyLake(TrinoRestLake):
+    """A writer with one entrance: the query engine, and no catalog.  It needs SELECT and INSERT on
+    a table that exists and nothing else: it creates, alters, drops and maintains nothing.
+
+    ``write_batch`` reads the table's columns (``SHOW COLUMNS``; a missing table is
+    ``UnknownTable``, another set of columns or types ``SchemaMismatch``, both before any row is
+    sent), looks the keys up and appends the missing rows with the guarded INSERT of the module
+    docstring (ADR-0053).  Refused: the source mark arguments, ``ensure_tables``,
+    ``list_tables``, ``describe`` and ``expire_snapshots``.
+
+    What is lost against the ledger mode: there is no record of a batch.  A replay writes nothing
+    only because every key is found (``replayed`` is always False), no source mark is kept, and
+    no other writer is noticed.  The rows' safety is the content key alone, and the guard reads a
+    snapshot, it takes no lock.  So a row lands twice when two writers send the same key at the
+    same moment, or when a statement whose answer was lost commits after the retry's guard has
+    read the table and before the retry commits.  A reader sees it as one key twice
+    (``GROUP BY`` the key ``HAVING count(*) > 1``).  A stored copy whose time differs from the
+    sent row's is found by the lookup only, as in the ledger mode."""
+
+    def __init__(self, engine: Any, *, engine_catalog: str | None = None, **options: Any):
+        # no catalog: every method that would use it is refused below
+        super().__init__(engine, None, ensure=False, **options)  # type: ignore[arg-type]
+        if engine_catalog is not None:
+            self._cat = engine.catalog = engine_catalog
+
+    def __repr__(self) -> str:
+        return f"InsertOnlyLake(namespace={self._ns!r})"
+
+    @staticmethod
+    def _refused(what: str) -> WriteNotSupported:
+        return WriteNotSupported(
+            f"{what} needs the lake's catalog, and this lake writes through the query engine only"
+        )
+
+    def ensure_tables(self, names: Iterable[str] | None = None) -> None:
+        raise self._refused("making or changing a table")
+
+    def list_tables(self) -> list[str]:
+        raise self._refused("list_tables")
+
+    def describe(self, table: str) -> TableInfo:
+        raise self._refused("describe")
+
+    def expire_snapshots(self, *args: Any, **kwargs: Any) -> Any:
+        raise self._refused("maintenance")
+
+    def _check_columns(self, s: TableSchema) -> None:
+        def plain(text: str) -> str:
+            return text.replace('"', "").lower()
+
+        rows = self.query(f"SHOW COLUMNS FROM {self._fq(s.name)}")
+        want = {c.name: plain(_column_sql(c)) for c in s.columns}
+        have = {r["Column"]: plain(f"{r['Column']} {r['Type']}") for r in rows}
+        if diffs := column_diffs(want, have):
+            raise SchemaMismatch(s.name, diffs)
+
+    def write_batch(
+        self,
+        table: str,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        idempotency_key: str,
+        source: str | None = None,
+        high_water: str | None = None,
+        expect_source: str | None = None,
+    ) -> WriteResult:
+        if not idempotency_key:
+            raise LakeError("idempotency_key must be a non-empty string")
+        if source is not None or high_water is not None or expect_source is not None:
+            raise self._refused("a source mark")
+        s = self._schema(table)
+        norm = normalize_rows(s, rows)  # the whole batch is validated before anything is sent
+        if not norm:
+            return WriteResult(0, 0, 0, False, None)
+        self._check_columns(s)
+        fresh = self._fresh(table, s, norm)
+        _, written, exact = self._append(s, fresh, idempotency_key) if fresh else ("", 0, True)
+        return WriteResult(len(norm), written, len(norm) - written, False, None, exact)

@@ -209,6 +209,8 @@ argument_specs:
           Or, not both, keep_empty: true (a folder that is there and holds no file is exported as an empty
           one with count 0; a missing folder still fails the run; one that held files before is noted as
           EMPTIED). Without either, an empty folder fails the run.
+          A sqlite or tree entry may add compose_service, the service of the spec whose data it copies:
+          manifest.json then names that service's pinned image digest beside each file (ADR-0042 decision 10).
           {name, kind: sealed, path, take} writes one file encrypted to compose_app_export_recipient of
           the paths take names below path, for state that holds passwords or keys; exclude, quiet,
           stop_service, compress, min_files and min_bytes are optional. SQLite files in it are copied through the

@@ -18,6 +18,30 @@ selects both as two instances of the slot on the same capture host.
 | Logs | `/var/log/hnx-zeek/<slug>/*.log`, one JSON event per line. Truncated in place by the distribution's logrotate (`copytruncate`, `maxsize`): standalone Zeek does not rotate. |
 | Health | Per capture: unit active; `stats.log` written within the age bound; packets processed over the last window; drops under a bound (default 5 %). |
 
+## Criteria
+
+Two [criteria](criteria/criteria.yml), run on the sensor host (`runs_on: sensor`) by `hnx invariants units` and role
+`criteria_runner`, read each capture's `stats.log`. Exit 100 (could not measure) when it cannot be read or too little
+is written yet: never a pass. One red capture makes the criterion red.
+
+| Criterion | Red when | Settings (default) |
+|---|---|---|
+| `zeek/capture-running`, every 15 minutes | no heartbeat for N minutes, heartbeats and not one packet counted in N minutes, or restarting that long without one | `zeek_criteria_stopped_minutes` (30) |
+| `zeek/capture-drops`, hourly | drops over the window above the share | `zeek_criteria_drop_minutes` (60), `zeek_max_drop_ratio` (0.05), `zeek_criteria_min_packets` (1000) |
+
+A quiet night is not a stopped capture: the heartbeat is written whether or not packets arrive, and a mirrored home
+network still carries ARP, DNS and time sync. Each start appends a line to
+`/var/lib/hnx-zeek/<slug>.starts` (the units' state directory, which the container does not mount), which is how a restart loop
+is seen. A last
+heartbeat stamped more than five minutes ahead of the clock is not judged.
+
+Not covered: a mirror that still shows only a few switch frames, whether the logs reach the pipeline, and the fingerprint
+scripts.
+
+The role creates the account `hnx-zeek` and writes `/etc/hnx-modules/zeek/criteria.json`. The log directories take
+that group (setgid, `2750`), so the account reads the capture logs, all of them. The site adds it to
+`criteria_runner_users`; the host needs the `hnx` runtime and role `criteria_runner`.
+
 ## Shipping
 
 The `vector` module's agent tails `/var/log/hnx-zeek/*/*.log` (JSON lines; the stream name is the

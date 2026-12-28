@@ -19,12 +19,29 @@
       when: os_hardening_sysctl_written is changed
       changed_when: true
 
-- name: Refuse the unused filesystem modules
+# An emptied module list must leave the file too, also where the filesystems item is not chosen.
+- name: Look for a module list written earlier
+  ansible.builtin.find:
+    paths: "{{ os_hardening_modprobe_file | dirname }}"
+    patterns: "{{ os_hardening_modprobe_file | basename }}"
+    contains: '^# os_hardening_kernel_modules$'
+  register: os_hardening_old_modules
+  when: "'filesystems' not in os_hardening_items and os_hardening_kernel_modules | length == 0"
+
+- name: Refuse the unused filesystem modules and the listed kernel modules
   ansible.builtin.template:
     src: modprobe.conf.j2
     dest: "{{ os_hardening_modprobe_file }}"
     mode: "0644"
-  when: "'filesystems' in os_hardening_items"
+  when: >-
+    'filesystems' in os_hardening_items or os_hardening_kernel_modules | length > 0
+    or os_hardening_old_modules.matched | default(0) > 0
+
+- name: LLMNR in systemd-resolved
+  ansible.builtin.include_tasks: llmnr.yml
+
+- name: Linger and the start limit of login units
+  ansible.builtin.include_tasks: logins.yml
 
 - name: No core dumps for any user
   ansible.builtin.copy:

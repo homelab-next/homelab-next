@@ -8,6 +8,7 @@ but the answers the adapter reads."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -35,9 +36,9 @@ _log = logging.getLogger(__name__)
 OFFLINE = dict(os.environ, GOFLAGS="-mod=readonly", GOWORK="off", GOPROXY="off")
 
 
-def _builds_offline() -> bool:
+def _builds_offline(package: str = "./cmd/controller") -> bool:
     proc = subprocess.run(
-        ["go", "list", "-deps", "./cmd/controller"],
+        ["go", "list", "-deps", package],
         cwd=ROOT / "orchestrator",
         env=OFFLINE,
         capture_output=True,
@@ -80,10 +81,32 @@ def build_controller(dest: Path) -> Path:
     return binary
 
 
+def build_gateway(dest: Path) -> Path:
+    """The gateway of this checkout, built into ``dest`` (standard library only: a quick build).
+    Skipped, like :func:`build_controller`, where the Go toolchain it needs is not there."""
+    require_tool(
+        "go",
+        available=lambda: _builds_offline("./cmd/gateway"),
+        unusable="the orchestrator module's toolchain is not available offline",
+    )
+    binary = dest / "gateway"
+    subprocess.run(
+        ["go", "build", "-o", str(binary), "./cmd/gateway"],
+        cwd=ROOT / "orchestrator",
+        check=True,
+        env=OFFLINE,
+    )
+    return binary
+
+
 @pytest.fixture(scope="session")
 def controller_binary(tmp_path_factory) -> Path:
     """The controller, once a session (:func:`build_controller`)."""
     return build_controller(tmp_path_factory.mktemp("controller"))
+
+
+#: how often :func:`live_controller` starts anew when a port it chose was taken meanwhile
+START_TRIES = 3
 
 
 @contextlib.contextmanager
@@ -94,18 +117,27 @@ def live_controller(
     configuration: loopback, a token per run, concurrency 1, the runner body as each session),
     stopped with its sessions at the end."""
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
-    harness.write_config(work, harness.free_port())
-    (work / "controller.bin").write_text(f"{binary}\n", encoding="utf-8")
-    harness.start(work)
-    if usage:  # feature ``budgets``: the subject plays the gateway's usage records
-        kw["usage_listen"] = harness.usage_listen(work)
-    url = (work / "endpoint").read_text(encoding="ascii").strip()
-    subject = adapter.Controller(
-        url,
-        profiles_dir=work / "profiles",
-        token=lambda: harness.caller_token(work),
-        **{"poll": 0.05, "wait_floor": 0, **kw},
-    )
+    # the ports are chosen before anything listens on them, so another process may take one first
+    for tries_left in reversed(range(START_TRIES)):
+        harness.write_config(work, harness.free_port())
+        (work / "controller.bin").write_text(f"{binary}\n", encoding="utf-8")
+        harness.start(work)
+        if usage:  # feature ``budgets``: the subject plays the gateway's usage records
+            kw["usage_listen"] = harness.usage_listen(work)
+        url = (work / "endpoint").read_text(encoding="ascii").strip()
+        try:
+            subject = adapter.Controller(
+                url,
+                profiles_dir=work / "profiles",
+                token=lambda: harness.caller_token(work),
+                **{"poll": 0.05, "wait_floor": 0, **kw},
+            )
+        except BaseException as exc:
+            harness.stop(work)
+            if getattr(exc, "errno", None) != errno.EADDRINUSE or not tries_left:
+                raise
+        else:
+            break
     try:
         yield subject
     finally:

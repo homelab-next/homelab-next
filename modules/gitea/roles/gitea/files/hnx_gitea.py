@@ -3,10 +3,10 @@
 # hnx-script:
 #   id: forge-helper
 #   kind: tool
-#   purpose: Read-only checks of the forge service (wait, health, signin) and the counts and content fingerprint of its database, read from a dump or a database file.
+#   purpose: Checks of the forge service (wait, health, signin, oidc), the administrator's password (setpassword), and the counts and content fingerprint of its database, read from a dump or a database file.
 #   owner: platform
 #   trigger: [role:gitea]
-#   inputs: "wait | health | signin | dbcounts | strip | secretfp | appkey, with the settings as JSON on standard input (the credential is among them)"
+#   inputs: "wait | health | signin | setpassword | oidc | dbcounts | strip | secretfp | appkey, with the settings as JSON on standard input (the credential is among them)"
 #   outputs: JSON of facts on stdout; a one-line reason on stderr
 #   exit:
 #     "0": done
@@ -24,13 +24,16 @@ settings as JSON on standard input, never a command line: the credential is amon
   (``{"values", "origin", "manifest", "zip"}``, see :func:`check_app_key`): the source's own
   SECRET_KEY copied, or, only for a source that ran on the built-in default with nothing encrypted
   under it (proved by the dump and proved again on the archive), a fresh generated one.
-* ``signin`` -- whether the administrator's password signs in (``{"signin": bool}``).
+* ``signin`` -- whether the administrator's password signs in (``{"signin": bool, "unsure": str}``).
+* ``setpassword`` -- set the administrator's password over the API, signed in with a throwaway one.
+* ``oidc`` -- whether the database's OpenID Connect source holds the settings (``{"oidc_current": bool}``).
 * ``dbcounts`` -- row counts and a content fingerprint of the instance's database, read from a
   dump's ``gitea-db.sql`` (``{"zip": path}``) or from a database file (``{"db": path}``, opened
   read-only and immutable); an unrecognised schema or an empty ``user`` table is an error.
 
 The service is reached on its bind address with the certificate verified against the lab CA and
-checked for the *name* (``hostname``), as a client of the name would.  Nothing is written.
+checked for the *name* (``hostname``), as a client of the name would.  Only ``setpassword`` changes
+the service.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -51,6 +55,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 #: table -> the column that tells what is counted; the first six are the instance's contract
 COUNT_SQL = {
@@ -611,10 +616,127 @@ def health(cfg: dict) -> dict:
     return facts
 
 
+def _cli_password(cfg: dict, password: str) -> bool | None:
+    """Set the administrator's password with the product's command line (``password`` is an argument
+    of it).  ``False``: refused, nothing changed; ``None``: it did not end in time.
+
+    The command has a shorter limit inside the container than here: a client that is killed leaves no
+    process behind that would write the throwaway after the real password."""
+    argv = ["docker", "compose", "-f", cfg["compose_file"], "exec", "-T", cfg["service"],
+            "timeout", "-s", "KILL", "100", "gitea", "admin", "user", "change-password", "--username", cfg["admin_user"],
+            f"--password={password}", "--must-change-password=false"]  # fmt: skip
+    try:
+        code = subprocess.run(argv, capture_output=True, check=False, timeout=120).returncode
+    except subprocess.TimeoutExpired:  # its text holds the command: never passed on
+        return None
+    return None if code in (124, 137, 143) else code == 0  # the limit inside ran out
+
+
+def _set_over_api(cfg: dict, throwaway: str) -> bool:
+    """Set the secret's password over the API, signed in with ``throwaway``, and prove it signs in."""
+    body = {"password": cfg["admin_password"], "must_change_password": False}
+    try:
+        status, _, _ = _get(
+            cfg,
+            f"/api/v1/admin/users/{quote(cfg['admin_user'], safe='')}",
+            _basic(cfg["admin_user"], throwaway) | {"Content-Type": "application/json"},
+            method="PATCH",
+            body=json.dumps(body).encode(),
+        )
+        return status == 200 and signin(cfg)["signin"]
+    except (OSError, ssl.SSLError, http.client.HTTPException):
+        return False
+
+
+def setpassword(cfg: dict) -> dict:
+    """Set the administrator's password to the secret's value, keeping that value off command lines.
+
+    A throwaway password goes in with the product's command line (which also lifts "must change the
+    password"), and with it the secret's value goes in over the API.  Where the service does not take
+    that sign-in (a second factor, a prohibited account, no answer) the secret's value is set with the
+    command line after all, so nobody is left with the throwaway password."""
+    # the ending satisfies a site's complexity rule
+    throwaway = secrets.token_urlsafe(32) + "aA1-"
+    first = _cli_password(cfg, throwaway)
+    if first is False:
+        raise HelperError(
+            "the product's command line refused to set a password: nothing was changed"
+        )
+    if first and _set_over_api(cfg, throwaway):
+        return {"set_by": "api"}
+    if not _cli_password(cfg, cfg["admin_password"]):
+        raise HelperError(
+            "the administrator's password has to be set: a temporary password is in place that was"
+            " readable in the process list. Run the role again; if the service refuses the secret's"
+            " value (its own password rules), change the secret"
+        )
+    return {"set_by": "command line"}
+
+
+def oidc(cfg: dict) -> dict:
+    """Whether the stored OpenID Connect source holds the settings (``db``: the database file, read
+    only).  Anything that cannot be read counts as "no", so the role writes the source again."""
+    want = {"Provider": "openidConnect", "ClientID": cfg["client_id"], "ClientSecret": cfg["secret"],
+            "OpenIDConnectAutoDiscoveryURL": cfg["discover_url"]}  # fmt: skip
+    try:
+        conn = sqlite3.connect(f"file:{quote(cfg['db'])}?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "SELECT cfg FROM login_source WHERE name = ?", (cfg["name"],)
+            ).fetchone()
+        finally:
+            conn.close()
+        have = json.loads(row[0])
+        current = all(have[k] == v for k, v in want.items())
+        current = current and {"openid", "profile", "email"} <= set(have["Scopes"] or [])
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        current = False
+    return {"oidc_current": current}
+
+
+def _account_reason(cfg: dict) -> str:
+    """Why a refused sign-in of the administrator would not mean that the password differs, from the
+    database (``db``, read only).  "" when it gives no reason or cannot be read."""
+    try:
+        conn = sqlite3.connect(f"file:{quote(cfg['db'])}?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "SELECT u.prohibit_login, u.is_active, u.login_type,"
+                " EXISTS (SELECT 1 FROM two_factor WHERE uid = u.id),"
+                " EXISTS (SELECT 1 FROM webauthn_credential WHERE user_id = u.id)"
+                ' FROM "user" u WHERE u.lower_name = ?',
+                (cfg["admin_user"].lower(),),
+            ).fetchone()
+        finally:
+            conn.close()
+    except (sqlite3.Error, KeyError):
+        return ""
+    if not row:
+        return ""
+    prohibited, active, login_type, totp, webauthn = row
+    if prohibited:
+        return "the account is prohibited from signing in"
+    if not active:
+        return "it is not activated"
+    if totp:
+        return "it has a second factor"
+    if webauthn:
+        return "the account has a security key"
+    if login_type > 1:  # 0 and 1 are the product's own accounts; above: LDAP, OAuth2, ...
+        return "its password is kept by another sign-in source"
+    return ""
+
+
 def signin(cfg: dict) -> dict:
-    """Whether the administrator's password signs in (a refusal is an answer, not an error)."""
-    status, _, _ = _get(cfg, "/api/v1/user", _basic(cfg["admin_user"], cfg["admin_password"]))
-    return {"signin": status == 200}
+    """Whether the administrator's password signs in (a refusal is an answer, not an error), and in
+    ``unsure`` why a "no" does not mean the password differs."""
+    status, _, body = _get(cfg, "/api/v1/user", _basic(cfg["admin_user"], cfg["admin_password"]))
+    unsure = "" if status == 200 else _account_reason(cfg)
+    if not unsure and status == 403 and (b"not activated" in body or b"prohibited" in body):
+        unsure = "the account may not sign in"
+    elif not unsure and status == 401 and b"WebAuthn" in body:
+        unsure = "the account has a security key"
+    return {"signin": status == 200, "unsure": unsure}
 
 
 COMMANDS = {
@@ -622,6 +744,8 @@ COMMANDS = {
     "health": health,
     "dbcounts": dbcounts,
     "signin": signin,
+    "setpassword": setpassword,
+    "oidc": oidc,
     "strip": strip,
     "secretfp": secretfp,
     "appkey": check_app_key,
@@ -631,7 +755,7 @@ COMMANDS = {
 def main(argv: list[str]) -> int:
     if len(argv) != 2 or argv[1] not in COMMANDS:
         print(
-            "usage: hnx_gitea.py wait|health|signin|dbcounts|strip|secretfp|appkey (settings as JSON on stdin)",
+            "usage: hnx_gitea.py wait|health|signin|setpassword|oidc|dbcounts|strip|secretfp|appkey (settings as JSON on stdin)",
             file=sys.stderr,
         )
         return 2

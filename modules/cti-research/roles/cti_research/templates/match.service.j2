@@ -32,6 +32,9 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+# The job of the same lane runs as this user, with network and a login: without a process view of its
+# own the matcher could reach it through /proc (systemd 257; an older one warns and starts it without).
+PrivatePIDs=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

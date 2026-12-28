@@ -7,14 +7,14 @@
 # digests: the sha256 of each entry list's sorted entries, so an entry edited in place (a glob
 # widened, a path swapped) changes this file too; `make allowlist-counts` records it.
 counts:
-  product-names-allow: 152
-  no-raw-endpoints-allow: 95
-  scripts-allow: 46
+  product-names-allow: 159
+  no-raw-endpoints-allow: 97
+  scripts-allow: 48
   caddy-lint-allow: 4
   credential-headers-allow: 1
   criterion-observable-allow: 5
   identifier-names-allow: 26
-  module-state-allow: 307
+  module-state-allow: 306
   positive-control-allow: 1
   run-output-lint-allow: 0
   shared-helpers-allow: 30
@@ -23,21 +23,21 @@ counts:
   tls-verify-allow: 0
   workstation-refs-allow: 2
   yaml-loader-allow: 51
-  codeql-baseline: 46
+  codeql-baseline: 47
   in-house-waivers: 51
   in-house-ledger: 1
   scrub-allow-markers: 102
-  no-raw-endpoint-markers: 432
+  no-raw-endpoint-markers: 437
   rl009-floating-markers: 7
 digests:
-  product-names-allow: sha256:56a09fb9f4700902971e09afb7539e203d77b260b29b79218184a138e9be59fc
-  no-raw-endpoints-allow: sha256:8fc84db07aacee6d47766bb5ec27424d666666f5691dcf9b42f842b26e38e0df
-  scripts-allow: sha256:fae0cdc5232a0f6db7db3cef2307dd6f868222acd54497f578066bcf725de05a
+  product-names-allow: sha256:80a508015d656e7715f0fe2b735ee7604d5348cc79d2d7efa7e2ee178c1745f9
+  no-raw-endpoints-allow: sha256:f5b6d0ae45fa6e6d692bb496b1b58c855298f51b184842b87d7bf19487d04e3d
+  scripts-allow: sha256:c740483177976815a6b4d1c0d51d016228a954eaa00b0c1eca13540b078abce5
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
   criterion-observable-allow: sha256:b3b5bc6a2fd23033580d574d66932bb9c132f8de7cbe12c0f3a91119a242eb7e
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56
-  module-state-allow: sha256:104d9cc279430444cc21e861ccf204b6689b1d6ca224c743acbbe4e365a29383
+  module-state-allow: sha256:be0742c89caf4ef260f728061a3609e9d065221933cc85dc7595b06f832cb87d
   positive-control-allow: sha256:7693a13725b3fbf27c60cd9bdadb2ca3e3b50287e8f463b41072ee526a6774d6
   run-output-lint-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   shared-helpers-allow: sha256:4c45e43ceca96c8f91668e5073a97f2cb661d4ed623160b60416693101b40094
@@ -46,6 +46,6 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:388154541b15647ec1ee61f7577d16de8239ee71335d36f7e1e4a1b79a1473fb
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
-  codeql-baseline: sha256:a5d1d436ffebba7bd10168043bd8bef96bedc1c8db82c34d075f0d3110851dcb
+  codeql-baseline: sha256:86414585595bb98fbd12973bd3ab5553bffed4ae5b55aa2d9864a63557c7780d
   in-house-waivers: sha256:bbd7e138e6d64fb02a9be00c98f3dfe613cb8858845b9b319b30f26dec80b4e4
-  in-house-ledger: sha256:812953dfe3890ab627573a8771379dd60859631a257d7a498c9a651e3601aa61
+  in-house-ledger: sha256:ab31ff94f31816c52bd931a56deb8602a9f5b47b206f04d694bbd3ff934165d7

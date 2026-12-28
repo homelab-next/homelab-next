@@ -19,6 +19,7 @@
   register: cti_pipeline_quiesce_loaded
   changed_when: false
   tags: [export, backup, restore]
+  check_mode: false  # read-only: it runs in --check too
 
 - name: Name the lane's units
   ansible.builtin.set_fact:

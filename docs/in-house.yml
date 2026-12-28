@@ -579,6 +579,7 @@ rows:
     entrypoints:
       - orchestrator/internal/queue/events.go:JobFinishedEvent
       - orchestrator/internal/queue/events.go:TurnExitToken
+      - orchestrator/internal/queue/toolcalls.go:toolCalls
       - orchestrator/internal/api/handlers.go:decodeSubmit
       - orchestrator/internal/config/config.go:Parse
       - orchestrator/internal/config/siterenames.go:ParseSiteRenames
@@ -587,6 +588,9 @@ rows:
         covers:
           - orchestrator/internal/queue/events.go:JobFinishedEvent
           - orchestrator/internal/queue/events.go:TurnExitToken
+      - target: orchestrator/internal/queue:FuzzToolCalls
+        covers:
+          - orchestrator/internal/queue/toolcalls.go:toolCalls
     waived:
       - entrypoint: orchestrator/internal/api/handlers.go:decodeSubmit
         reason: no fuzz target yet; reached by the example tests in orchestrator/internal/api/handlers_test.go

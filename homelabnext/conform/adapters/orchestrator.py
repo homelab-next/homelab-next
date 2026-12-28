@@ -26,8 +26,9 @@ mapping (docs/orchestration-controller.md has the whole table):
   ``failed`` and ``budget_killed`` are ``failed``, ``cancelled`` is ``cancelled``; ``result`` is
   the answer decoded from ``response_body``, ``error`` is ``local_failed_reason``.  A controller
   that does not report ``attempts`` gets the number of executions the handler host saw for the
-  run.  The timeout is at least ``wait_floor`` seconds (0 for the in-repository target: the
-  controller admits on a one-second tick, and a floor would turn a read into a wait).
+  run.  Without a timeout it waits up to ``SETTLE_S``.  The timeout is at least ``wait_floor``
+  seconds (0 for the in-repository target: the controller admits on a one-second tick, and a
+  floor would turn a read into a wait).
 * ``cancel`` -> ``POST /jobs/{id}/cancel``; ``409`` (a run that may no longer be cancelled) reads
   the run back unchanged, which is the contract for a finished run.
 * ``capacity`` (feature ``admission``) -> ``GET /admin/backend-inflight``: ``in_flight`` summed
@@ -383,6 +384,12 @@ class ProcessFaults:
             self._sleep(0.1)
 
 
+#: ``wait`` without a timeout: until the run has ended, at most this long. The controller admits on
+#: a one-second tick, so a run of three attempts took 3.9 to 4.7 s on an idle core and 7 s on a
+#: shared one: the 5 s of the protocol's default was no margin.
+SETTLE_S = 30.0
+
+
 class Controller:
     def __init__(
         self,
@@ -640,7 +647,7 @@ class Controller:
         error = doc.get("local_failed_reason") if state == "failed" else None
         return run_status(run_id, state, attempts, result, error or None)
 
-    def wait(self, run_id, timeout=5.0):
+    def wait(self, run_id, timeout=SETTLE_S):
         deadline = self._clock() + max(timeout, self._floor)
         doc = self._get(run_id)
         while doc["state"] not in TERMINAL and self._clock() < deadline:

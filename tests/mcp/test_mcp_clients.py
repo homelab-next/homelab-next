@@ -272,6 +272,7 @@ def test_orchestrator_catalog_and_grants_are_its_format():
         "command": "uvx",
         "env": {"NOTES_ROOT": "notes/", "NOTES_TOKEN": "${HNX_SECRET_MCP_NOTES_TOKEN}"},
         "timeout": 120,
+        "tools": sorted(t["name"] for t in CATALOG.servers["notes"]["tools"]),  # tool_names
     }
     assert "lake" not in kinds and "hnx-catalog" not in kinds  # remote / per-instance args
     block = yaml.safe_load(grants.text)["grants"]
@@ -980,3 +981,38 @@ def test_a_null_budget_is_not_set_and_true_is_not_one():
         "wrap_up_calls"
     ]
     assert clients.budget_differences({}, {"wrap_up_tools": []}) == ["wrap_up_tools"]
+
+
+def test_the_orchestrators_catalog_lists_tools_only_where_the_spec_says_and_a_check_names_them(
+    tmp_path,
+):
+    spec = _orch_copy(tmp_path)
+    catalog = spec.parent / "orchestrator" / "mcp_catalog.yaml"
+    rendered = clients.render_spec(spec)
+    kinds = yaml.safe_load(rendered.outputs[0].text)["kinds"]
+    record = yaml.safe_load((tmp_path / "mcp" / "notes.yml").read_text())
+    assert kinds["notes"]["tools"] == sorted(t["name"] for t in record["tools"])
+    clients.write(rendered)
+    assert clients.drift(clients.render_spec(spec)) == []
+    doc = yaml.safe_load(catalog.read_text())
+    doc["kinds"]["notes"]["tools"].pop()
+    catalog.write_text(yaml.safe_dump(doc))
+    said = clients.drift(clients.render_spec(spec))
+    assert f"{catalog}: server 'notes': its tools list differs from its record" in said
+    assert not any("server 'records'" in line for line in said)
+    # left out (the default), no kind has the key a controller from before refuses
+    spec.write_text(spec.read_text().replace("tool_names: true", "tool_names: false"))
+    old = yaml.safe_load(clients.render_spec(spec).outputs[0].text)["kinds"]
+    assert not any("tools" in kind for kind in old.values())
+    spec.write_text(spec.read_text().replace("tool_names: false", "tool_names: yes please"))
+    with pytest.raises(clients.RenderError, match="tool_names is true or false"):
+        clients.render_spec(spec)
+
+
+@pytest.mark.static
+def test_a_tools_name_is_one_pattern_in_the_record_the_render_and_the_controller():
+    go = (ROOT / "orchestrator" / "internal" / "grants" / "grants.go").read_text()
+    found = re.search(r"^const ToolNamePattern = `([^`]*)`$", go, re.M)
+    schema = json.loads((ROOT / "schemas" / "platform" / "mcp_server.schema.json").read_text())
+    record = schema["$defs"]["tool"]["properties"]["name"]["pattern"].removesuffix("(?!\\n)")
+    assert found and found.group(1) == record == clients.ORCH_TOOL_NAME.pattern

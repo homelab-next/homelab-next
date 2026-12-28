@@ -319,9 +319,33 @@ media_automation_target_image=<repo:tag@sha256:...>`; the config is exported fir
 migrate their databases on first start and cannot go back). `remove` exports first and leaves the data
 root, the helper units and the library.
 
+Tdarr keeps its database (libraries, accounts, flows) in `config/tdarr/server` (`/app/server`). A container
+made before that mount holds the only copy itself: the next converge stops it, copies the database out and
+only then replaces it (`tasks/tdarr-data.yml`); a converge that stops part way is run again. With
+`media_automation_start: false` it refuses instead, since the compose file it would write costs the database
+at the next start. Do not remove or recreate that container by hand before (`docker compose down`,
+`docker rm`). From then on the export holds the database too; `restore` of an older export, which has none,
+keeps the live one.
+
+Tdarr 3.04.00 to 3.13.00: a test run on one host with one library and one account kept both, and 3.04.00
+started again on the same directory, so going back is pinning the old image. The bundled FFmpeg moves from
+7 to 8 (since 3.08.00): custom FFmpeg arguments that use options removed in 8 fail. 3.13.00 adds an MCP
+endpoint, off until an administrator turns it on (Tools, MCP).
+
 `roles/media_automation/meta/argument_specs.yml` repeats the variable table once per hook entry point
 (main, health, readiness, backup, export, restore, recover, upgrade), as the ansible argument validator
 requires; the variable list is the role's `defaults/main.yml`.
+
+## Running without Tdarr
+
+`media_automation_tdarr_enabled: false` (default `true`) leaves Tdarr out: no service, image, port, directory or
+health check. The next install removes its container (`compose up --remove-orphans`, this project only); the other
+containers are not recreated. Its folder `config/tdarr` under `media_automation_data_root` and the scratch directory
+`media_automation_cache_dir` are **not deleted**: remove them by hand when you no longer want them. The export leaves
+the folder out and `restore` keeps the live one. Setting the switch back to `true` starts Tdarr on the old folder.
+
+A Tdarr container made before `config/tdarr/server` was mounted holds the only copy of its database, and removing
+it loses it. To keep it, install once with the switch `true` (the database is copied out), then set it `false`.
 
 ## Tdarr and NZBGet are never on a LAN address
 

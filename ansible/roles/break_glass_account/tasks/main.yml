@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Break-glass account (ADR-0045 decision 8). Nothing happens until the site sets the key or the
+# hash's reference; --tags validate runs the refusals only.
+- name: Validate the inputs
+  when: (break_glass_account_public_key ~ break_glass_account_password_ref) | length > 0
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Make or refresh the break-glass account
+  when: (break_glass_account_public_key ~ break_glass_account_password_ref) | length > 0
+  ansible.builtin.include_tasks: account.yml

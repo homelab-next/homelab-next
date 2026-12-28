@@ -6,11 +6,13 @@ import threading
 
 import pytest
 
+from conformance.fakes import orchestrator as fakes
 from conformance.fakes.orchestrator import (
     AttemptScopedHoldOrchestrator,
     FakeOrchestrator,
     LateResultLandsOrchestrator,
     LeakOnFailureOrchestrator,
+    TTLReleaseOrchestrator,
 )
 from conformance.protocols.orchestration import (
     Admission,
@@ -143,6 +145,26 @@ def test_more_defects_the_holds_checks_catch(defect, check, monkeypatch):
     monkeypatch.setattr(defect, "cancel_grace_s", 0.2)
     (res,) = run_checks(suite.SUITE, defect, only=[check])
     assert res.status == "fail", res
+
+
+def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(monkeypatch):
+    """A loaded machine ran the timer's thread only after the check had stopped watching the live
+    run: the hold then went away right after the cancel, as if the cancel had released it."""
+    cancelled = threading.Event()
+
+    class Late(threading.Timer):
+        def run(self):
+            cancelled.wait(5)
+            self.function()
+
+    class Subject(TTLReleaseOrchestrator):
+        def cancel(self, run_id):
+            super().cancel(run_id)
+            cancelled.set()
+
+    monkeypatch.setattr(fakes.threading, "Timer", Late)
+    (res,) = run_checks(suite.SUITE, Subject, only=["cancel-running-run-frees-capacity"])
+    assert res.status == "fail" and "lost its hold" in res.evidence, res
 
 
 class _RunTableCapacity(FakeOrchestrator):

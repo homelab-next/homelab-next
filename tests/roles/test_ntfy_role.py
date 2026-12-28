@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, run_role, tree
 
 from conformance.fakes.ntfy_api import FakeNtfy
 from tests.modules.ntfy_front import DenyAllNtfy
@@ -841,3 +841,35 @@ def test_a_topic_the_publisher_may_not_write_is_refused(first):
     ok = dvars(sub, ntfy_publisher_topics=["alerts-*", "be*"])
     r = run_role(sub, ROLE, "validate", ok)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_dry_run_of_health_reads_the_user_database_and_publishes_nothing(tmp_path):
+    with DenyAllNtfy(token=TOKEN, admin=("admin", PASSWORD), subscriber=READER) as srv:
+        _auth_db(tmp_path / "data")
+        host, port = srv._httpd.server_address[:2]
+        v = ntfy_vars(tmp_path, ntfy_bind=host, ntfy_port=port)
+        env = {**SECRETS, **_docker(tmp_path)}
+        before = tree(tmp_path / "data")
+        r = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+        kept = list(srv.messages)
+        assert tree(tmp_path / "data") == before
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "publish round trip were not tried" in r.stdout and kept == []
+
+
+def test_a_dry_run_of_health_still_finds_an_account_nobody_provisioned(tmp_path):
+    _auth_db(tmp_path / "data", unprovisioned=("intruder",))
+    v = ntfy_vars(tmp_path)
+    env = {**SECRETS, **_docker(tmp_path)}
+    r = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+    assert r.returncode != 0 and "intruder" in r.stdout, r.stdout
+
+
+def test_a_dry_run_of_an_export_copies_nothing(tmp_path):
+    v = ntfy_vars(tmp_path)
+    _databases(tmp_path / "data")
+    assert run_role(tmp_path, ROLE, "export", v).returncode == 0
+    before = tree(tmp_path / "data")
+    r = run_role(tmp_path, ROLE, "export", v, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert tree(tmp_path / "data") == before

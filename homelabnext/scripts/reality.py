@@ -401,6 +401,8 @@ def _script_calls(real: Reality, idx: _Index) -> None:
             if other is e:
                 continue
             name = other["path"].rsplit("/", 1)[-1]
+            if name not in text:  # both patterns hold the name; the search below is the slow part
+                continue
             same_dir = (other["path"].rsplit("/", 1)[0] if "/" in other["path"] else "") == here
             pat = (
                 re.escape(other["path"])

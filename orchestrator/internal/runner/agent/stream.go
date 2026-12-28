@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"syscall"
+
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 )
 
 // The usage stream's bounds (ADR-0051 decision 4).
@@ -179,12 +181,14 @@ func validRecord(rec map[string]any) bool {
 }
 
 // summary is the usage report the queue reads (runner.Result.Usage, and the session's usage
-// file): the stream's counts and sizes, never its records. Unsized calls are counted, so a sum
-// that misses them says so (unsized_calls).
+// file): the stream's counts and sizes, and of its records only the first runner.MaxToolEntries
+// tool calls, names and numbers (the rest are counted). Unsized calls are counted, so a sum that
+// misses them says so (unsized_calls).
 func summary(recs []record, role string) map[string]any {
 	var in, out, cache, calls, unsized, tools float64
 	cacheReported := false
 	u := map[string]any{"model": role}
+	var entries []any
 	for _, r := range recs {
 		switch r.typ() {
 		case "call":
@@ -201,6 +205,10 @@ func summary(recs []record, role string) map[string]any {
 			}
 		case "tool_call":
 			tools++
+			if len(entries) < runner.MaxToolEntries {
+				entries = append(entries, map[string]any{"span_id": r["span_id"], "server": r["server"], "tool": r["tool"],
+					"start": r["start"], "duration_ms": r["duration_ms"], "outcome": r["outcome"]})
+			}
 		case "end":
 			if id, ok := r["session_id"].(string); ok {
 				u["session_id"] = id
@@ -212,6 +220,10 @@ func summary(recs []record, role string) map[string]any {
 		}
 	}
 	u["api_calls"], u["unsized_calls"], u["tool_calls"] = calls, unsized, tools
+	if len(entries) > 0 {
+		u[runner.UsageToolEntries] = entries
+		u[runner.UsageToolEntriesLeftOut] = tools - float64(len(entries))
+	}
 	if calls > unsized {
 		u["input_tokens"], u["output_tokens"] = in, out
 	}

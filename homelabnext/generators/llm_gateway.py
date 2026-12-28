@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import glob
 import hashlib
 import ipaddress
@@ -91,7 +92,7 @@ from homelabnext import tlp
 from homelabnext._yaml import UniqueKeyLoader
 from homelabnext.models.store import ProblemsError
 from homelabnext.modules import rules as module_rules
-from homelabnext.registry.model import RegistryError, secret_env_name
+from homelabnext.registry.model import RegistryError, held_secrets, secret_env_name
 from homelabnext.registry.model_tlp import DATA_TIERS, send_ceiling, tier_disagreement
 from homelabnext.registry.models import RoleTable, RoleTableError
 
@@ -224,6 +225,9 @@ class Key:
     run_binding: str = ""
     #: a spec key's ``agent: true``: the fleet stop counts it as an agent's (ADR-0047 decision 11)
     agent: bool = False
+    #: a spec key's ``owner``: the registry service or ``profile:<id>`` that presents it, judged
+    #: by :func:`key_owner_problems` only and rendered nowhere (ADR-0045 decision 6)
+    declared_owner: str = ""
 
 
 @dataclass
@@ -513,6 +517,97 @@ def _limits(where: str, raw: Any, problems: list[str]) -> dict[str, Any]:
 
 def _profile_slug(pid: str) -> str:
     return pid.removeprefix("profile:")
+
+
+def profile_key_ref(pid: str) -> str:
+    """The secret reference of the gateway key derived from the profile ``pid``."""
+    return "secret:llm-gateway/key-" + _profile_slug(pid)
+
+
+#: how a service's key is told from a profile's (ADR-0045 decision 6)
+SERVICE_SLUG = "svc-"
+
+
+def service_key_ref(service: str) -> str:
+    """The secret reference of the gateway key a calling ``service`` holds."""
+    return "secret:llm-gateway/key-" + SERVICE_SLUG + service
+
+
+def key_owner_problems(
+    spec: Spec, registry: Any, exceptions: Iterable[Any] = (), today: datetime.date | None = None
+) -> list[str]:
+    """ADR-0045 decision 6 against ``registry`` (``render --check --registry``): every service
+    whose ``upstreams`` include the gateway holds exactly one key, named for it and owned by it;
+    every key's owner is a registered service or a profile of this spec; no two services hold one.
+    A controller's backend-home key (``home-<backend>`` of ``controller.homes``, with the secret
+    ``llm-gateway/key-home-<backend>``) may have no owner while a transitional standing exception
+    of ``exceptions`` (``secrets.yml``) covers it and has not expired on ``today``."""
+    today = today or datetime.datetime.now(datetime.UTC).date()
+    services = registry.services
+    callers = sorted(  # ``upstreams`` names capabilities
+        n
+        for n, s in services.items()
+        if s.capability != "llm-gateway" and "llm-gateway" in s.upstreams
+    )
+    held = held_secrets(
+        {
+            n: {
+                "credentials": s.credentials or {},
+                "front_door": s.front_door,
+                "status_sources": s.status_sources,
+            }
+            for n, s in services.items()
+        }
+    )
+    live = [
+        e.match for e in exceptions if e.expires is not None and e.expires >= today
+    ]  # a permanent one is no way out: a home key ends with the controller's cutover
+    homes = {f"home-{b}" for b in (spec.controller.homes if spec.controller else ())}
+    profiles = {k.owner for k in spec.keys if k.owner}
+    owned: dict[str, list[str]] = {}
+    out = []
+    for k in spec.keys:
+        owner = k.owner or k.declared_owner
+        holders = set(held.get(k.secret, ()))
+        for service in services:
+            if service != owner and k.secret == service_key_ref(service):
+                out.append(f"key {k.name}: {k.secret} is the key of service {service} alone")
+        if owner in services:
+            holders.add(owner)
+            owned.setdefault(owner, []).append(k.name)
+            if k.secret != service_key_ref(owner):
+                out.append(
+                    f"key {k.name}: service {owner} owns it, so its secret is "
+                    f"{service_key_ref(owner)}, not {k.secret}"
+                )
+        elif owner and owner not in profiles:
+            out.append(
+                f"key {k.name}: its owner {owner!r} is not a registry service or a profile of "
+                "this spec"
+            )
+        elif not owner:
+            name = k.secret.removeprefix("secret:")
+            home = k.name in homes and name == f"llm-gateway/key-{k.name}"
+            if not home or not any(fnmatch.fnmatchcase(name, m) for m in live):
+                out.append(
+                    f"key {k.name}: no owner (owner: <service>; a controller's backend-home key "
+                    "needs a transitional standing exception that has not expired)"
+                )
+        if len(holders) > 1:
+            out.append(
+                f"key {k.name}: held by services {' and '.join(sorted(holders))}: "
+                "a key has one holder"
+            )
+    for service in callers:
+        keys = owned.get(service, [])
+        if not keys:
+            out.append(
+                f"service {service} calls the gateway and has no key of its own (a keys: entry "
+                f"with owner: {service} and key: {service_key_ref(service)})"
+            )
+        elif len(keys) > 1:
+            out.append(f"service {service} owns {len(keys)} keys ({', '.join(keys)}): one each")
+    return out
 
 
 def _registry_host_problem(registry: Any, host: str, service_domain: str, port: Any) -> str | None:
@@ -837,10 +932,16 @@ def spec_from_dict(
             if tier == "local-only":
                 local_only.setdefault(rn, f"{pid} is data_tier local-only")
             slug = _profile_slug(pid)
+            if slug.startswith(SERVICE_SLUG):
+                problems.append(
+                    f"{p}: {pid}: a profile's slug may not start with {SERVICE_SLUG!r}: "
+                    "llm-gateway/key-svc-<service> is a service's key"
+                )
+                continue
             keys.append(
                 Key(
                     name=f"agent-{slug}",
-                    secret="secret:llm-gateway/key-" + slug,
+                    secret=profile_key_ref(pid),
                     roles=(rn,),
                     data_tier=str(tier),
                     owner=pid,
@@ -893,6 +994,7 @@ def spec_from_dict(
                 run_binding=binding,
                 agent=k.get("agent") is True,
                 tlp_ceiling=ceiling,
+                declared_owner=str(k.get("owner") or ""),
             )
         )
     names = [k.name for k in keys]
@@ -1891,7 +1993,7 @@ def fleet_report(spec: Spec) -> list[str]:
     ]
 
 
-def main(argv: Iterable[str] | None = None) -> int:
+def main(argv: Iterable[str] | None = None, *, today: datetime.date | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="hnx gen gateway",
         description="Render the LLM gateway config from the model-role table",
@@ -1901,6 +2003,15 @@ def main(argv: Iterable[str] | None = None) -> int:
     rd.add_argument("spec")
     rd.add_argument("out_dir")
     rd.add_argument("--check", action="store_true", help="fail on drift or an audit finding")
+    rd.add_argument(
+        "--registry",
+        help="with --check: services.yml; refuse a calling service without a key of its own, an "
+        "unregistered owner and a key two services hold",
+    )
+    rd.add_argument(
+        "--secrets",
+        help="with --registry: secrets.yml, whose transitional exceptions cover backend-home keys",
+    )
     rd.add_argument(
         "--conformance",
         action="store_true",
@@ -1940,6 +2051,29 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(f"gateway: cannot read spec: {exc}", file=sys.stderr)
         return 2
     out = Path(args.out_dir)
+    if (args.registry and not args.check) or (args.secrets and not args.registry):
+        print(
+            "gateway: --registry goes with --check, and --secrets with --registry", file=sys.stderr
+        )
+        return 2
+    owners: list[str] = []
+    if args.registry:
+        from homelabnext.registry import load as load_registry
+        from homelabnext.secretseed import SeedError, standing
+        from homelabnext.secretseed import load_spec as load_secrets
+
+        try:
+            exceptions, late = load_secrets(args.secrets).exceptions if args.secrets else (), []
+            if spec.controller and exceptions:
+                day = today or datetime.datetime.now(datetime.UTC).date()
+                judged = [(e, standing.date_problems(args.secrets, (e,), day)) for e in exceptions]
+                late = [p for _, problems in judged for p in problems]
+                exceptions = [e for e, problems in judged if not problems]
+            registry = load_registry(args.registry)
+            owners = late + key_owner_problems(spec, registry, exceptions, today)
+        except (SeedError, standing.StandingError, RegistryError) as exc:
+            print(f"gateway: {exc}", file=sys.stderr)
+            return 2
     if args.check:
         problems = check_tree(out, files)
         on_disk = {
@@ -1947,6 +2081,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         }
         problems += audit(on_disk, spec)
         problems += controller_problems(spec)
+        problems += owners
         for p in problems:
             print(f"gateway: {p}", file=sys.stderr)
         if problems:

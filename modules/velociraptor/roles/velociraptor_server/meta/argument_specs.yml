@@ -103,6 +103,14 @@ argument_specs:
         type: int
         description: 'Minutes after a hunt starts before its results are collected.'
         default: 60
+      velociraptor_server_repair_per_cycle: &repair_per_cycle
+        type: int
+        description: 'Hunts not known to be complete that one cycle reads again, fewest tries first, then newest (0 to 10; 0 reads none).'
+        default: 2
+      velociraptor_server_api_hunts_per_day: &api_hunts_per_day
+        type: int
+        description: "Hunts the contract's start_hunt may start in 24 hours (0: none); the cycle's own is not counted."
+        default: 6
       velociraptor_server_stale_after_minutes: &stale_after_minutes
         type: int
         description: "A client counts as fresh when heard within this many minutes (at least twice the cycle's interval)."
@@ -127,6 +135,50 @@ argument_specs:
         type: str
         description: 'The group that may read the last-run records.'
         default: root
+      velociraptor_server_lake_enabled: &lake_enabled
+        type: bool
+        description: "Send the hunt results to the lake table endpoint_forensics.hunts."
+        default: false
+      velociraptor_server_lake_domain: &lake_domain
+        type: str
+        description: "The lab's domain, as the lake client takes it."
+        default: ""
+      velociraptor_server_lake_user: &lake_user
+        type: str
+        description: "The sender's lake login (a reader id of the site's tlp_readers)."
+        default: "module:velociraptor"
+      velociraptor_server_lake_query_id: &lake_query_id
+        type: str
+        description: "The registry row of the lake's query engine."
+        default: lake-query
+      velociraptor_server_lake_login_ref: &lake_login_ref
+        type: str
+        description: "secret:<name> of the lake login's password (read only when the switch is on)."
+        default: secret:velociraptor/lake-password
+      velociraptor_server_lake_ca_ref: &lake_ca_ref
+        type: str
+        description: "secret:<name> of the lake's private CA certificate (empty: the system's)."
+        default: ""
+      velociraptor_server_lake_schedule: &lake_schedule
+        type: str
+        description: "The sender's timer, an OnCalendar ending in UTC."
+        default: '*-*-* *:02/15:00 UTC'
+      velociraptor_server_lake_account: &lake_account
+        type: str
+        description: "The sender's service user and group."
+        default: hnx-velociraptor-lake
+      velociraptor_server_lake_manage_accounts: &lake_manage_accounts
+        type: bool
+        description: "Create and remove the sender's account and create the results group."
+        default: true
+      velociraptor_server_lake_python: &lake_python
+        type: path
+        description: "The runtime release's python (role hnx_runtime)."
+        default: /opt/hnx/current/bin/python
+      velociraptor_server_lake_config_dir: &lake_config_dir
+        type: path
+        description: "The sender's settings, credentials and table schema."
+        default: /etc/hnx-modules/velociraptor-lake
   health:
     short_description: "Fail unless the container is healthy, both ports answer as they should, the authority is the recorded one and the hunt principal holds only collect rights."
     options:
@@ -155,12 +207,25 @@ argument_specs:
       velociraptor_server_schedule: *schedule
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
+      velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
       velociraptor_server_unit_dir: *unit_dir
       velociraptor_server_last_run_dir: *last_run_dir
       velociraptor_server_last_run_group: *last_run_group
+      velociraptor_server_lake_enabled: *lake_enabled
+      velociraptor_server_lake_domain: *lake_domain
+      velociraptor_server_lake_user: *lake_user
+      velociraptor_server_lake_query_id: *lake_query_id
+      velociraptor_server_lake_login_ref: *lake_login_ref
+      velociraptor_server_lake_ca_ref: *lake_ca_ref
+      velociraptor_server_lake_schedule: *lake_schedule
+      velociraptor_server_lake_account: *lake_account
+      velociraptor_server_lake_manage_accounts: *lake_manage_accounts
+      velociraptor_server_lake_python: *lake_python
+      velociraptor_server_lake_config_dir: *lake_config_dir
   readiness:
     short_description: "Fail unless the container engine is ready, the inputs and the allow-list are valid and the administrator's password resolves in its form."
     options:
@@ -189,12 +254,25 @@ argument_specs:
       velociraptor_server_schedule: *schedule
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
+      velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
       velociraptor_server_unit_dir: *unit_dir
       velociraptor_server_last_run_dir: *last_run_dir
       velociraptor_server_last_run_group: *last_run_group
+      velociraptor_server_lake_enabled: *lake_enabled
+      velociraptor_server_lake_domain: *lake_domain
+      velociraptor_server_lake_user: *lake_user
+      velociraptor_server_lake_query_id: *lake_query_id
+      velociraptor_server_lake_login_ref: *lake_login_ref
+      velociraptor_server_lake_ca_ref: *lake_ca_ref
+      velociraptor_server_lake_schedule: *lake_schedule
+      velociraptor_server_lake_account: *lake_account
+      velociraptor_server_lake_manage_accounts: *lake_manage_accounts
+      velociraptor_server_lake_python: *lake_python
+      velociraptor_server_lake_config_dir: *lake_config_dir
   backup:
     short_description: "Copy the server state (configuration and authority, datastore) as a listed export, then name the data root for the backup."
     options:
@@ -223,12 +301,25 @@ argument_specs:
       velociraptor_server_schedule: *schedule
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
+      velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
       velociraptor_server_unit_dir: *unit_dir
       velociraptor_server_last_run_dir: *last_run_dir
       velociraptor_server_last_run_group: *last_run_group
+      velociraptor_server_lake_enabled: *lake_enabled
+      velociraptor_server_lake_domain: *lake_domain
+      velociraptor_server_lake_user: *lake_user
+      velociraptor_server_lake_query_id: *lake_query_id
+      velociraptor_server_lake_login_ref: *lake_login_ref
+      velociraptor_server_lake_ca_ref: *lake_ca_ref
+      velociraptor_server_lake_schedule: *lake_schedule
+      velociraptor_server_lake_account: *lake_account
+      velociraptor_server_lake_manage_accounts: *lake_manage_accounts
+      velociraptor_server_lake_python: *lake_python
+      velociraptor_server_lake_config_dir: *lake_config_dir
   restore:
     short_description: "Check an export (listing, sizes, sha256, no link) and restore the configuration and datastore from it, the server stopped meanwhile; a populated target is moved aside."
     options:
@@ -257,12 +348,25 @@ argument_specs:
       velociraptor_server_schedule: *schedule
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
+      velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
       velociraptor_server_unit_dir: *unit_dir
       velociraptor_server_last_run_dir: *last_run_dir
       velociraptor_server_last_run_group: *last_run_group
+      velociraptor_server_lake_enabled: *lake_enabled
+      velociraptor_server_lake_domain: *lake_domain
+      velociraptor_server_lake_user: *lake_user
+      velociraptor_server_lake_query_id: *lake_query_id
+      velociraptor_server_lake_login_ref: *lake_login_ref
+      velociraptor_server_lake_ca_ref: *lake_ca_ref
+      velociraptor_server_lake_schedule: *lake_schedule
+      velociraptor_server_lake_account: *lake_account
+      velociraptor_server_lake_manage_accounts: *lake_manage_accounts
+      velociraptor_server_lake_python: *lake_python
+      velociraptor_server_lake_config_dir: *lake_config_dir
       velociraptor_server_restore_source:
         type: path
         description: Directory holding an export (etc/, datastore/ and listing.jsonl).
@@ -295,12 +399,25 @@ argument_specs:
       velociraptor_server_schedule: *schedule
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
+      velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
       velociraptor_server_unit_dir: *unit_dir
       velociraptor_server_last_run_dir: *last_run_dir
       velociraptor_server_last_run_group: *last_run_group
+      velociraptor_server_lake_enabled: *lake_enabled
+      velociraptor_server_lake_domain: *lake_domain
+      velociraptor_server_lake_user: *lake_user
+      velociraptor_server_lake_query_id: *lake_query_id
+      velociraptor_server_lake_login_ref: *lake_login_ref
+      velociraptor_server_lake_ca_ref: *lake_ca_ref
+      velociraptor_server_lake_schedule: *lake_schedule
+      velociraptor_server_lake_account: *lake_account
+      velociraptor_server_lake_manage_accounts: *lake_manage_accounts
+      velociraptor_server_lake_python: *lake_python
+      velociraptor_server_lake_config_dir: *lake_config_dir
       velociraptor_server_target_image:
         type: str
         description: "repository:tag@sha256:<digest> to move to."
@@ -333,9 +450,22 @@ argument_specs:
       velociraptor_server_schedule: *schedule
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
+      velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
       velociraptor_server_unit_dir: *unit_dir
       velociraptor_server_last_run_dir: *last_run_dir
       velociraptor_server_last_run_group: *last_run_group
+      velociraptor_server_lake_enabled: *lake_enabled
+      velociraptor_server_lake_domain: *lake_domain
+      velociraptor_server_lake_user: *lake_user
+      velociraptor_server_lake_query_id: *lake_query_id
+      velociraptor_server_lake_login_ref: *lake_login_ref
+      velociraptor_server_lake_ca_ref: *lake_ca_ref
+      velociraptor_server_lake_schedule: *lake_schedule
+      velociraptor_server_lake_account: *lake_account
+      velociraptor_server_lake_manage_accounts: *lake_manage_accounts
+      velociraptor_server_lake_python: *lake_python
+      velociraptor_server_lake_config_dir: *lake_config_dir

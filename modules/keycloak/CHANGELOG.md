@@ -3,6 +3,9 @@
 
 ## 0.1.0 (unreleased)
 
+- `keycloak_client_secret_refs` (client id to `secret:<name>`, default empty) names another secret store entry
+  for single clients, so a leaked client secret can be replaced under a new name (README, "Replace one
+  client's secret").
 - `playbooks/upgrade.yml` failed at its converge step (a recursive template) for either target; fixed.
 - The admin API needs the client scope `kc-admin-api` in a token since 26.8.2 (401 without); `admin-cli`
   gets it from the upgrade, a site's own client of that API must be given it.

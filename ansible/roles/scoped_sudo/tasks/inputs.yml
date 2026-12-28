@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Validate the names and paths
+  ansible.builtin.assert:
+    that:
+      - scoped_sudo_handlers is sequence and scoped_sudo_handlers is not string
+      - scoped_sudo_ssh_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - scoped_sudo_ssh_group not in ['root', 'sudo', 'wheel', 'admin']
+      - scoped_sudo_shell is match('^/[A-Za-z0-9._/-]+\Z')
+      - scoped_sudo_principals_dir is match('^/[A-Za-z0-9._/-]*[A-Za-z0-9_-]\Z')
+      - scoped_sudo_state_dir is match('^/[A-Za-z0-9._/-]+\Z')
+    fail_msg: "scoped_sudo: a list of handlers, an ssh group that grants no sudo and absolute paths"
+  tags: [validate]

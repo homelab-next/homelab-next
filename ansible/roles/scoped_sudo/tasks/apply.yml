@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# What is taken away comes first: a handler that is gone or refused loses its access and rule even
+# when another one has a problem. Only then are accounts made, and the problems fail the run.
+- name: Check before anything changes
+  ansible.builtin.include_tasks: plan.yml
+
+- name: Stop when the host could not be read
+  ansible.builtin.assert:
+    that: scoped_sudo_plan.measured
+    fail_msg: "scoped_sudo: {{ scoped_sudo_plan.problems | join('; ') }}"
+    quiet: true
+
+- name: Take the access of accounts whose handler is gone
+  when: not ansible_check_mode
+  block:
+    - name: Expire the account, with no shell and no group but its own
+      ansible.builtin.user:
+        name: "{{ item }}"
+        groups: []
+        append: false
+        shell: /usr/sbin/nologin
+        expires: 0
+      loop: "{{ scoped_sudo_plan.removed }}"
+    - name: Remove its certificate principals
+      ansible.builtin.file:
+        path: "{{ scoped_sudo_principals_dir }}/{{ item }}"
+        state: absent
+      loop: "{{ scoped_sudo_plan.removed }}"
+
+- name: Put the rules in place
+  ansible.builtin.include_tasks: install.yml
+  vars:
+    scoped_sudo_install_dest: "{{ scoped_sudo_dropin }}"
+    scoped_sudo_install_state: "{{ 'present' if scoped_sudo_plan.content else 'absent' }}"
+    scoped_sudo_install_content: "{{ scoped_sudo_plan.content }}"
+
+- name: Make the handlers' accounts
+  when: not ansible_check_mode
+  block:
+    - name: Ensure the state directory exists
+      ansible.builtin.file:
+        path: "{{ scoped_sudo_state_dir }}"
+        state: directory
+        mode: "0700"
+    - name: Record the accounts that are this role's (before they are made)
+      ansible.builtin.copy:
+        dest: "{{ scoped_sudo_state_dir }}/accounts.json"
+        content: "{{ scoped_sudo_plan.known | to_json }}\n"
+        mode: "0600"
+    - name: Ensure the groups exist
+      ansible.builtin.group:
+        name: "{{ item }}"
+        system: true
+      loop: "{{ scoped_sudo_plan.accounts + ([scoped_sudo_ssh_group] if scoped_sudo_plan.accounts else []) }}"
+    - name: Ensure each handler's account, in its own group and the ssh group only
+      ansible.builtin.user:
+        name: "{{ item }}"
+        group: "{{ item }}"
+        groups: ["{{ scoped_sudo_ssh_group }}"]
+        append: false
+        shell: "{{ scoped_sudo_shell }}"
+        home: /nonexistent
+        create_home: false
+        expires: -1
+      loop: "{{ scoped_sudo_plan.accounts }}"
+
+- name: Fail on what was refused
+  ansible.builtin.include_tasks: refuse.yml

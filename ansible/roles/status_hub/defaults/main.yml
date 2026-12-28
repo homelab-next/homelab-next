@@ -126,6 +126,17 @@ status_hub_logins_oncalendar: "*-*-* 00/4:15:00 UTC"
 status_hub_pulls: []
 status_hub_pull_key_ref: ""
 status_hub_pulls_oncalendar: "*-*-* *:00/5:30 UTC"
+# Certificates instead of the standing key (ADR-0049 decision 7; docs/status.md "Pulled status files").
+# Off until a pull entry has `principal`: that pull then signs in with a certificate of minutes that the
+# secret store signs for that principal, and never with the standing key. Once every entry has one, the
+# role removes the standing key's file from the hub.
+status_hub_pull_store_address: ""  # https://...
+status_hub_pull_store_ca_src: ""  # PEM on the controller; "": the hub's own trust store
+status_hub_pull_approle_mount: approle
+status_hub_pull_role_id: ""  # not a secret
+status_hub_pull_secret_id_ref: ""  # secret:<name>; written root-only on the hub
+status_hub_pull_ssh_mount: ssh
+status_hub_pull_sign_role: ""  # the `for: pull` role of lab/ssh-ca.yml
 # Each timer run's last-run record (role last_run, docs/role-interface.md section 8): the shared
 # per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
 status_hub_last_run_dir: /var/lib/homelabnext/last-run
@@ -144,6 +155,8 @@ status_hub_person_store: ""
 # names, which has to be set, with the collector (status_hub_collect). Off: no button and no tables. With it
 # on, status_hub_views_file needs a hud: block, and a security: word for every source of alerts.
 status_hub_item_store: false
+# days a dismissal that has returned is kept in that file; open ones and the log of who did what stay
+status_hub_dismissal_retention_days: 30
 # a directory of register files (kanban.yml, lessons.yml, runbooks.yml, invariants.yml) served as pages
 status_hub_registers_dir: ""
 # the folder `hnx brief write` keeps its dated documents in (module daily-brief, readable by the hub's

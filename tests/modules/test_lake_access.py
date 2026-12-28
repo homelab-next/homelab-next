@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """``homelabnext.modules.lake_access`` and the selection's ``tlp_readers`` (ADR-0033 decision 6)."""
 
+import json
 import re
 
 import pytest
 
 from homelabnext.modules import lake_access, rules
+from tests.modules.endpoint_forensics_module import MID, MODULE
 
 
 def _site(*readers):
@@ -259,3 +261,39 @@ def test_no_read_only_reader_lacks_a_filter_so_table_procedures_are_refused():
             continue
         writer = rule.get("user") == "^module:w$"
         assert ("filter" not in rule) == writer, rule
+
+
+def test_the_readme_rules_grant_the_two_rights_on_the_one_table_and_no_more():
+    """The hand-written rules of the README, read the way the engine reads them: first match wins."""
+    text = (MODULE / "README.md").read_text(encoding="utf-8")
+    (block,) = re.findall(r"```json\n(.*?)```", text[text.index("adds these rules") :], re.DOTALL)[
+        :1
+    ]
+    rules = json.loads(block)
+    login = f"module.{MID}"
+
+    def first(kind, **asked):
+        for rule in rules[kind]:
+            if all(k not in rule or re.fullmatch(rule[k], v) for k, v in asked.items()):
+                return rule
+        return {}
+
+    def granted(catalog, schema, table):
+        rule = first("tables", user=login, catalog=catalog, schema=schema, table=table)
+        return rule.get("privileges", [])
+
+    assert set(rules) == {"catalogs", "schemas", "tables"}
+    cat = rules["catalogs"][0]["catalog"].strip(
+        "^$"
+    )  # the lake catalog, by the README's name for it
+    assert f"`{cat}` is the engine's" in text
+    assert first("catalogs", user=login, catalog=cat)["allow"] == "all"
+    assert first("catalogs", user=login, catalog="system") == {}
+    assert first("schemas", user=login)["owner"] is False
+    assert granted(cat, "endpoint_forensics", "hunts") == ["SELECT", "INSERT"]
+    assert granted(cat, "endpoint_forensics", "other") == []
+    assert granted(cat, "core", "hunts") == []
+    assert granted("other", "endpoint_forensics", "hunts") == []
+    # every rule is this login's, and the last one closes the tables for it
+    assert all(re.fullmatch(r["user"], login) for kind in rules for r in rules[kind])
+    assert set(rules["tables"][-1]) == {"user", "privileges"}

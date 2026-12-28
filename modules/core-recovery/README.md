@@ -103,5 +103,19 @@ every Monday through `hnx invariants run`. A failure fails the run and is put in
 **No role runs it on a site, so a site's own selection does not turn red by itself:** run the check
 with `--site`, or schedule the register from a checkout.
 
+The check also reads the pin-freshness report (`python tools/pin_freshness.py report --json
+build/pin-freshness.json`, or `--freshness FILE`). Missing, unreadable, dated in the future or
+older than 14 days is "could not measure" (exit 100), never a pass; a row past its end still fails.
+Newer releases are listed as information. The `pin-freshness` workflow uploads the report and
+`end-of-life` downloads the newest one.
+
+A site writes it itself. The check already runs from a checkout, so run this there before the
+criterion, at least every 14 days (a weekly timer does; it asks the releases upstream, so it needs
+the network). Without it the criterion could not measure:
+
+```sh
+python tools/pin_freshness.py report --json build/pin-freshness.json
+```
+
 Read 2026-12-27, the check fails on no row. It warns on Elasticsearch 8.10, RabbitMQ 3.13, MongoDB 5.0 and 6.0 (all
 accepted until 2027-03-31; an upgrade from 4.4 only passes through the two MongoDB lines), NiFi 2.12 and Prometheus 3.17.

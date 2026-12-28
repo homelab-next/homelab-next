@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import os
 import re
+import threading
 
 import pytest
 
@@ -1134,3 +1135,74 @@ def test_metrics_the_file_is_0644_under_the_units_umask_and_rewritten_whole(tmp_
     finally:
         os.umask(old)
     assert prom.read_text() == "short\n" and prom.stat().st_ino == inode  # in place
+
+
+def test_jobs_run_commands_side_by_side_and_give_the_serial_document(tmp_path):
+    criteria = [crit("A-01", "one"), crit("A-02", "two"), crit("A-03", "three")]
+    meet = threading.Barrier(3, timeout=30)
+
+    def command(argv, timeout):
+        meet.wait()  # passes only when all three are running at once
+        return (1 if argv[-1] == "two" else 0), argv[-1]
+
+    def alone(argv, timeout):
+        return (1 if argv[-1] == "two" else 0), argv[-1]
+
+    clock = lambda: dt.datetime(2026, 1, 1, tzinfo=dt.UTC)  # noqa: E731
+    given = {"clock": clock, "timer": lambda: 0.0}
+    side_by_side = run_criteria(criteria, Context(tmp_path, run=command), jobs=3, **given)
+    serial = run_criteria(criteria, Context(tmp_path, run=alone), **given)
+    assert json.dumps(side_by_side) == json.dumps(serial)  # the order of the results too
+    assert overall_exit(side_by_side) == overall_exit(serial) == 1
+
+
+def test_jobs_run_a_plugin_beside_the_commands_registered_before_it(tmp_path):
+    reached = threading.Event()
+
+    def command(argv, timeout):
+        return (0 if reached.wait(30) else 1), ""
+
+    def plugin(ctx):
+        reached.set()
+        return CheckResult("pass", "")
+
+    registry = Registry()
+    registry.register(Check("P-1", "a plugin", plugin))
+    criteria = [crit("A-01", "one"), {"id": "A-02", "evidence": "plugin", "plugin": "P-1"}]
+    doc = run_criteria(criteria, Context(tmp_path, run=command), registry, jobs=2)
+    assert list(doc["results"]) == ["A-01", "A-02"] and overall_exit(doc) == 0
+
+
+def test_jobs_leave_plugins_in_the_calling_thread(tmp_path):
+    seen = []
+
+    def plugin(ctx):
+        seen.append(threading.current_thread() is threading.main_thread())
+        return CheckResult("pass", "")
+
+    registry = Registry()
+    registry.register(Check("P-1", "a plugin", plugin))
+    criteria = [{"id": "A-01", "evidence": "plugin", "plugin": "P-1"}]
+    run_criteria(criteria, Context(tmp_path), registry, jobs=4)
+    assert seen == [True]
+
+
+def test_jobs_an_interrupt_starts_no_command_still_queued(tmp_path):
+    started, go = [], threading.Event()
+
+    def command(argv, timeout):
+        started.append(argv[-1])
+        go.wait(30)
+        return 0, ""
+
+    def plugin(ctx):
+        threading.Timer(0.05, go.set).start()
+        raise KeyboardInterrupt
+
+    registry = Registry()
+    registry.register(Check("P-1", "a plugin", plugin))
+    criteria = [crit(f"A-0{i}", str(i)) for i in range(1, 9)]
+    criteria.append({"id": "A-09", "evidence": "plugin", "plugin": "P-1"})
+    with pytest.raises(KeyboardInterrupt):
+        run_criteria(criteria, Context(tmp_path, run=command), registry, jobs=2)
+    assert len(started) <= 2

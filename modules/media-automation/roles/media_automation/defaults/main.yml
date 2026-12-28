@@ -30,7 +30,10 @@ media_automation_lidarr_image: ghcr.io/linuxserver/lidarr:3.1.6.5079-ls52@sha256
 # repository:tag@sha256:<digest> of the seerr image.
 media_automation_seerr_image: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
 # repository:tag@sha256:<digest> of the tdarr image.
-media_automation_tdarr_image: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+media_automation_tdarr_image: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
+# false: no transcode server. The next install removes its container; its folder (config/tdarr under the
+# data root) stays until the site removes it by hand.
+media_automation_tdarr_enabled: true
 # The guest's own IPv4 address every port is published on (never all interfaces).
 media_automation_bind: "{{ ansible_host }}"
 # The address the Tdarr and NZBGet web interfaces publish on. Neither has a login of its own the role can

@@ -204,7 +204,12 @@ def _approved_files(snapshot: Path) -> list[Path]:
     if not folder.is_dir():
         raise FeedError("human/approved/ is missing from the snapshot")
     try:
-        return sorted(p for p in folder.iterdir() if p.suffix == ".md" and p.is_file())
+        # the folder's own README says what the folder is for: it is no item
+        return sorted(
+            p
+            for p in folder.iterdir()
+            if p.suffix == ".md" and p.name.lower() != "readme.md" and p.is_file()
+        )
     except OSError as exc:
         raise FeedError(
             f"human/approved/ cannot be listed: {exc.strerror or 'I/O error'}"
@@ -310,8 +315,8 @@ def export_feed(snapshot: Path | str, now: float) -> dict[str, Any]:
 
 def recount(snapshot: Path | str) -> tuple[int, int]:
     """``(approved files, open tasks)`` of a snapshot by a second, plainer pass: a count of the
-    ``.md`` files in ``human/approved/`` and of the queue's item headings whose block does not
-    carry a closed status.  The invariant compares this with the feed."""
+    ``.md`` files in ``human/approved/`` (its README aside) and of the queue's item headings whose
+    block does not carry a closed status.  The invariant compares this with the feed."""
     snap = Path(snapshot)
     approved = len(_approved_files(snap))
     text = _queue_text(snap)

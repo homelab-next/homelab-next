@@ -45,3 +45,24 @@
       ({{ keycloak_reserved_usernames | join(', ') }}): render it with `hnx registry generate
       --only idp_realm` and the site's --reserved-username list
   tags: [health, backup, restore, export, readiness]
+
+# before any hook looks a reference up: the lookup's refusal prints what it was given, no_log or not
+- name: keycloak_client_secret_refs is a map of client id to secret reference
+  ansible.builtin.assert:
+    that:
+      - keycloak_client_secret_refs is mapping
+      - keycloak_unfit_keys | length == 0
+    fail_msg: >-
+      keycloak: keycloak_client_secret_refs is a map of client id to a secret: reference, never a value:
+      {% if keycloak_unfit_clients %}not a secret: reference for client {{ keycloak_unfit_clients | join(', ') }}
+      {%- elif keycloak_unfit_keys %}not a secret: reference for an entry that is no client of the rendered realm
+      {%- else %}it is not a map{% endif %}
+  tags: [health, backup, restore, export, readiness]
+
+- name: keycloak_client_secret_refs names clients of the rendered realm only
+  ansible.builtin.assert:
+    that: keycloak_unknown_clients | length == 0
+    fail_msg: >-
+      keycloak: keycloak_client_secret_refs names {{ keycloak_unknown_clients | join(', ') }}: no client of the
+      rendered realm (it has {{ keycloak_client_ids | join(', ') }})
+  tags: [health, backup, restore, export, readiness]

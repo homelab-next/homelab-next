@@ -59,9 +59,17 @@ those live only in the private overlay.
   and named to the product by `GITEA__<section>__<KEY>__FILE` (the product's own
   environment-to-ini reads the file). The compose file, the environment and `docker inspect` hold
   a path and no value (a test renders the compose file and inspects the argv logs for the values).
-  The administrator's password travels in the environment of the docker client, named without a
-  value (`docker compose exec -e NAME`), so it is in no command line and no log. See "Where the
-  secrets live" for what the product itself writes down.
+  The administrator's password is kept off command lines: the role sets a throwaway password with the
+  product's command line, signs in with it and sets the secret's value over the API. Where the service
+  does not take that sign-in (a second factor, a prohibited account, no answer), the value is set with
+  the command line after all, and the run says so. The throwaway is a valid password for the moment until
+  the API call replaces it and can be in an audit log; it is worthless afterwards. The sync leaves alone an
+  account whose sign-in cannot be checked (second factor, security key, not activated, prohibited) or
+  whose password another source keeps (LDAP, OAuth2).
+  **One exception besides:** the product takes an OpenID Connect client secret only as a command
+  argument, so a local account can read it in the process list for the moment the source is written,
+  which is when it is missing or differs from the settings. See "Where the secrets live" for what the
+  product itself writes down.
 - **Data** lives under `gitea_data_root` (`/var/lib/hnx-modules/gitea`): `data/` (mounted as the
   container's `/var/lib/gitea`: repositories, `gitea.db`, avatars, attachments, packages, the
   OAuth2 signing keys), `conf/` (`/etc/gitea`) and `export/`. The layout is the source instance's

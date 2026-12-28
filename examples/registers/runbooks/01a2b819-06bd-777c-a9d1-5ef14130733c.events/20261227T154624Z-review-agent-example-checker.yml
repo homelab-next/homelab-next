@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+event: review
+by: agent:example-checker
+kind: agent
+role: check
+date: '2026-12-27'
+verdict: pass
+digest: sha256:ad6b3a970d0f1881788e274a5036f2ac2548307d726cc0b818d89726ba5c0d78
+note: walked the commands on a fake store; step 5 corrected once before this verdict
