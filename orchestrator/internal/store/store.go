@@ -43,7 +43,8 @@ var ErrStateConflict = errors.New("job state changed concurrently, transition ab
 
 // Store is the controller's database.
 type Store struct {
-	db *sql.DB
+	recall atomic.Bool // EnableRecall has run
+	db     *sql.DB
 	// lock is the instance lock OpenWith took; nil when the caller holds it.
 	lock *InstanceLock
 	// outbox, once EnableOutbox has run, makes lifecycle transitions enqueue their events in
@@ -449,8 +450,9 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 			shadow, local_attempts, cloud_fallback_used, local_failed_reason,
 			session_id, idempotency_key, created_at, started_at, deadline,
 			finished_at, result_path, evidence_refs, task_description, response_body,
-			retry_of_run_id, submitted_by, resubmits, parent_profile_revision, task_sha256, trace_id, parent_trace_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			retry_of_run_id, submitted_by, resubmits, parent_profile_revision, task_sha256, trace_id, parent_trace_id,
+			routine
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.RunID, j.AgentKey, j.ProfileID, j.ProfileRevision, j.Priority, j.Seq, string(j.State),
 		boolToInt(j.Shadow), j.LocalAttempts, boolToInt(j.CloudFallbackUsed), j.LocalFailedReason,
 		j.SessionID, nullIfEmpty(j.IdempotencyKey), j.CreatedAt.Format(time.RFC3339Nano),
@@ -458,6 +460,7 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 		j.ResultPath, j.EvidenceRefs, j.TaskDescription, nullIfEmpty(j.ResponseBody),
 		nullIfEmpty(j.RetryOfRunID), nullIfEmpty(j.SubmittedBy), j.Resubmits, nullIfEmpty(j.ParentProfileRevision),
 		taskDigest(j.TaskDescription), nullIfEmpty(j.TraceID), nullIfEmpty(j.ParentTraceID),
+		boolToInt(j.Routine),
 	)
 	if err != nil {
 		if j.IdempotencyKey != "" && strings.Contains(err.Error(), "idempotency") {
@@ -573,6 +576,9 @@ func (s *Store) GetJob(runID string) (*Job, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get job %s: %w", runID, err)
 	}
+	if err := s.fillRecall(s.db, j); err != nil {
+		return nil, err
+	}
 	return j, nil
 }
 
@@ -644,7 +650,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
-		trace_id, parent_trace_id, budget_exhausted,
+		trace_id, parent_trace_id, budget_exhausted, routine,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -698,7 +704,11 @@ func (s *Store) ListJobs(f ListFilter) ([]*Job, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
-	return collectJobs(rows, "list jobs")
+	jobs, err := collectJobs(rows, "list jobs")
+	if err != nil {
+		return nil, err
+	}
+	return jobs, s.fillRecall(s.db, jobs...) // the rows are closed by now
 }
 
 // UpdateState is a compare-and-swap transition: the row changes only while its state still
@@ -1237,6 +1247,7 @@ func scanJob(row scannable) (*Job, error) {
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
 	var traceID, parentTraceID, budgetExhausted sql.NullString
+	var routine sql.NullInt64
 
 	if err := row.Scan(
 		&j.RunID, &j.AgentKey, &profileID, &profileRevision, &j.Priority, &j.Seq, &state,
@@ -1247,13 +1258,14 @@ func scanJob(row scannable) (*Job, error) {
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
 		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
-		&traceID, &parentTraceID, &budgetExhausted, &retriedBy,
+		&traceID, &parentTraceID, &budgetExhausted, &routine, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
 	j.ProfileID, j.ProfileRevision = profileID.String, profileRevision.String
 	j.State = State(state)
 	j.Shadow = shadow != 0
+	j.Routine = routine.Int64 != 0
 	j.LocalAttempts = localAttempts
 	j.CloudFallbackUsed = cloudFallback != 0
 	j.LocalFailedReason = localFailedReason.String

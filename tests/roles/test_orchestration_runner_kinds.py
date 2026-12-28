@@ -861,3 +861,34 @@ def test_a_changed_broker_key_restarts_the_unit_and_nothing_changed_does_not():
     assert rule.render(**steady).strip() == "False"
     assert rule.render(**steady, **{write["register"]: same}).strip() == "False"
     assert rule.render(**steady, **{write["register"]: {"changed": True}}).strip() == "True"
+
+
+def test_the_recall_setting_is_off_until_the_site_names_the_brokers_socket(tmp_path):
+    v = profile_vars(tmp_path)
+    etc = tmp_path / "etc" / "orchestration"
+    on = {**v, "orchestration_recall_broker_socket": "/run/hnx-broker/broker.sock"}
+    for over, want, group in (
+        (on, {"broker_socket": "/run/hnx-broker/broker.sock", "tick_seconds": 10}, True),
+        (v, None, False),  # the default: off, and off again takes it out
+    ):
+        r = run_role(tmp_path, ROLE, "main", over, env=agent_env())
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert yaml.safe_load((etc / "controller.yaml").read_text()).get("recall") == want
+        unit = (tmp_path / "units" / "hnx-orchestrator.service").read_text()
+        assert ("SupplementaryGroups=hnx-broker-clients" in unit) is group
+
+
+def test_a_malformed_recall_setting_is_refused(tmp_path):
+    good = {"orchestration_recall_broker_socket": "/run/hnx-broker/broker.sock"}
+    cases = [
+        {"orchestration_recall_broker_socket": "broker.sock"},
+        {"orchestration_recall_broker_socket": "/run/../etc/x"},
+        {**good, "orchestration_recall_tick_seconds": 61},
+        {**good, "orchestration_recall_tick_seconds": 0},
+        {**good, "orchestration_recall_broker_group": "a b"},
+        good,
+    ]
+    *got, fine = run_cases(tmp_path, ROLE, "validate", profile_vars(tmp_path), cases, parallel=True)
+    assert fine == (False, ""), fine
+    for case, (failed, message) in zip(cases, got, strict=False):
+        assert failed and "orchestration_recall" in message, (case, message)

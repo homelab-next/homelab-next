@@ -77,6 +77,8 @@ var addedColumns = []column{
 	{"trace_id", "TEXT"},
 	{"parent_trace_id", "TEXT"},
 	{"budget_exhausted", "TEXT"},
+	// Job.Routine; NULL on a run from before the column: nobody said a schedule started it.
+	{"routine", "INTEGER"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

@@ -72,6 +72,11 @@ type Job struct {
 	Attempts          int // runs of the whole attempt chain (the profile's max_attempts)
 	CloudFallbackUsed bool
 	LocalFailedReason string
+	// Routine says a schedule, or the coordinator's queue, started the run: nobody asked for its
+	// task, so a recall run takes its place (ADR-0047 decision 12).
+	Routine bool
+	// Recall is the incident recall the run belongs to, or "" (table recall_runs, EnableRecall).
+	Recall string
 	// SessionID is the runner's own id for the session it ran (column session_id).
 	SessionID string
 	// IdempotencyKey, when not empty, is unique among the jobs of one submitter (SubmittedBy;

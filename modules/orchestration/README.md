@@ -459,6 +459,8 @@ Both off by default ([what they do](../../docs/orchestration-controller.md)); a 
 | `orchestration_broker_run_token_keys` | the same for the broker: the kids and keys of its manifest's `run_token_keys`; never a gateway key |
 | `orchestration_run_usage_gateway_url` | the gateway the backstop reads spend from (https, by name) |
 | `orchestration_run_usage_key_ref` | `secret:` reference of that gateway's telemetry reader key |
+| `orchestration_recall_broker_socket` | the broker's socket, to do the controller's part of an incident recall; empty (default) is off. The broker's manifest lists the service user's uid with `recall.status` alone, the grant saying `recall_sees_all: true`. Update every consumer of `orchestration_export` 1.3 first |
+| `orchestration_recall_broker_group`, `orchestration_recall_tick_seconds` | the socket's clients' group (`hnx-broker-clients`) and how often it is read (10) |
 
 The keys are root's files the unit takes as systemd credentials; `controller check` reads them when the unit starts, not during the
 play. A session of the exec runner runs as the controller's user and could read them, as it could the events token; an agent

@@ -1779,6 +1779,9 @@
   /** What the home page says when it says nothing else: why, in the hub's words. */
   const homeWhy = (entry) => (entry.doc.why ? unmeasured(entry.doc.why) : null);
 
+  /** The notes that wait are decided on the website: one line says how many, and leads there. */
+  const notesLine = (doc) => (doc.notes_said ? el("div", "say", out("/approvals", "lnk", doc.notes_said)) : null);
+
   // ---------------------------------------------------------------- the views
   /** One waiting request of the list.  Its words lead to the request; a person who may decide it
    *  has the buttons of its own view below them. */
@@ -1814,9 +1817,9 @@
       const read = lastRead(doc.requests_last_read, now);
       const words = n === null && !said.startsWith(NOT_MEASURED) ? [NOT_MEASURED, el("em", "", said)]
         : [n && said.startsWith(n + " ") ? said.slice(String(n).length + 1) : said, read ? el("em", "", read) : null];
-      const hero = !has("requests") ? null : way("/app/requests", "hero" + (n === null ? " dead" : n ? "" : " calm"),
+      const hero = !has("requests") ? null : way("/app/requests", "hero" + (n === null ? " dead" : n || doc.notes ? "" : " calm"),
         el("strong", "", n === null ? "?" : n), " ", el("span", "", words), chevron());
-      return { ...page, age: newest(doc.sources, now), main: [hero,
+      return { ...page, age: newest(doc.sources, now), main: [hero, notesLine(doc),
         doc.dismissed_why ? el("div", "say", doc.dismissed_why) : null, goneLine(doc),
         doc.lanes.map((l) => lane(l, now)), dismissedList(doc)] };
     },
@@ -1848,8 +1851,8 @@
         " could not be read; look at the hub's page. ", out("/approvals", "lnk", "The hub's page")) : null;
       return {
         ...page, age: lastRead(doc.last_read, now), main: [
-          unread, open.length > 1 ? chips : null,
-          list.length ? list : unread ? null : el("div", "card", el("div", "t", "Nothing waits for a decision"), el("p", "m", "New requests show up here.")),
+          notesLine(doc), unread, open.length > 1 ? chips : null,
+          list.length ? list : unread ? null : el("div", "card", el("div", "t", doc.notes ? "No request waits for a decision" : "Nothing waits for a decision"), el("p", "m", "New requests show up here.")),
           cards.size ? holdHow() : null,
           armed.length ? [heading("Approved, waiting to run", armed.length), rows(armed.map(waits))] : null],
       };

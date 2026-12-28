@@ -1045,6 +1045,19 @@ criteria:
   remediation: >-
     Follow the module criterion's remediation: a missing span is a record that did not reach the
     collector, or a model reached past the gateway.
+- id: R-11
+  statement: Every addressed agent has acked an active recall.
+  evidence: server
+  deferred: true
+  why: >-
+    It judges the active recalls of a running broker, so a checkout has none to judge. The records-checks
+    module's criterion records-checks/every-addressed-agent-acked is what runs it in a lab that selects
+    the module.
+  observable: >-
+    on the broker's host, `hnx scripts run records-checks/records-acks` exits 0; exit 1 names the agent
+    and the recall, exit 100 is could-not-measure
+  remediation: >-
+    Read the profile's recall runs on the controller; after the last repeat no more are submitted.
 - id: M-06
   statement: No agent runs blind.
   evidence: auto
@@ -1432,6 +1445,42 @@ criteria:
   remediation: >-
     Fix the gateway's honeytoken detector where the failing test names; a decoy that can be moved
     unnoticed detects nothing.
+- id: G-14
+  statement: A person decides every record.
+  evidence: server
+  deferred: true
+  why: >-
+    It judges the records tree of a running broker, so a checkout has none to judge. The records-checks
+    module's criterion records-checks/records-decided-by-a-person is what runs it in a lab that selects the module.
+  observable: >-
+    on the broker's host, `hnx scripts run records-checks/records-decisions` exits 0; exit 1 names what
+    is wrong, exit 100 is could-not-measure
+  remediation: >-
+    Follow the line the check prints; the module's README says what each one means.
+- id: G-15
+  statement: Every finished run left a finding.
+  evidence: server
+  deferred: true
+  why: >-
+    It judges the records tree of a running broker, so a checkout has none to judge. The records-checks
+    module's criterion records-checks/every-run-filed-a-finding is what runs it in a lab that selects the module.
+  observable: >-
+    on the broker's host, `hnx scripts run records-checks/records-findings` exits 0; exit 1 names what
+    is wrong, exit 100 is could-not-measure
+  remediation: >-
+    Follow the line the check prints; the module's README says what each one means.
+- id: G-16
+  statement: The records tree has room.
+  evidence: server
+  deferred: true
+  why: >-
+    It judges the records tree of a running broker, so a checkout has none to judge. The records-checks
+    module's criterion records-checks/records-have-room is what runs it in a lab that selects the module.
+  observable: >-
+    on the broker's host, `hnx scripts run records-checks/records-capacity` exits 0; exit 1 names what
+    is wrong, exit 100 is could-not-measure
+  remediation: >-
+    Follow the line the check prints; the module's README says what each one means.
 - id: G-20
   statement: The fleet can be stopped.
   evidence: server

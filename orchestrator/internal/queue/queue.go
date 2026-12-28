@@ -111,6 +111,9 @@ type Config struct {
 	// Fleet is the fleet stop's switches (ADR-0047 decision 11): while stopped nothing is admitted
 	// and every running run is cancelled; nil = no fleet stop.
 	Fleet *fleetstop.Switch
+	// Recall says which runs belong to an active incident recall (ADR-0047 decision 12); nil =
+	// no recalls.
+	Recall RecallSource
 	// Grants is the MCP grants catalog. A profile with a grants block needs it: such a job fails
 	// when it is nil. A profile with no grants block runs with the runner's own server set.
 	Grants *grants.Catalog
@@ -138,6 +141,17 @@ type Config struct {
 	OrphanGrace time.Duration
 	// Log receives the scheduler's log lines; nil is log.Printf.
 	Log func(format string, args ...any)
+}
+
+// RecallSource is the scheduler's view of package recall.
+type RecallSource interface {
+	// For is the recall a run of agentKey belongs to, the profile's part in it and whether it
+	// is a drill.
+	For(agentKey string) (name, part string, drill, ok bool)
+	// Due says whether a queued job is held back for now, or ended unused with the reason end.
+	Due(job *store.Job) (hold bool, end string)
+	// Note records that runID was dispatched as a run of the recall name.
+	Note(runID, name string)
 }
 
 // ErrInvalidConfig is wrapped by New.
@@ -363,7 +377,7 @@ func (sch *Scheduler) free() int {
 // for a duplicate of another job.
 type heldKey struct {
 	agent, task, submitter string
-	shadow                 bool
+	shadow, routine        bool
 }
 
 func keyOf(j *store.Job) heldKey {
@@ -371,7 +385,7 @@ func keyOf(j *store.Job) heldKey {
 	if j.TaskSHA256 == "" {
 		task = "run:" + j.RunID
 	}
-	return heldKey{agent: j.AgentKey, task: task, submitter: j.SubmittedBy, shadow: j.Shadow}
+	return heldKey{agent: j.AgentKey, task: task, submitter: j.SubmittedBy, shadow: j.Shadow, routine: j.Routine}
 }
 
 // admit is one pass's admission, under admitMu; each admitted job's goroutine is added to wg.
@@ -388,6 +402,7 @@ func (sch *Scheduler) admit(stop, ctx context.Context, wg *sync.WaitGroup) error
 	if err != nil {
 		return fmt.Errorf("list queued: %w", err)
 	}
+	queued = sch.dueForRecall(queued)
 	// One read of the queue a pass: the drains of queued exclusive jobs are refreshed from it even
 	// when every slot is taken, so a drain cannot lapse and restart under sustained queue pressure.
 	sch.refreshExclusiveDrains(queued)
@@ -518,6 +533,39 @@ func (sch *Scheduler) refreshExclusiveDrains(queued []*store.Job) {
 			refresher.RefreshExclusiveDrain(job.RunID)
 		}
 	}
+}
+
+// dueForRecall leaves out the queued recall runs whose recall is not known to be on, so they
+// hold no slot and drain no backend, and ends the ones the waker gives up (recall.Waker.Due).
+func (sch *Scheduler) dueForRecall(queued []*store.Job) []*store.Job {
+	if sch.cfg.Recall == nil {
+		return queued
+	}
+	due := queued[:0]
+	for _, job := range queued {
+		hold, end := sch.cfg.Recall.Due(job)
+		switch {
+		case end != "":
+			sch.endUnused(job, end)
+		case !hold:
+			due = append(due, job)
+		}
+	}
+	return due
+}
+
+// endUnused cancels a queued job that was never dispatched, its reason on the row first.
+func (sch *Scheduler) endUnused(job *store.Job, reason string) {
+	err := sch.cfg.Store.UpdateExecutionResult(job.RunID, false, 0, reason, "")
+	if err == nil {
+		err = sch.cfg.Store.UpdateState(job.RunID, store.StateQueued, store.StateCancelled)
+	}
+	if err != nil {
+		sch.logf("queue: run=%s cannot be ended: %v", job.RunID, err)
+		return
+	}
+	sch.takeWaitCause(job.RunID)
+	sch.logf("queue: run=%s agent=%s cancelled, %s", job.RunID, job.AgentKey, reason)
 }
 
 // orderQueued is the queue in admission order at now: lowest effective priority first, then

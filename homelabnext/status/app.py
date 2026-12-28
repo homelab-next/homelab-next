@@ -630,7 +630,11 @@ class AppSite:
 
         unread = home.shown is not None and home.shown.error
         jobs, uncounted = H.running(ctx.obs), _uncounted(ctx)
-        waits = ctx.waiting[1] if ctx.waiting is not None else NOT_CONNECTED
+        # the app's number is the requests its list shows; the notes have their own line
+        requests = ctx.waiting_count
+        if requests is not None:
+            requests -= ctx.notes_count
+        waits = W.waiting_words(requests)[1] if ctx.waiting is not None else NOT_CONNECTED
         return 200, {
             "why": None,
             "title": str(doc.get("title") or "Status"),
@@ -640,8 +644,10 @@ class AppSite:
                 for m in doc["menu"]
                 if m.get("panel") in WIDE_PAGES and m["available"]
             ],
-            "requests": ctx.waiting_count,
+            "requests": requests,
             "requests_said": waits,
+            "notes": None if requests is None else ctx.notes_count,
+            "notes_said": None if requests is None else W.notes_words(requests, ctx.notes_count),
             "requests_last_read": iso(read) if read is not None else None,
             "sections": [_section(g, home) for g in home.sections],
             "lanes": [_lane(lane, home, sending, offer) for lane in H.LANES],
@@ -704,19 +710,21 @@ class AppSite:
     # -- requests ---------------------------------------------------------
     def _pending(
         self, empty: Mapping[str, Any]
-    ) -> tuple[tuple[list[Mapping[str, Any]], int] | None, Any]:
-        """``((rows, how many were no object), None)``, or ``(None, the answer)`` when there are
-        none to be had."""
+    ) -> tuple[tuple[list[Mapping[str, Any]], int, int] | None, Any]:
+        """``((rows, how many were no object, how many notes wait), None)``, or
+        ``(None, the answer)`` when there are none to be had."""
         if self.approvals is None:
             return None, (404, {**empty, "why": NOT_CONNECTED})
         try:
-            answered = list(self.approvals.client.pending())
+            both = getattr(self.approvals.client, "waiting_counts", None)
+            answered, notes = both() if both else (self.approvals.client.pending(), None)
+            answered = list(answered)
             rows = [r for r in answered if isinstance(r, Mapping)]
             left = len(answered) - len(rows)
             if left:
                 print(f"hnx status serve: approvals: {left} row(s) not an object", file=sys.stderr)
             self._answered = self.approvals.clock()
-            return (rows, left), None
+            return (rows, left, notes or 0), None
         except Exception as exc:  # down, or it refused the relay: the page's own status and words
             times = [t for t in (self._answered, self.approvals.last_counted()) if t is not None]
             last = iso(max(times)) if times else None
@@ -726,7 +734,7 @@ class AppSite:
         got, failed = self._pending({**_EMPTY[REQUESTS], "can_decide": can})
         if got is None or self.approvals is None:
             return failed
-        rows, unread = got
+        rows, unread, notes = got
         said = []
         scores = self.approvals.judgements(rows)
         for r in rows:
@@ -753,6 +761,8 @@ class AppSite:
             "can_decide": can,
             "waiting": A.undecided(rows) + unread,  # as the page counts them
             "unread": unread,
+            "notes": notes,
+            "notes_said": W.notes_words(A.undecided(rows) + unread, notes),
             "requests": said,
         }
 
@@ -932,12 +942,18 @@ _EMPTY: dict[str, dict[str, Any]] = {
     HOME: dict.fromkeys(
         (
             "why", "title", "user", "website", "requests", "requests_said", "requests_last_read",
+            "notes", "notes_said",
             "sections", "lanes", "lines", "running", "running_count", "running_said", "pins",
             "sources", "dismissed", "dismissed_why",
         )
     ),
     READING: dict.fromkeys(("why", "source", "readings", "dismissed_why")),
-    REQUESTS: {**dict.fromkeys(("why", "last_read", "waiting", "unread", "requests")), "can_decide": False},
+    REQUESTS: {
+        **dict.fromkeys(
+            ("why", "last_read", "waiting", "unread", "notes", "notes_said", "requests")
+        ),
+        "can_decide": False,
+    },
     REQUEST: dict.fromkeys(("why", "last_read", "request", "became")),
     BRIEF: dict.fromkeys(("why", "stale", "last_read", "page", "brief")),
     PROJECTS: {

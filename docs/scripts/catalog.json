@@ -3657,6 +3657,119 @@
     },
     {
       "exit": {
+        "0": "it holds",
+        "1": "it does not",
+        "100": "could not measure (a source is missing or cannot be read, or nobody is addressed)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "records-acks",
+      "input_args": [
+        "--data-root",
+        "--manifest",
+        "--state",
+        "--within-s"
+      ],
+      "inputs": "the records tree, the broker's manifest and its audit",
+      "invariant": [
+        "records-checks/every-addressed-agent-acked"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per missing ack, then a count per recall",
+      "owner": "platform",
+      "path": "modules/records-checks/checks/records-acks.py",
+      "purpose": "Fail when an addressed agent has not acked an active recall in time.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "it holds",
+        "1": "it does not",
+        "100": "could not measure (a source is missing or cannot be read, or the manifest has no records lane)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "records-capacity",
+      "input_args": [
+        "--data-root",
+        "--manifest",
+        "--ledger"
+      ],
+      "inputs": "the records tree and the broker's manifest",
+      "invariant": [
+        "records-checks/records-have-room"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per fault, then a count",
+      "owner": "platform",
+      "path": "modules/records-checks/checks/records-capacity.py",
+      "purpose": "Fail when a records directory is at 80% of its lane's byte cap.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "it holds",
+        "1": "it does not",
+        "100": "could not measure (a source is missing or cannot be read, or the manifest has no records lane)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "records-decisions",
+      "input_args": [
+        "--data-root",
+        "--manifest"
+      ],
+      "inputs": "the decided/ notes and their decision records; the broker's manifest",
+      "invariant": [
+        "records-checks/records-decided-by-a-person"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per fault, then a count",
+      "owner": "platform",
+      "path": "modules/records-checks/checks/records-decisions.py",
+      "purpose": "Fail when a decision on a record did not come through a relay from an allowlisted person.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
+        "0": "it holds",
+        "1": "it does not",
+        "100": "could not measure (a source is missing or cannot be read, or the manifest has no records lane)"
+      },
+      "fixture_arg": "--fixture",
+      "id": "records-findings",
+      "input_args": [
+        "--data-root",
+        "--manifest",
+        "--jobs",
+        "--controller"
+      ],
+      "inputs": "the records tree, the broker's manifest and the controller's job list",
+      "invariant": [
+        "records-checks/every-run-filed-a-finding"
+      ],
+      "kind": "check",
+      "language": "python",
+      "outputs": "one line per fault, then a count",
+      "owner": "platform",
+      "path": "modules/records-checks/checks/records-findings.py",
+      "purpose": "Fail when a finished run of a per-run caller left no finding.",
+      "status": "active",
+      "trigger": [
+        "manual"
+      ]
+    },
+    {
+      "exit": {
         "0": "every row passes",
         "1": "a row fails",
         "100": "could not measure (a file is missing or cannot be read, or nothing says what must be there)"

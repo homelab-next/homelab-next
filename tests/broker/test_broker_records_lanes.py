@@ -52,17 +52,43 @@ NOTE_LANES = {
 UNTIL = "2026-06-01T00:00:00Z"
 
 
+#: (lane, what) -> the action that writes it; any other lane's one action is ``<lane>.file``
+ACTIONS = {
+    ("proposals", "note"): "proposal.file",
+    ("findings", "note"): "finding.file",
+    ("tasks", "note"): "task.file",
+    ("tasks", "update"): "task.update",
+    ("tasks", "close"): "task.close",
+    ("holds", "note"): "hold.place",
+    ("holds", "released"): "hold.release",
+    ("acks", "note"): "recall.ack",
+    ("ledger", "note"): "deconfliction.register",
+    ("ledger", "close"): "deconfliction.close",
+}
+
+
+TASK_ACTIONS = ["task.file", "task.update", "task.close"]
+
+
+def action_of(lane: str, params: dict) -> str:
+    what = params.get("event") if "record" in params else "note"
+    named = [a for (of, _), a in ACTIONS.items() if of == lane]
+    return ACTIONS.get((lane, what), named[0] if named else f"{lane}.file")
+
+
 def manifest(lanes=NOTE_LANES, **over) -> dict:
     docs = [{"name": name, "root": "records", "max_bytes": 65536, **d} for name, d in lanes.items()]
     actions = [
         {
-            "action": f"{d['name']}.file",
+            "action": action,
             "tier": "write",
             "handler": "builtin/lane",
             "lane": d["name"],
             "requires_approval": False,
         }
         for d in docs
+        for action in [a for (of, _), a in ACTIONS.items() if of == d["name"]]
+        or [f"{d['name']}.file"]
     ]
     actions.append(
         {
@@ -113,7 +139,7 @@ def tree(svc) -> Path:
 
 
 def file(svc, lane, note, who=TRIAGE, **params) -> str:
-    out = svc.call(who, f"{lane}.file", {"note": note, **params})
+    out = svc.call(who, action_of(lane, {"note": note}), {"note": note, **params})
     return Path(out["path"]).name
 
 
@@ -138,7 +164,7 @@ def task(**over):
 def refused(svc, lane, params, reason, who=TRIAGE):
     before = snapshot(svc)
     with pytest.raises(Exception) as info:
-        svc.call(who, f"{lane}.file", params)
+        svc.call(who, action_of(lane, params), params)
     assert getattr(info.value, "reason", None) == reason, str(info.value)
     assert snapshot(svc) == before, "a refused write changed the tree"
     said = svc.audit_documents(reason=reason)
@@ -338,7 +364,9 @@ def test_an_inbox_lane_that_lists_it_takes_a_completion_request(tmp_path):
         bad = note | {"related": [related[0], entry]}
         before = snapshot(svc)
         with pytest.raises(Exception) as info:
-            svc.call(TRIAGE, "proposals.file", {"note": bad, "slug": "unapproved"})
+            svc.call(
+                TRIAGE, action_of("proposals", {"note": bad}), {"note": bad, "slug": "unapproved"}
+            )
         assert info.value.reason == "lane-content-invalid"
         assert f"related: {entry} does not exist in the approved lane" in str(info.value)
         assert snapshot(svc) == before, "a refused write changed the tree"
@@ -357,7 +385,7 @@ def test_a_hold_names_an_action_a_request_or_a_record(tmp_path):
         file(svc, "holds", hold(target), slug=f"h{n}")
     assert ask(svc, None, action="service.status")[0].startswith("held by ")
     assert ask(svc, None, request=rid)[0].startswith("held by ")
-    assert ask(svc, None, action="holds.file") == ()
+    assert ask(svc, None, action="hold.release") == ()
 
 
 def test_a_finished_request_and_a_dropped_action_stay_known(tmp_path):
@@ -375,7 +403,7 @@ def test_a_finished_request_and_a_dropped_action_stay_known(tmp_path):
     dropped["grants"] = [{**g, "actions": g["actions"][:-1]} for g in dropped["grants"]]
     dropped["handler_docs"] = []
     again = service(tmp_path, dropped, clock)
-    assert ask(again, None, action="tasks.file") == ()
+    assert ask(again, None, action="task.file") == ()
     assert ask(again, None, request=rid) and ask(again, None, action="service.status")
 
 
@@ -385,18 +413,16 @@ def test_who_may_append_an_event(tmp_path):
     held = file(svc, "holds", hold(name))
     third = {"record": name, "event": "update", "note": "mine now"}
     doc = manifest()
-    doc["grants"].append(
-        {"profile": "profile:third", "actions": ["tasks.file"], "max_tier": "write"}
-    )
+    doc["grants"].append({"profile": "profile:third", "actions": TASK_ACTIONS, "max_tier": "write"})
     svc = service(tmp_path, doc)
     refused(svc, "tasks", third, "record-event-not-allowed", who="profile:third")
     release = {"record": held, "event": "released"}
     refused(svc, "holds", release, "record-event-not-allowed", who=OTHER)
-    svc.call(OTHER, "tasks.file", third)
-    svc.call(TRIAGE, "holds.file", release)
+    svc.call(OTHER, "task.update", third)
+    svc.call(TRIAGE, "hold.release", release)
     refused(svc, "holds", release, "record-state-conflict")
     close = {"record": name, "event": "close", "evidence": "answered"}
-    svc.call(TRIAGE, "tasks.file", close)
+    svc.call(TRIAGE, "task.close", close)
     refused(svc, "tasks", {**close, "evidence": "again"}, "record-state-conflict", who=OTHER)
 
 
@@ -436,7 +462,7 @@ def test_events_count_in_the_lanes_rate(tmp_path):
     svc = service(tmp_path, manifest(lanes))
     name = file(svc, "tasks", task())
     event = {"record": name, "event": "update", "note": "half"}
-    svc.call(TRIAGE, "tasks.file", event)
+    svc.call(TRIAGE, "task.update", event)
     refused(svc, "tasks", event, "lane-rate-exceeded")
 
 
@@ -480,7 +506,7 @@ def _by_hand(root: Path, what: str, name: str, held: str) -> None:
     elif what == "a hold edited in place":
         path = root / "holds" / held
         with path.open("r+") as handle:
-            text = handle.read().replace("target: service.status", "target: holds.file   ")
+            text = handle.read().replace("target: service.status", "target: hold.release  ")
             handle.seek(0)
             handle.write(text)
     elif what == "an event beside an event":
@@ -508,17 +534,17 @@ def test_a_change_by_hand_is_seen_at_the_next_request(tmp_path, what):
     svc = service(tmp_path)
     name = file(svc, "tasks", task())
     held = file(svc, "holds", hold("service.status"))
-    svc.call(TRIAGE, "tasks.file", {"record": name, "event": "update", "note": "half"})
-    before = ask(svc, name, action="holds.file"), ask(svc, name, action="service.status")
+    svc.call(TRIAGE, "task.update", {"record": name, "event": "update", "note": "half"})
+    before = ask(svc, name, action="hold.release"), ask(svc, name, action="service.status")
     _next_tick(tmp_path, tree(svc) / "holds" / held)
     _by_hand(tree(svc), what, name, held)
-    after = ask(svc, name, action="holds.file"), ask(svc, name, action="service.status")
+    after = ask(svc, name, action="hold.release"), ask(svc, name, action="service.status")
     assert after != before
     assert after == tuple(
         fold(read_tree(tree(svc)), now=svc._now(), known_targets=svc._hold_targets()).may_proceed(
             name, action=a
         )
-        for a in ("holds.file", "service.status")
+        for a in ("hold.release", "service.status")
     )
 
 
@@ -526,7 +552,7 @@ def test_an_event_of_a_hold_that_is_gone_still_stops_everything(tmp_path):
     svc = service(tmp_path)
     name = file(svc, "tasks", task())
     held = file(svc, "holds", hold("service.status"))
-    svc.call(TRIAGE, "holds.file", {"record": held, "event": "released"})
+    svc.call(TRIAGE, "hold.release", {"record": held, "event": "released"})
     assert ask(svc, name) == ()
     (tree(svc) / "holds" / held).unlink()
     assert ask(svc, name) == (f"held by holds/{held}",)
@@ -572,7 +598,11 @@ def test_the_kept_state_equals_a_fresh_fold(tmp_path):
                 kind = rng.choice(["update", "close"]) if lane == "tasks" else "released"
                 extra = {"update": {"note": "n"}, "close": {"evidence": "e"}}.get(kind, {})
                 record = rng.choice(names[lane])
-                svc.call(who, f"{lane}.file", {"record": record, "event": kind, **extra})
+                svc.call(
+                    who,
+                    action_of(lane, {"record": record, "event": kind}),
+                    {"record": record, "event": kind, **extra},
+                )
             else:
                 if what == "holds":
                     target = rng.choice([*every, "service.status"]) if every else "service.status"
@@ -605,7 +635,7 @@ def test_two_callers_on_one_lane(tmp_path):
     def work(who, n):
         for i in range(8):
             try:
-                svc.call(who, "tasks.file", {"record": name, "event": "update", "note": f"{n}{i}"})
+                svc.call(who, "task.update", {"record": name, "event": "update", "note": f"{n}{i}"})
                 file(svc, "tasks", task(), who=who, slug=f"{n}-{i}")
             except Exception as exc:  # pragma: no cover - reported below
                 out.append(exc)
@@ -642,11 +672,11 @@ def test_a_broker_killed_after_a_note_and_before_its_event(tmp_path, monkeypatch
 
     monkeypatch.setattr(_lanes, "_write_in", killed)
     with pytest.raises(KeyboardInterrupt):
-        svc.call(TRIAGE, "holds.file", {"record": held, "event": "released"})
+        svc.call(TRIAGE, "hold.release", {"record": held, "event": "released"})
     monkeypatch.undo()
     again = service(tmp_path)
     assert ask(again, name) == ("a task that reads open", f"held by {held}")[1:]
-    again.call(TRIAGE, "holds.file", {"record": held, "event": "released"})
+    again.call(TRIAGE, "hold.release", {"record": held, "event": "released"})
     assert ask(again, name) == ()
 
 
@@ -689,7 +719,7 @@ def test_validate_checks_the_tree_and_names_what_stops_everything(tmp_path, caps
 
 # ---------------------------------------------------------------- events: quota, share, number
 def _update(svc, name, note="x", who=TRIAGE):
-    svc.call(who, "tasks.file", {"record": name, "event": "update", "note": note})
+    svc.call(who, "task.update", {"record": name, "event": "update", "note": note})
 
 
 def _until_refused(write) -> tuple[int, str]:
@@ -711,7 +741,7 @@ def test_events_count_in_the_quota_and_in_the_writers_share(tmp_path):
     lanes = {k: dict(v) for k, v in NOTE_LANES.items()}
     lanes["tasks"] |= {"max_total_bytes": 70000, "max_bytes": 20000, "max_bytes_per_actor": 20000}
     doc = manifest(lanes)
-    doc["grants"].append({"profile": OTHER, "actions": ["tasks.file"], "max_tier": "write"})
+    doc["grants"].append({"profile": OTHER, "actions": TASK_ACTIONS, "max_tier": "write"})
     svc = service(tmp_path, doc)
     name = file(svc, "tasks", task())
     wide = "é" * 2000
@@ -720,7 +750,7 @@ def test_events_count_in_the_quota_and_in_the_writers_share(tmp_path):
     _update(svc, name, wide, who=OTHER)  # the share is the writer's, whoever wrote the note
     [row] = list(
         _lanes.usage(
-            svc._action("tasks.file").handler,
+            svc._action("task.update").handler,
             svc.data_root,
             actors=(TRIAGE, OTHER),
             key=svc._name_key(),
@@ -731,14 +761,14 @@ def test_events_count_in_the_quota_and_in_the_writers_share(tmp_path):
     assert row["actors"][TRIAGE]["bytes"] > 16000
     # a close with a short text is kept out by neither
     short = "é" * (_lanes.CLOSE_TEXT_BYTES // 2)
-    svc.call(TRIAGE, "tasks.file", {"record": name, "event": "close", "evidence": short})
+    svc.call(TRIAGE, "task.close", {"record": name, "event": "close", "evidence": short})
 
 
 def _two_writers(tmp_path, total: int, share: int):
     lanes = {k: dict(v) for k, v in NOTE_LANES.items()}
     lanes["tasks"] |= {"max_total_bytes": total, "max_bytes": 20000, "max_bytes_per_actor": share}
     doc = manifest(lanes)
-    doc["grants"].append({"profile": OTHER, "actions": ["tasks.file"], "max_tier": "write"})
+    doc["grants"].append({"profile": OTHER, "actions": TASK_ACTIONS, "max_tier": "write"})
     return service(tmp_path, doc)
 
 
@@ -769,7 +799,7 @@ def test_events_count_in_the_share_a_note_is_checked_against(tmp_path):
 def test_the_event_limit_is_per_writer_and_never_keeps_a_close_out(tmp_path, monkeypatch):
     monkeypatch.setattr(_lanes, "MAX_RECORD_EVENTS", 2)
     doc = manifest()
-    doc["grants"].append({"profile": OTHER, "actions": ["tasks.file"], "max_tier": "write"})
+    doc["grants"].append({"profile": OTHER, "actions": TASK_ACTIONS, "max_tier": "write"})
     svc = service(tmp_path, doc)
     name = file(svc, "tasks", task())
     _update(svc, name, "one")
@@ -778,19 +808,19 @@ def test_the_event_limit_is_per_writer_and_never_keeps_a_close_out(tmp_path, mon
         _update(svc, name, "three")
     assert info.value.reason == "lane-quota-exceeded"
     _update(svc, name, "theirs", who=OTHER)  # the other party is not used up
-    svc.call(TRIAGE, "tasks.file", {"record": name, "event": "close", "evidence": "done"})
+    svc.call(TRIAGE, "task.close", {"record": name, "event": "close", "evidence": "done"})
 
 
 def test_past_the_share_a_close_carries_little_text_and_the_others_still_write(tmp_path):
     lanes = {k: dict(v) for k, v in NOTE_LANES.items()}
     lanes["tasks"] |= {"max_total_bytes": 70000, "max_bytes": 20000, "max_bytes_per_actor": 20000}
     doc = manifest(lanes)
-    doc["grants"].append({"profile": OTHER, "actions": ["tasks.file"], "max_tier": "write"})
+    doc["grants"].append({"profile": OTHER, "actions": TASK_ACTIONS, "max_tier": "write"})
     svc = service(tmp_path, doc)
     first, second = file(svc, "tasks", task()), file(svc, "tasks", task(), slug="b")
 
     def close(name, text):
-        svc.call(TRIAGE, "tasks.file", {"record": name, "event": "close", "evidence": text})
+        svc.call(TRIAGE, "task.close", {"record": name, "event": "close", "evidence": text})
 
     # within the share a close says as much as any event
     close(second, "é" * 1000)
@@ -807,7 +837,7 @@ def test_closes_past_the_share_take_no_one_elses_room(tmp_path):
     """The lane's numbers bound what closing comes to, and a second writer keeps its room."""
     total, share = 40000, 20000
     svc = _two_writers(tmp_path, total, share)
-    lane = svc._action("tasks.file").handler
+    lane = svc._action("task.update").handler
     svc.calls_per_minute = 1000
     names = [file(svc, "tasks", task(), slug=f"n{n}") for n in range(40)]
 
@@ -815,7 +845,7 @@ def test_closes_past_the_share_take_no_one_elses_room(tmp_path):
 
     def close(name):
         return svc.call(
-            TRIAGE, "tasks.file", {"record": name, "event": "close", "evidence": "é" * 250}
+            TRIAGE, "task.close", {"record": name, "event": "close", "evidence": "é" * 250}
         )
 
     answers = [close(name) for name in names]
@@ -879,7 +909,7 @@ def test_what_cannot_be_digested_is_refused_audited_and_counted(tmp_path, params
     svc = service(tmp_path)
     lane = "tasks" if "record" in params else "proposals"
     with pytest.raises(Exception) as info:
-        svc.call(TRIAGE, f"{lane}.file", params)
+        svc.call(TRIAGE, action_of(lane, params), params)
     assert info.value.reason == "lane-content-invalid", str(info.value)
     [record] = svc.audit_documents(reason="lane-content-invalid")
     assert record["outcome"] == "invalid"

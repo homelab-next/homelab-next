@@ -1,0 +1,325 @@
+default-src 'none'; style-src; script-src 'sha256'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Approvals</title></head><body><main><h2>Approvals</h2><p class="muted">signed in as <code>operator</code> &middot; approver &middot; decisions are filed as <code>sso:operator</code></p><p class="muted" id="grounding">Grounding check (watching only, it changes nothing). Waiting now: validator answers: 0; 0 cite only what is in the proposal, 0 cite something that is not (or an unknown technique id), 0 cite nothing that can be checked, 0 not measured (no score). Cards without a validator answer: 1. Nothing recorded yet. <a href="/approvals/grounding.json">as JSON</a></p><div class="aps"><div class="aps-h"><b>Needs your approval</b><span class="cnt" data-total="1">1</span><span class="sp"></span><span class="muted">oldest waiting: 5m</span></div><div class="tools"><div class="flt"><span>risk</span><div class="chips"><b class="on ">all 1</b><a class="sev-none" href="/approvals?risk=unrated">unrated 1</a></div></div><div class="flt"><span>sort</span><div class="chips"><b class='on'>queue order</b><a href="/approvals?sort=oldest">oldest first</a><a href="/approvals?sort=newest">newest first</a><a href="/approvals?sort=risk">worst risk first</a></div></div><div class="flt"><span>view</span><div class="chips"><a href="/approvals?open=all">expand all</a><a href="/approvals?refresh=30">auto-refresh: off, turn on</a></div></div></div><div class="pane" id="req-0a1b2c3d4e5f6a7b" data-needs="1"><div class="ap r-none"><details><summary><span class="t">service.restart svc:queue</span><div class="meta"><span class="bd agent" title="originating agent">profile:triage</span><span class="bd kind-act" title="request type">service.restart</span><span class="unval" title="no recognised reviewer verdict; advisory only, the request is decidable as normal">no validator answer</span><span class="" title="2026-09-21T14:08:20Z">5m old</span><code class="rid" title="request id">req-0a1b2c3d4e5f6a7b</code></div></summary></details><form class="act" method="post" action="/approvals/decide"><input type="hidden" name="request_id" value="req-0a1b2c3d4e5f6a7b"><input type="hidden" name="digest" value="sha256:abababababababababababababababababababababababababababababababab"><input type="hidden" name="token"><input type="text" name="note" maxlength="500" placeholder="reason / note (optional)" aria-label="reason or note"><div class="btns"><button type="submit" class="btn deny" name="decision" value="deny">Deny</button><button type="submit" class="btn approve" name="decision" value="approve">Approve</button></div></form><div class="aptext"><pre class="body">{
+  &quot;grace_s&quot;: 30,
+  &quot;why&quot;: &quot;&lt;script&gt;alert(\&quot;x\&quot;)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt; **bold** [link](javascript:x)&quot;
+}</pre><dl><dt>action</dt><dd><code>service.restart</code></dd><dt>actor</dt><dd><code>profile:triage</code></dd><dt>target</dt><dd><code>svc:queue</code></dd><dt>created</dt><dd>2026-09-21T14:08:20Z</dd><dt>age</dt><dd>5m</dd><dt>digest</dt><dd><code>sha256:abababababababababababababababababababababababababababababababab</code></dd></dl></div></div></div></div><h3>Recent decisions</h3><div id="recent"><p class="muted none">no decisions yet</p><div class="tblwrap" hidden><table><thead><tr><th>When</th><th>Decision</th><th>By</th><th>Action</th><th>Request</th></tr></thead><tbody></tbody></table></div></div></main><script>
+(function () {
+  "use strict";
+  var doc = document;
+  function q(s, r) { return (r || doc).querySelector(s); }
+  function qa(s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }
+  var UNKNOWN = "No answer came back, so it is not known whether your decision arrived. Reload this page: it shows what is recorded.";
+  var DECIDED = "This request no longer waits for a decision (decided or withdrawn). Your decision may be the one that counted: see the recent decisions below.";
+  var STILL = "This request is still waiting. You can give your decision again.";
+  var EARLIER = "Your earlier decision is still not known: reload this page.";
+  var UNSHOWN = "Your decision was recorded, but this page could not show it. Reload this page: it shows what is recorded.";
+  var ON_FILE = "refused: " + "this request is already approved ";
+  var SIGNED_OUT = "You are signed out, so nothing was sent. Reload this page to sign in.";
+  // answers to decisions (and answers lost), counted: a board asked for before one is out of date
+  var answers = 0;
+  // "nothing was sent" and "refused" are said only when known: a card whose answer was lost is marked
+  function lost(card) {
+    card.setAttribute("data-lost", "1");
+    say(card, UNKNOWN, true);
+  }
+  // a refusal speaks of this press only: an earlier lost one stays unknown.  Not said after ON_FILE,
+  // whose Deny button a reload would take away
+  function refused(card, text) {
+    if (card.hasAttribute("data-lost") && text.indexOf(ON_FILE) !== 0) {
+      text = text.trim();
+      text += (text.slice(-1) === "." ? " " : ". ") + EARLIER;
+    }
+    say(card, text, true);
+  }
+  // decided, and the card could not be updated: no buttons, and no other words about it
+  function unshown(card, message) {
+    card.setAttribute("data-gone", "1");
+    qa("button", card).forEach(function (b) { b.disabled = true; });
+    say(card, (message ? message + " " : "") + UNSHOWN, false);
+  }
+  function said(card) {
+    var m = q(".fb", card);
+    return m ? m.textContent : "";
+  }
+  function say(card, text, bad) {
+    var m = q(".fb", card);
+    // beside the buttons, above the text: the end of a long text may be far off the screen
+    if (!m) { m = doc.createElement("p"); (q(".ap", card) || card).insertBefore(m, q(".aptext", card)); }
+    m.className = "fb" + (bad ? " bad" : "");
+    m.setAttribute("role", "status");
+    m.textContent = text;
+  }
+  function recount() {
+    var c = q(".aps-h .cnt");
+    if (!c) { return; }
+    var shown = qa(".pane[data-needs='1']").length;
+    var total = Math.max(shown, parseInt(c.getAttribute("data-total") || "0", 10));
+    c.setAttribute("data-total", String(total));
+    c.textContent = shown === total ? String(total) : shown + " of " + total;
+  }
+  function settle(card, j) {
+    qa("form, .editbox, .state, .fb", card).forEach(function (n) { n.remove(); });
+    var ap = q(".ap", card);
+    if (ap && j.state_html) { ap.insertAdjacentHTML("beforeend", j.state_html); }
+    var text = q(".aptext", card);
+    if (text) { ap.appendChild(text); }  // the state stands where the buttons were, above the text
+    var d = q("details", card);
+    if (d) { d.open = false; }
+    var c = q(".aps-h .cnt");
+    if (c && card.getAttribute("data-needs") === "1") {
+      c.setAttribute("data-total", String(Math.max(0, parseInt(c.getAttribute("data-total") || "1", 10) - 1)));
+    }
+    card.setAttribute("data-needs", "0");
+    recount();
+    var tb = q("#recent tbody");
+    if (tb && j.recent_html) {
+      tb.insertAdjacentHTML("afterbegin", j.recent_html);
+      qa("#recent .none").forEach(function (n) { n.remove(); });
+      var w = tb.closest(".tblwrap");
+      if (w) { w.hidden = false; }
+    }
+  }
+  doc.addEventListener("submit", function (ev) {
+    var f = ev.target;
+    if (!f || !f.classList || !(f.classList.contains("act") || f.classList.contains("edit"))) { return; }
+    if (!window.fetch || !window.URLSearchParams || !window.FormData) { return; }
+    var btn = ev.submitter;
+    if (f.classList.contains("act") && !(btn && btn.name)) { return; }
+    var card = f.closest(".pane");
+    if (!card) { return; }
+    ev.preventDefault();
+    var body = new URLSearchParams(new FormData(f));
+    if (btn && btn.name) { body.set(btn.name, btn.value); }
+    var btns = qa("button", card);
+    btns.forEach(function (b) { b.disabled = true; });
+    function undo() { btns.forEach(function (b) { b.disabled = false; }); }
+    card.setAttribute("data-sending", "1");
+    var sent = body.get("request_id");
+    var made = null;  // the hub's words, once it has said the decision was made
+    fetch(f.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
+      body: body.toString()
+    }).then(function (r) {
+      return r.text().then(function (t) { return {ok: r.ok, status: r.status, text: t}; });
+    }).then(function (x) {
+      card.removeAttribute("data-sending");
+      answers += 1;
+      var j = null;
+      try { j = JSON.parse(x.text); } catch (e) { j = null; }
+      // the hub's own words only: its JSON about this request, or its one-line plain-text refusal
+      // of a request it did not act on.  Anything else (an error page or JSON from something in
+      // between, a sign-in page) says nothing about the decision and is never printed.
+      var ours = j && j.request_id === sent ? j : null;
+      if (x.ok && ours && ours.ok === true && typeof ours.state_html === "string") {
+        made = typeof ours.message === "string" ? ours.message : "";
+        card.removeAttribute("data-lost");
+        settle(card, ours);
+        return;
+      }
+      var refusal = null;
+      if (ours && ours.ok === false && ours.outcome === "refused" && typeof ours.message === "string") {
+        refusal = ours.message;
+      } else if (x.status >= 400 && x.status < 500 && /^(refused|forbidden): [^\n]*\n?$/.test(x.text)) {
+        refusal = x.text;
+      } else if (x.status === 401 && !ours) {
+        refusal = SIGNED_OUT;
+      }
+      if (refusal === null) { lost(card); } else { refused(card, refusal); }
+      undo();
+    }).catch(function (e) {
+      console.error(e);
+      card.removeAttribute("data-sending");
+      answers += 1;
+      if (made !== null) { unshown(card, made); return; }
+      lost(card);
+      undo();
+    });
+  });
+  doc.addEventListener("click", function (ev) {
+    var a = ev.target && ev.target.closest ? ev.target.closest("a") : null;
+    if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) { return; }
+    var u;
+    try { u = new URL(a.href, location.href); } catch (e) { return; }
+    if (u.origin !== location.origin || u.pathname !== "/approvals") { return; }
+    var swap = a.closest(".aps .chips");
+    var plain = a.hasAttribute("data-replace");
+    if (!swap && !plain) { return; }
+    ev.preventDefault();
+    var to = u.pathname + u.search;
+    if (plain || !window.fetch || !window.DOMParser || !history.replaceState) { location.replace(to); return; }
+    // a swapped board would take the answer to a decision on its way with it
+    if (q(".pane[data-sending]")) { return; }
+    var asked = answers;
+    fetch(to, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
+      if (!r.ok) { throw new Error("status"); }
+      return r.text();
+    }).then(function (t) {
+      var n = new DOMParser().parseFromString(t, "text/html").querySelector(".aps");
+      var o = q(".aps");
+      if (!n || !o) { throw new Error("shape"); }
+      if (q(".pane[data-sending]") || answers !== asked) { return; }
+      o.replaceWith(doc.importNode(n, true));
+      fresh(new DOMParser().parseFromString(t, "text/html"), "#grounding");
+      history.replaceState(null, "", to);
+    }).catch(function () { location.replace(to); });
+  });
+  // Auto-refresh: a background poll that merges the fresh board into this one.  A card the person is
+  // working in (focus inside it, text typed into it, its edit box open, a refusal shown on it) is
+  // never re-rendered or moved: only its badges and its form token follow the server; an expanded
+  // card is left alone too until its state changes.  Every other
+  // card is replaced, new ones appear, decided ones leave, and the scroll position is held.
+  function engaged(card) {
+    var a = doc.activeElement;
+    if (card.hasAttribute("data-sending") || card.hasAttribute("data-lost")) { return true; }
+    if (a && a !== doc.body && card.contains(a)) { return true; }
+    if (q(".editbox[open]", card) || (q(".fb.bad", card) && !card.hasAttribute("data-gone"))) { return true; }
+    return qa("input[type=text], textarea", card).some(function (n) { return n.value !== n.defaultValue; });
+  }
+  // an expanded card is being read: it is left as it is (a selection, the raw-text view and the
+  // place in a long proposal survive) unless what can be done with it changed
+  function reading(card) {
+    var d = q("details", card);
+    return !!(d && d.open);
+  }
+  function gone(card, text) {
+    if (card.hasAttribute("data-gone")) { return; }
+    card.setAttribute("data-gone", "1");
+    qa("button", card).forEach(function (b) { b.disabled = true; });
+    say(card, text, true);
+  }
+  // the request this card is about has left the list, or takes no decision any more
+  function closed(card, text) {
+    if (card.hasAttribute("data-sending")) { return; }  // its own answer is still on the way
+    gone(card, card.hasAttribute("data-lost") ? DECIDED : text);
+  }
+  function sync(oc, nc) {
+    var om = q(".meta", oc), nm = q(".meta", nc);
+    if (om && nm && om.innerHTML !== nm.innerHTML) { om.replaceWith(doc.importNode(nm, true)); }
+    var nt = q("input[name=token]", nc);
+    if (nt) {
+      qa("input[name=token]", oc).forEach(function (i) { i.value = nt.value; });
+      // the approval on file ran out unused, or the lost decision is not there: it can be given
+      var again = said(oc).indexOf(ON_FILE) === 0 ? q(".st-lapsed", nc) : oc.hasAttribute("data-lost") && said(oc) === UNKNOWN;
+      if (again) { say(oc, STILL, true); }
+    } else if (q("input[name=token]", oc) && nc.getAttribute("data-needs") !== "1" && said(oc).indexOf(ON_FILE) !== 0) {
+      // (still needing a decision but without a form: this viewer may no longer decide.  A card
+      // told what approval is on file keeps those words and its Deny button)
+      closed(oc, "This request was decided elsewhere while you were working on it. What you typed is kept here; nothing was sent.");
+    }
+  }
+  // what was typed into a card, and what was open, carried to the card that replaces it
+  function keepTyped(oc, nc) {
+    ["form.act", "form.edit"].forEach(function (f) {
+      qa(f + " input[type=text], " + f + " textarea", oc).forEach(function (n) {
+        var t = q(f + " [name=" + n.name + "]", nc);
+        if (t && n.value !== n.defaultValue) { t.value = n.value; }
+      });
+    });
+    ["details", "details.editbox", "details.review", "details.bwhy"].forEach(function (s) {
+      var od = q(s, oc), nd = q(s, nc);
+      if (od && nd) { nd.open = od.open; }
+    });
+  }
+  // a part outside the board follows the server too: the grounding score counts the cards shown
+  function fresh(nd, id) {
+    var o = q(id), n = nd.querySelector(id);
+    if (o && n) { o.replaceWith(doc.importNode(n, true)); }
+  }
+  function merge(nd) {
+    var n = nd.querySelector(".aps"), o = q(".aps");
+    if (!n || !o) { return; }
+    var a = doc.activeElement;
+    var held = a && a !== doc.body && o.contains(a) ? a : null;
+    var first = held ? held.closest(".pane") : qa(".pane", o).filter(function (c) {
+      return c.getBoundingClientRect().bottom > 0;
+    })[0];
+    var anchorId = first ? first.id : "";
+    var top0 = (held || first) ? (held || first).getBoundingClientRect().top : 0;
+    var oh = q(".aps-h", o), nh = q(".aps-h", n);
+    if (oh && nh) { oh.replaceWith(doc.importNode(nh, true)); }
+    var ot = q(".tools", o), nt = q(".tools", n);
+    if (ot && nt && !(held && ot.contains(held))) { ot.replaceWith(doc.importNode(nt, true)); }
+    qa("p", o).forEach(function (p) { if (p.parentNode === o) { p.remove(); } });
+    var seen = {};
+    var prev = q(".tools", o) || q(".aps-h", o) || null;
+    function place(node) {
+      var after = prev ? prev.nextSibling : o.firstChild;
+      if (after !== node) { o.insertBefore(node, after); }
+    }
+    qa(".pane", n).forEach(function (nc) {
+      var oc = null;
+      qa(".pane", o).forEach(function (c) { if (c.id === nc.id) { oc = c; } });
+      seen[nc.id] = 1;
+      var cur;
+      if (!oc) {
+        cur = doc.importNode(nc, true);
+        place(cur);
+      } else if (oc.hasAttribute("data-gone") && q("input[name=token]", nc)) {
+        // it takes a decision again (an approval that ran out unused): the live card, not dead buttons
+        cur = doc.importNode(nc, true);
+        keepTyped(oc, cur);
+        oc.replaceWith(cur);
+        place(cur);
+      } else if (engaged(oc) || (reading(oc) && oc.getAttribute("data-needs") === nc.getAttribute("data-needs"))) {
+        sync(oc, nc);
+        cur = oc;
+      } else {
+        cur = doc.importNode(nc, true);
+        var od = q("details", oc), cd = q("details", cur);
+        if (od && cd && od.open) { cd.open = true; }
+        var orv = q("details.review", oc), crv = q("details.review", cur);
+        if (orv && crv) { crv.open = orv.open; }
+        oc.replaceWith(cur);
+        place(cur);
+      }
+      prev = cur;
+    });
+    qa(".pane", o).forEach(function (oc) {
+      if (seen[oc.id]) { return; }
+      if (engaged(oc)) {
+        closed(oc, "This request is no longer awaiting a decision (decided, withdrawn or re-filed elsewhere). What you typed is kept here; nothing was sent.");
+      } else {
+        oc.remove();
+      }
+    });
+    if (!q(".pane", o)) {
+      qa("p", n).forEach(function (p) { if (p.parentNode === n) { o.appendChild(doc.importNode(p, true)); } });
+    }
+    fresh(nd, "#recent");
+    fresh(nd, "#grounding");
+    var anchor = held && doc.contains(held) ? held : null;
+    if (!anchor && anchorId) { qa(".pane", o).forEach(function (c) { if (c.id === anchorId) { anchor = c; } }); }
+    if (anchor && window.scrollBy) {
+      var dy = anchor.getBoundingClientRect().top - top0;
+      if (dy) { window.scrollBy(0, dy); }
+    }
+  }
+  var polling = false;
+  function poll() {
+    if (polling || doc.hidden || !window.fetch || !window.DOMParser) { return; }
+    var at = location.pathname + location.search;
+    var asked = answers;
+    polling = true;
+    fetch(at, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
+      if (!r.ok) { throw new Error("status"); }
+      return r.text();
+    }).then(function (t) {
+      if (location.pathname + location.search !== at || answers !== asked) { return; }
+      merge(new DOMParser().parseFromString(t, "text/html"));
+    }).catch(function () {}).then(function () { polling = false; });
+  }
+  function period() {
+    var o = q(".aps");
+    return o ? parseInt(o.getAttribute("data-poll") || "0", 10) : 0;
+  }
+  function tick() {
+    var s = period();
+    if (s > 0) { poll(); }
+    setTimeout(tick, (s > 0 ? s : 5) * 1000);
+  }
+  setTimeout(tick, (period() > 0 ? period() : 5) * 1000);
+})();
+</script></body></html>

@@ -459,6 +459,18 @@ var kidRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 // is never read as "nothing denied" or "no findings root".
 var scopeKeys = []string{"denied_roots", "findings_root", "shared_write", "reserved_names"}
 
+// Recall is where the controller reads the active recalls (package recall).
+type Recall struct {
+	// BrokerSocket is the broker's Unix socket. The broker knows the controller by its uid: its
+	// manifest lists that uid as a caller whose profile may recall.status and nothing else.
+	BrokerSocket string `yaml:"broker_socket"`
+	// TickSeconds is how often it is asked; 0 is DefaultRecallTick, at most 60.
+	TickSeconds int `yaml:"tick_seconds"`
+}
+
+// DefaultRecallTick is Recall.TickSeconds when it is not set.
+const DefaultRecallTick = 10
+
 // Config is the controller's configuration.
 type Config struct {
 	DBPath   string `yaml:"db_path"`
@@ -466,9 +478,12 @@ type Config struct {
 	LockPath string `yaml:"lock_path"`
 	// FleetStopFile is the fleet stop's local switch (ADR-0047 decision 11): while anything is at
 	// this path, or its directory is missing, the fleet is stopped. Empty: the stop flag only.
-	FleetStopFile string   `yaml:"fleet_stop_file"`
-	Backends      Backends `yaml:"backends"`
-	Runner        Runner   `yaml:"runner"`
+	FleetStopFile string `yaml:"fleet_stop_file"`
+	// Recall turns on the controller's part of an incident recall (ADR-0047 decision 12);
+	// absent = off.
+	Recall   *Recall  `yaml:"recall"`
+	Backends Backends `yaml:"backends"`
+	Runner   Runner   `yaml:"runner"`
 	// InterlockWaitTimeoutSeconds bounds how long a NeedsInterlock call waits for the lock before
 	// it falls over to the next backend; 0 waits without bound.
 	InterlockWaitTimeoutSeconds int `yaml:"interlock_wait_timeout_seconds"`
@@ -887,6 +902,14 @@ func (c Config) check() error {
 	}
 	if c.FleetStopFile != "" && (!filepath.IsAbs(c.FleetStopFile) || filepath.Clean(c.FleetStopFile) != c.FleetStopFile) {
 		return fmt.Errorf("fleet_stop_file %q: want a clean absolute path", c.FleetStopFile)
+	}
+	if r := c.Recall; r != nil {
+		if !filepath.IsAbs(r.BrokerSocket) || filepath.Clean(r.BrokerSocket) != r.BrokerSocket {
+			return fmt.Errorf("recall.broker_socket %q: want a clean absolute path", r.BrokerSocket)
+		}
+		if r.TickSeconds < 0 || r.TickSeconds > 60 {
+			return fmt.Errorf("recall.tick_seconds %d: want 0 (the default) to 60", r.TickSeconds)
+		}
 	}
 	if c.LockPath != "" && (!filepath.IsAbs(c.LockPath) || filepath.Clean(c.LockPath) != c.LockPath) {
 		return fmt.Errorf("lock_path %q: want a clean absolute path (every caller of the backend must name the same file)", c.LockPath)

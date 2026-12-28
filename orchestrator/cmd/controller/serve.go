@@ -31,6 +31,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/metrics"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/queue"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/recall"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runauth"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runspend"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
@@ -264,8 +265,22 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		}
 		usage = runspend.NewClient(u.GatewayURL, string(key))
 	}
+	var waker *recall.Waker
+	if r := cfg.Recall; r != nil {
+		if err := st.EnableRecall(); err != nil {
+			lg.Printf("controller: recall: %v", err)
+			return exitProblem
+		}
+		waker = &recall.Waker{Source: recall.Socket(r.BrokerSocket), Store: st, Now: time.Now, Log: lg.Printf}
+		waker.Fleet = fleet
+	}
+	var recalls queue.RecallSource
+	if waker != nil {
+		recalls = waker
+	}
 	sch, err := queue.New(queue.Config{
-		Fleet: fleet, Tokens: s.tokens, Usage: usage,
+		Recall: recalls,
+		Fleet:  fleet, Tokens: s.tokens, Usage: usage,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
 		ReferenceFactsFile: s.path(cfg.ReferenceFactsFile), ReferenceFactsAgents: cfg.ReferenceFactsAgents, MaxFacts: maxFacts, MaxFactChars: maxFactChars,
@@ -285,7 +300,11 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 			return exitProblem
 		}
 	}
-	srv, err := api.NewServer(cfg.HTTPAddr, apiConfig(s, st, sch, pool, sender, auth, lg))
+	served := apiConfig(s, st, sch, pool, sender, auth, lg)
+	if waker != nil {
+		served.Recall = waker
+	}
+	srv, err := api.NewServer(cfg.HTTPAddr, served)
 	if err != nil {
 		lg.Printf("controller: api: %v", err)
 		return exitProblem
@@ -308,6 +327,11 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	admit, stopAdmitting := context.WithCancel(ctx)
 	defer stopAdmitting()
 	go pool.RunHealthProber(ctx, time.Duration(cfg.BackendHealthIntervalSeconds)*time.Second)
+	if waker != nil {
+		waker.Known = sch.HasProfile
+		every := cmp.Or(cfg.Recall.TickSeconds, config.DefaultRecallTick)
+		go waker.Run(admit, time.Duration(every)*time.Second)
+	}
 	schedDone := make(chan struct{})
 	go func() { defer close(schedDone); sch.RunAdmitting(admit, ctx, tickInterval) }()
 	if cfg.RunUsage != nil {

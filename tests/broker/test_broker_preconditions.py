@@ -204,7 +204,7 @@ def test_a_hold_stops_submit_approve_and_run_and_leaves_the_approval(tmp_path, w
         svc.deny(late, APPROVER)  # a denial is free
     last = svc.audit_documents(reason="record-held")
     assert last and {d["outcome"] for d in last} == {"denied"}
-    svc.call(AGENT, "hold.place", {"record": held, "event": "released"})
+    svc.call(AGENT, "hold.release", {"record": held, "event": "released"})
     assert svc.run(AGENT, early)["output"]["would_restart"] == "svc:demo-app"
 
 
@@ -266,6 +266,7 @@ def test_without_the_lifecycle_nothing_is_asked(tmp_path):
         a["action"]
         for a in doc["actions"]
         if a.get("lane") not in (None, "findings", "memory", "proposals")
+        or a["handler"] in ("builtin/records", "builtin/recall-status")
     }
     doc["actions"] = [a for a in doc["actions"] if a["action"] not in gone]
     doc["grants"] = [
@@ -306,6 +307,7 @@ def test_validate_refuses_an_unmarked_action_only_with_the_lifecycle():
         action.pop("requires", None)
     assert [p for p in requires_problems(doc) if ACT in p]
     doc["lanes"] = [lane for lane in doc["lanes"] if lane.get("kind") != "records"]
+    doc["actions"] = [a for a in doc["actions"] if a["handler"] != "builtin/recall-status"]
     assert requires_problems(doc) == []
     assert [p for p in requires_problems(document()) if "needs a lane of kind records" in p] == []
     marked = {**document(), "lanes": doc["lanes"]}
@@ -559,7 +561,7 @@ def test_the_story_over_the_real_socket(short_sock_dir, monkeypatch):
         with pytest.raises(Denied) as got:
             agent.run(rid)
         assert got.value.reason == "record-held"
-        agent.call("hold.place", {"record": held, "event": "released"})
+        agent.call("hold.release", {"record": held, "event": "released"})
         assert agent.run(rid)["output"]["would_restart"] == "svc:demo-app"
     finally:
         srv.close()
@@ -642,7 +644,9 @@ def test_an_agents_hold_on_an_action_stops_that_agent_alone(tmp_path):
         f"created: 2026-01-15T09:00:00Z\ntitle: Stop\ntarget: {ACT}\nreason: wait\n---\n"
     )
     said = refused("record-held", submit, svc, record, who=OTHER)
-    assert f"held by {stop.name} (a person's hold, for everyone)" in said
+    # the caller declares no ceiling and the hold no label: said without its file name
+    assert "held by a hold above your ceiling (a person's hold, for everyone)" in said
+    assert stop.name not in said
 
 
 def test_the_approver_is_told_what_the_record_is(tmp_path, monkeypatch):

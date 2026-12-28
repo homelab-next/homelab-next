@@ -5,6 +5,8 @@
   "can_decide": true,
   "waiting": 2,
   "unread": 0,
+  "notes": 0,
+  "notes_said": null,
   "requests": [
     {
       "id": "req-0a1b2c3d4e5f6a7b",

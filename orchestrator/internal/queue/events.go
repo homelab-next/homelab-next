@@ -246,6 +246,8 @@ type JobFinishedData struct {
 	TraceID       string  `json:"trace_id,omitempty"`
 	ParentTraceID *string `json:"parent_trace_id,omitempty"`
 	Budget        string  `json:"budget,omitempty"`
+	// Recall (1.4) is the incident recall the run belongs to.
+	Recall string `json:"recall,omitempty"`
 }
 
 // JobUsageData is the usage counters, summed over the run's sessions; nil is unknown.
@@ -349,6 +351,7 @@ func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Tim
 			d.ParentTraceID = &j.ParentTraceID
 		}
 	}
+	d.Recall = j.Recall
 	if d.FailureClass != nil && *d.FailureClass == store.FailureBudget && isBudgetName(j.BudgetExhausted) {
 		d.Budget = j.BudgetExhausted
 	}

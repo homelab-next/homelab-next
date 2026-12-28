@@ -58,6 +58,9 @@ from typing import Any
 from homelabnext.agent.digest import digest_of
 from homelabnext.broker import MemoryApprovalStore, decide
 from homelabnext.broker import lanes as _lanes
+from homelabnext.broker.preconditions import RECALL_STATUS_HANDLER
+from homelabnext.broker.recall import RECALL_STATUS_DOC
+from homelabnext.broker.records_read import READ_DOCS, RECORDS_HANDLER
 from homelabnext.generators.safe import UnsafeValueError, checked
 
 __all__ = [
@@ -385,6 +388,16 @@ def _split(action: str) -> tuple[str, str]:
 
 
 def _lane_params(lane: _lanes.Lane) -> dict[str, Any]:
+    if _lanes.takes_ack(lane):
+        which = "which recall; absent, the oldest you owe an ack"
+        return {
+            "type": "object",
+            "properties": {
+                "recall": {"type": "string", "description": which},
+                "body": {"type": "string", "description": "the ack's Markdown body"},
+            },
+            "additionalProperties": False,
+        }
     if lane.kind == "records" and lane.transitions:
         note = _lane_params(replace(lane, transitions=())) if lane.note_types else None
         text = {"type": "string"}
@@ -441,6 +454,8 @@ def _lane_params(lane: _lanes.Lane) -> dict[str, Any]:
 
 
 def _lane_summary(lane: _lanes.Lane) -> str:
+    if _lanes.takes_ack(lane):
+        return f"Acknowledge an active recall (lane {lane.name})."
     if lane.record_dir:
         kinds = " or ".join(lane.note_types)
         if not kinds:
@@ -610,6 +625,10 @@ def build_models(
                 text = _lane_summary(lane)
             else:
                 doc = docs.get(name)
+                if entry["handler"] == RECORDS_HANDLER:
+                    doc = READ_DOCS.get(name)
+                elif entry["handler"] == RECALL_STATUS_HANDLER:
+                    doc = RECALL_STATUS_DOC
                 if doc is None:
                     problems.append(f"{name}: no handler document declares its params_schema")
                     continue

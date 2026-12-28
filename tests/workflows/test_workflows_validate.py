@@ -519,3 +519,15 @@ def test_r01_only_tracked_parsing_specs_can_be_named(tmp_path):
         details += [d for r, d in check_pack(doc, uni) if r == "spec"]
     assert any("'broken-spec' does not parse (see hnx decide lint)" in d for d in details)
     assert any("'loose-spec' is not tracked by git" in d for d in details)
+
+
+@pytest.mark.parametrize("mark", [None, "yes"])
+def test_a_scheduled_pack_says_whether_its_job_is_a_routine_run(mark):
+    doc = pack("approved-sweep")
+    params = doc["steps"][0]["params"]
+    params.pop("routine", None)
+    if mark is not None:
+        params["routine"] = mark
+    assert "routine" in {rule for rule, _ in check_pack(doc, universe())}
+    params["routine"] = False  # said, either way
+    assert "routine" not in {rule for rule, _ in check_pack(doc, universe())}

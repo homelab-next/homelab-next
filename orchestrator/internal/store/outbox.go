@@ -262,6 +262,9 @@ func (s *Store) enqueueForJob(tx *sql.Tx, ob *outboxConfig, runID string, t *txO
 	if err != nil {
 		return fmt.Errorf("read job for event: %w", err)
 	}
+	if err := s.fillRecall(tx, j); err != nil {
+		return err
+	}
 	for _, e := range ob.build(j) {
 		if err := insertOutbox(tx, ob.maxRows, e.ID, e.Body, t); err != nil {
 			return err

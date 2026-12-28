@@ -22,6 +22,7 @@ steps:
       agent_key: cti-threat-research
       idempotency_key: $event.id
       priority: 70
+      routine: true
       task_description: "cti-rotation-07: scheduled run, 28 13 * * * UTC, lane real"
 fixtures:
   - name: cti-rotation-07-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-threat-research
             idempotency_key: evt-c14-1
             priority: 70
+            routine: true
             task_description: "cti-rotation-07: scheduled run, 28 13 * * * UTC, lane real"
           result: executed
   - name: another-schedule-ignored

@@ -15,6 +15,8 @@
   ],
   "requests": 2,
   "requests_said": "2 requests are waiting for a decision.",
+  "notes": 0,
+  "notes_said": null,
   "requests_last_read": null,
   "sections": [
     {

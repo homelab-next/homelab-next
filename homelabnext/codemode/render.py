@@ -48,6 +48,7 @@ regular file, still marked) just before it is unlinked.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import keyword
@@ -451,8 +452,33 @@ def _py_signature(name: str, args: list[str], returns: str) -> list[str]:
         return [one]
     hugged = f"        {', '.join(args)}"
     if len(hugged) <= LINE_LENGTH:
-        return [f"    def {name}(", hugged, f"    ) -> {returns}:"]
-    return [f"    def {name}(", *(f"        {a}," for a in args), f"    ) -> {returns}:"]
+        return [f"    def {name}(", hugged, *_py_wrapped(") -> ", returns, ":", "    ")]
+    lines = [f"    def {name}("]
+    for a in args:
+        head, colon, rest = a.partition(": ")
+        kind = rest.removesuffix(" = ...")
+        lines += _py_wrapped(head + colon, kind, rest[len(kind) :] + ",", "        ")
+    return [*lines, *_py_wrapped(") -> ", returns, ":", "    ")]
+
+
+def _py_wrapped(head: str, kind: str, tail: str, indent: str) -> list[str]:
+    """``head``, the annotation ``kind`` and ``tail`` on one line, or with the subscript opened as
+    ``ruff format`` opens one that does not fit.  A union that does not fit stays one line."""
+    one = f"{indent}{head}{kind}{tail}"
+    node = ast.parse(kind, mode="eval").body if len(one) > LINE_LENGTH and kind else None
+    if not isinstance(node, ast.Subscript):
+        return [one]
+    parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+    items = [str(ast.get_source_segment(kind, p)) for p in parts]
+    inner = indent + "    "
+    if len(inner + ", ".join(items)) <= LINE_LENGTH:
+        body = [inner + ", ".join(items)]
+    elif len(items) == 1:
+        body = _py_wrapped("", items[0], "", inner)
+    else:
+        body = [line for i in items for line in _py_wrapped("", i, ",", inner)]
+    outer = ast.get_source_segment(kind, node.value)
+    return [f"{indent}{head}{outer}[", *body, f"{indent}]{tail}"]
 
 
 def render_py(model: ProfileModel) -> str:

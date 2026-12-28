@@ -16,7 +16,7 @@ import pytest
 from test_broker_server import RELAY_UID, _service
 
 from homelabnext.broker.client import BrokerClient
-from homelabnext.broker.mcp_tools import SERVER_NAME, TOOLS
+from homelabnext.broker.mcp_tools import RECORDS_TOOLS, SERVER_NAME, TOOLS
 from homelabnext.broker.server import BrokerServer, handle_request, supported
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,7 +86,7 @@ def _json(result):
 def test_tool_list_is_pinned_and_registered():
     from homelabnext.agent.readers import default_classes
 
-    assert set(TOOLS) == BROKER_TOOLS
+    assert set(TOOLS) - set(RECORDS_TOOLS) == BROKER_TOOLS  # the rest: a records lane only
     assert default_classes().classify("mcp", SERVER_NAME) is not None
 
 

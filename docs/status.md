@@ -1846,6 +1846,29 @@ says `cut: N of M bytes`. Right-to-left letters are announced: text is shown in 
 combining mark with no letter before it is marked. A request that cannot be drawn gets its own card
 with the type of the error and *Deny* only; the other cards stay.
 
+**Notes, holds and calls.** Where the broker keeps records ([broker](broker.md), ADR-0044), the
+page has three more blocks under the requests; without a records lane it is as before.
+
+- *Notes waiting for your decision*: Approve or Deny, on the closed card. A completion request has
+  *Complete* and lists the items it closes, with the age of each approval. A kept reason goes with
+  *Deny* only. A note above your ceiling shows no text and cannot be decided, and a completion that
+  lists such an item has no *Complete*. A text over 20,000 characters (2,000 once the page carries
+  400,000) is cut; the card says so beside its buttons, and *Approve* and *Complete* stay dead until
+  *Show all of it* has loaded the rest (without the script it opens the note's own page, `?note=`). A note that changes under an open page takes no press
+  until the page is loaded again.
+- *On hold*: what is held, by whom and until when, with *Release*, and the form that places a hold.
+  The target is picked from the actions, the waiting requests and the approved items; the page
+  says how many approved items are above your ceiling. A hold lasts until released, 2, 8 or 24
+  hours, or until a time you type. Times are UTC.
+- *Call everyone in*: open calls with who has answered, *End the call*, and the form that calls the
+  agents in. *This is a drill* is ticked at first; a real call asks once more, without the script
+  on a second page.
+
+These go through the same door, form token and digest check as a request's decision, and the broker
+judges the person. The notes count as waiting, in the page's head, the menu and Home, which says
+requests and notes apart. The phone app's number counts requests only; a line on *Now* and on
+*Approvals* says the notes and leads to the website, where they are decided.
+
 ### The closed list of writes and their door
 
 `homelabnext.status.door.WRITES` is every `POST` the hub may answer: `/approvals/decide`,
@@ -2237,7 +2260,7 @@ state, word and count comes from the function the page draws from.
 |---|---|
 | `/app/home.json` | the home page: sections, the three lanes, lines, running work, pins with their trend, how many requests wait, who asks, and which wide pages of the website this hub has |
 | `/app/reading.json?source=&item=` | the page of one reading: its facts, what to do, the runbook and the way on; `send` when an agent can be or was sent to it (also on the items of `home.json`, where a card of several readings or of sources that cannot be read also lists them as `members`, and `send_why` says why there is no button); `found` when there is something to say of what that agent found |
-| `/app/requests.json` | the requests on the Approvals page, without their text, with what a card needs to decide one (the form token for an approver, what cannot be shown); `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
+| `/app/requests.json` | the requests on the Approvals page, without their text, with what a card needs to decide one (the form token for an approver, what cannot be shown); `notes` counts the waiting notes, not listed; `unread` counts the rows of the broker's answer that cannot be read, which `waiting` counts too; each request with `broker`, the card's [score line](#the-approvals-page-broker-stage-2b) and reasons, `score` null with the sentence in `said` when there is none, and `risk` as the board rates it |
 | `/app/request.json?request=` | one waiting request in full, with its form token for `POST /approvals/decide` when this person may decide |
 | `/app/brief.json` | the newest daily brief, as stored and in its page's words |
 | `/app/projects.json` | the open cards of the kanban register: projects with their steps, single tasks, whose turn it is, and how old the hub's copy is; and the design decisions, with what is built |

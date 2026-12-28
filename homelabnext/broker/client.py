@@ -142,6 +142,8 @@ class BrokerClient:
         self.timeout_s = timeout_s
         given = {"trace": trace, "run_token": run_token}
         self._run = {k: v for k, v in given.items() if v is not None}
+        #: the recall the last answer named (ADR-0044 decision 9); None without one
+        self.recall: str | None = None
 
     def request(self, op: str, *, bearer: str | None = None, **fields: Any) -> Any:
         """Send ``{"v": 1, "op": op, **fields}`` (None fields dropped); the result or raise.
@@ -183,6 +185,7 @@ class BrokerClient:
             err = BrokerError("the broker sent no valid response")
             err.reason = "transport-error"  # type: ignore[attr-defined]
             raise err
+        self.recall = response.get("recall")
         if not response["ok"]:
             _raise(response)
         return response
@@ -313,6 +316,12 @@ class BrokerClient:
         """Every request awaiting an approver (relay only)."""
         return self.request("pending")["requests"]
 
+    def waiting_counts(self) -> tuple[list[dict[str, Any]], int | None]:
+        """:meth:`pending`, and how many records notes wait for a decision (None: the broker
+        keeps no records).  One operation (relay only)."""
+        got = self.request("pending")
+        return got["requests"], got.get("notes")
+
     def audit(self, *, tail: int = 50, **match: str | None) -> list[dict[str, Any]]:
         """The last ``tail`` audit records matching ``match`` (relay only)."""
         return self.request("audit", tail=tail, **match)["records"]
@@ -322,10 +331,21 @@ class BrokerClient:
         return self.request(op, approver={"issuer": issuer, "subject": subject}, **fields)
 
     def records_pending(
-        self, issuer: str, subject: str, *, ceiling: str, name: str | None = None
+        self,
+        issuer: str,
+        subject: str,
+        *,
+        ceiling: str,
+        name: str | None = None,
     ) -> list[dict[str, Any]]:
         """The inbox's notes as ``ceiling`` may see them; with ``name``, that one with its text."""
-        got = self._records("records-pending", issuer, subject, ceiling=ceiling, name=name)
+        got = self._records(
+            "records-pending",
+            issuer,
+            subject,
+            ceiling=ceiling,
+            name=name,
+        )
         return got["notes"]
 
     def records_decide(
@@ -351,6 +371,11 @@ class BrokerClient:
             ceiling=ceiling,
             note=note,
         )
+
+    def records_open(self, issuer: str, subject: str, *, ceiling: str) -> dict[str, Any]:
+        """The open holds and active recalls as ``ceiling`` may see them (an approver only):
+        ``{holds, recalls, addressed, holdable}``."""
+        return self._records("records-open", issuer, subject, ceiling=ceiling)
 
     def hold_place(
         self,

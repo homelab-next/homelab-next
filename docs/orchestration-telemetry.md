@@ -83,6 +83,9 @@ off until a site configures them.
   are public. Their `description`s state the claims, their limits, the order of the checks and the
   refusal codes. A token may be 60 seconds "from the future" (`iat`); it is refused from `exp` on,
   which already holds the 60-second grace after the run's deadline.
+- **Recalls.** `agent.job.finished` 1.4 may carry `recall`, the incident recall the run belongs to; the run span's name is then
+  `recall:<name>` (ADR-0047 decision 12). An export with it is `orchestration_export` 1.4: update a deployed consumer of 1.3
+  before recalls are switched on.
 - **Records.** `agent.job.finished` 1.3 may carry `trace_id`, `parent_trace_id` and `budget` (the
   budget that was spent). A turn record may carry `trace_id`, `span_id`, `parent_span_id`,
   `trace_verified` and `tool_calls`, all five or none. A span row is

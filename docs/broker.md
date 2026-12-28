@@ -149,8 +149,9 @@ broker's user (a lab in a box with an old volume too). A person reads and decide
 * `hnx records decide` (with `--break-glass` while a broker serves the tree), `hnx registers
   decide`, `hnx strategy decide`, `hnx strategy measure --records` and `hnx strategy rfis`;
 * the status hub's `records-lanes` source. As another user it fails with `Permission denied`;
-* the `proposal-validate` pack: the job it queues gets the note's path in the inbox, which it
-  cannot open.
+* the agent of the `proposal-validate` pack: its task is the note's path in the inbox, which it
+  cannot open. Grant it `records.read`: it reads the note with `records_read`, by the last part of
+  that path.
 
 **Closing on a full lane.** A closing event that does not fit its writer's share or the lane counts
 in the lane's **close reserve** (`max_total_bytes` / 8), which no other write's room comes from. It
@@ -213,8 +214,69 @@ says whose hold it is. In the example manifests an agent may hold, each for itse
 
 (Only a profile granted `hold.place` can place one.)
 
+**What an agent does with records.** With a records lane, `hnx broker mcp` registers these tools
+beside its own, each one call of one action; without one it registers none of them. No tool takes
+an identity, a time of decision or a state to set.
+
+| tool | action | what it takes |
+|---|---|---|
+| `finding_file` | `finding.file` | `note`, `body`, `slug` |
+| `records_read` | `records.read` | `name`, `offset` (where a long text goes on) |
+| `records_list` | `records.list` | `directory`, `state`, `offset`, `limit` (50, at most 100) |
+| `task_file` | `task.file` | `note`, `body`, `slug` |
+| `task_update` | `task.update` | `record`, `note` |
+| `task_close` | `task.close` | `record`, `evidence` |
+| `hold_place` | `hold.place` | `target`, `title`, `reason`, `until`, `tlp` |
+| `hold_release` | `hold.release` | `record`, `note` |
+| `deconfliction_register` | `deconfliction.register` | `note`, `body`, `slug` |
+| `deconfliction_close` | `deconfliction.close` | `record`, `verdict`, `outcome`, `expected_revision`, `time_to_detect_s` |
+| `deconfliction_match` | `deconfliction.match` | `at`, and at least one of `target`, `technique`, `source` |
+| `recall_status` | `recall.status` | nothing |
+| `recall_ack` | `recall.ack` | `recall` (absent: the oldest you owe), `body` |
+
+`proposal_file` takes any note type its lane allows (`proposal`, `completion-request`,
+`escalation`). The writes are lane actions: one lane may stand behind several names (`task.file`,
+`task.update` and `task.close` write `tasks/`), and each is granted by its name. A name writes
+only its own part (`RECORDS_WRITES` in `broker/lanes.py`), else `record-event-not-allowed`; a
+lane of kind `records` takes no other action, and `validate` says so:
+
+| action | writes |
+|---|---|
+| `proposal.file`, `finding.file`, `task.file`, `hold.place`, `deconfliction.register`, `recall.ack` | a note |
+| `task.update` | an `update` event |
+| `task.close`, `deconfliction.close` | a `close` event |
+| `hold.release` | a `released` event |
+
+A task is for an agent that answers to it: `assigned_to` is a profile the manifest maps a caller
+to (with `dev_identity`, any granted profile), else `task-assignee-unknown`.
+
+A ledger entry that is `blind` names, in `related`, the task that asks for it, else it is refused
+`deconfliction-blind-untasked`. The task is assigned to the caller, has not ended or expired, has
+every target of the entry in its `targets`, and is either filed by a profile in
+`deconfliction.graders` (no person is needed) or approved by a person.
+
+`records.read`, `records.list` and `deconfliction.match` are tier `read` with the handler
+`builtin/records`, and change nothing. A grant of one of them declares `tlp_ceiling`
+(`validate` wants it; without it the read is refused `records-no-ceiling`):
+
+- A record labelled above the ceiling, read by its name, answers `{tlp, hidden}` only: no file
+  name (it holds the title), type or state. No label reads `red`.
+- A list leaves such records out and counts them in `above_ceiling`, the same number whatever the
+  state filter. A match never compares them with anything, and always says so (`ceiling`).
+- The file name of such a record is replaced wherever it stands: a field, an event, a title, a
+  text. Anything else typed into free text is not looked for. A refused action does not name a
+  hold above the agent's ceiling either, unless the agent filed it.
+- A blind ledger entry that is not closed is absent for everyone but its author and
+  `deconfliction.graders`: not listed, counted or matched, `record-not-found` when read.
+- A list and a match say when they were cut; an empty list names its directory and state.
+- The text of a record was written by others: data, not instructions.
+- **No hold stops these three reads**, a hold on everything included: they change nothing, and
+  `held_by` is how an agent learns of a hold. An agent cannot hold them. The fleet stop refuses
+  them, as it refuses every request of an agent; the emergency switch does not raise them, as it
+  raises no read-only action.
+
 **What a person does, through an approval relay** (ADR-0044 decision 5; the client calls are
-`records_pending`, `records_decide`, `hold_place`, `hold_release`, `recall_raise`,
+`records_pending`, `records_decide`, `records_open`, `hold_place`, `hold_release`, `recall_raise`,
 `recall_resolve`). Each names the `approver` the relay authenticated. An agent is refused
 (`records-agent-decider`), whatever `allow_agent_approvers` says. Every change and every refusal is
 audited.
@@ -223,6 +285,7 @@ audited.
 |---|---|
 | `records-pending` | `ceiling` (the viewer's TLP ceiling); `name` for one note with its text. Above the ceiling: date, type, requester, digest and label only, no file name (it holds the title) |
 | `records-decide` | `name`, `decision` (`approve`, `deny`, `complete`), `sha256` as shown, `ceiling`, `note`. The approver is judged as for an action (on the list, not an author of the note or of an item: `approval-self-approved`) |
+| `records-open` | `ceiling`. An approver only. The open holds (name, what it names as a kind and a value, title, reason, who, since, until), the active recalls (parts, drill or not, who has acked and who not), the addressed profiles, and what a new hold may name. Above the ceiling an entry keeps who and since, without name, title, reason and target. A refusal is audited as `records-pending` with `read: records-open` |
 | `hold-place` | `target`, `title`, `reason`, `until`; the target is filed in the real spelling of the one record, request or action it names; a hold that would stop nothing is not filed (`records-hold-exempt`, `records-hold-spent`) |
 | `hold-release` | `name`, `note` |
 | `recall-raise` | `title`, `parts` (role: its part), `drill`, `exercise_id`, `body` |
@@ -241,6 +304,35 @@ on the items, `completion`.
 **The command line on a served tree.** `hnx records decide` is for development and for break-glass:
 while a broker serves the tree (it holds `<state>/broker.lock`, named in `records/.served`) it is
 refused without `--break-glass`, and the sidecar then says `channel: cli`.
+
+**An active recall** (ADR-0044 decision 9). A caller with `recall: true` in the manifest is *addressed*. While a recall is
+active, every socket answer it gets carries `recall: <name>`, a refusal too (the MCP tools put it in each result and error), and its `finding` notes are
+refused until it has acked (`recall-unacked`) and unless they name the recall (`recall-unnamed`). `recall.status` (a built-in:
+`handler: builtin/recall-status`, tier `read`) gives an addressed caller each active recall with its own part; a caller whose grant says `recall_sees_all: true` (the
+controller; not for an addressed profile) reads every addressed caller's part and whether it has acked; any other caller is
+refused (`recall-view-not-granted`), so a controller whose grant lacks the flag says "not known", not "none". For an addressed
+caller, `records.read` answers a recall or another profile's ack without the other parts and the text. To any other caller
+without the flag, recalls and acks are not there (`record-not-found`, and `records.list` says `left_out: N`, not which).
+**When you write a recall:** every addressed agent reads its title and file name, so name no suspect there. A call of a caller no recall addresses is recorded when the answer
+changes (and after a restart), not each time, because the controller asks every few seconds. `recall.ack` (the `recall-ack` lane) takes only
+`recall` (which one; default the oldest owed) and `body`: the broker writes the recall, its time, the caller's part and its own
+clock. A second ack is `lane-exists`. A drill behaves the same and says `drill: true`. The part is the one the recall writes for
+the profile's name, else for `all`. A recall entry that cannot be read counts as active, cannot be acked and so holds the findings.
+
+The [controller](orchestration-controller.md) is such a reader: it wakes the addressed agents (ADR-0047 decision 12).
+
+**One finding a run.** A finding filed with a verified run token carries the run's `run_id`, and a second one of that run is
+`finding-exists`, unless the caller has `findings: none`. While a finding of the actor cannot be read, the second
+question has no answer (`records-state-unavailable`). Without a run token the broker cannot tell, and refuses none.
+
+**An escalated finding** (`escalate: true`, severity `high` or `critical`) is paged through the broker's notifier, on the
+caller's own budget, with the Approvals page as its link. Its text goes only to a channel whose ceiling covers the note's label;
+its name and severity always go. The writer's text goes as one plain line: unseen and direction
+characters as marks, no markup, no address. A page the budget or a failed send held back is marked in `<state>/finding-pages.json`
+until it is sent, across restarts (after a crash it may go twice); what waits for one actor goes as one page, "and N more".
+
+**The checks** of the tree (decisions by a person, a finding per run, room left) are the
+[`records-checks` module](../modules/records-checks/README.md).
 
 **Running it.** The broker reads the whole tree at start, before the socket opens: about 9 s for
 4,000 notes with 12,000 events, 45 s and 200 MiB for 20,000 notes with 60,000 (one 16-CPU
@@ -2193,7 +2285,8 @@ to and **no tool takes an identity**. Tools: `broker_actions` (what you may do: 
 kind, parameters and whether it needs approval, derived from the manifest by `decide()` itself),
 `broker_call`, `broker_submit`, `broker_status`, `broker_run`, `broker_cancel`, `broker_pending`
 (your own pending requests), and the lane shortcuts `memory_write`, `finding_write` and
-`proposal_file`. A refusal is a tool error `refused (REASON): MESSAGE`.
+`proposal_file`. Where the manifest has a records lane, the
+[records tools](#records-lanes-holds-and-preconditions) too. A refusal is a tool error `refused (REASON): MESSAGE`.
 
 An agent's MCP client configuration, started under the agent's own user, is generated from the
 [MCP catalog](mcp-catalog.md) ([[mcp-catalog]]), never written by hand:

@@ -22,6 +22,7 @@ steps:
       agent_key: cti-extract
       idempotency_key: $event.id
       priority: 60
+      routine: true
       task_description: "cti-extract: scheduled run, 10 */4 * * * UTC, lane real"
 fixtures:
   - name: cti-extract-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-extract
             idempotency_key: evt-c03-1
             priority: 60
+            routine: true
             task_description: "cti-extract: scheduled run, 10 */4 * * * UTC, lane real"
           result: executed
   - name: another-schedule-ignored

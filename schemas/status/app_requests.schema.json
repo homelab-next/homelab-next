@@ -13,6 +13,8 @@
     "can_decide",
     "waiting",
     "unread",
+    "notes",
+    "notes_said",
     "requests"
   ],
   "properties": {
@@ -54,6 +56,22 @@
       ],
       "minimum": 0,
       "description": "Rows of the broker's answer that could not be read and are not in requests; waiting counts them. null: not measured."
+    },
+    "notes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Notes that wait for a decision on the Approvals page. They are not in requests or waiting. null: not measured."
+    },
+    "notes_said": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The line about the notes, which are decided on the website; null: no note waits, or not measured."
     },
     "requests": {
       "anyOf": [
@@ -262,6 +280,11 @@
           "type": "null"
         }
       },
+      "notes": {
+        "not": {
+          "type": "null"
+        }
+      },
       "requests": {
         "not": {
           "type": "null"
@@ -275,6 +298,12 @@
         "type": "null"
       },
       "unread": {
+        "type": "null"
+      },
+      "notes": {
+        "type": "null"
+      },
+      "notes_said": {
         "type": "null"
       },
       "requests": {

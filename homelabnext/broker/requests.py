@@ -40,6 +40,7 @@ from .common import (
     _stamp,
     log,
 )
+from .recall import RECALL_STATUS_DOC
 from .runs import _RUN
 from .state import (
     StateError,
@@ -497,9 +498,12 @@ class _RequestsMixin:
             if act.kind == "lane" and act.handler is not None:
                 row["lane"] = act.handler.name
                 row["params"] = _lane_params(act.handler)
+            elif act.kind == "recall":
+                row["params_schema"] = RECALL_STATUS_DOC["params_schema"]
+                row["description"] = RECALL_STATUS_DOC["description"]
             elif act.kind == "fleet":
                 row["params"] = {"reason": "why the fleet should stop (optional)"}
-            elif act.kind == "exec" and act.handler is not None:
+            elif act.kind in ("exec", "records") and act.handler is not None:
                 row["params_schema"] = act.handler["params_schema"]
                 row["description"] = act.handler.get("description", "")
             out.append(row)
@@ -508,6 +512,11 @@ class _RequestsMixin:
 
 def _lane_params(lane: _lanes.Lane) -> dict[str, str]:
     """A caller's description of a lane action's params (``actions_for``)."""
+    if _lanes.takes_ack(lane):
+        return {
+            "recall": "optional: which recall; absent, the oldest you owe an ack",
+            "body": "optional Markdown body",
+        }
     if lane.kind == "records" and lane.transitions:
         return {
             "record": f"the file name of a note in {lane.dir}/",

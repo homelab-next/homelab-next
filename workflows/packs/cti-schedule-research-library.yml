@@ -22,6 +22,7 @@ steps:
       agent_key: cti-research-library
       idempotency_key: $event.id
       priority: 70
+      routine: true
       task_description: "cti-research-library: scheduled run, 45 3,9,17,21 * * * UTC, lane real"
 fixtures:
   - name: cti-research-library-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-research-library
             idempotency_key: evt-c24-1
             priority: 70
+            routine: true
             task_description: "cti-research-library: scheduled run, 45 3,9,17,21 * * * UTC, lane real"
           result: executed
   - name: another-schedule-ignored

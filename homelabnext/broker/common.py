@@ -169,7 +169,7 @@ def _contract_error(exc: _Refused) -> BrokerError:
 @dataclass(frozen=True)
 class _Action:
     name: str
-    kind: str  # callable | exec | lane
+    kind: str  # callable | exec | lane | records
     handler: Any = None  # callable, handler document, or Lane
     spec: Mapping[str, ArgSpec] | None = None
 

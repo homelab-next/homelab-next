@@ -696,3 +696,11 @@ def test_the_readme_says_what_the_brokers_user_can_read():
     assert "reads every job's task and answer" in text
     for right in ("lake: in the namespace `agent_ops` only", "bus: on the durable `hnx-agent-ops`"):
         assert right in text
+
+
+def test_the_root_span_of_a_recall_run_names_the_recall():
+    path = ROOT / "schemas" / "events" / "examples" / "agent.job.finished.recall.json"
+    event = json.loads(path.read_text(encoding="utf-8"))
+    assert spans.run_span(event, "amber")["name"] == "recall:2026-01-15-person-patch-now.md"
+    del event["data"]["recall"]
+    assert spans.run_span(event, "amber")["name"] is None

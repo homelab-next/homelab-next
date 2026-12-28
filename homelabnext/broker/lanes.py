@@ -101,6 +101,7 @@ __all__ = [
     "event_data",
     "fill",
     "name_tag",
+    "takes_ack",
     "template_marker",
     "usage",
     "write",
@@ -109,6 +110,22 @@ __all__ = [
 
 #: the ``handler`` value of every lane action
 LANE_HANDLER = "builtin/lane"
+#: the ``handler`` value of the records reads
+RECORDS_HANDLER = "builtin/records"
+#: what each action over a lane of kind ``records`` writes: a ``note``, or these events.  An
+#: action that is not here writes nothing, so one name's grant does not open its whole lane
+RECORDS_WRITES: dict[str, tuple[str, ...]] = {
+    "proposal.file": ("note",),
+    "finding.file": ("note",),
+    "task.file": ("note",),
+    "task.update": ("update",),
+    "task.close": ("close",),
+    "hold.place": ("note",),
+    "hold.release": ("released",),
+    "deconfliction.register": ("note",),
+    "deconfliction.close": ("close",),
+    "recall.ack": ("note",),
+}
 DEFAULT_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
 #: a lane directory's quotas when the manifest sets none (``max_files``, ``max_total_bytes``)
 DEFAULT_MAX_FILES = 4096
@@ -563,16 +580,52 @@ def _target(lane: Lane, actor: str, params: Mapping[str, Any], now: str, key: by
     return parts, name, data
 
 
+def takes_ack(lane: Lane) -> bool:
+    """Whether a write of ``lane`` is a recall's ack, which the broker fills (ADR-0044 decision
+    9): with the lifecycle on, a lane for ``recall-ack`` notes."""
+    records = lane.lifecycle or lane.kind == "records"
+    return records and lane.note_types == ("recall-ack",)
+
+
+def _ack_params(lane: Lane, actor: str, params: Any) -> None:
+    """``recall.ack`` takes the recall it answers (optional) and a body: never a note, an
+    identity, a time or a part."""
+    _actor_slug(actor)
+    if isinstance(params, Mapping):
+        _refuse_identity(lane, params)
+    if not (
+        isinstance(params, Mapping)
+        and set(params) <= {"recall", "body"}
+        and all(isinstance(v, str) for v in params.values())
+    ):
+        raise LaneError("lane-content-invalid", "params are recall and body", "invalid")
+
+
 def check_params(
     lane: Lane, actor: str, params: Mapping[str, Any], now: str, *, key: bytes = b""
 ) -> None:
     """Every check that needs no filesystem: shape, name, identity, size, schema.  ``now`` is
     the broker's time (a records note's ``created``); ``key`` the broker-held key of a
     records-inbox name's tag."""
-    if lane.kind == "records" and isinstance(params, Mapping) and "record" in params:
+    if takes_ack(lane):
+        _ack_params(lane, actor, params)
+    elif lane.kind == "records" and isinstance(params, Mapping) and "record" in params:
         event_data(lane, actor, params, now)
     else:
         _target(lane, actor, params, now, key)
+
+
+def check_action(action: str, lane: Lane, params: Mapping[str, Any]) -> None:
+    """:class:`LaneError` when ``action`` does not write what ``params`` ask of a records lane."""
+    if lane.kind != "records" or not isinstance(params, Mapping):
+        return
+    wanted = params.get("event") if "record" in params else "note"
+    if "record" in params and wanted not in lane.transitions:
+        return  # no event of this lane at all: :func:`check_params` says so
+    may = RECORDS_WRITES.get(action, ())
+    if wanted not in may:
+        only = f"writes only: {', '.join(may)}" if may else "is in no table of records writes"
+        raise LaneError("record-event-not-allowed", f"{action} {only}")
 
 
 # ---------------------------------------------------------------- the write

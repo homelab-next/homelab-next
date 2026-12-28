@@ -1317,7 +1317,8 @@ def test_broker_services_are_three_users_on_one_socket(compose, env_vars):
     for role, user in users.items():
         assert f"--uid {e2e.LAB_UIDS[role]} " in dockerfile and dockerfile.count(user) >= 1
     assert f"--uid {e2e.LAB_UIDS['stranger']} " not in dockerfile  # nobody's uid
-    assert {"user": users["agent"], "profile": "profile:triage"} in manifest["callers"]
+    callers = {c.get("user"): c["profile"] for c in manifest["callers"]}
+    assert callers[users["agent"]] == "profile:triage"
     assert {"user": users["relay"], "issuer": "sso"} in manifest["approval_relays"]
 
 

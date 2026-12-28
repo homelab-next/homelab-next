@@ -17,6 +17,10 @@ Wants=network-online.target
 Type=simple
 User={{ orchestration_user }}
 Group={{ orchestration_group }}
+{% if orchestration_recall_broker_socket != '' %}
+# the broker's socket, for recall.status alone: the broker knows this unit by its user's uid
+SupplementaryGroups={{ orchestration_recall_broker_group }}
+{% endif %}
 ExecStartPre={{ orchestration_bin }} check --config {{ orchestration_controller_yaml }}
 ExecStart={{ orchestration_bin }} serve --config {{ orchestration_controller_yaml }}
 {% if orchestration_events_forwarder_url != '' %}

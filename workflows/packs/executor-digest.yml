@@ -23,6 +23,7 @@ steps:
       agent_key: executor-digest
       idempotency_key: $event.id
       priority: 70
+      routine: true
 fixtures:
   - name: digest-fired-queues-one-job
     event:
@@ -36,7 +37,7 @@ fixtures:
       calls:
         - action: agent.job.submit
           target: svc:orchestrator
-          params: {agent_key: executor-digest, idempotency_key: evt-x03-0001, priority: 70}
+          params: {agent_key: executor-digest, idempotency_key: evt-x03-0001, priority: 70, routine: true}
           result: executed
   - name: another-schedule-ignored
     event:

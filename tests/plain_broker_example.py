@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The example broker without the records lifecycle: ``examples/broker`` as it is, less the
-records lanes, their actions and the ``requires`` marks.  For the tests of everything else."""
+records lanes, their actions, the grants' ceilings and the ``requires`` marks.  For the tests of everything else."""
 
 from __future__ import annotations
 
@@ -14,11 +14,21 @@ from pathlib import Path
 from homelabnext.codemode.cli import main as codemode_main
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "broker"
-_ACTIONS = "task.file|hold.place|finding.file|deconfliction.register|recall.ack"
+_ACTIONS = "|".join(
+    (
+        *("task.file", "task.update", "task.close", "hold.place", "hold.release", "finding.file"),
+        *("deconfliction.register", "deconfliction.close", "deconfliction.match"),
+        *("records.read", "records.list", "recall.ack", "recall.status"),
+    )
+)
 
 
 def _plain(text: str) -> str:
     text = re.sub(r"(?ms)^  # the records tree \(ADR-0044\).*?(?=^# risk:)", "", text)
+    text = re.sub(
+        r"(?m)^ +# (?:the reads of the records|the highest label of a record).*\n", "", text
+    )
+    text = re.sub(r"(?m)^ +tlp_ceiling: .*\n", "", text)
     text = re.sub(rf"(?m)^  - \{{action: (?:{_ACTIONS}),.*\n     risk:.*\n", "", text)
     text = re.sub(r"(?m)^ +requires: \{approved_record: true\},\n", "", text)
     return re.sub(rf"(?:{_ACTIONS}),\s+", "", text)

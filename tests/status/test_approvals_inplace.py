@@ -412,7 +412,8 @@ def test_approve_with_changes_through_a_real_broker_socket(
             assert detail["modified"] is True and detail["approved_text"] == EDITED
             html = request(base, "/approvals", headers=who)[2].decode()
             assert "Approved with changes by <b>sso:operator-one</b>" in html
-            assert "<form" not in _strip_script(html)
+            # the example manifest keeps records: their forms stand below, the request has none
+            assert "<form" not in _strip_script(html).split('id="records"')[0]
         finally:
             srv.shutdown()
             srv.server_close()
