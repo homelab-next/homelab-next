@@ -27,6 +27,7 @@ from homelabnext._cliargs import iso_when
 from homelabnext.lake.errors import LakeError
 
 from . import build, store, words
+from .notices import read_notices
 from .settings import BriefSettings, SettingsError, load_settings
 from .sources import SourceError, read_alerts, read_fired, read_senders, windows
 
@@ -59,7 +60,7 @@ def window_end(now: datetime, hour: int, day: date | None = None) -> datetime:
 def make_document(
     lake: Any, settings: BriefSettings, end: datetime, generated_at: datetime
 ) -> dict[str, Any]:
-    """Each source is read on its own: a failed one fails its section only."""
+    """Each source is read on its own: a failed one fails its section, or its notice, only."""
     space = f"{settings.lake['catalog']}.{settings.lake.get('namespace', 'soc')}"
     spans = windows(end)
     sections: dict[str, Any] = {}
@@ -81,7 +82,11 @@ def make_document(
     except (SourceError, LakeError) as exc:
         sections["blind_spots"] = build.failed(str(exc))
     return build.document(
-        end=end, generated_at=generated_at, release=__version__, sections=sections
+        end=end,
+        generated_at=generated_at,
+        release=__version__,
+        sections=sections,
+        notices=read_notices(settings.notices),
     )
 
 

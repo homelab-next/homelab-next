@@ -2,4 +2,7 @@
 # Managed by homelabnext (module daily-brief, role daily_brief); local changes are overwritten.
 # No secret is in this file: the credential is an owner-only file beside it.
 {% set doc = daily_brief_settings | combine({'lake': {'ca_file': daily_brief_lake_ca_file}} if daily_brief_lake_ca_file != '' else {}, recursive=True) -%}
+{% if daily_brief_notices_url != '' and daily_brief_notices | length > 0 -%}
+{% set doc = doc | combine({'notices': {'url': daily_brief_notices_url, 'items': daily_brief_notices}}) -%}
+{% endif -%}
 {{ doc | to_nice_yaml(indent=2) }}

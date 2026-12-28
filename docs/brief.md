@@ -1,6 +1,6 @@
 ---
 summary: The daily brief a job writes from the lake, what each section reads, how a rule is read as new or chronic, and how an empty or stale source is named.
-summary_of: outline:sha256:78573f814c0577e8
+summary_of: outline:sha256:6679a5d201699f2d
 ---
 # Daily brief
 
@@ -47,6 +47,24 @@ time, host and title (at most 500 characters, a longer one ending in "…", cont
 removed). They are read with one more statement, for the rules that have a card; if that one fails
 or runs out of time the cards stay, and an opened card says why its alerts could not be read. If the alerts of all cards would add more than
 about 500 kB to the file, the oldest are left out and counted as not shown.
+
+## Notices
+
+Small things to hear once a day, never on the phone. Optional:
+
+```yaml
+notices:
+  url: http://metrics.example.com
+  items:            # at most 8
+    - {name: missing-episodes, query: 'episode_missing_days > 7', label: episode,
+       text: TV episodes still missing after a week}
+```
+
+Each item is one instant query (`GET /api/v1/query`, 10 s, at most 1 MiB, no redirect, no proxy).
+Each result's `label` value is one name. "Needs you" gets one line: the `text`, a colon and the
+names, at most 20 and then "and N more"; episodes of one show are written `Example Show S01E01,
+S01E02`. No result, no line. A service that does not answer, or answers with an error or a partial
+answer, gives "`text`: could not be read."; the rest of the brief stands and the run does not fail.
 
 ## Who wrote it
 
