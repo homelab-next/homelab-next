@@ -17,6 +17,11 @@ trivy_intake_script: /usr/local/libexec/homelabnext/trivy-intake-send
 trivy_delta_script: "{{ trivy_script | dirname }}/trivy-sbom-delta"
 # Fixed, not a setting: where the running kernel's check is installed (the service's ExecStartPost= names it).
 trivy_kernel_script: "{{ trivy_script | dirname }}/trivy-running-kernel"
+# Fixed and derived, for the pinned images' weekly scan: its script, its reports and the list it reads.
+trivy_pinned_script: "{{ trivy_script | dirname }}/trivy-scan-pinned"
+trivy_pinned_state_dir: "{{ trivy_state_dir }}/pinned"
+trivy_pinned_list: "{{ trivy_pinned_refs_file if trivy_pinned_refs_file != '' else trivy_state_dir ~ '/pinned-images.list' }}"
+trivy_pinned_on: "{{ trivy_pinned_refs | length > 0 or trivy_pinned_refs_file != '' }}"
 # Fixed, not a setting: where the shared last-run writer (role last_run) is installed (the
 # service's ExecStartPre= and ExecStopPost= name it).
 trivy_last_run_writer: /usr/local/libexec/homelabnext/hnx-last-run

@@ -135,10 +135,11 @@ def failed_names(state: Path) -> list[str]:
     return [x.strip() for x in lines if x.strip()]
 
 
-def snapshot(state: Path, host: str) -> dict[str, Any]:
+def snapshot(state: Path, host: str, images_only: bool = False) -> dict[str, Any]:
     """What the scan covered, as one snapshot, with ``not_scanned`` naming what it did not (an image
     that failed, a report that cannot be read, ``rootfs``).  Only a scan that left no ``last-run`` is
-    :class:`Skip`: it did not finish, there is nothing to say."""
+    :class:`Skip`: it did not finish, there is nothing to say.  ``images_only``: the scan of pinned
+    images, which has no root filesystem and no kernel, so neither is missing from it."""
     last_run = state / "last-run"
     try:
         last_run.read_text(encoding="utf-8")
@@ -151,14 +152,14 @@ def snapshot(state: Path, host: str) -> dict[str, Any]:
     scanned = (
         finished  # when rootfs failed, its report on disk is an older run's: not read, not dated
     )
-    if "rootfs" not in not_scanned:
+    if not images_only and "rootfs" not in not_scanned:
         try:
             findings = findings_of(load(rootfs), "")
             scanned = rootfs.stat().st_mtime
         except (Skip, OSError):
             not_scanned.append("rootfs")
-    kernel, of_kernel, reason = kernel_findings(state, finished)
-    if not kernel:
+    kernel, of_kernel, reason = ("", [], "") if images_only else kernel_findings(state, finished)
+    if not kernel and not images_only:
         not_scanned.append(f"running-kernel: {reason}"[:300])
     # first: an unsigned kernel is in both reports, the receiver keeps the first, and this title may say more
     findings = of_kernel + findings
@@ -222,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", type=Path, default=Path("/etc/homelabnext/trivy-intake.conf"))
     ap.add_argument("--state", type=Path, default=Path("/var/lib/homelabnext/trivy"))
     ap.add_argument("--host", default="")
+    ap.add_argument("--images-only", action="store_true")
     ap.add_argument("--timeout", type=int, default=60)
     try:
         args = ap.parse_args(argv)
@@ -231,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         if not conf.get("url") or not conf.get("key"):
             raise Skip("the configuration file needs url= and key=")
         host = args.host or conf.get("host") or socket.gethostname().split(".")[0]
-        doc = snapshot(args.state, host)
+        doc = snapshot(args.state, host, args.images_only)
         answer = post(conf["url"], conf["key"], doc, args.timeout)
         print(f"trivy-intake-send: sent {len(doc['findings'])} findings of {host}: {answer}")
     except Skip as exc:

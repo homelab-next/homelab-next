@@ -2633,6 +2633,7 @@
         "timer:suricata/hnx-suricata-rules",
         "timer:thermal_guard/hnx-thermal-guard",
         "timer:trino/lake-maintenance",
+        "timer:trivy/pinned-images",
         "timer:trivy/scan",
         "timer:vector/hnx-vector-liveness",
         "timer:velociraptor_server/cycle",
@@ -4384,6 +4385,26 @@
       "status": "active",
       "trigger": [
         "timer:trivy/scan",
+        "role:trivy"
+      ]
+    },
+    {
+      "exit": {
+        "0": "the run finished and last-run holds its status (the service fails the job when that is not 0)",
+        "1": "the list cannot be read, or last-run could not be written"
+      },
+      "id": "trivy-scan-pinned",
+      "inputs": "the list of image references (one per line, by digest) and the role's rendered settings (baked into this file)",
+      "installs_to": "/usr/local/libexec/homelabnext/trivy-scan-pinned",
+      "kind": "job",
+      "language": "shell",
+      "outputs": "one report per image, images/failed and last-run (exit status) under the role's state directory, pinned/",
+      "owner": "platform",
+      "path": "ansible/roles/trivy/templates/pinned-images.sh.j2",
+      "purpose": "Read each pinned image that no scan of running containers sees straight from its registry with Trivy, one at a time within a total time limit, and name every one that could not be read.",
+      "status": "active",
+      "trigger": [
+        "timer:trivy/pinned-images",
         "role:trivy"
       ]
     },
