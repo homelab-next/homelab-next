@@ -199,6 +199,10 @@ lab_table_namespaces:
 - namespace: scratch
   why: ad hoc analysis tables, dropped by hand
 lake_catalog: lake
+export_destinations:
+- path: /srv/exports
+  ceiling: red
+  why: the encrypted volume exports are fetched to
 tlp_readers:
 - reader: module:external-collector
   ceiling: red

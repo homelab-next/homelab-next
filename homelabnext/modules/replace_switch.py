@@ -380,8 +380,8 @@ def window_end(r: Replacement, args: argparse.Namespace, row: Doc, on: str) -> t
 
 
 def trees(
-    args: argparse.Namespace, files: Files, flag: str, items: list[Item], since: int,
-    what: str,
+    r: Replacement, args: argparse.Namespace, files: Files, flag: str, items: list[Item],
+    since: int, what: str,
 ) -> dict[str, dict[str, Doc]]:  # fmt: skip
     """``--<flag> DATASET=DIR`` read: dataset -> file path -> its manifest line.  Every file
     must be newer than ``since``."""
@@ -389,6 +389,7 @@ def trees(
     kept = dict(files.state.get(flag, {}))
     given = replace_migrate._given(getattr(args, flag.replace("-", "_")), f"--{flag}", keys)
     kept.update({k: str(p) for k, p in given.items()})
+    replace_migrate.may_hold(r, f"--{flag}", kept, to_wrote=flag.endswith("-back"))
     files.state[flag] = kept
     files.save()
     if missing := sorted(keys - set(kept)):
@@ -477,8 +478,8 @@ def _delta(
     play(r, args, files, run, "delta", r.frm, "export", "export",
          _targets(r, items, True, hnx_since=mark))  # fmt: skip
     play(r, args, files, run, "final", r.frm, "export", "export", _targets(r, items, True))
-    delta = trees(args, files, "delta", items, since, f"{r.frm}'s writes since {mark}")
-    final = trees(args, files, "final", items, since, f"all of {r.frm}'s data, now stopped,")
+    delta = trees(r, args, files, "delta", items, since, f"{r.frm}'s writes since {mark}")
+    final = trees(r, args, files, "final", items, since, f"all of {r.frm}'s data, now stopped,")
     exports = files.state["exports"]
     first = {
         k: {
@@ -503,7 +504,7 @@ def _delta(
     _, imported = marker(files, "delta-imported", now)
     play(r, args, files, run, "delta-reexport", r.to, "export", "export",
          _targets(r, items, False))  # fmt: skip
-    got = trees(args, files, "final-reexport", items, imported, f"{r.to}'s data after the delta")
+    got = trees(r, args, files, "final-reexport", items, imported, f"{r.to}'s data after the delta")
     for key in got:
         replace_migrate._not_the_export(
             key, Path(files.state["final-reexport"][key]),
@@ -537,6 +538,7 @@ def switch(
             both = change.site_on and change.services_on
             merged = ld.parse_yaml(ld._decoded(r.trusted(site_path(args))))
             if stateful(r) and not (both and selects(merged, r.pairs, r.to)):
+                need_rollback_destinations(r, files)
                 stop(r, args, files, run, now)
                 moved = "start_empty" not in files.doc and datasets(r)[0]
                 if moved and "final-reexport" not in files.state:
@@ -572,6 +574,7 @@ def switch(
         need_since(r.frm, role_path(r, r.frm, slot, "export", "export")[1])
         role_path(r, r.to, slot, "import", "adopt")
     if held:
+        need_rollback_destinations(r, files)
         stop(r, args, files, run, now)
     cut, _ = marker(files, "stopped", now)
     holds = _delta(r, args, files, run, now, items) if items else None
@@ -697,6 +700,18 @@ def merges(r: Replacement) -> str:
     return ""
 
 
+def need_rollback_destinations(r: Replacement, files: Files) -> None:
+    """Stop, before writes are stopped, when a merge rollback would find no directory for its
+    trees: it is better learnt now than during the outage.  The forward trees are the export's,
+    which :func:`replace_migrate.decide` has judged."""
+    if "start_empty" in files.doc or not stateful(r) or merges(r):
+        return
+    wanted = replace_migrate.labels_of(r, datasets(r)[0], to_wrote=True)
+    how = replace_migrate.DECLARE
+    said = "a merge rollback would take such trees, and nothing was stopped"
+    remove.need_destinations(r.destinations() if wanted else [], wanted, how, said)
+
+
 def _merge_back(
     r: Replacement, args: argparse.Namespace, files: Files, run: remove.Runner, now: dt.datetime,
     items: list[Item],
@@ -709,8 +724,8 @@ def _merge_back(
     play(r, args, files, run, "back-delta", r.to, "export", "export",
          _targets(r, items, True, hnx_since=cut))  # fmt: skip
     play(r, args, files, run, "back-final", r.to, "export", "export", _targets(r, items, True))
-    delta = trees(args, files, "delta-back", items, since, f"{r.to}'s writes since {cut}")
-    final = trees(args, files, "final-back", items, since, f"all of {r.to}'s data, now stopped,")
+    delta = trees(r, args, files, "delta-back", items, since, f"{r.to}'s writes since {cut}")
+    final = trees(r, args, files, "final-back", items, since, f"all of {r.to}'s data, now stopped,")
     held = files.state.get("final", {})
     if set(held) != {k for k, _, _ in items}:
         raise Stop("the trees of the switch are not saved: what FROM held cannot be compared")
@@ -737,7 +752,7 @@ def _merge_back(
     _, imported = marker(files, "rollback-imported", now)
     play(r, args, files, run, "back-reexport", r.frm, "export", "export",
          _targets(r, items, True))  # fmt: skip
-    got = trees(args, files, "reexport-back", items, imported, f"{r.frm}'s data after the merge")
+    got = trees(r, args, files, "reexport-back", items, imported, f"{r.frm}'s data after the merge")
     if off := _differ(want, got):
         files.state.pop("reexport-back", None)
         files.save()
@@ -776,6 +791,9 @@ def rollback(
         for slot, _ in held:
             role_path(r, r.to, slot, "export", "stop_writes")
             role_path(r, r.frm, slot, "export", "resume_writes")
+    lost = done and files.doc["rollback"]["writes"] == "lost"
+    if held and args.accept_loss is None and not lost:
+        need_rollback_destinations(r, files)
     if done and held:  # half written: TO is stopped again before it is finished
         stop(r, args, files, run, now, "rollback-")
         if files.doc["rollback"]["writes"] == "merged" and "reexport-back" not in files.state:

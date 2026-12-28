@@ -29,6 +29,9 @@ the module, or while a selected module requires a slot that only this one served
    copy: `--export DATASET=PATH` (a file or directory readable here). The record keeps each path,
    size and sha256, and checks them again before the remove playbook runs: a copy that is gone or
    changed stops the removal, and only a new record takes a new copy. A manifest with `export_first: false` says why instead (`discard_reason`).
+   A copy is taken only from a place that may hold it: see [Where an export may be kept](tlp.md#where-an-export-may-be-kept).
+   With no such place listed, no export hook runs. A destination listed after the removal began is
+   read with `--destinations-base REV`, a commit that follows `--base`; the record stays.
 2. **Remove playbook** (`lifecycle.remove`), through `ansible-playbook`. A play with no host in
    the inventory stops the removal, because Ansible would report success for it. A failed or missing
    `ansible-playbook` shows its exit code and last output lines.

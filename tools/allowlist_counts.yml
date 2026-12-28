@@ -46,6 +46,6 @@ digests:
   tls-verify-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   workstation-refs-allow: sha256:388154541b15647ec1ee61f7577d16de8239ee71335d36f7e1e4a1b79a1473fb
   yaml-loader-allow: sha256:d138c81cae38ab78b22bcf12b40bf13e1b80bbb0ec8f51e5571b6acfcd158894
-  codeql-baseline: sha256:a5d1d436ffebba7bd10168043bd8bef96bedc1c8db82c34d075f0d3110851dcb
+  codeql-baseline: sha256:3440d74734d3be891a08fdfdcfc38ca2fb084c9c07dda6a88cac549382dfbe7f
   in-house-waivers: sha256:bbd7e138e6d64fb02a9be00c98f3dfe613cb8858845b9b319b30f26dec80b4e4
   in-house-ledger: sha256:298d483b305cc92175fbaf897c69b7ffa843aa166f3fba224b74cf008f28e1d3

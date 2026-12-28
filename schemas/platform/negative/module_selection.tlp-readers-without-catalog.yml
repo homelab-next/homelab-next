@@ -211,6 +211,10 @@ lab_table_namespaces:
   why: the lab's own long-term copies of retired tables
 - namespace: scratch
   why: ad hoc analysis tables, dropped by hand
+export_destinations:
+- path: /srv/exports
+  ceiling: red
+  why: the encrypted volume exports are fetched to
 tlp_readers:
 - reader: module:external-collector
   ceiling: red

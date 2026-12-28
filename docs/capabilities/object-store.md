@@ -357,7 +357,7 @@ Each is a deliberately broken fake (`hnx conform run object-store --target broke
 An `object-store` adapter for S3-compatible servers (written against Garage v1.0), stdlib only.
 
 - Target file: [`compose/lab-in-a-box/targets/object-store.yml`](../../compose/lab-in-a-box/targets/object-store.yml) (target `lab-in-a-box`)
-- Factory: `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False) -> S3ObjectStore`
+- Factory: `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None) -> S3ObjectStore`
 - Config in the target: `{domain: example.internal, bucket_prefix: auto}`
 - Features declared: `metadata`
 
@@ -413,6 +413,9 @@ over 5 GiB (one PUT), over 100,000 files or 64 GiB in all, a key over 1024 bytes
 a bucket name this adapter could not write back (metadata names: `a-z 0-9 _ . -`).  A store in use is not frozen: what changes during an export may or may not
 be in it.  An import is not atomic: one a server error stops is finished by running it again.
 
+An export also needs `export_ceiling`, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only `red` lets one through.
+
 Garage specifics the lab relies on: the region is the server's `s3_region` (`LAB_S3_REGION`),
 and the key must hold the `createBucket` permission for the suite's `create_bucket` calls
 (`compose/lab-in-a-box/fakes/lab_init.py` grants it).  Logical bucket names get a per-run prefix
@@ -459,7 +462,7 @@ Depended on by: [lake-catalog](../systems/lake-catalog.md) ([[systems/lake-catal
    def make(**config) -> ObjectStore: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.s3:make_object_store` is `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False) -> S3ObjectStore`.
+   The factory this repository ships: `homelabnext.conform.adapters.s3:make_object_store` is `make_object_store(*, domain: str | None=None, resolver: Any=None, bucket_prefix: str='auto', access_key_env: str='LAB_S3_ACCESS_KEY', secret_key_env: str='LAB_S3_SECRET_KEY', region_env: str='LAB_S3_REGION', allow_plaintext: bool=False, portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None) -> S3ObjectStore`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
@@ -474,7 +477,7 @@ Depended on by: [lake-catalog](../systems/lake-catalog.md) ([[systems/lake-catal
        - portable
    ```
 
-   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved. The product adapters also refuse to export without `export_ceiling: red` in the target.
 
 4. **Prove it:**
 

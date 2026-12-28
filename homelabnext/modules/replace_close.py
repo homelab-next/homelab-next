@@ -16,7 +16,7 @@ import datetime as dt
 from typing import Any
 
 from homelabnext.modules import loader as ld
-from homelabnext.modules import remove, replace_switch
+from homelabnext.modules import remove, replace_migrate, replace_switch
 from homelabnext.modules import swap as ms
 from homelabnext.modules import swap_evidence as se
 from homelabnext.modules.remove_lists import Stop
@@ -62,6 +62,7 @@ def removal_args(r: Replacement, args: argparse.Namespace, files: Files) -> argp
         raise Stop(f"the record's switch.base does not select {r.frm}: the record was edited")
     services = args.services or (args.overlay and args.overlay / "lab" / "services.yml")
     argv = {
+        "destinations_base": r.sha, "declare_how": replace_migrate.DECLARE,
         "module": r.frm, "run": True, "root": args.root, "overlay": args.overlay,
         "examples": args.examples, "site": args.site, "services": services, "base": sha,
         "ci_base": False, "record": files.beside("remove.json"), "inventory": args.inventory,

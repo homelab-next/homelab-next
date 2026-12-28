@@ -29,6 +29,7 @@ FMT = "object-tree"
 
 def _store(server, prefix="t-", **kw):
     kw.setdefault("portable", True)
+    kw.setdefault("export_ceiling", "red")  # a contract shows no labels: exports are red
     return S3ObjectStore(
         server.url,
         credentials=lambda: (ACCESS, SECRET),
@@ -383,3 +384,25 @@ def test_export_and_import_hold_metadata_to_one_rule(server, tmp_path):
     server.buckets["t-one"]["k"] = (b"v", {"x-amz-meta-a!b": "svc"})
     with pytest.raises(ObjectStoreError, match="'one' 'k': its metadata"):
         _exported(store, tmp_path, "again")
+
+
+@pytest.mark.parametrize("ceiling", [None, "clear", "amber+strict", "everything"])
+def test_an_export_to_a_destination_that_may_not_hold_it_reads_nothing(server, tmp_path, ceiling):
+    store = _store(server, export_ceiling=ceiling)
+    _seed(store)
+    calls = []
+    store.buckets = lambda: calls.append("buckets")
+    with pytest.raises(ValueError, match="destination may not hold it"):
+        _exported(store, tmp_path)
+    assert calls == [] and list((tmp_path / "out").iterdir()) == []
+
+
+def test_the_target_factory_passes_the_export_ceiling_on(server, monkeypatch):
+    for name in ("KEY_ID", "ACCESS_KEY", "SECRET_KEY"):
+        monkeypatch.setenv(f"LAB_S3_{name}", "x")
+    monkeypatch.setenv("LAB_S3_REGION", "r")
+    monkeypatch.setenv("HNX_ENDPOINT_OBJECT_STORE", server.url)
+    made = make_object_store(
+        domain="example.internal", portable=True, bucket_prefix="", export_ceiling="amber"
+    )
+    assert made.export_ceiling == "amber"

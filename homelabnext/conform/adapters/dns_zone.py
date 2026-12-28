@@ -34,6 +34,9 @@ not hold.**  On a zone that is not ``disposable`` it is refused before the first
 how many and the first of them, unless ``allow_removal`` is set.  An export that finds no record
 is refused unless ``allow_empty_export`` is set.
 
+An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only ``red`` lets one through.
+
 Not carried, and left as they are by an import: records of other types (SOA, NS, MX,
 SRV, DNSSEC and the rest) and disabled records; ``index.json`` counts them.  Not carried either:
 comments, record expiry, zone options and access rules.  An import changes only the records that
@@ -126,6 +129,7 @@ class ApiZone:
         disposable: bool = False,
         allow_removal: bool = False,
         allow_empty_export: bool = False,
+        export_ceiling: str | None = None,
     ):
         if not base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be an http(s) URL supplied by the caller")
@@ -138,7 +142,7 @@ class ApiZone:
         self.max_bytes = max_bytes
         self._token: str | None = None
         self._created = False
-        guards(self, disposable, allow_removal, allow_empty_export)
+        guards(self, disposable, allow_removal, allow_empty_export, export_ceiling)
         self._portable = portable is True
         if self._portable:
             self.features = frozenset({"portable"})
@@ -430,6 +434,7 @@ def make(
     disposable: bool = False,
     allow_removal: bool = False,
     allow_empty_export: bool = False,
+    export_ceiling: str | None = None,
     user: str = "admin",
     password_env: str,
     zone: str = "svc.example.internal",
@@ -453,4 +458,5 @@ def make(
         disposable=disposable,
         allow_removal=allow_removal,
         allow_empty_export=allow_empty_export,
+        export_ceiling=export_ceiling,
     )

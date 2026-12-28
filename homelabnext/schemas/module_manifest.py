@@ -1725,6 +1725,27 @@ def module_selection_schema() -> dict[str, Any]:
         "Mounts and volumes the hosts report that no module declares and the lab keeps "
         "(ADR-0040 plan step 4): the check does not report them.",
     )
+    export_destinations = arr(
+        obj(
+            {
+                "path": pat(
+                    "/.*",
+                    "An absolute directory on the machine that runs hnx modules replace and "
+                    "remove; what lies beneath it is the same destination.",
+                    1024,
+                ),
+                "ceiling": {
+                    "enum": list(LABELS),
+                    "description": "The most restrictive TLP label an export kept there may carry.",
+                },
+                "why": text(200, "What this place is and why it may hold such a copy."),
+            },
+            ["path", "ceiling", "why"],
+        ),
+        "Where an export may be kept, with each place's TLP ceiling (ADR-0040 decision 6, "
+        "ADR-0033). hnx modules replace and remove read it from the committed base and take no "
+        "export from a directory that is not listed: a place with no declared ceiling holds none.",
+    )
     tlp_readers = arr(
         obj(
             {
@@ -1855,6 +1876,7 @@ def module_selection_schema() -> dict[str, Any]:
             "scope": scope,
             "lab_table_namespaces": lab_namespaces,
             "lab_volumes": lab_volumes,
+            "export_destinations": export_destinations,
             "tlp_readers": tlp_readers,
             "lake_catalog": pat(
                 "[a-z][a-z0-9_]{0,62}",
