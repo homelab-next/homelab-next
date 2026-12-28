@@ -389,6 +389,8 @@ publishing: publishing_gate_lane_sources [{lane, dir}] -> gated, STAGED ONLY und
   item), or fix or drop the unusable item in the lane's `publishable/` (a refusal); the next run of that job no
   longer reports it, and health passes. With `cti_pipeline_manage_accounts: false` the per-lane groups must
   already exist (the role asserts it instead of chowning to a missing group).
+* **One at a time.** Jobs of a lane that end together hand off one after the other (a lock on the lane root),
+  so the second finds the first one's items in place and leaves them alone.
 * **A stop during the handoff.** While a step runs, a stop (`systemctl stop`, the time budget) is orderly:
   the step gets SIGTERM and up to 60 seconds, and the run record says `exit` 143. During the handoff no step
   runs, and systemd does not wait for the first process of a view of its own: the job is ended at once and
