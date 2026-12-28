@@ -21,7 +21,10 @@ principal:
 # definition declares (EXECVE, ... ); the script compares it with the running server's.
 artifacts:
   - name: Linux.Sys.Crontab
-    sources: [CronTabs]
+    # CronScripts: the files under /etc/cron.hourly, .daily, .weekly and .monthly, which nothing
+    # else here reads (their first 10,000 bytes).  The artifact's third source, Uploaded, stays out:
+    # it only names the files a collection uploaded.
+    sources: [CronTabs, CronScripts]
     required_permissions: []
     category: cron
     purpose: Cron entries per user, for the persistence baseline.

@@ -21,6 +21,8 @@ SINCE = "2026-01-01 00:00:00.000000 UTC"
 #: the query's answer: change, client, the command or key line, the hunt and the one compared with
 EXPECTED = [
     ("first-hunt", "C.5", "", "H.3", ""),
+    ("first-look", "C.1", "CronScripts x1", "H.3", ""),
+    ("first-look", "C.5", "CronTabs x1", "H.3", ""),
     ("gone", "C.1", "old", "H.3", "H.2"),
     ("gone", "C.1", "ssh-ed25519 AAAA moved-file", "H.3", "H.2"),
     ("machine-missing", "C.2", "", "H.2", ""),
@@ -36,6 +38,30 @@ EXPECTED = [
 EXPECTED_EMPTY = [
     ("machine-missing", f"C.{n}", "", hunt, "")
     for n, hunt in ((1, "H.3"), (2, "H.2"), (3, "H.1"), (4, "H.3"), (5, "H.3"))
+]
+#: a source the hunts before the last did not read: its rows are no finding
+ADDED = "CronScripts"
+#: the second set, one source for each way of reading: change, client, the command (a first look:
+#: the source and its number of rows), the hunt and the one compared with
+EXPECTED_SEEN = [
+    ("first-hunt", "C.3", "", "H.3", ""),
+    ("first-look", "C.1", "Fresh x2", "H.3", ""),
+    ("first-look", "C.1", "Never x2", "H.3", ""),
+    ("first-look", "C.3", "Planted x1", "H.3", ""),
+    ("gone", "C.1", "m1", "H.3", "H.1"),
+    ("gone", "C.1", "t2", "H.3", "H.2b"),
+    ("machine-missing", "C.4", "", "H.1", ""),
+    ("new", "C.1", "c", "H.3", "H.2b"),
+    ("new", "C.1", "planted", "H.3", "H.2b"),
+    ("new", "C.1", "s2", "H.3", "H.2b"),
+    ("new", "C.1", "swallowed", "H.3", "H.1"),
+    ("new", "C.1", "t1", "H.3", "H.2b"),
+    ("new", "C.2", "x", "H.3", "H.1"),
+]
+#: and with a newer hunt that holds no rows
+EXPECTED_SEEN_EMPTY = [
+    ("machine-missing", f"C.{n}", "", hunt, "")
+    for n, hunt in ((1, "H.3"), (2, "H.3"), (3, "H.3"), (4, "H.1"))
 ]
 #: a key made of nothing: the sample's rows hold no secret
 KEY = bytes(32)
@@ -69,7 +95,8 @@ def files() -> dict[str, list[dict]]:
     # the mtime changed, two key lines changed places, one went to another file
     three = [*cron(3, "C.1", "kept", "added", mtime="b"), *keys(3, a, "second", "first", "added"),
              *keys(3, b, "moved-file"), *cron(3, "C.4", "kept", "more"),
-             *cron(3, "C.5", "kept")]  # fmt: skip
+             *cron(3, "C.5", "kept"),
+             *lines(3, "C.1", ADDED, {"OSPath": "/etc/cron.daily/old", "Content": "x"})]  # fmt: skip
     return {"H.1": one, "H.2": two, "H.3": three}
 
 
@@ -79,24 +106,63 @@ def half_sent() -> list[dict]:
     return SENDER.rows_of("H.4", data, lambda: KEY)[0]
 
 
-def empty_hunt(day: int, hour: int = 0) -> dict:
+def empty_hunt(day: int, hour: int = 0) -> list[dict]:
     """The one row of a hunt that read nothing."""
     at = datetime(2026, 3, day, hour, tzinfo=UTC)
-    return SENDER.sent_row(f"H.empty{day}", at, at)
+    return SENDER.sent_rows(f"H.empty{day}", at, at, [])
 
 
 def rows(newest_is_empty: bool = False) -> list[dict]:
     """The table's rows, made by the sender from those files, the half-sent ones, and a hunt with
     no rows: between the second and the third, or newer than all."""
     out = []
+    read = {f"Linux.Example/{x['source']}" for found in files().values() for x in found}
+    read.discard(f"Linux.Example/{ADDED}")
     for hunt, found in files().items():
         data = "".join(json.dumps(x) + "\n" for x in found).encode()
         made, bad = SENDER.rows_of(hunt, data, lambda: KEY)
         assert not bad
         at = max(r["time"] for r in made)
-        out += [*made, SENDER.sent_row(hunt, at, at)]
+        # only the last hunt read the source that was added to the catalogue
+        parts = read | ({f"Linux.Example/{ADDED}"} if hunt == "H.3" else set())
+        out += [*made, *SENDER.sent_rows(hunt, at, at, parts)]
     empty = empty_hunt(5) if newest_is_empty else empty_hunt(2, 12)
-    return [*out, empty, *half_sent()]
+    return [*out, *empty, *half_sent()]
+
+
+def seen_rows(newest_is_empty: bool = False) -> list[dict]:
+    """Four hunts, H.2 and H.2b at one time.  Per hunt: the sources read fully (``""`` is the
+    artifact's own, without a source name) and, per client and source, the commands of its rows."""
+    every = ("Planted", "Before", "Newest", "Middle", "Tie", "")
+    hunts = {
+        "H.1": (1, every, {
+            ("C.1", "Before"): ["a"], ("C.1", "Middle"): ["m1", "m2"],
+            ("C.2", "Planted"): ["kept"], ("C.4", "Planted"): ["kept"]}),
+        "H.2": (2, ("Planted", "Newest", "Tie", ""), {("C.1", "Tie"): ["t1"]}),
+        # rows of sources it did not read fully: Before, Never
+        "H.2b": (2, ("Planted", "Newest", "Tie", ""), {
+            ("C.1", "Before"): ["a", "swallowed"], ("C.1", "Never"): ["n1"],
+            ("C.1", "Newest"): ["a", "b"], ("C.1", "Tie"): ["t2"], ("C.1", ""): ["s1"]}),
+        "H.3": (3, ("Planted", "Before", "Middle", "Tie", "", "Fresh"), {
+            ("C.1", "Planted"): ["planted"], ("C.1", "Before"): ["a", "swallowed"],
+            ("C.1", "Newest"): ["a", "c"], ("C.1", "Middle"): ["m2"], ("C.1", "Tie"): ["t1"],
+            ("C.1", ""): ["s1", "s2"], ("C.1", "Fresh"): ["f1", "f2"],
+            ("C.1", "Never"): ["n1", "n2"], ("C.2", "Planted"): ["kept", "x"],
+            ("C.3", "Planted"): ["kept"]}),
+    }  # fmt: skip
+    out = []
+    for hunt, (day, read, found) in hunts.items():
+        data = "".join(
+            json.dumps(x) + "\n"
+            for (client, source), commands in found.items()
+            for x in lines(day, client, source, *({"Command": c} for c in commands))
+        ).replace(f'"hunt_id": "H.{day}"', f'"hunt_id": "{hunt}"')
+        made, bad = SENDER.rows_of(hunt, data.encode(), lambda: KEY)
+        assert not bad
+        at = max(r["time"] for r in made)
+        parts = [f"Linux.Example/{x}" if x else "Linux.Example" for x in read]
+        out += [*made, *SENDER.sent_rows(hunt, at, at, parts)]
+    return [*out, *(empty_hunt(5) if newest_is_empty else [])]
 
 
 def answer(found: list[dict]) -> list[tuple]:
@@ -105,6 +171,8 @@ def answer(found: list[dict]) -> list[tuple]:
     for r in found:
         data = json.loads(r["data"] or "{}")
         what = data.get("Command") or data.get("Line") or ""
+        if r["change"] == "first-look":
+            what = f"{r['source'] or r['artifact']} x{r['n_rows']}"
         out.append((r["change"], r["client_id"], what, r["hunt_id"], r["compared_with"]))
     return sorted(out)
 
@@ -117,37 +185,36 @@ def _time(value) -> str:
     return f"TIMESTAMP '{value:%Y-%m-%d %H:%M:%S}.000000 UTC'"
 
 
-def statement(newest_is_empty: bool = False) -> str:
+def statement(table_rows: list[dict]) -> str:
     """The query with the table's place taken by a ``VALUES`` list of the rows."""
     columns = ("client_id", "time", "hunt_id", "hostname", "artifact", "source", "item", "path",
                "data")  # fmt: skip
     values = ",\n".join(
         "(" + ", ".join(_time(r[c]) if c == "time" else _text(r[c]) for c in columns) + ")"
-        for r in rows(newest_is_empty)
+        for r in table_rows
     )
     body = "\n".join(x for x in QUERY.splitlines() if not x.startswith("--"))
-    assert body.startswith("WITH sent AS (") and body.count(":since") == 2
+    assert body.startswith("WITH sent AS (") and body.count(":since") == 3
     table = f"WITH hunts ({', '.join(columns)}) AS (\nVALUES\n{values}\n),\n"
     return table + body.removeprefix("WITH ").replace(":since", f"TIMESTAMP '{SINCE}'") + "\n"
 
 
 def main(folder: str) -> None:
-    out = Path(folder)
-    (out / "query.sql").write_text(statement(), encoding="utf-8")
-    (out / "query-empty.sql").write_text(statement(True), encoding="utf-8")
-    head = ("change", "client_id", "command or key line", "hunt_id", "compared_with")
-
-    def table(expected):
-        return "".join("\t".join(r) + "\n" for r in (head, *expected))
-
-    note = (f"# query.sql: {len(EXPECTED)} rows, in any order.  The engine also returns hostname "
-            "(host-N for C.N), artifact, source, path, data (JSON holding the command or line) and "
-            "last_seen (for machine-missing: C.2 2026-03-02, C.3 2026-03-01).\n")  # fmt: skip
-    empty = f"\n# query-empty.sql: {len(EXPECTED_EMPTY)} rows, in any order.\n"
-    (out / "expected.txt").write_text(
-        note + table(EXPECTED) + empty + table(EXPECTED_EMPTY), encoding="utf-8"
-    )
-    print(f"{len(rows())} rows, statement of {len(statement())} characters")
+    """Writes each statement with its expected rows as comment lines above it."""
+    head = ("change", "client_id", "command (first-look: source x rows)", "hunt_id",
+            "compared_with")  # fmt: skip
+    for name, made, expected in (
+        ("query.sql", rows(), EXPECTED),
+        ("query-empty.sql", rows(True), EXPECTED_EMPTY),
+        ("query-seen.sql", seen_rows(), EXPECTED_SEEN),
+        ("query-seen-empty.sql", seen_rows(True), EXPECTED_SEEN_EMPTY),
+    ):
+        note = [f"{len(expected)} rows, in any order; also returned: hostname, artifact, source, "
+                "path, data, last_seen, n_rows"]  # fmt: skip
+        note += [" | ".join(r) for r in (head, *expected)]
+        text = "".join(f"-- {x}\n" for x in note) + statement(made)
+        (Path(folder) / name).write_text(text, encoding="utf-8")
+        print(f"{name}: {len(made)} rows, {len(text)} characters")
 
 
 if __name__ == "__main__":

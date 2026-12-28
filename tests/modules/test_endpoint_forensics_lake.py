@@ -16,7 +16,7 @@ from homelabnext.lake.fake import FakeLake
 from homelabnext.lake.tables import load_schemas
 from tests.modules import endpoint_forensics_hunts_sample as SAMPLE
 from tests.modules.endpoint_forensics_module import MID, MODULE, ROOT
-from tests.modules.endpoint_forensics_script import FILES, load
+from tests.modules.endpoint_forensics_script import FILES, catalog_doc, load
 
 SENDER = load("hunt_sender", FILES / f"hnx_{MID}_lake.py")
 CHECK = load("hunt_sender_check", FILES / f"hnx_{MID}_check.py")
@@ -120,7 +120,7 @@ def test_a_hunt_is_sent_when_it_is_read_and_then_said_to_be_there(dirs, lake):
     assert not lake.query("SELECT * FROM hunts")
     mark(dirs[0], "H.A")
     assert send(dirs, lake, 200.0)["hunts"]["H.A"]["pending_since"] is None
-    said = lake.query("SELECT hunt_id, source FROM hunts WHERE artifact = ''")
+    said = lake.query("SELECT hunt_id, source FROM hunts WHERE artifact = '' AND path = ''")
     assert said == [{"hunt_id": "H.A", "source": SENDER.SENT}]
 
 
@@ -270,6 +270,9 @@ def test_a_row_too_large_is_cut_and_says_so(dirs, lake):
 def test_the_query_names_what_is_new_what_is_gone_and_who_is_missing(dirs, lake):
     for hunt, found in SAMPLE.files().items():
         write(dirs[0], hunt, found)
+        read = {f"Linux.Example/{x}" for x in ("CronTabs", "SSHAuthorizedKeys")}
+        read |= {f"Linux.Example/{x['source']}" for x in found}
+        mark(dirs[0], hunt, sources=sorted(read))
     send(dirs, lake)
     lake.write_batch("hunts", SAMPLE.half_sent(), idempotency_key="half")
     found = lake.query(SAMPLE.QUERY, {"since": EPOCH})
@@ -278,9 +281,18 @@ def test_the_query_names_what_is_new_what_is_gone_and_who_is_missing(dirs, lake)
     assert (seen["C.2"], seen["C.3"]) == ("2026-03-02", "2026-03-01")
 
 
+@pytest.mark.parametrize(
+    "empty, expected", [(False, SAMPLE.EXPECTED_SEEN), (True, SAMPLE.EXPECTED_SEEN_EMPTY)]
+)
+def test_each_source_is_compared_with_the_last_hunt_that_read_it(lake, empty, expected):
+    lake.write_batch("hunts", SAMPLE.seen_rows(empty), idempotency_key="seen")
+    assert SAMPLE.answer(lake.query(SAMPLE.QUERY, {"since": EPOCH})) == sorted(expected)
+
+
 def test_the_statement_without_a_table_holds_the_same_query():
-    text = SAMPLE.statement()
-    assert text.startswith("WITH hunts (") and len(text) < 15000 and ":since" not in text
+    for made in (SAMPLE.rows(), SAMPLE.seen_rows()):
+        text = SAMPLE.statement(made)
+        assert text.startswith("WITH hunts (") and len(text) < 15000 and ":since" not in text
 
 
 def test_a_missing_setting_is_refused_before_anything_is_read(monkeypatch, capsys):
@@ -353,7 +365,9 @@ def send_with(dirs, open_lake, now=100.0):
 
 
 def said_of(lake):
-    return lake.query("SELECT hunt_id, time FROM hunts WHERE artifact = '' ORDER BY hunt_id")
+    return lake.query(
+        "SELECT hunt_id, time FROM hunts WHERE artifact = '' AND path = '' ORDER BY hunt_id"
+    )
 
 
 def test_a_hunt_with_unusable_lines_is_not_said_to_be_there(dirs, lake):
@@ -546,3 +560,105 @@ def test_an_unusable_key_file_is_named_and_deleting_it_mends(dirs, lake, broken)
     assert doc["problems"] == ["hunt H.A: not sent: the key file item.key is unusable"]
     key.unlink() if broken == "short" else key.rmdir()
     assert send(dirs, lake, 2000.0)["problems"] == []
+
+
+# --- the cron folders' scripts, and a source the hunt before did not read -------------------------
+
+CRON = "Linux.Sys.Crontab"
+TABS, SCRIPTS = f"{CRON}/CronTabs", f"{CRON}/CronScripts"
+
+
+def script(hunt, day, path, content, mtime="a"):
+    row = {"OSPath": path, "Content": content, "Mtime": mtime}
+    return {**line(hunt, day, row, source="CronScripts"), "artifact": CRON}
+
+
+def tab(hunt, day):
+    return {**line(hunt, day, {"Command": "kept"}), "artifact": CRON}
+
+
+def hunted(dirs, hunt, day, *scripts, **said):
+    write(dirs[0], hunt, [tab(hunt, day), *(script(hunt, day, *s) for s in scripts)])
+    mark(dirs[0], hunt, **said)
+
+
+def changed(dirs, lake):
+    send(dirs, lake)
+    found = lake.query(SAMPLE.QUERY, {"since": EPOCH})
+    return sorted((r["change"], r["path"]) for r in found)
+
+
+def test_a_changed_script_is_one_new_row_and_a_new_file_time_alone_is_none(dirs, lake):
+    both = [TABS, SCRIPTS]
+    hunted(dirs, "H.A", 1, ("/e/same", "true"), ("/e/edited", "true"), sources=both)
+    hunted(dirs, "H.B", 2, ("/e/same", "true", "b"), ("/e/edited", "false"), sources=both)
+    assert changed(dirs, lake) == [("gone", "/e/edited"), ("new", "/e/edited")]
+
+
+@pytest.mark.parametrize("said", [{"sources": [TABS]}, {}])  # a mark of before lists none
+def test_the_first_hunt_that_reads_a_source_reports_a_first_look_only(dirs, lake, said):
+    hunted(dirs, "H.A", 1, **said)
+    hunted(dirs, "H.B", 2, ("/e/one", "true"), ("/e/two", "true"), sources=[TABS, SCRIPTS])
+    assert changed(dirs, lake) == [("first-look", "")]
+    (row,) = lake.query(SAMPLE.QUERY, {"since": EPOCH})
+    assert (row["source"], row["n_rows"]) == ("CronScripts", 2)
+
+
+def parts_of(lake):
+    found = lake.query("SELECT path FROM hunts WHERE artifact = '' AND path <> ''")
+    return {r["path"] for r in found}
+
+
+@pytest.mark.parametrize(
+    "said, parts",
+    [
+        ({"sources": [TABS]}, {TABS}),  # rows of the scripts, read in part
+        ({"missing": ["x"]}, set()),  # a mark of before that gave up
+        ({"missing": ["x"], "accepted": True}, set()),
+        ({}, set(SENDER.UNSAID)),  # a mark of before of a hunt read whole
+    ],
+)
+def test_a_source_is_read_only_when_the_mark_says_so(dirs, lake, said, parts):
+    hunted(dirs, "H.A", 1, ("/e/one", "true"), **said)
+    send(dirs, lake)
+    assert parts_of(lake) == parts and len(stored(lake)) == 2
+
+
+def test_a_source_a_later_read_finds_empty_is_said_although_the_file_is_the_same(dirs, lake):
+    hunted(dirs, "H.A", 1, sources=[TABS])
+    send(dirs, lake)
+    assert parts_of(lake) == {TABS}
+    mark(dirs[0], "H.A", sources=[TABS, SCRIPTS])
+    doc = send(dirs, lake, 2000.0)
+    assert parts_of(lake) == {TABS, SCRIPTS} and doc["hunts"]["H.A"]["pending_since"] is None
+    assert doc["hunts"]["H.A"]["parts"] == sorted([TABS, SCRIPTS])
+
+
+def test_a_first_file_in_a_folder_that_was_read_and_empty_is_new(dirs, lake):
+    hunted(dirs, "H.A", 1, sources=[TABS, SCRIPTS])
+    hunted(dirs, "H.B", 2, ("/e/planted", "true"), sources=[TABS, SCRIPTS])
+    assert changed(dirs, lake) == [("new", "/e/planted")]
+
+
+def test_a_source_the_newest_hunt_could_not_read_is_not_gone(dirs, lake):
+    hunted(dirs, "H.A", 1, ("/e/one", "true"), sources=[TABS, SCRIPTS])
+    hunted(dirs, "H.B", 2, sources=[TABS])
+    assert changed(dirs, lake) == []
+
+
+def test_a_password_in_a_script_does_not_leave_and_its_change_still_shows(dirs, lake):
+    for hunt, day, word in (("H.A", 1, WORD), ("H.B", 2, WORD + "x")):
+        body = f"#!/bin/sh\nmysqldump -p{word} db\n"
+        hunted(dirs, hunt, day, ("/e/backup", body), sources=[TABS, SCRIPTS])
+    assert changed(dirs, lake) == [("gone", "/e/backup"), ("new", "/e/backup")]
+    held = str(stored(lake))
+    assert WORD not in held and "mysqldump" in held
+
+
+def test_what_a_mark_without_a_list_stands_for_is_the_catalogue_without_the_scripts():
+    parts = {
+        f"{a['name']}/{s}" if s else a["name"]
+        for a in catalog_doc()["artifacts"]
+        for s in a.get("sources") or [""]
+    }
+    assert set(SENDER.UNSAID) == parts - {SCRIPTS}
