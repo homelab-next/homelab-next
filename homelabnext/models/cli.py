@@ -19,7 +19,7 @@ The instances file is JSON: ``{"instances": [{"logical_id": str, "model_store_id
 ``llamacpp_adapters``, with every adapter's ``id``, ``store_id``, ``run``, ``file`` and
 ``digest`` compared with the manifest entry.  A site runs this command in its own checks
 before a deploy, where the manifest and the instance's settings are known and no file has
-been laid out yet; a mismatch stops the deploy.
+been laid out yet, and does not deploy on a mismatch.
 
 Validate's instance check always prints one summary line (``N instance(s), M adapter(s)
 compared``), so an empty or mis-spelt input cannot be mistaken for a passing check: an
@@ -53,12 +53,21 @@ from .store import (
 _INSTANCE_KEYS = frozenset({"logical_id", "model_store_id", "adapters"})
 
 
+def _once(pairs: list[tuple[str, object]]) -> dict:
+    """A JSON map in which no key stands twice: json keeps the last and drops the others unseen."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        keys = [k for k, _ in pairs]
+        raise ValueError(f"key(s) given twice: {sorted({k for k in keys if keys.count(k) > 1})!r}")
+    return out
+
+
 def _instance_problems(store, path: str) -> tuple[list[str], int, int, int]:
     """Read ``path`` (JSON), run :func:`adapter_fits_served` for every instance it lists, and
     return ``(problems, exit, instances_compared, adapters_compared)``.
 
-    Exit is 2 when the file is unreadable, not UTF-8 or not JSON, when its top-level shape is
-    wrong, when the list of instances is empty, or when an instance is malformed (missing
+    Exit is 2 when the file is unreadable, not UTF-8 or not JSON, when a key stands twice in a
+    map, when its top-level shape is wrong (another key beside ``instances`` included), when the list of instances is empty, or when an instance is malformed (missing
     ``model_store_id``, ``adapters`` not a list, keys that are not one of ``logical_id``,
     ``model_store_id`` or ``adapters``: "compared nothing" never passes).  Exit is 1 when a
     pair does not fit.  Exit is 0 only when every instance was compared against the store.
@@ -70,13 +79,17 @@ def _instance_problems(store, path: str) -> tuple[list[str], int, int, int]:
     except UnicodeDecodeError as exc:
         return [f"instances {path}: not UTF-8 ({exc})"], 2, 0, 0
     try:
-        doc = json.loads(text)
-    except ValueError as exc:
-        return [f"instances {path}: not JSON ({exc})"], 2, 0, 0
-    if not isinstance(doc, Mapping) or not isinstance(doc.get("instances"), list):
+        doc = json.loads(text, object_pairs_hook=_once)
+    except (ValueError, RecursionError) as exc:
+        return [f"instances {path}: not usable JSON ({exc})"], 2, 0, 0
+    if (
+        not isinstance(doc, Mapping)
+        or set(doc) != {"instances"}
+        or not isinstance(doc["instances"], list)
+    ):
         return (
             [
-                f"instances {path}: top level is {{'instances': [...]}}; each item is a map with "
+                f"instances {path}: top level is {{'instances': [...]}} alone; each item is a map with "
                 "'logical_id', 'model_store_id' and 'adapters' (empty list allowed)"
             ],
             2,
@@ -185,7 +198,7 @@ def main(argv: list[str]) -> int:
                 print(f"models: role table {args.roles}: {exc}", file=sys.stderr)
                 return 2
         instances_bad = False
-        if args.instances:
+        if args.instances is not None:
             inst_probs, instances_exit, n_inst, n_adap = _instance_problems(store, args.instances)
             for p in inst_probs:
                 print(f"models: {p}", file=sys.stderr)

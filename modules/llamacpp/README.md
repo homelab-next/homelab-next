@@ -324,9 +324,9 @@ entry it was trained from). The manifest **base match** runs in `hnx models stor
 must be a gguf export whose `base` is `llamacpp_model_store_id` or that entry's
 `converted_from`, and its role-side `run`, `file` and `digest` match the manifest entry (a
 different `run` or `file` under the same `store_id` would mount the right-named entry and the
-wrong bytes beside it). A site runs the command in its own checks before a deploy (nothing in
-this role runs it on its own), so a mismatch stops the deploy. The role still keeps its
-on-disk stat and the ExecStartPre sha256 check for every start.
+wrong bytes beside it). Nothing in this role runs the command: a mismatch stops a deploy only
+where the site runs it in its own checks before one. The role still keeps its on-disk stat and
+the ExecStartPre sha256 check for every start.
 
 **Refused before anything is written**: a comma or a colon in `file` (either would split
 `--lora-scaled`'s own grammar); a missing or malformed `digest`; two entries with the same `id`;

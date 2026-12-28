@@ -604,17 +604,11 @@ def adapter_fits_served(
                         f"{where}: no 'digest' to compare with the manifest entry's sha256 "
                         f"for {a_file!r} ('sha256:{want_digest}')"
                     )
-                else:
-                    have = (
-                        a_digest.removeprefix("sha256:")
-                        if a_digest.startswith("sha256:")
-                        else a_digest
+                elif a_digest != f"sha256:{want_digest}":  # the role takes no other spelling
+                    problems.append(
+                        f"{where}: digest {a_digest!r} does not match the manifest entry's "
+                        f"sha256 for {a_file!r} ('sha256:{want_digest}')"
                     )
-                    if have != want_digest:
-                        problems.append(
-                            f"{where}: digest {a_digest!r} does not match the manifest entry's "
-                            f"sha256 for {a_file!r} ('sha256:{want_digest}')"
-                        )
     return problems
 
 

@@ -415,6 +415,10 @@ def test_adapter_fits_served_refuses_a_wrong_digest_and_names_both_values():
     assert "adapter 'q1'" in p
     assert "'sha256:" + "c" * 64 + "'" in p
     assert "'sha256:" + _ADAPTER_SHA + "'" in p
+    # the right value in a spelling the role refuses is refused here too
+    for other in (_ADAPTER_SHA, "sha256:" + _ADAPTER_SHA.upper(), "sha256:sha256:" + _ADAPTER_SHA):
+        a["digest"] = other
+        assert len(sm.adapter_fits_served(st, "example-4b-q4km", [a])) == 1, other
 
 
 def test_adapter_fits_served_refuses_an_adapter_missing_run_file_or_digest():
@@ -665,6 +669,21 @@ def test_the_cli_checks_llamacpp_instances_adapters_against_the_store(tmp_path, 
     inst.write_bytes(b"\xff\xfe\xfd\xfc")
     assert hnx(args) == 2
     assert "not UTF-8" in capsys.readouterr().err
+
+    # an instance hidden from the comparison: another key beside 'instances', or a key given
+    # twice, of which json would keep the last alone
+    good = {"logical_id": "a", "model_store_id": "example-4b-q4km", "adapters": []}
+    inst.write_text(json.dumps({"instances": [good], "Instances": [{**good, "adapters": [stale]}]}))
+    assert hnx(args) == 2
+    twice = json.dumps(good)[:-1] + ', "adapters": []}'
+    inst.write_text('{"instances": [' + twice + "]}")
+    assert hnx(args) == 2
+    assert "given twice: ['adapters']" in capsys.readouterr().err
+    # nested deeper than the reader goes: a line, not a traceback
+    inst.write_text("[" * 200_000)
+    assert hnx(args) == 2
+    # an empty file name is a wrong call, not "no check asked for"
+    assert hnx([*args[:-1], ""]) == 2
 
 
 @pytest.mark.static
