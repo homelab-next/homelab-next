@@ -35,4 +35,68 @@
       loop: "{{ os_hardening_stats.results }}"
       loop_control:
         label: "{{ item.item.path }}"
+    - name: Read the modprobe file
+      ansible.builtin.slurp:
+        src: "{{ os_hardening_modprobe_file }}"
+      register: os_hardening_modprobe_text
+      failed_when: false  # absent: the assert below says what is missing
+      when: os_hardening_kernel_modules | length > 0
+    - name: Fail unless every listed kernel module is refused
+      vars:
+        os_hardening_lines: "{{ (os_hardening_modprobe_text.content | default('') | b64decode).splitlines() }}"
+      ansible.builtin.assert:
+        that:
+          - "('install ' ~ item ~ ' /bin/false') in os_hardening_lines"
+          - "('blacklist ' ~ item) in os_hardening_lines"
+        fail_msg: "os_hardening: {{ os_hardening_modprobe_file }} does not refuse kernel module {{ item }}"
+      loop: "{{ os_hardening_kernel_modules }}"
+    - name: LLMNR is off where it was asked for
+      when: os_hardening_llmnr_off | bool
+      block:
+        - name: Look for systemd-resolved
+          ansible.builtin.command:
+            argv: ["{{ os_hardening_systemctl_cli }}", cat, systemd-resolved.service]
+          register: os_hardening_resolved_unit
+          changed_when: false
+          failed_when: os_hardening_resolved_unit.rc not in [0, 1]
+          check_mode: false
+        - name: Say that there is no systemd-resolved to check
+          ansible.builtin.debug:
+            msg: os_hardening found no systemd-resolved on this host; the LLMNR setting does not apply
+          when: os_hardening_resolved_unit.rc != 0
+        - name: See whether systemd-resolved runs
+          ansible.builtin.command:
+            argv: ["{{ os_hardening_systemctl_cli }}", is-active, --quiet, systemd-resolved.service]
+          register: os_hardening_resolved_active
+          changed_when: false
+          failed_when: os_hardening_resolved_active.rc not in [0, 3, 4]
+          check_mode: false
+          when: os_hardening_resolved_unit.rc == 0
+        - name: Read the drop-in
+          ansible.builtin.slurp:
+            src: "{{ os_hardening_resolved_file }}"
+          register: os_hardening_resolved_text
+          failed_when: false
+          when: os_hardening_resolved_unit.rc == 0
+        - name: Fail unless the drop-in turns LLMNR off
+          ansible.builtin.assert:
+            that: (os_hardening_resolved_text.content | default('') | b64decode) == '[Resolve]\nLLMNR=no\n'
+            fail_msg: "os_hardening: {{ os_hardening_resolved_file }} is missing or does not turn LLMNR off"
+          when: os_hardening_resolved_unit.rc == 0
+        # The live value: a later drop-in may override ours, or a restart may still be owed.
+        - name: Read the live LLMNR value
+          ansible.builtin.command:
+            argv: ["{{ os_hardening_resolvectl_cli }}", llmnr]
+          register: os_hardening_llmnr_live
+          changed_when: false
+          check_mode: false
+          when: os_hardening_resolved_active.rc | default(1) == 0
+        - name: Fail unless systemd-resolved has LLMNR off
+          ansible.builtin.assert:
+            that: "os_hardening_llmnr_live.stdout is search('^Global: no$', multiline=True)"
+            fail_msg: >-
+              os_hardening: systemd-resolved still has LLMNR on
+              ({{ os_hardening_llmnr_live.stdout_lines | first | default('no output') }}); look for a
+              later drop-in that sets it, then restart systemd-resolved
+          when: os_hardening_resolved_active.rc | default(1) == 0
   tags: [health]

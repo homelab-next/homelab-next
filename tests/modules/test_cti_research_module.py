@@ -614,7 +614,7 @@ def _play(tmp_path: Path, tasks: list, *args: str, **given) -> subprocess.Comple
     }, "tasks": tasks}]  # fmt: skip
     (tmp_path / "play.yml").write_text(_dump(play))
     return subprocess.run(
-        [str(Path(sys.executable).with_name("ansible-playbook")), "-i", "localhost,", "-c", "local",
+        ["ansible-playbook", "-i", "localhost,", "-c", "local",
          *args, str(tmp_path / "play.yml")],
         capture_output=True, text=True, env={**os.environ, "ANSIBLE_LOCALHOST_WARNING": "False",
                                              "ANSIBLE_LOCAL_TEMP": str(tmp_path / "ansible")},
