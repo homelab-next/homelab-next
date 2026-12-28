@@ -20,3 +20,5 @@ group: Added
   as it is, records lanes and all: a restart without an approved note is refused, an agent cannot
   approve one, a person does through the relay. `docs/broker.md` says who can no longer read the
   records tree.
+- A records directory the reader may not look into is an error (`hnx strategy measure` records a
+  finding, the hub's `records-lanes` source fails), never an empty lane.

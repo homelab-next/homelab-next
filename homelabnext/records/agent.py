@@ -55,8 +55,13 @@ class RecordsReader:
         return self.root / lane
 
     def list(self, lane: str) -> list[str]:
-        d = self._lane_dir(lane)
-        return sorted(p.name for p in d.glob("*.md")) if d.is_dir() else []
+        """The notes of ``lane``; a lane that is not there yet has none.  A lane this user may not
+        look into raises: a tree a broker serves is closed, and closed is not empty."""
+        try:
+            names = os.listdir(self._lane_dir(lane))
+        except FileNotFoundError:
+            return []
+        return sorted(n for n in names if n.endswith(".md"))
 
     def read(self, lane: str, name: str) -> Note:
         if "/" in name or "\\" in name or not name.endswith(".md"):

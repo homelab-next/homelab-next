@@ -4,6 +4,7 @@ events (a repeat adds nothing), and roll up MOP -> MOE -> objective -> SO."""
 
 import datetime as dt
 import json
+import os
 
 import pytest
 from strategy_helpers import NOW, U, edit
@@ -66,6 +67,16 @@ def test_each_binding_reads_at_the_injected_time(records, source, value, finding
     r = read(m, ctx)
     assert (r.value, r.finding, r.observed_at, r.sample) == (value, finding, at, sample)
     assert r.evidence.startswith(source)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may look into any directory")
+def test_a_closed_records_tree_is_a_finding_and_never_a_count_of_zero(records):
+    records.chmod(0)
+    try:
+        r = read({"source": "records:inbox"}, Context(NOW, records_root=records))
+    finally:
+        records.chmod(0o700)
+    assert (r.value, r.sample) == (None, 0) and r.finding.startswith("cannot look into inbox: ")
 
 
 def test_manual_is_not_read_and_a_missing_input_is_a_finding():

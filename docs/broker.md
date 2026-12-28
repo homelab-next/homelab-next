@@ -146,8 +146,7 @@ group included. A person reads and decides through the approval relay (`records-
 
 * `hnx records decide` (with `--break-glass` while a broker serves the tree), `hnx registers
   decide`, `hnx strategy decide`, `hnx strategy measure --records` and `hnx strategy rfis`;
-* the status hub's `records-lanes` source. As another user it fails `Permission denied`, or, on
-  Python 3.14 and later, reports nothing waiting;
+* the status hub's `records-lanes` source. As another user it fails with `Permission denied`;
 * the `proposal-validate` pack: the job it queues gets the note's path in the inbox, which it
   cannot open.
 

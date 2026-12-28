@@ -36,9 +36,9 @@ note named after the agent, which the hub's user reads back from the broker (the
 is closed to everyone but the broker, so no step looks into it); the approval-gated action is
 refused without an approved record; the agent cannot approve the note
 (``not-an-approval-relay``), the person does through the relay; the request naming that record is
-submitted and refused before its own approval; an unmapped uid is refused (``unknown-caller``; root included, which is no operator
-unless the manifest lists it in ``operators``, manifest 1.8); the agent cannot approve its own request
-(``not-an-approval-relay``); the hub refuses a request without the front-door secret; the
+submitted and refused before its own approval; an unmapped uid is refused (``unknown-caller``;
+root included, which is no operator unless the manifest lists it in ``operators``, manifest 1.8);
+the agent cannot approve its own request (``not-an-approval-relay``); the hub refuses a request without the front-door secret; the
 approver reads the page (token and digest from the form) and approves through
 ``POST /approvals/decide``; the agent runs the request once; a second run is refused
 (``not-pending``); with an events bus configured, the broker's outbox relay (as its own
