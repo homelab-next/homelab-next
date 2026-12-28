@@ -11,6 +11,8 @@ registry is data: nothing here calls a model (``homelabnext.decide.question_eval
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,7 +55,7 @@ _TOP = {
 }
 _REQUIRED = _TOP - {"adapter", "fallback_timeout_ms", "training_sources", "measured", "notes"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_MEASURED_KEYS = {"date", "gold_sha256", "served_by", "headline", "macro_f1"}
+_MEASURED_KEYS = {"wording", "date", "gold_sha256", "served_by", "headline", "macro_f1"}
 
 
 class QuestionError(ValueError):
@@ -117,6 +119,20 @@ class Question:
         if self.answer_type == "noul":
             return {"type": "noul", "instructions": self.instructions}
         return {"type": "choice", "instructions": self.instructions, "criteria": self.criteria()}
+
+
+def wording_hash(q: Question) -> str:
+    """The hash of a question's wording (ADR-0055 decision 2).  In: the request's question object; every label's id and definition in order (a ``noul``
+    request omits them, but they are what a person grades by and what the fallback role is
+    sent); the kind of ``state``.  Out: prose the model never sees (``summary``, ``notes``,
+    ``input.description``) and how an answer is judged or routed (bar, confidence, roles)."""
+    doc = {
+        "sent": q.systemone_question(),
+        "labels": [[lb.id, lb.definition] for lb in q.labels],
+        "state": q.input["state"],
+    }
+    text = json.dumps(doc, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
 
 
 def _str(doc: dict, key: str, p: list[str]) -> str:
@@ -233,17 +249,30 @@ def _check_public_benchmark(v: Any, labels: tuple[Label, ...], p: list[str]) -> 
         _check_pass_bar(v["pass_bar"], labels, p, where=f"{where}.pass_bar")
 
 
-def _check_measured(v: Any, eval_set: Any, p: list[str]) -> None:
-    """A live question records the gold run that earned it, on the frozen set it names."""
+def _check_measured(v: Any, doc: dict, p: list[str]) -> None:
+    """A live question records the gold run that earned it: on the frozen set it names and within
+    the file's own bar.  That the run had this wording is checked once the question is built."""
+    eval_set, bar = doc.get("eval_set"), doc.get("pass_bar")
     where = "measured"
     if not isinstance(v, dict) or set(v) != _MEASURED_KEYS:
         p.append(f"{where}: exactly {sorted(_MEASURED_KEYS)}")
         return
-    for k in ("date", "served_by", "headline"):
+    for k in ("date", "served_by"):
         if not isinstance(v[k], (str, int, float)) or isinstance(v[k], bool) or v[k] == "":
             p.append(f"{where}.{k}: required")
-    if not _num(v["macro_f1"]) or not 0.0 <= v["macro_f1"] <= 1.0:
-        p.append(f"{where}.macro_f1: a number in [0, 1]")
+    for k, limit, sign in (("headline", "headline_max", 1), ("macro_f1", "macro_f1_min", -1)):
+        if not _num(v[k]) or not 0.0 <= v[k] <= 1.0:
+            p.append(f"{where}.{k}: a number in [0, 1]")
+        elif (
+            doc.get("status") == "live"
+            and isinstance(bar, dict)
+            and _num(bar.get(limit))
+            and sign * (v[k] - bar[limit]) > 0
+        ):
+            p.append(
+                f"{where}.{k}: {v[k]} does not pass pass_bar.{limit} {bar[limit]}; a question "
+                "that fails its bar is `eval`, not `live`"
+            )
     if not (isinstance(v["gold_sha256"], str) and SHA256_RE.match(v["gold_sha256"])):
         p.append(f"{where}.gold_sha256: 64 lower-case hex characters")
     elif isinstance(eval_set, dict) and v["gold_sha256"] != eval_set.get("gold_sha256"):
@@ -358,13 +387,13 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
     if status == "live" and "measured" not in doc:
         p.append("measured: a live question records the gold run that passed (ADR-0055 decision 3)")
     if "measured" in doc:
-        _check_measured(doc["measured"], doc.get("eval_set"), p)
+        _check_measured(doc["measured"], doc, p)
     sources = _check_sources(doc.get("training_sources"), p)
     if doc.get("status") in ("live", "eval") and not sources:
         p.append("training_sources: an eval or live question records where its data came from")
     if p:
         raise QuestionError(where, p)
-    return Question(
+    q = Question(
         id=qid,
         version=doc["version"],
         status=doc["status"],
@@ -387,6 +416,15 @@ def parse_question(doc: Any, where: str = "<doc>") -> Question:
         measured=dict(doc["measured"]) if isinstance(doc.get("measured"), dict) else None,
         fallback_timeout_ms=wait,
     )
+    if q.measured is not None and q.measured["wording"] != wording_hash(q):
+        raise QuestionError(
+            where,
+            [
+                "measured.wording: this run had another wording; remove `measured` and set status "
+                "`eval` until this wording has its own gold run"
+            ],
+        )
+    return q
 
 
 def load_question(path: str | Path) -> Question:

@@ -43,7 +43,7 @@ from homelabnext.registry.models import (
     state_chars,
 )
 
-from .questions import Question
+from .questions import Question, wording_hash
 
 Clock = Callable[[], float]
 
@@ -370,6 +370,7 @@ def evaluate(
     report = score(q, [r for _, r, _ in graded], answers)
     report.update(question=q.id, version=q.version, graded_on=graded_on, skipped_unlabelled=skipped)
     report["gold_sha256"] = gold_sha256
+    report["wording"] = wording_hash(q)  # for the question file's `measured`
     report["verdict"] = verdict(q, report, graded_on)
     return report, [(g[0], a) for g, a in zip(graded, answers, strict=True)]
 
