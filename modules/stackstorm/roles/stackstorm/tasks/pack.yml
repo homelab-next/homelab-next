@@ -52,14 +52,42 @@
         owner: "{{ stackstorm_owner }}"
         group: "{{ stackstorm_gid | int }}"
         mode: "0750"
+    # One archive and one extraction: `copy` of a directory is a module call for every file and folder
+    # of the pack (most of a minute of a first install). Only a release without .complete gets here, and
+    # check mode writes nothing.
     - name: Copy the pack
-      ansible.builtin.copy:
-        src: "{{ stackstorm_pack_src }}/{{ stackstorm_pack_ref }}/"
-        dest: "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/"
-        owner: "{{ stackstorm_owner }}"
-        group: "{{ stackstorm_gid | int }}"
-        directory_mode: "0750"
-        mode: "0640"
+      when: not ansible_check_mode
+      block:
+        - name: Make a scratch file for the pack on the controller
+          ansible.builtin.tempfile:
+            suffix: .tar
+          delegate_to: localhost
+          become: false
+          register: stackstorm_pack_archive
+          changed_when: false  # the controller's scratch file is not a change to the host
+        - name: Archive the rendered tree (links followed; no file keeps an execute bit, so X marks folders only)
+          ansible.builtin.command:
+            argv: [tar, --create, --dereference, --mode=a-x+X, --file, "{{ stackstorm_pack_archive.path }}",
+                   --directory, "{{ stackstorm_pack_src }}", "{{ stackstorm_pack_ref }}"]
+          delegate_to: localhost
+          become: false
+          changed_when: false
+        - name: Unpack it into the release (files 0640, folders 0750)
+          ansible.builtin.unarchive:
+            src: "{{ stackstorm_pack_archive.path }}"
+            dest: "{{ stackstorm_release_dir }}"
+            owner: "{{ stackstorm_owner }}"
+            group: "{{ stackstorm_gid | int }}"
+            mode: u=rwX,g=rX,o=
+      always:
+        - name: Remove the scratch file
+          ansible.builtin.file:
+            path: "{{ stackstorm_pack_archive.path }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          when: stackstorm_pack_archive.path is defined
+          changed_when: false
     - name: Say what check mode cannot judge
       ansible.builtin.debug:
         msg: >-
@@ -70,22 +98,41 @@
       when: not (ansible_check_mode and not stackstorm_release_dir_before.stat.exists)
       block:
         - name: Set each rule's enabled flag (everything is off unless the site named it)
-          ansible.builtin.replace:
-            path: "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/rules/{{ item.path | basename }}"
-            regexp: '^enabled: (true|false)$'
-            replace: "enabled: {{ 'true' if (item.path | basename | regex_replace('\\.yaml\\Z', '')) in stackstorm_enabled_rules else 'false' }}"
-          loop: "{{ stackstorm_rule_files.files }}"
+          ansible.builtin.command:
+            argv: >-
+              {{ ['sed', '--in-place', '--regexp-extended', 's/^enabled: (true|false)$/enabled: ' ~ item.value ~ '/']
+                 + (item.rules | map('regex_replace', '^', stackstorm_release_dir ~ '/' ~ stackstorm_pack_ref ~ '/rules/') | list) }}
+          loop:
+            - {value: 'true', rules: "{{ _rules | select('in', _on) | list }}"}
+            - {value: 'false', rules: "{{ _rules | reject('in', _on) | list }}"}
           loop_control:
-            label: "{{ item.path | basename }}"
+            label: "enabled: {{ item.value }}"
+          when: item.rules | length > 0
+          changed_when: true
+          vars:
+            _rules: "{{ stackstorm_rule_files.files | map(attribute='path') | map('basename') | sort }}"
+            _on: "{{ stackstorm_enabled_rules | map('regex_replace', '$', '.yaml') | list }}"
         - name: Read the rules back (each says what it was set to)
           ansible.builtin.command:
-            argv: [grep, -c, '^enabled: ', "{{ stackstorm_release_dir }}/{{ stackstorm_pack_ref }}/rules/{{ item.path | basename }}"]
-          loop: "{{ stackstorm_rule_files.files }}"
+            argv: >-
+              {{ ['grep', '--count', '--with-filename', item.line]
+                 + (item.rules | map('regex_replace', '^', stackstorm_release_dir ~ '/' ~ stackstorm_pack_ref ~ '/rules/') | list) }}
+          # the exact line per rule, and no second `enabled` line of any form (YAML takes the last one)
+          loop:
+            - {line: '^enabled: true$', rules: "{{ _rules | select('in', _on) | list }}"}
+            - {line: '^enabled: false$', rules: "{{ _rules | reject('in', _on) | list }}"}
+            - {line: '^enabled', rules: "{{ _rules }}"}
           loop_control:
-            label: "{{ item.path | basename }}"
+            label: "{{ item.line }}"
           register: stackstorm_enabled_lines
           changed_when: false
-          failed_when: stackstorm_enabled_lines.stdout | trim != '1'
+          failed_when: >-
+            stackstorm_enabled_lines.rc != 0
+            or stackstorm_enabled_lines.stdout_lines | reject('search', ':1$') | list | length > 0
+          when: item.rules | length > 0
+          vars:
+            _rules: "{{ stackstorm_rule_files.files | map(attribute='path') | map('basename') | sort }}"
+            _on: "{{ stackstorm_enabled_rules | map('regex_replace', '$', '.yaml') | list }}"
     - name: Mark the release complete
       ansible.builtin.copy:
         dest: "{{ stackstorm_release_dir }}/.complete"
