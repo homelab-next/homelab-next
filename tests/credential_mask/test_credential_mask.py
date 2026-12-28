@@ -2,7 +2,9 @@
 """Credential masking: the shared vectors, the JSON walk, and that the Python and Go copies of the
 pattern list are one file. Every value is synthetic; shapes are built from fragments."""
 
+import itertools
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -87,8 +89,6 @@ def test_bad_file_is_refused():
 
 
 def test_large_innocent_text_is_quick():
-    import time
-
     text = "word " * 200_000 + "a.b-c_" * 20_000
     t = time.monotonic()
     assert cm.mask_text(text)[1] == 0
@@ -99,3 +99,64 @@ def test_json_value_keeps_the_command_of_a_sudo_rule():
     rule = "a ALL=(root) NOPASSWD: /usr/bin/true\npassword="
     got, n = cm.mask_value({"content": rule + "fake-pw-0001"})
     assert (got, n) == ({"content": rule + "[redacted credential]"}, 1)
+
+
+#: per pattern, text that makes it start over and over, or run on without its end
+HOSTILE = {
+    "become-environment-quoted": "'echo BECOME-SUCCESS-abc ; A=cd (",
+    "become-environment": "echo BECOME-SUCCESS-abc ; cd 0(",
+    "become-hex": "password=[)",
+    "private-key-block": "-----BEGIN " + "PRIVATE KEY-----\n",
+    "jwt": "eyJ-",
+    "aws-access-key-id": "AKIA-",
+    "github-token": "ghp_-",
+    "slack-token": "xox" + "b-.",
+    "provider-api-key": "sk-",
+    "authorization-header": "authorization: basic ",
+    "bearer-token": "bearer ",
+    "url-password": "a.",
+    "named-value-double-quoted": 'password="\\',
+    "named-value-single-quoted": "password='",
+    "named-value-bare": "token=",
+    "shell-assignment": "A_KEY='",
+}
+
+
+def _seconds(pattern, text):
+    t = time.perf_counter()
+    for _ in pattern.matches(text):
+        pass
+    return time.perf_counter() - t
+
+
+def test_every_pattern_has_a_hostile_text():
+    assert set(HOSTILE) == {p.id for p in cm.default()._patterns}
+
+
+@pytest.mark.parametrize("pattern", cm.default()._patterns, ids=lambda p: p.id)
+def test_time_grows_with_the_length_not_its_square(pattern):
+    unit, size = HOSTILE[pattern.id], 50_000
+
+    def text(n):
+        return (unit * (n // len(unit) + 1))[:n]
+
+    # a length this pattern needs some milliseconds for, so that the clock measures the pattern
+    while True:
+        short = min(_seconds(pattern, text(size)) for _ in range(3))
+        if short >= 0.005 or size >= 6_400_000:
+            break
+        size *= 2
+    # four times the text: about 4 times the time when linear, 16 when quadratic
+    long = text(4 * size)
+    assert any(_seconds(pattern, long) < 9 * max(short, 0.005) for _ in range(3))
+
+
+def test_a_key_block_is_matched_as_by_its_whole_pattern():
+    pattern = next(p for p in cm.default()._patterns if p.id == "private-key-block")
+    begin, end = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
+    parts = [begin, end, "-----END CERTIFICATE-----", "QUJD\n", " text. ", "-----"]
+    for case in itertools.product(parts, repeat=5):
+        text = "".join(case)
+        assert [m.span() for m in pattern.matches(text)] == [
+            m.span() for m in pattern.regex.finditer(text)
+        ], case
