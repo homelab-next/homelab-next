@@ -36,6 +36,7 @@ jobs:
       - uses: ./.github/actions/python-deps
         with:
           python-version: "3.13"
+          extras: core  # hnx reads YAML; the project itself depends on nothing
       # the criterion's command names hnx where an installed lab has it
       - name: hnx where the criterion expects it
         run: |
