@@ -4596,10 +4596,10 @@
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor",
       "kind": "job",
       "language": "python",
-      "outputs": "the status file, the hunt state, one JSONL file per finished hunt under the results directory, and listed exports",
+      "outputs": "the status file, the hunt state, one JSONL file and one mark per hunt under the results and state directories, and listed exports",
       "owner": "platform",
       "path": "modules/velociraptor/roles/velociraptor_server/files/hnx_velociraptor.py",
-      "purpose": "Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, collect it once into JSONL for the log pipeline, record the fleet's state), check its allow-list and hunt principal, and export or import its server state.",
+      "purpose": "Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, read its results into one JSONL file, read again the hunts whose file is not known to be complete, record the fleet's state; accept what a hunt's file is missing), check its allow-list and hunt principal, and export or import its server state.",
       "status": "active",
       "trigger": [
         "timer:velociraptor_server/cycle",

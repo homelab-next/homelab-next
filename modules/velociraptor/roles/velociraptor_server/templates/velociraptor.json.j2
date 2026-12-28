@@ -16,5 +16,6 @@
   'min_clients': velociraptor_server_min_clients | int,
   'hunt_interval_hours': velociraptor_server_hunt_interval_hours | int,
   'collect_after_minutes': velociraptor_server_collect_after_minutes | int,
+  'repair_per_cycle': velociraptor_server_repair_per_cycle | int,
   'max_age_minutes': velociraptor_server_max_status_age_minutes | int
 } | to_nice_json(sort_keys=True) }}

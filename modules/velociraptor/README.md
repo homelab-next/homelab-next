@@ -108,36 +108,70 @@ change: `endpoint.quarantine`, `endpoint.remove-file`, `endpoint.kill-process` (
 by the broker's handler behind approval and never by an agent (ADR-0030, ADR-0045). The old memory
 acquisition artifact (it runs a binary) is such an action and is not carried.
 
-## The baseline hunt and the results the log pipeline reads
+## The baseline hunt and its results
 
 The server role installs `hnx-velociraptor` (`/usr/local/libexec/homelabnext/hnx-velociraptor`) and a timer
 (`hnx-velociraptor-server-cycle.timer`, every `velociraptor_server_schedule`, default 5 minutes). Each run:
 
 1. writes the **status file** (`<data root>/status/fleet.json`): the server answered, clients enrolled,
    clients heard within `velociraptor_server_stale_after_minutes`, the newest client's age, problems;
-2. when none is due, starts nothing; every `velociraptor_server_hunt_interval_hours` (24) starts **one hunt**
-   over the allow-list (the principal's `START_HUNT`); and
-3. `velociraptor_server_collect_after_minutes` (60) after a hunt started, **collects** it once into
-   **`<data root>/results/hunts/hunts-<hunt id>.jsonl`** (renamed into place whole, mode 0640, group
-   `velociraptor_server_results_group`, inherited from the setgid directory; a file is never written through a link).
+2. every `velociraptor_server_hunt_interval_hours` (24) starts **one hunt** over the allow-list (the
+   principal's `START_HUNT`);
+3. `velociraptor_server_collect_after_minutes` (60) after a hunt started, **reads** its results into
+   **`<data root>/results/hunts/hunts-<hunt id>.jsonl`**, one file per hunt (renamed into place whole,
+   mode 0640, group `velociraptor_server_results_group`; a file is never written through a link); and
+4. reads again up to `velociraptor_server_repair_per_cycle` (2, 0 to 10) older hunts of the module that
+   the server still lists and whose file is not marked: those with the fewest tries first, then the
+   newest. It starts no further one once a third of the unit's 600 s is used. One command in the
+   container may take 120 s. Only one run works at a time: a second one says so and exits 0.
 
-**The path for the log pipeline** (the `vector` module, `modules/vector/README.md`) is
-`/var/lib/hnx-modules/velociraptor/results/hunts/*.jsonl` (the data root's default). A Vector agent on the
-server's guest (the pipeline's sensor tier, which ships to the aggregator) tails that glob as a file
-source and the site gives it the results group (`velociraptor_server_results_group`). One JSON object per
-line, the module's contract (`endpoint_forensics.hunts`, the lake table the module owns and the novelty
-analyzer reads, ADR-0036; the lake writer, not this module, writes it):
+**Complete or named.** The server answers a source only by its full name (`artifact='Name/Source'`), and
+a failed query exits 0 and says so only in its log (`-v`): the cycle reads that log. A hunt is marked
+(`state/marks/<hunt id>.json`) when every listed source read without an error and holds at least the rows
+the server's flows count. A listed source the hunt does not have is named as missing (unless the
+server's row of the hunt names no sources). The server counts a source on its own only when a query names that one
+source; otherwise it counts the artifact's sources together, so their sum is compared too (those the
+catalogue does not list are read for the count and not written). One source cut short can hide behind
+extra rows of another. The mark and the status (`hunt_clients`) also say how many of a hunt's clients
+finished, had an error (with their ids) or are unfinished; that alone is no problem, and clients that
+finish after the mark are not added. In a hunt with clients that failed or never finished, the server
+counts fewer rows than it holds (measured in one: the server counted about a quarter fewer rows than it
+held), so a cut reading can hide behind that difference there; in a hunt whose clients all finished the two numbers are equal.
+
+**What turns red.** A hunt given up, after 12 failed tries, that was ever the newest one due to be
+read (its mark says `newest` and `alarm`; the repair may be what gives it up): then `service-up` fails
+and the unit too, **until a newer hunt is read whole, with every artifact of the catalogue and at least
+one row, or an operator accepts it**. That the next hunt is due ends nothing, and neither does a hunt
+over something else or one with no rows. With several such hunts there is one line, naming the newest
+and how many more. While the newest is being read the status shows it under `reading`, with the try.
+Older hunts are reported under `repair` (`to_read`, and `given_up` with what is missing) and by one
+line in the unit's log, with exit 0; one that was never the newest is never red.
+Lines of a file that are no row are left out of the next one and counted (`bad_lines`).
+
+**A given-up hunt.** Read what it misses in the status and fix the cause. To have it read again, delete
+its mark file. To live with the gap:
+`hnx-velociraptor --config /etc/homelabnext/velociraptor.json accept H.XXXX --reason "..."` (as root);
+the next cycle reports it no more.
+
+**Hunts read by the earlier code** have no mark, so they are all read again: only artifacts without
+sources had arrived. On a healthy site `repair.to_read` falls to 0 (thirty hunts take about 75 minutes
+at the defaults: the timer runs every 5 minutes and repairs 2, so 15 runs).
+
+**No consumer ships with this.** Nothing here sends the files anywhere. A site that follows the folder
+(`results/hunts/*.jsonl`) gets a file that was read again **as a whole** (same name, replaced), so it may
+see rows twice. One JSON object per line:
 
 ```json
-{"time": "2026-11-22T03:00:00Z", "hunt_id": "H.XXXX", "artifact": "Linux.Sys.Crontab",
+{"time": "2026-11-22T03:00:00Z", "hunt_started": "2026-11-22T02:00:00Z", "hunt_id": "H.XXXX", "artifact": "Linux.Sys.Crontab",
  "source": "CronTabs", "category": "cron", "client_id": "C.0123456789abcdef", "hostname": "host-a",
  "row": {"...": "the artifact's own columns"}}
 ```
 
-A file is written once, whole, so the tail never sees half a hunt; a hunt id is a unique name, so a replay
-rewrites the same file with the same content. The module does not delete results (retention is the
-overlay's: the pipeline's job or a backup's). What counts as *new* since the last hunt (the baseline
-diff the old fleet did in a script) is the novelty analyzer's job, not this module's.
+Each line holds `time` (the moment of reading) and `hunt_started` (the hunt's creation time on the
+server, the same on every reading). A file is never seen half-written, never loses rows, and is not
+rewritten when a reading gains nothing (lines written before `hunt_started` get it once).
+The module does not delete results (retention is the overlay's). What counts as *new* since the last
+hunt is a consumer's job, not this module's.
 
 ## Capture-health criteria (ADR-0049 decision 8)
 
@@ -262,8 +296,7 @@ first; the start guard keeps the configuration, so the new image cannot rotate t
   log pipeline's agent runs as, and for the endpoints a per-host `velociraptor_client_logical_id`.
 - The registry row (`endpoint-forensics`) exactly as bound, and the two secrets above in the store.
 - The invariants runner placed on the server's guest, or a copy of the status file given to it.
-- A Vector file source on the server's guest for `results/hunts/*.jsonl` (the `vector` module's sensor tier)
-  and a lake-writer table `endpoint_forensics.hunts`.
+- A consumer of `results/hunts/*.jsonl`, if the site wants the rows anywhere else (none ships with this).
 - `grants`: none for this module's own egress (none declared). The GUI's edge route, if the site wants one, needs
   `grants.public_routes` like any row.
 - A **conformance** config for the probe: `ca_file` (the authority from the client configuration, written to a

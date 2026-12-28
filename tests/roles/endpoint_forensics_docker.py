@@ -87,6 +87,9 @@ if cmd[:2] == ["sh", "-c"]:
     done(0 if st["up"] and os.path.exists(os.path.join(ETC, "server.config.yaml")) else 1)
 assert cmd[0] == "/bin/" + SVC, cmd
 cmd = cmd[1:]
+verbose = cmd[:1] == ["-v"]  # the program says what went wrong only with -v, and exits 0
+if verbose:
+    cmd = cmd[1:]
 api = cmd[0] == "--api_config"
 if cmd[0] in ("--config", "--api_config"):
     cmd = cmd[2:]
@@ -113,6 +116,10 @@ if cmd[:2] == ["config", "client"]:
 if cmd[0] == "query":
     q = cmd[1]
     rows = []
+    def refused(plugin, right):
+        if verbose:
+            sys.stderr.write(f"[INFO] 2026-01-01T00:00:00Z {plugin}: PermissionDenied: "
+                             f"Permission denied: [{right}] \n")
     if "FROM clients()" in q:
         rows = st.get("clients", [])
     elif "artifact_definitions" in q:
@@ -124,8 +131,12 @@ if cmd[0] == "query":
         rows = [{"name": name, "effective_policy": pol}]
     elif "execve" in q:
         rows = [{"Stdout": "ran"}] if os.environ.get("FAKE_EXEC_OPEN") else []
+        if not rows:
+            refused("execve", "EXECVE")
     elif "artifact_set" in q:
         rows = [{"r": {"name": "x"} if os.environ.get("FAKE_UPLOAD_OPEN") else None}]
+        if not rows[0]["r"]:
+            refused("artifact_set", "ARTIFACT_WRITER")
     elif "/server.pem" in q:
         rows = [{"Response": 200, "Content": pem(st["ca_n"] + 1)}]
     elif ":8889/" in q:

@@ -25,6 +25,7 @@
       - velociraptor_server_schedule in velociraptor_server_schedules
       - velociraptor_server_hunt_interval_hours | int >= 1 and velociraptor_server_hunt_interval_hours | int <= 720
       - velociraptor_server_collect_after_minutes | int >= 5 and velociraptor_server_collect_after_minutes | int <= 1440
+      - velociraptor_server_repair_per_cycle | int >= 0 and velociraptor_server_repair_per_cycle | int <= 10
       - velociraptor_server_stale_after_minutes | int >= 2 * (velociraptor_server_interval_minutes | int)
       - velociraptor_server_min_clients | int >= 1
       - velociraptor_server_client_config_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
