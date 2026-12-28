@@ -3,7 +3,8 @@
 safety (the required safety specs pass their cases), questions (the decision-question registry:
 check it, evaluate a question against an endpoint, have a teacher label a set, or make, freeze and
 check its gold set; ADR-0055), audit (silent: a gate that answered nothing; agreement: the stored
-sample agreement with the main reasoner), ask (one question, one answer at run time: the fast role,
+sample agreement with the main reasoner; run: ask the fallback role about the sampled answers;
+queue: the disagreements a person labels or drops), ask (one question, one answer at run time: the fast role,
 then the fallback role; exit 0 answered, 10 a person decides, 11 not answered and let through
 (fail-open), 2 could not ask)."""
 
@@ -73,18 +74,37 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     au = sub.add_parser("audit", help="the fast tier's live answers: a silent or disagreeing gate")
     au.add_argument(
         "action",
-        choices=("silent", "agreement"),
+        choices=("silent", "agreement", "run", "queue"),
         help="exit 0 pass, 1 a gate is silent or below the level, 100 could not measure",
+    )
+    au.add_argument(
+        "what", nargs="*", help="queue: nothing (list), show ID, label ID LABEL, or drop ID"
     )
     au.add_argument(
         "--gate",
         action="append",
-        required=True,
-        help="a gate (the gateway key's name); silent takes NAME or NAME:HOURS; repeatable",
+        help="silent, agreement: the gateway key's name or a question id; silent takes NAME or "
+        "NAME:HOURS; repeatable",
     )
     au.add_argument("--usage", type=Path, help="silent: the gateway's usage.jsonl")
     au.add_argument("--hours", type=float, default=24.0, help="silent: the default window")
-    au.add_argument("--report", type=Path, help="agreement: the sample records (JSONL)")
+    au.add_argument(
+        "--report", type=Path, help="agreement reads, run and queue label add to: records (JSONL)"
+    )
+    au.add_argument("--samples", type=Path, help="run, queue: the sample directory (mode 0700)")
+    au.add_argument("--limit", type=int, default=20, help="run: the most samples asked")
+    au.add_argument("--drop-stale", action="store_true", help="run: delete other wordings' samples")
+    au.add_argument(
+        "--answers", action="store_true", help="queue show: also what the two models answered"
+    )
+    au.add_argument("--by", help="queue label: who labels")
+    au.add_argument("--replace", action="store_true", help="queue label: overwrite a candidate")
+    au.add_argument("--base-url", help="run: gateway base URL, without /v1")
+    au.add_argument("--dir", type=Path, default=None, help="run, queue: registry directory")
+    au.add_argument("--key-env", default="HNX_DECIDE_KEY", help="env var holding the caller key")
+    au.add_argument("--key-file", type=Path, help="file whose first line is the caller key")
+    au.add_argument("--allow-plaintext", action="store_true", help="send the key over plain http")
+    au.add_argument("--timeout", type=float, default=60.0, help="run: seconds for one call")
     au.add_argument(
         "--min", type=float, default=0.8, help="agreement: the lowest level that passes"
     )
@@ -97,6 +117,8 @@ def main(argv: list[str], now: datetime | None = None) -> int:
     one.add_argument("--metrics", type=Path, required=True, help="the .prom file of the counts")
     one.add_argument("--usable", action="append", help="a label you can act on; default: all")
     one.add_argument("--report", type=Path, help="an eval report; a failed one bars the fast role")
+    one.add_argument("--samples", type=Path, help="the audit's sample directory (mode 0700)")
+    one.add_argument("--item-id", help="names the item in the audit's choice; default: its hash")
     one.add_argument(
         "--fallback-timeout-ms", type=int, help="default: the question's own, else 60000"
     )
@@ -157,6 +179,8 @@ def _ask(args: argparse.Namespace) -> int:
             usable=args.usable,
             report=json.loads(args.report.read_text(encoding="utf-8")) if args.report else None,
             fallback_timeout_ms=args.fallback_timeout_ms,
+            samples=args.samples,
+            item_id=args.item_id,
         )
         if not outcome.counted:
             print(f"decide ask: the counts could not be written to {args.metrics}", file=sys.stderr)
@@ -170,8 +194,15 @@ def _ask(args: argparse.Namespace) -> int:
 
 
 def _audit(args: argparse.Namespace, now: datetime | None) -> int:
-    """Counts and gate names only: the first lines say what failed (a page shows the first ones)."""
-    from .audit import CANNOT_MEASURE, agreement, silent_gates
+    """Counts and gate names only, but for ``queue show``: the first lines say what failed (a page
+    shows the first ones)."""
+    from .audit import CANNOT_MEASURE, agreement, audit_counts, silent_gates
+
+    if args.action in ("run", "queue"):
+        return _audit_samples(args, now or datetime.now(UTC))
+    if args.what or not args.gate:
+        print(f"decide audit: {args.action} takes --gate and no other argument", file=sys.stderr)
+        return 2
 
     path = args.usage if args.action == "silent" else args.report
     if path is None:
@@ -213,7 +244,138 @@ def _audit(args: argparse.Namespace, now: datetime | None) -> int:
         low = low or below
         word = "below the level" if below else "ok"
         print(f"{g}: agreement {agreed}/{asked} ({level:.0%}, level {args.min:.0%}): {word}")
+    for g in args.gate:
+        if counts := audit_counts(lines, g, args.days, now):
+            print(f"{g}: " + ", ".join(f"{n} {k}" for k, n in counts.items()))
     return 1 if low else CANNOT_MEASURE if few else 0
+
+
+def _age(since: str, now: datetime) -> str:
+    seconds = max(0.0, (now - datetime.fromisoformat(since)).total_seconds())
+    for unit, size in (("d", 86400), ("h", 3600)):
+        if seconds >= size:
+            return f"{int(seconds // size)} {unit}"
+    return f"{int(seconds // 60)} min"
+
+
+def _audit_samples(args: argparse.Namespace, now: datetime) -> int:
+    """``run`` and ``queue``.  Only ``queue show`` prints any of an input, escaped."""
+    from . import samples
+    from .audit import CANNOT_MEASURE
+    from .question_eval import make_asker
+    from .questions import QUESTIONS_DIR, QuestionError, load_registry
+
+    what = args.what
+    show = args.action == "queue" and what[:1] == ["show"] and len(what) == 2
+    mark = args.action == "queue" and what[:1] == ["label"] and len(what) == 3
+    drop = args.action == "queue" and what[:1] == ["drop"] and len(what) == 2
+    if args.samples is None or not (not what or show or mark or drop):
+        print(
+            "decide audit: run | queue [show ID | label ID LABEL | drop ID], each with "
+            "--samples DIR",
+            file=sys.stderr,
+        )
+        return 2
+    if mark and not (args.by or "").strip():
+        print("decide audit: queue label needs --by NAME", file=sys.stderr)
+        return 2
+    if args.action == "run" and not (args.base_url and args.report):
+        print("decide audit: run needs --base-url and --report", file=sys.stderr)
+        return 2
+    try:
+        reg = load_registry(args.dir or QUESTIONS_DIR)
+        if args.action == "run":
+            key = _caller_key(args)
+
+            def ask_for(q):
+                return make_asker(
+                    q,
+                    args.base_url,
+                    backend="chat",
+                    api_key=key,
+                    allow_plaintext=args.allow_plaintext,
+                    timeout=args.timeout,
+                )
+
+            done = samples.run(
+                args.samples,
+                reg,
+                ask_for,
+                limit=args.limit,
+                now=now,
+                drop_stale=args.drop_stale,
+            )
+            samples.flush(args.samples, args.report, now)
+            print(
+                f"asked {done.asked}: {done.agreed} agreed, {done.disagreed} for a person; "
+                f"{done.errors} failed, {done.waiting} waiting, {done.stale} of an old wording, "
+                f"{done.unreadable} unreadable"
+            )
+            return CANNOT_MEASURE if done.errors or done.unreadable else 0
+        if mark or drop:
+            if drop:
+                samples.drop(args.samples, what[1])
+                print("dropped")
+            else:
+                done = samples.label(
+                    args.samples, reg, what[1], what[2], now, by=args.by, replace=args.replace
+                )
+                if done.note:
+                    print(f"note: {done.note}")
+                if done.replaced is not None:
+                    print(f"replaced: {samples.describe(done.replaced)}")
+                print(f"candidate added to {done.target}")
+            if args.report:
+                samples.flush(args.samples, args.report, now)
+            return 0
+        queue, waiting, unreadable = samples.held(args.samples)
+        if show:
+            doc = next((d for d in queue if d["id"] == what[1]), None)
+            if doc is None:
+                raise samples.SampleError("no such entry in the queue")
+            _show(reg.get(doc["question"]), doc, now, args.answers)
+            return 0
+        for doc in queue:
+            age = _age(doc["sampled_at"], now)
+            print(f"{doc['id']}  {samples.printable(doc['question'])} v{doc['version']}  {age}")
+        for name, docs in (("for a person", queue), ("waiting for the teacher", waiting)):
+            oldest = f", the oldest {_age(docs[0]['sampled_at'], now)} old" if docs else ""
+            print(f"{len(docs)} {name}{oldest}")
+        if unreadable:
+            print(f"{unreadable} unreadable")
+        return 0
+    except (samples.SampleError, QuestionError) as exc:
+        print("decide audit: " + " ".join(str(exc).split()), file=sys.stderr)
+    except Exception as exc:  # never a traceback: its text could quote an input
+        print(f"decide audit: could not {args.action}: {type(exc).__name__}", file=sys.stderr)
+    return CANNOT_MEASURE
+
+
+def _show(q, doc: dict, now: datetime, answers: bool) -> None:
+    """One disagreement.  The two answers are left out unless asked for, so that they do not
+    steer the person's label (as on a gold sheet)."""
+    from .samples import outdated, printable
+
+    def line(text: str) -> None:
+        print(printable(text).replace("\n", "\\n"))
+
+    line(f"{doc['id']}  {doc['question']} v{doc['version']}, {_age(doc['sampled_at'], now)} old")
+    line(f"item: {doc['item']}")
+    if note := outdated(q, doc):
+        line(f"note: {note}")
+    if q is not None:
+        line(f"question: {q.instructions}")
+        for lb in q.labels:
+            line(f"  {lb.id}: {lb.definition}")
+    state = doc["state"]
+    if not isinstance(state, str):
+        state = json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True)
+    print("input:")
+    for part in printable(state).split("\n"):
+        print(f"  | {part}")
+    if answers:
+        for who in ("fast", "teacher"):
+            line(f"{who}: {doc.get(who + '_label')} ({doc.get(who + '_confidence')})")
 
 
 def _lint(paths: list[Path], root: Path | None) -> int:

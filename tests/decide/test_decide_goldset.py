@@ -294,13 +294,18 @@ def test_live_needs_a_measured_block_that_names_the_same_hash():
         "date": "2026-12-20",
         "gold_sha256": "b" * 64,
         "served_by": "fast",
-        "headline": 0.04,
-        "macro_f1": 0.9,
+        "version": 1,
+        "items": 100000,
+        "headline": 0.0,
+        "macro_f1": 1.0,
+        "latency_p95_ms": 1,
+        "error_rate": 0.0,
+        "label_recall": {"dga": 1.0, "legit": 1.0},
     }
     with pytest.raises(QuestionError, match=r"must equal eval_set\.gold_sha256"):
         parse_question(copy.deepcopy(doc))
     doc["measured"]["gold_sha256"] = SHA
-    assert parse_question(doc).measured["macro_f1"] == 0.9
+    assert parse_question(doc).measured["macro_f1"] == 1.0
 
 
 def test_a_bad_hash_is_refused():
