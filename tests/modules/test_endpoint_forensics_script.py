@@ -452,8 +452,8 @@ def test_rows_counted_for_an_artifact_with_nothing_to_read_are_missed(tmp_path):
     have = srv.listed["H.TEST1"]
     have["artifact_sources"] = [n for n in have["artifact_sources"] if "Crontab" not in n]
     assert collect(tmp_path, srv, 61) == 0
-    named, counted = status_of(tmp_path)["reading"]["missing"]
-    assert named.endswith("the hunt has none of it")
+    *named, counted = status_of(tmp_path)["reading"]["missing"]
+    assert len(named) == 2 and all(n.endswith("the hunt has none of it") for n in named)
     assert "counts 2 rows over its sources and 0 were read" in counted
 
 
@@ -716,6 +716,8 @@ def test_a_source_cut_short_under_a_query_of_several_is_not_complete(tmp_path):
     assert collect(tmp_path, srv, 61) == 0
     (missing,) = status_of(tmp_path)["reading"]["missing"]
     assert "counts 9 rows over its sources and 4 were read" in missing
+    # which of them is short cannot be told: neither counts as read
+    assert not {a, b} & set(mark_of(tmp_path)["sources"])
 
 
 @pytest.mark.parametrize("cut", [False, True])
@@ -1022,3 +1024,78 @@ def test_a_source_with_no_file_is_still_a_directory_of_the_export_and_round_trip
     }
     vr.import_tree(dest, targets, uid=os.getuid(), gid=os.getgid(), stamp="s")
     assert (targets["datastore"]).is_dir() and not list(targets["datastore"].iterdir())
+
+
+# --- the cron folders' scripts -------------------------------------------------------------------
+
+SCRIPTS = "Linux.Sys.Crontab/CronScripts"
+
+
+def with_scripts():
+    srv = two_parts()
+    srv.hunt_rows[SCRIPTS] = [{"ClientId": "C.1", "OSPath": "/e/one", "Content": "true"}]
+    srv.hunt_rows["Linux.Sys.Crontab/Uploaded"] = [{"ClientId": "C.1", "Upload": "x"}]
+    return srv
+
+
+def test_the_cron_folders_scripts_are_read_and_the_uploads_only_counted(tmp_path):
+    srv = with_scripts()
+    assert collect(tmp_path, srv, 0) == 0
+    assert collect(tmp_path, srv, 61) == 0
+    _, parts = read_file(tmp_path)
+    assert parts.count(("Linux.Sys.Crontab", "CronScripts")) == 1
+    assert ("Linux.Sys.Crontab", "Uploaded") not in parts
+    held = mark_of(tmp_path)
+    assert held["done"] and held["missing"] == []
+    # every source read is listed, those with no row too; the uploads are not one of them
+    assert {SCRIPTS, CRON, "Linux.Sys.SUID"} <= set(held["sources"])
+    assert "Linux.Sys.Crontab/Uploaded" not in held["sources"]
+
+
+def test_a_source_that_cannot_be_read_is_not_listed_as_read(tmp_path):
+    srv = with_scripts()
+    srv.broken[f"artifact='{SCRIPTS}'"] = "hunt_results: broken"
+    assert collect(tmp_path, srv, 0) == 0
+    assert collect(tmp_path, srv, 61) == 0
+    held = mark_of(tmp_path)
+    assert SCRIPTS not in held["sources"] and CRON in held["sources"]
+
+
+def test_a_source_read_whole_and_short_in_a_later_try_is_off_the_list_again(tmp_path):
+    srv = with_scripts()
+    srv.broken["artifact='Linux.Sys.SUID'"] = "hunt_results: broken"  # so that it is tried again
+    assert collect(tmp_path, srv, 0) == 0
+    assert collect(tmp_path, srv, 61) == 0
+    first = mark_of(tmp_path)
+    assert not first["done"] and SCRIPTS in first["sources"]
+    srv.says[SCRIPTS] = 9  # a machine came back: the server counts more rows than it hands out
+    srv.broken[f"artifact='{USERS}'"] = "hunt_results: broken"
+    assert collect(tmp_path, srv, 122) == 0
+    held = mark_of(tmp_path)
+    assert held["tries"] == first["tries"] + 1
+    assert SCRIPTS not in held["sources"]
+    assert USERS in held["sources"]  # no answer this time: what was read whole then is still held
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_a_hunt_read_before_the_catalogue_listed_the_scripts(tmp_path, done):
+    srv = with_scripts()
+    assert collect(tmp_path, srv, 0) == 0
+    assert collect(tmp_path, srv, 61) == 0
+    # as the earlier code left it: no list, no script in the file
+    path = tmp_path / "results" / "hunts" / "hunts-H.TEST1.jsonl"
+    kept = [x for x in path.read_text().splitlines(True) if '"CronScripts"' not in x]
+    path.write_text("".join(kept))
+    old = {k: v for k, v in mark_of(tmp_path).items() if k != "sources"} | {"done": done}
+    (tmp_path / "state" / "marks" / "H.TEST1.json").write_text(json.dumps(old))
+    srv.calls.clear()
+    assert collect(tmp_path, srv, 66) == 0
+    asked = [c for c in srv.calls if "hunt_results(hunt_id='H.TEST1'" in c]
+    held = mark_of(tmp_path)
+    assert held["done"] and held["missing"] == []
+    if done:  # a whole hunt stays as it was: it is not read again
+        assert not asked and held == old
+        assert ("Linux.Sys.Crontab", "CronScripts") not in read_file(tmp_path)[1]
+    else:  # one still being read gets them: the server collected the source all along
+        assert asked and SCRIPTS in held["sources"]
+        assert ("Linux.Sys.Crontab", "CronScripts") in read_file(tmp_path)[1]

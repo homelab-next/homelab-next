@@ -180,7 +180,8 @@ Off unless `velociraptor_server_lake_enabled: true`. Then a sender of its own ap
 `endpoint_forensics.hunts` (ADR-0049 decision 4), which this module owns.
 
 **What the table holds, of every hunted machine:** local accounts and groups, SSH public keys, sudo rules,
-cron and start-up entries, SUID files, with the machine's name. It is labelled `red` and its record sets
+cron and start-up entries (also the scripts of the `/etc/cron.*` folders, their first 10,000 bytes), SUID
+files, with the machine's name. It is labelled `red` and its record sets
 400 days of retention.
 
 **What is masked, before a row leaves the server:** what the shared list
@@ -218,26 +219,37 @@ Switched off again, the sender, its user and its secret file are removed and the
 `{"enabled": false}`. The lake keeps what it has.
 
 **What changed since the hunt before** is `queries/new-since-last-hunt.sql`. Put a time where it says
-`:since` (both places, for example `TIMESTAMP '2026-01-01 00:00:00 UTC'`) and run it in the query engine
-with the schema `endpoint_forensics`, as a reader whose ceiling is `red`. It compares each machine's rows
-in the newest hunt with those of the last earlier hunt that had it (a changed time of a file is no change,
-and of a loaded kernel module only the name, size and taint are compared; where something in a row was
-masked, the two are compared by a keyed hash of the unmasked row, whose key stays in `lake/item.key`: a
-lost key shows those rows once as new and gone; when a problem line says the key file is unusable, delete
-`lake/item.key`, with the same effect):
+`:since` (three places, for example `TIMESTAMP '2026-01-01 00:00:00 UTC'`) and run it in the query
+engine with the schema `endpoint_forensics`, as a reader whose ceiling is `red`. On each machine, it
+compares each source in the newest hunt with the last earlier hunt that read that source fully there
+(`compared_with` names it):
 
-- `new`, `gone`: a row that is in one of the two and not in the other (a changed file time alone is no
-  change);
+- `new`: a row of the newest hunt that is not in that earlier one. A changed time of a file is no
+  change, and of a loaded kernel module only the name, size and taint are compared;
+- `gone`: a row of that earlier hunt that the newest one does not have, only when the newest one read
+  the source fully;
+- `first-look`: no earlier hunt since `:since` read the source fully on this machine, so nothing is
+  compared. One line per machine and source, with the number of rows in `n_rows`. Look at those rows:
+  `SELECT path, data FROM hunts WHERE hunt_id = 'H...' AND client_id = 'C...' AND artifact = '...'
+  AND source = '...'`. A source with no rows has no line. The same line again after the next hunt
+  means that no hunt reads the source fully: then nothing of it is ever compared, and a planted file
+  only raises `n_rows`. What is short is in `status/fleet.json` (`missing`);
 - `machine-missing`: the machine had rows before and none in the newest hunt; `last_seen` says when it
   last had. The table holds no row for a machine that answered with an error: look at `hunt_clients` in
   `status/fleet.json`;
-- `first-hunt`: the newest hunt is the only one that has the machine. A new or reinstalled machine shows
-  this line only; its rows are `SELECT artifact, source, path, data FROM hunts WHERE hunt_id = 'H...' AND
-  client_id = 'C...'`.
+- `first-hunt`: the newest hunt is the only one that has the machine (new, or installed again). It also
+  has a `first-look` line for each source with rows.
 
-**A hunt that was given up, or accepted with something missing,** is sent with what was read: the missing
-part shows as `gone`, and as `new` again after the next whole hunt; with nothing read at all, every machine
-shows as `machine-missing`. What it misses is in
+Where something in a row was masked, the two are compared by a keyed hash of the unmasked row, whose key
+stays in `lake/item.key`: a lost key shows those rows once as new and gone; when a problem line says the
+key file is unusable, delete `lake/item.key`, with the same effect. Of a file in a cron folder only the
+first 10,000 bytes are read: a script changed only after them is not seen (no size or hash comes with it).
+
+**A hunt that was given up, or accepted with something missing,** is sent with what was read. A source it
+did not read fully shows nothing as `gone` there, and the next hunt is compared with the last one that
+did read it. "Fully" is judged for the whole hunt, not for each machine: one whose collection failed can
+show rows as `gone` and as `new` again. With nothing read at all, every machine shows as `machine-missing`.
+What it misses is in
 `status/fleet.json` (`repair.given_up`; `reading` for the newest).
 
 ## Capture-health criteria (ADR-0049 decision 8)

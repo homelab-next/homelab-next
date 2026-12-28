@@ -27,7 +27,7 @@ def load(name: str, path: Path):
 
 
 #: sources the server's definition has and the catalogue does not list
-EXTRA_SOURCES = {"Linux.Sys.Crontab": ["CronScripts", "Uploaded"]}
+EXTRA_SOURCES = {"Linux.Sys.Crontab": ["Uploaded"]}
 
 
 def catalog_doc() -> dict:

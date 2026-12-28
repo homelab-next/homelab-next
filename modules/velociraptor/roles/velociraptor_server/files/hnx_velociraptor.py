@@ -348,14 +348,18 @@ def _old_lines(path: Path) -> tuple[dict[tuple[str, str], list[dict]], int]:
     return old, bad
 
 
-def read_hunt(cfg, run, catalog, hunt_id: str, row: dict, now) -> tuple[list[str], int, dict]:
+def read_hunt(
+    cfg, run, catalog, hunt_id: str, row: dict, now, before: list[str]
+) -> tuple[list[str], int, dict, list[str]]:
     """One reading of a hunt into its file. An artifact's source is replaced only by more rows of
     it, so the file never holds fewer rows, and is not rewritten when nothing was gained. Every
     line holds ``hunt_started`` (the server's creation time of the hunt, the same on every
     reading; a line without it gets it). A line that is not a row is left out of the next file
     and counted. Returns what is missing (what could not be read, or reads fewer rows than the
-    server counts, per source and per artifact over all its sources), the count of bad lines and
-    how the hunt's clients stand."""
+    server counts, per source and per artifact over all its sources), the count of bad lines,
+    how the hunt's clients stand, and the sources held with all the rows the server counts for
+    them, also those with no row. Of the ones held so ``before``, one that is short now is off the
+    list again; one that could not be asked stays."""
     path = Path(cfg["results_dir"]) / f"hunts-{hunt_id}.jsonl"
     if path.is_symlink():
         raise OSError(f"{path}: refusing to write through a link")
@@ -375,6 +379,7 @@ def read_hunt(cfg, run, catalog, hunt_id: str, row: dict, now) -> tuple[list[str
     stuck = False
     got: dict[str, int] = {}
     unread: set[str] = set()
+    looked = set(before)
 
     def ask(artifact: str, name: str) -> list[dict] | None:
         nonlocal stuck
@@ -421,6 +426,9 @@ def read_hunt(cfg, run, catalog, hunt_id: str, row: dict, now) -> tuple[list[str
         got[artifact] = got.get(artifact, 0) + n
         if n < said.get(name, 0):
             missing.append(f"{name}: the server says {said[name]} rows and {n} were read")
+            looked.discard(name)
+        else:
+            looked.add(name)
     # the server's count over an artifact's sources covers those the catalogue does not list: they
     # are read to be counted, and not written
     listed = {name for _, _, name in parts}
@@ -432,18 +440,21 @@ def read_hunt(cfg, run, catalog, hunt_id: str, row: dict, now) -> tuple[list[str
     for artifact in ran:
         n = got.get(artifact, 0)
         if artifact not in unread and n < totals.get(artifact, 0):
+            # which source is short cannot be told: none of them counts as read
+            looked = {x for x in looked if x.split("/")[0] != artifact}
             missing.append(f"{artifact}: the server counts {totals[artifact]} rows over its "
                            f"sources and {n} were read")  # fmt: skip
     if gained or not (missing or path.exists()):
         atomic_write(path, "".join(json.dumps(r, sort_keys=True) + "\n"
                                    for rows in old.values() for r in rows))  # fmt: skip
-    return missing, bad, clients
+    return missing, bad, clients, sorted(looked)
 
 
 def _marks(cfg) -> dict[str, dict]:
     """What is known of each hunt's file, one small file per hunt: ``done`` (read whole, given up
     with ``missing`` named, or ``accepted``), ``tries`` that failed, ``started`` and how its
-    ``clients`` stood. A file that is not such an object is no mark."""
+    ``clients`` stood, and the ``sources`` read (``Artifact/Source``). A file that is not such an
+    object is no mark."""
     out = {}
     for p in sorted((Path(cfg["state_dir"]) / "marks").glob("H.*.json")):
         try:
@@ -474,6 +485,7 @@ def _try_hunt(cfg, run, catalog, hunt_id, started, marks, now, newest=False) -> 
     tries = mark.get("tries", 0)
     cut_off = ["the reading was cut off before it ended"]
     base = {**mark, "started": started, **({"newest": True} if newest else {})}
+    base.setdefault("sources", [])
     alarm = {"alarm": True} if base.get("newest") else {}
     if tries >= COLLECT_TRIES:  # every try was cut off
         _write_mark(cfg, hunt_id, {**base, **alarm, "done": True, "missing": cut_off}, marks)
@@ -487,7 +499,9 @@ def _try_hunt(cfg, run, catalog, hunt_id, started, marks, now, newest=False) -> 
         if row is None:
             missing = ["every part: the server does not list the hunt"]
         else:
-            missing, bad, base["clients"] = read_hunt(cfg, run, catalog, hunt_id, row, now)
+            missing, bad, base["clients"], base["sources"] = read_hunt(
+                cfg, run, catalog, hunt_id, row, now, base["sources"]
+            )
             base["bad_lines"] = bad or base.get("bad_lines", 0)
             path = Path(cfg["results_dir"]) / f"hunts-{hunt_id}.jsonl"
             every = {a["name"] for a in catalog["artifacts"]} <= set(row["artifacts"])

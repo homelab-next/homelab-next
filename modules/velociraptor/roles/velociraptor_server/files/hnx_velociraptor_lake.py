@@ -20,6 +20,8 @@ A hunt is sent only when its mark says ``done``: a half-read one would show what
 as gone.  The rows go in several commits, so after them, when the lake counts them all and no line
 was left out, one more row (no artifact, source ``hunt-sent``) says that the hunt is there; a reader
 takes only hunts that have it.  A hunt with no rows gets that row too, at the start its mark holds.
+Beside it, one such row for each source the hunt read (its name in ``path``): a source with no row
+can then be told from one that was not read, whose rows are a first look and no change.
 A file that changed, or whose rows are not all counted in the lake, is sent **whole**; the table's
 key (``time``, the server's start of the hunt, and ``uid``) lets only the missing rows land.
 
@@ -447,15 +449,33 @@ def rows_of(hunt_id: str, data: bytes, key_of: Callable[[], bytes]) -> tuple[lis
 
 # --- sending ---------------------------------------------------------------------------------
 SENT = "hunt-sent"
+#: what a hunt read whole had, when its mark does not list it: the catalogue's sources of that time
+UNSAID = ("Linux.Sys.Crontab/CronTabs", "Linux.Sys.SUID", "Linux.Sys.Users", "Linux.Sys.Groups",
+          *(f"Custom.Linux.Persistence.ConfigHunt/{s}" for s in
+            ("SSHAuthorizedKeys", "SystemdUnitFiles", "Sudoers", "PAMConfig", "LdSoPreload",
+             "RcLocalInitdMotd", "KernelModules")))  # fmt: skip
 
 
-def sent_row(hunt_id: str, at: datetime, collected: datetime) -> dict:
-    """The row that says a hunt's rows are all in the lake."""
-    empty = dict.fromkeys(("client_id", "hostname", "artifact", "category", "path", "item"), "")
-    mark = _json([hunt_id, at.isoformat(), SENT])
-    return {**empty, "uid": hashlib.sha256(mark.encode()).hexdigest(), "time": at,
-            "collected_at": collected, "hunt_id": hunt_id, "source": SENT, "data": "{}",
-            "truncated": False, "tlp": "red"}  # fmt: skip
+def _read_parts(mark: dict) -> list[str]:
+    """The sources the hunt read fully, by its mark: never guessed from the rows it has."""
+    read = mark.get("sources")
+    if isinstance(read, list):
+        return sorted({str(x) for x in read})
+    return [] if mark.get("missing") else sorted(UNSAID)
+
+
+def sent_rows(
+    hunt_id: str, at: datetime, collected: datetime, read: list[str] | set[str]
+) -> list[dict]:
+    """The rows that say a hunt's rows are all in the lake, and which sources it read."""
+    empty = dict.fromkeys(("client_id", "hostname", "artifact", "category", "item"), "")
+    out = []
+    for part in ["", *sorted(read)]:
+        key = _json([hunt_id, at.isoformat(), SENT, part])
+        out.append({**empty, "uid": hashlib.sha256(key.encode()).hexdigest(), "time": at,
+                    "collected_at": collected, "hunt_id": hunt_id, "source": SENT, "path": part,
+                    "data": "{}", "truncated": False, "tlp": "red"})  # fmt: skip
+    return out
 
 
 def _mark(marks: Path, hunt_id: str) -> dict:
@@ -506,6 +526,14 @@ def _digest(path: Path | None) -> str | None:
         return None
 
 
+def _unchanged(record: dict, digest: str | None, mark: dict) -> bool:
+    """Whether what was sent of a hunt is still what there is: its file, and (a re-read can find a
+    source empty and leave the file as it was) the sources its mark, once done, lists."""
+    if digest != record.get("sha256"):
+        return False
+    return mark.get("done") is not True or _read_parts(mark) == record.get("parts")
+
+
 def _previous(path: Path) -> dict:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -541,6 +569,13 @@ def send(
     if not results.is_dir():
         raise FileNotFoundError(f"{results}: no results directory")
     files = {m[1]: p for p in sorted(results.iterdir()) if (m := RESULTS.match(p.name))}
+
+    def mark_of(hunt_id: str) -> dict:
+        try:
+            return _mark(marks, hunt_id)
+        except OSError:
+            return {}  # named when the hunt is sent
+
     given_up = _nothing_read(marks)
     for hunt_id in given_up - set(files):
         if not old.get(hunt_id, {}).get("rows"):  # not one whose file went after it was sent
@@ -549,7 +584,9 @@ def send(
     # must not leave one of them looking complete
     for hunt_id, path in files.items():
         record = hunts.setdefault(hunt_id, {"pending_since": now})
-        if record.get("pending_since") is None and _digest(path) != record.get("sha256"):
+        if record.get("pending_since") is None and not _unchanged(
+            record, _digest(path), mark_of(hunt_id)
+        ):
             record["pending_since"] = now
     _save(status, doc)
     lake = None
@@ -566,13 +603,14 @@ def send(
                 raise OSError("a link is not read")
             data = found.read_bytes() if path is not None or found.exists() else b""
             digest = hashlib.sha256(data).hexdigest()
-            if digest == before.get("sha256") and since is None:
+            if since is None and _unchanged(before, digest, mark):
                 record["pending_since"] = None
                 continue
             if mark.get("done") is not True:
                 continue  # still being read: owed, and not yet a problem
             rows, bad = rows_of(hunt_id, data, lambda: item_key(status.with_name(KEY_NAME)))
-            record.update(sha256=digest, rows=len(rows), bad_lines=bad, in_lake=0)
+            parts = _read_parts(mark)
+            record.update(sha256=digest, parts=parts, rows=len(rows), bad_lines=bad, in_lake=0)
             if rows:
                 lake = lake or open_lake()
                 batch = hashlib.sha256("".join(sorted(r["uid"] for r in rows)).encode())
@@ -586,9 +624,10 @@ def send(
                 at = max((r["time"] for r in rows), default=_started(mark))
                 if at is not None:
                     collected = max((r["collected_at"] for r in rows), default=at)
-                    said = sent_row(hunt_id, at, collected)
+                    said = sent_rows(hunt_id, at, collected, parts)
                     lake = lake or open_lake()
-                    lake.write_batch(TABLE, [said], idempotency_key=said["uid"])
+                    batch = hashlib.sha256("".join(r["uid"] for r in said).encode())
+                    lake.write_batch(TABLE, said, idempotency_key=batch.hexdigest())
                 record["pending_since"] = None
         except Exception as exc:  # one hunt's trouble never stops the others
             # the kind only: a message can quote a statement or a value, which hold rows
