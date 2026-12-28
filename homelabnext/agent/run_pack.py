@@ -286,9 +286,14 @@ def _run_folder(records: str, run_id: str) -> Iterator[tuple[Path, int]]:
         for left in folder.iterdir():
             if _LEFTOVER.fullmatch(left.name):
                 left.unlink(missing_ok=True)
-        if os.lstat(folder).st_gid != gid:
+        info = os.lstat(folder)
+        if info.st_gid != gid:
             os.chown(folder, -1, gid, follow_symlinks=False)
-        os.chmod(folder, DIR_MODE)
+        # A records directory with the setgid bit gives the folder its group and keeps it on the
+        # files. A chmod by a user outside that group would drop the bit, so none is made unless
+        # the permissions are wrong.
+        if stat.S_IMODE(info.st_mode) & 0o777 != DIR_MODE:
+            os.chmod(folder, DIR_MODE | (info.st_mode & stat.S_ISGID))
         yield folder, gid
 
 

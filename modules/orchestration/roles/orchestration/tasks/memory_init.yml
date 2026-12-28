@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# `hnx agent memory init` for the run pack (ADR-0068), as the helper's user; see agents.yml.
+- name: Look for the two files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ orchestration_run_pack_command[orchestration_run_pack_command.index('--state') + 1] }}"
+    - "{{ orchestration_run_pack_command[orchestration_run_pack_command.index('--deny') + 1] }}"
+  register: orchestration_memory_files
+
+- name: Read the ids of the memory user and of this run
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  register: orchestration_memory_ids
+  changed_when: false
+  loop:
+    - [id, "-u"]
+    - [id, "-u", "{{ orchestration_run_pack_records_owner }}"]
+    - [id, "-g", "{{ orchestration_run_pack_records_owner }}"]
+
+- name: Run memory init
+  ansible.builtin.command:
+    argv: >-
+      {{ ([] if orchestration_memory_ids.results[0].stdout == orchestration_memory_ids.results[1].stdout else
+          ['setpriv', '--reuid=' ~ orchestration_memory_ids.results[1].stdout,
+           '--regid=' ~ orchestration_memory_ids.results[2].stdout, '--init-groups', '--no-new-privs'])
+         + orchestration_run_pack_command[:orchestration_run_pack_command.index('agent')]
+         + ['agent', 'memory', 'init', '--state', orchestration_run_pack_command[orchestration_run_pack_command.index('--state') + 1],
+             '--deny', orchestration_run_pack_command[orchestration_run_pack_command.index('--deny') + 1]] }}
+  changed_when: orchestration_memory_files.results | rejectattr('stat.exists') | list | length > 0

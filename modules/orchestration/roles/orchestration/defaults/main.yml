@@ -239,6 +239,19 @@ orchestration_keyring_dir: ""
 orchestration_memory_index_dir: ""
 # the uid that writes the files (the platform's memory user, none of the agents' users); 0: root alone
 orchestration_memory_index_uid: 0
+# optional: a profile with prompt_context.run_pack gets as its prompt the pack the platform's helper records (ADR-0068). Needs
+# orchestration_runner_kind: profile. The records directory (made here, the memory user's, read by the service group); empty: no pack is
+# built and nothing changes. The command is `hnx agent run pack` with the files it reads (--records and the request are added), and the
+# user is the platform's memory user, already on the host. The command names the memory's files as two arguments each, `--state PATH`
+# and `--deny PATH`: the role starts both with `hnx agent memory init` when neither exists.
+orchestration_run_pack_records_dir: ""
+orchestration_run_pack_command: []
+orchestration_run_pack_user: ""
+# the owner of the records directory: the helper's user
+orchestration_run_pack_records_owner: "{{ orchestration_run_pack_user }}"
+# seconds one build may take, and days a run's records are kept (at least the activity store's retention)
+orchestration_run_pack_timeout_seconds: 20
+orchestration_run_pack_keep_days: 30
 # optional: the directory of acceptance contracts (<agent key>.yml, one per profile), already on the host; empty: no run is verified. Read once
 # at start (restart the controller after a contract changes). Its finding checks need orchestration_tree_root: without it they stay unchecked.
 orchestration_acceptance_dir: ""

@@ -181,7 +181,8 @@ def atomic_write_text(
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, NEW_FILE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            if gid is not None:
+            # asked only when it differs: a sandbox may refuse the call itself
+            if gid is not None and os.fstat(fh.fileno()).st_gid != gid:
                 os.fchown(fh.fileno(), -1, gid)
             if hasattr(os, "fchmod"):
                 os.fchmod(fh.fileno(), mode)  # not subject to the umask

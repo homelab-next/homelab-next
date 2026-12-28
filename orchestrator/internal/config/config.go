@@ -566,6 +566,9 @@ type Config struct {
 	MemoryIndexDir string `yaml:"memory_index_dir"`
 	// MemoryIndexUID is the uid of the platform's memory user. Unset (0): root alone.
 	MemoryIndexUID int `yaml:"memory_index_uid"`
+	// RunPack has the pack of a run built by a helper for every profile with
+	// prompt_context.run_pack (ADR-0068). Unset: no pack is built, whatever a profile says.
+	RunPack *RunPack `yaml:"run_pack"`
 	// ReferenceFactsFile holds short facts, each tagged with the systems it is about (package
 	// lessons, LoadFacts): a prompt carries a few that share a system with the job's profile
 	// (profile_systems_file, required with it), one for each of its systems first, then the best
@@ -861,6 +864,9 @@ func (c Config) checkReferenceFacts() error {
 
 func (c Config) check() error {
 	if err := c.checkRegisterPrompt(); err != nil {
+		return err
+	}
+	if err := c.checkRunPack(); err != nil {
 		return err
 	}
 	if err := c.checkRunBlocks(); err != nil {

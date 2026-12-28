@@ -184,6 +184,9 @@ type Job struct {
 	// MemoryIndexDigest and MemoryBlockSHA256 name the memory index the prompt carried (the
 	// file's text, the block given); MemoryIndexNotice is the class of why it carried none.
 	MemoryIndexDigest, MemoryBlockSHA256, MemoryIndexNotice string
+	// PackID is the run pack whose text the latest dispatch was given (ADR-0068); PackNotice the
+	// class of why it has none although its profile asks for one.
+	PackID, PackNotice string
 
 	// Usage is the usage counters as stored, nil meaning unknown (no report, or the report
 	// lacked the key) and never zero. The job.finished usage record reads these.

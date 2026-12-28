@@ -83,6 +83,9 @@ type PromptContext struct {
 	// MemoryIndex puts the platform's memory index file into the prompt (ADR-0050 decision 6):
 	// [memory-purpose] and, from the controller's memory_index_dir, [memory-index]. nil = neither.
 	MemoryIndex *MemoryIndex `yaml:"memory_index"`
+	// RunPack makes a run's prompt the pack the platform's helper records (ADR-0068). It needs the
+	// controller's run_pack block, local_only and the agent runner.
+	RunPack bool `yaml:"run_pack"`
 
 	// Resolved at load (never from YAML).
 	FactsCommand   FactsCommand `yaml:"-"` // the catalog entry Facts names

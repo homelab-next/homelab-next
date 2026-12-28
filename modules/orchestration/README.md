@@ -91,6 +91,17 @@ control host). Everything else has a default; the ones that size the service:
 | `orchestration_agent_probe`, `_probe_systemd_run`, `_probe_python` | health's post-deploy probe of the run units (default on; the host's `systemd-run` and `python3`): a transient unit under the installed template's own `IPAddressDeny=`/`IPAddressAllow=` and syscall properties asks the gateway's `/healthz`, so a unit that cannot reach the gateway is a failed health check, not an empty journal (LL-703). Each profile's granted network MCP servers are then asked from a unit that also runs as the template's `User=`, which is how those servers know the caller (LL-705) |
 | `orchestration_runner_kind`, `orchestration_agent_profiles`, `orchestration_agent_body` | `profile`: one controller runs the job units on the exec runner and the listed agent profiles on the agent runner's unit launcher ("Agent profiles" below) |
 
+## Run packs (off by default)
+
+With `orchestration_run_pack_records_dir` (and `_command`, `_user`; runner kind `profile`) the
+role writes the controller's `run_pack` block, makes the records directory and renders
+`hnx-run-pack@.service`. The unit runs as the memory user with no group of the controller's:
+it reads what that user and its own groups read, and world-readable files. The records directory
+is the service group's with the setgid bit. A profile then opts in with `prompt_context.run_pack: true`
+([A job's prompt](../../docs/orchestration-controller.md)). The memory user and the files the
+command reads must be on the host already, except the memory's state and deny files (`--state
+PATH`, `--deny PATH` in the command): the role runs `hnx agent memory init` for them as that user.
+
 ## Module job units: a job that runs as its module's own unit
 
 A job that is a module's pipeline rather than an agent (a scheduled ingest, a site build, a

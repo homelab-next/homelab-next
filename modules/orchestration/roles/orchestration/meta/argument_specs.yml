@@ -382,6 +382,31 @@ argument_specs:
         type: int
         description: The uid that owns the memory index files beside root (0 = root alone).
         default: 0
+      orchestration_run_pack_records_dir:
+        type: str
+        description: 'The run records directory on the host; a profile with prompt_context.run_pack gets the recorded pack as its prompt. Needs the profile runner kind. Empty: none.'
+        default: ''
+      orchestration_run_pack_command:
+        type: list
+        elements: str
+        description: 'The pack helper: an absolute program and the arguments of `hnx agent run pack` (without --records and the request).'
+        default: []
+      orchestration_run_pack_user:
+        type: str
+        description: The platform's memory user, which the pack unit runs as.
+        default: ''
+      orchestration_run_pack_records_owner:
+        type: str
+        description: The owner of the records directory (the pack unit's user).
+        default: '{{ orchestration_run_pack_user }}'
+      orchestration_run_pack_timeout_seconds:
+        type: int
+        description: Seconds one pack may take to build.
+        default: 20
+      orchestration_run_pack_keep_days:
+        type: int
+        description: Days a run's records are kept.
+        default: 30
       orchestration_acceptance_dir:
         type: str
         description: 'The directory on the host of acceptance contracts (<agent key>.yml), each naming a registered profile; a run of that profile is verified against it. Empty: no run is verified.'

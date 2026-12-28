@@ -280,9 +280,10 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	if waker != nil {
 		recalls = waker
 	}
+	packs, packAgent := newPacks(cfg, lg.Printf)
 	sch, err := queue.New(queue.Config{
-		Recall: recalls,
-		Fleet:  fleet, Tokens: s.tokens, Usage: usage,
+		Recall: recalls, Packs: packs, PackAgent: packAgent,
+		Fleet: fleet, Tokens: s.tokens, Usage: usage,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
 		MemoryIndexDir: s.path(cfg.MemoryIndexDir), MemoryIndexUID: cfg.MemoryIndexUID,
@@ -632,6 +633,14 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 	})
 	for _, k := range left {
 		m.Sample(metrics.Name("memory_index_left_out_total"), float64(c.MemoryIndexLeftOut[k]),
+			metrics.Label{Name: "agent", Value: k.Agent}, metrics.Label{Name: "reason", Value: k.Reason})
+	}
+	m.Family(metrics.Name("run_pack_left_out_total"), "counter", "Dispatches that got no run pack since the controller started, by agent and reason.")
+	packless := slices.SortedFunc(maps.Keys(c.RunPackLeftOut), func(a, b queue.PackLeftOut) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Reason, b.Reason))
+	})
+	for _, k := range packless {
+		m.Sample(metrics.Name("run_pack_left_out_total"), float64(c.RunPackLeftOut[k]),
 			metrics.Label{Name: "agent", Value: k.Agent}, metrics.Label{Name: "reason", Value: k.Reason})
 	}
 	m.Family(metrics.Name("backend_up"), "gauge", "Whether the backend's last health probe answered (1) or not (0).")

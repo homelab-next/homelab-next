@@ -47,3 +47,15 @@
     mode: "0700"
   when: orchestration_runner_kind == 'profile'
   tags: [backup, export, restore, upgrade]
+
+# The run records (ADR-0068): the memory user's helper writes one folder per run. setgid gives
+# each folder and file the service group, which reads them, without the helper being a member.
+- name: Create the run records directory
+  ansible.builtin.file:
+    path: "{{ orchestration_run_pack_records_dir }}"
+    state: directory
+    owner: "{{ orchestration_run_pack_records_owner }}"
+    group: "{{ orchestration_group }}"
+    mode: "2750"
+  when: orchestration_run_pack_records_dir != ''
+  tags: [backup, export, restore, upgrade]

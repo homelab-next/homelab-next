@@ -89,6 +89,9 @@ var addedColumns = []column{
 	{"memory_index_notice", "TEXT"},
 	// ADR-0045 decision 9: the actor a run was submitted for; NULL when none was named.
 	{"on_behalf_of", "TEXT"},
+	// ADR-0068: the run pack of the latest dispatch, or why it has none.
+	{"pack_id", "TEXT"},
+	{"pack_notice", "TEXT"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

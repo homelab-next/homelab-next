@@ -70,6 +70,8 @@ type RenderConfig struct {
 	TasksMax   int
 	CPUQuota   string
 	RuntimeMax time.Duration
+	// Pack adds the run pack's helper unit and its line of the polkit rule (ADR-0068); nil: none.
+	Pack *PackUnit
 }
 
 // RenderedFile is one file of the render: its bytes, mode, and the group that owns it ("" root).
@@ -122,7 +124,14 @@ func RenderUnits(cfg RenderConfig, profiles []UnitProfile) (map[string]RenderedF
 		out[filepath.Join(RenderSystemdDir, UnitPrefix+p.Slug+"@.service")] = RenderedFile{Data: tmpl, Mode: 0o644}
 	}
 	slices.Sort(slugs)
-	out[RenderPolkitRule] = RenderedFile{Data: renderPolkit(cfg.ControllerUser, slugs), Mode: 0o644}
+	if cfg.Pack != nil {
+		unit, err := renderPackTemplate(cfg)
+		if err != nil {
+			return nil, err
+		}
+		out[filepath.Join(RenderSystemdDir, PackUnitPrefix+"@.service")] = RenderedFile{Data: unit, Mode: 0o644}
+	}
+	out[RenderPolkitRule] = RenderedFile{Data: renderPolkit(cfg.ControllerUser, slugs, cfg.Pack != nil), Mode: 0o644}
 	return out, nil
 }
 
@@ -337,7 +346,7 @@ func renderTemplate(cfg RenderConfig, slug, grantsPin string, serverAddrs []neti
 // rendered profiles' slugs, not any slug, so a transient unit could only take the name of an
 // instance of an installed template, which the service manager refuses (the template is its
 // fragment); and it refuses a request whose polkit.message is the transient-unit one.
-func renderPolkit(user string, slugs []string) []byte {
+func renderPolkit(user string, slugs []string, pack bool) []byte {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	w("// Rendered by `controller agent-units` (hnx gen agent-units); never edit: re-render.")
@@ -354,8 +363,12 @@ func renderPolkit(user string, slugs []string) []byte {
 	w("    if (message.indexOf(\"transient\") >= 0) {")
 	w("        return polkit.Result.NOT_HANDLED;")
 	w("    }")
+	runs := fmt.Sprintf("/^hnx-agent-(?:%s)@[0-9a-f]{32}\\.service$/.test(unit)", strings.Join(slugs, "|"))
+	if pack {
+		runs = "(" + runs + " ||\n         /^" + PackUnitPrefix + "@[0-9a-f]{32}\\.service$/.test(unit))"
+	}
 	w("    if ((verb == \"start\" || verb == \"stop\") &&")
-	w("        /^hnx-agent-(?:%s)@[0-9a-f]{32}\\.service$/.test(unit)) {", strings.Join(slugs, "|"))
+	w("        %s) {", runs)
 	w("        return polkit.Result.YES;")
 	w("    }")
 	w("    return polkit.Result.NOT_HANDLED;")

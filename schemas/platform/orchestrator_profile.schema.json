@@ -126,6 +126,10 @@
             "minLength": 1
           }
         },
+        "run_pack": {
+          "type": "boolean",
+          "description": "The run's prompt is the pack the platform's helper records (ADR-0068). Needs the config's run_pack block, local_only and the agent runner."
+        },
         "memory_index": {
           "type": "object",
           "additionalProperties": false,

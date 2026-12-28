@@ -72,6 +72,9 @@ type Input struct {
 	// prompt_context.memory_index reads neither.
 	MemoryIndexDir string
 	MemoryIndexUID int
+	// ForPack asks for Meta.Dispatch beside the prompt (ADR-0068): the text of the same build
+	// that a run pack takes in.
+	ForPack bool
 	// Logf receives the notices (a key-ring or facts file left out, full runbooks dropped to
 	// summaries); nil = none.
 	Logf func(format string, args ...any)
@@ -99,6 +102,9 @@ type Meta struct {
 	MemoryNotice string
 	SHA256       string
 	Bytes        int
+	// Dispatch, only with Input.ForPack, is the prompt without its [key-ring] and [memory-index]
+	// blocks, which the pack says itself; nothing else differs.
+	Dispatch string
 }
 
 // Build composes the prompt. In order, each block separated by a blank line:
@@ -220,6 +226,14 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 			if in.Logf != nil {
 				in.Logf("prompt: the memory index is left out: the prompt would be over the %d-byte bound", MaxPromptBytes)
 			}
+		}
+		if in.ForPack {
+			memory := memoryBlocks(in, index)
+			if index != "" {
+				memory = strings.TrimSuffix(memory, "\n\n"+index)
+			}
+			// pre is the task and the key-ring block
+			meta.Dispatch = in.Task + out[len(pre):] + memory + tail.String()
 		}
 		out += memoryBlocks(in, index) + tail.String()
 		meta.MemoryIndex = nil

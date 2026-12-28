@@ -749,6 +749,27 @@ rows:
     adr:
       - '0047'
     revisit: '2027-12-20'
+  - id: run-pack
+    paths:
+      - orchestrator/internal/runpack
+    does: Has the helper build a run's memory pack and takes what it stored only when the digests and the dispatch match.
+    owner: '@PeteSampras'
+    why: What the controller may believe of the helper's files is this platform's own contract (ADR-0068).
+    alternative:
+      name: none-known
+      looked_at: the decision that sets the pack (ADR-0068), which names the helper and the controller and no product
+    entrypoints:
+      - orchestrator/internal/runpack/runpack.go:Builder.build
+    fuzz:
+      - target: orchestrator/internal/runpack:FuzzStored
+        covers:
+          - orchestrator/internal/runpack/runpack.go:Builder.build
+    waived: []
+    vectors: []
+    adr:
+      - '0050'
+      - '0051'
+    revisit: '2027-12-20'
   - id: recall-wake
     paths:
       - orchestrator/internal/recall

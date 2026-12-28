@@ -26,7 +26,7 @@ func RenderTemplate(cfg RenderConfig, slug, grantsPin string, serverAddrs []neti
 
 // RenderPolkit is the polkit rule RenderUnits renders for these profiles.
 func RenderPolkit(controllerUser string, slugs []string) []byte {
-	return renderPolkit(controllerUser, slugs)
+	return renderPolkit(controllerUser, slugs, false)
 }
 
 // SuiteMutant makes cfg one of the suite's defective unit launchers: "keeps-inputs" leaves a run's
