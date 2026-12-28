@@ -779,7 +779,7 @@
         },
         {
           "patch": 1,
-          "suite_digest": "5d245060ea15ad82726b2276b13e657f903c57cf1997637180250d52bb5228c4",
+          "suite_digest": "6cccfaf3ca28d2cbd717e7ec64dfabea10fb6816ff54f7aaa7f8b6a5cdfc8945",
           "closure": [
             "conformance.fakes.case_store",
             "conformance.fakes.portable",
@@ -808,7 +808,7 @@
             "homelabnext.records.decider",
             "homelabnext.records.notes"
           ],
-          "date": "2026-12-27",
+          "date": "2026-12-28",
           "retroactive": []
         }
       ]
