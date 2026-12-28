@@ -33,3 +33,12 @@ def test_messages_get_the_registers_and_the_guests_of_the_pages(tmp_path):
 def test_without_messages_the_item_store_s_collector_is_as_it_was(tmp_path):
     args = argv(tmp_path, status_hub_item_store=True, status_hub_person_store="/srv/p.sqlite")
     assert "--registers" in args and "--guests" not in args
+
+
+def test_the_collector_gets_the_days_a_returned_dismissal_is_kept(tmp_path):
+    store = {"status_hub_item_store": True, "status_hub_person_store": "/srv/p.sqlite"}
+    args = argv(tmp_path, **store)
+    assert args[args.index("--dismissal-retention-days") + 1] == "30"
+    args = argv(tmp_path / "week", **store, status_hub_dismissal_retention_days=7)
+    assert args[args.index("--dismissal-retention-days") + 1] == "7"
+    assert "--dismissal-retention-days" not in argv(tmp_path / "off")

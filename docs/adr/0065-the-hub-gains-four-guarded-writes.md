@@ -204,7 +204,7 @@ settings say. Every limit and end date here is yours to change, and none blocks 
 
 *Your answers (2026-12-24).* All six questions were answered as advised, and you accepted the
 record the same day. The four writes are built. Not built: the ignore of a security alert
-(decision 5) and the rule how long old dismissals are kept.
+(decision 5). A returned dismissal is kept 30 days.
 
 | Question | Answer |
 |---|---|

@@ -971,3 +971,64 @@ def test_the_reading_page_has_the_three_choices_and_sends_the_one_picked(rig):
     seen = one({**answers, **reply}, *steps, ["click", "=Dismiss"], ["tick", 100], url=AT_FLOW)
     assert seen["posted"][0]["fields"]["how"] == "1d"
     assert seen["posted"][0]["fields"]["back"] == "reading"
+
+
+# ---------------------------------------------------------------- how long a returned one is kept
+def kept(world):
+    with world.store._db() as db:
+        return db.execute("SELECT count(*) FROM dismissals").fetchone()[0]
+
+
+def logged(world):
+    with world.store._db() as db:
+        return db.execute("SELECT count(*) FROM item_events").fetchone()[0]
+
+
+def later(world, days):
+    world.lab.clock.t += days * 86400
+    world.collect()
+
+
+def test_a_returned_dismissal_goes_after_thirty_days_and_its_log_stays(world):
+    world.flow("warn")
+    world.dismiss("flow-a")
+    world.flow("ok", 5)
+    for _ in range(3):
+        world.flow("ok", 5)  # over: the dismissal returns
+    assert world.open_rows() == [] and kept(world) == 1
+    events = logged(world)
+    later(world, 29)
+    assert kept(world) == 1
+    later(world, 2)
+    assert kept(world) == 0 and logged(world) >= events
+
+
+def test_a_returned_dismissal_of_an_occurrence_that_is_not_over_is_kept(world):
+    world.flow("warn")
+    world.dismiss("flow-a")
+    assert world.flow("fail", 150000) == 1  # returned, and the item is still wrong
+    later(world, 31)
+    assert kept(world) == 1
+
+
+def test_an_open_dismissal_is_never_removed_by_age(world):
+    world.flow("warn")
+    world.dismiss("flow-a")
+    with world.store._db(write=True) as db:
+        db.execute("UPDATE items SET phase = 'closed'")
+    world.lab.clock.t += 400 * 86400
+    world.store.sweep([], {}, (), lambda items, rows: {})
+    assert len(world.open_rows()) == 1
+
+
+def test_the_collector_takes_the_days_and_refuses_none(tmp_path, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(cli, "_item_facts", lambda *a: ("store", "facts"))
+    monkeypatch.setattr(dismiss, "sweep", lambda *a, **k: seen.append(k["keep_days"]) or 0)
+    store = ["--item-store", "--person-store", str(tmp_path / "p")]
+    for days in ("0", "36501"):
+        assert collect(tmp_path, *store, "--dismissal-retention-days", days) == 2
+    assert "1 to 36500" in capsys.readouterr().err
+    collect(tmp_path, *store, "--dismissal-retention-days", "7")
+    collect(tmp_path, *store)
+    assert set(seen) == {7, 30}
