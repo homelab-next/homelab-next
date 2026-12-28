@@ -815,6 +815,7 @@ class Stand(http.server.ThreadingHTTPServer):
 
     def __init__(self):
         self.reloads: list[str] = []
+        self.refuse_reload = False
         outer = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -831,6 +832,8 @@ class Stand(http.server.ThreadingHTTPServer):
 
             def do_POST(self):
                 if self.path == "/admin/reload-profiles":
+                    if outer.refuse_reload:
+                        return self._send(500)
                     outer.reloads.append(self.headers.get("Authorization", ""))
                     return self._send(200)
                 self._send(404)
@@ -866,6 +869,8 @@ def fake_systemctl(tmp: Path) -> str:
         "    print('enabled' if 'enable' in have else 'disabled'); sys.exit(0 if 'enable' in have else 1)\n"
         f"if c in ('start', 'restart') and os.path.exists({str(tmp / 'start.fails')!r}):\n"
         "    sys.stderr.write('the start was refused\\n'); sys.exit(1)\n"
+        f"if c.endswith('reload') and os.path.exists({str(tmp)!r} + '/' + c + '.fails'):\n"
+        "    sys.exit(1)\n"
         "if c == 'stop' and os.path.exists(st):\n"
         "    open(st, 'w').write(''.join(w + '\\n' for w in have if w != 'start'))\n"
         "if c in ('start', 'enable'):\n"
@@ -906,7 +911,7 @@ def test_what_changed_decides_start_restart_reload_and_a_profile_reload(tmp_path
     r, c = run()  # converged: nothing moves, and the second run is changed=0
     assert c == [] and "changed=0" in r.stdout, (c, r.stdout)
     r, c = run(orchestration_concurrency=3)  # configuration: restart
-    assert c == [f"restart {unit}"], c
+    assert c == ["daemon-reload", f"restart {unit}"], c
     assert stand.reloads == []
     secrets = dict(SECRETS, HNX_SECRET_ORCHESTRATION_STATUS_TOKEN="Z" * 40)
     (tmp_path / "calls.log").unlink()
@@ -922,6 +927,144 @@ def test_what_changed_decides_start_restart_reload_and_a_profile_reload(tmp_path
     assert r.returncode == 0, r.stdout + r.stderr
     assert [c for c in calls(tmp_path) if c.split()[0] in ("restart", "reload", "start")] == []
     assert stand.reloads == [f"Bearer {TOKENS['ADMIN']}"]
+
+
+@pytest.mark.parametrize("what", [{"orchestration_concurrency": 3}, {}], ids=["config", "home"])
+def test_a_run_that_stops_before_the_restart_leaves_it_to_the_next_one(
+    tmp_path, binary, stand, what
+):
+    ctl = fake_systemctl(tmp_path)
+    v = vars_for(
+        tmp_path, binary, orchestration_start=True, orchestration_systemctl_cli=ctl,
+        ansible_host=LOOP, orchestration_bind=LOOP, orchestration_port=stand.server_port,
+    )  # fmt: skip
+    owed = tmp_path / "opt" / "hnx-orchestration" / "restart-pending"
+    r = run_role(tmp_path, ROLE, "main", v, env=SECRETS)
+    assert r.returncode == 0 and not owed.exists(), r.stdout + r.stderr
+    # the restart itself fails: what was written stays, and so does the mark
+    if not what:  # a file the check never judges: the catalog, read at start only
+        (tmp_path / "catalog.yaml").write_text("servers: {}\n")
+        what = {"orchestration_grants_catalog_src": str(tmp_path / "catalog.yaml")}
+    (tmp_path / "start.fails").touch()
+    r = run_role(tmp_path, ROLE, "main", {**v, **what}, env=SECRETS)
+    assert r.returncode != 0 and owed.is_file(), r.stdout + r.stderr
+    (tmp_path / "start.fails").unlink()
+    for restarts in (["restart hnx-orchestrator.service"], []):
+        (tmp_path / "calls.log").unlink()
+        r = run_role(tmp_path, ROLE, "main", {**v, **what}, env=SECRETS)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert [c for c in calls(tmp_path) if c.split()[0] == "restart"] == restarts
+        assert not owed.exists()
+    assert "changed=0" in r.stdout, r.stdout
+
+
+def started(tmp_path, binary, stand, **kw):
+    """A converged, running controller; returns a runner giving (result, what it was told to do)."""
+    v = vars_for(
+        tmp_path, binary, orchestration_start=True,
+        orchestration_systemctl_cli=fake_systemctl(tmp_path), ansible_host=LOOP,
+        orchestration_bind=LOOP, orchestration_port=stand.server_port, **kw,
+    )  # fmt: skip
+
+    def run(secrets=SECRETS, **over):
+        (tmp_path / "calls.log").unlink(missing_ok=True)
+        r = run_role(tmp_path, ROLE, "main", {**v, **over}, env=secrets)
+        return r, [c.split()[0] for c in calls(tmp_path) if c.split()[0] in ("restart", "reload")]
+
+    r, _ = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    return run
+
+
+def owed(tmp_path) -> list[str]:
+    return sorted(p.name for p in (tmp_path / "opt" / "hnx-orchestration").glob("*-pending"))
+
+
+def test_a_changed_file_is_not_forgotten_when_the_profiles_step_fails(tmp_path, binary, stand):
+    catalog = tmp_path / "catalog.yaml"
+    catalog.write_text("servers: {}\n")
+    run = started(tmp_path, binary, stand, orchestration_grants_catalog_src=str(catalog))
+    catalog.write_text("servers: {}  # changed\n")
+    shadow = tmp_path / "profiles-src" / "hnx-health.yaml"
+    shadow.write_text(PROFILE)
+    r, did = run()
+    assert r.returncode != 0 and did == [] and owed(tmp_path) == ["restart-pending"], r.stdout
+    shadow.unlink()
+    for told in (["restart"], []):
+        r, did = run()
+        assert r.returncode == 0 and did == told and owed(tmp_path) == [], r.stdout + r.stderr
+    assert "changed=0" in r.stdout, r.stdout
+
+
+def test_a_key_written_before_a_later_write_fails_is_not_forgotten(tmp_path, binary, stand):
+    """The next run finds the key as it should be: only the mark says the controller has the old one."""
+    catalog = tmp_path / "catalog.yaml"
+    catalog.write_text("servers: {}\n")
+    secrets = dict(SECRETS, HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN="E" * 40)
+    on = {
+        "orchestration_grants_catalog_src": str(catalog),
+        "orchestration_events_forwarder_url": "https://events.example.internal/forward",
+    }
+    run = started(tmp_path, binary, stand)
+    r, _ = run(secrets, **on)
+    assert r.returncode == 0 and owed(tmp_path) == [], r.stdout + r.stderr
+    secrets["HNX_SECRET_ORCHESTRATION_EVENTS_TOKEN"] = "F" * 40
+    catalog.rename(tmp_path / "away.yaml")
+    r, did = run(secrets, **on)
+    assert r.returncode != 0 and did == [] and owed(tmp_path) == ["restart-pending"], r.stdout
+    assert "F" * 40 not in r.stdout + r.stderr
+    (tmp_path / "away.yaml").rename(catalog)
+    for told in (["restart"], []):
+        r, did = run(secrets, **on)
+        assert r.returncode == 0 and did == told and owed(tmp_path) == [], r.stdout + r.stderr
+    assert "changed=0" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("stop", ["the reload fails", "the run stops before it"])
+def test_a_withdrawn_token_is_reloaded_by_the_next_run(tmp_path, binary, stand, stop):
+    run = started(tmp_path, binary, stand)
+    secrets = dict(SECRETS, HNX_SECRET_ORCHESTRATION_STATUS_TOKEN="Z" * 40)
+    broken = tmp_path / (
+        "reload.fails" if stop == "the reload fails" else "profiles-src/hnx-health.yaml"
+    )
+    broken.write_text(PROFILE)
+    r, _ = run(secrets)
+    assert r.returncode != 0 and owed(tmp_path) == ["reload-pending"], r.stdout
+    broken.unlink()
+    for told in (["reload"], []):
+        r, did = run(secrets)
+        assert r.returncode == 0 and did == told and owed(tmp_path) == [], r.stdout + r.stderr
+    assert "changed=0" in r.stdout, r.stdout
+
+
+def test_a_changed_unit_systemd_has_not_read_is_read_by_the_next_run(tmp_path, binary, stand):
+    run = started(tmp_path, binary, stand)
+    over = {"orchestration_memory_max": "3G"}
+    (tmp_path / "daemon-reload.fails").touch()
+    r, did = run(**over)
+    assert r.returncode != 0 and did == [] and owed(tmp_path) == ["restart-pending"], r.stdout
+    (tmp_path / "daemon-reload.fails").unlink()
+    for told in (["daemon-reload", "restart"], []):
+        r, _ = run(**over)
+        did = [
+            c.split()[0] for c in calls(tmp_path) if c.split()[0] in ("daemon-reload", "restart")
+        ]
+        assert r.returncode == 0 and did == told and owed(tmp_path) == [], r.stdout + r.stderr
+    assert "changed=0" in r.stdout, r.stdout
+
+
+def test_a_profile_reload_that_fails_is_done_by_the_next_run(tmp_path, binary, stand):
+    run = started(tmp_path, binary, stand)
+    (tmp_path / "profiles-src" / "agent-c.yaml").write_text(PROFILE.replace("agent-a", "agent-c"))
+    stand.refuse_reload = True
+    r, did = run()
+    assert r.returncode != 0 and owed(tmp_path) == ["profiles-reload-pending"], r.stdout
+    stand.refuse_reload = False
+    for reloads in (1, 1):
+        r, did = run()
+        assert r.returncode == 0 and did == [] and owed(tmp_path) == [], r.stdout + r.stderr
+        assert len(stand.reloads) == reloads
+    assert "changed=0" in r.stdout, r.stdout
 
 
 # ----------------------------------------------------------------------------- module job units

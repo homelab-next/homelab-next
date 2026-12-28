@@ -25,53 +25,59 @@
       agent admits nothing, and an empty directory is a mistake, never a configuration), or one
       is named {{ orchestration_health_agent_key }}.yaml, which is the health check's
 
-- name: Copy the site's profiles
-  ansible.builtin.copy:
-    src: "{{ item.path }}"
-    dest: "{{ orchestration_profiles_dir }}/{{ item.path | basename }}"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_group }}"
-    mode: "0640"
-  loop: "{{ orchestration_site_profiles.files }}"
-  loop_control:
-    label: "{{ item.path | basename }}"
-  register: orchestration_profile_files
+# marked however far the writing got: a set written in part is a changed set
+- name: Write the profile set
+  block:
+    - name: Copy the site's profiles
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        dest: "{{ orchestration_profiles_dir }}/{{ item.path | basename }}"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_group }}"
+        mode: "0640"
+      loop: "{{ orchestration_site_profiles.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: orchestration_profile_files
 
-- name: Write the health check's profile
-  ansible.builtin.template:
-    src: hnx-health.yaml.j2
-    dest: "{{ orchestration_profiles_dir }}/{{ orchestration_health_agent_key }}.yaml"
-    owner: "{{ orchestration_owner }}"
-    group: "{{ orchestration_group }}"
-    mode: "0640"
-  register: orchestration_health_profile_file
-  when: orchestration_health_job_on | bool
+    - name: Write the health check's profile
+      ansible.builtin.template:
+        src: hnx-health.yaml.j2
+        dest: "{{ orchestration_profiles_dir }}/{{ orchestration_health_agent_key }}.yaml"
+        owner: "{{ orchestration_owner }}"
+        group: "{{ orchestration_group }}"
+        mode: "0640"
+      register: orchestration_health_profile_file
+      when: orchestration_health_job_on | bool
 
-- name: Find the profile files on the host
-  ansible.builtin.find:
-    paths: "{{ orchestration_profiles_dir }}"
-    patterns: ["*.yaml"]
-    file_type: file
-    recurse: false
-  register: orchestration_host_profiles
+    - name: Find the profile files on the host
+      ansible.builtin.find:
+        paths: "{{ orchestration_profiles_dir }}"
+        patterns: ["*.yaml"]
+        file_type: file
+        recurse: false
+      register: orchestration_host_profiles
 
-- name: Remove a profile file nothing names any more
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: >-
-    {{ orchestration_host_profiles.files | rejectattr('islnk')
-       | rejectattr('path', 'in',
-           (orchestration_site_profiles.files | map(attribute='path') | map('basename')
-            | map('regex_replace', '^(.*)$', orchestration_profiles_dir ~ '/\1') | list)
-           + ([orchestration_profiles_dir ~ '/' ~ orchestration_health_agent_key ~ '.yaml'] if orchestration_health_job_on | bool else []))
-       | list }}
-  loop_control:
-    label: "{{ item.path | basename }}"
-  register: orchestration_profile_removals
-
-- name: Remember whether the profile set changed
-  ansible.builtin.set_fact:
-    orchestration_profiles_changed: >-
-      {{ orchestration_profile_files is changed or orchestration_health_profile_file is changed
-         or orchestration_profile_removals is changed }}
+    - name: Remove a profile file nothing names any more
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: >-
+        {{ orchestration_host_profiles.files | rejectattr('islnk')
+           | rejectattr('path', 'in',
+               (orchestration_site_profiles.files | map(attribute='path') | map('basename')
+                | map('regex_replace', '^(.*)$', orchestration_profiles_dir ~ '/\1') | list)
+               + ([orchestration_profiles_dir ~ '/' ~ orchestration_health_agent_key ~ '.yaml'] if orchestration_health_job_on | bool else []))
+           | list }}
+      loop_control:
+        label: "{{ item.path | basename }}"
+      register: orchestration_profile_removals
+  always:
+    - name: Mark a reload of the profiles as owed
+      ansible.builtin.include_tasks: mark_owed.yml
+      vars:
+        orchestration_owed_file: "{{ orchestration_profiles_owed_file }}"
+      when: >-
+        orchestration_profile_files | default({}) is changed
+        or orchestration_health_profile_file | default({}) is changed
+        or orchestration_profile_removals | default({}) is changed
