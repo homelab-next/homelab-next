@@ -208,7 +208,9 @@ def test_a_command_with_a_dollar_in_its_argv_does_not_let_ansible_expand_it_on_t
                     f.name,
                     t["name"],
                 )
-    assert seen >= 3
+    assert (
+        seen >= 1
+    )  # the OpenID Connect source; the administrator's password no longer passes this way
     repos = yaml.safe_load((ROLE / "tasks" / "repos.yml").read_text())[0]
     assert repos["args"]["expand_argument_vars"] is False  # its script is full of $-variables
 

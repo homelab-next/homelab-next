@@ -95,10 +95,16 @@ class Front:
                  version="28.4.0", anonymous_ok=False, registry='Bearer realm="x"', pull=None,
                  pull_writable=False):  # fmt: skip
         outer = self
+        # the fake ``docker``'s change-password writes the same file
+        self._password = workdir / "front.password"
         self.admin, self.password, self.version = admin, password, version
         self.anonymous_ok, self.registry, self.pull = anonymous_ok, registry, pull
         self.pull_writable = pull_writable  # a wrongly scoped pull token: writes are accepted
         self.repos, self.requests = 2, []
+        self.refuse_change = False  # the password change over the API is refused
+        # why a sign-in with the right password is refused: "" (it is not), or a status and a message
+        self.refused: tuple = ()
+        self.patched: list[dict] = []
 
         def authed(handler) -> bool:
             h = handler.headers.get("Authorization", "")
@@ -131,6 +137,15 @@ class Front:
                     return self._send(202 if outer.pull_writable else 403, {})
                 return self._send(401, {})
 
+            def do_PATCH(self):
+                outer.requests.append(f"PATCH {self.path}")
+                doc = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                if outer.refuse_change or not authed(self) or outer.refused:
+                    return self._send(403, {})
+                outer.patched.append(doc)
+                outer.password = doc["password"]
+                return self._send(200, {})
+
             def do_GET(self):
                 outer.requests.append(self.path)
                 p = self.path.split("?")[0]
@@ -152,6 +167,8 @@ class Front:
                 ):
                     # the pull token reads the registry only: the API is out of its scope
                     return self._send(200 if outer.pull_writable else 403, {"login": "puller"})
+                if outer.refused and authed(self):
+                    return self._send(outer.refused[0], {"message": outer.refused[1]})
                 if not (authed(self) or outer.anonymous_ok):
                     return self._send(401, {"message": "user does not exist"})
                 if p == "/api/v1/version":
@@ -170,6 +187,14 @@ class Front:
         ctx.load_cert_chain(str(workdir / "chain.pem"), str(workdir / "front.key"))
         self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
         self.port = self.httpd.server_address[1]
+
+    @property
+    def password(self) -> str:
+        return self._password.read_text()
+
+    @password.setter
+    def password(self, value: str) -> None:
+        self._password.write_text(value)
 
     def __enter__(self):
         threading.Thread(
@@ -335,14 +360,14 @@ elif "exec" in a and a[-3:] == ["admin", "user", "list"]:
     sys.stdout.write(open(T + "/users.txt").read())
 elif "exec" in a and a[-3:] == ["admin", "auth", "list"]:
     sys.stdout.write(open(T + "/auth.txt").read())
+elif "exec" in a and "--random-password" in a:
+    open(T + "/users.txt", "a").write("1\\tadmin\\n")
+elif "exec" in a and "change-password" in a:
+    if os.path.exists(T + "/cli.fails"):
+        sys.exit(int(open(T + "/cli.fails").read() or 1))
+    open(T + "/front.password", "w").write(next(x for x in a if x.startswith("--password="))[11:])
 elif "exec" in a and "sh" in a and "-c" in a:
-    script = a[a.index("-c") + 1]
-    if "user create" in script:
-        env_seen("HNX_FORGE_PASSWORD")
-        open(T + "/users.txt", "a").write("1\\tadmin\\n")
-    elif "user change-password" in script:
-        env_seen("HNX_FORGE_PASSWORD")
-    elif "auth" in script:
+    if "auth" in a[a.index("-c") + 1]:
         env_seen("HNX_FORGE_OIDC_SECRET")
 elif "run" in a and "dump" in a:
     if os.path.exists(T + "/dump.fails"):

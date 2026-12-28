@@ -119,6 +119,11 @@
             stdin: "{{ {'data': gitea_data_root ~ '/data', 'zip': gitea_restore_source ~ '/dump.zip', 'uid': gitea_uid | int, 'gid': gitea_gid | int, 'stamp': gitea_stamp.stdout | trim, 'allow_empty': gitea_restore_allow_empty | bool} | to_json }}"
           register: gitea_placed
           changed_when: true
+        # only now: a restore that failed before kept the old data, and so its mark
+        - name: Forget an unfinished password of the instance that is replaced
+          ansible.builtin.file:
+            path: "{{ gitea_dir }}/admin-password.pending"
+            state: absent
         - name: Take the restored repositories' manifest
           ansible.builtin.include_tasks: repos.yml
         - name: Read the restored database's facts
