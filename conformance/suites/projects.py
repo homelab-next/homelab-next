@@ -24,7 +24,7 @@ SUITE = Suite(
     "projects",
     "projects, steps and one-off tasks under the board rules; uid links, versions, a change feed",
     "conformance.protocols.projects:ProjectStore",
-    version="1.1.2",
+    version="1.1.3",
 )
 
 UUID7 = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")

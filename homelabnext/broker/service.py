@@ -137,6 +137,7 @@ from conformance.protocols.broker import (
     Denied,
     arg_problems,
 )
+from homelabnext import _paths
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.generators.safe import CONTROL_RE
 
@@ -377,9 +378,9 @@ def _parse_errors() -> tuple[type[BaseException], ...]:
 
 
 def _inside(base: Path, rel: str) -> Path | None:
-    """``base/rel`` when it resolves inside ``base`` (symlinks followed), else None."""
-    p = (base / rel).resolve()
-    return p if p.is_relative_to(base.resolve()) else None
+    """``base/rel`` resolved when that is inside ``base`` (symlinks followed; an absolute path
+    counts only when it lies there), else None."""
+    return None if _paths.escape(base, rel, absolute=True) else (base / rel).resolve()
 
 
 #: the operator's memory tools (ADR-0037 decision 12): never broker actions, never answered to a

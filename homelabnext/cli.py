@@ -318,7 +318,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "broker": (
         "the broker: validate|serve|relay|handler-exec|mcp|actions|call|submit|status|run|cancel|"
-        "approve|deny|pending|audit|agents|gate eval|import-proposals",
+        "approve|deny|pending|audit|agents|gate eval|import-proposals|import-vault",
         lambda a: importlib.import_module("homelabnext.broker.cli").main(a),
     ),
     "codemode": (

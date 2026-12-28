@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from homelabnext import tlp
+from homelabnext._yaml import safe_load
 from homelabnext.records import state
 from homelabnext.records.notes import DECIDED_LANES, parse_note
 
@@ -421,6 +422,17 @@ class KeptRecords:
         """The record ``name`` of ``d`` was written by the broker."""
         with self.lock:
             self._refresh(d, name)
+
+    def alias(self, name: str) -> str:
+        """The record an imported legacy id stands for, else ``name`` as it is."""
+        if name.endswith(".md"):
+            return name
+        try:
+            path = self.path / state.ALIASES_FILE
+            found = safe_load(path.read_text(encoding="utf-8"))["aliases"].get(name)
+        except Exception:  # no file, or one that cannot be read: the name is what was asked
+            return name
+        return found if isinstance(found, str) else name
 
     def with_extra(self, names: Iterable[str], now: datetime, extra) -> state.Folded:
         """The fold as it would be once ``extra`` (a note or an event) were written."""

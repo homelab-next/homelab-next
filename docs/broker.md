@@ -1,6 +1,6 @@
 ---
 summary: 'The broker service: allow, deny or needs-approval decisions, lanes, handlers, approvals, Code Mode tokens, the risk gate, running it, MCP tools.'
-summary_of: outline:sha256:1566e9d9647dc065
+summary_of: outline:sha256:79246cf730574225
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Broker service
@@ -171,6 +171,7 @@ digest; `--related` on the command line). `submit`, `call`, `approve` and `run` 
 | reason | when |
 |---|---|
 | `record-unlinked` | `requires.approved_record`, and no `related` |
+| `record-imported` | the named record was approved in an imported vault, not by anyone the broker saw: file a new note that names it, and a person approves that |
 | `record-held` | an open hold names the action, the request or the record; or the record is not approved |
 | `deconfliction-missing` | `requires.deconflicted: PARAM`, and the caller has no active ledger entry naming that value |
 | `records-state-unavailable` | the tree cannot be read |
@@ -2591,6 +2592,87 @@ the lane's `max_writes_per_hour` and `max_files_per_actor` for the import in the
 them back afterwards. A
 suggested order: run the broker in `shadow` beside the guard hook, import the queue, point the
 agents at the MCP tools, then remove the agents' write access to the old directory.
+
+### The whole vault: `import-vault`
+
+`hnx broker import-vault DIR --map FILE` brings a vault's whole history into the records tree:
+what waits, what a person decided, findings, the tasking queue with its holds, deconfliction
+entries and recalls. **The folder a note lies in is its state**; its `status:` is not read for it.
+It runs offline, as the broker's user (it takes `<state>/broker.lock`, so it refuses while the
+broker serves), and writes nothing without `--apply`.
+
+In order:
+
+1. Write the map file (below). Point `--manifest` and `--state` at the broker's own.
+2. Stop the broker.
+3. Run it without `--apply` until the report has no stop and nothing you want is "not imported".
+4. Run it with `--apply`, read the report, start the broker.
+5. Then take the agents' write access to the vault away.
+
+```yaml
+agents: {scout: "profile:triage"}      # every name the vault calls an agent: needed
+holds: {HOLD-20260107-03: service.restart}  # a hold that does not name what it holds
+recalls:                               # a marker says neither; the contract needs both
+  2026-01-06T1000-recall: {parts: {all: drop the cached copy}, drill: false}
+types: {approval-request: proposal}    # a note type of your own -> a records type
+folders: {proposed: proposed, ledger: null}  # where each source is; null: there is none
+defaults: {risk: medium, rollback: revert, blind: false}
+```
+
+The sources and their default folders: `proposed/`, `approved/`, `denied/`, `completed/`,
+`findings/` (any depth), `tasking/queue.md` (`### RFI-/TASK-/HOLD-` blocks of `- key: value`
+lines), `deconfliction/` (YAML) and `incident/` (recall markers and their acks). A folder that is
+not there stops the import unless the map gives it as `null`.
+
+An imported note says `imported: {from, legacy_id, sha256, identity: asserted}` and keeps the old
+front matter under `vault`; its decision's sidecar says `decided_by: legacy:...` and `channel:
+import`. A legacy id (`TASK-...`, a file name) is kept in `aliases.yml` and `records.read` takes
+it. Nothing is guessed: an unmapped name, type, hold target or recall **stops the run** (exit 2);
+an item the records contract cannot hold is reported with its reason and left in the vault (exit
+1). The report, `<state>/imports/<run>.json`, has every file and queue item with its outcome,
+counts per source that must add up, and each records directory's bytes against its cap.
+
+**Writing it all or saying what stays out.** While any item cannot be imported, `--apply`
+writes nothing (exit 2) and prints them. `--accept-not-imported N`, with the number the dry run
+gave, writes the rest; each hold among them is also named (`--accept-hold ID`), and what such a
+hold holds stays out with it. A hold that is not imported and whose target is not known stops the
+run.
+
+**Every file is named.** Every file under `DIR` has a row, those in no folder the map names too,
+and so has every line of the queue that opens with an item id, fenced or not. No link is
+followed. A date in the future is not imported. A run stopped part way is finished by running it
+again.
+
+**An imported approval starts nothing.** The records read it `approved`, marked
+`imported_approval`; it is not clear to proceed, and a request that needs `approved_record` is
+refused `record-imported`. There is no way to approve the same record again: **file a new note
+that names the old one and have a person approve that**. Imported holds go on blocking.
+
+**While the vault is still the record** (ADR-0044 decision 12):
+
+- `--apply --incremental` brings an earlier import up to the vault. A waiting note the vault has
+  decided is moved as the decider moves one, with a `channel: import` sidecar; an approved one
+  now completed gets a completion event; a queue item, ledger entry or recall gets an update,
+  close, release or resolve event. What a person decided in the broker since is **kept** and
+  never changed. A note's text is never edited: a source whose text changed is named, and so is
+  a new note or hold under the name of one the broker decided.
+- A hold that names something else now gets a new hold record for it and the old one is
+  released. An approval the vault took back (denied, or back to proposed) has no move at the
+  broker, so the import **holds** the record ("denied in the vault on DATE"), and the relay does
+  not complete it. A record whose source is gone from the vault is named, and left as it is.
+- The offline `hnx records decide` checks no hold (it needs a shell as the broker's user): only
+  the relay refuses to complete an item the vault denied.
+- A record whose source is gone is asked about once: after `--apply` with its number it is
+  remembered (`<state>/imports/accepted-gone.json`) and listed apart, outside the number.
+- A run that stopped part way is said by the next one, which finishes it
+  (`<state>/imports/*.started.json`, `.progress`, `.finished`).
+- `--compare` imports the vault into an empty tree of its own, folds it and the broker's tree,
+  and lists every difference in: waiting, approved and not completed, denied, findings, held,
+  active recalls, open tasks, open ledger entries, and what each record on both sides says. It
+  writes nothing to the records, exits 1 when there is one, and prints what it compared and what
+  it did not.
+
+Both run offline, like the first import.
 
 ## Testing
 

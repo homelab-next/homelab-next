@@ -87,6 +87,8 @@ __all__ = [
 
 NOTE_DIRS = (*ALL_LANES, "findings", "tasks", "holds", "incidents", "deconfliction")
 MAX_WINDOW = timedelta(days=90)
+#: at the tree's root: a legacy id -> the record an import made of it
+ALIASES_FILE = "aliases.yml"
 MAX_FILE_BYTES = 1024 * 1024
 #: where :mod:`homelabnext.records.decider` keeps a note while it moves it
 CLAIMS_DIR = "decided/.claims"
@@ -132,6 +134,7 @@ class Source:
     name: str
     text: str | None
     error: str = ""
+    channel: str = ""  # of a decided note's decision sidecar: relay, cli or import
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,8 @@ class Record:
     acked_by: tuple[str, ...] = ()
     applied: int = 0  # events that took effect
     problems: tuple[str, ...] = ()
+    #: it reads approved by what an import wrote and nothing the broker saw (ADR-0044 decision 10)
+    imported_approval: bool = False
 
     @property
     def held_by(self) -> tuple[str, ...]:
@@ -195,7 +200,8 @@ class Record:
         """This record lets something go ahead: an approval, an active ledger entry or an open
         task, with no hold on it and nothing wrong with it.  Recalls are no part of it: ask
         :meth:`Folded.may_proceed`, or check ``active_recalls`` too."""
-        return self._permits and not (self.own_holds or self.blockers or self.problems)
+        said = self.own_holds or self.blockers or self.problems or self.imported_approval
+        return self._permits and not said
 
 
 @dataclass(frozen=True)
@@ -248,6 +254,11 @@ class Folded:
             else:
                 if not record._permits:
                     why.append(f"a {record.type} that reads {record.state}")
+                if record.imported_approval:
+                    why.append(
+                        f"record-imported: {name} was approved in an imported vault; a new note "
+                        "that names it is filed and a person approves that"
+                    )
                 held += record.held_by
                 why += record.problems
         if action is not None:
@@ -586,6 +597,13 @@ def _record(
     )
 
 
+def _by_import(record: Record, sidecars: set[str], events: list[_Event]) -> bool:
+    if record.state != "approved" or not isinstance(record.frontmatter.get("imported"), Mapping):
+        return False
+    said = {e.data.get("channel") for e in events if e.data.get("decision") == "approve"}
+    return not (sidecars | said) & {"relay", "cli"}
+
+
 def _squash(name: str) -> str:
     """A file or folder name with case, blanks and punctuation taken out."""
     return re.sub(r"[\W_]+", "", name.casefold())
@@ -653,11 +671,13 @@ def fold(
             stops.recalls.add(bad.path)
 
     copies: dict[str, list[tuple[str, dict[str, Any], str]]] = {}
+    channels: dict[str, set[str]] = {}
     cache = {} if parsed is None else parsed
     for src in sorted(tree.notes, key=lambda s: (s.name, s.dir, s.text or "", s.error)):
         if src not in cache:
             cache[src] = _read_note(src)
         copies.setdefault(src.name, []).append((src.dir, *cache[src]))
+        channels.setdefault(src.name, set()).add(src.channel)
     orphaned = any(src.record not in copies for src in tree.events)
     stems = _stems(copies) if tree.unreadable or orphaned else []
 
@@ -689,6 +709,8 @@ def fold(
             records[name] = _record(
                 name, found, events.get(name, []), list(bad_events.get(name, [])), now
             )
+            if _by_import(records[name], channels.get(name, set()), events.get(name, [])):
+                records[name] = replace(records[name], imported_approval=True)
         except Exception as exc:  # a fault in this module: stop, do not raise
             dirs = tuple(sorted({d for d, _, _ in found}))
             why = f"could not be folded in {', '.join(dirs)} ({type(exc).__name__})"
@@ -776,6 +798,16 @@ def _read(path: Path) -> tuple[str | None, str]:
         os.close(fd)
 
 
+def _channel(directory: Path, d: str, name: str) -> str:
+    if not d.startswith("decided/"):
+        return ""
+    text, _ = _read(directory / f"{name}.decision.json")
+    try:
+        return str(json.loads(text or "")["channel"])
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
 def _listed(name: str) -> bool:
     """Hidden entries are writers' temporary files, but never an events folder or an event."""
     return not name.startswith(".") or name.rstrip().casefold().endswith((".events", ".yml"))
@@ -816,7 +848,7 @@ def read_record(
     base = Path(root) / d
     notes = []
     if os.path.lexists(base / name):
-        notes.append(Source(d, name, *_read(base / name)))
+        notes.append(Source(d, name, *_read(base / name), _channel(base, d, name)))
     events = []
     for folder in (f"{name.removesuffix('.md')}.events", f"{name}.events"):
         if os.path.lexists(base / folder):
@@ -844,6 +876,8 @@ def read_tree(root: str | os.PathLike) -> Tree:
             there.discard(base)
             continue
         for n in names:
+            if base == "." and n == ALIASES_FILE:  # an import's legacy ids, no record
+                continue
             path = os.path.normpath(f"{base}/{n}")
             meant = os.path.normpath(f"{base}/{n.casefold()}")
             if n in expected:
@@ -865,7 +899,7 @@ def read_tree(root: str | os.PathLike) -> Tree:
                 events += _folder(path, d, name)
             elif name.endswith(".md"):
                 text, why = _read(path)
-                notes.append(Source(d, name, text, why))
+                notes.append(Source(d, name, text, why, _channel(root / d, d, name)))
             elif not (d.startswith("decided/") and name.endswith(".decision.json")):
                 bad.append(Unreadable(f"{d}/{name}", d, "not a note", d == "holds"))
     claims = root / CLAIMS_DIR

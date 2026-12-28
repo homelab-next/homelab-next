@@ -108,6 +108,13 @@ def _decided_by_a_person(manifest: Mapping[str, Any], path: Path) -> str:
     return ""
 
 
+def _by_import(path: Path) -> bool:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("channel") == "import"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _decisions(args: argparse.Namespace, manifest: Mapping[str, Any]) -> tuple[int, list[str]]:
     root, tree = _tree(args, manifest)
     bad, relayed, imported = [], 0, 0
@@ -120,10 +127,11 @@ def _decisions(args: argparse.Namespace, manifest: Mapping[str, Any]) -> tuple[i
         front, _ = state._read_note(src)
         if src.text is None:
             raise NotMeasured(f"{src.dir}/{src.name} cannot be read")
-        if "imported" in front:
+        side = root / src.dir / f"{src.name}.decision.json"
+        if "imported" in front and _by_import(side):  # decided since: judged like any other
             imported += 1
             continue
-        why = _decided_by_a_person(manifest, root / src.dir / f"{src.name}.decision.json")
+        why = _decided_by_a_person(manifest, side)
         if why:
             bad.append(f"RED {src.dir}/{src.name}: {why}")
         else:

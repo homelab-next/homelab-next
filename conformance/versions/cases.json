@@ -846,6 +846,42 @@
           ],
           "date": "2026-12-28",
           "retroactive": []
+        },
+        {
+          "patch": 3,
+          "suite_digest": "0e58d3ea0d5d3fa93fba93e9aee3f67a05e27cadf8191d5095fc901e4fd2c8a4",
+          "closure": [
+            "conformance.fakes.case_store",
+            "conformance.fakes.portable",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.fakes.project_store",
+            "conformance.fakes.records_target",
+            "conformance.fakes.toy_sealer",
+            "conformance.protocols",
+            "conformance.protocols.cases",
+            "conformance.protocols.migration",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._util",
+            "conformance.suites.cases",
+            "homelabnext",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed",
+            "homelabnext.projects",
+            "homelabnext.projects.model",
+            "homelabnext.projects.rules",
+            "homelabnext.projects.store",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.export",
+            "homelabnext.records.notes",
+            "homelabnext.records.state"
+          ],
+          "date": "2026-12-28",
+          "retroactive": []
         }
       ]
     }

@@ -335,6 +335,12 @@ class _PreconditionsMixin:
                 )
             )
             record = folded.records.get(related) if related else None
+            if requires.get("approved_record") and record and record.imported_approval:
+                return (
+                    "record-imported",
+                    f"{action}: {related} was approved in a vault an import read, not by anyone "
+                    "the broker saw: file a new note that names it, and a person approves that",
+                )
             if related is not None:
                 if requires.get("approved_record"):
                     if record is None or "decided/approved" not in record.dirs:

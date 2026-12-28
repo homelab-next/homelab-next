@@ -260,6 +260,8 @@ class _View:
                 out[key] = fm[key]
         if record.problems:
             out["broken"] = True
+        if record.imported_approval:  # approved in a vault: it starts nothing
+            out["imported_approval"] = True
         return out
 
     def _rows(self, names: list[str]) -> list[tuple[state.Record, Summary]]:
@@ -274,6 +276,7 @@ class _View:
         ]
 
     def one(self, name: str, offset: int) -> dict[str, Any]:
+        name = self.records.alias(name)
         with self.records.lock:
             record = self.records.fold([name], now=self.now).records.get(name)
             summary = self.records.summaries([name], now=self.now).get(name)

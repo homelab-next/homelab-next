@@ -274,8 +274,8 @@ class _TooLarge(Exception):
     pass
 
 
-def _read_regular(path: Path) -> tuple[str, float]:
-    """(text, mtime) of one file, opened ONCE: refusing a link at the open, never blocking on a
+def read_bytes(path: Path) -> tuple[bytes, float]:
+    """(bytes, mtime) of one file, opened ONCE: refusing a link at the open, never blocking on a
     FIFO, checked as a regular file on the descriptor and read at most MAX_FILE_BYTES + 1 bytes
     from it.  The directory is agent-writable: a name swapped for a link between a check and a
     second open by path would otherwise have the importer read any file its user can."""
@@ -294,7 +294,13 @@ def _read_regular(path: Path) -> tuple[str, float]:
         data = fh.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise _TooLarge
-    return data.decode("utf-8"), st.st_mtime
+    return data, st.st_mtime
+
+
+def _read_regular(path: Path) -> tuple[str, float]:
+    """(text, mtime) of one file, read as :func:`read_bytes` does."""
+    data, mtime = read_bytes(path)
+    return data.decode("utf-8"), mtime
 
 
 def read_dir(

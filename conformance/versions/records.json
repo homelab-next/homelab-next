@@ -1730,6 +1730,47 @@
           ],
           "date": "2026-12-28",
           "retroactive": []
+        },
+        {
+          "patch": 1,
+          "suite_digest": "afe5f167c3a08a1ec3b3bef8f2d708cb2d5e0f29a08781fbd52c5863d04aa91a",
+          "closure": [
+            "conformance.fakes.case_store",
+            "conformance.fakes.portable",
+            "conformance.fakes.portable_defects",
+            "conformance.fakes.portable_tree",
+            "conformance.fakes.project_store",
+            "conformance.fakes.records_lifecycle",
+            "conformance.fakes.records_target",
+            "conformance.fakes.toy_sealer",
+            "conformance.protocols",
+            "conformance.protocols.cases",
+            "conformance.protocols.migration",
+            "conformance.protocols.records",
+            "conformance.suites",
+            "conformance.suites._portable",
+            "conformance.suites._records_lifecycle",
+            "conformance.suites._util",
+            "conformance.suites.records",
+            "homelabnext",
+            "homelabnext.broker",
+            "homelabnext.broker.service",
+            "homelabnext.modules",
+            "homelabnext.modules.importcheck",
+            "homelabnext.modules.sealed",
+            "homelabnext.projects",
+            "homelabnext.projects.model",
+            "homelabnext.projects.rules",
+            "homelabnext.projects.store",
+            "homelabnext.records",
+            "homelabnext.records.agent",
+            "homelabnext.records.decider",
+            "homelabnext.records.export",
+            "homelabnext.records.notes",
+            "homelabnext.records.state"
+          ],
+          "date": "2026-12-28",
+          "retroactive": []
         }
       ]
     }

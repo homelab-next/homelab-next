@@ -2,13 +2,13 @@
 summary: Agents leave the file vault for the broker only once it carries the whole lifecycle (decisions, holds, tasks, findings, ledger, recalls) and its history.
 summary_of: outline:sha256:cbfe42ef018de242
 build: partly
-build_done: 8
+build_done: 9
 build_total: 12
 ---
 # ADR-0044: The broker carries the vault's lifecycle
 
-- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 7 are in;
-  steps 8 to 12 are not built. Step 4 took manifest 1.14 and request 1.3, the next free versions; `note` 1.5 and
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 9 are in;
+  steps 10 to 12 are not built. Step 4 took manifest 1.14 and request 1.3, the next free versions; `note` 1.5 and
   `record_event` 1.0 are as claimed. `note` 1.5 refuses some notes 1.4 took, because
   1.4 allowed any value under a key it did not declare (`tlp: AMBER`, `imported: true`,
   `escalate: 'yes'`, `recall: drill-7`): the import of step 9 must look for them. "Status of the
@@ -324,6 +324,23 @@ they would keep the vault alive behind a module, with its self-asserted identity
       period (decision 12) adds only what changed. Broker audit `operation: import`, one record per
       item.
 
+    **Amended with step 9** (the stricter reading of "nothing imported can pass for a
+    broker-bound requester or an approver"):
+    - An imported approval does **not** satisfy `requires.approved_record` for a new request, and
+      `may_proceed` says so too. The refusal is `record-imported`; the way on is a new note that
+      names the old one, approved by a person. An imported hold goes on blocking.
+    - The contract has no move from approved to denied and never edits a note, so an approval
+      the vault took back is **held** by the import, and a hold that names something else is a
+      new hold record with the old one released.
+    - The reconciliation's sum does not rest on the parser: every file under `DIR` and every line
+      of the queue that opens with an item id has a row. No link is followed. A date in the
+      future is not imported.
+    - `--apply` writes nothing while any item cannot be imported, unless the operator gives their
+      number and names each hold among them; what such a hold holds stays out with it.
+    - A waiting note that the vault has decided is moved into `decided/` as the decider moves one,
+      with a `channel: import` sidecar (that is its decision event: a completion can then name it);
+      an approved note now completed gets a completion event.
+
 11. **The agent-facing tool surface: the broker's own MCP front, by function.** `homelabnext/
     broker/mcp_tools.py` registers, beside today's tools, thin calls to the actions above:
     `finding_file`, `proposal_file` (now any type its lane allows: `proposal`,
@@ -518,7 +535,7 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 6 MCP tools | Built: `broker/mcp_tools.py` (`RECORDS_TOOLS`), `broker/records_read.py`, the catalog record. The three reads pass every hold, a hold on everything too (an agent has to read `held_by`); the fleet stop refuses them like any agent request, the emergency switch does not raise them |
 | 7 Findings and recall gates, invariants | Built: `broker/recall.py`, `records_checks.py`, the `records-checks` module, checklist rows G-14 to G-16. A hub page is not part of this step (its drawing waits for the owner). **Open:** nothing installs the module's controller settings, so G-15 is "could not measure" until a site writes them; the production example shows the grant the controller needs, commented |
 | 8 The `records` contract minor | Built: `records` 1.2, `RecordsLifecycleTarget`, the scenarios in `conformance/suites/_records_lifecycle.py`, `conformance/fakes/records_lifecycle.py` (the reference broker over the fake's tree) and `homelabnext/records/export.py`, which checks the events of an export. The refusals of manifest validation, of the CLI and of the MCP front are not records behaviour: their own tests hold them |
-| 9 Vault import | Not built |
+| 9 Vault import | Built: `broker/importer_vault.py` (`hnx broker import-vault`, with `--incremental` and `--compare`), tried on an invented vault only. It has not run on a real one |
 | 10 Overlay | Not built |
 | 11 The canary | Not built |
 | 12 The switch | Not built |
