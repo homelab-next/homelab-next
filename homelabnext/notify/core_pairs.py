@@ -17,6 +17,10 @@ from types import MappingProxyType
 
 AGENT_MEMORY_CAP = ("Agent memory scope at its record cap", "Agent memory scope accepts writes")
 AGENT_MEMORY_CLOCK = ("Agent memory clock behind its log", "Agent memory clock caught up")
+AGENT_MEMORY_CONSOLIDATION_STUCK = (
+    "Agent memory consolidation stuck",
+    "Agent memory consolidation passes apply again",
+)
 AGENT_MEMORY_DENY = (
     "Agent memory deny file untrusted",
     "Agent memory deny file trusted again",
@@ -56,6 +60,7 @@ CORE_PAIRS = MappingProxyType(
         (
             AGENT_MEMORY_CAP,
             AGENT_MEMORY_CLOCK,
+            AGENT_MEMORY_CONSOLIDATION_STUCK,
             AGENT_MEMORY_DENY,
             AGENT_MEMORY_DROPPED,
             AGENT_MEMORY_REVIEW_QUEUE_FULL,

@@ -3,8 +3,9 @@
 template task of one profile's next pass, built from its own runs and memory.
 
 ``hnx agent memory consolidate PROFILE.json --dry-run`` builds them and prints counts: what
-would be shown, what is left out and why.  It writes nothing and calls no model.  Dispatch is
-not built.
+would be shown, what is left out and why.  It writes nothing and calls no model.  Without
+``--dry-run`` the pass is started (:mod:`~homelabnext.agent.consolidate_due`, ``--due`` for the
+platform's timer).
 """
 
 from __future__ import annotations
@@ -45,6 +46,11 @@ worth keeping as a new hypothesis, confirm a hypothesis that a later run bore ou
 correction, a retirement or a promotion where the runs support it. Cite at least one run for every
 update, give expect_rev for every key you name, and name a key once. A change to what exists is
 only a suggestion for a person to decide. With nothing to say, send no update.
+
+When you have read the runs, answer with status ok, also when you send no update, and give at
+least one entry in cites, such as {"source": "run-0000", "ref": "run-0000"}. Only an ok report
+lets the next pass go on to later runs. Answer partial or deferred only when you could not read
+them, whatever the example at the end shows.
 """
 
 
@@ -283,8 +289,10 @@ def main(argv: list[str], *, now: Callable[[], datetime] = lambda: datetime.now(
     ap = argparse.ArgumentParser(
         prog="hnx agent memory consolidate", description=__doc__.split("\n\n")[0]
     )
-    ap.add_argument("profile", help="a compiled profile with memory_consolidation")
-    ap.add_argument("--dry-run", action="store_true", help="required: dispatch is not built")
+    ap.add_argument("profile", nargs="+", help="a compiled profile with memory_consolidation")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="count what one pass would be given")
+    mode.add_argument("--due", action="store_true", help="submit the passes that are due")
     for name, what in (
         ("--policy", "the ceiling policy"),
         ("--lock", "the lock of reviewed digests"),
@@ -295,18 +303,34 @@ def main(argv: list[str], *, now: Callable[[], datetime] = lambda: datetime.now(
         ("--agents", "the agents config that names the activity store"),
         ("--spool", "the profile's own run spool directory"),
     ):
-        ap.add_argument(name, required=True, help=what)
+        ap.add_argument(name, required=name in ("--policy", "--lock"), help=what)
+    ap.add_argument("--config", help="to start passes: the controller and notify settings")
+    ap.add_argument("--sources", help="to start passes: the file naming each profile's source")
     args = ap.parse_args(argv)
     if not args.dry_run:
-        print(
-            "hnx agent memory consolidate: only --dry-run is built: nothing is dispatched",
-            file=sys.stderr,
+        if not (args.config and args.sources):
+            ap.error("starting a pass takes --config and --sources (or give --dry-run)")
+        from .consolidate_due import run
+
+        return run(
+            args.profile,
+            due=args.due,
+            config=args.config,
+            sources=args.sources,
+            policy=args.policy,
+            lock=args.lock,
+            state=args.state,
+            deny=args.deny,
+            now=now,
         )
-        return 2
+    needed = ("state", "deny", "jobs", "runs", "agents", "spool")
+    missing = [f"--{n}" for n in needed if not getattr(args, n)]
+    if missing or len(args.profile) != 1:
+        ap.error(f"--dry-run takes one profile and {', '.join(missing) or 'no second one'}")
     from .cli import _lock, _policy
 
     try:
-        profile = load_verified_profile(args.profile, _policy(args.policy), _lock(args.lock))
+        profile = load_verified_profile(args.profile[0], _policy(args.policy), _lock(args.lock))
         activity, days = _activity(args.agents)
         backend = FileBackend(args.state, deny_path=args.deny, quarantine=False)
         built = build_pass(

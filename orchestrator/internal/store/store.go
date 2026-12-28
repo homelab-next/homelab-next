@@ -763,6 +763,8 @@ type ListFilter struct {
 	OnBehalfOf *string
 	// OwnRuns, with AgentKey, leaves out the key's memory passes: the agent's own runs alone.
 	OwnRuns bool
+	// PassesOnly keeps only memory passes: the jobs with a purpose.
+	PassesOnly bool
 	// SessionID, when not empty, keeps only the jobs whose runner session had that id.
 	SessionID string
 	// BeforeSeq, when > 0, keeps only jobs with seq < BeforeSeq: the cursor of the next, older
@@ -798,6 +800,9 @@ func (s *Store) ListJobs(f ListFilter) ([]*Job, error) {
 	if f.OnBehalfOf != nil {
 		q += ` AND COALESCE(on_behalf_of, '') = ?`
 		args = append(args, *f.OnBehalfOf)
+	}
+	if f.PassesOnly {
+		q += ` AND COALESCE(purpose, '') != ''`
 	}
 	if f.SessionID != "" {
 		q += ` AND session_id = ?`

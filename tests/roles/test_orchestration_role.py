@@ -408,6 +408,24 @@ def test_an_unset_credential_is_refused_naming_it_and_nothing_is_written(tmp_pat
     assert not (tmp_path / "units" / "hnx-orchestrator.service").exists()
 
 
+@pytest.mark.parametrize("beside", [[], ["read"]], ids=["alone", "beside-another"])
+def test_a_caller_that_starts_memory_passes_has_that_one_scope(tmp_path, binary, beside):
+    token = "-".join(["passes", "token", "x" * 32])
+    row = {"name": "passes", "secret": "secret:orchestration/passes-token"}
+    r, _ = main(
+        tmp_path, binary, extra_env={"HNX_SECRET_ORCHESTRATION_PASSES_TOKEN": token},
+        orchestration_extra_callers=[{**row, "scopes": ["consolidate", *beside]}],
+    )  # fmt: skip
+    if beside:
+        assert r.returncode != 0 and "consolidate (alone in its entry)" in r.stdout + r.stderr
+        return
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = yaml.safe_load((tmp_path / "etc" / "orchestration" / "api-tokens.yaml").read_text())
+    (got,) = [t for t in doc["tokens"] if t["caller"] == "passes"]
+    assert got["scopes"] == ["consolidate"], got
+    assert got["sha256"] == hashlib.sha256(token.encode()).hexdigest()
+
+
 def test_a_short_token_and_a_token_two_callers_share_are_refused(tmp_path, binary):
     short = dict(SECRETS, HNX_SECRET_ORCHESTRATION_JOBS_TOKEN="too-short")
     r = run_role(tmp_path, ROLE, "main", vars_for(tmp_path, binary), env=short)

@@ -62,7 +62,7 @@ type SubmitRequest struct {
 	// passthrough.
 	Input       json.RawMessage `json:"input,omitempty"`
 	RequestBody json.RawMessage `json:"request_body,omitempty"`
-	// Purpose makes the job a memory pass ("consolidate"): scope admin only.
+	// Purpose makes the job a memory pass ("consolidate"): scope admin or consolidate.
 	Purpose string `json:"purpose,omitempty"`
 }
 
@@ -242,11 +242,17 @@ func validProfileID(id string) bool {
 	return true
 }
 
-// mayStartPass: the request's token has scope admin and may name no actor, so names none. With authentication off no
-// request has a scope, so none may.
+// mayStartPass: the request's token has scope admin or consolidate and may name no actor, so
+// names none. With authentication off no request has a scope, so none may.
 func mayStartPass(ctx context.Context) bool {
 	p, ok := principalFrom(ctx)
-	return ok && p.admin && p.actor == "" && !p.mayName
+	return ok && (p.admin || p.passesOnly) && p.actor == "" && !p.mayName
+}
+
+// mayResubmitPass: only an operator's token (scope admin) tries a pass again.
+func mayResubmitPass(ctx context.Context) bool {
+	p, _ := principalFrom(ctx)
+	return p.admin && mayStartPass(ctx)
 }
 
 func handleSubmit(s *store.Store, agentKnown, passReady func(string) bool, limits store.SubmitLimits, fleet Fleet) http.HandlerFunc {
@@ -272,12 +278,18 @@ func handleSubmit(s *store.Store, agentKnown, passReady func(string) bool, limit
 				Error: "the body must be one JSON object of the submit's keys, each spelled exactly and given once"})
 			return
 		}
+		// the timer's token starts a pass of an agent, on the queue's own terms, and nothing else
+		if p, _ := principalFrom(r.Context()); p.passesOnly && (req.Purpose == "" || req.RetryOfRunID != "" || req.ProfileID != "" || req.Priority != 0 || req.Routine) {
+			submitError(w, http.StatusForbidden, SubmitError{Reason: "passes_only",
+				Error: "the consolidate scope submits a memory pass by agent_key and purpose: no other job, resubmit, profile_id, priority or routine"})
+			return
+		}
 		// ADR-0050 decision 2: a pass is started by the platform only, never by an agent or for one
 		if req.Purpose != "" {
 			switch {
 			case !mayStartPass(r.Context()):
 				submitError(w, http.StatusForbidden, SubmitError{Reason: "purpose_forbidden",
-					Error: "purpose needs a token with scope admin, naming no actor"})
+					Error: "purpose needs a token with scope admin or consolidate, naming no actor"})
 				return
 			case req.Purpose != runpack.PurposeConsolidate:
 				submitError(w, http.StatusBadRequest, SubmitError{Reason: "unknown_purpose",
@@ -367,7 +379,7 @@ func handleSubmit(s *store.Store, agentKnown, passReady func(string) bool, limit
 					Reason:    req.Reason,
 					Limits:    limits,
 
-					MayStartPass: mayStartPass(ctx),
+					MayStartPass: mayResubmitPass(ctx),
 				})
 			} else {
 				err = s.CreateSubmit(j, limits)
@@ -467,7 +479,7 @@ func mayReplay(ctx context.Context, req *SubmitRequest, existing *store.Job) boo
 // jobFor reads runID for the request: another caller's job is a 404, like none.
 func jobFor(w http.ResponseWriter, r *http.Request, s *store.Store) (*store.Job, bool) {
 	j, err := s.GetJob(r.PathValue("id"))
-	if err == nil && !mayAccessJob(r.Context(), j.SubmittedBy, j.OnBehalfOf) {
+	if err == nil && !mayReadJob(r.Context(), j) {
 		err = store.ErrNotFound
 	}
 	switch {

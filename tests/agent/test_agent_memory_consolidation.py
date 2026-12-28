@@ -889,6 +889,50 @@ def test_only_a_completed_pass_moves_the_cursor(world, status):
     assert (world.cursor() is not None) is (status == "ok")
 
 
+@pytest.mark.parametrize("status", ["partial", "ok"])
+def test_a_pass_that_writes_moves_the_cursor_only_when_it_is_ok(world, status):
+    pack, h = world.pass_pack([world.transcript()])
+    report = {
+        "pack_id": h,
+        "profile": world.profile["id"],
+        "status": status,
+        "summary": "one pass",
+        "cites": [{"source": "findings", "ref": "f1"}],
+        "unknowns": [],
+        "memory_updates": [
+            up("add", "a", "A", [pack["transcripts"][0]["uid"]], reason="corrected")
+        ],
+    }
+    world.store.apply_report(world.profile, report, pack=pack, pack_hash=h)
+    assert world.entry("a")["value"] == "A"
+    assert (world.cursor() is not None) is (status == "ok")
+
+
+def test_runs_a_partial_pass_leaves_in_the_window_confirm_nothing_twice(world):
+    """The next pass is shown the same runs again: one run counts once for an entry."""
+
+    def partial(*updates, transcripts):
+        pack, h = world.pass_pack(transcripts)
+        world.clock.tick()
+        world.store.apply_updates(
+            world.profile, list(updates), pack=pack, pack_hash=h, completed=False
+        )
+
+    world.run(up("add", "old", "O", [uid(1)]))
+    seen = world.transcript()  # finished after "old" was written
+    cite = [seen[1]["uid"]]
+    partial(up("add", "new", "N", cite, reason="corrected"), transcripts=[seen])
+    confirm = up("verify", "old", sources=cite, reason="confirmed", expect=world.rev("old"))
+    partial(confirm, transcripts=[seen])
+    assert world.cursor() is None and world.entry("old")["rung"] == "note"
+    # the run that the pass wrote "new" from does not confirm it, shown again
+    again = up("verify", "new", sources=cite, reason="confirmed", expect=world.rev("new"))
+    world.refused("source", again, transcripts=[seen])
+    # nor does it confirm "old" a second time
+    twice = up("verify", "old", sources=cite, reason="confirmed", expect=world.rev("old"))
+    world.refused("schema", twice, transcripts=[seen])
+
+
 def test_the_run_that_wrote_a_hypothesis_does_not_confirm_it(world):
     world.run(up("add", "a", "A", [uid(1)]))
     confirm = up("verify", "a", reason="confirmed", expect=world.rev("a"))

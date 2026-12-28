@@ -219,9 +219,9 @@ def _ordinary(
     return pack, left_out
 
 
-def _source(path: str, profile_id: str) -> str | None:
-    """The activity source that is ``profile_id``'s own, from the file fixed at deploy: root's,
-    writable by nobody else, one source per profile.  None: the file says it has none here."""
+def sources_file(path: str) -> dict[str, str | None]:
+    """The file fixed at deploy that names each profile's own activity source (None: it has
+    none here): root's, writable by nobody else, one source per profile."""
     problems = memory_index.check(path, 0)  # root alone
     if problems:
         raise Refused("profile", "the sources file is not trusted: " + "; ".join(problems))
@@ -234,6 +234,13 @@ def _source(path: str, profile_id: str) -> str | None:
             raise ValueError("a push sender is no profile's own source")
     except (OSError, ValueError, AttributeError, AgentError, RecursionError) as exc:
         raise Refused("profile", f"the sources file {path}: {exc}") from None
+    return named
+
+
+def _source(path: str, profile_id: str) -> str | None:
+    """The activity source that is ``profile_id``'s own; a profile the file does not name is
+    refused."""
+    named = sources_file(path)
     if profile_id not in named:
         raise Refused("profile", f"the sources file does not name {profile_id}")
     return named[profile_id]
@@ -423,7 +430,10 @@ def pack_run(
                     registry=registry, index_dir=index_dir, runs_on=runs_on, broker=broker, now=now,
                 )  # fmt: skip
             if pack["status"] != "ready":
-                raise Refused("deferred", "; ".join(pack["deferred_reasons"]))
+                # a pass is deferred to mean "no finished run to show", which passes by itself
+                # (``_memory_pass``); its pack that cannot be assembled does not, so it counts
+                failure = "over-bound" if consolidating else "deferred"
+                raise Refused(failure, "; ".join(pack["deferred_reasons"]))
             body, prompt = canonical_json(pack), pack["text"]
             size = len(prompt.encode("utf-8"))
             if size > MAX_PROMPT_BYTES or len(body.encode("utf-8")) > MAX_FILE:

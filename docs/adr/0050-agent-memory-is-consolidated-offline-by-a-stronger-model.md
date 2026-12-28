@@ -641,7 +641,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
 | 4. The renderer and the index file | Built. No deploy role calls `render` yet |
 | 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
-| 6. The pass | 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) built. 6c, the timer and the page for a stuck window, is not: the Stuck counter (`after_pass`) has no caller yet |
+| 6. The pass | 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) built. Of 6c, the scope `consolidate`, `consolidate --due`, the stuck counter and its page are built; the role's timer, service and credential are not, so nothing runs `--due` by itself |
 | 7. Counting and the replay | Not built |
 | 8. Memory arms in the task evals | Not built |
 | 9. Docs | Not built: each step brings its own part |

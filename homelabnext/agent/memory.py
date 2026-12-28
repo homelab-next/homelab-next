@@ -190,7 +190,7 @@ import stat
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
@@ -488,6 +488,8 @@ class _Check:
     purpose: str | None = None
     transcripts: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     cited_as: Mapping[str, str] = field(default_factory=dict)
+    #: a pass alone: its report is ``ok``, so the cursor moves
+    completed: bool = True
 
 
 Deny = dict[str, list[dict[str, Any]]]  # {"log": [deny records], "reach": [marks]}
@@ -1785,6 +1787,8 @@ class _Batch:
         through = max(t["finished_at"] for t in self.check.transcripts.values())
         scope = entries.setdefault(CONSOLIDATION_SCOPE, {})
         for key, value in ((cons.MIGRATED_KEY, through), (cons.CURSOR_KEY, through)):
+            if key == cons.CURSOR_KEY and not self.check.completed:
+                continue  # a report that is not ok consolidates nothing for good
             cur = scope.get(key)
             if cur and (key == cons.MIGRATED_KEY or cur["value"] >= value):
                 continue
@@ -2737,6 +2741,65 @@ class MemoryStore:
         cur = (entries.get(CONSOLIDATION_SCOPE) or {}).get(cons.CURSOR_KEY)
         return cur["value"] if cur else None
 
+    def pass_stuck(self, profile: VerifiedProfile) -> cons.Stuck:
+        """How often in a row the pass at the present cursor was not applied; zero once the
+        cursor has left the window that was counted."""
+        owner, _ = _identity(profile)
+        entries = self._load(owner)["entries"]
+        state, _doc = cons.read_stuck(entries)
+        return state if state.window == self.pass_cursor(profile) else cons.Stuck()
+
+    def pass_marks(self, profile: VerifiedProfile) -> tuple[str | None, str | None]:
+        """The newest pass ``--due`` has looked at, and when a pass last moved the cursor."""
+        owner, _ = _identity(profile)
+        _state, doc = cons.read_stuck(self._load(owner)["entries"])
+        return doc["seen"], doc["applied_at"]
+
+    def count_pass(
+        self, profile: VerifiedProfile, run_id: str, *, applied: bool | None, looked: bool = False
+    ) -> None:
+        """Platform code: count the outcome of the pass ``run_id`` in the stuck counter, in one
+        transaction.  ``applied``: it moved the cursor or did not; None counts nothing.
+        ``looked``: ``--due`` has seen it.  A run counted already counts no more, so a call that
+        was killed can be made again.  The window is the cursor now: a pass that did not move
+        it was built from it, and one that did ends the count."""
+        owner, _ = _identity(profile)
+        if not cons.enabled(profile):
+            return
+
+        def fn(raw: Any, deny: Deny) -> Stored:
+            now = _stamp(self._now())
+            stored = _stored(raw, now)[0]
+            entries: Memory = stored["entries"]
+            state, doc = cons.read_stuck(entries)
+            count = applied is not None and run_id not in doc["runs"]
+            if not count and not (looked and doc["seen"] != run_id):
+                return stored
+            scope = entries.setdefault(CONSOLIDATION_SCOPE, {})
+            if count:
+                through = scope.get(cons.CURSOR_KEY)
+                window = through["value"] if through else None
+                state, _ = cons.after_pass(state, window, bool(applied))
+                doc["runs"] = [*doc["runs"], run_id][-cons.STUCK_RUNS :]
+                if applied:
+                    doc["applied_at"] = now
+            if looked:
+                doc["seen"] = run_id
+            doc.update(window=state.window, refusals=state.refusals)
+            value = json.dumps(doc, sort_keys=True)
+            key = (CONSOLIDATION_SCOPE, cons.STUCK_KEY)
+            at, high = log_clock(stored, now, owner)
+            cur = scope.get(cons.STUCK_KEY)
+            rev = max(cur["rev"] if cur else 0, high.get(CONSOLIDATION_SCOPE, 0)) + 1
+            rec = _record(at, *key, "replace" if cur else "add", rev, value, None, keep_value=True)
+            scope[cons.STUCK_KEY] = _step(cur, rec)
+            entries, log_, exposure = _settle(
+                entries, [*stored["log"], rec], stored["exposure"], {key: None}, False, profile
+            )
+            return {"entries": entries, "log": log_, "exposure": exposure}
+
+        self._backend.transact(owner, fn)
+
     def apply_updates(
         self,
         profile: VerifiedProfile,
@@ -2808,6 +2871,7 @@ class MemoryStore:
         check = self._check(profile, updates, pack, pack_hash, pack_id, unchecked)
         unsourced = {(u["scope"], u["key"]) for u in updates if not u.get("sources")}
         completed = completed and (pack or {}).get("status") != "deferred"
+        check = replace(check, completed=completed)
         if not updates and not (passing and completed):
             self._reindex(profile)
             return {"revs": {}, "unsourced": [], "withheld": 0, "dropped": []}
