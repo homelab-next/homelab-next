@@ -1,8 +1,8 @@
 ---
 summary: Each fast-tier decision is a registered question with a frozen operator-checked gold set; teachers label, gold grades, failures fall through to a larger model.
-summary_of: outline:sha256:62def5b79e6b9949
+summary_of: outline:sha256:75c6aa8374eb8b40
 build: partly
-build_done: 5
+build_done: 6
 build_total: 11
 ---
 # ADR-0055: Clef decision questions and distillation
@@ -168,13 +168,13 @@ cards.
   trained on the workstation GPU. Results: [dga-domain results](../decide/dga-domain-results.md).
   Its lab gold set (resolver names, operator-checked) is still owed before `eval`.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
 | # | Decision | State | Note |
 |---|---|---|---|
 | 1 | Fast tier owns closed questions only | Built, with gaps | Two answer types and fixed labels with definitions are enforced. "No irreversible act without a fallback" is a review judgment; nothing checks it |
-| 2 | One registry file per question | Built, with gaps | Parsing, loading, `hnx decide questions check` and seven files are in place. "A wording change is a new version and a new gold run" is not enforced; only `vault-overlap` has a wording test |
-| 3 | Status lifecycle | Built, with gaps | The statuses exist and `eval` and `live` must record sources. Nothing yet requires a frozen gold set for `eval` or a passing report for `live` |
+| 2 | One registry file per question | Built | Parsing, loading, seven files and `hnx decide questions check` are in place. `wording.lock.json` records each version's wording: a changed wording under the same version, a version that goes back and a deleted question file are refused, an old entry is held to the base commit in CI (`--base`), `measured` carries the hash of the wording it ran on, and the `hostile-content` safety spec is held to the same text. A directory of one's own without a record is only noted |
+| 3 | Status lifecycle | Built, with gaps | `eval` and `live` must name the frozen gold set's hash and record sources; `eval` runs only a file that matches its frozen hash. `live` must record a run of this wording on that hash whose headline and macro-F1 pass the bar. Not checked: the run's latency, error rate, item count and label recalls (not recorded), and that the gold set was frozen for this version |
 | 4 | Teacher labels, training, gate, audit | Built, with gaps | Teacher labelling and the gate on gold are built. QLoRA training is not built (no training code in the repository). The audit of live answers is built in part (`hnx decide audit`: silent gates from the usage log, and sample agreement from a caller that hands its answers in); the share per question and the operator queue are not built |
 | 5 | Teacher labels never grade; gold frozen by hash and kept apart from training data | Built | Teacher labels never grade. `goldset.freeze`/`verify` freeze a set by hash, `eval` refuses an unfrozen or changed one and puts the hash in the report, and `--train-pool` refuses any source that is in both sets. The disjoint check runs only when the pool is named |
 | 6 | Headline metric and pass bar | Built | Scoring and the bar keys are in place |

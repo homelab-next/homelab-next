@@ -23,7 +23,8 @@ that name the same tests share a group: the four ``homelabnext/status`` units ar
 by ``tests/status``, the package's tests, so they can credit each other.  Each unit must reach
 ``FLOOR`` percent of its statements on its own; one aggregate number would let a well-covered
 package hide a poorly covered one.  The floor is on lines, not branches.  The tests are selected
-as every blocking job selects them (``-m "not live and not experimental"``), and the code of a
+as every blocking job selects them (``-m "not live and not experimental"``), without the ``perf``
+ones (a wall-clock bound means nothing under a line tracer; they run at night), and the code of a
 component ``tools/experimental.yml`` takes out of the blocking set (its ``code:``) is not
 counted.  Raising a unit's coverage is always fine; lowering ``FLOOR`` or dropping a unit is a
 reviewed change to this file.
@@ -60,6 +61,7 @@ sys.path.insert(0, str(REPO_ROOT / "tools"))
 import experimental  # noqa: E402 (the one list of experimental components)
 from experimental import BLOCKING_SELECT  # noqa: E402 (the one marker expression)
 
+SELECT = f"{BLOCKING_SELECT} and not perf"
 FLOOR = 80.0
 REPORT_DIR = REPO_ROOT / "build" / "coverage-security"
 
@@ -104,7 +106,7 @@ UNITS: dict[str, tuple[str, ...]] = {
 
 
 # The code of the components tools/experimental.yml takes out of the blocking set (their `code:`):
-# their tests are deselected here as in every blocking job (BLOCKING_SELECT), so that code is left
+# their tests are deselected here as in every blocking job (SELECT), so that code is left
 # out of its unit's count rather than letting a component that blocks nothing fail this gate
 EXPERIMENTAL_CODE: frozenset[str] = frozenset(p for c in experimental.load() for p in c.code)
 
@@ -194,7 +196,7 @@ def run_tests(report: Path, tests: tuple[str, ...], units: list[str]) -> int:
     rc = report.with_suffix(".coveragerc")
     rc.write_text("[run]\npatch = subprocess\n")
     # the blocking selection: the tests of tools/experimental.yml's components never fail this gate
-    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", BLOCKING_SELECT]
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", SELECT]
     cmd += [f"--cov={t}" for t in dict.fromkeys(_cov_target(u) for u in units)]
     cmd += [f"--cov-config={rc}", "--cov-report=", f"--cov-report=json:{report}", *tests]
     # the data file goes under build/ with the report, not into the working tree

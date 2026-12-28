@@ -49,7 +49,7 @@ SUITE = Suite(
     "typed signals, the run's key and trace on every call, servers from the grants file",
     "conformance.protocols.agent_runner:AgentRunner",
     tier="extended",
-    version="1.0.6",
+    version="1.0.7",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
@@ -295,11 +295,12 @@ def _cancel(r, w):
         assert _pid_written(pidfile), "the session's stdio server never started its descendant"
         r.cancel(h)
         out = r.wait(h, WAIT_S)
+        left = _wait_gone(str(pidfile))
+        assert not left, f"a setsid descendant (pids {left}) outlived the cancel"
+        assert out.cls == "KilledByController", f"a cancelled run ended {out.cls} ({out.detail})"
     finally:
         r.cancel(h)
-    left = _wait_gone(str(pidfile))
-    assert not left, f"a setsid descendant (pids {left}) outlived the cancel"
-    assert out.cls == "KilledByController", f"a cancelled run ended {out.cls} ({out.detail})"
+        _end_marked(str(pidfile))
 
 
 @SUITE.check(
@@ -317,9 +318,14 @@ def _clean_exit_detached(r, w):
         assert not left, f"a detached process (pids {left}) outlived a clean exit"
         assert out.cls is None, f"the run ended {out.cls} ({out.detail})"
     finally:
-        for pid in _marked(str(pidfile)):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.kill(pid, signal.SIGKILL)
+        _end_marked(str(pidfile))
+
+
+def _end_marked(marker: str) -> None:
+    """End what a check planted and a faulty runtime left alive."""
+    for pid in _marked(marker):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def _pid_written(path: Path) -> bool:

@@ -123,8 +123,9 @@ hygiene:
 # The ratchets that hold a change to its base (BASE=<rev>; tools/precheck.sh sets it from CI's
 # event or the merge base with origin/main): the product-name and copy-paste baselines and the
 # allowlist counts never grow, the leak scan reads every line BASE..HEAD added (LL-686),
-# tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review tier and code owner, and a role-table change's swap record.  With
-# no BASE every line is empty and the target does nothing.
+# tools/experimental.yml only shrinks (HNX_EXPERIMENTAL_GROWTH), each changed module path's review
+# tier and code owner, a role-table change's swap record, and the decision questions' wording
+# record only grows.  With no BASE every line is empty and the target does nothing.
 ratchets:
 	$(if $(BASE),$(PY) tools/product_name_lint.py --base $(BASE) .)
 	$(if $(BASE),$(PY) tools/allowlist_ratchet.py --base $(BASE) .)
@@ -133,6 +134,7 @@ ratchets:
 	$(if $(BASE),$(PY) tools/experimental.py ratchet --base $(BASE) .)
 	$(if $(BASE),$(PY) -m homelabnext.cli modules review-tier --base $(BASE))
 	$(if $(BASE),$(PY) -m homelabnext.cli modules swap-gate --base $(BASE))
+	$(if $(BASE),$(PY) -m homelabnext.cli decide questions check --dir homelabnext/decide/questions --base $(BASE))
 
 # Q-07: each security-critical unit (broker, scope guard, records lifecycle, decide cascade, the
 # agent grant ceiling and the others listed in tools/coverage_floor.py) keeps >= 80% line
