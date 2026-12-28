@@ -502,18 +502,22 @@ def resolve_binding(
 def adapter_fits_served(
     store: Store, served_entry_id: str, adapters: Iterable[Mapping[str, Any]]
 ) -> list[str]:
-    """Every adapter's export base matches the served entry, or its ``converted_from``.
+    """Every adapter the role declared fits the served entry and the manifest.
 
-    An adapter (a ``format: export`` store entry, ``layout: gguf`` for llama-server) carries
-    ``base``, the entry it was trained from.  A served ``format: gguf`` entry that is a
-    quantization of an ``hf`` entry carries ``converted_from`` naming that hf entry, so an
-    adapter whose ``base`` is the hf entry also fits the gguf conversion.  The pair fits when
-    ``adapter.base`` equals the served entry's id or the served entry's ``converted_from``;
-    anything else is refused.  ``adapters`` is each adapter's mapping (ADR-0055 decision 10 row
-    on ``modules/llamacpp``'s ``llamacpp_adapters`` setting): ``store_id`` is the manifest entry
-    looked up; ``id`` is the operator's id named in the message.  The function never reads a
-    model file, never contacts a server, and never guesses from names or repos: the message
-    names the adapter id, the served entry, and the missing or mismatched field."""
+    An adapter is a ``format: export`` store entry with ``layout: gguf`` (llama-server loads
+    only gguf) whose ``base`` names the hf entry it was trained from.  A served ``format: gguf``
+    entry that is a quantization of an ``hf`` entry carries ``converted_from`` naming that hf
+    entry, so an adapter whose ``base`` is the hf entry also fits the gguf conversion.  The
+    pair fits when ``adapter.base`` equals the served entry's id or the served entry's
+    ``converted_from``; anything else is refused.
+
+    ``adapters`` is each adapter's role-side mapping (the ``llamacpp_adapters`` setting):
+    ``id`` is the operator's id named in the message, ``store_id`` is the manifest entry
+    looked up, and ``run``, ``file`` and ``digest`` are what the role mounts and ExecStartPre
+    will check.  Each of those three is compared with the manifest entry: a difference names
+    both values; a field missing on either side is a problem too, never a pass (the role would
+    otherwise load the right-named entry and the wrong bytes beside it).  The function never
+    reads a model file, never contacts a server, and never guesses from names or repos."""
     problems: list[str] = []
     served = store.entries.get(served_entry_id)
     if served is None:
@@ -541,25 +545,76 @@ def adapter_fits_served(
                 f"served entry is {served.id!r}"
             )
             continue
+        if entry.layout != "gguf":
+            problems.append(
+                f"{where}: layout is {entry.layout!r}, must be 'gguf' (llama-server loads gguf "
+                f"adapters only); the served entry is {served.id!r}"
+            )
+            continue
         if not entry.base:
             problems.append(
                 f"{where}: its manifest entry has no `base` field; the served entry is "
                 f"{served.id!r}"
             )
             continue
-        if entry.base in allowed:
+        if entry.base not in allowed:
+            if served.converted_from:
+                problems.append(
+                    f"{where}: base {entry.base!r} does not match the served entry "
+                    f"{served.id!r} or its converted_from {served.converted_from!r}"
+                )
+            else:
+                problems.append(
+                    f"{where}: base {entry.base!r} does not match the served entry "
+                    f"{served.id!r}, which has no `converted_from` field (an adapter trained "
+                    "on an hf entry fits its gguf conversion only when the gguf entry names it "
+                    "in converted_from)"
+                )
             continue
-        if served.converted_from:
+        # The base matches; the run, file and digest the role mounts and ExecStartPre checks
+        # must match the manifest entry too, else the role would load the right-named entry
+        # and the wrong bytes beside it.
+        a_run = a.get("run", "") if isinstance(a, Mapping) else ""
+        a_file = a.get("file", "") if isinstance(a, Mapping) else ""
+        a_digest = a.get("digest", "") if isinstance(a, Mapping) else ""
+        if not isinstance(a_run, str) or not a_run:
             problems.append(
-                f"{where}: base {entry.base!r} does not match the served entry {served.id!r} or "
-                f"its converted_from {served.converted_from!r}"
+                f"{where}: no 'run' to compare with the manifest entry's run {entry.run!r}"
+            )
+        elif a_run != entry.run:
+            problems.append(
+                f"{where}: run {a_run!r} does not match the manifest entry's run {entry.run!r}"
+            )
+        if not isinstance(a_file, str) or not a_file:
+            problems.append(
+                f"{where}: no 'file' to compare with the manifest entry's files "
+                f"{sorted(f.path for f in entry.files)!r}"
             )
         else:
-            problems.append(
-                f"{where}: base {entry.base!r} does not match the served entry {served.id!r}, "
-                "which has no `converted_from` field (an adapter trained on an hf entry fits its "
-                "gguf conversion only when the gguf entry names it in converted_from)"
-            )
+            paths = {f.path: f for f in entry.files}
+            if a_file not in paths:
+                problems.append(
+                    f"{where}: file {a_file!r} is not in the manifest entry's files "
+                    f"{sorted(paths)!r}"
+                )
+            else:
+                want_digest = paths[a_file].sha256
+                if not isinstance(a_digest, str) or not a_digest:
+                    problems.append(
+                        f"{where}: no 'digest' to compare with the manifest entry's sha256 "
+                        f"for {a_file!r} ('sha256:{want_digest}')"
+                    )
+                else:
+                    have = (
+                        a_digest.removeprefix("sha256:")
+                        if a_digest.startswith("sha256:")
+                        else a_digest
+                    )
+                    if have != want_digest:
+                        problems.append(
+                            f"{where}: digest {a_digest!r} does not match the manifest entry's "
+                            f"sha256 for {a_file!r} ('sha256:{want_digest}')"
+                        )
     return problems
 
 

@@ -259,7 +259,12 @@ llamacpp_precheck_power: >-
      + (['--gpu-index', llamacpp_cuda_gpus, '--proc-root', llamacpp_proc_root, '--dev-root', llamacpp_dev_root, '--cdi-spec', llamacpp_cdi_spec]
         if llamacpp_backend == 'cuda' else []) }}
 llamacpp_precheck_full: >-
-  {{ llamacpp_precheck_power + ['--model-file', llamacpp_model_file, '--listing', llamacpp_listing, '--digest', llamacpp_model_digest, '--model-dir', llamacpp_model_dir] + llamacpp_precheck_adapters }}
+  {{ llamacpp_precheck_power + ['--model-file', llamacpp_model_file, '--listing', llamacpp_listing, '--digest', llamacpp_model_digest, '--model-dir', llamacpp_model_dir] + llamacpp_precheck_adapter_store + llamacpp_precheck_adapters }}
+# --adapter-store-root is passed only when adapters are set, so the ExecStartPre line is byte
+# for byte as before when the list is empty. Every adapter file must resolve (realpath -e)
+# inside this root, as the base model's listing files do: a symlinked file would keep the
+# pinned sha256 while its bytes live outside the store.
+llamacpp_precheck_adapter_store: "{{ ['--adapter-store-root', llamacpp_store_root] if llamacpp_adapters else [] }}"
 # One --adapter PATH=sha256:HEX per entry in llamacpp_adapters (empty when the list is empty, so
 # the ExecStartPre line is byte for byte as before). Same order as llamacpp_adapters.
 llamacpp_precheck_adapters: >-

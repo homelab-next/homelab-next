@@ -319,10 +319,14 @@ build that quietly goes back to the old behaviour is caught.
 | `digest` | `sha256:<64 hex>` of the adapter file; checked before every start (same bytes check the base model has) |
 
 An adapter is a model_store **export** entry (`format: export`, `layout: gguf`, `base:` the hf
-entry it was trained from). The manifest **base match** (every `adapter.base` is
-`llamacpp_model_store_id` or that entry's `converted_from`) runs in `hnx models store validate
---instances`, where both the manifest and the instance's settings are known, before any file is
-written; the role keeps its on-disk stat and the ExecStartPre sha256 check.
+entry it was trained from). The manifest **base match** runs in `hnx models store validate
+--instances`, where both the manifest and the instance's settings are known: every adapter
+must be a gguf export whose `base` is `llamacpp_model_store_id` or that entry's
+`converted_from`, and its role-side `run`, `file` and `digest` match the manifest entry (a
+different `run` or `file` under the same `store_id` would mount the right-named entry and the
+wrong bytes beside it). A site runs the command in its own checks before a deploy (nothing in
+this role runs it on its own), so a mismatch stops the deploy. The role still keeps its
+on-disk stat and the ExecStartPre sha256 check for every start.
 
 **Refused before anything is written**: a comma or a colon in `file` (either would split
 `--lora-scaled`'s own grammar); a missing or malformed `digest`; two entries with the same `id`;

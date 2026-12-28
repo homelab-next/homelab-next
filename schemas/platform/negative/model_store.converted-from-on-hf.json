@@ -2,17 +2,17 @@
   "version": 1,
   "root": "/srv/models",
   "models": {
-    "example-4b-bf16": {
+    "sample-hf": {
       "description": "An hf entry carrying converted_from, which only a gguf entry may hold (an hf entry is itself the upstream in bf16; it was converted from nothing).",
       "format": "hf",
       "quant": "bf16",
       "source": {
-        "repo": "example-org/example-4b",
+        "repo": "sample-org/sample-weights",
         "revision": "4736a1e9825e822c1bda5a0411a72d7fee1d6e7c"
       },
-      "converted_from": "example-4b-bf16",
+      "converted_from": "sample-hf",
       "license": "apache-2.0",
-      "served_model_name": "example-4b-bf16",
+      "served_model_name": "sample-hf",
       "engines": [
         "unsloth-studio"
       ],

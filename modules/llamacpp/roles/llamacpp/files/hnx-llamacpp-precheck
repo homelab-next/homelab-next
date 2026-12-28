@@ -39,9 +39,9 @@
 #     directory: a file or a directory on its path that links out of it refuses.
 #  The limit is the operator's 200 W rule at most: --max-watts above it is a usage error.
 set -eu
-usage() { echo "usage: hnx-llamacpp-precheck --backend B --max-watts N [--render-node NODE] [--gpu-index N] [--attrs A,B] [--sysfs-root DIR] [--proc-root DIR] [--dev-root DIR] [--cdi-spec FILE] [--model-file NAME --listing F --digest sha256:HEX --model-dir D [--adapter PATH=sha256:HEX ...] | --power-only]" >&2; exit 2; }
+usage() { echo "usage: hnx-llamacpp-precheck --backend B --max-watts N [--render-node NODE] [--gpu-index N] [--attrs A,B] [--sysfs-root DIR] [--proc-root DIR] [--dev-root DIR] [--cdi-spec FILE] [--model-file NAME --listing F --digest sha256:HEX --model-dir D [--adapter-store-root ROOT --adapter PATH=sha256:HEX ...] | --power-only]" >&2; exit 2; }
 cdispec=""
-backend="" max="" mfile="" node="" idx=0 sysfs=/sys proc=/proc devroot=/dev listing="" digest="" dir="" power_only=0 attrs="" adapters=""
+backend="" max="" mfile="" node="" idx=0 sysfs=/sys proc=/proc devroot=/dev listing="" digest="" dir="" power_only=0 attrs="" adapters="" adapter_store_root=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --backend) [ "$#" -ge 2 ] || usage; backend=$2; shift 2 ;;
@@ -61,6 +61,11 @@ while [ "$#" -gt 0 ]; do
     # entry. The role renders --adapter per adapter and this script checks each file's bytes against
     # its digest before llama-server starts, as hnx-model-verify does for the base model.
     --adapter) [ "$#" -ge 2 ] || usage; adapters="$adapters $2"; shift 2 ;;
+    # The store root every adapter path must resolve inside: a file, or a directory on its
+    # path, that links out of this root is refused (same rule the base model's listing files
+    # follow), so a swap in the store cannot escape the pinned sha256 by replacing the file
+    # with a symlink to an unlisted path.
+    --adapter-store-root) [ "$#" -ge 2 ] || usage; adapter_store_root=$2; shift 2 ;;
     --power-only) power_only=1; shift ;;
     *) usage ;;
   esac
@@ -189,7 +194,16 @@ outside=$(awk 'length($1) == 64 { p = substr($0, 67); if (substr(p, 1, 1) == "*"
 sha256sum --check --strict --quiet "$listing" >&2 || refuse "$dir does not match $listing"
 echo "hnx-llamacpp-precheck: the weights in $dir are the pinned bytes"
 # Every LoRA adapter the role declared: sha256 of PATH must equal the sha256:HEX digest given beside
-# it, before llama-server opens it. --adapter PATH=sha256:HEX, repeated.
+# it, before llama-server opens it. --adapter PATH=sha256:HEX, repeated. The adapter must also
+# resolve (realpath -e) inside --adapter-store-root, else a symlinked path would hold the pinned
+# sha256 while its bytes live outside the store.
+if [ -n "$adapters" ] && [ -z "$adapter_store_root" ]; then
+  refuse "--adapter needs --adapter-store-root to keep adapter files inside the store"
+fi
+if [ -n "$adapter_store_root" ]; then
+  real_store_root=$(realpath -e -- "$adapter_store_root" 2>/dev/null) \
+    || refuse "adapter store root $adapter_store_root is missing"
+fi
 for a in $adapters; do
   case "$a" in *=sha256:*) ;; *) refuse "--adapter '$a' is not PATH=sha256:HEX" ;; esac
   apath=${a%=sha256:*}
@@ -197,6 +211,14 @@ for a in $adapters; do
   case "$awant" in sha256:*[!0-9a-f]*|sha256:) refuse "--adapter '$a' has no sha256:HEX digest" ;; esac
   [ "${#awant}" -eq 71 ] || refuse "--adapter '$a' has a sha256 that is not 64 hex characters"
   [ -f "$apath" ] || refuse "adapter $apath is missing"
+  # A file, or a directory on its path, that links out of the store root would keep the
+  # pinned sha256 while its bytes live elsewhere: refuse before opening it.
+  real_adapter=$(realpath -e -- "$apath" 2>/dev/null) \
+    || refuse "adapter $apath is missing"
+  case "$real_adapter" in
+    "$real_store_root"/*) ;;
+    *) refuse "adapter $apath resolves to $real_adapter, outside the store root $adapter_store_root" ;;
+  esac
   have=$(sha256sum < "$apath" | cut -d ' ' -f 1)
   [ "sha256:$have" = "$awant" ] || refuse "adapter $apath is sha256:$have, the module pins $awant"
   echo "hnx-llamacpp-precheck: adapter $apath matches $awant"

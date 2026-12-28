@@ -30,6 +30,37 @@ def doc() -> dict:
     return d
 
 
+_ADAPTER_SHA = "b" * 64
+
+
+def _llama_doc() -> dict:
+    """``doc()`` reshaped for the llamacpp adapter check: the triage export is served as gguf
+    (one ``.gguf`` file), by llama-server, so :func:`adapter_fits_served` can admit it.  The
+    canonical example keeps triage as a safetensors export (the file-system shape vLLM /
+    Unsloth Studio load); the llamacpp tests need the gguf variant."""
+    d = doc()
+    triage = d["models"]["example-4b-triage"]
+    triage["layout"] = "gguf"
+    triage["engines"] = ["llama-server"]
+    triage["files"] = [{"path": "adapter.gguf", "sha256": _ADAPTER_SHA, "size": 1024}]
+    return d
+
+
+def _fit(d: dict, aid: str, store_id: str) -> dict:
+    """A role-side adapter mapping with ``run``, ``file`` and ``digest`` read from the
+    manifest entry at ``store_id`` -- what a correctly built ``llamacpp_adapters`` row looks
+    like.  Each field is overridden per test to exercise a specific mismatch."""
+    e = d["models"][store_id]
+    f = e["files"][0]
+    return {
+        "id": aid,
+        "store_id": store_id,
+        "run": e["source"]["run"],
+        "file": f["path"],
+        "digest": "sha256:" + f["sha256"],
+    }
+
+
 def roles() -> dict:
     return json.loads((EXAMPLE / "model_roles.json").read_text())
 
@@ -264,34 +295,28 @@ def test_converted_from_must_resolve_and_point_at_an_hf_entry():
 
 
 # ---------------------------------------------------------------- adapter_fits_served
-def _adapter(aid: str, store_id: str) -> dict:
-    return {"id": aid, "store_id": store_id}
-
-
 def test_adapter_fits_served_matches_via_the_served_gguf_converted_from():
     """An export whose ``base`` is the hf entry fits the gguf conversion of that hf entry
     (``base == served.converted_from``): the usual case, llama-server serves gguf, Unsloth
     Studio trains on the hf model."""
-    st = sm.Store.from_dict(doc())
-    assert (
-        sm.adapter_fits_served(st, "example-4b-q4km", [_adapter("q1", "example-4b-triage")]) == []
-    )
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    assert sm.adapter_fits_served(st, "example-4b-q4km", [_fit(d, "q1", "example-4b-triage")]) == []
 
 
 def test_adapter_fits_served_matches_directly_when_the_base_is_the_served_entry():
     """An unusual but valid case: the served entry is itself the base (e.g. the adapter was
     trained on an hf entry served through the Unsloth Studio engine)."""
-    st = sm.Store.from_dict(doc())
-    assert (
-        sm.adapter_fits_served(st, "example-4b-bf16", [_adapter("q1", "example-4b-triage")]) == []
-    )
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    assert sm.adapter_fits_served(st, "example-4b-bf16", [_fit(d, "q1", "example-4b-triage")]) == []
 
 
 def test_adapter_fits_served_refuses_a_wrong_base_and_names_both_entries():
     """An adapter whose ``base`` is neither the served entry nor its ``converted_from`` is
     refused; the message names the adapter id, both candidate bases and the adapter's own
     base."""
-    d = doc()
+    d = _llama_doc()
     # a sibling hf entry and an export trained from it
     d["models"]["other-4b-bf16"] = copy.deepcopy(d["models"]["example-4b-bf16"])
     d["models"]["other-4b-bf16"]["source"]["revision"] = "a" + "b" * 39
@@ -301,7 +326,7 @@ def test_adapter_fits_served_refuses_a_wrong_base_and_names_both_entries():
     d["models"]["other-triage"]["source"] = {"run": "2026-10-02-other"}
     d["models"]["other-triage"]["served_model_name"] = "other-triage"
     st = sm.Store.from_dict(d)
-    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [_adapter("bad", "other-triage")])
+    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [_fit(d, "bad", "other-triage")])
     assert "adapter 'bad'" in p
     assert "store entry 'other-triage'" in p
     assert "base 'other-4b-bf16'" in p
@@ -313,10 +338,10 @@ def test_adapter_fits_served_refuses_when_the_served_entry_has_no_converted_from
     """A gguf served entry with no ``converted_from`` leaves only the direct match
     (``base == served.id``), which an adapter trained on the hf cannot have; the message says
     the served entry has no ``converted_from``."""
-    d = doc()
+    d = _llama_doc()
     d["models"]["example-4b-q4km"].pop("converted_from", None)
     st = sm.Store.from_dict(d)
-    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [_adapter("q1", "example-4b-triage")])
+    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [_fit(d, "q1", "example-4b-triage")])
     assert "base 'example-4b-bf16'" in p
     assert "example-4b-q4km" in p
     assert "no `converted_from` field" in p
@@ -325,41 +350,114 @@ def test_adapter_fits_served_refuses_when_the_served_entry_has_no_converted_from
 def test_adapter_fits_served_refuses_an_adapter_whose_manifest_entry_has_no_base():
     """A non-export manifest entry (a published gguf LoRA, say) carries no ``base`` at all; the
     message names which field is missing on which entry."""
-    d = doc()
+    d = _llama_doc()
     # the gguf entry example-4b-q8 has no base; use it as an adapter's store_id
     st = sm.Store.from_dict(d)
-    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [_adapter("q1", "example-4b-q8")])
+    (p,) = sm.adapter_fits_served(
+        st, "example-4b-q4km", [{"id": "q1", "store_id": "example-4b-q8"}]
+    )
     assert "adapter 'q1'" in p
     assert "store entry 'example-4b-q8'" in p
     assert "format is 'gguf'" in p
     assert "must be 'export'" in p
 
 
-def test_adapter_fits_served_refuses_an_adapter_not_in_the_manifest():
-    st = sm.Store.from_dict(doc())
-    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [_adapter("q1", "ghost-adapter")])
+def test_adapter_fits_served_refuses_a_safetensors_export_adapter():
+    """llama-server loads only gguf: an export whose ``layout`` is not ``gguf`` is refused,
+    and the message names the adapter and the actual layout."""
+    d = doc()  # the canonical triage is a safetensors export (layout: safetensors)
+    st = sm.Store.from_dict(d)
+    (p,) = sm.adapter_fits_served(
+        st, "example-4b-bf16", [{"id": "q1", "store_id": "example-4b-triage"}]
+    )
     assert "adapter 'q1'" in p
-    assert "store entry 'ghost-adapter'" in p
+    assert "store entry 'example-4b-triage'" in p
+    assert "layout is 'safetensors'" in p
+    assert "must be 'gguf'" in p
+
+
+def test_adapter_fits_served_refuses_a_wrong_run_and_names_both_values():
+    """An adapter whose role-side ``run`` differs from the manifest entry's ``source.run``
+    would mount the wrong directory while keeping the fitting ``store_id``; the message names
+    both values."""
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    a = _fit(d, "q1", "example-4b-triage")
+    a["run"] = "2025-01-01-stale"
+    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [a])
+    assert "adapter 'q1'" in p
+    assert "'2025-01-01-stale'" in p
+    assert "'2026-10-01-triage'" in p
+
+
+def test_adapter_fits_served_refuses_a_wrong_file_and_names_the_manifests_files():
+    """An adapter whose role-side ``file`` is not among the manifest entry's files would mount
+    a file whose bytes nothing pins; the message names both."""
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    a = _fit(d, "q1", "example-4b-triage")
+    a["file"] = "other.gguf"
+    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [a])
+    assert "adapter 'q1'" in p
+    assert "'other.gguf'" in p
+    assert "'adapter.gguf'" in p
+
+
+def test_adapter_fits_served_refuses_a_wrong_digest_and_names_both_values():
+    """An adapter whose role-side ``digest`` differs from the manifest entry's sha256 for the
+    file would keep the pinned bytes against the role's expected hash and let a swap in the
+    store slip through."""
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    a = _fit(d, "q1", "example-4b-triage")
+    a["digest"] = "sha256:" + "c" * 64
+    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [a])
+    assert "adapter 'q1'" in p
+    assert "'sha256:" + "c" * 64 + "'" in p
+    assert "'sha256:" + _ADAPTER_SHA + "'" in p
+
+
+def test_adapter_fits_served_refuses_an_adapter_missing_run_file_or_digest():
+    """A role-side mapping without ``run``, ``file`` or ``digest`` has nothing to compare with
+    the manifest; the role would mount a right-named entry with wrong bytes beside it."""
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    probs = sm.adapter_fits_served(
+        st, "example-4b-q4km", [{"id": "q1", "store_id": "example-4b-triage"}]
+    )
+    joined = "\n".join(probs)
+    assert "no 'run'" in joined
+    assert "no 'file'" in joined
+
+
+def test_adapter_fits_served_refuses_an_adapter_not_in_the_manifest():
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    (p,) = sm.adapter_fits_served(st, "example-4b-q4km", [{"id": "q1", "store_id": "ghost"}])
+    assert "adapter 'q1'" in p
+    assert "store entry 'ghost'" in p
     assert "not in the model store manifest" in p
     assert "served entry is 'example-4b-q4km'" in p
 
 
 def test_adapter_fits_served_refuses_when_the_served_entry_is_unknown():
-    st = sm.Store.from_dict(doc())
-    probs = sm.adapter_fits_served(st, "ghost-base", [_adapter("q1", "example-4b-triage")])
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
+    probs = sm.adapter_fits_served(st, "ghost-base", [_fit(d, "q1", "example-4b-triage")])
     assert len(probs) == 1 and "the served entry 'ghost-base' is not in the store" in probs[0]
 
 
 def test_adapter_fits_served_reports_every_bad_adapter_not_just_the_first():
     """The function returns a list: every adapter is checked, and every problem is reported."""
-    st = sm.Store.from_dict(doc())
+    d = _llama_doc()
+    st = sm.Store.from_dict(d)
     probs = sm.adapter_fits_served(
         st,
         "example-4b-q4km",
         [
-            _adapter("q1", "example-4b-triage"),  # OK
-            _adapter("q2", "ghost-adapter"),  # missing
-            _adapter("q3", "example-4b-q8"),  # wrong format
+            _fit(d, "q1", "example-4b-triage"),  # OK
+            {"id": "q2", "store_id": "ghost"},  # missing
+            {"id": "q3", "store_id": "example-4b-q8"},  # wrong format
         ],
     )
     assert len(probs) == 2 and "q2" in probs[0] and "q3" in probs[1]
@@ -484,51 +582,89 @@ def test_the_cli_validates_lists_and_resolves(tmp_path, capsys):
 
 
 def test_the_cli_checks_llamacpp_instances_adapters_against_the_store(tmp_path, capsys):
+    d = _llama_doc()
     store_path = tmp_path / "model_store.json"
-    store_path.write_text(json.dumps(doc()))
+    store_path.write_text(json.dumps(d))
     store = str(store_path)
     inst = tmp_path / "instances.json"
+    full_adapter = _fit(d, "q1", "example-4b-triage")
+    args = ["models", "store", "validate", store, "--instances", str(inst)]
+
     # a matching pair (triage adapter base is example-4b-bf16; served q4km's converted_from
-    # is example-4b-bf16): passes
-    inst.write_text(
-        json.dumps(
-            {
-                "instances": [
-                    {
-                        "logical_id": "inference-small",
-                        "model_store_id": "example-4b-q4km",
-                        "adapters": [{"id": "q1", "store_id": "example-4b-triage"}],
-                    }
-                ]
-            }
-        )
-    )
-    assert hnx(["models", "store", "validate", store, "--instances", str(inst)]) == 0
+    # is example-4b-bf16): passes, and the summary line names what was compared
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small", "model_store_id": "example-4b-q4km",
+        "adapters": [full_adapter],
+    }]}))  # fmt: skip
+    assert hnx(args) == 0
+    assert "models: 1 instance(s), 1 adapter(s) compared" in capsys.readouterr().out
 
     # a wrong base: refused and the message names the instance and the adapter
-    inst.write_text(
-        json.dumps(
-            {
-                "instances": [
-                    {
-                        "logical_id": "inference-small",
-                        "model_store_id": "example-27b-fp8",  # the triage adapter is not for this
-                        "adapters": [{"id": "q1", "store_id": "example-4b-triage"}],
-                    }
-                ]
-            }
-        )
-    )
-    assert hnx(["models", "store", "validate", store, "--instances", str(inst)]) == 1
-    err = capsys.readouterr().err
-    assert "instance 'inference-small'" in err and "adapter 'q1'" in err
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small",
+        "model_store_id": "example-27b-fp8",  # the triage adapter is not for this
+        "adapters": [full_adapter],
+    }]}))  # fmt: skip
+    assert hnx(args) == 1
+    cap = capsys.readouterr()
+    assert "instance 'inference-small'" in cap.err and "adapter 'q1'" in cap.err
+    assert "models: 1 instance(s), 1 adapter(s) compared" in cap.out  # still printed
+
+    # a wrong run on the adapter mapping: refused, 1
+    stale = {**full_adapter, "run": "2025-01-01-stale"}
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small", "model_store_id": "example-4b-q4km",
+        "adapters": [stale],
+    }]}))  # fmt: skip
+    assert hnx(args) == 1
+    assert "'2025-01-01-stale'" in capsys.readouterr().err
+
+    # adapters: [] is fine and counts zero
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small", "model_store_id": "example-4b-q4km", "adapters": [],
+    }]}))  # fmt: skip
+    assert hnx(args) == 0
+    assert "models: 1 instance(s), 0 adapter(s) compared" in capsys.readouterr().out
+
+    # a mis-spelt 'adapters' key reads as 'no adapters' and would let a wrong adapter slip
+    # through: refused as malformed, exit 2
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small", "model_store_id": "example-4b-q4km",
+        "llamacpp_adapters": [full_adapter],
+    }]}))  # fmt: skip
+    assert hnx(args) == 2
+    assert "unknown key(s)" in capsys.readouterr().err
+
+    # no 'adapters' key at all: exit 2 ('compared nothing' never passes silently)
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small", "model_store_id": "example-4b-q4km",
+    }]}))  # fmt: skip
+    assert hnx(args) == 2
+    assert "no 'adapters' key" in capsys.readouterr().err
+
+    # no 'model_store_id': exit 2 (malformed, not 1)
+    inst.write_text(json.dumps({"instances": [{
+        "logical_id": "inference-small", "adapters": [],
+    }]}))  # fmt: skip
+    assert hnx(args) == 2
+    assert "no 'model_store_id'" in capsys.readouterr().err
+
+    # instances: []: exit 2 (nothing compared is never a pass)
+    inst.write_text(json.dumps({"instances": []}))
+    assert hnx(args) == 2
+    assert "'instances' is empty" in capsys.readouterr().err
 
     # a malformed file: exit 2 (unreadable input), not 1 (invalid)
     inst.write_text("{not json")
-    assert hnx(["models", "store", "validate", store, "--instances", str(inst)]) == 2
+    assert hnx(args) == 2
     # top-level shape wrong: 2 too
     inst.write_text(json.dumps([{"logical_id": "x"}]))
-    assert hnx(["models", "store", "validate", store, "--instances", str(inst)]) == 2
+    assert hnx(args) == 2
+
+    # not UTF-8: exit 2 with a 'not UTF-8' message, not a traceback
+    inst.write_bytes(b"\xff\xfe\xfd\xfc")
+    assert hnx(args) == 2
+    assert "not UTF-8" in capsys.readouterr().err
 
 
 @pytest.mark.static

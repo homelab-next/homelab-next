@@ -409,7 +409,7 @@ def test_main_renders_no_lora_flags_or_mounts_when_the_adapter_list_is_empty(tmp
     # anywhere (defence in depth against a render path that somehow grows an adapter clause).
     compose_text = (tmp_path / "app" / "docker-compose.yml").read_text()
     unit_text = next((tmp_path / "units").glob("*.service")).read_text()
-    for marker in ("--lora", "lora-scaled", "/adapters/"):
+    for marker in ("--lora", "lora-scaled", "/adapters/", "--adapter-store-root"):
         assert marker not in compose_text, (marker, compose_text)
         assert marker not in unit_text, (marker, unit_text)
 
@@ -444,6 +444,9 @@ def test_main_renders_one_lora_scaled_with_joined_paths_each_at_zero(tmp_path):
     pre = next(line for line in unit.splitlines() if line.startswith("ExecStartPre="))
     assert f"--adapter {store_root}/exports/2026-10-01-dga/dga.gguf={_ADIG}" in pre
     assert f"--adapter {store_root}/exports/2026-10-01-ff/ff.gguf={_ADIG}" in pre
+    # --adapter-store-root is passed so the precheck can refuse an adapter that resolves
+    # (realpath -e) outside the store, the same rule the model-file listing uses
+    assert f"--adapter-store-root {store_root}" in pre
 
 
 def test_main_mounts_an_adapter_store_once_when_two_entries_share_the_store_id(tmp_path):
@@ -1194,25 +1197,34 @@ def test_precheck_passes_each_lora_adapter_only_when_its_bytes_are_the_pinned_on
     """Every --adapter PATH=sha256:HEX is checked before llama-server loads it; a wrong digest or
     a missing file refuses, and nothing is reported about an adapter that was not passed."""
     digest = store(tmp_path)
+    root = tmp_path / "store"
     # a tiny LoRA file under an export entry, as the role would mount it (exports/<run>)
-    adapter_dir = tmp_path / "store" / "exports" / "2026-10-01-q1"
+    adapter_dir = root / "exports" / "2026-10-01-q1"
     adapter_dir.mkdir(parents=True)
     content = b"a tiny lora"
     adapter = adapter_dir / "q1.gguf"
     adapter.write_bytes(content)
     adapter_digest = "sha256:" + hashlib.sha256(content).hexdigest()
+    base = [*_bytes_args(tmp_path, digest), "--adapter-store-root", str(root)]
     # the pinned bytes: pass
-    args = [*_bytes_args(tmp_path, digest), "--adapter", f"{adapter}={adapter_digest}"]
+    args = [*base, "--adapter", f"{adapter}={adapter_digest}"]
     r = precheck(*args)
     assert r.returncode == 0, r.stderr
     assert str(adapter) in r.stdout and adapter_digest in r.stdout
     # the wrong digest: refuses before llama-server opens the file
-    r = precheck(*([*_bytes_args(tmp_path, digest), "--adapter", f"{adapter}=sha256:{'0' * 64}"]))
+    r = precheck(*([*base, "--adapter", f"{adapter}=sha256:{'0' * 64}"]))
     assert r.returncode == 1 and "the module pins" in r.stderr
     # the file is gone
     adapter.unlink()
-    r = precheck(*([*_bytes_args(tmp_path, digest), "--adapter", f"{adapter}={adapter_digest}"]))
+    r = precheck(*([*base, "--adapter", f"{adapter}={adapter_digest}"]))
     assert r.returncode == 1 and "is missing" in r.stderr
+
+
+def test_precheck_refuses_an_adapter_without_an_adapter_store_root(tmp_path):
+    """Without --adapter-store-root the symlink check cannot run; refuse."""
+    digest = store(tmp_path)
+    r = precheck(*[*_bytes_args(tmp_path, digest), "--adapter", f"/srv/x.gguf=sha256:{'0' * 64}"])
+    assert r.returncode == 1 and "--adapter-store-root" in r.stderr
 
 
 @pytest.mark.parametrize(
@@ -1227,7 +1239,10 @@ def test_precheck_passes_each_lora_adapter_only_when_its_bytes_are_the_pinned_on
 )
 def test_precheck_refuses_a_malformed_adapter_argument(tmp_path, arg):
     digest = store(tmp_path)
-    r = precheck(*([*_bytes_args(tmp_path, digest), "--adapter", arg]))
+    r = precheck(
+        *[*_bytes_args(tmp_path, digest), "--adapter-store-root", str(tmp_path / "store"),
+          "--adapter", arg]
+    )  # fmt: skip
     assert r.returncode == 1
 
 
@@ -1339,6 +1354,43 @@ def test_precheck_refuses_shards_that_resolve_out_of_the_entry(tmp_path):
     (mdir / shard(2)).symlink_to(outside / Path(shard(2)).name)  # one shard is a link
     r = precheck(*_split_args(tmp_path, digest))
     assert r.returncode == 1 and f"{shard(2)} resolves outside" in r.stderr, r.stderr
+
+
+def test_precheck_refuses_an_adapter_that_resolves_out_of_the_store_root(tmp_path):
+    """An adapter file whose realpath leaves the store root would keep the pinned sha256 while
+    its bytes live elsewhere -- the same rule a listed model file follows."""
+    digest = split_store(tmp_path)
+    root = tmp_path / "store"
+    run_dir = root / "exports" / "r1"
+    run_dir.mkdir(parents=True)
+    body = b"adapter bytes"
+    (run_dir / "a.gguf").write_bytes(body)
+    sha = "sha256:" + hashlib.sha256(body).hexdigest()
+    # one symlinked outside of the store root: refused
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.gguf").write_bytes(body)
+    (run_dir / "a.gguf").unlink()
+    (run_dir / "a.gguf").symlink_to(outside / "a.gguf")
+    r = precheck(
+        *_split_args(tmp_path, digest),
+        "--adapter-store-root",
+        str(root),
+        "--adapter",
+        f"{run_dir / 'a.gguf'}={sha}",
+    )
+    assert r.returncode == 1 and "outside the store root" in r.stderr, r.stderr
+    # link removed, the file is back inside the store: passes
+    (run_dir / "a.gguf").unlink()
+    (run_dir / "a.gguf").write_bytes(body)
+    r = precheck(
+        *_split_args(tmp_path, digest),
+        "--adapter-store-root",
+        str(root),
+        "--adapter",
+        f"{run_dir / 'a.gguf'}={sha}",
+    )
+    assert r.returncode == 0, r.stderr
 
 
 def test_precheck_refuses_a_limit_above_the_operators_200_w(tmp_path):
