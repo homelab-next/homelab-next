@@ -41,6 +41,13 @@ def _spec_files(app_yml: Path):
     raise AssertionError(f"{app_yml}: no compose_app_export_files")
 
 
+def _services(app_yml: Path):
+    for d in _walk(yaml.safe_load(app_yml.read_text())):
+        if "compose_app_spec" in d:
+            return d["compose_app_spec"]["services"]
+    raise AssertionError(f"{app_yml}: no compose_app_spec")
+
+
 def test_the_stateful_products_without_a_database_server_are_covered():
     assert len(APPS) >= 5
 
@@ -53,6 +60,8 @@ def test_a_module_hands_its_export_files_to_compose_app_and_names_known_kinds(ap
         assert f["kind"] in ("sqlite", "tree")
         assert f["name"].replace("-", "").isalnum()
         assert f["glob" if f["kind"] == "sqlite" else "path"].startswith("{{ ")
+        # every job here has one service whose data it copies, so its dumps name that image (ADR-0042)
+        assert f["compose_service"] in _services(app), f["name"]
     main = yaml.safe_load((app.parent / "main.yml").read_text())
     passes = [
         d["vars"]
