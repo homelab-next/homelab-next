@@ -269,8 +269,11 @@ def smoke(tmp_path, env, *args):
 @pytest.mark.requires_tool("bash")
 def test_smoke_fails_the_report_and_tears_down_after_a_tier_1_failure(tmp_path, fake):
     keys = re.findall(r"^(LAB_PORT_\w+)=", (LAB / ".env.example").read_text(), re.M)
-    env = {**fake, **free_ports(keys), "FAKE_UNHEALTHY": "cases"}
-    p = smoke(tmp_path, env, "--power-cut")
+    for _ in range(3):  # exit 5: someone took one of the ports after free_ports let go of it
+        env = {**fake, **free_ports(keys), "FAKE_UNHEALTHY": "cases"}
+        p = smoke(tmp_path, env, "--power-cut")
+        if p.returncode != 5:
+            break
     assert p.returncode == 1, p.stdout + p.stderr
     report = json.loads((tmp_path / "r" / "report.json").read_text())
     assert report["ok"] is False and report["checks"] == []
