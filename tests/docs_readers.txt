@@ -45,6 +45,7 @@ tests/modules/test_ghidra_module.py
 tests/modules/test_guest_deploy_defects.py
 tests/modules/test_image_inference_module.py
 tests/modules/test_inference_module.py
+tests/modules/test_lake_access.py
 tests/modules/test_lake_mcp_module.py
 tests/modules/test_media_automation_module.py
 tests/modules/test_module_loader.py

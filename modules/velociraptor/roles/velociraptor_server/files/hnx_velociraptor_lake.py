@@ -6,7 +6,7 @@
 #   purpose: Append the rows of the baseline hunts' result files to endpoint_forensics.hunts through the lake library, credentials masked, and record for each hunt how many of its rows the lake holds.
 #   owner: platform
 #   trigger: [role:velociraptor_server, timer:velociraptor_server/lake]
-#   inputs: "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY and HNX_ENDPOINT_LAKE_CATALOG; the results and marks directories of the hunt cycle; runs under the hnx runtime release python"
+#   inputs: "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; runs under the hnx runtime release python"
 #   outputs: rows written through LakeClient.write_batch; the status file (per hunt, counts only); one line per problem on stderr, never a row or a value
 #   installs_to: /usr/local/libexec/homelabnext/hnx-velociraptor-lake
 #   exit:
@@ -24,6 +24,9 @@ Beside it, one such row for each source the hunt read (its name in ``path``): a 
 can then be told from one that was not read, whose rows are a first look and no change.
 A file that changed, or whose rows are not all counted in the lake, is sent **whole**; the table's
 key (``time``, the server's start of the hunt, and ``uid``) lets only the missing rows land.
+
+The sender has one entrance, the query engine (``make_insert_lake``): SELECT and INSERT on the
+table, which the site makes once (README). It creates nothing and never asks the lake's catalog.
 
 Every string is masked before it becomes a row: the shared list
 (:mod:`homelabnext.credential_mask`), then the command-line forms below, which that list does not
@@ -52,7 +55,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from homelabnext.credential_mask import mask_value
-from homelabnext.lake.errors import LakeError
+from homelabnext.lake.errors import LakeError, SchemaMismatch, UnknownTable
 from homelabnext.lake.tables import load_schemas
 from homelabnext.state import atomic_write_text
 
@@ -636,7 +639,18 @@ def send(
             why = f" ({type(exc).__name__})"
             if isinstance(exc, KeyFileError):
                 why = f": the key file {KEY_NAME} is unusable"
-            problems.append(f"hunt {hunt_id}: not sent{why}")
+            line = f"hunt {hunt_id}: not sent{why}"
+            # the table's trouble is every hunt's: said once. Its names and types are the module's
+            if isinstance(exc, UnknownTable):
+                line = (
+                    f"the table {NAMESPACE}.{TABLE} does not exist: make the table first (README)"
+                )
+            elif isinstance(exc, SchemaMismatch):
+                line = (
+                    f"the table {NAMESPACE}.{TABLE} differs from the schema: {'; '.join(exc.diffs)}"
+                )
+            if line not in problems:
+                problems.append(line)
         _save(status, doc)
     # a file that went before all of it was sent is still owed
     for hunt_id, record in old.items():
@@ -659,21 +673,17 @@ def _required(name: str) -> str:
 
 
 def _lake_opener(schema_dir: str):
-    from homelabnext.conform.adapters.lake import make_lake
+    from homelabnext.conform.adapters.lake import make_insert_lake
 
-    needed = {"warehouse": "LAKE_WAREHOUSE", "user": "LAKE_USER", "credential": "LAKE_CREDENTIAL"}
-    optional = {"catalog_credential": "CATALOG_CREDENTIAL", "ca_file": "LAKE_CA_FILE"}
+    needed = {"user": "LAKE_USER", "credential": "LAKE_CREDENTIAL"}
     options = {option: _required(f"HNX_VL_{name}") for option, name in needed.items()}
     options |= {
-        option: os.environ.get(f"HNX_VL_{name}") or None for option, name in optional.items()
-    }
-    options |= {
+        "ca_file": os.environ.get("HNX_VL_LAKE_CA_FILE") or None,
         "namespace": NAMESPACE,
-        "ensure": True,
         "domain": os.environ.get("HNX_VL_DOMAIN") or "unused",
     }
     options["schemas"] = list(load_schemas(schema_dir).values())
-    return lambda: make_lake(**options)
+    return lambda: make_insert_lake(**options)
 
 
 def main(argv=None) -> int:

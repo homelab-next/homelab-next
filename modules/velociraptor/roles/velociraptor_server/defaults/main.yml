@@ -54,16 +54,13 @@ velociraptor_server_last_run_group: root
 # server cannot read green)
 velociraptor_server_health_min_clients: 0
 # the hunt results into the lake (endpoint_forensics.hunts, TLP red): off unless true. On, a site also
-# sets the domain and warehouse, stores the login's password, lists the login as a lake reader and
+# makes the table, sets the domain, stores the login's password, lists the login as a lake reader and
 # names a results group that is not root (README "The hunt results in the lake")
 velociraptor_server_lake_enabled: false
 velociraptor_server_lake_domain: ""
-velociraptor_server_lake_warehouse: ""
 velociraptor_server_lake_user: "module:velociraptor"
 velociraptor_server_lake_query_id: lake-query
-velociraptor_server_lake_catalog_id: lake-catalog
 velociraptor_server_lake_login_ref: secret:velociraptor/lake-password
-velociraptor_server_lake_catalog_bearer_ref: ""
 velociraptor_server_lake_ca_ref: ""
 velociraptor_server_lake_schedule: "*-*-* *:02/15:00 UTC"
 velociraptor_server_lake_account: hnx-velociraptor-lake

@@ -53,5 +53,5 @@ criteria:
     evidence: auto
     remediation: >-
       The evidence names the hunt and how many of its rows are in. Read the sender's unit log and its status file
-      (lake/status.json under the data root): the lake or its catalog did not answer, the lake login lacks a right,
+      (lake/status.json under the data root): the query engine did not answer, the table is not made yet, the lake login lacks a right,
       or a result file holds lines that cannot become rows. The next run sends the file again; only missing rows land.

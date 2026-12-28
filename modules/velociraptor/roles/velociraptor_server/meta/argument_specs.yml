@@ -143,10 +143,6 @@ argument_specs:
         type: str
         description: "The lab's domain, as the lake client takes it."
         default: ""
-      velociraptor_server_lake_warehouse: &lake_warehouse
-        type: str
-        description: "The lake catalog's warehouse."
-        default: ""
       velociraptor_server_lake_user: &lake_user
         type: str
         description: "The sender's lake login (a reader id of the site's tlp_readers)."
@@ -155,18 +151,10 @@ argument_specs:
         type: str
         description: "The registry row of the lake's query engine."
         default: lake-query
-      velociraptor_server_lake_catalog_id: &lake_catalog_id
-        type: str
-        description: "The registry row of the lake's catalog."
-        default: lake-catalog
       velociraptor_server_lake_login_ref: &lake_login_ref
         type: str
         description: "secret:<name> of the lake login's password (read only when the switch is on)."
         default: secret:velociraptor/lake-password
-      velociraptor_server_lake_catalog_bearer_ref: &lake_catalog_bearer_ref
-        type: str
-        description: "secret:<name> of the catalog's bearer token (empty: none)."
-        default: ""
       velociraptor_server_lake_ca_ref: &lake_ca_ref
         type: str
         description: "secret:<name> of the lake's private CA certificate (empty: the system's)."
@@ -229,12 +217,9 @@ argument_specs:
       velociraptor_server_last_run_group: *last_run_group
       velociraptor_server_lake_enabled: *lake_enabled
       velociraptor_server_lake_domain: *lake_domain
-      velociraptor_server_lake_warehouse: *lake_warehouse
       velociraptor_server_lake_user: *lake_user
       velociraptor_server_lake_query_id: *lake_query_id
-      velociraptor_server_lake_catalog_id: *lake_catalog_id
       velociraptor_server_lake_login_ref: *lake_login_ref
-      velociraptor_server_lake_catalog_bearer_ref: *lake_catalog_bearer_ref
       velociraptor_server_lake_ca_ref: *lake_ca_ref
       velociraptor_server_lake_schedule: *lake_schedule
       velociraptor_server_lake_account: *lake_account
@@ -279,12 +264,9 @@ argument_specs:
       velociraptor_server_last_run_group: *last_run_group
       velociraptor_server_lake_enabled: *lake_enabled
       velociraptor_server_lake_domain: *lake_domain
-      velociraptor_server_lake_warehouse: *lake_warehouse
       velociraptor_server_lake_user: *lake_user
       velociraptor_server_lake_query_id: *lake_query_id
-      velociraptor_server_lake_catalog_id: *lake_catalog_id
       velociraptor_server_lake_login_ref: *lake_login_ref
-      velociraptor_server_lake_catalog_bearer_ref: *lake_catalog_bearer_ref
       velociraptor_server_lake_ca_ref: *lake_ca_ref
       velociraptor_server_lake_schedule: *lake_schedule
       velociraptor_server_lake_account: *lake_account
@@ -329,12 +311,9 @@ argument_specs:
       velociraptor_server_last_run_group: *last_run_group
       velociraptor_server_lake_enabled: *lake_enabled
       velociraptor_server_lake_domain: *lake_domain
-      velociraptor_server_lake_warehouse: *lake_warehouse
       velociraptor_server_lake_user: *lake_user
       velociraptor_server_lake_query_id: *lake_query_id
-      velociraptor_server_lake_catalog_id: *lake_catalog_id
       velociraptor_server_lake_login_ref: *lake_login_ref
-      velociraptor_server_lake_catalog_bearer_ref: *lake_catalog_bearer_ref
       velociraptor_server_lake_ca_ref: *lake_ca_ref
       velociraptor_server_lake_schedule: *lake_schedule
       velociraptor_server_lake_account: *lake_account
@@ -379,12 +358,9 @@ argument_specs:
       velociraptor_server_last_run_group: *last_run_group
       velociraptor_server_lake_enabled: *lake_enabled
       velociraptor_server_lake_domain: *lake_domain
-      velociraptor_server_lake_warehouse: *lake_warehouse
       velociraptor_server_lake_user: *lake_user
       velociraptor_server_lake_query_id: *lake_query_id
-      velociraptor_server_lake_catalog_id: *lake_catalog_id
       velociraptor_server_lake_login_ref: *lake_login_ref
-      velociraptor_server_lake_catalog_bearer_ref: *lake_catalog_bearer_ref
       velociraptor_server_lake_ca_ref: *lake_ca_ref
       velociraptor_server_lake_schedule: *lake_schedule
       velociraptor_server_lake_account: *lake_account
@@ -433,12 +409,9 @@ argument_specs:
       velociraptor_server_last_run_group: *last_run_group
       velociraptor_server_lake_enabled: *lake_enabled
       velociraptor_server_lake_domain: *lake_domain
-      velociraptor_server_lake_warehouse: *lake_warehouse
       velociraptor_server_lake_user: *lake_user
       velociraptor_server_lake_query_id: *lake_query_id
-      velociraptor_server_lake_catalog_id: *lake_catalog_id
       velociraptor_server_lake_login_ref: *lake_login_ref
-      velociraptor_server_lake_catalog_bearer_ref: *lake_catalog_bearer_ref
       velociraptor_server_lake_ca_ref: *lake_ca_ref
       velociraptor_server_lake_schedule: *lake_schedule
       velociraptor_server_lake_account: *lake_account
@@ -487,12 +460,9 @@ argument_specs:
       velociraptor_server_last_run_group: *last_run_group
       velociraptor_server_lake_enabled: *lake_enabled
       velociraptor_server_lake_domain: *lake_domain
-      velociraptor_server_lake_warehouse: *lake_warehouse
       velociraptor_server_lake_user: *lake_user
       velociraptor_server_lake_query_id: *lake_query_id
-      velociraptor_server_lake_catalog_id: *lake_catalog_id
       velociraptor_server_lake_login_ref: *lake_login_ref
-      velociraptor_server_lake_catalog_bearer_ref: *lake_catalog_bearer_ref
       velociraptor_server_lake_ca_ref: *lake_ca_ref
       velociraptor_server_lake_schedule: *lake_schedule
       velociraptor_server_lake_account: *lake_account

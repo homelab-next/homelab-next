@@ -26,7 +26,7 @@ module's.
 | Product | Velociraptor 0.77.1, `ghcr.io/velocidex/velociraptor-server` pinned by tag and digest (built 2026-06-22) |
 | Host roles | `server`: kind `vm`, baseline `base`, 2 vCPU, 4096 MB, 60 GB. `endpoint`: kind `vm`, baseline `base`, 1 vCPU, 256 MB |
 | Roles | `velociraptor_server` (role interface v1, a wrapper of `compose_app`) and `velociraptor_client` |
-| Requires | `cap:secrets`; prefers `cap:lake-query` and `cap:lake-catalog` (the lake sender, off by default) |
+| Requires | `cap:secrets`; prefers `cap:lake-query` (the lake sender, off by default) |
 | Egress | none (the server downloads no tool; the endpoints fetch nothing: the controller fetches the release) |
 | Public route | none |
 
@@ -227,18 +227,55 @@ form nobody listed, and every name, path, public key and command. Treat the tabl
 **To switch it on, a site:**
 
 1. applies the role `hnx_runtime` to the server's guest;
-2. makes a lake login `module:velociraptor` (at the engine `module.velociraptor`) that may create, read
-   and insert in the namespace `endpoint_forensics`, and stores its password as the secret
+2. makes the table, once, as an administrator of the query engine. This prints the two statements (run
+   it in the repository, and feed them to the engine's command line client; `iceberg` is the engine's
+   name for the lake catalog):
+
+   ```sh
+   python -c 'from homelabnext.lake.ddl import trino_ddl; from homelabnext.lake.tables import load_schemas; print("CREATE SCHEMA IF NOT EXISTS iceberg.endpoint_forensics;"); print(trino_ddl(load_schemas("modules/velociraptor/roles/velociraptor_server/files/schemas")["hunts"], catalog="iceberg", schema_name="endpoint_forensics"))'
+   ```
+
+3. makes a lake login `module:velociraptor` (at the engine `module.velociraptor`) with access to the
+   engine's catalog and SELECT and INSERT on `endpoint_forensics.hunts`, nothing else (it owns no schema and no
+   table, and needs no way to the lake's catalog), and stores its password as the secret
    `velociraptor/lake-password`;
-3. lists it in `tlp_readers` as `{reader: "module:velociraptor", ceiling: red, write: true, why: ...}`,
-   renders (`hnx modules render`) and deploys the engine's access rules: a reader that is not listed reads
-   nothing, and the sender counts what it wrote;
-4. has the registry rows `lake-query` and `lake-catalog`, and lets the guest reach both;
-5. sets `velociraptor_server_lake_enabled: true`, `velociraptor_server_lake_domain`,
-   `velociraptor_server_lake_warehouse` and a `velociraptor_server_results_group` that is **not** root
-   (the sender is a member of it); for a private CA `velociraptor_server_lake_ca_ref`, for a catalog that
-   asks for a token `velociraptor_server_lake_catalog_bearer_ref`;
-6. deploys the module.
+4. adds these rules to the engine's access rules file, before any broader rule that matches the login
+   (the first match wins), and deploys the file. Do **not** list this login in `tlp_readers`: a writer
+   there gets `SELECT`, `INSERT` and `DELETE` on every table. A file rendered from `tlp_readers` is
+   written whole by each render, so add the rules again after one.
+
+   ```json
+   {
+     "catalogs": [
+       {"user": "^module\\.velociraptor$", "catalog": "^iceberg$", "allow": "all"}
+     ],
+     "schemas": [
+       {"user": "^module\\.velociraptor$", "owner": false}
+     ],
+     "tables": [
+       {"user": "^module\\.velociraptor$", "catalog": "^iceberg$", "schema": "^endpoint_forensics$",
+        "table": "^hunts$", "privileges": ["SELECT", "INSERT"]},
+       {"user": "^module\\.velociraptor$", "privileges": []}
+     ]
+   }
+   ```
+
+5. has the registry row `lake-query` and lets the guest reach it;
+6. sets `velociraptor_server_lake_enabled: true`, `velociraptor_server_lake_domain` and a
+   `velociraptor_server_results_group` that is **not** root (the sender is a member of it); for a
+   private CA `velociraptor_server_lake_ca_ref`;
+7. deploys the module.
+
+The settings `velociraptor_server_lake_warehouse`, `velociraptor_server_lake_catalog_id` and
+`velociraptor_server_lake_catalog_bearer_ref` are gone: a site that still sets one is not told, the value
+is ignored.
+
+**What the sender asks of the engine,** all on that one table: `SHOW COLUMNS` (is it there,
+are its columns right), a `SELECT` of the keys it is about to send, `INSERT ... SELECT ... WHERE NOT
+EXISTS`, and a `SELECT count(*)` of what it sent. Without the catalog there is no record of a batch:
+a row can land twice if the answer to an `INSERT` is lost and the statement commits while the next
+run is sending the same row. A reader sees it with `SELECT uid FROM hunts GROUP BY uid HAVING
+count(*) > 1`; the query for what changed counts such a row once.
 
 The sender (`hnx-velociraptor-server-lake.timer`, every 15 minutes) runs as its own user
 (`hnx-velociraptor-lake`) and sees three directories: the results and the marks, read-only, and its own

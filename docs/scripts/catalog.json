@@ -4632,7 +4632,7 @@
         "2": "refused before anything was read (a missing or malformed setting)"
       },
       "id": "velociraptor-lake",
-      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY and HNX_ENDPOINT_LAKE_CATALOG; the results and marks directories of the hunt cycle; runs under the hnx runtime release python",
+      "inputs": "run; environment HNX_VL_* and HNX_SECRET_*, the endpoints HNX_ENDPOINT_LAKE_QUERY; the results and marks directories of the hunt cycle; runs under the hnx runtime release python",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-velociraptor-lake",
       "kind": "job",
       "language": "python",

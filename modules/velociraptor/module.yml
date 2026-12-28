@@ -61,12 +61,7 @@ prefers:
   capabilities:
     - cap: cap:lake-query
       version: "1.0"
-      purpose: the lake sender (off unless velociraptor_server_lake_enabled) inserts into endpoint_forensics.hunts through the engine
-      fallback:
-        behaviour: the lake sender stays off, or its run fails and the criterion says which hunts are not in; the server and its hunts are unchanged
-    - cap: cap:lake-catalog
-      version: "1.0"
-      purpose: the catalog endpoint_forensics.hunts is created in and its batch ledger kept in
+      purpose: the lake sender (off unless velociraptor_server_lake_enabled) inserts into endpoint_forensics.hunts, a table the site has made, through the engine alone
       fallback:
         behaviour: the lake sender stays off, or its run fails and the criterion says which hunts are not in; the server and its hunts are unchanged
 provides:
