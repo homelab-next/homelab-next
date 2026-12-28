@@ -28,6 +28,10 @@ uncalled:
   keycloak-read: >-
     the module_census role runs it by a templated name (modules/<id>/census/<id>_read.py, the id
     from the site's settings), so no file names it (docs/modules/census-labelled.md)
+  lora-proof: >-
+    an operator runs it by hand on a seat with docker to answer ADR-0055 row 10's owed CPU proof of
+    the live LoRA flag semantics (modules/llamacpp/tools/lora-proof.py), not called by the role or
+    any unit; the output goes into the pull request that turns on the first adapter
   dns-zone-read: >-
     the module_census role runs it by a templated name (modules/<id>/census/<id>_read.py, the id
     from the site's settings), so no file names it (docs/modules/census-labelled.md)

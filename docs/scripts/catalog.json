@@ -2750,7 +2750,7 @@
         "2": "usage error"
       },
       "id": "llamacpp-precheck",
-      "inputs": "the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory",
+      "inputs": "the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory, and when the role has adapters an --adapter PATH=sha256:HEX per entry (checked the same way as the model bytes)",
       "installs_to": "/usr/local/libexec/homelabnext/hnx-llamacpp-precheck",
       "kind": "job",
       "language": "shell",
@@ -2799,6 +2799,25 @@
       "status": "active",
       "trigger": [
         "role:llamacpp"
+      ]
+    },
+    {
+      "exit": {
+        "0": "every question the row owes a measurement on answered the way the row expected",
+        "1": "a question disagreed with the row, or a precondition failed (missing docker, ...)",
+        "2": "usage error"
+      },
+      "id": "lora-proof",
+      "inputs": "--base <tiny-base>.gguf, --image <pinned llama-server image>, --docker <docker command, e.g. \"sudo -n docker\"), --rank <int> (default 4), --alpha <float> (default 4.0), --sigma <float> (default 0.3)",
+      "kind": "tool",
+      "language": "python",
+      "outputs": "Q1 / Q2 / Q3 verdicts on stdout; the raw /lora-adapters body and the /completion comparisons printed too",
+      "owner": "platform",
+      "path": "modules/llamacpp/tools/lora-proof.py",
+      "purpose": "On a seat with docker, prove the live LoRA flag semantics of the pinned llama-server build (ADR-0055 decision 10) \u2014 the three questions the serving path row owes a measurement on.",
+      "status": "active",
+      "trigger": [
+        "manual"
       ]
     },
     {
