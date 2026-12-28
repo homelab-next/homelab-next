@@ -380,6 +380,7 @@ def git(repo: Path, *args: str, day: datetime.date | None = None) -> None:
     if day:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"{day}T12:00:00+00:00"
     base = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    base += ["-c", "maintenance.auto=false"]  # its lock file would come and go in the tests
     subprocess.run([*base, *args], check=True, capture_output=True, env=env)
 
 
