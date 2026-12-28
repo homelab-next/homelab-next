@@ -121,9 +121,18 @@ changes (decision 14).
      the ceiling policy, the lock, the registry, the memory index directory, the deny file, the
      state file that holds the deny file's stamp, and the run records directory. The controller
      chooses none of them. A named input that is not there fails the pack; it is never read as
-     "nothing to filter". A pass also needs the activity store and its own profile's spool, which
-     one fixed template cannot name for every profile: step 5 settles how. It writes only the request,
+     "nothing to filter". It writes only the request,
      a `0600` file of its own that the unit loads with `LoadCredential=`, as a run's inputs are.
+   - **What a pass reads.** The pass's helper is the same unit. Its job rows come in the request
+     (`runs`), written by the controller from its own database: the helper's user has no group of
+     the controller's and never opens that database. Which activity source is a profile's own is a
+     file fixed at deploy (`--sources`), owned by root, one line per profile id. The request carries
+     no path and no source name. The reader compares that name with the store's; it opens no spool
+     directory, and it reads the activity store without making a file, so the unit is given no new
+     writable path. A profile
+     the file does not name gets no pass (`profile`). One it names with `null` has no source of its own
+     here, as where records only arrive by push: the store is not opened, and every run is shown with
+     its report and pack only.
    - **Why this user.** The assembler reads the deny file and, for a pass, the memory state and
      what ADR-0050's transcript reader reads. The controller's user must not hold the memory
      state: its facts commands and exec-runner sessions run under it.

@@ -5,6 +5,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -351,5 +352,50 @@ func TestRunReport_AReportFileThatIsALinkOrTooLargeIsNotFollowedOrCopied(t *test
 				t.Errorf("copy of %d bytes (%v), want %d", len(got), err, len(c.want))
 			}
 		})
+	}
+}
+
+// A pack command that names no activity store renders the unit it rendered before a pass could
+// have a pack, byte for byte.
+func TestRunPack_WithoutAnAgentsFileThePackUnitIsUnchanged(t *testing.T) {
+	cfg := renderCfg()
+	cfg.Pack = packUnit()
+	out, err := RenderUnits(cfg, []UnitProfile{{Slug: "triage", Revision: "0123456789ab"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := out["etc/systemd/system/hnx-run-pack@.service"].Data
+	if os.Getenv("PRINT_GOLDEN") != "" {
+		t.Logf("GOLDEN:%s:", base64.StdEncoding.EncodeToString(got))
+		return
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", "pack_unit.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("changed:\n%s", got)
+	}
+}
+
+// Naming the activity store's config gives the pack unit nothing more: a write right on the
+// store's directory would let the reader leave -wal and -shm files its owner cannot open.
+func TestRunPack_AnAgentsFileGivesTheUnitNoWriteRight(t *testing.T) {
+	cfg := renderCfg()
+	cfg.Pack = packUnit()
+	cfg.Pack.Command = append(cfg.Pack.Command, "--agents", "/var/lib/hnx/status/agents.yml", "--sources", "/etc/hnx-run-pack/sources.json")
+	out, err := RenderUnits(cfg, []UnitProfile{{Slug: "triage", Revision: "0123456789ab"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden, err := os.ReadFile(filepath.Join("testdata", "pack_unit.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	without := func(unit string) []string {
+		return slices.DeleteFunc(strings.Split(unit, "\n"), func(l string) bool { return strings.HasPrefix(l, "ExecStart=") })
+	}
+	if got := string(out["etc/systemd/system/hnx-run-pack@.service"].Data); !slices.Equal(without(got), without(string(golden))) {
+		t.Errorf("the unit changed beyond its command:\n%s", got)
 	}
 }

@@ -470,3 +470,55 @@ def test_a_dry_run_holds_a_sealed_key_only_where_there_is_one(tmp_path, exists):
     )
     out = _dry_run(tmp_path, tasks, variables, check=True)
     assert ("changed=1" if exists else "skipped=1") in out, out
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_an_emptied_sources_setting_removes_the_sources_file_once(tmp_path):
+    [task] = _role_tasks("agents.yml", "Remove the memory passes' sources file")
+    assert task["ansible.builtin.file"]["path"] == "/etc/hnx-run-pack/sources.json"
+    path, other = tmp_path / "sources.json", tmp_path / "other.json"
+    path.write_text("{}")
+    other.write_text("{}")
+    task["ansible.builtin.file"]["path"] = str(path)
+    kept = _dry_run(tmp_path, [task], {"orchestration_run_pack_sources": {"a": "b"}}, check=False)
+    assert path.exists() and "changed=0" in kept
+    empty = {"orchestration_run_pack_sources": {}}
+    assert "changed=1" in _dry_run(tmp_path, [task], empty, check=False)
+    assert not path.exists() and other.exists()
+    assert "changed=0" in _dry_run(tmp_path, [task], empty, check=False)
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_the_pack_commands_file_options_are_two_words_each(tmp_path):
+    top = ld.load_yaml(ROOT / "modules/orchestration/roles/orchestration/tasks/validate.yml")
+    tasks = [t for one in top for t in one.get("block", [one])]
+    [rule] = [
+        line
+        for t in tasks
+        for line in t.get("ansible.builtin.assert", {}).get("that", [])
+        if "(sources|agents)=" in line
+    ]
+    check = [
+        {
+            "name": "rule",
+            "ansible.builtin.debug": {"msg": "{{ 'kept' if (" + rule + ") else 'refused' }}"},
+        }
+    ]
+    for command, said in (
+        (["hnx", "--agents", "a", "--sources", "b"], "kept"),
+        (["hnx", "--sources=b"], "refused"),
+        (["hnx", "--agents=a"], "refused"),
+    ):
+        out = _dry_run(tmp_path, check, {"orchestration_run_pack_command": command}, check=False)
+        assert f'"msg": "{said}"' in out, out
+
+
+@pytest.mark.requires_tool("ansible-playbook")
+def test_an_empty_source_is_written_as_null(tmp_path):
+    [task] = _role_tasks("agents.yml", "Write the memory passes' sources file")
+    path = tmp_path / "sources.json"
+    me = {"owner": pwd.getpwuid(os.getuid()).pw_name, "group": grp.getgrgid(os.getgid()).gr_name}
+    task["ansible.builtin.copy"].update(dest=str(path), **me)
+    sources = {"profile:a": "spool-a", "profile:b": "", "profile:c": None}
+    _dry_run(tmp_path, [task], {"orchestration_run_pack_sources": sources}, check=False)
+    assert json.loads(path.read_text()) == {**sources, "profile:b": None}

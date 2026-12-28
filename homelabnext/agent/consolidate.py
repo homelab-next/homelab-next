@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,7 +29,7 @@ from .memory import FileBackend, MemoryStore, denied, memory_block_input, read_c
 from .pack import PURPOSE_CONSOLIDATE, _memory_block, assemble_pack
 from .report import report_form_section
 from .resolved import resolve_input_uids
-from .transcripts import Dropped, Transcript, read_jobs, read_runs
+from .transcripts import Dropped, Transcript, given_runs, read_jobs, read_runs
 
 #: the most characters of one run, of the memory shown, and of all runs together
 TRANSCRIPT_CHARS, MEMORY_CHARS, PASS_CHARS = 20_000, 40_000, 200_000
@@ -110,17 +110,21 @@ def build_pass(
     store: MemoryStore,
     *,
     deny: DenySet,
-    jobs: str | Path,
+    jobs: str | Path | None = None,
+    runs: Sequence[Mapping[str, Any]] | None = None,
     runs_dir: str | Path,
     activity: str | Path,
-    spool: str | Path,
+    via: str | None,
     retention_days: float,
     now: Callable[[], datetime],
     run: Mapping[str, Any] | None = None,
 ) -> Pass:
     """The next pass of ``profile``: at most ``max_runs`` runs after its cursor, oldest first.
     A run that is left out does not count against ``max_runs``.  ``run``: the dispatch the pass is
-    for (``assemble_pack(..., run=)``); its pack then also says how to hand in the report."""
+    for (``assemble_pack(..., run=)``); its pack then also says how to hand in the report.  The
+    finished runs come from the job database ``jobs`` or as its rows ``runs``, one of the two."""
+    if (jobs is None) == (runs is None):
+        raise AgentError("a pass takes the job database or its rows, one of the two")
     if not cons.enabled(profile):
         raise AgentError(f"{profile['id']} has no memory_consolidation")
     check_ttl(profile, retention_days)
@@ -129,28 +133,27 @@ def build_pass(
     rows, memory_text, memory_left = _memory(store, profile, deny)
     owner = profile["id"]
     # the agent key is the profile's name: nothing else says whose runs these are
-    found = read_jobs(jobs, owner.removeprefix("profile:"), cursor)
-    dropped = Dropped()
-    reader = read_runs(
+    if jobs is None:
+        found = given_runs(runs, cursor)
+    else:
+        found = read_jobs(jobs, owner.removeprefix("profile:"), cursor)
+
+    def full(taken: list[Transcript], following: Transcript) -> bool:
+        size = sum(len(_cut(t)[0]) for t in (*taken, following))
+        return len(taken) >= limit or (bool(taken) and size > PASS_CHARS)
+
+    taken, dropped = read_runs(
         found,
         owner=owner,
         runs_dir=runs_dir,
         activity=activity,
-        via=f"spool:{spool}",
+        via=via,
         since=(now() - timedelta(days=retention_days)).timestamp(),
         ceiling=read_ceiling(profile),
         deny=deny,
         now=now(),
-        dropped=dropped,
+        full=full,
     )
-    taken: list[Transcript] = []
-    size = 0
-    for t in reader:
-        size += len(_cut(t)[0])
-        if len(taken) >= limit or (taken and size > PASS_CHARS):
-            break
-        taken.append(t)
-    reader.close()
     later = len(found) - len(taken) - sum(dropped.runs.values())
     pack = digest = None
     if taken:
@@ -313,7 +316,7 @@ def main(argv: list[str], *, now: Callable[[], datetime] = lambda: datetime.now(
             jobs=args.jobs,
             runs_dir=args.runs,
             activity=activity,
-            spool=args.spool,
+            via=f"spool:{args.spool}",
             retention_days=days,
             now=now,
         )

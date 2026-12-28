@@ -107,6 +107,14 @@ directories must be there: the state's belongs to the memory user, the deny file
 by nobody else. The installation the command names must be root's: the role checks the program and the
 directories above it before it runs it, not what the program loads from elsewhere.
 
+A memory pass needs two more things in the pack command: `--agents PATH` (the status hub's agents
+config, which names the activity store) and `--sources /etc/hnx-run-pack/sources.json`, the file the
+role writes from `orchestration_run_pack_sources` (each profile's own source; empty or null for one that has none here, for instance where records only
+arrive by push: its passes see reports and packs, no step records). The unit gets no write
+access to the store: the helper reads it without making a file. The memory user must be able to read
+the store and, while they are there, its `-wal` and `-shm`; the role changes no owner or mode for
+that.
+
 ## Module job units: a job that runs as its module's own unit
 
 A job that is a module's pipeline rather than an agent (a scheduled ingest, a site build, a
