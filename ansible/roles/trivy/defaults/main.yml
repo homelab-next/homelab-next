@@ -52,6 +52,19 @@ trivy_intake_key_ref: ""
 trivy_intake_config: /etc/homelabnext/trivy-intake.conf
 # The host name the snapshot carries; empty = the short host name (the soc tables carry the short name).
 trivy_intake_host: ""
+# Images that no scan of running containers sees (short jobs, tools, data images): a weekly job reads each
+# straight from its registry (trivy image --image-src remote; nothing is pulled into a container engine and nothing
+# is started) and sends the result as trivy_pinned_host, so no finding reads as this machine's own. One
+# machine of the lab needs this. Give the references (trivy_pinned_refs) or a file of them that another job of
+# yours keeps (trivy_pinned_refs_file, one per line, # comments); each is repository[:tag]@sha256:<digest>.
+# Both empty (the default) = no unit, no timer. An image that could not be read (a registry's 429, the time limit
+# trivy_pinned_max_minutes for the whole run) is listed in not_scanned, never as clean, and the job fails.
+trivy_pinned_refs: []
+trivy_pinned_refs_file: ""
+# Not a machine: a lab check that expects each sender to be one needs to be told this name.
+trivy_pinned_host: pinned-images
+trivy_pinned_schedule: "Sun *-*-* 10:40:00 UTC"
+trivy_pinned_max_minutes: 120
 # Each run's last-run record (role last_run, docs/role-interface.md section 8): the shared
 # per-host directory the status hub's job-last-run mapping reads, and the group that may read it.
 trivy_last_run_dir: /var/lib/homelabnext/last-run
