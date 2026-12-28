@@ -16,6 +16,7 @@
         {'path': media_automation_data_root ~ '/config/seerr', 'owner': media_automation_seerr_uid | int, 'group': media_automation_seerr_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/tdarr', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/tdarr/configs', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
+        {'path': media_automation_data_root ~ '/config/tdarr/server', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/tdarr/logs', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/qbittorrent', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/nzbget', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
