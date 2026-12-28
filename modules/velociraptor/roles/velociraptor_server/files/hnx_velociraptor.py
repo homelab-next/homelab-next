@@ -3,7 +3,7 @@
 # hnx-script:
 #   id: velociraptor-forensics
 #   kind: job
-#   purpose: Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, read its results into one JSONL file, read again the hunts whose file is not known to be complete, record the fleet's state; accept what a hunt's file is missing), check its allow-list and hunt principal, and export or import its server state.
+#   purpose: Run the endpoint-forensics module's baseline hunt cycle (start one hunt over the allow-listed artifacts, read its results into one JSONL file, read again the hunts whose file is not known to be complete, record the fleet's state; accept what a hunt's file is missing), answer the endpoint-forensics contract's calls, check its allow-list and hunt principal, and export or import its server state.
 #   owner: platform
 #   trigger: [timer:velociraptor_server/cycle, role:velociraptor_server]
 #   inputs: the module's config file, the allow-list catalog, the forensics server's API (as the module's own hunt principal, through the server container) and the status and state directories
@@ -60,6 +60,18 @@ UNIT_LIMIT_S = 600
 QUERY_TIMEOUT_S = 120
 #: the description of the hunts the cycle starts
 BASELINE = "hnx-baseline "
+#: the bounds of the ``api`` calls (the endpoint-forensics contract states the same)
+KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+MAX_CLIENTS = 1000
+MAX_ROWS = 500
+MAX_OFFSET = 100_000
+MAX_PAGE_BYTES = 1024 * 1024
+#: our own record of the keys a hunt was started under (in the state directory)
+KEYS_SCHEMA = "hnx-velociraptor-hunt-keys/1"
+KEY_KEEP_S = 90 * 86400
+HUNTS_PER_DAY = 6
+#: the descriptions of the hunts this module starts: the cycle's and the contract's
+OWN_HUNTS = (BASELINE, "hnx-call ")
 #: what the program reports of a query that went wrong, seen on the real 0.77.1 image (2026-12-28):
 #: only with ``-v``, as ``[INFO] <time> <message>`` (the level says INFO for errors too), the
 #: message starting with ``ERROR:``, ``VQL Error:``, the reading plugin's name or a refused
@@ -68,6 +80,8 @@ QUERY_ERROR = re.compile(
     r"\[ERROR\]|\[[A-Z]+\] \S+ (?:ERROR:|VQL Error:|\w+: PermissionDenied:"
     r"|(?:clients|hunts|hunt_flows|hunt_results|artifact_definitions): )"
 )
+HUNT_STATES = {"PAUSED": "paused", "RUNNING": "running", "STOPPED": "stopped",
+               "ARCHIVED": "archived"}  # fmt: skip
 
 
 class CatalogError(Exception):
@@ -76,6 +90,14 @@ class CatalogError(Exception):
 
 class TreeError(Exception):
     pass
+
+
+class ApiError(Exception):
+    """An ``api`` call that is answered with an error: ``kind`` names it for the caller."""
+
+    def __init__(self, kind: str, detail: str) -> None:
+        super().__init__(detail)
+        self.kind = kind
 
 
 # --- the catalog and the gate ----------------------------------------------------------------
@@ -225,6 +247,262 @@ def vql(cfg: dict, run, query: str, *, api: bool = True, strict: bool = False) -
     return _rows(out)
 
 
+# --- the contract's five calls -------------------------------------------------------------------
+# What the endpoint-forensics contract asks (conformance/protocols/endpoint_forensics.py), as the
+# hunt principal, answered as one JSON document. Nothing here runs, writes, defines or administers.
+
+
+def _listed(catalog: dict, names: list[str], op: str) -> list[str]:
+    """``names`` in the catalog's order, or refused: before anything is asked of the server."""
+    if not names:
+        raise ApiError("bad-request", "name at least one artifact")
+    for n in names:
+        ok, why = gate(catalog, n, op)
+        if not ok:
+            raise ApiError("not-allowed", why)
+    return [a["name"] for a in catalog["artifacts"] if a["name"] in set(names)]
+
+
+def _our_hunt(cfg, run, hunt_id: str) -> dict:
+    """The server's row of a hunt this module started; any other hunt is not there."""
+    if not HUNT_ID.fullmatch(hunt_id):
+        raise ApiError("bad-request", "not a hunt id")
+    rows = vql(cfg, run, f"SELECT * FROM hunts(hunt_id={_quote(hunt_id)})", strict=True)
+    for r in rows:
+        if r.get("hunt_id") == hunt_id and str(r.get("hunt_description") or "").startswith(
+            OWN_HUNTS
+        ):
+            return r
+    raise ApiError("unknown-hunt", f"the server has no hunt {hunt_id} of this module")
+
+
+def api_clients(cfg, run, limit: int) -> dict:
+    if not 1 <= limit <= MAX_CLIENTS:
+        raise ApiError("bad-request", f"limit is 1 to {MAX_CLIENTS}")
+    rows = vql(cfg, run, "SELECT client_id, last_seen_at FROM clients()", strict=True)
+    out = sorted(
+        (
+            {
+                "client_id": str(r.get("client_id") or ""),
+                "last_seen": int(float(r.get("last_seen_at") or 0) / 1e6) or None,
+            }
+            for r in rows
+        ),
+        key=lambda c: c["client_id"],
+    )
+    return {"clients": out[:limit], "total": len(out), "cut": len(out) > limit}
+
+
+def api_catalogue(catalog: dict) -> dict:
+    return {
+        "artifacts": [
+            {"name": a["name"], "category": str(a.get("category", "")),
+             "sources": [str(s) for s in a.get("sources") or []]}
+            for a in catalog["artifacts"]
+        ]
+    }  # fmt: skip
+
+
+def _load_keys(path: Path) -> list[dict]:
+    """Our record of keys. A record that cannot be read is an error, never an empty one: an empty
+    one would start a second hunt."""
+    if path.is_symlink():
+        raise ApiError("failed", "the hunt key record is a link")
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    entries = doc.get("entries") if isinstance(doc, dict) else None
+    if (
+        not isinstance(entries, list)
+        or doc.get("schema") != KEYS_SCHEMA
+        or not all(
+            isinstance(e, dict)
+            and {"key", "set", "hunt_id", "starts"} <= set(e)
+            and isinstance(e["starts"], list)
+            and e["starts"]
+            for e in entries
+        )
+    ):
+        raise ApiError("failed", "the hunt key record is not readable")
+    return entries
+
+
+def _save_keys(path: Path, entries: list[dict], new: dict, listed: dict, now: float) -> None:
+    """Put ``new`` in place of its key's entry. Another entry goes only when the server no longer
+    lists its hunt AND its last start is older than 90 days. ``listed``: the server's hunts, id to
+    description (a pending entry is known there only by its key's mark)."""
+
+    def on_server(e):
+        mark = f"hnx-call key={e['key']} "
+        return e["hunt_id"] in listed or any(d.startswith(mark) for d in listed.values())
+
+    kept = [
+        e
+        for e in entries
+        if e["key"] != new["key"] and (on_server(e) or now - max(e["starts"]) <= KEY_KEEP_S)
+    ]
+    doc = {"schema": KEYS_SCHEMA, "entries": [*kept, new]}
+    atomic_write(path, json.dumps(doc, sort_keys=True) + "\n", 0o600)
+
+
+def api_hunt_start(cfg, run, catalog, names: list[str], key: str, now: float) -> dict:
+    """One hunt per key, held in our own record and in the hunt's description on the server, which
+    carry the key's and the artifact set's digests. The record is written **before** the server is
+    told to start (the entry is pending until the reply), so a failed write or a lost reply never
+    leaves a start uncounted."""
+    names = _listed(catalog, names, "hunt")
+    if not KEY.fullmatch(key):
+        raise ApiError("bad-request", "a key is 1 to 128 letters, digits and . _ : -")
+    digest = hashlib.sha256(key.encode()).hexdigest()[:32]
+    artifacts = hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest()[:16]
+    mark = f"hnx-call key={digest} set="
+    per_day = int(cfg.get("api_hunts_per_day", HUNTS_PER_DAY))
+    state = Path(cfg["state_dir"])
+    state.mkdir(parents=True, exist_ok=True)
+    record = state / "hunt-keys.json"
+    answer = {"artifacts": names, "started": False}
+    fd = os.open(state / "hunt-start.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        entries = _load_keys(record)
+        mine = next((e for e in entries if e["key"] == digest), None)
+        if mine and mine["set"] != artifacts:
+            raise ApiError("key-conflict", "the key was used for other artifacts")
+        listed = {
+            str(r.get("hunt_id")): str(r.get("hunt_description") or "")
+            for r in vql(cfg, run, "SELECT * FROM hunts()", strict=True)
+        }
+        if mine and mine["hunt_id"]:
+            if mine["hunt_id"] not in listed:
+                raise ApiError(
+                    "hunt-lost", f"the server no longer lists the key's hunt {mine['hunt_id']}"
+                )
+            return {**answer, "hunt_id": mine["hunt_id"]}
+        entry = {"key": digest, "set": artifacts, "hunt_id": "",
+                 "starts": list(mine["starts"]) if mine else []}  # fmt: skip
+        # a hunt with our mark and no id in our record (pending, or no entry): adopt it. That
+        # starts nothing, so the limit does not stand in its way.
+        for hunt_id, had in listed.items():
+            if had.startswith(mark):
+                if had != mark + artifacts:
+                    raise ApiError("key-conflict", "the key was used for other artifacts")
+                entry["hunt_id"] = hunt_id
+                entry["starts"] = entry["starts"] or [now]
+                _save_keys(record, entries, entry, listed, now)
+                return {**answer, "hunt_id": hunt_id}
+        # every try counts, of any key; a time in the future too
+        if sum(float(t) > now - 86400 for e in entries for t in e["starts"]) >= per_day:
+            raise ApiError("too-many", f"at most {per_day} hunts in 24 hours through this call")
+        defs = vql(cfg, run, "SELECT name, required_permissions, implied_permissions FROM "
+                   "artifact_definitions(names=[" + ", ".join(_quote(n) for n in names) + "])",
+                   strict=True)  # fmt: skip
+        asked = {**catalog, "artifacts": [a for a in catalog["artifacts"] if a["name"] in names]}
+        if problems := live_problems(asked, defs):
+            raise ApiError("not-allowed", "; ".join(problems))
+        entry["starts"].append(now)
+        _save_keys(record, entries, entry, listed, now)  # if this fails, nothing is started
+        entry["hunt_id"] = _new_hunt(cfg, run, names, mark + artifacts)
+        _save_keys(record, entries, entry, listed, now)
+    finally:
+        os.close(fd)
+    return {"hunt_id": entry["hunt_id"], "artifacts": names, "started": True}
+
+
+def _count(row: dict, name: str) -> int | None:
+    v = (row.get("stats") or {}).get(name, 0)
+    return v if isinstance(v, int) else None
+
+
+def api_hunt_state(cfg, run, hunt_id: str) -> dict:
+    row = _our_hunt(cfg, run, hunt_id)
+    return {
+        "hunt_id": hunt_id,
+        "state": HUNT_STATES.get(str(row.get("state")), "unknown"),
+        "artifacts": [str(a) for a in row.get("artifacts") or []],
+        "scheduled": _count(row, "total_clients_scheduled"),
+        "with_results": _count(row, "total_clients_with_results"),
+        "with_errors": _count(row, "total_clients_with_errors"),
+    }
+
+
+def api_hunt_results(
+    cfg, run, catalog, hunt_id: str, artifact: str, source: str, offset: int, limit: int
+) -> dict:
+    """One page of one source of one artifact. A row too large for a page is left out and counted;
+    a page that would be too large ends early. ``settled``: the hunt no longer runs, so no new
+    client gets it (one that already has it may still add rows)."""
+    _listed(catalog, [artifact], "collect")
+    entry = next(a for a in catalog["artifacts"] if a["name"] == artifact)
+    if source not in [str(s) for s in entry.get("sources") or [""]]:
+        raise ApiError("not-allowed", f"name one of the catalogue's sources of {artifact}, "
+                       "and none for an artifact without sources")  # fmt: skip
+    if not (0 <= offset <= MAX_OFFSET and 1 <= limit <= MAX_ROWS):
+        raise ApiError("bad-request", f"offset is 0 to {MAX_OFFSET} and limit 1 to {MAX_ROWS}")
+    row = _our_hunt(cfg, run, hunt_id)  # before the rows: settled never speaks for later ones
+    name = f"{artifact}/{source}" if source else artifact
+    if name not in [n for _, _, n in _parts(catalog, row)]:
+        raise ApiError("not-in-hunt", f"hunt {hunt_id} did not run {artifact} {source}".strip())
+    settled = HUNT_STATES.get(str(row.get("state"))) in ("stopped", "archived")
+    some: set[str] = set()  # the sources the server has no count of their own for
+    said = _server_counts(cfg, run, hunt_id, some)[0].get(
+        name, 0
+    )  # before the rows: they only grow
+    found = read_rows(cfg, run, hunt_id, name, offset + limit + 1)
+    # the cycle's rule, when the read reached the end: no fewer rows than the server counts
+    if len(found) <= offset + limit and len(found) < said:
+        raise ApiError(
+            "failed", f"the server counts {said} rows of {name} and {len(found)} were read"
+        )
+    page, rows, size, taken, too_large = found[offset : offset + limit], [], 0, 0, 0
+    for data in page:
+        client = str(data.get("ClientId") or data.get("client_id") or "")
+        r = {"client_id": client, "source": source, "data": data}
+        n = len(json.dumps(r))
+        if n > MAX_PAGE_BYTES:
+            too_large += 1
+        elif size + n > MAX_PAGE_BYTES:
+            break
+        else:
+            rows.append(r)
+            size += n
+        taken += 1
+    end = offset + taken
+    more = taken < len(page) or len(found) > offset + limit
+    past = more and end > MAX_OFFSET  # no call may name that offset: say the rest is cut
+    # what the end of the source was held against (nothing, where the server counts nothing)
+    counted = None if more or not said else "some" if name in some else "source"
+    return {"rows": rows, "offset": offset, "next_offset": end if more and not past else None,
+            "settled": settled, "cut": past, "too_large": too_large, "counted": counted}  # fmt: skip
+
+
+def api(cfg: dict, run, a: argparse.Namespace) -> int:
+    """One contract call: its answer, or ``{"error": <kind>}``, as one JSON line."""
+    try:
+        catalog = load_catalog(cfg["catalog"])
+        if a.call == "clients":
+            out = api_clients(cfg, run, a.limit)
+        elif a.call == "catalogue":
+            out = api_catalogue(catalog)
+        elif a.call == "hunt-start":
+            out = api_hunt_start(cfg, run, catalog, a.artifact, a.key, time.time())
+        elif a.call == "hunt-state":
+            out = api_hunt_state(cfg, run, a.hunt_id)
+        else:
+            out = api_hunt_results(
+                cfg, run, catalog, a.hunt_id, a.artifact, a.source, a.offset, a.limit
+            )
+    except ApiError as e:
+        out = {"error": e.kind, "detail": str(e)}
+    except (
+        CatalogError, OSError, RuntimeError, ValueError, TypeError, AttributeError, KeyError,
+        subprocess.SubprocessError, yaml.YAMLError,
+    ) as e:  # fmt: skip
+        out = {"error": "failed", "detail": f"{type(e).__name__}: {e}"[:300]}
+    print(json.dumps(out, sort_keys=True))
+    return 1 if "error" in out else 0
+
+
 # --- files -------------------------------------------------------------------------------------
 
 
@@ -273,8 +551,12 @@ def start_hunt(cfg, run, catalog, now) -> str:
         ok, why = gate(catalog, n, "hunt")
         if not ok:
             raise RuntimeError(why)
+    return _new_hunt(cfg, run, names, BASELINE + _iso(now))
+
+
+def _new_hunt(cfg, run, names: list[str], description: str) -> str:
     listing = ", ".join(_quote(n) for n in names)
-    rows = vql(cfg, run, f"SELECT hunt(description={_quote('hnx-baseline ' + _iso(now))}, "
+    rows = vql(cfg, run, f"SELECT hunt(description={_quote(description)}, "
                f"artifacts=[{listing}]) AS r FROM scope()")  # fmt: skip
     hunt_id = str(((rows[0].get("r") or {}) if rows else {}).get("HuntId", ""))
     if not HUNT_ID.fullmatch(hunt_id):
@@ -286,6 +568,13 @@ def start_hunt(cfg, run, catalog, now) -> str:
 
 #: what a read can raise when the server, not this module, is the trouble
 READ_ERRORS = (RuntimeError, ValueError, subprocess.SubprocessError)
+
+
+def read_rows(cfg, run, hunt_id: str, name: str, limit: int | None = None) -> list[dict]:
+    """The rows of one ``Artifact`` or ``Artifact/Source`` of a hunt, for the cycle and the
+    contract's call alike. A failed read is an error, never an empty answer."""
+    query = f"SELECT * FROM hunt_results(hunt_id={_quote(hunt_id)}, artifact={_quote(name)})"
+    return vql(cfg, run, query if limit is None else f"{query} LIMIT {limit}", strict=True)
 
 
 def _parts(catalog: dict, row: dict) -> list[tuple[str, str, str]]:
@@ -304,10 +593,13 @@ def _parts(catalog: dict, row: dict) -> list[tuple[str, str, str]]:
     return out
 
 
-def _server_counts(cfg, run, hunt_id: str) -> tuple[dict[str, int], dict[str, int], dict]:
+def _server_counts(
+    cfg, run, hunt_id: str, only_some: set[str] | None = None
+) -> tuple[dict[str, int], dict[str, int], dict]:
     """What the server's flows of a hunt say: rows per ``Artifact/Source``, rows per artifact over
     all its sources, and how its clients stand. A query that names one source counts for it; one
-    that names several counts only for their artifact (the source then has "some": 1 a client)."""
+    that names several counts only for their artifact (the source then has "some": 1 a client).
+    ``only_some`` collects those sources."""
     said: dict[str, int] = {}
     totals: dict[str, int] = {}
     clients: dict = {"finished": 0, "error": 0, "unfinished": 0, "error_ids": []}
@@ -322,6 +614,8 @@ def _server_counts(cfg, run, hunt_id: str) -> tuple[dict[str, int], dict[str, in
         for q in flow.get("stats") or []:
             names = [str(n) for n in q.get("names_with_response") or []]
             rows = int(q.get("result_rows") or 0)
+            if len(names) > 1 and only_some is not None:
+                only_some.update(names)
             if len(names) == 1:
                 counted[names[0]] = counted.get(names[0], 0) + rows
             if len(artifacts := {n.split("/")[0] for n in names}) == 1:
@@ -329,6 +623,8 @@ def _server_counts(cfg, run, hunt_id: str) -> tuple[dict[str, int], dict[str, in
                 totals[artifact] = totals.get(artifact, 0) + rows
         for name in {*(flow.get("names") or []), *counted}:
             n = counted.get(name, 0) or int(name in (flow.get("names") or []))
+            if only_some is not None and n and not counted.get(name):
+                only_some.add(name)
             said[name] = said.get(name, 0) + n
     return said, totals, clients
 
@@ -386,8 +682,7 @@ def read_hunt(
         why = "not asked, an earlier query ran out of time"
         if not stuck:
             try:
-                return vql(cfg, run, f"SELECT * FROM hunt_results(hunt_id={_quote(hunt_id)}, "
-                           f"artifact={_quote(name)})", strict=True)  # fmt: skip
+                return read_rows(cfg, run, hunt_id, name)
             except READ_ERRORS as e:
                 stuck = isinstance(e, subprocess.TimeoutExpired)
                 why = str(e)
@@ -977,6 +1272,19 @@ def main(argv=None) -> int:
     cs.add_argument("--max-age-s", type=int, default=300)
     fc = sub.add_parser("fleet-check")
     fc.add_argument("--min-clients", type=int, required=True)
+    calls = sub.add_parser("api").add_subparsers(dest="call", required=True)
+    calls.add_parser("clients").add_argument("--limit", type=int, required=True)
+    calls.add_parser("catalogue")
+    hs = calls.add_parser("hunt-start")
+    hs.add_argument("--key", required=True)
+    hs.add_argument("--artifact", action="append", default=[])
+    calls.add_parser("hunt-state").add_argument("--hunt-id", required=True)
+    hr = calls.add_parser("hunt-results")
+    hr.add_argument("--hunt-id", required=True)
+    hr.add_argument("--artifact", required=True)
+    hr.add_argument("--source", default="")
+    hr.add_argument("--offset", type=int, default=0)
+    hr.add_argument("--limit", type=int, required=True)
     g = sub.add_parser("gate")
     g.add_argument("artifact")
     g.add_argument("op")
@@ -1013,6 +1321,8 @@ def main(argv=None) -> int:
         if a.cmd == "accept":
             print(accept(cfg, a.hunt_id, a.reason))
             return 0
+        if a.cmd == "api":
+            return api(cfg, docker_runner, a)
         if a.cmd == "client-seen":
             if not CLIENT_ID.fullmatch(a.client_id):
                 raise ValueError(f"not a client id: {a.client_id[:40]!r}")

@@ -73,8 +73,8 @@ provides:
   slots:
     endpoint-forensics:
       adapter: homelabnext.conform.adapters.endpoint_forensics:make
-      provisional: true
-      reason: "no contract yet (and a privileged slot is never provisional, so the slot cannot be privileged until it has one); the standard is the probe the health hook makes: the clients' port serves the certificate, the GUI refuses an unauthenticated request"
+      contract_versions: ["1.0"]
+      conformance: {target: conformance/target.yml}
       migration: {formats: [object-tree], export: role:velociraptor_server, import: role:velociraptor_server}
 egress: none
 contributes:

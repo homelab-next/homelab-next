@@ -7,7 +7,7 @@ https://github.com/user-attachments/assets/270415c3-fee1-4520-9c70-7f1cbabaa6ed
 
 A provider module ([module manifest](../../docs/modules.md), draft; the SOC bundle of
 [ADR-0049](../../docs/adr/0049-the-soc-data-plane-and-the-lab-checks-move-as-modules.md), decision 4
-and plan step 12) that fills the new, provisional `endpoint-forensics` slot with
+and plan step 12) that fills the privileged `endpoint-forensics` slot with
 [Velociraptor](https://docs.velociraptor.app). It is a **service, not a machine**: the guests are the
 site's guest files, and the site's selection places the module's two host roles on them: `server` on one
 guest, `endpoint` on every guest or host the site wants hunted. Nothing here names a real host, address,
@@ -21,8 +21,8 @@ module's.
 
 | | |
 |---|---|
-| Slot | `endpoint-forensics`, provisional (no contract yet), stateful, export `object-tree` |
-| Adapter | the shared read-only probe `homelabnext.conform.adapters.endpoint_forensics:make` |
+| Slot | `endpoint-forensics`, contract 1.0, privileged, stateful, export `object-tree` |
+| Adapter | `homelabnext.conform.adapters.endpoint_forensics:make` ([below](#the-contracts-calls)); never run against a server |
 | Product | Velociraptor 0.77.1, `ghcr.io/velocidex/velociraptor-server` pinned by tag and digest (built 2026-06-22) |
 | Host roles | `server`: kind `vm`, baseline `base`, 2 vCPU, 4096 MB, 60 GB. `endpoint`: kind `vm`, baseline `base`, 1 vCPU, 256 MB |
 | Roles | `velociraptor_server` (role interface v1, a wrapper of `compose_app`) and `velociraptor_client` |
@@ -107,6 +107,38 @@ found this the first time it ran against the real image.) Three layers hold it:
 change: `endpoint.quarantine`, `endpoint.remove-file`, `endpoint.kill-process` (ADR-0049 decision 4), held
 by the broker's handler behind approval and never by an agent (ADR-0030, ADR-0045). The old memory
 acquisition artifact (it runs a binary) is such an action and is not carried.
+
+## The contract's calls
+
+The [`endpoint-forensics` contract](../../docs/capabilities/endpoint-forensics.md) is answered by the
+installed program's `api` subcommand (`clients`, `catalogue`, `hunt-start`, `hunt-state`,
+`hunt-results`), as the hunt principal, one JSON document each. The adapter runs it **on the server's
+guest** with the rights the hunt cycle already has (`program`: the installed path; `config`: optional). No
+port, login or credential is added. The contract holds no way to run a command, quarantine, define an
+artifact or administer.
+
+- A hunt started this way is **not** collected into `results/hunts/`: read it through `hunt-results`.
+- Results are read per artifact **and source**. Only pages read while `settled` (the hunt stopped or
+  archived): no new client gets the hunt then, but one that already has it may still add rows, so
+  whoever needs the last of them reads again later.
+- A page that reaches the end of a source and holds fewer rows than the server counts for it is an
+  error, as for the cycle. That page says in `counted` what was compared: `source` (the server's count
+  of this source) or `some` (it only says there are some, as where one query names several sources: a cut
+  is not seen). With failed clients the server counts fewer than it holds, so a cut can hide there too.
+- One hunt per key: kept in `state/hunt-keys.json` and in the hunt's description on the server. A key
+  whose hunt the server no longer lists is an error, never a second hunt.
+- At most `velociraptor_server_api_hunts_per_day` (6) new hunts in 24 hours; 0 switches starting through
+  the contract off. The cycle's own hunt is not counted. Every try counts: it is written to the record
+  before the server is asked. The limit does not hold against someone with root on the server who
+  deletes the record or moves the clock.
+- `hunt-state` and `hunt-results` answer only for hunts this module started.
+- Seen on the real image (0.77.1, 2026-12-28, the `live` test, one client): the `hunts()` columns,
+  `artifact_sources`, the five calls, a page of rows and `settled` after a stop. A query error exits 0
+  and prints nothing without `-v`; with it, it is logged as `[INFO] <time> <message>`. The contract's
+  reads ask for that log and refuse the messages that were seen to be errors; an error worded another
+  way would still read as no rows. The cycle reads through the same function.
+- The hunt principal can also stop a hunt (its `START_HUNT` allows it); no call of this contract does.
+- The new program reaches a server at its next converge.
 
 ## The baseline hunt and its results
 
@@ -276,6 +308,9 @@ still shows populated: `clients-fresh` is the test that notices, and `health` na
 
 ## Hooks
 
+The `health` probe asks from inside the server's container: nothing here proves that the published ports
+answer from the network.
+
 | Hook | What it checks or does |
 |---|---|
 | `readiness` (also the module's preflight) | `docker_engine` readiness, the inputs, the allow-list (permissions inside the four, no artifact needing more) and the administrator's password in its form |
@@ -381,9 +416,8 @@ first; the start guard keeps the configuration, so the new image cannot rotate t
   `results/hunts/*.jsonl` (none ships).
 - `grants`: none for this module's own egress (none declared). The GUI's edge route, if the site wants one, needs
   `grants.public_routes` like any row.
-- A **conformance** config for the probe: `ca_file` (the authority from the client configuration, written to a
-  file) and `server_name` (the name the server's certificates are issued to; the probe verifies both ports'
-  certificates under it and never with verification off).
+- Nothing for conformance: the module's own [target](conformance/target.yml) runs on a stand-in. A site's
+  own target that gave the earlier probe `ca_file` and `server_name` must be removed.
 
 ## Tests
 

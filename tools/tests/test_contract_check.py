@@ -675,6 +675,7 @@ PRIVILEGED = [
     "orchestration",
     "orchestration-features",
     "records",
+    "endpoint-forensics",
 ]
 
 

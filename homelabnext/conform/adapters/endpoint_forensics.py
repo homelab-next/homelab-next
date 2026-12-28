@@ -1,111 +1,213 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A read-only probe for the provisional ``endpoint-forensics`` slot (the shared adapter of
-modules/velociraptor).
+"""The ``endpoint-forensics`` contract over the program the slot's module installs on its server
+guest (its ``api`` subcommand), which asks the server as the module's own hunt principal.
 
-The slot has no contract or conformance suite yet, so this is not one: it asks the server the two
-things its health hook asks from inside its container, from the endpoint the registry resolver
-gives (``HNX_ENDPOINT_ENDPOINT_FORENSICS``, the GUI's address; no default, no credential, nothing is
-written): the clients' port serves the server's certificate, and the GUI refuses a request that
-carries no sign-in. Both are TLS connections verified against ``ca_file`` (the server's own
-authority: its client configuration carries it) under the name the server's certificates are
-issued to, never with verification off.
+``make(**config)`` returns a :class:`ProgramEndpointForensics`, a
+:class:`conformance.protocols.endpoint_forensics.EndpointForensics`.  It runs where the program
+runs, on the server's guest, with the rights the module's hunt cycle already has; it opens no
+port, holds no credential and adds no login.
+
+The catalogue gate is the program's, so an artifact outside the catalogue is refused there before
+the server is asked.  It has been run against ``conformance/fakes/endpoint_forensics_api.py``,
+whose replies are made by hand, and never against a server.
+
+Settings: ``program`` (the absolute path of the installed program; no default), ``config`` (its
+config file; the program's own default when absent).
 """
 
 from __future__ import annotations
 
-import socket
-import ssl
+import json
+import subprocess
+from collections.abc import Callable, Sequence
 from typing import Any
-from urllib.parse import urlsplit
 
-from homelabnext.conform.adapters._env import AdapterConfigError, resolve
+from conformance.protocols.endpoint_forensics import (
+    HUNT_STATES,
+    MAX_CLIENTS,
+    Artifact,
+    Client,
+    EndpointForensicsError,
+    Fleet,
+    Hunt,
+    HuntLost,
+    HuntState,
+    KeyConflict,
+    NotAllowed,
+    NotInHunt,
+    Page,
+    Row,
+    TooMany,
+    UnknownHunt,
+    check_hunt_id,
+    check_key,
+    check_limit,
+    check_page,
+    check_source,
+)
 
-__all__ = ["EndpointForensicsProbe", "make"]
+__all__ = ["ProgramEndpointForensics", "make", "make_recorded"]
 
-_MAX = 1 << 16
+_ERRORS = {
+    "not-allowed": NotAllowed,
+    "unknown-hunt": UnknownHunt,
+    "not-in-hunt": NotInHunt,
+    "key-conflict": KeyConflict,
+    "hunt-lost": HuntLost,
+    "too-many": TooMany,
+}
+#: longer than the program's own limit on one query
+_TIMEOUT = 660
+_MAX_REPLY = 16 * 1024 * 1024
 
 
-class EndpointForensicsProbe:
+def _run(argv: Sequence[str]) -> tuple[int, str]:
+    try:
+        done = subprocess.run(
+            list(argv), capture_output=True, text=True, timeout=_TIMEOUT, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+        raise EndpointForensicsError("the program could not be run") from None
+    return done.returncode, done.stdout
+
+
+class ProgramEndpointForensics:
+    """``EndpointForensics`` through the installed program."""
+
+    features = frozenset()
+
     def __init__(
         self,
-        base_url: str,
-        ca_file: str,
+        program: str,
         *,
-        server_name: str,
-        frontend_port: int = 8000,
-        timeout: float = 10.0,
+        config: str | None = None,
+        runner: Callable[[Sequence[str]], tuple[int, str]] = _run,
     ) -> None:
-        parts = urlsplit(base_url)
-        if parts.scheme != "https" or not parts.hostname:
-            raise AdapterConfigError("endpoint-forensics: the GUI endpoint is https://host:port")
-        if not ca_file or not server_name:
-            raise AdapterConfigError(
-                "endpoint-forensics: ca_file (the server's authority) and server_name (the name "
-                "its certificates are issued to) are required"
-            )
-        self._host = parts.hostname
-        self._gui_port = parts.port or 443
-        self._frontend_port = int(frontend_port)
-        self._name = server_name
-        self._timeout = timeout
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the certificate and the name
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_verify_locations(cafile=ca_file)
-        self._ctx = ctx
-
-    def _get(self, port: int, path: str) -> tuple[int, bytes]:
-        with (
-            socket.create_connection((self._host, port), timeout=self._timeout) as raw,
-            self._ctx.wrap_socket(raw, server_hostname=self._name) as tls,
-        ):
-            tls.sendall(
-                f"GET {path} HTTP/1.0\r\nHost: {self._name}\r\nConnection: close\r\n\r\n".encode()
-            )
-            data = b""
-            while len(data) < _MAX:
-                chunk = tls.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-        status = data.split(b"\r\n", 1)[0].split()
-        code = int(status[1]) if len(status) >= 2 and status[1].isdigit() else 0
-        return code, data.partition(b"\r\n\r\n")[2]
-
-    def health(self) -> bool:
-        """The clients' port serves the server's certificate (verified)."""
-        try:
-            code, body = self._get(self._frontend_port, "/server.pem")
-        except (OSError, ssl.SSLError):
-            return False
-        return code == 200 and b"BEGIN CERTIFICATE" in body
-
-    def gui_is_private(self) -> bool:
-        """True when the GUI answers a request with no sign-in with 401 (verified TLS)."""
-        try:
-            code, _ = self._get(self._gui_port, "/app/index.html")
-        except (OSError, ssl.SSLError):
-            return False
-        return code == 401
+        if not isinstance(program, str) or not program.startswith("/"):
+            raise ValueError("program is the absolute path of the installed program")
+        self._argv = [program, *(["--config", config] if config else []), "api"]
+        self._runner = runner
 
     def close(self) -> None:  # the harness's teardown; nothing is held
         return None
 
+    def _call(self, *args: str) -> dict[str, Any]:
+        rc, out = self._runner([*self._argv, *args])
+        if len(out) > _MAX_REPLY:
+            raise EndpointForensicsError("the program's reply is too large")
+        try:
+            doc = json.loads(out)
+        except (ValueError, RecursionError):
+            raise EndpointForensicsError("the program gave no answer") from None
+        if not isinstance(doc, dict) or (rc != 0 and "error" not in doc):
+            raise EndpointForensicsError("the program gave no answer")
+        if "error" in doc:
+            kind = _ERRORS.get(str(doc["error"]), EndpointForensicsError)
+            raise kind(f"refused by the program: {str(doc.get('detail', ''))[:300]}")
+        return doc
+
+    def clients(self, *, limit: int = MAX_CLIENTS) -> Fleet:
+        check_limit(limit, MAX_CLIENTS)
+        doc = self._call("clients", f"--limit={limit}")
+        try:
+            found = tuple(Client(c["client_id"], c["last_seen"]) for c in doc["clients"])
+            return Fleet(found, int(doc["total"]), bool(doc["cut"]))
+        except (KeyError, TypeError, ValueError):
+            raise EndpointForensicsError("a client list of an unknown shape") from None
+
+    def catalogue(self) -> tuple[Artifact, ...]:
+        doc = self._call("catalogue")
+        try:
+            return tuple(
+                Artifact(a["name"], a["category"], tuple(a["sources"])) for a in doc["artifacts"]
+            )
+        except (KeyError, TypeError):
+            raise EndpointForensicsError("a catalogue of an unknown shape") from None
+
+    def start_hunt(self, artifacts: Sequence[str], *, key: str) -> Hunt:
+        if isinstance(artifacts, str) or not artifacts:
+            raise ValueError("artifacts is a non-empty list of names")
+        check_key(key)
+        named = [f"--artifact={a}" for a in artifacts]
+        doc = self._call("hunt-start", f"--key={key}", *named)
+        try:
+            check_hunt_id(doc["hunt_id"])
+            return Hunt(doc["hunt_id"], tuple(doc["artifacts"]), bool(doc["started"]))
+        except (KeyError, TypeError, ValueError):
+            raise EndpointForensicsError("a started hunt of an unknown shape") from None
+
+    def hunt_state(self, hunt_id: str) -> HuntState:
+        check_hunt_id(hunt_id)
+        doc = self._call("hunt-state", f"--hunt-id={hunt_id}")
+        try:
+            if doc["state"] not in HUNT_STATES:
+                raise ValueError("state")
+            return HuntState(
+                doc["hunt_id"],
+                doc["state"],
+                tuple(doc["artifacts"]),
+                doc["scheduled"],
+                doc["with_results"],
+                doc["with_errors"],
+            )
+        except (KeyError, TypeError, ValueError):
+            raise EndpointForensicsError("a hunt's state of an unknown shape") from None
+
+    def results(
+        self, hunt_id: str, artifact: str, *, source: str = "", offset: int = 0, limit: int = 100
+    ) -> Page:
+        check_hunt_id(hunt_id)
+        check_source(source)
+        check_page(offset, limit)
+        doc = self._call(
+            "hunt-results",
+            f"--hunt-id={hunt_id}",
+            f"--artifact={artifact}",
+            f"--source={source}",
+            f"--offset={offset}",
+            f"--limit={limit}",
+        )
+        try:
+            rows = tuple(Row(r["client_id"], r["source"], r["data"]) for r in doc["rows"])
+            if doc["counted"] not in (None, "source", "some"):
+                raise ValueError("counted")
+            return Page(
+                rows,
+                doc["offset"],
+                doc["next_offset"],
+                bool(doc["settled"]),
+                bool(doc["cut"]),
+                int(doc["too_large"]),
+                doc["counted"],
+            )
+        except (KeyError, TypeError, ValueError):
+            raise EndpointForensicsError("a page of results of an unknown shape") from None
+
 
 def make(
-    config: dict[str, Any] | None = None, *, resolver: Any = None, domain: str | None = None
-) -> EndpointForensicsProbe:
-    cfg = config or {}
-    ep = resolve(
-        "endpoint-forensics",
-        resolver=resolver,
-        domain=domain,
-        env_only=resolver is None and domain is None,
-        schemes=("https",),
-    )
-    return EndpointForensicsProbe(
-        ep.url,
-        str(cfg.get("ca_file") or ""),
-        server_name=str(cfg.get("server_name") or ""),
-        frontend_port=int(cfg.get("frontend_port", 8000)),
-        timeout=float(cfg.get("timeout", 10.0)),
-    )
+    config: dict[str, Any] | None = None,
+    *,
+    resolver: Any = None,
+    domain: str | None = None,
+    **settings: Any,
+) -> ProgramEndpointForensics:
+    """A :class:`ProgramEndpointForensics` from the settings in the module doc (``recorded_fake:
+    true``: on a fresh stand-in server, for the target file and the tests).  ``resolver`` and
+    ``domain`` are the harness's: the program is local, so no endpoint is looked up."""
+    cfg = {**(config or {}), **settings}
+    if cfg.pop("recorded_fake", False):
+        return make_recorded(**cfg)
+    unknown = sorted(set(cfg) - {"program", "config"})
+    if unknown:
+        raise ValueError(f"endpoint-forensics adapter: unknown setting(s) {', '.join(unknown)}")
+    return ProgramEndpointForensics(cfg.pop("program", ""), **cfg)
+
+
+def make_recorded(**settings: Any) -> ProgramEndpointForensics:
+    """The adapter on a fresh stand-in server (``conformance.fakes.endpoint_forensics_api``), with
+    its seeding hooks, removed when the harness closes the subject."""
+    try:
+        from conformance.fakes.endpoint_forensics_api import RecordedEndpointForensics
+    except ImportError as exc:  # checkout-only: conformance/fakes is not in the wheel
+        raise ValueError("the recorded endpoint-forensics fake needs a source checkout") from exc
+    return RecordedEndpointForensics(**settings)

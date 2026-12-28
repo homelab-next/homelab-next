@@ -107,6 +107,10 @@ argument_specs:
         type: int
         description: 'Hunts not known to be complete that one cycle reads again, fewest tries first, then newest (0 to 10; 0 reads none).'
         default: 2
+      velociraptor_server_api_hunts_per_day: &api_hunts_per_day
+        type: int
+        description: "Hunts the contract's start_hunt may start in 24 hours (0: none); the cycle's own is not counted."
+        default: 6
       velociraptor_server_stale_after_minutes: &stale_after_minutes
         type: int
         description: "A client counts as fresh when heard within this many minutes (at least twice the cycle's interval)."
@@ -216,6 +220,7 @@ argument_specs:
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
       velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
@@ -265,6 +270,7 @@ argument_specs:
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
       velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
@@ -314,6 +320,7 @@ argument_specs:
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
       velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
@@ -363,6 +370,7 @@ argument_specs:
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
       velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
@@ -416,6 +424,7 @@ argument_specs:
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
       velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli
@@ -469,6 +478,7 @@ argument_specs:
       velociraptor_server_hunt_interval_hours: *hunt_interval_hours
       velociraptor_server_collect_after_minutes: *collect_after_minutes
       velociraptor_server_repair_per_cycle: *repair_per_cycle
+      velociraptor_server_api_hunts_per_day: *api_hunts_per_day
       velociraptor_server_stale_after_minutes: *stale_after_minutes
       velociraptor_server_min_clients: *min_clients
       velociraptor_server_systemctl_cli: *systemctl_cli

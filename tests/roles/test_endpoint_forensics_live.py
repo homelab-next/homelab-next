@@ -26,6 +26,7 @@ import pwd
 import socket
 import subprocess
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,7 +35,7 @@ import yaml
 from rolerun import fake, run_role
 
 from tests.modules.endpoint_forensics_module import MID, SERVER, SP, env_for, ref, server_defaults
-from tests.modules.endpoint_forensics_script import catalog_doc
+from tests.modules.endpoint_forensics_script import CYCLE, catalog_doc, load
 
 pytestmark = [
     pytest.mark.live,
@@ -75,6 +76,37 @@ def wait_healthy(app: Path, seconds: int = 120) -> None:
     raise AssertionError("the container did not become healthy: " + out[-500:])
 
 
+def server_query(app: Path, text: str, *flags: str) -> subprocess.CompletedProcess:
+    """One query on the real server, as the module asks it (the hunt principal)."""
+    return compose(app, "exec", "-T", MID, f"/bin/{MID}", *flags, "--api_config",
+                   f"/etc/{MID}/hunt.api.config.yaml", "query", text, "--format", "jsonl")  # fmt: skip
+
+
+def errors_in(log: str) -> list[str]:
+    rule = load("live_rule", CYCLE).QUERY_ERROR
+    return [x for x in log.splitlines() if rule.match(x.strip())]
+
+
+def check_the_log(app: Path) -> None:
+    """What the program says of good and faulty queries: the rule in the script rests on it."""
+    version = compose(app, "exec", "-T", MID, f"/bin/{MID}", "version").stdout
+    print(version)
+    for good in ("SELECT * FROM hunts()", "SELECT * FROM clients()"):
+        p = server_query(app, good, "-v")
+        assert p.returncode == 0 and "Starting query execution" in p.stderr
+        assert errors_in(p.stderr) == []
+    for bad in (
+        "SELECT * FROM nosuchplugin()",
+        "SELEC 1",
+        "SELECT * FROM hunts(nosucharg=1)",
+        "SELECT * FROM execve(argv=['id'])",
+    ):
+        quiet, loud = server_query(app, bad), server_query(app, bad, "-v")
+        assert (quiet.returncode, quiet.stdout, quiet.stderr) == (0, "", ""), bad
+        assert loud.returncode == 0 and errors_in(loud.stderr), bad + loud.stderr
+        print(f"FAULTY {bad}: {errors_in(loud.stderr)}")
+
+
 def wait_for(what, seconds: int = 180):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -84,20 +116,225 @@ def wait_for(what, seconds: int = 180):
     raise AssertionError("not seen in time")
 
 
-def read_a_real_hunt(tmp_path: Path, cycle: list[str], hunt: str) -> None:
-    """One client from the same image joins the cycle's hunt; the cycle reads it."""
+def contract_calls(tmp_path: Path) -> None:
+    """The five ``api`` calls of the endpoint-forensics contract against the real server, first
+    with no client, then with one: the image's own program, inside the server's container."""
     app, config = tmp_path / "app", tmp_path / "etc" / "config.json"
+    program = str(tmp_path / "libexec" / "cycle")
+    record = tmp_path / "data" / "state" / "hunt-keys.json"
+
+    def api(*args: str) -> dict:
+        p = subprocess.run(
+            [program, "--config", str(config), "api", *args],
+            capture_output=True, text=True, check=False, timeout=300,
+        )  # fmt: skip
+        out = json.loads(p.stdout)
+        print(f"API {args} rc={p.returncode} {p.stdout[:600]}")
+        assert p.returncode == (1 if "error" in out else 0), p.stderr
+        return out
+
+    def hunts() -> list[dict]:
+        out = server_query(app, "SELECT * FROM hunts()").stdout
+        return [json.loads(x) for x in out.splitlines() if x.startswith("{")]
+
+    def start(key: str, *names: str) -> dict:
+        return api("hunt-start", "--key", key, *(x for n in names for x in ("--artifact", n)))
+
+    users, cron, groups = "Linux.Sys.Users", "Linux.Sys.Crontab", "Linux.Sys.Groups"
+    assert api("clients", "--limit", "10") == {"clients": [], "total": 0, "cut": False}
+    assert {users, cron, groups} <= {a["name"] for a in api("catalogue")["artifacts"]}
+    first = start("live-1", users, cron)
+    hunt = first["hunt_id"]
+    assert first["started"] is True
+    row = next(h for h in hunts() if h["hunt_id"] == hunt)
+    assert {"state", "artifacts", "artifact_sources", "hunt_description", "stats"} <= set(row)
+    assert row["state"] == "RUNNING" and users in row["artifact_sources"]
+    assert f"{cron}/CronTabs" in row["artifact_sources"]
+    wrong = server_query(
+        app, f"SELECT * FROM hunt_results(hunt_id='{hunt}', artifact='{groups}')", "-v"
+    )
+    assert wrong.stdout == "" and errors_in(wrong.stderr), wrong.stderr
+    count = len(hunts())
+    again = start("live-1", users, cron)
+    assert (again["hunt_id"], again["started"]) == (hunt, False)
+    assert start("live-1", users)["error"] == "key-conflict"
+    state = api("hunt-state", "--hunt-id", hunt)
+    assert state["state"] == "running" and sorted(state["artifacts"]) == [cron, users]
+
+    def results(artifact: str, source: str = "", hunt_id: str = hunt, limit: int = 100) -> dict:
+        return api("hunt-results", "--hunt-id", hunt_id, "--artifact", artifact,
+                   "--source", source, "--offset", "0", "--limit", str(limit))  # fmt: skip
+
+    empty = results(cron, "CronTabs")
+    assert (empty["rows"], empty["settled"], empty["next_offset"]) == ([], False, None)
+    assert results(groups)["error"] == "not-in-hunt"
+    assert results(users, hunt_id="H.NOBODY00")["error"] == "unknown-hunt"
+    assert api("hunt-state", "--hunt-id", "H.NOBODY00")["error"] == "unknown-hunt"
+    record.unlink()
+    adopted = start("live-1", users, cron)
+    assert (adopted["hunt_id"], adopted["started"]) == (hunt, False)
+    assert len(hunts()) == count
+    settings = json.loads(config.read_text())
+    config.write_text(json.dumps({**settings, "api_hunts_per_day": 1}))
+    assert start("live-2", users)["error"] == "too-many"
+    assert start("live-1", users, cron)["hunt_id"] == hunt
+    assert len(hunts()) == count
+    config.write_text(json.dumps(settings))
+
     server_vars = yaml.safe_load((SERVER / "vars" / "main.yml").read_text())
-    server = ("exec", "-T", MID, f"/bin/{MID}", "--config", f"/etc/{MID}/server.config.yaml")
-    doc = yaml.safe_load(compose(app, *server, "config", "client").stdout)
+    # one client, from the same image, in the server's own container (it goes with it)
+    exec_ = ("exec", "-T", MID)
+    client = compose(app, *exec_, f"/bin/{MID}", "--config", f"/etc/{MID}/server.config.yaml",
+                     "config", "client").stdout  # fmt: skip
+    doc = yaml.safe_load(client)
     inside = server_vars[f"{SP}container_frontend_port"]
     doc["Client"]["server_urls"] = [f"https://localhost:{inside}/"]
     doc["Client"]["writeback_linux"] = "/tmp/live-client.writeback.yaml"
     doc["Client"]["tempdir_linux"] = "/tmp"
-    (tmp_path / "data" / "etc" / "live-client.yaml").write_text(yaml.safe_dump(doc))
+    local = tmp_path / "data" / "etc" / "live-client.yaml"
+    local.write_text(yaml.safe_dump(doc))
     ran = compose(app, "exec", "-d", "-T", MID, f"/bin/{MID}", "--config",
                   f"/etc/{MID}/live-client.yaml", "client")  # fmt: skip
     assert ran.returncode == 0, ran.stderr
+    (seen,) = wait_for(lambda: api("clients", "--limit", "10")["clients"])
+    assert seen["client_id"].startswith("C.") and seen["last_seen"]
+    page = wait_for(lambda: (p := results(users, limit=2))["rows"] and p)
+    assert page["settled"] is False and page["next_offset"] == 2
+    assert [r["client_id"] for r in page["rows"]] == [seen["client_id"]] * 2
+    assert "User" in page["rows"][0]["data"]
+    assert api("hunt-state", "--hunt-id", hunt)["with_results"] == 1
+    # the contract has no stop; the hunt principal's START_HUNT permits it all the same. (A query
+    # with the server's own --config answered, and did not stop the running hunt.)
+    stop = server_query(app, f"SELECT hunt_update(hunt_id='{hunt}', stop=TRUE) FROM scope()")
+    assert stop.returncode == 0 and hunt in stop.stdout, stop.stderr
+    wait_for(lambda: api("hunt-state", "--hunt-id", hunt)["state"] == "stopped", 60)
+    done = results(users, limit=2)
+    assert done["settled"] is True and len(done["rows"]) == 2
+    # the contract's hunt is none of the cycle's
+    state = tmp_path / "data" / "state"
+    assert hunt not in (state / "hunts.json").read_text()
+    assert not (state / "marks" / f"{hunt}.json").exists()
+
+
+#: our scripts in the client's container, harmless text; one longer than the artifact reads and one
+#: that is not UTF-8
+CRON_SCRIPTS = {
+    "/etc/cron.daily/hnx-live-daily": b"#!/bin/sh\necho daily one\n",
+    "/etc/cron.weekly/hnx-live-weekly": b"#!/bin/sh\necho weekly\n",
+    "/etc/cron.monthly/hnx-live-long": b"#!/bin/sh\n" + b"# long line\n" * 1200,
+    "/etc/cron.hourly/hnx-live-bytes": b"#!/bin/sh\n# \xff\xfe not UTF-8\n",
+}
+
+
+def as_root(app: Path, command: str, data: bytes = b"") -> None:
+    """A command as root in the client's (the server's) container."""
+    done = subprocess.run(
+        ["docker", "compose", "-f", str(app / "docker-compose.yml"), "exec", "-T", "-u", "0", MID,
+         "/bin/sh", "-c", command],
+        input=data, capture_output=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+
+
+def put_script(app: Path, path: str, data: bytes) -> None:
+    folder = path.rsplit("/", 1)[0]
+    as_root(app, f"mkdir -p {folder} && cat > {path} && chmod 755 {path}", data)
+
+
+def cron_scripts(results: Path) -> dict[str, dict]:
+    """The rows of the cron scripts in a results file that are ours, by path."""
+    rows = [json.loads(x)["row"] for x in results.read_text().splitlines()
+            if json.loads(x)["source"] == "CronScripts"]  # fmt: skip
+    return {r["OSPath"]: r for r in rows if r.get("OSPath") in CRON_SCRIPTS}
+
+
+def a_second_hunt(tmp_path: Path, cycle: list[str], first: str) -> None:
+    """The cron scripts of the first hunt's file, then one script changed and another only
+    touched: the sender's rows of the two files differ in the changed one alone."""
+    app, config = tmp_path / "app", tmp_path / "etc" / "config.json"
+    hunts = tmp_path / "data" / "results" / "hunts"
+    got = cron_scripts(hunts / f"hunts-{first}.jsonl")
+    print("CRON ROWS", json.dumps({p: {**r, "Content": r.get("Content", "")[:60]}
+                                   for p, r in got.items()}, indent=1))  # fmt: skip
+    print("LENGTHS", {p: (len(CRON_SCRIPTS[p]), len(got[p]["Content"])) for p in got})
+    assert set(got) == set(CRON_SCRIPTS)
+    daily, weekly, long, odd = CRON_SCRIPTS
+    print("ODD", ascii(got[odd]["Content"]))
+    assert got[daily]["Content"] == CRON_SCRIPTS[daily].decode()
+    assert got[long]["Content"] == CRON_SCRIPTS[long][:10_000].decode()
+
+    # one query reads CronScripts and Uploaded, so the server counts them together only
+    def of_source(name: str) -> list[dict]:
+        out = server_query(app, f"SELECT * FROM hunt_results(hunt_id='{first}', "
+                           f"artifact='Linux.Sys.Crontab/{name}')")  # fmt: skip
+        return [json.loads(x) for x in out.stdout.splitlines() if x.startswith("{")]
+
+    counted = server_query(app, f"SELECT Flow.query_stats AS stats FROM "
+                           f"hunt_flows(hunt_id='{first}')")  # fmt: skip
+    (both,) = [q["result_rows"] for q in json.loads(counted.stdout)["stats"]
+               if "Linux.Sys.Crontab/CronScripts" in q["names_with_response"]]  # fmt: skip
+    scripts, uploaded = of_source("CronScripts"), of_source("Uploaded")
+    print("CRON COUNT", both, len(scripts), len(uploaded), uploaded[:1] and sorted(uploaded[0]))
+    assert len(scripts) + len(uploaded) == both
+    call = [str(tmp_path / "libexec" / "cycle"), "--config", str(config), "api", "hunt-results",
+            "--hunt-id", first, "--artifact", "Linux.Sys.Crontab", "--source", "CronScripts",
+            "--offset", "0", "--limit", "500"]  # fmt: skip
+    page = json.loads(subprocess.run(call, capture_output=True, text=True, timeout=300).stdout)
+    assert (len(page["rows"]), page["counted"]) == (len(scripts), "some"), page
+
+    put_script(app, daily, b"#!/bin/sh\necho daily two\n")
+    as_root(app, f"sleep 1 && touch {weekly}")
+    settings = json.loads(config.read_text())
+
+    def run(**changed) -> None:
+        config.write_text(json.dumps({**settings, **changed}))
+        done = subprocess.run(cycle, capture_output=True, text=True, check=False, timeout=300)
+        assert done.returncode == 0, done.stderr
+
+    run(hunt_interval_hours=0, collect_after_minutes=1440)
+    state = json.loads((tmp_path / "data" / "state" / "hunts.json").read_text())
+    (second,) = [h["hunt_id"] for h in state["hunts"] if h["hunt_id"] != first]
+
+    def finished() -> bool:
+        out = server_query(app, f"SELECT Flow.state AS state FROM hunt_flows(hunt_id='{second}')")
+        return "FINISHED" in out.stdout
+
+    wait_for(finished)
+    run(collect_after_minutes=0)
+    status = json.loads((tmp_path / "data" / "status" / "fleet.json").read_text())
+    assert status["problems"] == [] and status["reading"] is None, status
+    assert status["repair"] == {"to_read": 0, "given_up": {}}
+    mark = json.loads((tmp_path / "data" / "state" / "marks" / f"{second}.json").read_text())
+    assert mark["done"] is True and mark["missing"] == [] and mark["proves"] is True, mark
+    print("MARK", mark)
+    stats = server_query(
+        app, f"SELECT Flow.artifacts_with_results AS names, Flow.query_stats AS stats FROM "
+        f"hunt_flows(hunt_id='{second}')")  # fmt: skip
+    for flow in map(json.loads, stats.stdout.splitlines()):
+        print("NAMES", flow["names"])
+        print("STATS", [(q["names_with_response"], q["result_rows"]) for q in flow["stats"]])
+
+    sender = load("live_sender", CYCLE.with_name(f"{CYCLE.stem}_lake.py"))
+
+    def items(hunt: str) -> Counter:
+        data = (hunts / f"hunts-{hunt}.jsonl").read_bytes()
+        rows, bad = sender.rows_of(hunt, data, lambda: bytes(32))
+        assert bad == 0
+        return Counter((r["artifact"], r["source"], r["path"], r["item"]) for r in rows)
+
+    one, two = items(first), items(second)
+    print("ROWS", sum(one.values()), sum(two.values()))
+    new, gone = sorted(two - one), sorted(one - two)
+    print("NEW", new)
+    print("GONE", gone)
+    assert [x[1:3] for x in new] == [("CronScripts", daily)] == [x[1:3] for x in gone]
+    after = cron_scripts(hunts / f"hunts-{second}.jsonl")
+    assert after[weekly]["Mtime"] != got[weekly]["Mtime"]
+
+
+def read_a_real_hunt(tmp_path: Path, cycle: list[str], hunt: str) -> None:
+    """The client of the contract's calls joined the cycle's hunt too; the cycle reads it."""
+    app, config = tmp_path / "app", tmp_path / "etc" / "config.json"
 
     def flows() -> list[dict]:
         out = compose(app, "exec", "-T", MID, f"/bin/{MID}", "--api_config",
@@ -122,6 +359,11 @@ def read_a_real_hunt(tmp_path: Path, cycle: list[str], hunt: str) -> None:
         for s in a.get("sources") or [""]
     }
     said = {k: v for k, v in said.items() if k in listed and v}
+    print("NAMES", flow["artifacts_with_results"])
+    print("STATS", [(q["names_with_response"], q["result_rows"]) for q in flow["query_stats"]])
+    # the sources of a query that names several have no count of their own
+    shared = {n for q in flow["query_stats"] if len(q["names_with_response"]) > 1
+              for n in q["names_with_response"]}  # fmt: skip
     assert any("/" in k for k in said), flow["artifacts_with_results"]  # a source with rows
     print("SERVER SAYS", said)
 
@@ -143,9 +385,23 @@ def read_a_real_hunt(tmp_path: Path, cycle: list[str], hunt: str) -> None:
             assert r["hunt_started"] == started, r
             name = f"{r['artifact']}/{r['source']}" if r["source"] else r["artifact"]
             got[name] = got.get(name, 0) + 1
-        return got
+        print("READ", got)
+        assert set(got) - set(said) <= shared, got
+        return {k: v for k, v in got.items() if k in said}
 
     assert read() == said
+    # the contract reads the sources of the same hunt through the same function
+    for name, n in said.items():
+        if "/" in name:
+            artifact, source = name.split("/")
+            call = [str(tmp_path / "libexec" / "cycle"), "--config", str(config), "api",
+                    "hunt-results", "--hunt-id", hunt, "--artifact", artifact,
+                    "--source", source, "--offset", "0", "--limit", "500"]  # fmt: skip
+            done = subprocess.run(call, capture_output=True, text=True, check=False, timeout=300)
+            page = json.loads(done.stdout)
+            print(f"API {name} of {n}: {done.stdout[:300]}")
+            assert {r["source"] for r in page["rows"]} == {source}, page
+            assert len(page["rows"]) == n or page["next_offset"] == len(page["rows"])
     # as the earlier code left it: the sources' rows gone, no mark: read again, and only once
     kept = [x for x in out.read_text().splitlines() if not json.loads(x)["source"]]
     out.write_text("".join(x + "\n" for x in kept))
@@ -231,7 +487,12 @@ def test_the_role_converges_on_the_real_image_and_the_start_guard_keeps_the_auth
         assert {
             k for k, x in json.loads(out.stdout.strip().splitlines()[-1]).items() if x is True
         } == want
+        for path, data in CRON_SCRIPTS.items():
+            put_script(tmp_path / "app", path, data)  # before the client runs its first hunt
+        check_the_log(tmp_path / "app")
+        contract_calls(tmp_path)
         read_a_real_hunt(tmp_path, cycle, hunt["hunt_id"])
+        a_second_hunt(tmp_path, cycle, hunt["hunt_id"])
         # restart and recreate: the guard keeps the configuration and its authority
         assert compose(tmp_path / "app", "restart", MID).returncode == 0
         assert compose(tmp_path / "app", "up", "-d", "--force-recreate").returncode == 0

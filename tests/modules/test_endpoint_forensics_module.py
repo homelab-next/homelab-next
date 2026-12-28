@@ -3,7 +3,7 @@
 
 * The public tree loads clean and the module's ``roles/`` holds only its two contributed roles.
 * The manifest says what the README says: the secrets by reference, no egress, no public route, a
-  provisional slot, the GUI as the registry row, one server image pinned by tag and digest whose
+  slot under its contract, the GUI as the registry row, one server image pinned by tag and digest whose
   tag is the product version and the client release the same version, criteria that run the check
   script the role installs.
 * A fictional overlay that places both host roles (no egress grant: none is declared) passes
@@ -11,9 +11,6 @@
   ``mod_<id>_endpoint``; a registry row that differs and a guest without the ``base`` baseline are
   refused.
 * A change to the artifact allow-list is classified human-approve by the review tier.
-* The module's own probe verifies both ports' certificates against the authority under the name
-  the server's certificates are issued to, and says so when the GUI does not ask for a sign-in, the
-  clients' port does not serve its certificate or the authority is another.
 * role_lint passes both roles and the lifecycle playbooks.
 """
 
@@ -28,12 +25,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from homelabnext.conform.adapters._env import AdapterConfigError
 from homelabnext.invariants.modules import check_files
 from homelabnext.modules import cli as mcli
 from homelabnext.modules import loader as ld
 from homelabnext.modules import review_tier as rt
-from tests.modules.endpoint_forensics_front import LOOP, NAME, Server
 from tests.modules.endpoint_forensics_module import (
     CLIENT,
     MID,
@@ -161,7 +156,7 @@ def test_roles_holds_only_the_two_contributed_roles():
 
 
 @pytest.mark.static
-def test_the_manifest_names_the_secrets_no_egress_and_a_provisional_slot():
+def test_the_manifest_names_the_secrets_no_egress_and_the_slots_contract():
     manifest = ld.load_yaml(MODULE / "module.yml")
     assert [c["secret"] for c in manifest["credentials"]] == [
         ref("admin-password"), ref("client-config"), ref("lake-password"),
@@ -170,13 +165,15 @@ def test_the_manifest_names_the_secrets_no_egress_and_a_provisional_slot():
     assert manifest["egress"] == "none"
     assert list(manifest["provides"]["slots"]) == [SLOT]
     slot = manifest["provides"]["slots"][SLOT]
-    assert slot["provisional"] is True and slot["migration"]["formats"] == ["object-tree"]
+    assert "provisional" not in slot and slot["contract_versions"] == ["1.0"]
+    assert slot["conformance"] == {"target": "conformance/target.yml"}
+    assert slot["migration"]["formats"] == ["object-tree"]
     assert [h["role"] for h in manifest["requires"]["hosts"]] == ["server", "endpoint"]
     row = ld.load_yaml(MODULE / "registry" / "services.yml")["services"][SLOT]
     assert row["auth"] == "own" and row["port"] == 8890 and row["protocol"] == "https"
     assert "public_hostname" not in row and "version" not in row
     slots = ld.load_yaml(ROOT / "examples" / "modules" / "slots.yml")["slots"]
-    assert slots[SLOT]["contract"] is None and not slots[SLOT].get("privileged")
+    assert slots[SLOT]["contract"] and slots[SLOT]["privileged"] is True
     assert slots[SLOT]["stateful"] is True
 
 
@@ -304,70 +301,6 @@ def test_both_host_roles_accept_a_physical_host_and_ask_for_no_guest_baseline():
     roles = {h["role"]: h for h in manifest["requires"]["hosts"]}
     assert {r: h["kind"] for r, h in roles.items()} == {"server": "any", "endpoint": "any"}
     assert not any("guest" in h for h in roles.values())
-
-
-# ----------------------------------------------------------------------------- the probe
-
-
-def _probe(tmp_path, srv, **cfg):
-    from homelabnext.conform.adapters.endpoint_forensics import EndpointForensicsProbe
-
-    p = EndpointForensicsProbe(
-        f"https://{LOOP}:{srv.gui_port}", str(srv.ca), server_name=cfg.pop("server_name", NAME),
-        frontend_port=srv.frontend_port, timeout=5.0,
-    )  # fmt: skip
-    return p
-
-
-needs_openssl = pytest.mark.requires_tool("openssl")
-
-
-@needs_openssl
-def test_the_probe_verifies_both_certificates_and_reads_only_the_two_public_paths(tmp_path):
-    with Server(tmp_path) as srv:
-        p = _probe(tmp_path, srv)
-        assert p.health() is True and p.gui_is_private() is True
-        assert srv.paths == ["/server.pem", "/app/index.html"]  # nothing else is ever asked
-
-
-@needs_openssl
-def test_the_probe_says_so_when_the_gui_does_not_ask_for_a_sign_in(tmp_path):
-    with Server(tmp_path, gui_status="200 OK") as srv:
-        assert _probe(tmp_path, srv).gui_is_private() is False
-
-
-@needs_openssl
-def test_the_probe_says_so_when_the_clients_port_does_not_serve_its_certificate(tmp_path):
-    with Server(tmp_path, serve_pem=False) as srv:
-        assert _probe(tmp_path, srv).health() is False
-
-
-@needs_openssl
-def test_the_probe_refuses_another_authority_and_another_name(tmp_path):
-    other = tmp_path / "other"
-    other.mkdir()
-    with Server(tmp_path) as srv, Server(other, tag="other") as stranger:
-        wrong_ca = _probe(tmp_path, stranger)  # trusts the other authority, dials this one's ports
-        wrong_ca._frontend_port, wrong_ca._gui_port = srv.frontend_port, srv.gui_port
-        assert wrong_ca.health() is False and wrong_ca.gui_is_private() is False
-        wrong_name = _probe(tmp_path, srv, server_name="SomeoneElse")
-        assert wrong_name.health() is False and wrong_name.gui_is_private() is False
-
-
-def test_the_probe_wants_its_endpoint_an_authority_and_a_name(monkeypatch, tmp_path):
-    from homelabnext.conform.adapters.endpoint_forensics import EndpointForensicsProbe, make
-
-    monkeypatch.delenv("HNX_ENDPOINT_ENDPOINT_FORENSICS", raising=False)
-    with pytest.raises(AdapterConfigError, match="HNX_ENDPOINT_ENDPOINT_FORENSICS"):
-        make()  # no default endpoint
-    monkeypatch.setenv("HNX_ENDPOINT_ENDPOINT_FORENSICS", f"http://{LOOP}:{PORT}")
-    with pytest.raises(AdapterConfigError):
-        make({"ca_file": str(tmp_path / "ca.pem"), "server_name": NAME})  # plain http is refused
-    monkeypatch.setenv("HNX_ENDPOINT_ENDPOINT_FORENSICS", f"https://{LOOP}:{PORT}")
-    with pytest.raises(AdapterConfigError, match="server_name"):
-        make({"ca_file": str(tmp_path / "ca.pem")})
-    with pytest.raises(AdapterConfigError, match="ca_file"):
-        EndpointForensicsProbe(f"https://{LOOP}:{PORT}", "", server_name=NAME)
 
 
 # ----------------------------------------------------------------------------- lint

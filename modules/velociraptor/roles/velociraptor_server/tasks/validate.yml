@@ -28,6 +28,7 @@
       - velociraptor_server_repair_per_cycle | int >= 0 and velociraptor_server_repair_per_cycle | int <= 10
       - velociraptor_server_stale_after_minutes | int >= 2 * (velociraptor_server_interval_minutes | int)
       - velociraptor_server_min_clients | int >= 1
+      - velociraptor_server_api_hunts_per_day | int >= 0 and velociraptor_server_api_hunts_per_day | int <= 100
       - velociraptor_server_client_config_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - velociraptor_server_results_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
       - velociraptor_server_accept_new_ca is boolean
