@@ -307,6 +307,27 @@ PROVEN_BY_HAND = {
         "$.allOf[3].then.properties.from.anyOf": "1.1 widens ^[a-z]+$ to ^[a-z]+(?:-[a-z]+)*$",
         "$.allOf[3].then.properties.to.anyOf": "1.1 widens ^[a-z]+$ to ^[a-z]+(?:-[a-z]+)*$",
     },
+    ("platform/model_store", "1.0"): {
+        "$.$defs.entry.allOf": (
+            "1.3 adds a new allOf clause forbidding converted_from unless format is gguf; the new "
+            "property would have been rejected in 1.0 by the entry's additionalProperties: false, "
+            "so 1.3 accepts strictly more"
+        ),
+    },
+    ("platform/model_store", "1.1"): {
+        "$.$defs.entry.allOf": (
+            "1.3 adds a new allOf clause forbidding converted_from unless format is gguf; the new "
+            "property would have been rejected in 1.1 by the entry's additionalProperties: false, "
+            "so 1.3 accepts strictly more"
+        ),
+    },
+    ("platform/model_store", "1.2"): {
+        "$.$defs.entry.allOf": (
+            "1.3 adds a new allOf clause forbidding converted_from unless format is gguf; the new "
+            "property would have been rejected in 1.2 by the entry's additionalProperties: false, "
+            "so 1.3 accepts strictly more"
+        ),
+    },
 }
 
 

@@ -57,14 +57,15 @@ llamacpp_adapter_extra: >-
   {{ {'volumes': [llamacpp_model_dir ~ ':' ~ llamacpp_container_models_dir ~ ':ro',
                   llamacpp_data_root ~ '/cache:' ~ llamacpp_container_cache_dir] + llamacpp_adapter_volumes}
      if llamacpp_adapters | length > 0 else {} }}
-# Where the container sees the LoRA adapter files when llamacpp_adapters is non-empty: the store's
-# gguf root is bind-mounted read-only at this path, and every adapter's container path is
-# <this root>/<store_id>/<file>. The --lora-scaled flag joins "<path>:<scale>" items with commas.
+# Where the container sees the LoRA adapter files when llamacpp_adapters is non-empty: an export
+# entry's directory (exports/<run>) is bind-mounted read-only at this path + <store_id>, and every
+# adapter's container path is <this root>/<store_id>/<file>. The --lora-scaled flag joins
+# "<path>:<scale>" items with commas.
 llamacpp_adapter_container_root: /adapters
 # container paths of every adapter, same order as llamacpp_adapters. --lora-scaled takes
 # <path>:<scale>; the path carries the stable store_id so a caller can read /lora-adapters and
 # tell entries apart by their last two segments. (Under the mount root, the host directory is
-# gguf/<repo>, not /<store_id>.)
+# exports/<run>, not /<store_id>.)
 llamacpp_adapter_container_paths: >-
   {%- set out = [] -%}
   {%- for a in llamacpp_adapters -%}
@@ -83,34 +84,36 @@ llamacpp_adapter_scaled_specs: >-
   {%- set _ = out.append(p ~ ':0') -%}
   {%- endfor -%}
   {{ out }}
-# host paths of every adapter, same order as llamacpp_adapters. model_store lays an entry out under
-# gguf/<source.repo> (homelabnext/models/store.py:139), not gguf/<store_id>, so the host path reads from repo.
+# host paths of every adapter, same order as llamacpp_adapters. An adapter is a model_store export
+# entry (format: export) laid out under exports/<source.run> (homelabnext/models/store.py), so the
+# host path reads from run.
 llamacpp_adapter_host_paths: >-
   {%- set out = [] -%}
   {%- for a in llamacpp_adapters -%}
-  {%- set _ = out.append(llamacpp_store_root ~ '/gguf/' ~ a.repo ~ '/' ~ a.file) -%}
+  {%- set _ = out.append(llamacpp_store_root ~ '/exports/' ~ a.run ~ '/' ~ a.file) -%}
   {%- endfor -%}
   {{ out }}
 # unique store ids among the adapters: the container gets one read-only bind mount per store id, at
 # /adapters/<store_id>, so a model-store entry the role does not need is not in the container.
-# validate enforces one repo per store_id, so each unique id has a well-defined repo.
+# validate enforces one run per store_id, so each unique id has a well-defined export directory.
 llamacpp_adapter_store_ids: "{{ llamacpp_adapters | map(attribute='store_id') | unique | list }}"
 # compose volumes for every unique adapter store id, same order as llamacpp_adapter_store_ids. The
-# HOST side is gguf/<repo> (the store's layout); the CONTAINER side is /adapters/<store_id>.
+# HOST side is exports/<run> (the store's layout for an export); the CONTAINER side is
+# /adapters/<store_id>.
 llamacpp_adapter_volumes: >-
   {%- set out = [] -%}
   {%- for s in llamacpp_adapter_store_ids -%}
-  {%- set r = (llamacpp_adapters | selectattr('store_id', 'equalto', s) | first).repo -%}
-  {%- set _ = out.append(llamacpp_store_root ~ '/gguf/' ~ r ~ ':' ~ llamacpp_adapter_container_root ~ '/' ~ s ~ ':ro') -%}
+  {%- set r = (llamacpp_adapters | selectattr('store_id', 'equalto', s) | first).run -%}
+  {%- set _ = out.append(llamacpp_store_root ~ '/exports/' ~ r ~ ':' ~ llamacpp_adapter_container_root ~ '/' ~ s ~ ':ro') -%}
   {%- endfor -%}
   {{ out }}
 # compose_app bind-extra entries (external paths the module shows it mounts): one per adapter store
-# id, with the host path matching the volumes' left side (gguf/<repo>).
+# id, with the host path matching the volumes' left side (exports/<run>).
 llamacpp_adapter_bind_extra: >-
   {%- set out = [] -%}
   {%- for s in llamacpp_adapter_store_ids -%}
-  {%- set r = (llamacpp_adapters | selectattr('store_id', 'equalto', s) | first).repo -%}
-  {%- set _ = out.append({'path': llamacpp_store_root ~ '/gguf/' ~ r, 'reason': 'the model store entry that holds a LoRA adapter (llamacpp_adapters), mounted read-only'}) -%}
+  {%- set r = (llamacpp_adapters | selectattr('store_id', 'equalto', s) | first).run -%}
+  {%- set _ = out.append({'path': llamacpp_store_root ~ '/exports/' ~ r, 'reason': 'the model store export entry that holds a LoRA adapter (llamacpp_adapters), mounted read-only'}) -%}
   {%- endfor -%}
   {{ out }}
 llamacpp_gpu_layers: "{{ (llamacpp_n_gpu_layers | string) if llamacpp_backend in llamacpp_gpu_backends else '0' }}"
@@ -262,7 +265,7 @@ llamacpp_precheck_full: >-
 llamacpp_precheck_adapters: >-
   {%- set out = [] -%}
   {%- for a in llamacpp_adapters -%}
-  {%- set _ = out.extend(['--adapter', llamacpp_store_root ~ '/gguf/' ~ a.repo ~ '/' ~ a.file ~ '=' ~ a.digest]) -%}
+  {%- set _ = out.extend(['--adapter', llamacpp_store_root ~ '/exports/' ~ a.run ~ '/' ~ a.file ~ '=' ~ a.digest]) -%}
   {%- endfor -%}
   {{ out }}
 # Where the render node and the hwmon power files are read: the guest's own /dev and /sys. Test seams

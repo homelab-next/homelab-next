@@ -296,9 +296,9 @@ compose is byte for byte as it was before this setting (a test holds that).
 A **non-empty** list, generate mode only, serves one or more LoRA adapters beside the base. The
 server starts with ONE `--lora-scaled` whose comma-joined items are `<container path>:0` for each
 adapter. The container path is `/adapters/<store_id>/<file>`, mounted read-only from
-`<store>/gguf/<repo>` on the host (model_store's own layout). A caller reads `GET /lora-adapters`
-to learn the numeric id of each entry, and turns one on with `lora: [{id: N, scale: 1}]` on its
-request. Adapters a request does not name stay at scale 0.
+`<store>/exports/<run>` on the host (model_store's layout for a `format: export` entry). A caller
+reads `GET /lora-adapters` to learn the numeric id of each entry, and turns one on with
+`lora: [{id: N, scale: 1}]` on its request. Adapters a request does not name stay at scale 0.
 
 **Why `--lora-scaled <path>:0` and not `--lora <path> --lora-init-without-apply`?** MEASURED on
 `server-b13235` (2026-12-28, `modules/llamacpp/tools/lora-proof.py` run with `stories260K.gguf`):
@@ -313,18 +313,31 @@ build that quietly goes back to the old behaviour is caught.
 | field | |
 |---|---|
 | `id` | the question file's `adapter:` id (lowercase ASCII, digits, single hyphens); unique in the list |
-| `store_id` | the LoRA entry's id in the model store manifest; one `store_id` names one `repo` |
-| `repo` | the entry's HF-style directory under `<store>/gguf/`, e.g. `example-org/example-adapter` |
-| `file` | the `.gguf` LoRA file inside `<store>/gguf/<repo>/`, relative, never absolute or `..` |
+| `store_id` | the LoRA export entry's id in the model store manifest; one `store_id` names one `run` |
+| `run` | the export's training run id (`[a-z0-9][a-z0-9._-]{0,63}`); its directory under `<store>/exports/` |
+| `file` | the `.gguf` LoRA file inside `<store>/exports/<run>/`, relative, never absolute or `..` |
 | `digest` | `sha256:<64 hex>` of the adapter file; checked before every start (same bytes check the base model has) |
+
+An adapter is a model_store **export** entry (`format: export`, `layout: gguf`, `base:` the hf
+entry it was trained from). The manifest **base match** (every `adapter.base` is
+`llamacpp_model_store_id` or that entry's `converted_from`) runs in `hnx models store validate
+--instances`, where both the manifest and the instance's settings are known, before any file is
+written; the role keeps its on-disk stat and the ExecStartPre sha256 check.
 
 **Refused before anything is written**: a comma or a colon in `file` (either would split
 `--lora-scaled`'s own grammar); a missing or malformed `digest`; two entries with the same `id`;
 two entries that resolve to the same container path (same `store_id` and `file` under two ids);
-two entries with one `store_id` and different `repo` values; any entry together with
+two entries with one `store_id` and different `run` values; any entry together with
 `llamacpp_mode: decision` (the decision mode has its own answer type). A missing adapter file is
 also refused before the unit is written (`tasks/main.yml` stat's each host path; a missing file or
 directory fails the role and leaves the old unit untouched).
+
+**What the base match catches, and what it does not.** `adapter_fits_served` refuses an adapter
+whose manifest `base:` is neither the served entry nor its `converted_from`, and an adapter whose
+manifest entry has no `base` at all; it does that from what the store says. It cannot catch a
+**wrong `converted_from`** — the manifest's own claim that this gguf is a quantization of that hf
+entry is taken at face value — so an entry whose `converted_from` names the wrong hf entry would
+let a mismatched adapter through.
 
 **The caller's duty.** The role does not tie the stable `id` to the numeric id the server reports:
 the caller reads `GET /lora-adapters`, matches by `path` (the container path above), picks the
@@ -336,9 +349,6 @@ the role's health check would catch it at start, the per-request guard is the ca
 
 **Still owed on row 10 before any adapter goes live.**
 
-- A validate-time **base match** (the manifest's `base:` field is in model_store today but
-  only populated for some formats); refusing a mismatch before any file is written is a
-  separate change.
 - **Two servers per card** (ADR-0055 decision 10, "the memory the base leaves free"): today the
   defaults for `llamacpp_dir`, `llamacpp_data_root`, `llamacpp_port` and the unit name are the
   same for every instance, and the module declares its host role's GPU as an exclusive resource.

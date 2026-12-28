@@ -98,10 +98,10 @@ def store(tmp_path: Path, content: bytes = b"weights") -> str:
 
 def adapter_store(tmp_path: Path, adapters: list[dict]) -> None:
     """Write each adapter listed in `adapters` into the model store the same way model_store
-    would (<store>/gguf/<repo>/<file>). Side effects only; call before run_role in positive
-    tests so the role's existence check sees each file."""
+    would (<store>/exports/<run>/<file>, the export entry's directory). Side effects only;
+    call before run_role in positive tests so the role's existence check sees each file."""
     for a in adapters:
-        d = tmp_path / "store" / "gguf" / a["repo"]
+        d = tmp_path / "store" / "exports" / a["run"]
         d.mkdir(parents=True, exist_ok=True)
         (d / a["file"]).write_bytes(b"lora-weights")
 
@@ -368,22 +368,22 @@ def test_main_renders_mtp_speculative_decoding_only_when_asked(tmp_path):
 
 
 # the adapter setting (ADR-0055 decision 10): two tiny entries, enough to tell the ids apart.
-# repo is the HF-style "org/name" the model store lays the entry out under (gguf/<repo>); store_id
-# is the stable id the role mounts the entry at (/adapters/<store_id>) — the two differ on purpose
-# in these fixtures, so a test that confuses them fails.
+# run is the export's training run id, which the model store lays the entry out under
+# (exports/<run>); store_id is the stable id the role mounts the entry at (/adapters/<store_id>)
+# — the two differ on purpose in these fixtures, so a test that confuses them fails.
 _ADIG = "sha256:" + "0" * 64
 ADAPTERS_TWO = [
     {
         "id": "dga",
         "store_id": "dga-lora",
-        "repo": "example-org/dga-adapter",
+        "run": "2026-10-01-dga",
         "file": "dga.gguf",
         "digest": _ADIG,
     },
     {
         "id": "fast-flux",
         "store_id": "ff-lora",
-        "repo": "example-org/ff-adapter",
+        "run": "2026-10-01-ff",
         "file": "ff.gguf",
         "digest": _ADIG,
     },
@@ -418,9 +418,9 @@ def test_main_renders_one_lora_scaled_with_joined_paths_each_at_zero(tmp_path):
     """One --lora-scaled joins every adapter's container path with a comma, each at `:0`; there
     is no bare --lora and no --lora-init-without-apply (measured: --lora + that flag leaves every
     scale at 1.0 on server-b13235). Each distinct store id is mounted read-only once, at
-    /adapters/<store_id>, from gguf/<repo> on the host (the store's own layout); the ExecStartPre
-    line carries one --adapter PATH=DIGEST per entry so each file's bytes are checked before
-    llama-server opens it."""
+    /adapters/<store_id>, from exports/<run> on the host (the store's own layout for an export);
+    the ExecStartPre line carries one --adapter PATH=DIGEST per entry so each file's bytes are
+    checked before llama-server opens it."""
     v = role_vars(tmp_path, adapters=ADAPTERS_TWO)
     adapter_store(tmp_path, ADAPTERS_TWO)
     assert run_role(tmp_path, ROLE, "main", v).returncode == 0
@@ -433,34 +433,34 @@ def test_main_renders_one_lora_scaled_with_joined_paths_each_at_zero(tmp_path):
         "/adapters/dga-lora/dga.gguf:0,/adapters/ff-lora/ff.gguf:0"
     )
     store_root = tmp_path / "store"
-    # host side: gguf/<repo>; container side: /adapters/<store_id>. The two differ on purpose.
-    assert f"{store_root}/gguf/example-org/dga-adapter:/adapters/dga-lora:ro" in svc["volumes"]
-    assert f"{store_root}/gguf/example-org/ff-adapter:/adapters/ff-lora:ro" in svc["volumes"]
+    # host side: exports/<run>; container side: /adapters/<store_id>. The two differ on purpose.
+    assert f"{store_root}/exports/2026-10-01-dga:/adapters/dga-lora:ro" in svc["volumes"]
+    assert f"{store_root}/exports/2026-10-01-ff:/adapters/ff-lora:ro" in svc["volumes"]
     # the base two mounts stay, no mount of anything but configured stores
     assert svc["volumes"][0] == f"{store_root / 'gguf' / REPO}:/models:ro"
     assert svc["volumes"][1] == f"{tmp_path / 'data' / 'cache'}:/cache"
     assert len(svc["volumes"]) == 4  # base + cache + two adapter mounts
     unit = next((tmp_path / "units").glob("*.service")).read_text()
     pre = next(line for line in unit.splitlines() if line.startswith("ExecStartPre="))
-    assert f"--adapter {store_root}/gguf/example-org/dga-adapter/dga.gguf={_ADIG}" in pre
-    assert f"--adapter {store_root}/gguf/example-org/ff-adapter/ff.gguf={_ADIG}" in pre
+    assert f"--adapter {store_root}/exports/2026-10-01-dga/dga.gguf={_ADIG}" in pre
+    assert f"--adapter {store_root}/exports/2026-10-01-ff/ff.gguf={_ADIG}" in pre
 
 
 def test_main_mounts_an_adapter_store_once_when_two_entries_share_the_store_id(tmp_path):
-    """Two entries whose store_id and repo are the same (different files) yield one read-only mount
-    of that store, and the --lora line still carries both adapter paths."""
+    """Two entries whose store_id and run are the same (different files) yield one read-only mount
+    of that export directory, and the --lora line still carries both adapter paths."""
     shared = [
         {
             "id": "q1",
             "store_id": "shared-lora",
-            "repo": "example-org/shared-lora",
+            "run": "2026-10-01-shared",
             "file": "a.gguf",
             "digest": _ADIG,
         },
         {
             "id": "q2",
             "store_id": "shared-lora",
-            "repo": "example-org/shared-lora",
+            "run": "2026-10-01-shared",
             "file": "b.gguf",
             "digest": _ADIG,
         },
@@ -474,7 +474,7 @@ def test_main_mounts_an_adapter_store_once_when_two_entries_share_the_store_id(t
     )
     mounts = [v for v in svc["volumes"] if ":/adapters/" in v]
     assert mounts == [
-        f"{tmp_path / 'store' / 'gguf' / 'example-org' / 'shared-lora'}:/adapters/shared-lora:ro"
+        f"{tmp_path / 'store' / 'exports' / '2026-10-01-shared'}:/adapters/shared-lora:ro"
     ]
 
 
@@ -725,35 +725,35 @@ REFUSED = {
     "an adapter in decision mode": {
         "mode": "decision",
         "adapters": [
-            {"id": "q1", "store_id": "q1-lora", "repo": "e/q1", "file": "q1.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "q1-lora", "run": "r-q1", "file": "q1.gguf", "digest": _ADIG}
         ],
     },
     "two adapters sharing an id": {
         "adapters": [
-            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a.gguf", "digest": _ADIG},
-            {"id": "q1", "store_id": "b-lora", "repo": "e/b", "file": "b.gguf", "digest": _ADIG},
+            {"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "a.gguf", "digest": _ADIG},
+            {"id": "q1", "store_id": "b-lora", "run": "r-b", "file": "b.gguf", "digest": _ADIG},
         ],
     },
     "two adapters that resolve to the same container path": {
         "adapters": [
-            {"id": "q1", "store_id": "shared", "repo": "e/s", "file": "x.gguf", "digest": _ADIG},
-            {"id": "q2", "store_id": "shared", "repo": "e/s", "file": "x.gguf", "digest": _ADIG},
+            {"id": "q1", "store_id": "shared", "run": "r-s", "file": "x.gguf", "digest": _ADIG},
+            {"id": "q2", "store_id": "shared", "run": "r-s", "file": "x.gguf", "digest": _ADIG},
         ],
     },
-    "two adapters with one store_id and different repos": {
+    "two adapters with one store_id and different runs": {
         "adapters": [
-            {"id": "q1", "store_id": "shared", "repo": "e/one", "file": "a.gguf", "digest": _ADIG},
-            {"id": "q2", "store_id": "shared", "repo": "e/two", "file": "b.gguf", "digest": _ADIG},
+            {"id": "q1", "store_id": "shared", "run": "r-one", "file": "a.gguf", "digest": _ADIG},
+            {"id": "q2", "store_id": "shared", "run": "r-two", "file": "b.gguf", "digest": _ADIG},
         ],
     },
     "an adapter file with a comma": {
         "adapters": [
-            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a,b.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "a,b.gguf", "digest": _ADIG}
         ],
     },
     "an adapter file with a colon": {
         "adapters": [
-            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a:b.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "a:b.gguf", "digest": _ADIG}
         ],
     },
     "an adapter with a malformed digest": {
@@ -761,24 +761,35 @@ REFUSED = {
             {
                 "id": "q1",
                 "store_id": "a-lora",
-                "repo": "e/a",
+                "run": "r-a",
                 "file": "a.gguf",
                 "digest": "sha256:short",
             }
         ],
     },
     "an adapter without a digest": {
-        "adapters": [{"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a.gguf"}],
+        "adapters": [{"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "a.gguf"}],
     },
-    "an adapter without a repo": {
+    "an adapter without a run": {
         "adapters": [{"id": "q1", "store_id": "a-lora", "file": "a.gguf", "digest": _ADIG}],
     },
-    "an adapter with a repo that has no slash": {
+    "an adapter run that is uppercase": {
         "adapters": [
             {
                 "id": "q1",
                 "store_id": "a-lora",
-                "repo": "no-slash",
+                "run": "R-UPPER",
+                "file": "a.gguf",
+                "digest": _ADIG,
+            }
+        ],
+    },
+    "an adapter run that starts with a hyphen": {
+        "adapters": [
+            {
+                "id": "q1",
+                "store_id": "a-lora",
+                "run": "-r-a",
                 "file": "a.gguf",
                 "digest": _ADIG,
             }
@@ -786,39 +797,39 @@ REFUSED = {
     },
     "an adapter id with uppercase": {
         "adapters": [
-            {"id": "DGA", "store_id": "a-lora", "repo": "e/a", "file": "a.gguf", "digest": _ADIG}
+            {"id": "DGA", "store_id": "a-lora", "run": "r-a", "file": "a.gguf", "digest": _ADIG}
         ],
     },
     "an adapter store_id with a double dot": {
         "adapters": [
-            {"id": "q1", "store_id": "a..b", "repo": "e/a", "file": "a.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "a..b", "run": "r-a", "file": "a.gguf", "digest": _ADIG}
         ],
     },
     "an adapter store_id that is uppercase": {
         "adapters": [
-            {"id": "q1", "store_id": "A-Lora", "repo": "e/a", "file": "a.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "A-Lora", "run": "r-a", "file": "a.gguf", "digest": _ADIG}
         ],
     },
     "an adapter file with a leading slash": {
         "adapters": [
-            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "/a.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "/a.gguf", "digest": _ADIG}
         ],
     },
     "an adapter file with a traversal": {
         "adapters": [
-            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "../a.gguf", "digest": _ADIG}
+            {"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "../a.gguf", "digest": _ADIG}
         ],
     },
     "an adapter file that is not gguf": {
         "adapters": [
-            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a.bin", "digest": _ADIG}
+            {"id": "q1", "store_id": "a-lora", "run": "r-a", "file": "a.bin", "digest": _ADIG}
         ],
     },
     "an adapter list that is not a list": {
         "adapters": {
             "id": "q1",
             "store_id": "a-lora",
-            "repo": "e/a",
+            "run": "r-a",
             "file": "a.gguf",
             "digest": _ADIG,
         },
@@ -876,7 +887,7 @@ def test_main_refuses_when_an_adapter_file_is_missing_without_overwriting_the_un
     old_compose_bytes = compose_path.read_bytes()
 
     # Remove one adapter file, re-run the role: the check must fail before anything is rewritten.
-    missing = tmp_path / "store" / "gguf" / ADAPTERS_TWO[1]["repo"] / ADAPTERS_TWO[1]["file"]
+    missing = tmp_path / "store" / "exports" / ADAPTERS_TWO[1]["run"] / ADAPTERS_TWO[1]["file"]
     missing.unlink()
     r = run_role(tmp_path, ROLE, "main", v)
     assert r.returncode != 0, r.stdout + r.stderr
@@ -885,7 +896,7 @@ def test_main_refuses_when_an_adapter_file_is_missing_without_overwriting_the_un
 
 
 def test_main_refuses_when_an_adapter_dir_is_missing(tmp_path):
-    """The adapter dir check runs before the file check: if gguf/<repo>/ is absent, the role
+    """The adapter dir check runs before the file check: if exports/<run>/ is absent, the role
     refuses (follow=false; a link out of the store would also fail isdir)."""
     v = role_vars(tmp_path, adapters=ADAPTERS_TWO)
     # Only create the first adapter's directory, leave the second's unlisted entirely.
@@ -1183,8 +1194,8 @@ def test_precheck_passes_each_lora_adapter_only_when_its_bytes_are_the_pinned_on
     """Every --adapter PATH=sha256:HEX is checked before llama-server loads it; a wrong digest or
     a missing file refuses, and nothing is reported about an adapter that was not passed."""
     digest = store(tmp_path)
-    # a tiny LoRA file under a second store entry, as the role would mount it
-    adapter_dir = tmp_path / "store" / "gguf" / "q1-lora"
+    # a tiny LoRA file under an export entry, as the role would mount it (exports/<run>)
+    adapter_dir = tmp_path / "store" / "exports" / "2026-10-01-q1"
     adapter_dir.mkdir(parents=True)
     content = b"a tiny lora"
     adapter = adapter_dir / "q1.gguf"
@@ -1207,10 +1218,10 @@ def test_precheck_passes_each_lora_adapter_only_when_its_bytes_are_the_pinned_on
 @pytest.mark.parametrize(
     "arg",
     [
-        "/srv/models/gguf/x/a.gguf",
-        "/srv/models/gguf/x/a.gguf=",
-        "/srv/models/gguf/x/a.gguf=sha256:abc",
-        "/srv/models/gguf/x/a.gguf=abc",
+        "/srv/models/exports/r-x/a.gguf",
+        "/srv/models/exports/r-x/a.gguf=",
+        "/srv/models/exports/r-x/a.gguf=sha256:abc",
+        "/srv/models/exports/r-x/a.gguf=abc",
         "=sha256:" + "0" * 64,
     ],
 )

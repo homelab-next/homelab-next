@@ -18,11 +18,15 @@ Every entry names the commit it was fetched at (a 40-hex revision, never a branc
 ``main``), every file's sha256 and size, its licence and the engines that may serve it.  Its
 **digest** is ``sha256:`` of the ``sha256sum``-format listing of its files (``<hex>  <path>`` lines
 in path order), so ``sha256sum`` reproduces it and a role binding's ``digest`` (G-11) names
-exactly one set of bytes.
+exactly one set of bytes.  A ``format: gguf`` entry may carry ``converted_from``: the id of the
+``hf`` entry it was quantized from, so :func:`adapter_fits_served` can tell an adapter trained
+on the hf entry from one trained on a different model, before deploy.
 
 :func:`validate` refuses a malformed store (every problem, not the first); :func:`bindings_problems`
 checks that every model-role binding resolves to a store entry an engine may serve;
-:func:`check_disk` verifies the files on disk by sha256.  Standard library only.
+:func:`adapter_fits_served` checks that an instance's LoRA adapter entries match the base it
+serves (ADR-0055 decision 10); :func:`check_disk` verifies the files on disk by sha256.  Standard
+library only.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ __all__ = [
     "Store",
     "StoreError",
     "StoreUnreadable",
+    "adapter_fits_served",
     "bindings_problems",
     "check_disk",
     "load",
@@ -79,7 +84,7 @@ ENGINES: dict[str, frozenset[tuple[str, str]]] = {
 }
 ENTRY_KEYS = {
     "description", "format", "layout", "quant", "source", "license", "served_model_name",
-    "engines", "files", "base",
+    "engines", "files", "base", "converted_from",
 }  # fmt: skip
 
 
@@ -120,6 +125,7 @@ class Entry:
     revision: str = ""  # hf, gguf: the pinned commit
     run: str = ""  # export: the training run id
     base: str = ""  # export: the store entry it was trained from
+    converted_from: str = ""  # gguf only: the hf store entry this file was quantized from
     description: str = ""
 
     @property
@@ -256,7 +262,7 @@ def _entry(eid: str, raw: Any, problems: list[str]) -> Entry | None:
     ):
         problems.append(f"{where}: engines must list some of {tuple(ENGINES)}, each once")
         engines = []
-    repo = revision = run = base = ""
+    repo = revision = run = base = converted_from = ""
     src = raw.get("source")
     if fmt == "export":
         if (
@@ -285,6 +291,14 @@ def _entry(eid: str, raw: Any, problems: list[str]) -> Entry | None:
                     "never a branch or tag such as 'main' (a floating revision is a different "
                     "model tomorrow)"
                 )
+    if "converted_from" in raw:
+        if fmt != "gguf":
+            problems.append(f"{where}: only a gguf entry has a converted_from")
+        converted_from = str(raw.get("converted_from", ""))
+        if not ID_RE.match(converted_from):
+            problems.append(
+                f"{where}: converted_from must be a store entry id ([a-z0-9], '-' or '.')"
+            )
     files = _files(where, raw.get("files"), problems)
     if layout == "gguf":
         problems += _gguf_problems(where, files, quant if isinstance(quant, str) else "")
@@ -306,6 +320,7 @@ def _entry(eid: str, raw: Any, problems: list[str]) -> Entry | None:
         revision=revision,
         run=run,
         base=base,
+        converted_from=converted_from,
         description=str(raw.get("description", "")),
     )
 
@@ -426,6 +441,21 @@ def _cross_problems(entries: Mapping[str, Entry]) -> list[str]:
             problems.append(f"models.{eid}: base {e.base!r} is not a store entry")
         elif e.base == eid:
             problems.append(f"models.{eid}: an export cannot be its own base")
+    for eid, e in sorted(entries.items()):
+        if not e.converted_from:
+            continue
+        if e.converted_from == eid:
+            problems.append(f"models.{eid}: a gguf entry cannot be converted from itself")
+        elif e.converted_from not in entries:
+            problems.append(
+                f"models.{eid}: converted_from {e.converted_from!r} is not a store entry"
+            )
+        elif entries[e.converted_from].format != "hf":
+            problems.append(
+                f"models.{eid}: converted_from {e.converted_from!r} is "
+                f"{entries[e.converted_from].format}, must be an hf entry (the safetensors source "
+                "an adapter is fine-tuned from)"
+            )
     return problems
 
 
@@ -467,6 +497,70 @@ def resolve_binding(
             "digest, or give the entries distinct served_model_name values)"
         )
     return cands[0], ""
+
+
+def adapter_fits_served(
+    store: Store, served_entry_id: str, adapters: Iterable[Mapping[str, Any]]
+) -> list[str]:
+    """Every adapter's export base matches the served entry, or its ``converted_from``.
+
+    An adapter (a ``format: export`` store entry, ``layout: gguf`` for llama-server) carries
+    ``base``, the entry it was trained from.  A served ``format: gguf`` entry that is a
+    quantization of an ``hf`` entry carries ``converted_from`` naming that hf entry, so an
+    adapter whose ``base`` is the hf entry also fits the gguf conversion.  The pair fits when
+    ``adapter.base`` equals the served entry's id or the served entry's ``converted_from``;
+    anything else is refused.  ``adapters`` is each adapter's mapping (ADR-0055 decision 10 row
+    on ``modules/llamacpp``'s ``llamacpp_adapters`` setting): ``store_id`` is the manifest entry
+    looked up; ``id`` is the operator's id named in the message.  The function never reads a
+    model file, never contacts a server, and never guesses from names or repos: the message
+    names the adapter id, the served entry, and the missing or mismatched field."""
+    problems: list[str] = []
+    served = store.entries.get(served_entry_id)
+    if served is None:
+        return [
+            f"adapters: the served entry {served_entry_id!r} is not in the store "
+            "(llamacpp_model_store_id must name an entry of this manifest)"
+        ]
+    allowed = {served.id}
+    if served.converted_from:
+        allowed.add(served.converted_from)
+    for i, a in enumerate(adapters):
+        aid = a.get("id", f"<{i}>") if isinstance(a, Mapping) else f"<{i}>"
+        store_id = a.get("store_id", "") if isinstance(a, Mapping) else ""
+        where = f"adapter {aid!r} (store entry {store_id!r})"
+        entry = store.entries.get(store_id) if isinstance(store_id, str) else None
+        if entry is None:
+            problems.append(
+                f"{where}: not in the model store manifest; the served entry is {served.id!r}"
+            )
+            continue
+        if entry.format != "export":
+            problems.append(
+                f"{where}: format is {entry.format!r}, must be 'export' (every adapter is a "
+                f"fine-tune export whose `base` names the hf entry it was trained from); the "
+                f"served entry is {served.id!r}"
+            )
+            continue
+        if not entry.base:
+            problems.append(
+                f"{where}: its manifest entry has no `base` field; the served entry is "
+                f"{served.id!r}"
+            )
+            continue
+        if entry.base in allowed:
+            continue
+        if served.converted_from:
+            problems.append(
+                f"{where}: base {entry.base!r} does not match the served entry {served.id!r} or "
+                f"its converted_from {served.converted_from!r}"
+            )
+        else:
+            problems.append(
+                f"{where}: base {entry.base!r} does not match the served entry {served.id!r}, "
+                "which has no `converted_from` field (an adapter trained on an hf entry fits its "
+                "gguf conversion only when the gguf entry names it in converted_from)"
+            )
+    return problems
 
 
 def bindings_problems(
