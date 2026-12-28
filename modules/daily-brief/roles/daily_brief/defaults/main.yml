@@ -20,6 +20,10 @@ daily_brief_sender_stale_hours: 2
 daily_brief_private_hosts: []
 # the operator's own "not covered" lines, shown as theirs
 daily_brief_not_covered: []
+# lines of "Needs you" from the site's metrics service: its address (empty: off) and at most 8 items
+# of {name, query, label, text}
+daily_brief_notices_url: ""
+daily_brief_notices: []
 # a group that may read the briefs (the status hub's user), empty: only the service user
 daily_brief_reader_group: ""
 daily_brief_export_dir: /var/lib/hnx-modules/daily-brief/export

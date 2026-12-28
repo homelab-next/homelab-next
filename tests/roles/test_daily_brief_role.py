@@ -70,6 +70,24 @@ def test_the_rendered_settings_load_and_hold_no_secret(tmp_path):
     assert PASSWORD not in (tmp_path / "etc" / "brief.yml").read_text() + r.stdout + r.stderr
 
 
+NOTICE = {"name": "late", "query": 'late{kind="a"} > 0', "label": "job", "text": "Late jobs"}
+
+
+def test_notices_are_off_until_an_address_is_set_and_a_second_run_changes_nothing(tmp_path):
+    settings_file = tmp_path / "etc" / "brief.yml"
+    assert converge(tmp_path).returncode == 0
+    plain = settings_file.read_text()
+    r = converge(tmp_path, daily_brief_notices=[NOTICE])
+    assert r.returncode == 0 and settings_file.read_text() == plain
+    on = {"daily_brief_notices": [NOTICE], "daily_brief_notices_url": "http://metrics.example.com"}
+    r = converge(tmp_path, **on)
+    assert r.returncode == 0, r.stdout + r.stderr
+    found = load_settings(settings_file).notices
+    assert found.url == "http://metrics.example.com" and found.items[0].query == NOTICE["query"]
+    r = converge(tmp_path, **on)
+    assert r.returncode == 0 and "changed=0" in r.stdout, r.stdout
+
+
 def test_a_setting_the_command_refuses_stops_the_deploy(tmp_path):
     r = converge(tmp_path, daily_brief_bar=9)
     assert r.returncode != 0 and not (tmp_path / "etc" / "brief.yml").exists()
@@ -83,6 +101,8 @@ def test_a_setting_the_command_refuses_stops_the_deploy(tmp_path):
         {"daily_brief_window_end_hour": 24},
         {"daily_brief_oncalendar": "*-*-* 12:30:00"},  # no UTC
         {"daily_brief_root": "/var/lib/../etc"},
+        {"daily_brief_notices_url": "http://user@metrics.example.com"},
+        {"daily_brief_notices": [{}] * 9},
     ],
 )
 def test_validate_refuses_what_cannot_be_honoured(tmp_path, over):

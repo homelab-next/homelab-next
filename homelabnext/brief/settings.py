@@ -23,10 +23,16 @@ password is a file, named here, that only its owner may read.
       stale_hours: 2           # no event from anyone for this long before the end is stale
       not_covered:             # written by the operator; shown as theirs
         - "Router logs arrive as plain syslog."
+    notices:                   # optional; lines of "Needs you" from the metrics service
+      url: http://metrics.example.com      # http or https, no login
+      items:                   # at most 8
+        - {name: late-backups, query: 'backup_late == 1', label: job, text: Backups late}
 """
 
 from __future__ import annotations
 
+import re
+import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,9 +40,18 @@ from typing import Any
 
 from homelabnext._cliargs import load_doc
 
-__all__ = ["BlindConfig", "BriefSettings", "FiredConfig", "SettingsError", "load_settings"]
+__all__ = [
+    "BlindConfig",
+    "BriefSettings",
+    "FiredConfig",
+    "Notice",
+    "NoticeConfig",
+    "SettingsError",
+    "load_settings",
+]
 
 MAX_NOT_COVERED = 10
+MAX_NOTICES = 8
 
 
 class SettingsError(ValueError):
@@ -61,12 +76,27 @@ class BlindConfig:
 
 
 @dataclass(frozen=True)
+class Notice:
+    name: str
+    query: str
+    label: str
+    text: str
+
+
+@dataclass(frozen=True)
+class NoticeConfig:
+    url: str = ""
+    items: tuple[Notice, ...] = ()
+
+
+@dataclass(frozen=True)
 class BriefSettings:
     lake: Mapping[str, Any]
     state_dir: Path
     window_end_hour: int = 12
     fired: FiredConfig = field(default_factory=FiredConfig)
     blind: BlindConfig = field(default_factory=BlindConfig)
+    notices: NoticeConfig = field(default_factory=NoticeConfig)
 
     @property
     def briefs_dir(self) -> Path:
@@ -89,9 +119,64 @@ def _int(doc: Mapping[str, Any], key: str, default: int, lo: int, hi: int, name:
     return value
 
 
+def _url(value: Any) -> str:
+    try:
+        parts = urllib.parse.urlsplit(value)
+        ok = (
+            value.isascii()
+            and value.isprintable()
+            and not any(c in value for c in " @?#\\")
+            and parts.scheme in ("http", "https")
+            and bool(parts.hostname)
+            and parts.port != 0  # reading the port also refuses one that is no number
+        )
+    except (AttributeError, TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise SettingsError("notices.url is an http or https address without a login or a query")
+    return value
+
+
+def _line(doc: Mapping[str, Any], key: str, limit: int, name: str) -> str:
+    value = doc.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise SettingsError(f"{name}.{key} is 1 to {limit} characters")
+    return value.strip()
+
+
+def _notices(doc: Any) -> NoticeConfig:
+    top = _section(doc, "notices", {"url", "items"})
+    items = top.get("items", [])
+    if not isinstance(items, list) or len(items) > MAX_NOTICES:
+        raise SettingsError(f"notices.items is a list of at most {MAX_NOTICES}")
+    found = []
+    for i, raw in enumerate(items):
+        where = f"notices.items[{i}]"
+        item = _section(raw, where, {"name", "query", "label", "text"})
+        notice = Notice(
+            name=_line(item, "name", 40, where),
+            query=_line(item, "query", 2000, where),
+            label=_line(item, "label", 100, where),
+            text=_line(item, "text", 120, where),
+        )
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", notice.name):
+            raise SettingsError(f"{where}.name is lower-case letters, digits and hyphens")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", notice.label):
+            raise SettingsError(f"{where}.label is a label name")
+        if not notice.text.isprintable():
+            raise SettingsError(f"{where}.text is one printable line")
+        if notice.name in (n.name for n in found):
+            raise SettingsError(f"{where}.name is used twice")
+        found.append(notice)
+    url = _url(top.get("url")) if found or "url" in top else ""
+    return NoticeConfig(url, tuple(found))
+
+
 def settings_from(doc: Any) -> BriefSettings:
     top = _section(
-        doc, "settings", {"lake", "state_dir", "window_end_hour", "fired", "blind_spots"}
+        doc,
+        "settings",
+        {"lake", "state_dir", "window_end_hour", "fired", "blind_spots", "notices"},
     )
     lake = _section(
         top.get("lake"),
@@ -140,6 +225,7 @@ def settings_from(doc: Any) -> BriefSettings:
             not_covered=tuple(x.strip() for x in lines),
             stale_hours=_int(blind, "stale_hours", 2, 1, 24, "blind_spots"),
         ),
+        notices=_notices(top.get("notices", {})),
     )
 
 

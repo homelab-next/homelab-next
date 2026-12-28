@@ -263,7 +263,9 @@ def blind_section(
     }
 
 
-def needs_you(sections: Mapping[str, Mapping[str, Any]]) -> list[dict[str, str]]:
+def needs_you(
+    sections: Mapping[str, Mapping[str, Any]], notices: Sequence[str] = ()
+) -> list[dict[str, str]]:
     """What a person should look at, from what this brief can see."""
     out: list[dict[str, str]] = []
 
@@ -280,6 +282,7 @@ def needs_you(sections: Mapping[str, Mapping[str, Any]]) -> list[dict[str, str]]
     high = sections["fired"].get("new_high", 0)
     if high:
         add("new-high", count=high)
+    out += [{"kind": "notice", "text": said, "page": ""} for said in notices]
     return out
 
 
@@ -289,6 +292,7 @@ def document(
     generated_at: datetime,
     release: str,
     sections: Mapping[str, Mapping[str, Any]],
+    notices: Sequence[str] = (),
 ) -> dict[str, Any]:
     full = {name: dict(sections.get(name, NO_SOURCE)) for name in words.NAMES}
     return {
@@ -303,6 +307,6 @@ def document(
         "producer": {"name": "hnx brief", "release": release[:64]},
         "tlp": "red",
         "summary": {"text": words.summary(full), "written_by": written_by_code()},
-        "needs_you": needs_you(full),
+        "needs_you": needs_you(full, notices),
         "sections": full,
     }

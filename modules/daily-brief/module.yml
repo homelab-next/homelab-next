@@ -2,7 +2,7 @@
 # The daily brief (docs/brief.md; README.md beside this file): once a day it reads the lake's findings
 # and raw-archive sender names and writes one dated document the status hub can show. It is code in
 # the runtime release (`hnx brief`); this module places the settings, the credential and one timer. It
-# reads the lake only: it sends nothing, publishes no event and pages nobody, and nothing in it deletes
+# reads the lake (and, when a site sets notices, queries its metrics service): it sends nothing, publishes no event and pages nobody, and nothing in it deletes
 # a brief. Off until a site selects it. Every real value is the site's.
 manifest_version: "1.0"
 id: daily-brief

@@ -80,6 +80,15 @@ argument_specs:
         description: The operator's own lines on what is not covered.
         default: []
         elements: str
+      daily_brief_notices_url:
+        type: str
+        description: 'The metrics service the notices are read from, http or https without a login (empty: no notices).'
+        default: ''
+      daily_brief_notices:
+        type: list
+        elements: dict
+        description: 'At most 8 notices of name, query, label and text.'
+        default: []
       daily_brief_reader_group:
         type: str
         description: 'A group that may read the briefs (empty: the service user alone).'

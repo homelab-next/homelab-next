@@ -14,6 +14,8 @@ The command, the document and the reading rules: [docs/brief.md](../../docs/brie
   only, and `secret:daily-brief/reader-password` in the secret store.
 * `daily_brief_private_hosts` for a machine whose alert titles must not be copied (a person's PC).
   Its alert cards still give the time and the host, and say that this setting hides the titles.
+* Optionally `daily_brief_notices_url` and `daily_brief_notices`: lines of "Needs you" from the
+  site's metrics service ([docs/brief.md](../../docs/brief.md#notices)). Empty address: off.
 * Optionally `daily_brief_not_covered` (the operator's lines) and `daily_brief_reader_group` (the
   status hub's group, so it can read the briefs).
   Set it at the first install: briefs written before it is set keep their old group.
