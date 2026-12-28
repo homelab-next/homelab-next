@@ -528,9 +528,12 @@ projects:
 # tools/tests/test_experimental.py) are skipped: `make experimental` runs their gates instead.
 INVARIANTS_OUT := build/invariants/results.json
 EXPERIMENTAL_INVARIANTS := P-08
+# INVARIANTS_JOBS command criteria run side by side: one after another they took as long as all of
+# precheck's other targets together.
+INVARIANTS_JOBS := 4
 .PHONY: invariants
 invariants:
-	$(PY) -m homelabnext.invariants run examples/registers/invariants.yml --fast --no-notify --out $(INVARIANTS_OUT) --skip $(EXPERIMENTAL_INVARIANTS) $(INVARIANTS_ARGS)
+	$(PY) -m homelabnext.invariants run examples/registers/invariants.yml --fast --jobs $(INVARIANTS_JOBS) --no-notify --out $(INVARIANTS_OUT) --skip $(EXPERIMENTAL_INVARIANTS) $(INVARIANTS_ARGS)
 
 # M-16, M-17: every record carries its uid and is named <uid>.md, no key occurs twice; with
 # BASE=<rev> also no record that BASE had may vanish (CI: PR base).  Without paths the tool checks

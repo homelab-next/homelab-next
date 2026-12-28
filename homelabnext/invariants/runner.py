@@ -38,6 +38,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Collection, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from .api import ERROR, FAIL, PASS, SKIP, Context, Registry
@@ -203,6 +204,7 @@ def run_criteria(
     previous: dict | None = None,
     skip: set[str] | None = None,
     not_on_host: Collection[str] = (),
+    jobs: int = 1,
 ) -> dict:
     """Execute runnable criteria and return a results document.
 
@@ -212,6 +214,9 @@ def run_criteria(
     whose criterion is no longer in ``criteria`` is dropped, never carried forward. ``skip``
     names criteria not to execute this run; ``not_on_host`` names criteria a host cannot run,
     which the results say by name (status ``skip``).
+
+    With ``jobs`` above 1 that many commands run side by side (plugins still run here, one after
+    another, beside them); the document is the one a serial run gives, but for the durations.
     """
     registry = registry or Registry()
     clock = clock or (lambda: dt.datetime.now(dt.UTC))
@@ -219,33 +224,50 @@ def run_criteria(
     current = {c["id"] for c in criteria}
     prev = {i: r for i, r in (previous or {}).get("results", {}).items() if i in current}
     results = dict(prev) if only else {}
-    for c in criteria:
+
+    def runs(c: dict) -> bool:
         if (only and c["id"] not in only) or (skip and c["id"] in skip):
-            continue
+            return False
         ev = c.get("evidence")
         if ev not in ("auto", "plugin"):
-            continue
+            return False
         slow = c.get("slow") or (
             registry.get(c.get("plugin", "")) and registry.get(c["plugin"]).slow
         )
-        if fast and slow:
-            continue
+        return not (fast and slow)
+
+    def measure(c: dict) -> tuple[str, str, float]:
         t0 = timer()
         if c["id"] in not_on_host:
             status, text = SKIP, NOT_ON_HOST
-        elif ev == "auto":
+        elif c["evidence"] == "auto":
             status, text = _command_result(c, ctx)
         else:
             status, text = _plugin_result(c, ctx, registry)
-        text = clip_evidence(text)
-        old = prev.get(c["id"], {})
-        same = old.get("status") == status and old.get("evidence") == text
-        results[c["id"]] = {
-            "status": status,
-            "evidence": text,
-            "duration_s": round(timer() - t0, 1),
-            "checked_at": old["checked_at"] if same else now,
+        return status, clip_evidence(text), round(timer() - t0, 1)
+
+    todo = [c for c in criteria if runs(c)]
+    pool = ThreadPoolExecutor(max_workers=max(jobs, 1))
+    try:
+        ahead = {
+            c["id"]: pool.submit(measure, c)
+            for c in todo
+            if jobs > 1 and c["evidence"] == "auto" and c["id"] not in not_on_host
         }
+        # all the rest first: in register order, a command waited for would hold a later plugin back
+        here = {c["id"]: measure(c) for c in todo if c["id"] not in ahead}
+        for c in todo:
+            status, text, took = ahead[c["id"]].result() if c["id"] in ahead else here[c["id"]]
+            old = prev.get(c["id"], {})
+            same = old.get("status") == status and old.get("evidence") == text
+            results[c["id"]] = {
+                "status": status,
+                "evidence": text,
+                "duration_s": took,
+                "checked_at": old["checked_at"] if same else now,
+            }
+    finally:
+        pool.shutdown(cancel_futures=True)  # an interrupt starts none of the commands still queued
     return {"schema": RESULTS_SCHEMA, "last_run": now[:10], "results": results}
 
 
