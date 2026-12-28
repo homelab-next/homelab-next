@@ -284,12 +284,13 @@ def test_server_checks_skip_with_reason(tmp_path, id_):
 
 
 def test_the_pillar_x_checks_registered_here():
-    """X-01..X-08, X-11 and X-12 live in pillar_x; X-09 and X-10 come through the entry-point
+    """X-01..X-08, X-11, X-12 and X-14 live in pillar_x; X-09 and X-10 come through the entry-point
     group."""
     assert sorted(default_registry().checks) == [
         *(f"X-0{i}" for i in range(1, 9)),
         "X-11",
         "X-12",
+        "X-14",
     ]
 
 

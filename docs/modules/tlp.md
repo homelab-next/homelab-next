@@ -1,6 +1,6 @@
 ---
-summary: 'Module manifest reference: TLP labels on module data, model-role ceilings, labelled model requests and the ceilings of agent profiles and MCP servers.'
-summary_of: outline:sha256:d3f95c56a1c68f08
+summary: 'Module manifest reference: TLP labels on data, ceilings of model roles, requests, agent profiles and MCP servers, and where an export may be kept.'
+summary_of: outline:sha256:dd164e5680a1d3d2
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Modules: TLP labels
@@ -130,3 +130,25 @@ server only when the server's `tlp` is at or below the profile's ceiling. A reco
 states no TLP value is read from its `data_tier` (a server: `clear` for `cloud-allowed`, `red` for
 `local-only`; a profile: it receives what its tier already let it receive and sends to a model at
 `clear` only when `cloud-allowed`), and the catalog check and the policy say so in a note.
+
+## Where an export may be kept
+
+`export_destinations` lists directories on the machine that runs `hnx modules replace` and
+`remove`, each with the most restrictive TLP label an export kept there may carry:
+
+```yaml
+export_destinations:
+  - {path: /srv/exports, ceiling: red, why: the encrypted export volume}
+```
+
+- The commands read the list from the site **as committed on the base**, so merge it first.
+- A tree or file under no listed directory is refused: a place with no declared ceiling holds no
+  export (ADR-0033). Links are resolved first; under two entries the lower ceiling counts.
+- An export's label is its dataset's `tlp` in the module manifest, `red` when it declares none.
+  After a switch, TO's own datasets count too (the strictest wins). Labels inside the files are
+  not read.
+- The plan names each export's label and the directories that may hold it. With none, the first
+  step refuses before anything is installed or exported, and a switch or merge rollback before
+  writes are stopped.
+- The path check is made when the command is handed the copy. It cannot stop a copy being made, and it
+  does not judge where a role's `export` hook writes on the module's own host.

@@ -40,6 +40,9 @@ over 5 GiB (one PUT), over 100,000 files or 64 GiB in all, a key over 1024 bytes
 a bucket name this adapter could not write back (metadata names: ``a-z 0-9 _ . -``).  A store in use is not frozen: what changes during an export may or may not
 be in it.  An import is not atomic: one a server error stops is finished by running it again.
 
+An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only ``red`` lets one through.
+
 Garage specifics the lab relies on: the region is the server's ``s3_region`` (``LAB_S3_REGION``),
 and the key must hold the ``createBucket`` permission for the suite's ``create_bucket`` calls
 (``compose/lab-in-a-box/fakes/lab_init.py`` grants it).  Logical bucket names get a per-run prefix
@@ -125,6 +128,7 @@ class S3ObjectStore:
         disposable: bool = False,
         allow_removal: bool = False,
         allow_empty_export: bool = False,
+        export_ceiling: str | None = None,
     ):
         parts = urllib.parse.urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -142,7 +146,7 @@ class S3ObjectStore:
         self._timeout = timeout
         self._clock = clock or (lambda: datetime.now(UTC))
         self.max_bytes = max_bytes
-        guards(self, disposable, allow_removal, allow_empty_export)
+        guards(self, disposable, allow_removal, allow_empty_export, export_ceiling)
         self._portable = portable is True
         if self._portable:
             self.features = (*type(self).features, "portable")
@@ -612,6 +616,7 @@ def make_object_store(
     disposable: bool = False,
     allow_removal: bool = False,
     allow_empty_export: bool = False,
+    export_ceiling: str | None = None,
 ) -> S3ObjectStore:
     """Target-file factory: endpoint from the resolver, credentials and region from the env.
     ``portable`` adds export and import; ``disposable`` says an import may wipe what the store
@@ -633,4 +638,5 @@ def make_object_store(
         disposable=disposable,
         allow_removal=allow_removal,
         allow_empty_export=allow_empty_export,
+        export_ceiling=export_ceiling,
     )

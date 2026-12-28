@@ -52,6 +52,9 @@ written again, keeping the target's own ``custom_metadata``, ``max_versions``, `
 and ``delete_version_after`` for it (the last also sets a deletion time on the new versions).  An
 export that finds no secret is refused unless ``allow_empty_export`` is set.
 
+An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only ``red`` lets one through.
+
 Before the first change the token's rights are asked for (``sys/capabilities-self``): create and
 update on ``<mount>/data/<path>``, read and delete on ``<mount>/metadata/<path>`` (create and
 update where settings are kept), update on ``<mount>/destroy/<path>`` where there is a gap; and
@@ -195,6 +198,7 @@ class OpenBaoStore:
         disposable: bool = False,
         allow_removal: bool = False,
         allow_empty_export: bool = False,
+        export_ceiling: str | None = None,
         sealer: Any = None,
         identity_file: str | None = None,
     ):
@@ -211,7 +215,7 @@ class OpenBaoStore:
         self._clock, self._sleep = clock, sleep
         self.policy = "hnx-lease-" + self.namespace.replace("/", "-")
         self._policy_ready = False
-        guards(self, disposable, allow_removal, allow_empty_export)
+        guards(self, disposable, allow_removal, allow_empty_export, export_ceiling)
         self._portable = portable is True
         if self._portable:
             self.features = frozenset({"portable"})
@@ -718,6 +722,7 @@ def make(
     disposable: bool = False,
     allow_removal: bool = False,
     allow_empty_export: bool = False,
+    export_ceiling: str | None = None,
     identity_file: str | None = None,
 ) -> OpenBaoStore:
     """A store on the ``secrets`` endpoint.  ``scratch`` gives each subject its own namespace,
@@ -745,5 +750,6 @@ def make(
         disposable=disposable,
         allow_removal=allow_removal,
         allow_empty_export=allow_empty_export,
+        export_ceiling=export_ceiling,
         identity_file=identity_file,
     )

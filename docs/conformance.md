@@ -119,12 +119,20 @@ def _(store):  # the subject: any implementation of the Protocol
   `bucket_prefix` (`""` for every bucket the key may list), OpenBao `scratch: false` and
   `namespace`, DNS `zone`.  A per-run prefix or a scratch namespace without `disposable` is
   refused.  **An import removes what the export does not hold** (every other bucket under the
-  prefix, so all of them when `bucket_prefix` is empty).  Two settings guard a mistyped name, the
+  prefix, so all of them when `bucket_prefix` is empty).  An export needs `export_ceiling: red`
+  (below).  Two settings guard a mistyped name, the
   same in all three: an export that found nothing is refused without `allow_empty_export: true`,
   and on a store that is not `disposable` an import that would remove anything is refused before
   the first write, with the number and the first names, without `allow_removal: true`.  The importing OpenBao store needs `identity_file` (its `age` key).  What each leaves
   behind and refuses is in its module text, on the capability's page.  None has been run against
   a real server.
+* **An export goes only to a place that may hold it** (ADR-0040 decision 6, ADR-0033).  These
+  three adapters refuse `export` before they read anything unless the target's `config` sets
+  `export_ceiling`.  Their contracts show no TLP labels, so an export is `red`, a sealed one too,
+  and only `export_ceiling: red` lets one through.  The setting says what the place you pass as
+  the destination may hold; the adapter cannot check that.  The fakes do not check it.  Checklist
+  X-14 (`homelabnext.conform.portability`) reports each stateful slot as there, waived
+  (`tools/slot_exports.yml`), broken or missing.
 * **A manifest is not a signature.**  It and an export's index catch damage (a file cut, changed
   or missing), not a person who rewrites both.
 * Each suite has 6 to 24 checks, at least six of them `must`: one check per clause of the

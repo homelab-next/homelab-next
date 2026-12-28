@@ -39,6 +39,7 @@ def servers():
 
 def _zone(srv, **kw):
     kw.setdefault("portable", True)
+    kw.setdefault("export_ceiling", "red")  # a contract shows no labels: exports are red
     return ApiZone(srv.url, user="admin", password=lambda: PASSWORD, **kw)
 
 
@@ -235,3 +236,11 @@ def test_a_zone_with_a_txt_record_of_several_strings_is_not_imported_into(server
     with pytest.raises(ImportRefused, match=r"several strings.*enter it again as one string"):
         z.import_(*_written(tmp_path, f"{HOST}. 60 IN A {A}"))
     assert json.dumps(srv.zones) == before
+
+
+def test_an_export_to_a_destination_with_no_declared_ceiling_reads_nothing(servers, tmp_path):
+    srv = servers()
+    z = _zone(srv, export_ceiling=None)
+    z._all = lambda: pytest.fail("the zone was read")
+    with pytest.raises(ValueError, match="no TLP ceiling is declared"):
+        _exported(z, tmp_path)

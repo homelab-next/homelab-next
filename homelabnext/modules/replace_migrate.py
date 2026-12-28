@@ -19,7 +19,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-from homelabnext.modules import apply, remove, replace_shadow
+from homelabnext import tlp
+from homelabnext.modules import apply, remove, replace_shadow, rules
 from homelabnext.modules import importcheck as ic
 from homelabnext.modules.remove_lists import Stop
 from homelabnext.modules.replace import (
@@ -73,6 +74,38 @@ def _given(pairs: list[str], flag: str, keys: set[str]) -> dict[str, Path]:
             raise ValueError(f"{flag} {x}: not MODULE.DATASET=DIR of a dataset that moves")
         out[key] = Path(path).resolve()
     return out
+
+
+def label_of(r: Replacement, key: str, *, to_wrote: bool = False) -> tlp.Label:
+    """The TLP label of the tree of ``key``: its dataset's declaration as committed, ``red`` when
+    it declares none.  A tree that holds what TO wrote after a switch (``to_wrote``) takes the
+    strictest of that and TO's own datasets, ``red`` when TO declares none.  A file's own label
+    is not read: an item stricter than its dataset's declaration is not seen."""
+    mid, _, name = key.partition("@")[0].partition(".")
+    held = r.trusted_manifest(mid)[1].get("data", [])
+    labels = [rules.dataset_label(d)[0] for d in held if d["id"] == name]
+    if to_wrote:
+        theirs = r.trusted_manifest(r.to)[1].get("data", [])
+        labels += [rules.dataset_label(d)[0] for d in theirs] or [tlp.Label.RED]
+    return tlp.strictest(labels)
+
+
+#: how an operator of ``hnx modules replace`` declares a destination that is missing
+DECLARE = "List such a directory there, merge that, and run again with the new --base"
+
+
+def labels_of(
+    r: Replacement, items: list[tuple[str, str, str]], *, to_wrote: bool = False
+) -> dict[str, tlp.Label]:
+    return {key: label_of(r, key, to_wrote=to_wrote) for key, _, _ in items}
+
+
+def may_hold(r: Replacement, flag: str, trees: dict[str, str], *, to_wrote: bool = False) -> None:
+    """Judge every tree a step is about to take against where it lies (ADR-0040 decision 6)."""
+    destinations = r.destinations() if trees else []
+    for key, path in sorted(trees.items()):
+        label = label_of(r, key, to_wrote=to_wrote)
+        remove.may_hold(destinations, f"{flag} {key}", Path(path), label, DECLARE)
 
 
 def _manifest(path: Path, slot: str, fmt: str) -> Doc:
@@ -177,6 +210,10 @@ def decide(r: Replacement, args: argparse.Namespace, files: Files) -> None:
     _start_empty(args, files)
     if stuck and "start_empty" not in files.doc:
         raise Stop(stuck_text(r, stuck), left_behind(r))
+    if "start_empty" not in files.doc:
+        wanted = labels_of(r, items)
+        said = "nothing was installed or exported"
+        remove.need_destinations(r.destinations() if wanted else [], wanted, DECLARE, said)
 
 
 def migrate(
@@ -213,6 +250,7 @@ def migrate(
                 f"{_again(r, files, items)}"
             )
         exports[key] = str(path)
+    may_hold(r, "--export", exports)
     files.state["exports"] = exports
     files.save()
     if missing := sorted(keys - set(exports)):
@@ -238,6 +276,7 @@ def migrate(
     _run_hooks(r, args, files, run, "reexport", items, r.to, "export", "export", {})
     again = dict(files.state.get("reexports", {}))
     again.update({k: str(p) for k, p in _given(args.reexport, "--reexport", keys).items()})
+    may_hold(r, "--reexport", again)
     for key, path in again.items():
         _not_the_export(key, Path(path), list(exports.values()), since)
     files.state["reexports"] = again

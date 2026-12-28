@@ -56,6 +56,7 @@ class Removal:
     others_secrets: set[str] = field(default_factory=set)  # of the modules selected now
     others_tables: set[str] = field(default_factory=set)
     successors: set[str] = field(default_factory=set)  # the instance names the site serves now
+    destinations: list[Doc] = field(default_factory=list)  # export_destinations at the base
 
     @property
     def gone(self) -> set[str]:

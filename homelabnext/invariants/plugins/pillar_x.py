@@ -14,6 +14,8 @@
     X-11  product names only in their provider modules   (runs tools/product_name_lint.py)
     X-12  no non-primary registry row past its ``until``  (``hnx registry standing --overdue``
                                                          over each registry in the tree)
+    X-14  each stateful slot's export and import is there  (``homelabnext.conform.portability``)
+          or waived with a reason
 
 X-09 (customizations) and X-10 (conformance has-a-passing-test) are registered through the
 ``homelabnext.invariants.checks`` entry-point group from
@@ -47,7 +49,7 @@ from homelabnext._yaml import safe_load as _yaml_safe_load
 
 from ..api import ERROR, FAIL, PASS, SKIP, Check, CheckResult, Context, Registry
 
-__all__ = ["SERVER_ONLY", "register", "x01", "x03", "x04", "x05", "x06", "x11", "x12"]
+__all__ = ["SERVER_ONLY", "register", "x01", "x03", "x04", "x05", "x06", "x11", "x12", "x14"]
 
 SERVER_ONLY = {
     "X-02": "registry rows vs live listeners needs the running platform",
@@ -443,6 +445,33 @@ def x06(ctx: Context) -> CheckResult:
     return CheckResult(PASS, f"{len(files)} spec files use logical detection ids only")
 
 
+def x14(ctx: Context) -> CheckResult:
+    """ADR-0040 decision 6: one line per stateful slot.  The suites run in another process, so
+    that they are the ones of ``ctx.root``."""
+    from homelabnext.conform import portability
+
+    if not (ctx.root / portability.SLOTS).is_file():
+        return CheckResult(SKIP, f"{portability.SLOTS} not present in this tree")
+    if not (ctx.root / "conformance" / "suites").is_dir():
+        return CheckResult(SKIP, "no conformance/suites in this tree")
+    argv = [sys.executable, "-m", "homelabnext.conform.portability", str(ctx.root)]
+    rc, out = ctx.run(argv, 600)
+    try:
+        found = json.loads(out.strip().splitlines()[-1])
+        by_state: dict[str, list[str]] = {}
+        for slot, row in found.items():
+            why = f" ({row['why']})" if row["state"] == "broken" else ""
+            by_state.setdefault(row["state"], []).append(slot + why)
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+        by_state = {}
+    if rc != 0 or not by_state:
+        return CheckResult(ERROR, f"[exit {rc}] the slots could not be judged: {out[-300:]}")
+    states = ("missing", "broken", "there", "waived")
+    said = "; ".join(f"{k}: {', '.join(by_state[k])}" for k in states if k in by_state)
+    bad = "missing" in by_state or "broken" in by_state
+    return CheckResult(FAIL if bad else PASS, said[:1500])
+
+
 def _server(id_):
     def fn(ctx: Context) -> CheckResult:
         return CheckResult(SKIP, f"SERVER: {SERVER_ONLY[id_]}")
@@ -460,5 +489,6 @@ def register(reg: Registry) -> None:
         Check("X-11", "product names only in their provider modules, site config and prose", x11)
     )
     reg.register(Check("X-12", "no non-primary registry row is past its until", x12))
+    reg.register(Check("X-14", "every stateful slot's export and import is there or waived", x14))
     for id_ in SERVER_ONLY:
         reg.register(Check(id_, SERVER_ONLY[id_], _server(id_)))

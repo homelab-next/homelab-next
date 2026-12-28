@@ -35,6 +35,7 @@ def server():
 
 def _store(server, namespace="a", **kw):
     kw.setdefault("portable", True)
+    kw.setdefault("export_ceiling", "red")  # a contract shows no labels: exports are red
     kw.setdefault("allow_removal", False)
     kw.setdefault("sealer", ToySealer())
     return bao.OpenBaoStore(server.url, lambda: server.root, namespace=namespace, **kw)
@@ -543,3 +544,13 @@ def test_nothing_is_removed_before_everything_is_written(server, tmp_path):
     with pytest.raises(bao.OpenBaoError):
         b.import_(*export)
     assert b.get("gone").data == {"k": "stays for now"}
+
+
+def test_a_sealed_export_is_still_held_to_the_destinations_ceiling(server, tmp_path):
+    store = _store(server, export_ceiling="amber")
+    _seed(store)
+    store.list = lambda *a: pytest.fail("the store was read")
+    with pytest.raises(
+        ValueError, match="the export is red and the destination's ceiling is amber"
+    ):
+        _exported(store, store, tmp_path)

@@ -366,7 +366,7 @@ Each is a deliberately broken fake (`hnx conform run secrets --target broken:<mu
 The `secrets` contract on OpenBao (pinned: openbao 2.7, dev mode in the lab), stdlib HTTP.
 
 - Target file: [`compose/lab-in-a-box/targets/secrets.yml`](../../compose/lab-in-a-box/targets/secrets.yml) (target `lab-secrets`)
-- Factory: `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets', portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, identity_file: str | None=None) -> OpenBaoStore`
+- Factory: `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets', portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None, identity_file: str | None=None) -> OpenBaoStore`
 - Config in the target: `{token_env: LAB_SECRETS_DEV_TOKEN, mount: secret}`
 
 **Product limits recorded by the adapter:**
@@ -430,6 +430,9 @@ written again, keeping the target's own `custom_metadata`, `max_versions`, `cas_
 and `delete_version_after` for it (the last also sets a deletion time on the new versions).  An
 export that finds no secret is refused unless `allow_empty_export` is set.
 
+An export also needs `export_ceiling`, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only `red` lets one through.
+
 Before the first change the token's rights are asked for (`sys/capabilities-self`): create and
 update on `<mount>/data/<path>`, read and delete on `<mount>/metadata/<path>` (create and
 update where settings are kept), update on `<mount>/destroy/<path>` where there is a gap; and
@@ -484,7 +487,7 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
    def make(**config) -> SecretStore: ...
    ```
 
-   The factory this repository ships: `homelabnext.conform.adapters.openbao:make` is `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets', portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, identity_file: str | None=None) -> OpenBaoStore`.
+   The factory this repository ships: `homelabnext.conform.adapters.openbao:make` is `make(*, token_env: str='LAB_SECRETS_DEV_TOKEN', mount: str='secret', namespace: str | None=None, scratch: bool=True, ensure_mount: bool=True, timeout: float=10.0, allow_plaintext: bool=False, capability: str='secrets', portable: bool=False, disposable: bool=False, allow_removal: bool=False, allow_empty_export: bool=False, export_ceiling: str | None=None, identity_file: str | None=None) -> OpenBaoStore`.
 
 3. **Describe the target** (YAML; `features` lists only what the product really offers; `waive:` takes SHOULD check ids with a reason, never a MUST):
 
@@ -498,7 +501,7 @@ Depended on by: [object-store](../systems/object-store.md) ([[systems/object-sto
        - portable
    ```
 
-   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved.
+   The `portable` checks import, which replaces all a store holds: give them a throwaway store of their own, never one in use. The factory is called again for a second, empty one. Your adapter sets `disposable = True` from a setting of the target, never by default; without it, or when the store already shows something, these checks write nothing and fail as not proved. The product adapters also refuse to export without `export_ceiling: red` in the target.
 
 4. **Prove it:**
 
