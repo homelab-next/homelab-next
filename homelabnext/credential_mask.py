@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -34,6 +35,23 @@ class _Pattern:
     id: str
     regex: re.Pattern[str]
     group: str | int
+    #: ``(end, regex)``: behind the last match of ``end``, ``regex`` matches what the pattern does
+    unclosed: tuple[re.Pattern[str], re.Pattern[str]] | None = None
+
+    def matches(self, s: str) -> Iterator[re.Match[str]]:
+        """``regex.finditer(s)``, in time that grows with the text's length for a block too: with no
+        end behind it, ``regex`` would search the whole rest of the text from every opening."""
+        if self.unclosed is None:
+            yield from self.regex.finditer(s)
+            return
+        end, short = self.unclosed
+        last = max((m.start() for m in end.finditer(s)), default=-1)
+        pos = 0
+        while m := short.search(s, pos):
+            if m.start() < last:
+                m = self.regex.match(s, m.start()) or m
+            yield m
+            pos = m.end()
 
 
 class Masker:
@@ -63,6 +81,9 @@ class Masker:
                 p["id"],
                 re.compile(p["regex"].replace("{key}", _KEY_PREFIX + names)),
                 p.get("group", 0),
+                (re.compile(p["unclosed"]["end"]), re.compile(p["unclosed"]["regex"]))
+                if "unclosed" in p
+                else None,
             )
             for p in doc["patterns"]
         )
@@ -84,7 +105,7 @@ class Masker:
         for p in self._patterns:
             out: list[str] = []
             last = 0
-            for m in p.regex.finditer(s):
+            for m in p.matches(s):
                 lo, hi = m.span(p.group)
                 if lo < 0 or self._leave_alone(s[lo:hi]) or self._keep_match(m.group(0)):
                     continue
