@@ -1,0 +1,32 @@
+{
+ "schema": "homelabnext.fleet_record/1",
+ "as_of": "2027-01-10T09:00:00Z",
+ "read_at": {
+  "board": "2027-01-10T09:00:00Z"
+ },
+ "window_days": 7,
+ "in_flight": {
+  "rows": [],
+  "not_measured": {}
+ },
+ "blocked": {
+  "rows": [],
+  "not_measured": {}
+ },
+ "ready": {
+  "rows": [],
+  "not_measured": {}
+ },
+ "handed_over": {
+  "rows": [],
+  "not_measured": {}
+ },
+ "closed": {
+  "rows": [],
+  "not_measured": {}
+ },
+ "runs": {
+  "rows": [],
+  "not_measured": {}
+ }
+}

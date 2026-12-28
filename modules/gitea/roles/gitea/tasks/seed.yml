@@ -100,6 +100,34 @@
       discover_url: "{{ gitea_oidc_issuer_url | regex_replace('/\\Z', '') }}/.well-known/openid-configuration"
   when: gitea_oidc_enabled | bool
 
+# The command below is its own process: the running service keeps the source it read at its start, so
+# sign-in fails with the old secret until a restart. The mark says that the restart is still to be
+# done, so that a run that stopped in between is caught up by the next one.
+- name: Say whether the OpenID Connect source is to be written
+  ansible.builtin.set_fact:
+    gitea_oidc_write: >-
+      {{ gitea_oidc_enabled | bool and (gitea_oidc_id == '' or not (gitea_facts.oidc_current | default(false))) }}
+
+- name: Look for the mark of a restart that is still to be done
+  ansible.builtin.stat:
+    path: "{{ gitea_dir }}/oidc-restart.pending"
+  register: gitea_oidc_pending
+
+- name: Say that a real run would write the source and restart the service
+  ansible.builtin.debug:
+    msg: >-
+      forge: would {{ 'write the OpenID Connect source ' ~ gitea_oidc_name ~ ' and ' if gitea_oidc_write | bool else '' }}restart
+      the service
+  when: ansible_check_mode and (gitea_oidc_write | bool or gitea_oidc_pending.stat.exists)
+
+- name: Mark that the service has to be restarted
+  ansible.builtin.copy:
+    dest: "{{ gitea_dir }}/oidc-restart.pending"
+    content: ""
+    mode: "0600"
+  changed_when: false
+  when: gitea_oidc_write | bool and not ansible_check_mode
+
 # KNOWN EXPOSURE: `gitea admin auth add-oauth|update-oauth` takes the client secret only as `--secret`
 # (no file, standard input or environment form, and the API has no call for authentication sources),
 # so for the moment this command runs, a local account can read it in the process list. It therefore
@@ -131,4 +159,16 @@
     expand_argument_vars: false
   changed_when: true
   no_log: true
-  when: gitea_oidc_enabled | bool and (gitea_oidc_id == '' or not (gitea_facts.oidc_current | default(false)))
+  when: gitea_oidc_write | bool and not ansible_check_mode
+
+- name: Restart the service to read the OpenID Connect source
+  when: not ansible_check_mode and (gitea_oidc_write | bool or gitea_oidc_pending.stat.exists)
+  block:
+    - name: Restart and wait
+      ansible.builtin.include_tasks: restart.yml
+
+    - name: Remove the mark of the restart
+      ansible.builtin.file:
+        path: "{{ gitea_dir }}/oidc-restart.pending"
+        state: absent
+      changed_when: false

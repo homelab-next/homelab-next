@@ -67,6 +67,9 @@
     last_run_group: "{{ trivy_last_run_group }}"
     last_run_writer: "{{ trivy_last_run_writer }}"
 
+- name: Write or remove the weekly scan of pinned images no container runs
+  ansible.builtin.include_tasks: pinned.yml
+
 - name: Write the service and timer units
   ansible.builtin.template:
     src: "scan.{{ item }}.j2"

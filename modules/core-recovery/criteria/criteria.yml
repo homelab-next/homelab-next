@@ -2,9 +2,10 @@
 # Criteria of the core-recovery module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0042
 # decision 4: F-10, F-14 and X-07 of the checklist; decision 10: end of life). Exit 0 is a pass, 1 a
 # fail, 100 could not measure. They run from a homelabnext checkout; the role core_recovery installs
-# all but the last on the backup host, where the drill records are. The last reads the pins of a source tree, so it
-# runs from a checkout only (weekly, the workflow end-of-life) and a host unit records it as not run (its script says
-# source_tree). Anywhere else is "could not measure", never a pass.
+# all but the last on the backup host, where the drill records are. The last reads the image pins: of the tree in
+# a checkout (weekly, the workflow end-of-life); on a host of the criterion units, the pins `hnx invariants units`
+# read from the tree at deploy time (data/pins.json). Anywhere else is "could not measure", never a pass.
+
 criteria:
   - id: core-recovery/restores-proven
     cadence: "*-*-* 14:23:00 UTC"
@@ -55,7 +56,7 @@ criteria:
     expected: >-
       exit 0; lines ending soon, just replaced or accepted are named as warnings, newer releases as
       information. A pin-freshness report that is missing, unreadable or older than 14 days is
-      "could not measure"
+      "could not measure", and so are, on a host, pins read more than 35 days ago
     positive_control: {fixture: tests/recovery/fixtures/end-of-life}
     remediation: >-
       Past its end: dump from the old line, restore into a supported one as a service drill,

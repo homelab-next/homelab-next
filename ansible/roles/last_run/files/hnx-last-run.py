@@ -68,6 +68,7 @@
 #     - timer:suricata/hnx-suricata-rules
 #     - timer:thermal_guard/hnx-thermal-guard
 #     - timer:trino/lake-maintenance
+#     - timer:trivy/pinned-images
 #     - timer:trivy/scan
 #     - timer:vector/hnx-vector-liveness
 #     - timer:velociraptor_server/cycle

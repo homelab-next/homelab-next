@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: Apache-2.0 -#}
+# Managed by homelabnext (role trivy, control package-scan); local changes are overwritten.
+[Unit]
+Description=homelabnext Trivy scan of pinned images no container runs (control package-scan)
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/local/libexec/homelabnext/hnx-last-run start --dir {{ trivy_last_run_dir }} --group {{ trivy_last_run_group }} --job timer:trivy/pinned-images --unit %n --calendar "{{ trivy_pinned_schedule }}" --delay 900
+# image layers are unpacked under TMPDIR: disk, not the memory-backed /tmp (as the nightly scan)
+Environment=TMPDIR=/var/tmp
+ExecStart=/usr/local/libexec/homelabnext/trivy-scan-pinned
+# the script bounds the whole run itself (trivy_pinned_max_minutes)
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=idle
+{% if trivy_intake_url != '' %}
+# the reports to the vulnerability-intake receiver under a host name of their own, never this machine's
+ExecStartPost=-{{ trivy_intake_script }} --config {{ trivy_intake_config }} --state {{ trivy_pinned_state_dir }} --host {{ trivy_pinned_host }} --images-only
+{% endif %}
+# an image that could not be read fails the job, after the others were sent
+ExecStartPost=/usr/bin/grep -qx 0 {{ trivy_pinned_state_dir }}/last-run
+ExecStopPost=-/usr/local/libexec/homelabnext/hnx-last-run finish --dir {{ trivy_last_run_dir }} --group {{ trivy_last_run_group }} --job timer:trivy/pinned-images --unit %n --calendar "{{ trivy_pinned_schedule }}" --delay 900
