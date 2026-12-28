@@ -176,6 +176,49 @@ def test_id3_text_frames_are_scanned(tmp_path):
     assert verdict(tmp_path / "ok", {"a.mp3": build_mp3(title="Weekly briefing")}).ok
 
 
+SOUND_HEAD = b"\xff\xfb\x90\x00"  # MPEG 1 Layer III, 128 kbit/s, 44100 Hz: a frame of 417 bytes
+
+
+def sound(*bodies: bytes) -> bytes:
+    """A tag and whole sound frames, each holding one of the bodies."""
+    frames = b"".join(SOUND_HEAD + b.ljust(413, b"\x00") for b in bodies)
+    return build_mp3()[:-4] + frames
+
+
+def test_a_short_name_that_sound_happens_to_spell_is_not_a_hit(tmp_path):
+    chance = b"\x01\x02;k" + b"secrethost" + b"~!\x07"  # 14 printable bytes between others
+    v = verdict(tmp_path, {"a.mp3": sound(b"", chance, b"U" * 200)})
+    assert v.ok, rules(v)
+    # the same bytes where no sound is: after the frames, in a frame that is cut short, over the border
+    border = sound(b"\x00" * 407 + b"secret") + b"host"
+    for n, data in enumerate((sound(b"") + chance, sound(b"", chance)[:-1], border)):
+        assert "deny-list" in rules(verdict(tmp_path / str(n), {"a.mp3": data})), n
+
+
+def test_a_sentence_inside_the_sound_is_still_found(tmp_path):
+    for n, text in enumerate((b"the secrethost is down", "secrethost".encode("utf-16-le"))):
+        v = verdict(tmp_path / str(n), {"a.mp3": sound(b"", b"\x01" + text + b"\x01")})
+        assert "deny-list" in rules(v), text
+
+
+def test_the_row_of_sound_frames_is_walked_by_their_own_lengths():
+    from homelabnext.publishing import media
+
+    heads = {  # header -> length: MPEG 1, 2 and 2.5, with and without the padding byte
+        b"\xff\xfb\x90\x00": 417,
+        b"\xff\xfb\x92\x00": 418,
+        b"\xff\xf3\x84\x00": 192,
+        b"\xff\xe3\x48\x00": 288,
+    }
+    for head, length in heads.items():
+        assert media._frame_length(head) == length, head
+        row = (head.ljust(length, b"\x00")) * 3
+        assert media._mp3_sound(row + b"rest") == (0, 3 * length)
+    # reserved version, Layer II, free and forbidden bit rate, reserved sample rate, no sync, too short
+    for head in ("ffeb9000", "fffd9000", "fffb0000", "fffbf000", "fffb9c00", "fefb9000", "fffb90"):
+        assert media._frame_length(bytes.fromhex(head)) == 0, head
+
+
 def test_an_unparsable_id3_tag_is_refused(tmp_path):
     bad = b"ID3\x03\x00\x00\x7f\x7f\x7f\x7f" + b"x" * 20
     assert "media-invalid" in rules(verdict(tmp_path, {"a.mp3": bad}))

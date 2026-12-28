@@ -4,7 +4,8 @@
 A suffix proves nothing: a text payload can be named ``.mp3``.  :func:`sniff` checks the magic
 bytes of each accepted media type, and :func:`metadata_texts` returns every text the file holds
 outside its sample data (ID3 frames, PNG text chunks, JPEG comment and APPn segments, and every
-printable run of the formats that are not parsed), so the gate can scan it like any other text.  A
+printable run of the formats that are not parsed), so the gate can scan it like any other text.
+Inside the sound frames of an MP3 only a long run is text: compressed sound is full of short ones.  A
 file that does not parse is refused (:class:`MediaError`), never skipped.  Standard library only.
 """
 
@@ -17,6 +18,9 @@ from pathlib import Path
 
 MAX_MEDIA_BYTES = 256 * 1024 * 1024
 _RUN = re.compile(rb"[\x20-\x7e\t\r\n]{6,}")
+# compressed sound is printable by chance: megabytes of it hold thousands of runs of 6, and so, now
+# and then, a short name of the deny-list.  A run this long does not come about by chance.
+_SOUND_RUN = 20
 _RUN16LE = re.compile(rb"(?:[\x20-\x7e]\x00){6,}")
 _RUN16BE = re.compile(rb"(?:\x00[\x20-\x7e]){6,}")
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -42,9 +46,14 @@ class MediaError(ValueError):
     pass
 
 
-def printable_text(data: bytes) -> str:
-    """Every printable run of 6 bytes or more (ASCII, UTF-16 either way), one per line."""
-    out = [m.group().decode("ascii") for m in _RUN.finditer(data)]
+def printable_text(data: bytes, sound: tuple[int, int] = (0, 0)) -> str:
+    """Every printable run of 6 bytes or more (ASCII, UTF-16 either way), one per line.  An ASCII
+    run that lies wholly inside ``sound`` (start, end) is left out if it is short."""
+    out = [
+        m.group().decode("ascii")
+        for m in _RUN.finditer(data)
+        if m.end() - m.start() >= _SOUND_RUN or m.start() < sound[0] or m.end() > sound[1]
+    ]
     out += [m.group().decode("utf-16-le") for m in _RUN16LE.finditer(data)]
     out += [m.group().decode("utf-16-be") for m in _RUN16BE.finditer(data)]
     return "\n".join(out)
@@ -184,6 +193,38 @@ def _mp3(data: bytes) -> list[str]:
     return texts
 
 
+# bit rates (kbit/s) and sample rates (Hz) of MPEG Layer III by the header's version bits
+_L3_RATES = {
+    3: (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),
+    2: (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+    0: (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160),
+}
+_L3_HZ = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+
+
+def _frame_length(head: bytes) -> int:
+    """The length of the MPEG Layer III frame that starts with these 4 bytes; 0 if none does."""
+    if len(head) < 4 or head[0] != 0xFF or head[1] & 0xE0 != 0xE0:
+        return 0
+    version, layer = (head[1] >> 3) & 3, (head[1] >> 1) & 3
+    rate, hz = head[2] >> 4, (head[2] >> 2) & 3
+    if version == 1 or layer != 1 or rate in (0, 15) or hz == 3:
+        return 0
+    per_frame = 144 if version == 3 else 72
+    bits = _L3_RATES[version][rate - 1] * 1000
+    return per_frame * bits // _L3_HZ[version][hz] + ((head[2] >> 1) & 1)
+
+
+def _mp3_sound(data: bytes) -> tuple[int, int]:
+    """Start and end of the unbroken row of whole sound frames after the tag.  What stands before
+    or after it, or where the row breaks, is not sound and is scanned like any other bytes."""
+    start = 10 + _syncsafe(data[6:10]) if data.startswith(b"ID3") else 0
+    pos = start
+    while (length := _frame_length(data[pos : pos + 4])) and pos + length <= len(data):
+        pos += length
+    return start, pos
+
+
 def _png(data: bytes) -> list[str]:
     texts: list[str] = []
     pos, seen_end = 8, False
@@ -288,8 +329,9 @@ def metadata_texts(suffix: str, path: Path) -> list[str]:
 
 def metadata_texts_of(suffix: str, data: bytes) -> list[str]:
     """Every text in the file: the structured metadata, and every printable run of the WHOLE file
-    (a payload placed anywhere is found).  Data hidden inside compressed sample or pixel data is
-    out of scope; so is any format not accepted at all (GIF, WebP, fonts are refused outright)."""
+    (a payload placed anywhere is found; in an MP3's sound frames from 20 characters on).  Data
+    hidden inside compressed sample or pixel data is out of scope; so is any format not accepted at
+    all (GIF, WebP, fonts are refused outright)."""
     if not sniff(suffix, data):
         raise MediaError("content that is not the type its suffix says")
     if suffix == ".ico" and PNG_SIG in data:
@@ -305,5 +347,5 @@ def metadata_texts_of(suffix: str, data: bytes) -> list[str]:
             texts = []
     except (struct.error, IndexError) as exc:
         raise MediaError("a structure that does not parse") from exc
-    texts.append(printable_text(data))
+    texts.append(printable_text(data, _mp3_sound(data) if suffix == ".mp3" else (0, 0)))
     return texts
