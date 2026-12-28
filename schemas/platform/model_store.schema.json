@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/model_store/1.2",
+  "$id": "https://schemas.example.internal/homelabnext/platform/model_store/1.3",
   "title": "Model store manifest",
-  "description": "The one model store (ADR-0023): every model the lab keeps on disk, once per (source, revision, quant), under one root. format hf is a Hugging Face safetensors snapshot in the hub cache layout (hf/hub/models--<org>--<name>/snapshots/<revision>/), gguf one GGUF model under gguf/<org>/<name>/ (a single .gguf, or one complete split series <stem>-00001-of-0000M.gguf .. -0000M-of-0000M, every shard listed), export a fine-tune export under exports/<run>/ (layout safetensors or gguf, with the base entry it was trained from). source.revision is a full 40-hex commit, never a branch. Every file carries its sha256 and size; an entry's digest is sha256 of its sha256sum listing, the value a model-role binding pins. engines lists who may serve it: vllm serves safetensors only, llama-server GGUF only, unsloth-studio either, tts-server (the speech module) loads an hf entry's own checkpoint files, stt-server (the voice module's speech-to-text engine) an hf entry's converted weights. Semantic rules JSON Schema cannot express (one copy per source+revision+quant, export base resolves, exactly one GGUF model per entry: one .gguf or one complete split series of one stem carrying the quant, bindings resolve) are checked by homelabnext.models.store (`hnx models store validate`).",
+  "description": "The one model store (ADR-0023): every model the lab keeps on disk, once per (source, revision, quant), under one root. format hf is a Hugging Face safetensors snapshot in the hub cache layout (hf/hub/models--<org>--<name>/snapshots/<revision>/), gguf one GGUF model under gguf/<org>/<name>/ (a single .gguf, or one complete split series <stem>-00001-of-0000M.gguf .. -0000M-of-0000M, every shard listed), export a fine-tune export under exports/<run>/ (layout safetensors or gguf, with the base entry it was trained from). A gguf entry may carry an optional converted_from naming the hf entry it was quantized from: an export adapter whose base points at that hf entry fits the gguf conversion too, which homelabnext.models.store.adapter_fits_served reads to tell a matching adapter from a wrong one before deploy. source.revision is a full 40-hex commit, never a branch. Every file carries its sha256 and size; an entry's digest is sha256 of its sha256sum listing, the value a model-role binding pins. engines lists who may serve it: vllm serves safetensors only, llama-server GGUF only, unsloth-studio either, tts-server (the speech module) loads an hf entry's own checkpoint files, stt-server (the voice module's speech-to-text engine) an hf entry's converted weights. Semantic rules JSON Schema cannot express (one copy per source+revision+quant, export base resolves, converted_from resolves to an hf entry, exactly one GGUF model per entry: one .gguf or one complete split series of one stem carrying the quant, bindings resolve) are checked by homelabnext.models.store (`hnx models store validate`).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -116,6 +116,11 @@
         "base": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$"
+        },
+        "converted_from": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$",
+          "description": "gguf only: the hf store entry this file was converted (quantized) from; homelabnext.models.store.adapter_fits_served treats an export adapter whose `base` names that hf entry as fitting this gguf too. _cross_problems checks that the id resolves to an hf entry in the same store."
         },
         "license": {
           "type": "string",
@@ -294,6 +299,27 @@
                   }
                 }
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "format": {
+                  "const": "gguf"
+                }
+              },
+              "required": [
+                "format"
+              ]
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "converted_from"
+              ]
             }
           }
         }

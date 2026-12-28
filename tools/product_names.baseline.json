@@ -448,14 +448,8 @@
    "ntfy": 1,
    "openbao": 1
   },
-  "homelabnext/models/cli.py": {
-   "vllm": 1
-  },
   "homelabnext/models/serving.py": {
    "vllm": 17
-  },
-  "homelabnext/models/store.py": {
-   "vllm": 1
   },
   "homelabnext/network/adapters/__init__.py": {
    "unifi": 3
@@ -1485,11 +1479,6 @@
   "tests/models/models_support.py": {
    "example-27b": 1,
    "example-4b": 1
-  },
-  "tests/models/test_model_store.py": {
-   "example-27b": 16,
-   "example-4b": 55,
-   "vllm": 2
   },
   "tests/models/test_models_probe.py": {
    "example-27b": 2
