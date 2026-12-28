@@ -360,7 +360,7 @@ def test_the_coverage_gate_selects_its_tests_like_the_blocking_jobs(tmp_path, mo
     monkeypatch.setattr(coverage_floor.subprocess, "run", fake_run)
     coverage_floor.run_tests(tmp_path / "g.json", ("tests/workflows",), ["homelabnext/workflows"])
     (cmd,) = cmds
-    assert cmd[cmd.index("-m", 3) + 1] == ex.BLOCKING_SELECT
+    assert cmd[cmd.index("-m", 3) + 1] == f"{ex.BLOCKING_SELECT} and not perf"
 
 
 # --- the ratchet: the list only shrinks against the base ------------------------------------
