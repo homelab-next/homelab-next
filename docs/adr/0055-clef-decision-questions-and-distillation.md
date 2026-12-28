@@ -1,16 +1,16 @@
 ---
 summary: Each fast-tier decision is a registered question with a frozen operator-checked gold set; teachers label, gold grades, failures fall through to a larger model.
-summary_of: outline:sha256:62def5b79e6b9949
+summary_of: outline:sha256:75c6aa8374eb8b40
 build: partly
-build_done: 5
+build_done: 7
 build_total: 11
 ---
 # ADR-0055: Clef decision questions and distillation
 
 - **Status:** accepted (by the operator, 2026-12-19; the registry, the grading harness,
-  gold-set freezing, teacher labelling, the public-benchmark tier and the runtime fall-through are
-  built, the audit in part; training and the small-lora serving path are not built yet: see
-  "Status of the build")
+  gold-set freezing, teacher labelling, the public-benchmark tier, the runtime fall-through, the
+  status lifecycle and the audit of live answers are built; training and the small-lora serving
+  path are not built yet: see "Status of the build")
 - **Date:** 2026-12-06
 - **Related:** ADR-0007 (model role aliases), ADR-0038 (the LLM gateway), ADR-0047 (agent runs are
   evaluated), [gateway](../gateway.md) (`POST /v1/systemone`), [llama.cpp decision mode](../../modules/llamacpp/README.md#decision-mode-llamacpp_mode-decision),
@@ -168,20 +168,20 @@ cards.
   trained on the workstation GPU. Results: [dga-domain results](../decide/dga-domain-results.md).
   Its lab gold set (resolver names, operator-checked) is still owed before `eval`.
 
-### Status of the build (2026-12-26)
+### Status of the build (2026-12-27)
 
 | # | Decision | State | Note |
 |---|---|---|---|
 | 1 | Fast tier owns closed questions only | Built, with gaps | Two answer types and fixed labels with definitions are enforced. "No irreversible act without a fallback" is a review judgment; nothing checks it |
-| 2 | One registry file per question | Built, with gaps | Parsing, loading, `hnx decide questions check` and seven files are in place. "A wording change is a new version and a new gold run" is not enforced; only `vault-overlap` has a wording test |
-| 3 | Status lifecycle | Built, with gaps | The statuses exist and `eval` and `live` must record sources. Nothing yet requires a frozen gold set for `eval` or a passing report for `live` |
-| 4 | Teacher labels, training, gate, audit | Built, with gaps | Teacher labelling and the gate on gold are built. QLoRA training is not built (no training code in the repository). The audit of live answers is built in part (`hnx decide audit`: silent gates from the usage log, and sample agreement from a caller that hands its answers in); the share per question and the operator queue are not built |
+| 2 | One registry file per question | Built | Parsing, loading, seven files and `hnx decide questions check` are in place. `wording.lock.json` records each version's wording: a changed wording under the same version, a version that goes back and a deleted question file are refused, an old entry is held to the base commit in CI (`--base`), `measured` carries the hash of the wording it ran on, and the `hostile-content` safety spec is held to the same text. A directory of one's own without a record is only noted |
+| 3 | Status lifecycle | Built | `eval` and `live` must name the frozen gold set's hash and record sources; `eval` runs only a file that matches its frozen hash. `live` must record a run of this version and wording on that hash (`measured`) whose headline, macro-F1, p95 latency, error rate, item count and label recalls pass the bar. The check reads that record: the gold set and the report are private, so it cannot run them again |
+| 4 | Teacher labels, training, gate, audit | Built, with gaps | Teacher labelling and the gate on gold are built. QLoRA training is not built (no training code in the repository). The audit is built: `hnx decide audit` (silent gates, agreement), and for a registered question a share of the fast answers (`sample_audit_pct`, `ask --samples`), `audit run` and the operator queue (`audit queue`). Nothing here runs `audit run` on a schedule. Only answers of the fast role through `ask` are sampled, and no question is `live`, so none is sampled yet |
 | 5 | Teacher labels never grade; gold frozen by hash and kept apart from training data | Built | Teacher labels never grade. `goldset.freeze`/`verify` freeze a set by hash, `eval` refuses an unfrozen or changed one and puts the hash in the report, and `--train-pool` refuses any source that is in both sets. The disjoint check runs only when the pool is named |
 | 6 | Headline metric and pass bar | Built | Scoring and the bar keys are in place |
 | 7 | A failing answer falls through to the large role | Built, with gaps | `hnx decide ask` (`homelabnext/decide/ask.py`): the fast role, then the fallback role; a person or a counted let-through; fall-through counters and two alert rules in module `prometheus`. Nothing in this repository calls it yet, and the live caller of the duplicate check is outside it |
 | 8 | Latency budget per question, through the gateway | Built | The bar has a p95 latency key and `eval` takes the gateway URL |
 | 9 | Data sources and licences | Built | Source checks run when a question file loads |
-| 10 | `small-lora` serving path | Not built (schema only) | No `lora-classifier` role, no adapter setting in the llama.cpp module, no contention baseline. One proof exists: the DGA adapter ran on llama-server with `--lora` on CPU |
+| 10 | `small-lora` serving path | Partly built (adapter setting shape) | The `llamacpp_adapters` setting lands the serving shape in `modules/llamacpp` (empty default byte for byte the same; one `--lora-scaled` with `<path>:0` for each entry when non-empty, and one read-only mount per store entry; refusals, including a missing adapter file, before the unit is written; each adapter's sha256 checked before every start). CPU proof MEASURED on `server-b13235` (2026-12-28, `modules/llamacpp/tools/lora-proof.py` run on `stories260K.gguf`): `--lora <paths> --lora-init-without-apply` is a no-op (every scale reports 1.0; a request with no `lora` field answers as if every adapter were on), so the role uses `--lora-scaled <path>:0` instead; with that form every reported scale is 0.0, a request without `lora:` is answered from the base, and `lora: [{id, scale: 1}]` turns one entry on. An unknown id is answered from the base silently (no error), which the caller's duty section of the module README calls out. Still owed: a validate-time base match (model_store's manifest `base:` field would support it); a change to the host role's exclusive-GPU claim so two instances can share one card. No `lora-classifier` role, no adapter ships, no contention baseline. |
 | 11 | Public-benchmark tier | Built | Held-out family checks and results pages under `docs/decide/` |
 
 No question is live on a gold set yet; `vault-overlap` is still `live-unvalidated`.

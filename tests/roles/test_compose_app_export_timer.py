@@ -1595,3 +1595,132 @@ def test_a_file_that_vanishes_during_the_copy_is_a_note_not_a_failure(env, monke
         "1 file(s) vanished"
         in json.loads((export / "manifest.json").read_text())["jobs"]["state"]["note"]
     )
+
+
+# ------------------------------------------------------------------ compose_service: whose image wrote a copy
+
+
+def _copies(env, **job):
+    """A sqlite and a tree job over real sources, each with the extra keys."""
+    make_db(env / "data" / "db.sqlite").close()
+    (env / "state").mkdir()
+    (env / "state" / "file").write_text("x")
+    return manifest(
+        env,
+        [
+            {"service": "feeds", "engine": "sqlite", "glob": str(env / "data/db.sqlite"), **job},
+            {"service": "state", "engine": "tree", "path": str(env / "state"), **job},
+        ],
+    )
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_file_copy_has_the_digest_of_the_service_it_names_and_none_without(env, named):
+    mod = load()
+    mf, export = _copies(env, **({"compose_service": "db"} if named else {}))
+    assert mod.main(["--manifest", str(mf)]) == 0
+    jobs = json.loads((export / "manifest.json").read_text())["jobs"]
+    for name in ("feeds", "state"):
+        (one,) = jobs[name]["dumps"].values()
+        assert one.get("image_digest") == ("sha256:" + "0" * 64 if named else None)
+
+
+@pytest.mark.parametrize("ref", ["x:1", "x@", ""])
+def test_a_named_service_with_no_digest_is_said_and_costs_no_copy(env, capsys, ref):
+    mod = load()
+    mf, export = _copies(env, compose_service="db")
+    doc = json.loads(mf.read_text())
+    doc["images"]["db"] = ref
+    mf.write_text(json.dumps(doc))
+    assert mod.main(["--manifest", str(mf)]) == 0
+    jobs = json.loads((export / "manifest.json").read_text())["jobs"]
+    for name in ("feeds", "state"):
+        (one,) = jobs[name]["dumps"].values()
+        assert "image_digest" not in one
+    err = capsys.readouterr().err
+    for name in ("feeds", "state"):
+        assert err.count(f"{name}: no image digest for db") == 1
+
+
+@pytest.mark.parametrize("images", [{"db": "x:1"}, {}])
+def test_a_database_dump_with_no_digest_is_taken_and_said_once(env, capsys, images):
+    mod = load()
+    make_db(env / "data" / "db.sqlite").close()
+    mf, export = manifest(
+        env,
+        [
+            {"service": "db", "engine": "postgres"},
+            {"service": "feeds", "engine": "sqlite", "glob": str(env / "data/db.sqlite")},
+        ],
+    )
+    doc = json.loads(mf.read_text())
+    doc["images"] = images
+    mf.write_text(json.dumps(doc))
+    assert mod.main(["--manifest", str(mf)]) == 0
+    jobs = json.loads((export / "manifest.json").read_text())["jobs"]
+    assert set(jobs) == {"db", "feeds"}
+    assert not any("image_digest" in d for d in jobs["db"]["dumps"].values())
+    assert capsys.readouterr().err.count("db: no image digest for db") == 1
+
+
+@pytest.mark.parametrize("owner", ["nothing", "", 5, None, ["db"]])
+def test_the_script_refuses_a_compose_service_with_no_image_in_the_manifest(env, capsys, owner):
+    mod = load()
+    mf, export = _copies(env, compose_service=owner)
+    assert mod.main(["--manifest", str(mf)]) == 2
+    assert "compose_service" in capsys.readouterr().err
+    assert not (export / "manifest.json").exists()
+
+
+def test_the_role_writes_compose_service_into_the_job_list(tmp_path):
+    files = [
+        {"name": "a", "kind": "sqlite", "glob": "/srv/app/data/*.db", "compose_service": "web"},
+        {"name": "b", "kind": "tree", "path": "/srv/app/state", "compose_service": "cache"},
+        {"name": "c", "kind": "tree", "path": "/srv/app/other"},
+    ]
+    r = run_role(
+        tmp_path, "compose_app", "export_timer", role_vars(tmp_path, compose_app_export_files=files)
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    mf = json.loads((tmp_path / "opt" / "export-manifest.json").read_text())
+    jobs = {j["service"]: j for j in mf["jobs"]}
+    assert jobs["a"]["compose_service"] == "web" and jobs["b"]["compose_service"] == "cache"
+    assert "compose_service" not in jobs["c"]
+    assert mf["images"]["web"].endswith("@sha256:" + "a" * 64)
+
+
+@pytest.mark.parametrize("spec", [SPEC, {"services": {}}], ids=["other services", "no application"])
+def test_the_role_refuses_a_compose_service_the_spec_does_not_have(tmp_path, spec):
+    files = [{"name": "x", "kind": "tree", "path": "/a/b/c", "compose_service": "nothing"}]
+    r = run_role(
+        tmp_path,
+        "compose_app",
+        "export_timer",
+        role_vars(tmp_path, spec=spec, compose_app_export_files=files),
+    )
+    out = r.stdout + r.stderr
+    assert r.returncode != 0 and "compose_service names a service" in out, out
+    assert not (tmp_path / "opt" / "export-manifest.json").exists()
+
+
+def test_the_role_refuses_a_compose_service_on_a_sealed_entry(tmp_path):
+    spec = {"services": {"web": SPEC["services"]["web"]}}
+    entry = {"name": "x", "kind": "sealed", "path": "/a/b/c/d", "take": ["f"]}
+    key = "age1" + "q" * 52 + "5cu47z"
+    for extra, ok in (({}, True), ({"compose_service": "web"}, False)):
+        work = tmp_path / str(ok)
+        work.mkdir()
+        r = run_role(
+            work,
+            "compose_app",
+            "export_timer",
+            role_vars(
+                work,
+                spec=spec,
+                compose_app_export_files=[{**entry, **extra}],
+                compose_app_export_recipient=key,
+                compose_app_export_age_package="",
+            ),
+        )
+        assert (r.returncode == 0) is ok, r.stdout + r.stderr
+        assert (work / "opt" / "export-manifest.json").exists() is ok

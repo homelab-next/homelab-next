@@ -3,6 +3,30 @@ argument_specs:
   main:
     short_description: Build the local image from the pinned base and packages, write one capture unit per interface, and start them.
     options:
+      zeek_criteria_config_dir:
+        type: path
+        description: Where the criteria settings file is written.
+        default: /etc/hnx-modules/zeek
+      zeek_criteria_user:
+        type: str
+        description: The account the criteria units run as.
+        default: hnx-zeek
+      zeek_criteria_manage_account:
+        type: bool
+        description: Create that account and its group.
+        default: true
+      zeek_criteria_stopped_minutes:
+        type: int
+        description: No packet counted for this many minutes is a stopped capture.
+        default: 30
+      zeek_criteria_drop_minutes:
+        type: int
+        description: The window over which the drop share is judged.
+        default: 60
+      zeek_criteria_min_packets:
+        type: int
+        description: With fewer packets than this in the window the drop share is not judged.
+        default: 1000
       zeek_logical_id: &id001
         type: str
         description: The instance's registry id (the service row the site binds).

@@ -111,6 +111,9 @@ lab_table_namespaces:
 # reads the lake is listed, and hnx modules render writes the query engine's row filters from it
 # (lake-access.json). A reader not listed reads nothing; lake_catalog is the only catalog it reaches.
 lake_catalog: lake
+# where hnx modules replace and remove may take an export from (docs/modules/tlp.md)
+export_destinations:
+  - {path: /srv/exports, ceiling: red, why: the encrypted volume exports are fetched to}
 tlp_readers:
   - reader: module:external-collector
     ceiling: red

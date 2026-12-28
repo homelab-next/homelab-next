@@ -8,6 +8,8 @@ venv/
 .idea/
 .vscode/
 *.log
+# a fixture that is a log: the monitor's heartbeat (a module's criteria)
+!modules/*/fixtures/**/stats.log
 .DS_Store
 /dist/
 /build/

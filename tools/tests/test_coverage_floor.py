@@ -225,7 +225,8 @@ def test_the_test_and_dev_extras_pin_a_coverage_that_patches_subprocesses():
 
 
 def test_the_coverage_run_selects_the_tests_every_blocking_job_selects(tmp_path, monkeypatch):
-    """An experimental component's tests (tools/experimental.yml) never fail this blocking gate."""
+    """An experimental component's tests (tools/experimental.yml) never fail this blocking gate,
+    nor does a wall-clock bound measured under the tracer."""
     cmds = []
 
     def fake_run(cmd, cwd, check, env):
@@ -235,7 +236,7 @@ def test_the_coverage_run_selects_the_tests_every_blocking_job_selects(tmp_path,
     monkeypatch.setattr(coverage_floor.subprocess, "run", fake_run)
     coverage_floor.run_tests(tmp_path / "g.json", ("tests/workflows",), ["homelabnext/workflows"])
     (cmd,) = cmds
-    assert cmd[cmd.index("-m", 3) + 1] == "not live and not experimental"
+    assert cmd[cmd.index("-m", 3) + 1] == "not live and not experimental and not perf"
 
 
 def test_an_experimental_component_s_code_is_not_counted_in_its_unit(tmp_path, capsys, monkeypatch):

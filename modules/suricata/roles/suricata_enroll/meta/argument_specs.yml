@@ -28,6 +28,10 @@ argument_specs:
         type: str
         description: The suricatasc command (unix-socket client).
         default: suricatasc
+      suricata_enroll_export_dir: &export
+        type: path
+        description: Where the export hook writes.
+        default: /var/backups/hnx-modules/suricata/export
       suricata_enroll_reload:
         type: bool
         description: Reload the rules (and with them the address groups) after a change; while false, a reload stays owed and the next run with true does it.
@@ -56,7 +60,4 @@ argument_specs:
     options:
       suricata_enroll_config_dir: *dir
       suricata_enroll_groups_file: *groups
-      suricata_enroll_export_dir:
-        type: path
-        description: Where to write the export.
-        required: true
+      suricata_enroll_export_dir: *export

@@ -1,0 +1,11 @@
+{
+  "log_root": "logs",
+  "captures": [
+    "mirror"
+  ],
+  "now": 1767225600,
+  "stopped_minutes": 30,
+  "drop_minutes": 60,
+  "min_packets": 1000,
+  "max_drop_ratio": 0.05
+}

@@ -34,11 +34,17 @@ class SingleModelServer:
         reply_tokens: int = 3,
         first_chat_delay: float = 0.0,
         chat_delay: float = 0.0,
+        lora_adapters: list | None = None,
     ):
         self.model = model
         self.n_ctx = n_ctx
         self.metric_prefix = metric_prefix
         self.loading = loading
+        # /lora-adapters: None -> 404 (as a server started without --lora answers); a list -> 200
+        # with that body (every entry a {"id": ..., "path": ...} is what the role's health hook
+        # needs). The response's shape is not yet measured on build b13235 and the role does not
+        # judge the body; this stand-in is just enough to prove the probe is called when it should be.
+        self.lora_adapters = lora_adapters
         # how many /health polls answer 503 before the first 200 (a model still loading): counted
         # in requests, not seconds, so a slow runner that starts the caller late still sees them
         self.loading_polls = loading_polls
@@ -109,6 +115,11 @@ class SingleModelServer:
                     text = f"# TYPE {srv.metric_prefix}:requests_processing gauge\n"
                     text += f"{srv.metric_prefix}:requests_processing 0\n"
                     self._send(200, text.encode(), "text/plain; version=0.0.4")
+                elif self.path == "/lora-adapters":
+                    if srv.lora_adapters is None:
+                        self._send(404, {"error": {"code": 404, "message": "no adapters"}})
+                    else:
+                        self._send(200, srv.lora_adapters)
                 else:
                     self._send(404, {"error": {"code": 404, "message": "not found"}})
 

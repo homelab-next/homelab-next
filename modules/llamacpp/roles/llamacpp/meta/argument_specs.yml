@@ -123,6 +123,32 @@ argument_specs:
         type: dict
         description: 'Throughput settings by name, never a raw flag: batch_size (-b), ubatch_size (-ub, at most batch_size), kv_unified (true: one shared cache of llamacpp_context_size tokens), split_mode (-sm none|layer|row), tensor_split (-ts, per-GPU proportions), threads (-t) and threads_batch (-tb), CPU threads 1 to 256; the long-context settings cache_type_k and cache_type_v (--cache-type-k/-v: f16, q8_0 or q4_0, a quantized one with llamacpp_flash_attn on), rope_scaling (--rope-scaling yarn), rope_scale (--rope-scale, above 1 and at most 8) and yarn_orig_ctx (--yarn-orig-ctx, 256 to 1048576), the last three together, llamacpp_context_size at most yarn_orig_ctx x rope_scale; the speculative-decoding settings spec_type (none, the default, or draft-mtp: --spec-type draft-mtp, the model file must carry an MTP layer) and spec_draft_n_max (--spec-draft-n-max, 1 to 8, only with draft-mtp); batch_size, ubatch_size, kv_unified, the long-context and the speculative settings in generate mode only, split_mode and tensor_split on a GPU backend only.'
         default: {}
+      llamacpp_adapters: &a_adapters
+        type: list
+        elements: dict
+        description: "LoRA adapters served beside the base, one per decision question (ADR-0055 decision 10, status row 10). Empty (the default): no --lora-scaled flag is rendered and the compose is byte for byte as it was before this setting. Non-empty, generate mode only: the server starts with ONE --lora-scaled whose comma-joined items are '<container path>:0' for each adapter (MEASURED on server-b13235, 2026-12-28, modules/llamacpp/tools/lora-proof.py: `--lora <paths> --lora-init-without-apply` leaves every scale at 1.0, which is why the role renders --lora-scaled instead), so an adapter a request does not name stays at scale 0. A caller picks one with `lora: [{id: N, scale: 1}]`; the id is the adapter's order on the command line, read live from /lora-adapters (never assumed). Each entry: id (the question file's `adapter:` id), store_id and repo (the model_store entry's id and its gguf/<repo> directory), file (relative to that directory) and digest (sha256:<64 hex>). A comma or a colon in a file would split --lora-scaled's own grammar: both are refused."
+        default: []
+        options:
+          id:
+            type: str
+            description: "The stable id a question's `adapter:` field names; lowercase ASCII, digits and single hyphens. One per entry (duplicates refused)."
+            required: true
+          store_id:
+            type: str
+            description: "The LoRA entry's id in the model store manifest (names its listing under manifests/listings/). Two entries with the same store_id must have the same repo (the manifest maps one id to one repo)."
+            required: true
+          repo:
+            type: str
+            description: "The LoRA entry's source repository (org/name), its directory under <store>/gguf/ (model_store uses gguf/<source.repo>, not gguf/<store_id>)."
+            required: true
+          file:
+            type: str
+            description: "The .gguf LoRA file under the store entry's directory, relative, never absolute or ..; a comma or a colon is refused (either would split --lora-scaled's own grammar)."
+            required: true
+          digest:
+            type: str
+            description: "sha256:<64 hex> OF THE ADAPTER FILE, not of the model-store entry's listing (the precheck compares this to sha256sum of the .gguf before every start)."
+            required: true
       llamacpp_models_gid: &a_models_gid
         type: str
         description: 'The model store''s readers'' group id; empty: read from the model''s directory.'
@@ -238,6 +264,7 @@ argument_specs:
       llamacpp_gpu_index: *a_gpu_index
       llamacpp_gpu_indices: *a_gpu_indices
       llamacpp_extra_args: *a_extra_args
+      llamacpp_adapters: *a_adapters
       llamacpp_models_gid: *a_models_gid
       llamacpp_power_cap_max_watts: *a_power_cap_max_watts
       llamacpp_power_cap_attrs: *a_power_cap_attrs
@@ -291,6 +318,7 @@ argument_specs:
       llamacpp_gpu_index: *a_gpu_index
       llamacpp_gpu_indices: *a_gpu_indices
       llamacpp_extra_args: *a_extra_args
+      llamacpp_adapters: *a_adapters
       llamacpp_models_gid: *a_models_gid
       llamacpp_power_cap_max_watts: *a_power_cap_max_watts
       llamacpp_power_cap_attrs: *a_power_cap_attrs
@@ -353,6 +381,7 @@ argument_specs:
       llamacpp_gpu_index: *a_gpu_index
       llamacpp_gpu_indices: *a_gpu_indices
       llamacpp_extra_args: *a_extra_args
+      llamacpp_adapters: *a_adapters
       llamacpp_models_gid: *a_models_gid
       llamacpp_power_cap_max_watts: *a_power_cap_max_watts
       llamacpp_power_cap_attrs: *a_power_cap_attrs

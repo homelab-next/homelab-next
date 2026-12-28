@@ -96,6 +96,16 @@ def store(tmp_path: Path, content: bytes = b"weights") -> str:
     return "sha256:" + hashlib.sha256(listing.encode()).hexdigest()
 
 
+def adapter_store(tmp_path: Path, adapters: list[dict]) -> None:
+    """Write each adapter listed in `adapters` into the model store the same way model_store
+    would (<store>/gguf/<repo>/<file>). Side effects only; call before run_role in positive
+    tests so the role's existence check sees each file."""
+    for a in adapters:
+        d = tmp_path / "store" / "gguf" / a["repo"]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / a["file"]).write_bytes(b"lora-weights")
+
+
 def sysfs(tmp_path: Path, microwatts: str | None = "150000000", attr: str = "power1_cap") -> Path:
     root = tmp_path / "sys"
     d = root / "class" / "drm" / "renderD128" / "device" / "hwmon" / "hwmon3"
@@ -357,6 +367,147 @@ def test_main_renders_mtp_speculative_decoding_only_when_asked(tmp_path):
         assert run_role(tmp_path, ROLE, "main", v).returncode == 0, n
 
 
+# the adapter setting (ADR-0055 decision 10): two tiny entries, enough to tell the ids apart.
+# repo is the HF-style "org/name" the model store lays the entry out under (gguf/<repo>); store_id
+# is the stable id the role mounts the entry at (/adapters/<store_id>) — the two differ on purpose
+# in these fixtures, so a test that confuses them fails.
+_ADIG = "sha256:" + "0" * 64
+ADAPTERS_TWO = [
+    {
+        "id": "dga",
+        "store_id": "dga-lora",
+        "repo": "example-org/dga-adapter",
+        "file": "dga.gguf",
+        "digest": _ADIG,
+    },
+    {
+        "id": "fast-flux",
+        "store_id": "ff-lora",
+        "repo": "example-org/ff-adapter",
+        "file": "ff.gguf",
+        "digest": _ADIG,
+    },
+]
+
+
+def test_main_renders_no_lora_flags_or_mounts_when_the_adapter_list_is_empty(tmp_path):
+    """The empty default renders no --lora-scaled flag and no mount beside the model directory
+    and the cache: a site that lists no adapter gets the compose it had before this setting
+    existed.
+
+    The empty list IS the default (see `defaults/main.yml`), so this test's inputs equal the
+    key-omitted inputs by construction — comparing the two renders would check the same input
+    twice. The render's shape is what the test checks."""
+    v = role_vars(tmp_path)  # llamacpp_adapters defaults to []
+    assert run_role(tmp_path, ROLE, "main", v).returncode == 0
+    svc = compose(tmp_path)
+    cmd = svc["command"]
+    assert "--lora" not in cmd and "--lora-scaled" not in cmd
+    store_dir = tmp_path / "store" / "gguf" / REPO
+    assert svc["volumes"] == [f"{store_dir}:/models:ro", f"{tmp_path / 'data' / 'cache'}:/cache"]
+    # Also assert the rendered compose file and unit file do not carry any adapter marker
+    # anywhere (defence in depth against a render path that somehow grows an adapter clause).
+    compose_text = (tmp_path / "app" / "docker-compose.yml").read_text()
+    unit_text = next((tmp_path / "units").glob("*.service")).read_text()
+    for marker in ("--lora", "lora-scaled", "/adapters/"):
+        assert marker not in compose_text, (marker, compose_text)
+        assert marker not in unit_text, (marker, unit_text)
+
+
+def test_main_renders_one_lora_scaled_with_joined_paths_each_at_zero(tmp_path):
+    """One --lora-scaled joins every adapter's container path with a comma, each at `:0`; there
+    is no bare --lora and no --lora-init-without-apply (measured: --lora + that flag leaves every
+    scale at 1.0 on server-b13235). Each distinct store id is mounted read-only once, at
+    /adapters/<store_id>, from gguf/<repo> on the host (the store's own layout); the ExecStartPre
+    line carries one --adapter PATH=DIGEST per entry so each file's bytes are checked before
+    llama-server opens it."""
+    v = role_vars(tmp_path, adapters=ADAPTERS_TWO)
+    adapter_store(tmp_path, ADAPTERS_TWO)
+    assert run_role(tmp_path, ROLE, "main", v).returncode == 0
+    svc = compose(tmp_path)
+    cmd = svc["command"]
+    assert cmd.count("--lora-scaled") == 1
+    assert "--lora" not in cmd  # bare --lora is refused by design
+    assert "--lora-init-without-apply" not in cmd  # measured no-op on server-b13235
+    assert cmd[cmd.index("--lora-scaled") + 1] == (
+        "/adapters/dga-lora/dga.gguf:0,/adapters/ff-lora/ff.gguf:0"
+    )
+    store_root = tmp_path / "store"
+    # host side: gguf/<repo>; container side: /adapters/<store_id>. The two differ on purpose.
+    assert f"{store_root}/gguf/example-org/dga-adapter:/adapters/dga-lora:ro" in svc["volumes"]
+    assert f"{store_root}/gguf/example-org/ff-adapter:/adapters/ff-lora:ro" in svc["volumes"]
+    # the base two mounts stay, no mount of anything but configured stores
+    assert svc["volumes"][0] == f"{store_root / 'gguf' / REPO}:/models:ro"
+    assert svc["volumes"][1] == f"{tmp_path / 'data' / 'cache'}:/cache"
+    assert len(svc["volumes"]) == 4  # base + cache + two adapter mounts
+    unit = next((tmp_path / "units").glob("*.service")).read_text()
+    pre = next(line for line in unit.splitlines() if line.startswith("ExecStartPre="))
+    assert f"--adapter {store_root}/gguf/example-org/dga-adapter/dga.gguf={_ADIG}" in pre
+    assert f"--adapter {store_root}/gguf/example-org/ff-adapter/ff.gguf={_ADIG}" in pre
+
+
+def test_main_mounts_an_adapter_store_once_when_two_entries_share_the_store_id(tmp_path):
+    """Two entries whose store_id and repo are the same (different files) yield one read-only mount
+    of that store, and the --lora line still carries both adapter paths."""
+    shared = [
+        {
+            "id": "q1",
+            "store_id": "shared-lora",
+            "repo": "example-org/shared-lora",
+            "file": "a.gguf",
+            "digest": _ADIG,
+        },
+        {
+            "id": "q2",
+            "store_id": "shared-lora",
+            "repo": "example-org/shared-lora",
+            "file": "b.gguf",
+            "digest": _ADIG,
+        },
+    ]
+    v = role_vars(tmp_path, adapters=shared)
+    adapter_store(tmp_path, shared)
+    assert run_role(tmp_path, ROLE, "main", v).returncode == 0
+    svc = compose(tmp_path)
+    assert svc["command"][svc["command"].index("--lora-scaled") + 1] == (
+        "/adapters/shared-lora/a.gguf:0,/adapters/shared-lora/b.gguf:0"
+    )
+    mounts = [v for v in svc["volumes"] if ":/adapters/" in v]
+    assert mounts == [
+        f"{tmp_path / 'store' / 'gguf' / 'example-org' / 'shared-lora'}:/adapters/shared-lora:ro"
+    ]
+
+
+def test_main_adapter_extra_keeps_the_base_two_volumes_in_sync_with_service_base(tmp_path):
+    """llamacpp_adapter_extra rebuilds the service's volumes list from scratch when adapters is
+    non-empty; its first two entries must therefore match llamacpp_service_base.volumes line for
+    line, so the two cannot drift apart (one changed without the other)."""
+    v_empty = role_vars(tmp_path)
+    assert run_role(tmp_path, ROLE, "main", v_empty).returncode == 0
+    base_volumes = compose(tmp_path)["volumes"]
+    assert len(base_volumes) == 2, base_volumes
+    # second run from a fresh scratch tree, with adapters set
+    other = tmp_path / "with-adapters"
+    other.mkdir()
+    v_full = role_vars(other, adapters=ADAPTERS_TWO)
+    adapter_store(other, ADAPTERS_TWO)
+    assert run_role(other, ROLE, "main", v_full).returncode == 0
+    full_volumes = compose(other)["volumes"]
+    # the base two entries of the full render, shifted to this run's tmp_path, must equal the empty
+    # render's: both read the same two strings from llamacpp_service_base.volumes
+    assert full_volumes[0] == f"{other / 'store' / 'gguf' / REPO}:/models:ro"
+    assert full_volumes[1] == f"{other / 'data' / 'cache'}:/cache"
+    # the base lines' SHAPE must mirror llamacpp_service_base.volumes exactly: the only parts that
+    # change between runs are the tmp_path prefix and the REPO, both read from role vars
+    import re
+
+    def _shape(v: str) -> str:
+        return re.sub(r"^/[^:]+", "<HOST>", v)
+
+    assert _shape(full_volumes[0]) == _shape(base_volumes[0])
+    assert _shape(full_volumes[1]) == _shape(base_volumes[1])
+
+
 # the long-context settings: a quantized KV cache and YaRN, one 512k cache shared by 4 slots
 LONG = {"kv_unified": True, "cache_type_k": "q8_0", "cache_type_v": "q8_0",
         "rope_scaling": "yarn", "rope_scale": 2, "yarn_orig_ctx": 262144}  # fmt: skip
@@ -570,6 +721,108 @@ REFUSED = {
         "mode": "decision",
         "extra_args": {"spec_type": "draft-mtp", "spec_draft_n_max": 3},
     },
+    # adapter list: ADR-0055 decision 10, refused before anything is written
+    "an adapter in decision mode": {
+        "mode": "decision",
+        "adapters": [
+            {"id": "q1", "store_id": "q1-lora", "repo": "e/q1", "file": "q1.gguf", "digest": _ADIG}
+        ],
+    },
+    "two adapters sharing an id": {
+        "adapters": [
+            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a.gguf", "digest": _ADIG},
+            {"id": "q1", "store_id": "b-lora", "repo": "e/b", "file": "b.gguf", "digest": _ADIG},
+        ],
+    },
+    "two adapters that resolve to the same container path": {
+        "adapters": [
+            {"id": "q1", "store_id": "shared", "repo": "e/s", "file": "x.gguf", "digest": _ADIG},
+            {"id": "q2", "store_id": "shared", "repo": "e/s", "file": "x.gguf", "digest": _ADIG},
+        ],
+    },
+    "two adapters with one store_id and different repos": {
+        "adapters": [
+            {"id": "q1", "store_id": "shared", "repo": "e/one", "file": "a.gguf", "digest": _ADIG},
+            {"id": "q2", "store_id": "shared", "repo": "e/two", "file": "b.gguf", "digest": _ADIG},
+        ],
+    },
+    "an adapter file with a comma": {
+        "adapters": [
+            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a,b.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter file with a colon": {
+        "adapters": [
+            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a:b.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter with a malformed digest": {
+        "adapters": [
+            {
+                "id": "q1",
+                "store_id": "a-lora",
+                "repo": "e/a",
+                "file": "a.gguf",
+                "digest": "sha256:short",
+            }
+        ],
+    },
+    "an adapter without a digest": {
+        "adapters": [{"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a.gguf"}],
+    },
+    "an adapter without a repo": {
+        "adapters": [{"id": "q1", "store_id": "a-lora", "file": "a.gguf", "digest": _ADIG}],
+    },
+    "an adapter with a repo that has no slash": {
+        "adapters": [
+            {
+                "id": "q1",
+                "store_id": "a-lora",
+                "repo": "no-slash",
+                "file": "a.gguf",
+                "digest": _ADIG,
+            }
+        ],
+    },
+    "an adapter id with uppercase": {
+        "adapters": [
+            {"id": "DGA", "store_id": "a-lora", "repo": "e/a", "file": "a.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter store_id with a double dot": {
+        "adapters": [
+            {"id": "q1", "store_id": "a..b", "repo": "e/a", "file": "a.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter store_id that is uppercase": {
+        "adapters": [
+            {"id": "q1", "store_id": "A-Lora", "repo": "e/a", "file": "a.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter file with a leading slash": {
+        "adapters": [
+            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "/a.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter file with a traversal": {
+        "adapters": [
+            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "../a.gguf", "digest": _ADIG}
+        ],
+    },
+    "an adapter file that is not gguf": {
+        "adapters": [
+            {"id": "q1", "store_id": "a-lora", "repo": "e/a", "file": "a.bin", "digest": _ADIG}
+        ],
+    },
+    "an adapter list that is not a list": {
+        "adapters": {
+            "id": "q1",
+            "store_id": "a-lora",
+            "repo": "e/a",
+            "file": "a.gguf",
+            "digest": _ADIG,
+        },
+    },
 }
 
 
@@ -606,6 +859,40 @@ def test_main_refuses_when_the_weights_are_not_in_the_store(tmp_path):
     (tmp_path / "store" / "gguf" / REPO / MODEL_FILE).unlink()
     r = run_role(tmp_path, ROLE, "main", v)
     assert r.returncode != 0 and not list((tmp_path / "units").glob("*.service"))
+
+
+def test_main_refuses_when_an_adapter_file_is_missing_without_overwriting_the_unit(tmp_path):
+    """A missing adapter file would take llama-server down at restart (--lora-scaled cannot open it);
+    the role must refuse BEFORE the compose and the unit are written. Lay down an old unit of
+    the same name, then run the role with adapters pointing at a store entry that is NOT on
+    disk, and assert: non-zero rc, the old unit's bytes unchanged, no new compose written."""
+    # First, a successful run so the unit exists; then another run where one adapter is missing.
+    v = role_vars(tmp_path, adapters=ADAPTERS_TWO)
+    adapter_store(tmp_path, ADAPTERS_TWO)
+    assert run_role(tmp_path, ROLE, "main", v).returncode == 0
+    unit_path = next((tmp_path / "units").glob("*.service"))
+    old_unit_bytes = unit_path.read_bytes()
+    compose_path = tmp_path / "app" / "docker-compose.yml"
+    old_compose_bytes = compose_path.read_bytes()
+
+    # Remove one adapter file, re-run the role: the check must fail before anything is rewritten.
+    missing = tmp_path / "store" / "gguf" / ADAPTERS_TWO[1]["repo"] / ADAPTERS_TWO[1]["file"]
+    missing.unlink()
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert unit_path.read_bytes() == old_unit_bytes
+    assert compose_path.read_bytes() == old_compose_bytes
+
+
+def test_main_refuses_when_an_adapter_dir_is_missing(tmp_path):
+    """The adapter dir check runs before the file check: if gguf/<repo>/ is absent, the role
+    refuses (follow=false; a link out of the store would also fail isdir)."""
+    v = role_vars(tmp_path, adapters=ADAPTERS_TWO)
+    # Only create the first adapter's directory, leave the second's unlisted entirely.
+    adapter_store(tmp_path, ADAPTERS_TWO[:1])
+    r = run_role(tmp_path, ROLE, "main", v)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert not list((tmp_path / "units").glob("*.service"))
 
 
 def _docker_with_image(tmp_path: Path, has_image: bool) -> dict:
@@ -892,6 +1179,47 @@ def test_precheck_passes_the_pinned_bytes_and_refuses_anything_else(tmp_path):
     assert r.returncode == 1 and "run model_store" in r.stderr
 
 
+def test_precheck_passes_each_lora_adapter_only_when_its_bytes_are_the_pinned_ones(tmp_path):
+    """Every --adapter PATH=sha256:HEX is checked before llama-server loads it; a wrong digest or
+    a missing file refuses, and nothing is reported about an adapter that was not passed."""
+    digest = store(tmp_path)
+    # a tiny LoRA file under a second store entry, as the role would mount it
+    adapter_dir = tmp_path / "store" / "gguf" / "q1-lora"
+    adapter_dir.mkdir(parents=True)
+    content = b"a tiny lora"
+    adapter = adapter_dir / "q1.gguf"
+    adapter.write_bytes(content)
+    adapter_digest = "sha256:" + hashlib.sha256(content).hexdigest()
+    # the pinned bytes: pass
+    args = [*_bytes_args(tmp_path, digest), "--adapter", f"{adapter}={adapter_digest}"]
+    r = precheck(*args)
+    assert r.returncode == 0, r.stderr
+    assert str(adapter) in r.stdout and adapter_digest in r.stdout
+    # the wrong digest: refuses before llama-server opens the file
+    r = precheck(*([*_bytes_args(tmp_path, digest), "--adapter", f"{adapter}=sha256:{'0' * 64}"]))
+    assert r.returncode == 1 and "the module pins" in r.stderr
+    # the file is gone
+    adapter.unlink()
+    r = precheck(*([*_bytes_args(tmp_path, digest), "--adapter", f"{adapter}={adapter_digest}"]))
+    assert r.returncode == 1 and "is missing" in r.stderr
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "/srv/models/gguf/x/a.gguf",
+        "/srv/models/gguf/x/a.gguf=",
+        "/srv/models/gguf/x/a.gguf=sha256:abc",
+        "/srv/models/gguf/x/a.gguf=abc",
+        "=sha256:" + "0" * 64,
+    ],
+)
+def test_precheck_refuses_a_malformed_adapter_argument(tmp_path, arg):
+    digest = store(tmp_path)
+    r = precheck(*([*_bytes_args(tmp_path, digest), "--adapter", arg]))
+    assert r.returncode == 1
+
+
 def test_precheck_requires_the_served_file_to_be_in_the_pinned_listing(tmp_path):
     """A listing whose digest matches but that omits the file the server loads pins nothing about
     it: the swapped file used to pass."""
@@ -1067,6 +1395,89 @@ def test_health_passes_when_every_check_holds(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     # the readiness wait's /health comes first, then the checks, the warm-up and the timed probe
     assert paths == ["/health", "/health", "/v1/models", "/metrics"] + ["/v1/chat/completions"] * 2
+
+
+def test_health_passes_when_lora_adapters_is_what_the_role_configured(tmp_path):
+    """llamacpp_adapters is non-empty: the health hook calls GET /lora-adapters (ADR-0055 row 10)
+    and asserts (1) the set of `path` values equals the container paths the role rendered on
+    --lora-scaled, (2) every reported `scale` is 0.0 (the role renders <path>:0). A plausible
+    body with the two paths (in either order) and scale 0.0 passes."""
+    env = _fakes(tmp_path)
+    # the paths the role renders are /adapters/<store_id>/<file>, order of llamacpp_adapters
+    body = [
+        {"id": 0, "path": "/adapters/dga-lora/dga.gguf", "scale": 0.0},
+        {"id": 1, "path": "/adapters/ff-lora/ff.gguf", "scale": 0.0},
+    ]
+    with engine(lora_adapters=body) as srv:
+        v = health_vars(tmp_path, srv, adapters=ADAPTERS_TWO)
+        r = run_role(tmp_path, ROLE, "health", v, env=env)
+        paths = [p for _, p in srv.requests]
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert paths.count("/lora-adapters") == 1, paths
+
+
+def test_health_fails_when_an_adapter_scale_is_not_zero(tmp_path):
+    """MEASURED on server-b13235: `--lora <paths> --lora-init-without-apply` leaves every scale
+    at 1.0 (the flag's name is misleading), which lets the base answer as if every adapter were
+    on. The role renders `--lora-scaled <path>:0` so every scale is 0 at start, and health
+    asserts it: a build that reverts to the old behaviour (or a site override that reintroduces
+    bare --lora) reports non-zero scales, and health must refuse."""
+    env = _fakes(tmp_path)
+    body = [
+        {"id": 0, "path": "/adapters/dga-lora/dga.gguf", "scale": 1.0},
+        {"id": 1, "path": "/adapters/ff-lora/ff.gguf", "scale": 0.0},
+    ]
+    with engine(lora_adapters=body) as srv:
+        v = health_vars(tmp_path, srv, adapters=ADAPTERS_TWO)
+        r = run_role(tmp_path, ROLE, "health", v, env=env)
+    assert r.returncode != 0, r.stdout + r.stderr
+
+
+def test_health_fails_when_lora_adapters_is_not_served(tmp_path):
+    """A server started without --lora-scaled answers 404 on /lora-adapters; so does a server whose adapter
+    files the model-store never installed. Either way health must refuse: the role said the list
+    was non-empty."""
+    env = _fakes(tmp_path)
+    with engine(lora_adapters=None) as srv:  # defaults to a 404
+        v = health_vars(tmp_path, srv, adapters=ADAPTERS_TWO)
+        r = run_role(tmp_path, ROLE, "health", v, env=env)
+    assert r.returncode != 0, r.stdout + r.stderr
+
+
+def test_health_fails_when_the_server_reports_an_empty_lora_adapters_list(tmp_path):
+    """A server that answers /lora-adapters with [] (not 404, but no adapters loaded) must refuse:
+    the role said the list was non-empty."""
+    env = _fakes(tmp_path)
+    with engine(lora_adapters=[]) as srv:
+        v = health_vars(tmp_path, srv, adapters=ADAPTERS_TWO)
+        r = run_role(tmp_path, ROLE, "health", v, env=env)
+    assert r.returncode != 0, r.stdout + r.stderr
+
+
+def test_health_fails_when_one_of_the_configured_adapters_is_not_in_the_list(tmp_path):
+    """The server lists only one of the two the role configured: health refuses — the other is not
+    being served, and a caller that picks its id would get the base alone."""
+    env = _fakes(tmp_path)
+    body = [{"id": 0, "path": "/adapters/dga-lora/dga.gguf"}]  # ff-lora missing
+    with engine(lora_adapters=body) as srv:
+        v = health_vars(tmp_path, srv, adapters=ADAPTERS_TWO)
+        r = run_role(tmp_path, ROLE, "health", v, env=env)
+    assert r.returncode != 0, r.stdout + r.stderr
+
+
+def test_health_fails_when_the_server_lists_an_adapter_the_role_did_not_configure(tmp_path):
+    """One too many: the server lists a path the role never rendered (an operator's stale
+    --lora-scaled, or a renamed file). Health refuses."""
+    env = _fakes(tmp_path)
+    body = [
+        {"id": 0, "path": "/adapters/dga-lora/dga.gguf"},
+        {"id": 1, "path": "/adapters/ff-lora/ff.gguf"},
+        {"id": 2, "path": "/adapters/extra-lora/extra.gguf"},
+    ]
+    with engine(lora_adapters=body) as srv:
+        v = health_vars(tmp_path, srv, adapters=ADAPTERS_TWO)
+        r = run_role(tmp_path, ROLE, "health", v, env=env)
+    assert r.returncode != 0, r.stdout + r.stderr
 
 
 def test_health_survives_a_cold_first_request_slower_than_the_steady_state_timeout(tmp_path):

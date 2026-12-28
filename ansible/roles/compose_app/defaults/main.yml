@@ -69,6 +69,8 @@ compose_app_export_engines: {}
 # (every SQLite file the absolute glob matches, copied through SQLite's online backup and integrity-checked)
 # or {name, kind: tree, path, exclude: [patterns]} (a gzip tar of a directory). For a product whose state is
 # SQLite or plain files. A name is also the directory it is written to, so it must not be a service name.
+# A sqlite or tree entry may say compose_service: the service of the spec whose data it copies. The manifest then
+# names that service's image digest beside each file; without it none is recorded.
 # A tree may also take pre_exec, stop_service and newest (meta/argument_specs.yml); with newest, pre_exec.finish
 # {file, wait_s} waits for a SQLite snapshot the server goes on writing after the command has given up.
 # {name, kind: sealed, path, take: [paths below it]} is for state that holds passwords or keys: encrypted while it

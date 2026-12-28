@@ -24,15 +24,42 @@ Findings (what the product does differently from the contract, handled here):
   existing name alike, so NXDOMAIN is "no record of any type at the name".
 * The API keeps the case a record was first added with; names are compared case-insensitively
   here, as DNS does.
+
+**Export and import** (ADR-0040 decision 6; feature ``portable``, off unless the target sets
+``portable``) is the ``zone-file`` format: every enabled A, AAAA, CNAME and TXT record of
+``zone``.
+
+**An import removes every enabled A, AAAA, CNAME and TXT record of the zone that the export does
+not hold.**  On a zone that is not ``disposable`` it is refused before the first change, naming
+how many and the first of them, unless ``allow_removal`` is set.  An export that finds no record
+is refused unless ``allow_empty_export`` is set.
+
+An export also needs ``export_ceiling``, the TLP ceiling of the place it is written to; this
+adapter shows no labels, so only ``red`` lets one through.
+
+Not carried, and left as they are by an import: records of other types (SOA, NS, MX,
+SRV, DNSSEC and the rest) and disabled records; ``index.json`` counts them.  Not carried either:
+comments, record expiry, zone options and access rules.  An import changes only the records that
+differ.  It refuses, before changing anything, an export this server could not hold as it is: a
+zone that holds a TXT record of several strings (``splitText``: the server's ``text`` joins them,
+so neither a comparison nor a delete by text would be true), a name outside the zone, different ttls within one record set (the server keeps one ttl per set,
+as RFC 2181 asks), a ttl above the zone's SOA expire, a clash with a record it must leave, or a
+zone that is not a primary one.  The server's own source for TXT records and one ttl per set:
+https://github.com/TechnitiumSoftware/DnsServer (``DnsServerCore/WebServiceZonesApi.cs``,
+``Dns/Zones/AuthZone.cs``).  It is not atomic: one a server error stops is finished by
+running it again.  A zone the adapter created is kept after an import unless the store is
+``disposable``.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from conformance.protocols.dns import (
@@ -45,13 +72,36 @@ from conformance.protocols.dns import (
     norm,
 )
 from homelabnext._http import DEFAULT_MAX_BYTES, check_plaintext, read_bounded, safe_urlopen
+from homelabnext._zone_file import parse_line, record_line
+from homelabnext.modules.importcheck import ImportRefused, Limits, build_manifest
 
 from ._env import env_secret, resolve
+from ._portable import (
+    canonical_json,
+    empty_dest,
+    guards,
+    parsed,
+    read_export,
+    refuse_empty,
+    refuse_removal,
+)
 
 __all__ = ["ApiZone", "make"]
 
+_ONE_STRING = "enter it again as one string (a resolver joins them anyway)"
+
 _RDATA = {"A": "ipAddress", "AAAA": "ipAddress", "CNAME": "cname", "TXT": "text"}
 _ARG = {"A": "ipAddress", "AAAA": "ipAddress", "CNAME": "cname", "TXT": "text"}
+
+
+_EXPORT_LIMITS = Limits(max_files=2, max_bytes=1 << 26, max_file_bytes=1 << 26)
+
+
+def _value(rtype: str, value: str) -> str:
+    """One spelling of a value: an address in its short form, a name lower case without the dot."""
+    if rtype == "TXT":
+        return value
+    return norm(value) if rtype == "CNAME" else str(ipaddress.ip_address(value))
 
 
 class ApiError(DnsError):
@@ -61,7 +111,9 @@ class ApiError(DnsError):
 class ApiZone:
     """:class:`conformance.protocols.dns.DnsZone` on one Technitium primary zone."""
 
-    features = frozenset()
+    features: frozenset[str] = frozenset()
+    slot = "dns"
+    export_formats: tuple[str, ...] = ("zone-file",)
 
     def __init__(
         self,
@@ -73,6 +125,11 @@ class ApiZone:
         timeout: float = 10.0,
         allow_plaintext: bool = False,
         max_bytes: int = 4 * DEFAULT_MAX_BYTES,
+        portable: bool = False,
+        disposable: bool = False,
+        allow_removal: bool = False,
+        allow_empty_export: bool = False,
+        export_ceiling: str | None = None,
     ):
         if not base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be an http(s) URL supplied by the caller")
@@ -85,6 +142,10 @@ class ApiZone:
         self.max_bytes = max_bytes
         self._token: str | None = None
         self._created = False
+        guards(self, disposable, allow_removal, allow_empty_export, export_ceiling)
+        self._portable = portable is True
+        if self._portable:
+            self.features = frozenset({"portable"})
         self._login()
         self._ensure_zone()
 
@@ -214,9 +275,166 @@ class ApiZone:
             )
         return len(doomed)
 
+    # ------------------------------------------------------------------------ export and import
+    def _need_portable(self) -> None:
+        if not self._portable:
+            raise DnsError("this adapter is not configured `portable`")
+
+    def _all(self) -> list[dict[str, Any]]:
+        """Every record of the zone as the server holds it (the API does not page this list)."""
+        doc = self._call("zones/records/get", domain=self.zone, zone=self.zone, listZone="true")
+        try:
+            records = list(doc["response"]["records"])
+            if not all({"name", "type", "ttl", "rData"} <= set(r) for r in records):
+                records = []
+        except (KeyError, TypeError):
+            records = []
+        if not any(r["type"] == "SOA" for r in records):  # every zone has one
+            raise DnsError(
+                f"zones/records/get: the listing of {self.zone!r} is not complete (no SOA)"
+            )
+        return records
+
+    @staticmethod
+    def _seen(raw: Mapping[str, Any]) -> bool:
+        """Whether the contract shows this record: an enabled one of its four types."""
+        return raw.get("type") in TYPES and not raw.get("disabled")
+
+    @staticmethod
+    def _split(raw: Mapping[str, Any]) -> bool:
+        """A TXT record of several strings that are not the server's own cut at 255 bytes."""
+        return raw.get("type") == "TXT" and bool(raw["rData"].get("splitText"))
+
+    @staticmethod
+    def _record(raw: Mapping[str, Any]) -> Record:
+        rtype = raw["type"]
+        value = _value(rtype, str(raw["rData"][_RDATA[rtype]]))
+        return Record(norm(raw["name"]), rtype, value, int(raw["ttl"]))
+
+    @staticmethod
+    def _sorted(records: set[Record]) -> list[Record]:
+        return sorted(records, key=lambda r: (r.name, r.rtype, r.value))
+
+    def records(self) -> Sequence[Record]:
+        self._need_portable()
+        return tuple(self._sorted({self._record(r) for r in self._all() if self._seen(r)}))
+
+    def export(self, dest: Path, fmt: str) -> dict[str, Any]:
+        self._need_portable()
+        dest = empty_dest(self, dest, fmt)
+        held: set[Record] = set()
+        left: dict[str, int] = {}
+        for raw in self._all():
+            if not self._seen(raw):
+                what = "disabled" if raw.get("disabled") else str(raw.get("type"))
+                left[what] = left.get(what, 0) + 1
+                continue
+            record = self._record(raw)
+            if self._split(raw):
+                raise DnsError(
+                    f"export: {record.name} is a TXT record of several strings, which this "
+                    f"adapter cannot write back; {_ONE_STRING}"
+                )
+            check_record(record.rtype, record.value, record.ttl)
+            held.add(record)
+        refuse_empty(self, bool(held), f"record in the zone {self.zone!r}", DnsError)
+        lines = [record_line(r.name, r.rtype, r.value, r.ttl) for r in self._sorted(held)]
+        (dest / "zone.db").write_bytes("".join(lines).encode("utf-8"))
+        index = {"records": len(lines), "left_behind": left}
+        (dest / "index.json").write_bytes(canonical_json(index))
+        return build_manifest(dest, self.slot, fmt, _EXPORT_LIMITS)
+
+    def _load(self, staged: Mapping[str, bytes]) -> set[Record]:
+        body = staged["zone.db"].decode("utf-8")
+        if body and not body.endswith("\n"):
+            raise ValueError("zone.db ends in the middle of a line")
+        lines = [line for line in body.split("\n") if line]
+        held: dict[tuple[str, str, str], Record] = {}
+        ttls: dict[tuple[str, str], int] = {}
+        for line in lines:
+            name, rtype, value, ttl = parse_line(line)
+            check_record(rtype, value, ttl)
+            record = Record(norm(name), rtype, _value(rtype, value), ttl)
+            if record.name != self.zone and not record.name.endswith("." + self.zone):
+                raise ImportRefused([f"{record.name!r} is not in the zone {self.zone!r}"])
+            if ttls.setdefault((record.name, rtype), ttl) != ttl:
+                raise ImportRefused(
+                    [f"{record.name!r} has {rtype} records of different ttls: one set, one ttl"]
+                )
+            held[record.name, rtype, record.value] = record
+        if len(held) != len(lines) or len(lines) != json.loads(staged["index.json"])["records"]:
+            raise ValueError("a record is twice in the file, or the index counts others")
+        cnames = [name for name, rtype, _ in held if rtype == "CNAME"]
+        if any(sum(1 for key in held if key[0] == name) > 1 for name in cnames):
+            raise ValueError("a CNAME beside other records")
+        return set(held.values())
+
+    def _refuse_what_would_not_fit(self, wanted: set[Record], present: list[dict]) -> None:
+        zones = self._call("zones/list")["response"]["zones"]
+        if any(norm(z["name"]) == self.zone and z.get("type") != "Primary" for z in zones):
+            raise ImportRefused([f"{self.zone!r} is not a primary zone"])
+        expire = [r["rData"].get("expire") for r in present if r.get("type") == "SOA"]
+        if expire and expire[0] and any(r.ttl > int(expire[0]) for r in wanted):
+            raise ImportRefused(["a ttl is above the zone's SOA expire"])
+        for raw in present:
+            if self._seen(raw) and self._split(raw):
+                raise ImportRefused(
+                    [f"{norm(raw['name'])!r} holds a TXT record of several strings; {_ONE_STRING}"]
+                )
+        kept: dict[str, list[dict[str, Any]]] = {}
+        for raw in present:
+            if not self._seen(raw):
+                kept.setdefault(norm(raw["name"]), []).append(raw)
+        for r in wanted:
+            for raw in kept.get(r.name, []):
+                if "CNAME" in (r.rtype, raw["type"]) or (
+                    (raw.get("disabled") and raw["type"] == r.rtype)
+                    and self._record(raw).value == r.value
+                ):
+                    raise ImportRefused(
+                        [f"{r.name!r} holds a record that stays and clashes with the export"]
+                    )
+
+    def import_(self, src: Path, manifest: Mapping[str, Any], limits: Limits | None = None) -> int:
+        self._need_portable()
+        staged = read_export(self, src, manifest, _EXPORT_LIMITS.tighten(limits))
+        if set(staged) != {"index.json", "zone.db"}:
+            raise ImportRefused(["a zone export is zone.db and index.json"])
+        wanted = parsed("a zone's records", lambda: self._load(staged))
+        present = self._all()
+        self._refuse_what_would_not_fit(wanted, present)
+        held = {self._record(r) for r in present if self._seen(r)}
+        keep = {(r.name, r.rtype, r.value) for r in wanted}  # a new ttl removes nothing
+        refuse_removal(
+            self,
+            [
+                f"{r.name} {r.rtype} {r.value if r.rtype != 'TXT' else '(text)'}"
+                for r in held
+                if (r.name, r.rtype, r.value) not in keep
+            ],
+        )
+        for r in self._sorted(held - wanted):  # first: a CNAME takes the place of another record
+            self._call(
+                "zones/records/delete",
+                domain=r.name,
+                zone=self.zone,
+                type=r.rtype,
+                **{_ARG[r.rtype]: r.value},
+            )
+        for r in self._sorted(wanted - held):
+            self.add(r.name, r.rtype, r.value, r.ttl)
+        if not self.disposable:
+            self._created = False  # what was imported is not scratch: close() keeps the zone
+        return len(manifest["files"])
+
 
 def make(
     *,
+    portable: bool = False,
+    disposable: bool = False,
+    allow_removal: bool = False,
+    allow_empty_export: bool = False,
+    export_ceiling: str | None = None,
     user: str = "admin",
     password_env: str,
     zone: str = "svc.example.internal",
@@ -226,7 +444,8 @@ def make(
 ) -> ApiZone:
     """A target on the ``dns`` endpoint (the server's admin API), signing in as ``user`` with the
     password the variable ``password_env`` holds (read when the target is built, so a missing one
-    fails at once, naming the variable, and again at the sign-in)."""
+    fails at once, naming the variable, and again at the sign-in).  ``portable`` adds export and
+    import; ``disposable`` says an import may wipe the zone (the conformance checks need it)."""
     password = env_secret(password_env)
     return ApiZone(
         resolve(capability, env_only=True, schemes=("http", "https")).url,
@@ -235,4 +454,9 @@ def make(
         zone=zone,
         timeout=timeout,
         allow_plaintext=allow_plaintext,
+        portable=portable,
+        disposable=disposable,
+        allow_removal=allow_removal,
+        allow_empty_export=allow_empty_export,
+        export_ceiling=export_ceiling,
     )

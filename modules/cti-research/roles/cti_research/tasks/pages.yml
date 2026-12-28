@@ -61,7 +61,7 @@
       when: cti_research_reload_systemd | bool
       loop: >-
         {{ ['hnx-' ~ cti_research_logical_id ~ '-pages.path']
-           + (cti_research_lanes | map('regex_replace', '^(.*)$', 'hnx-' ~ cti_research_logical_id ~ '-match-\\1.path') | list) }}
+           + (cti_research_lanes | map('regex_replace', '^', 'hnx-' ~ cti_research_logical_id ~ '-match-') | map('regex_replace', '$', '.path') | list) }}
 
 - name: Remove them when pages are off
   when: not (cti_research_pages_enabled | bool)

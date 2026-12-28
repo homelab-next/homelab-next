@@ -16,7 +16,7 @@
       compose_app_export_dir: "{{ freshrss_data_root }}/export"
       # the scheduled copy (compose_app_export_timer): every account's SQLite database through SQLite's online backup
       compose_app_export_files:
-        - {name: feeds-db, kind: sqlite, glob: "{{ freshrss_data_root }}/data/users/*/db.sqlite"}
+        - {name: feeds-db, kind: sqlite, glob: "{{ freshrss_data_root }}/data/users/*/db.sqlite", compose_service: app}
       compose_app_owner: "{{ freshrss_owner }}"
       compose_app_group: "{{ freshrss_group }}"
       compose_app_start: "{{ freshrss_start }}"

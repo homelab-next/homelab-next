@@ -38,13 +38,13 @@ lab_table_namespaces: [{namespace, why}]          # the lake namespaces that are
 lab_volumes: [{name, why}]                        # mounts and volumes the lab keeps (census)
 tlp_readers: [{reader, ceiling, write?, why}]     # every lake reader's TLP ceiling (ADR-0033)
 lake_catalog: <name>                              # the catalog their rules reach (with tlp_readers)
+export_destinations: [{path, ceiling, why}]       # where an export may be kept (tlp.md)
 ```
 
 `tlp_readers` (optional) gives every reader of the lake its TLP ceiling (ADR-0033 decision 6; see
 [TLP labels](tlp.md#tlp-labels-adr-0033)). A reader is `profile:<id>` (an agent), `module:<id>` (a
 module's query consumer), `analyzer:<name>` (a platform analyzer), `user:<name>` or `group:<name>`
-(people signing in to the query engine);
-`ceiling` is a canonical label; `write: true` also lets it insert and delete, never update (an
+(people signing in to the query engine); `ceiling` is a canonical label; `write: true` also lets it insert and delete, never update (an
 update could rewrite a stored label), and only a `red` reader may write: a deliberate choice, since
 a writer sees what it writes. The one exception is an `analyzer:<name>` reader (a platform
 analyzer such as the novelty analyzer, ADR-0036, which amends ADR-0033 decision 6), which may

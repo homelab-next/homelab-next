@@ -2,7 +2,7 @@
 """The audit of the fast tier's live answers (ADR-0055 decision 4d), so that a wrong or a silent
 gate is seen.
 
-Two things are measured, and neither keeps any text:
+Two things are measured, and neither of these keeps any text:
 
 * **Silence.** A gate is a caller key of the gateway.  :func:`silent_gates` counts each one's
   answered decision calls in the gateway's usage log, which holds names and numbers only.  A gate
@@ -11,6 +11,10 @@ Two things are measured, and neither keeps any text:
   sample: :func:`sample_agreement` takes the answers it has at hand, asks the main reasoner a
   bounded random sample of the same questions and returns counts only.  The caller appends the
   record to its report file; :func:`agreement` reads it back.
+
+For a registered question, ``homelabnext.decide.samples`` keeps a share of the live inputs until
+the larger model is asked, and writes the same kind of record (``gate``: the question's id) with
+the counts :func:`audit_counts` reads.
 
 Agreement with the larger model is not correctness (a shared blind spot reads as agreement); a
 drop is a reason to look, and only an operator-checked gold set grades (ADR-0055 decision 5)."""
@@ -23,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-__all__ = ["CANNOT_MEASURE", "agreement", "sample_agreement", "silent_gates"]
+__all__ = ["CANNOT_MEASURE", "agreement", "audit_counts", "sample_agreement", "silent_gates"]
 
 #: the lab-checks exit code for "could not measure" (0 pass, 1 fail)
 CANNOT_MEASURE = 100
@@ -113,3 +117,17 @@ def agreement(lines: Iterable[str], gate: str, days: float, now: datetime) -> tu
         if isinstance(a, int) and isinstance(g, int) and 0 <= g <= a:
             asked, agreed = asked + a, agreed + g
     return asked, agreed
+
+
+def audit_counts(lines: Iterable[str], gate: str, days: float, now: datetime) -> dict[str, int]:
+    """``sampled``, ``disagreed``, ``checked`` and ``dropped`` of ``gate`` over the records of the last
+    ``days``; empty when no record has them."""
+    out: dict[str, int] = {}
+    for at, rec in _records(lines):
+        if rec.get("gate") != gate or not now - timedelta(days=days) <= at <= now:
+            continue
+        for key in ("sampled", "disagreed", "checked", "dropped"):
+            n = rec.get(key)
+            if type(n) is int and n >= 0:
+                out[key] = out.get(key, 0) + n
+    return out

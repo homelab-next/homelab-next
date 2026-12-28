@@ -14,7 +14,7 @@ names a real host, address, VM id, zone or secret value; those live only in the 
 | | |
 |---|---|
 | Slot | `dns` (contract `conformance/protocols/dns.py`), stateful, exported as zone files |
-| Adapter | `homelabnext.conform.adapters.dns_zone:make` (the zone contract over the admin API) |
+| Adapter | `homelabnext.conform.adapters.dns_zone:make` (the zone contract over the admin API; with `portable: true` it also exports and imports the A, AAAA, CNAME and TXT records of one zone; an import removes the ones the export lacks, [conformance](../../docs/conformance.md)) |
 | Product | Technitium DNS Server 15.4.0, `docker.io/technitium/dns-server` pinned by tag and digest |
 | Host role | `server`: kind `vm`, baseline `base`, footprint 1 vCPU, 1 GB, 8 GB |
 | Role | `technitium` (role interface v1), a wrapper of the core `compose_app` |

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.modules.network_sensor_module import MID, ROLE_DIR, ROOT, var
+from tests.modules.network_sensor_module import MID, ROLE_DIR, var
 
 
 def load(tail):
@@ -100,7 +100,7 @@ def test_removal_keeps_a_rotation_rule_for_the_kept_logs():
     assert f"logrotate.d/hnx-{MID}" not in remove
 
 
-ENROLL = ROOT / "ansible" / "roles" / f"{MID}_enroll"
+ENROLL = ROLE_DIR.parent / f"{MID}_enroll"
 
 
 @pytest.mark.requires_tool("ansible-playbook")
@@ -113,7 +113,7 @@ def test_the_external_network_setting_replaces_that_one_group_of_the_enroll_role
     at = next(
         i
         for i, t in enumerate(block)
-        if t.get("ansible.builtin.include_role", {}).get("name") == f"{MID}_enroll"
+        if t.get("ansible.builtin.include_role", {}).get("name", "").endswith(f"/{MID}_enroll")
     )
     groups_var = f"{MID}_enroll_standard_groups"
     out = tmp_path / "groups.json"

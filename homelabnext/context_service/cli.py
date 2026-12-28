@@ -5,8 +5,10 @@
   the HTTP server, and index in the background: fetch every source, or, when a fetch fails at
   start, index the checkouts already on disk (``/ready`` stays 503 until one index succeeded).
 * ``reindex``: ask the running server to fetch and index now (``POST /v1/reindex`` on loopback,
-  with the admin token from the environment): what the timer runs inside the container. Exit 0 on
-  a successful run, 1 on a failed one, 2 when the server is busy or unreachable.
+  with the admin token from the environment): what the timer runs inside the container. While
+  another run is at work (the one at the server's own start) it asks again until its time is up,
+  and for the first minutes while the server does not listen yet.
+  Exit 0 on a successful run, 1 on a failed one, 2 when the server is unreachable or still busy.
 * ``check``: ask the running server for its self-check (``POST /v1/check``): exit 0 when the
   canned query found its item (and the judge, when on, cleared it), else 1. Prints the JSON answer.
 """
@@ -18,15 +20,20 @@ import os
 import signal
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from .config import ADMIN_ENV, Config, ConfigError, load
 
 __all__ = ["DEFAULT_CONFIG", "main"]
 
 DEFAULT_CONFIG = "/etc/hnx-context/config.json"
+#: seconds between two asks while another reindex runs
+BUSY_PAUSE_S = 5.0
+#: how long a server that starts may refuse the connection (it listens once its model is loaded)
+START_WAIT_S = 300.0
 
 
 def _post(cfg: Config, path: str, env: Mapping[str, str], timeout: float) -> tuple[int, dict]:
@@ -48,6 +55,30 @@ def _post(cfg: Config, path: str, env: Mapping[str, str], timeout: float) -> tup
             return exc.code, json.loads(exc.read().decode("utf-8"))
         except (ValueError, RecursionError):
             return exc.code, {}
+
+
+def _reindex(
+    cfg: Config,
+    env: Mapping[str, str],
+    timeout: float,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[int, dict]:
+    """A run of our own, after the one at work.  Busy is no success: a run that hangs keeps every
+    later one from its turn, and that has to fail the job."""
+    began = clock()
+    deadline = began + timeout
+    while True:
+        try:
+            got = _post(cfg, "/v1/reindex", env, max(deadline - clock(), 1.0))
+        except urllib.error.URLError as exc:
+            starting = isinstance(exc.reason, ConnectionRefusedError)
+            if not starting or clock() + BUSY_PAUSE_S >= min(deadline, began + START_WAIT_S):
+                raise
+        else:
+            if got[0] != 409 or clock() + BUSY_PAUSE_S >= deadline:
+                return got
+        sleep(BUSY_PAUSE_S)
 
 
 def initial_index(service) -> None:
@@ -86,9 +117,11 @@ def main(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
     if argv[0] == "serve":
         return serve(cfg, env)
     timeout = float(argv[1]) if len(argv) > 1 else 3600.0
-    path = "/v1/reindex" if argv[0] == "reindex" else "/v1/check"
     try:
-        status, doc = _post(cfg, path, env, timeout)
+        if argv[0] == "reindex":
+            status, doc = _reindex(cfg, env, timeout)
+        else:
+            status, doc = _post(cfg, "/v1/check", env, timeout)
     except (OSError, ValueError, RecursionError) as exc:
         print(json.dumps({"ok": False, "error": f"unreachable ({type(exc).__name__})"}))
         return 2

@@ -6,6 +6,9 @@
   "Makefile": {
    "caddy": 5
   },
+  "ansible/ansible.cfg": {
+   "suricata": 1
+  },
   "ansible/inventory/example/hosts.yml": {
    "nifi": 3
   },
@@ -27,45 +30,6 @@
   "ansible/roles/open_webui/vars/main.yml": {
    "ollama": 4,
    "vllm": 1
-  },
-  "ansible/roles/suricata_enroll/": {
-   "suricata": 1
-  },
-  "ansible/roles/suricata_enroll/defaults/main.yml": {
-   "suricata": 10
-  },
-  "ansible/roles/suricata_enroll/meta/argument_specs.yml": {
-   "suricata": 20
-  },
-  "ansible/roles/suricata_enroll/tasks/backup.yml": {
-   "suricata": 1
-  },
-  "ansible/roles/suricata_enroll/tasks/export.yml": {
-   "suricata": 5
-  },
-  "ansible/roles/suricata_enroll/tasks/health.yml": {
-   "suricata": 1
-  },
-  "ansible/roles/suricata_enroll/tasks/main.yml": {
-   "suricata": 34
-  },
-  "ansible/roles/suricata_enroll/tasks/readiness.yml": {
-   "suricata": 9
-  },
-  "ansible/roles/suricata_enroll/tasks/restore.yml": {
-   "suricata": 1
-  },
-  "ansible/roles/suricata_enroll/tasks/upgrade.yml": {
-   "suricata": 2
-  },
-  "ansible/roles/suricata_enroll/tasks/validate.yml": {
-   "suricata": 5
-  },
-  "ansible/roles/suricata_enroll/templates/address-groups.yaml.j2": {
-   "suricata": 4
-  },
-  "ansible/roles/suricata_enroll/vars/main.yml": {
-   "suricata": 2
   },
   "ansible/roles/tailscale_node/": {
    "tailscale": 1
@@ -1639,7 +1603,6 @@
   },
   "tests/roles/test_role_lint.py": {
    "nifi": 1,
-   "suricata": 1,
    "tailscale": 1,
    "vllm": 1,
    "wazuh": 1
