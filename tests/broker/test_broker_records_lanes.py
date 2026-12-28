@@ -684,7 +684,7 @@ def test_validate_checks_the_tree_and_names_what_stops_everything(tmp_path, caps
     assert "incidents/notes.txt: counts as an active recall" in said.err
     tree(svc).chmod(0o755)
     code, said = run()
-    assert code == 1 and "not 0700" in said.out
+    assert code == 1 and "not 0700: chmod 700 it" in said.out
 
 
 # ---------------------------------------------------------------- events: quota, share, number

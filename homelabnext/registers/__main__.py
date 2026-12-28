@@ -181,7 +181,7 @@ def main(argv=None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-    except RegisterError as ex:
+    except (RegisterError, PermissionError) as ex:  # a records tree is its broker's alone
         print(f"[registers] FATAL: {ex}", file=sys.stderr)
         return 1
     return 0

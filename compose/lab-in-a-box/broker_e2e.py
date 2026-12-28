@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import html
 import json
 import os
@@ -485,6 +486,9 @@ def run_scenario(setup: Setup) -> list[dict[str, Any]]:
         if not out["path"].startswith("records/inbox/") or f"-{slug()}-" not in out["path"]:
             raise StepFailed(f"filed as {out['path']}")
         # the tree is the broker's alone: what was filed is read back through the relay
+        with contextlib.suppress(OSError):
+            os.listdir(setup.data_root / "records" / "inbox")
+            raise StepFailed("the edge can look into the records tree")
         name = out["path"].rsplit("/", 1)[1]
         proc = await anyio.to_thread.run_sync(
             lambda: relay_records(setup, "relay", "records-pending", ceiling="red", name=name)

@@ -139,9 +139,11 @@ on a note there. No lane writes `decided/` or raises a recall, and the writer's 
 the broker's to set. Events count in the lane's bytes and in their writer's share, at most 200 per
 writer and record. A closing event (`close`, `released`) is never refused for a number.
 
-**Before you switch one on: who can still read the tree.** `records/` and every directory in it
-become the broker's alone (`0700`); no other user can list `inbox/` or `decided/`, the broker's
-group included. A person reads and decides through the approval relay (`records-pending`,
+**Before you switch one on: who can still read the tree.** `records/` is the broker's alone
+(`0700`); no other user can reach `inbox/` or `decided/` in it, the broker's group included. A new
+tree is made that way. **One that is already there with a wider mode is not changed**: the broker
+refuses records and gated requests and names the mode, until you run `chmod 700` on it as the
+broker's user (a lab in a box with an old volume too). A person reads and decides through the approval relay (`records-pending`,
 `records-decide`). Anything that reads the files must run as the broker's user or be left out:
 
 * `hnx records decide` (with `--break-glass` while a broker serves the tree), `hnx registers

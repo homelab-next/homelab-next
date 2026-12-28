@@ -77,6 +77,17 @@ def test_a_closed_records_tree_is_a_finding_and_never_a_count_of_zero(records):
     assert (r.value, r.sample) == (None, 0) and r.finding.startswith("cannot look into inbox: ")
 
 
+def test_a_note_nobody_may_read_is_a_finding_and_never_left_out(records):
+    (records / "inbox" / "2026-10-20-x.md").write_text("x")
+    ctx = Context(NOW, records_root=records)
+    assert read({"source": "records:inbox"}, ctx).value == 0.0  # no note at all: not counted
+    (records / "inbox" / "2026-10-20-x.md").chmod(0)
+    r = read({"source": "records:inbox"}, ctx)
+    assert (r.value, r.sample) == (None, 0) and r.finding.startswith(
+        "cannot read inbox/2026-10-20-x"
+    )
+
+
 def test_manual_is_not_read_and_a_missing_input_is_a_finding():
     assert read({"source": "manual"}, Context(NOW)) is None
     ctx = Context(NOW)

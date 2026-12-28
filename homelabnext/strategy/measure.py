@@ -161,8 +161,10 @@ def _records(arg: str, src: str, ctx: Context, now: str) -> Reading:
     for name in names:
         try:
             fm, _ = parse_note((d / name).read_text(encoding="utf-8"))
-        except (OSError, NoteError):
+        except (FileNotFoundError, NoteError):  # decided meanwhile, or no note at all
             continue
+        except OSError as exc:
+            return Reading(None, f"cannot read {m['lane']}/{name}: {exc.strerror}", now, 0, src)
         n += m["type"] is None or fm.get("type") == m["type"]
     return Reading(float(n), None, now, 1, f"{src}: {n} note(s) at {now}")
 

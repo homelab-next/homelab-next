@@ -62,7 +62,10 @@ def tree_problem(path: Path, owner: int) -> str:
     if st.st_uid != owner:
         return f"records tree {path} belongs to user {st.st_uid}, not to the broker's ({owner})"
     if stat.S_IMODE(st.st_mode) != 0o700:
-        return f"records tree {path} has mode {stat.S_IMODE(st.st_mode):04o}, not 0700"
+        return (
+            f"records tree {path} has mode {stat.S_IMODE(st.st_mode):04o}, not 0700: "
+            "chmod 700 it as the broker's user, then nobody else reads it"
+        )
     return ""
 
 
