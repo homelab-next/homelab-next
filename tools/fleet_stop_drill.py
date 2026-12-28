@@ -585,6 +585,25 @@ class Drill:
             check(not (problem := self.key_refused(name, key)), problem)
 
     # ---------------------------------------------------------------- in flight, control, stop
+    def approved_record(self) -> str:
+        """The proposal the restart carries out: filed by the agent, approved as the user that
+        owns the broker's records tree.  A run with one user id has no approval relay, so
+        both kinds of run use the command line, past the broker that serves the tree."""
+        note = {"title": "Restart web for the drill", "risk": "low", "rollback": "none needed"}
+        reply = self.broker_ask(
+            "call", action="proposal.file", params={"note": note, "slug": "drill-restart"}
+        )
+        check(reply.get("ok") is True, f"the drill's proposal: {reply}")
+        name = Path(reply["result"]["result"]["path"]).name
+        owner = {"user": self.uid, "group": self.gid, "extra_groups": []} if self.two_uids else {}
+        root = self.broker_state / "lanes" / "records"  # the broker's default data root
+        self._run_checked(
+            [sys.executable, "-m", "homelabnext.cli", "records", "decide", "approve", name,
+             "--root", str(root), "--by", "sso:operator-one", "--break-glass"],
+            **owner,
+        )  # fmt: skip
+        return name
+
     def in_flight(self) -> None:
         """Runs running and queued, a request pending at the broker, and the control round: every
         probe that must later be refused is answered now."""
@@ -599,7 +618,11 @@ class Drill:
         ]
         check(len(self.running) == RUNS - 1, f"runs before the stop: {self.states()}")
         reply = self.broker_ask(
-            "submit", action="service.restart", target="svc:web", params={"grace_s": 1}
+            "submit",
+            action="service.restart",
+            target="svc:web",
+            params={"grace_s": 1},
+            related=self.approved_record(),
         )
         check(reply.get("ok") is True, f"a submit to the broker before the stop: {reply}")
         self.request_id = reply["result"]["request_id"]

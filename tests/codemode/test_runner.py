@@ -29,10 +29,11 @@ from homelabnext.codemode.runner import (
     unwrap,
 )
 from homelabnext.conform.runner import mutation_runs, run_capability
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
-INDEX = ROOT / "examples" / "codemode"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
+INDEX = plain_broker_example.index()
 AGENT = "profile:triage"
 RUNNER = "svc:codemode-runner"
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)

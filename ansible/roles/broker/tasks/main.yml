@@ -299,10 +299,27 @@
          or broker_relay_env is changed) else 'started' }}
   when: broker_relay | bool and broker_start | bool
 
-- name: Wait for the socket
-  ansible.builtin.wait_for:
-    path: "{{ broker_socket }}"
-    timeout: 30
+# an answer, not the file: a broker that was killed leaves its socket file behind, and the new one
+# binds it only after it has folded the records tree (docs/broker.md). Any answer will do, a
+# refusal of this peer included.
+- name: Wait for the broker to answer on its socket
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import socket, sys
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(10)
+        s.connect(sys.argv[1])
+        s.sendall(b'{"v":1,"op":"actions"}\n')
+        sys.exit(0 if s.recv(1) else 1)
+      - "{{ broker_socket }}"
+  register: broker_answer
+  until: ansible_check_mode or (broker_answer.rc == 0)
+  retries: 90  # about 3 minutes: a large records tree takes a while to fold at start
+  delay: 2
+  changed_when: false
   when: broker_start | bool
 
 - name: Write the gate's verdicts for the host exporter

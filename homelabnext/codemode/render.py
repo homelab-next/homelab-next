@@ -200,6 +200,13 @@ def _ts_result_types(model: ProfileModel) -> list[str]:
 TARGET_NOTE = "the svc:<name> the call is about (the request's target, not a parameter)"
 
 
+#: what related is, in a method's notes
+RELATED_NOTE = (
+    "the file name of the approved records note this call carries out (the request's related, "
+    "not a parameter); without it the broker refuses the call"
+)
+
+
 def _with_target(m: Method) -> dict[str, Any]:
     """The method's argument object in TypeScript: its params, plus ``target`` (a string,
     required when the action's target is) for an action that takes one."""
@@ -208,6 +215,8 @@ def _with_target(m: Method) -> dict[str, Any]:
         schema["properties"] = {**(m.params.get("properties") or {}), "target": {"type": "string"}}
         if m.target == "required":
             schema["required"] = [*m.params.get("required", []), "target"]
+    if m.related:
+        schema["properties"] = {**(schema.get("properties") or {}), "related": {"type": "string"}}
     return schema
 
 
@@ -361,6 +370,8 @@ def _doc_lines(m: Method, param_prefix: str) -> list[str]:
     notes = {name: _param_note(props[name]) for name in props}
     if m.target:
         notes["target"] = TARGET_NOTE + ("" if m.target == "required" else "; optional")
+    if m.related:
+        notes["related"] = RELATED_NOTE
     params = []
     for name in sorted(notes):
         note = notes[name]
@@ -397,7 +408,7 @@ def _py_args(m: Method, used: set[str]) -> list[str]:
     props = m.params.get("properties") or {}
     required = set(m.params.get("required", []))
     args = []
-    if props or m.target:
+    if props or m.target or m.related:
         args.append("*")
         if m.target == "required":
             args.append("target: str")
@@ -406,6 +417,8 @@ def _py_args(m: Method, used: set[str]) -> list[str]:
         if m.target == "optional":
             args.append("target: str | None = None")
         args += [f"{n}: {py_type(props[n], used)} = ..." for n in ordered if n not in required]
+        if m.related:
+            args.append("related: str | None = None")
     ap = _open_value(m.params)
     if ap is not False:
         args.append(f"**params: {py_type(ap if isinstance(ap, Mapping) else True, used)}")
@@ -487,8 +500,9 @@ def render_py(model: ProfileModel) -> str:
 
 
 # ----------------------------------------------------------- the runtime prelude
-#: one method of a prelude: (namespace, method, action, target, whether a param is named target)
-PreludeMethod = tuple[str, str, str, "str | None", bool]
+#: one method of a prelude: (namespace, method, action, target, whether a param is named
+#: target, whether the method takes related)
+PreludeMethod = tuple[str, str, str, "str | None", bool, bool]
 
 
 def _prelude_method(pm: PreludeMethod) -> list[str]:
@@ -496,22 +510,33 @@ def _prelude_method(pm: PreludeMethod) -> list[str]:
     takes one) as the request's target and every other keyword as its params.  A ``target=``
     given to an action that takes none is refused here, a ``TypeError`` before anything is
     sent, rather than passed on as a param an open schema would accept."""
-    _ns, method, action, target, own = pm
+    _ns, method, action, target, own, related = pm
     name = json.dumps(action)
+    keywords, passed = [], ""
     if target:
-        default = "" if target == "required" else "=None"
-        sig, call = f"self, *, target{default}, **params", f"call({name}, params, target=target)"
-        return [f"        def {method}({sig}):", f"            return {call}"]
-    lines = [f"        def {method}(self, **params):"]
-    if not own:
+        keywords.append("target" if target == "required" else "target=None")
+        passed += ", target=target"
+    if related:
+        keywords.append("related=None")
+        passed += ", related=related"
+    sig = ", ".join(["self", *(["*", *keywords] if keywords else []), "**params"])
+    lines = [f"        def {method}({sig}):"]
+    if not target and not own:
         msg = json.dumps(f"{action} takes no target")
         lines += ['            if "target" in params:', f"                raise TypeError({msg})"]
-    return [*lines, f"            return call({name}, params)"]
+    return [*lines, f"            return call({name}, params{passed})"]
 
 
 def _model_methods(model: ProfileModel) -> list[PreludeMethod]:
     return [
-        (m.namespace, m.method, m.action, m.target, "target" in (m.params.get("properties") or {}))
+        (
+            m.namespace,
+            m.method,
+            m.action,
+            m.target,
+            "target" in (m.params.get("properties") or {}),
+            m.related,
+        )
         for m in model.methods
     ]
 
@@ -596,7 +621,8 @@ def prelude_from_index(doc: Mapping[str, Any]) -> str:
             problems.append(f"{name}: namespace {ns!r} is reserved")
             continue
         props = (entry.get("params") or {}).get("properties") or {}
-        methods.append((ns, method, name, target, isinstance(props, Mapping) and "target" in props))
+        own = isinstance(props, Mapping) and "target" in props
+        methods.append((ns, method, name, target, own, entry.get("related") is True))
     # the generator's own collision check: an index naming two actions that render as one
     # method, or two namespaces as one class, would let one stub stand for another action
     problems += name_collisions(profile, [m[2] for m in methods])
@@ -636,6 +662,7 @@ def render_index(model: ProfileModel) -> str:
                     else None
                 ),
                 "signatures": _signatures(m),
+                **({"related": True} if m.related else {}),
             }
             for m in model.methods
         ],

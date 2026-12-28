@@ -51,7 +51,8 @@ For every schema under ``schemas/<dir>/`` (top level only):
 Instances may be ``.json``, ``.yaml``/``.yml`` or ``.md`` (YAML frontmatter).
 
 Semantic helpers that JSON Schema cannot express live here too:
-:func:`check_note_filename`, :func:`check_kanban_board`, :func:`check_profile_ceiling`.
+:func:`check_note_filename`, :func:`check_kanban_board`, :func:`check_profile_ceiling`; a records
+note's examples and negatives are also held to ``records.state.note_problems``.
 
 Usage: ``python tools/schema_check.py [--root DIR] [--freeze] [--strict] [--base REF]``
 """
@@ -1233,6 +1234,16 @@ def _metaschema_error(text: str) -> str | None:
     return None
 
 
+def _semantic_check(schema_path: Path):
+    """What an instance that passes its schema must also satisfy: a records note's rules that
+    JSON Schema cannot express (:func:`homelabnext.records.state.note_problems`)."""
+    if (schema_path.parent.name, schema_path.name) != ("records", "note.schema.json"):
+        return lambda instance: []
+    from homelabnext.records.state import note_problems
+
+    return note_problems
+
+
 def check_schema(
     root: Path,
     schema_path: Path,
@@ -1259,17 +1270,19 @@ def check_schema(
     if not negs and not schema.get("x-defs-only"):
         probs.append(Problem(rel, "no negative (negative/<stem>.<label>.<ext>)"))
     loaded: dict[Path, Any] = {}  # each example is read once, for its validation and its lint
+    semantic = _semantic_check(schema_path)
     for f in exs:
         try:
             loaded[f] = load_instance(f)
-            errs = errors_for(schema, loaded[f], registry)
+            errs = errors_for(schema, loaded[f], registry) or semantic(loaded[f])
         except Exception as exc:
             errs = [f"unreadable: {exc}"]
         for e in errs:
             probs.append(Problem(f.relative_to(root).as_posix(), f"example rejected: {e}"))
     for f in negs:
         try:
-            errs = errors_for(schema, load_instance(f), registry)
+            instance = load_instance(f)
+            errs = errors_for(schema, instance, registry) or semantic(instance)
         except Exception as exc:
             probs.append(Problem(f.relative_to(root).as_posix(), f"negative unreadable: {exc}"))
             continue

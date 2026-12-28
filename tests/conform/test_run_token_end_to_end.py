@@ -44,6 +44,7 @@ from homelabnext.broker.client import BrokerClient
 from homelabnext.broker.server import BrokerServer
 from homelabnext.broker.service import BrokerService, load_manifest
 from homelabnext.orchestration.trace import make_traceparent, new_span_id
+from tests import plain_broker_example
 from tests.conform.controller_rig import OFFLINE, ROOT, build_controller, harness
 from tests.suite_policy import require_tool
 
@@ -514,7 +515,7 @@ def test_a_runs_token_reaches_the_gateway_and_its_budget_holds(rig):
 
 def broker_service(state: Path, profile: str, key: str) -> BrokerService:
     """The real broker, this user being ``profile``."""
-    manifest, docs = load_manifest(ROOT / "examples" / "broker" / "manifest.yml")
+    manifest, docs = load_manifest(plain_broker_example.directory() / "manifest.yml")
     manifest.update(
         callers=[{"uid": os.getuid(), "profile": profile}],
         run_token_keys={"b1": "RUN_TOKEN_B1"},
@@ -524,7 +525,7 @@ def broker_service(state: Path, profile: str, key: str) -> BrokerService:
         state / "state",
         manifest,
         handler_docs=docs,
-        base_dir=ROOT / "examples" / "broker",
+        base_dir=plain_broker_example.directory(),
         data_root=state / "data",
         resolve_secret={"RUN_TOKEN_B1": key}.__getitem__,
     )

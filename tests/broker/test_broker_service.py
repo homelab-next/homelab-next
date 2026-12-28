@@ -27,9 +27,10 @@ from homelabnext.broker.service import (
 from homelabnext.broker.state import FileApprovalStore, StateDir, is_id, write_exclusive
 from homelabnext.conform.runner import mutation_runs, run_capability
 from homelabnext.events.envelope import event_problems
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
 AGENT = "profile:triage"
 APPROVER = "sso:operator-one"

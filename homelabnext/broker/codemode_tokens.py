@@ -48,6 +48,7 @@ from .common import (
     _stamp,
     log,
 )
+from .preconditions import printable
 from .relay import BROKER_SOURCE
 from .runs import _RUN, RUN_BUDGET_EXHAUSTED, RUN_BUDGET_UNAVAILABLE, Run, is_wrap_up
 from .state import (
@@ -469,12 +470,15 @@ class _CodemodeTokensMixin:
             _RUN.reset(bound)
             _TOKEN.reset(ctx)
 
-    def _token_op(self, token, command, args, operation, target, sandbox_id) -> dict[str, Any]:
+    def _token_op(
+        self, token, command, args, operation, target, sandbox_id, related=None
+    ) -> dict[str, Any]:
         """A call or submit made with a token, after the token checks and the count.  Both
         decide under the store's lock: a request that needs approval (and every submit) is
         stored and the token paused in that same step, so no call is admitted once the pause is
         decided, and a crash cannot leave a submitted request beside a live token."""
         args = dict(args) if isinstance(args, Mapping) else args
+        command = printable(command)
         self.refuse_if_stopped(self.token_actor(token), operation, command)
         with self.tokens.locked():
             tok = self.tokens.by_secret(token)
@@ -485,7 +489,9 @@ class _CodemodeTokensMixin:
                 self._count(tok)
                 actor = tok["claims"]["actor"]
                 with self._as_token(tok):
-                    act, request, decision = self._admit(actor, command, args, operation, target)
+                    act, request, decision = self._admit(
+                        actor, command, args, operation, target, related
+                    )
                     pause = decision["enforced"] and (
                         operation == "submit" or decision["verdict"] == "needs-approval"
                     )
@@ -510,18 +516,19 @@ class _CodemodeTokensMixin:
                 return {"result": self._shadow(actor, act, request, decision, operation), **answer}
             if decision["verdict"] != "allow":  # a submit-only path never gets here
                 raise _carry(Denied("needs approval", reason="approval-required"), request)
+            self._note_named(request)
             return {"result": self._run_audited(actor, act, request, args, "call"), **answer}
 
-    def token_call(self, token, command, args, *, target: str | None = None, sandbox_id=None):
+    def token_call(self, token, command, args, *, target=None, sandbox_id=None, related=None):
         """``call`` as the token's actor, after the token checks and the count: ``{result,
         request_id, request_digest[, target]}``, or ``{state: pending, ...}`` when the call
         needs approval, which pauses the token."""
-        return self._token_op(token, command, args, "call", target, sandbox_id)
+        return self._token_op(token, command, args, "call", target, sandbox_id, related)
 
-    def token_submit(self, token, command, args, *, target: str | None = None, sandbox_id=None):
+    def token_submit(self, token, command, args, *, target=None, sandbox_id=None, related=None):
         """``submit`` as the token's actor: ``{state: pending, request_id, request_digest}``; the
         token is paused (the request waits for an approval and a run)."""
-        return self._token_op(token, command, args, "submit", target, sandbox_id)
+        return self._token_op(token, command, args, "submit", target, sandbox_id, related)
 
     def token_run(self, token, request_id, *, sandbox_id=None):
         """Run, as the token's actor, the request an earlier token of the same execution paused

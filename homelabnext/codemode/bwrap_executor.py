@@ -85,7 +85,7 @@ CPU_QUOTA_PERCENT = 100  # one CPU's worth of rate
 MAX_LINE_BYTES = 1 << 20  # one request line from the box
 MAX_REPLY_BYTES = 4 << 20  # one reply line from the broker
 _HEADER_MAX = 65536  # the result header's line
-_REQUEST_KEYS = frozenset({"action", "args", "op", "target"})
+_REQUEST_KEYS = frozenset({"action", "args", "op", "target", "related"})
 _POLL_S = 0.005
 _REAP_S = 5.0  # how long a killed scope may take to be empty
 _CPU_PERIOD_US = 100_000
@@ -335,7 +335,7 @@ class Relay:
             and request["action"]
             and isinstance(request.get("args"), dict)
             and request.get("op", "call") in ("call", "submit")
-            and ("target" not in request or isinstance(request["target"], str))
+            and all(isinstance(request.get(k, ""), str) for k in ("target", "related"))
         ):
             return None, _reply_error("request-malformed")
         if self.sent >= self.max_calls:

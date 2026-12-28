@@ -35,6 +35,10 @@ _LANE_WRITES = {
     "finding.write": (1, "auto", "auto", "auto"),
     "proposal.file": (2, "auto", "auto", "auto"),
 }
+_RECORD_WRITES = dict.fromkeys(
+    ("task.file", "hold.place", "finding.file", "deconfliction.register", "recall.ack"),
+    (1, "auto", "auto", "auto"),
+)
 _READS = {
     "service.status": (0, "auto", "auto", "auto"),
     "dns.lookup": (0, "auto", "auto", "auto"),
@@ -65,8 +69,13 @@ EXPECTED = {
         "approval.test": (1, "auto", HOLD, HOLD),
         "vault.gate": (4, "auto_notify", HOLD, HOLD),
     },
-    EXAMPLE: {**_LANE_WRITES, **_READS, **_RESTART},
-    PRODUCTION: {**_LANE_WRITES, "service.status": _READS["service.status"], **_RESTART},
+    EXAMPLE: {**_LANE_WRITES, **_RECORD_WRITES, **_READS, **_RESTART},
+    PRODUCTION: {
+        **_LANE_WRITES,
+        **_RECORD_WRITES,
+        "service.status": _READS["service.status"],
+        **_RESTART,
+    },
 }
 
 
@@ -296,7 +305,7 @@ def test_validate_warns_on_stderr(tmp_path, capsys):
     target.write_text(yaml.safe_dump(undeclared()))
     assert main(["validate", str(target)]) == 0
     out = capsys.readouterr()
-    assert "ok (8 actions" in out.out
+    assert "ok (13 actions" in out.out
     assert "warning: service.restart: runs something and declares no risk" in out.err
 
 

@@ -276,7 +276,8 @@ shared volume and has no network at all; the hub (user `hnx-hub`, the manifest's
 `/approvals` behind a front door whose one trusted proxy is the edge's fixed address
 (`LAB_BROKER_EDGE_ADDRESS`); the edge, root with only `SETUID`/`SETGID`, starts the agent's
 `hnx broker mcp` as `hnx-agent-triage` under a real MCP stdio client, an unmapped uid, and the
-relay's audit read, and plays the edge for the approver. What it asserts, step by step:
+relay's audit read, and plays the edge for the approver. The records tree is closed to the edge:
+what was filed and approved is seen and done through the relay. What it asserts, step by step:
 [broker testing](broker.md#testing). `make lab-broker` runs only these three containers.
 
 **The cold start.** `smoke.sh --cold-start` and `--power-cut` bring the stack up

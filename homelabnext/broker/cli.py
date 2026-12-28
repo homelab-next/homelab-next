@@ -150,6 +150,10 @@ def _params_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--target", help="svc:NAME the action is about")
 
 
+def _linked_opt(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--related", help="the approved records note the request carries out")
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="hnx broker", description="the reference broker service")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -283,6 +287,7 @@ def _parser() -> argparse.ArgumentParser:
         if name in ("call", "submit"):
             p.add_argument("action")
             _params_opts(p)
+            _linked_opt(p)
         elif name != "actions":
             p.add_argument("request_id")
         p.add_argument("--as", dest="who", help="the actor, profile:NAME (dev identity only)")
@@ -408,6 +413,7 @@ def _table_problems(manifest: dict, tables: list[str]) -> list[str]:
 
 def _validate(args) -> int:
     path = Path(args.path)
+    from .preconditions import exemption_lines, unmarked_line
     from .service import _parse_errors, _read_doc
 
     try:
@@ -423,13 +429,22 @@ def _validate(args) -> int:
         problems += _table_problems(manifest, args.decision_table)
         more, warnings = _risk_problems(manifest, args.risk_policy)
         problems += more
+    exempt = []
+    if not problems:
+        exempt = exemption_lines(manifest)
+        warnings += [line for line in [unmarked_line(manifest)] if line]
     rows = []
     if args.data_root and not problems:
         ledger = Path(args.state) / "lanes-ledger" if args.state else None
         rows = lane_usage(manifest, args.data_root, ledger=ledger)
+        more, stops = _records_findings(manifest, args.data_root, args.state)
+        problems += more
+        warnings += stops
     if args.json:
         doc = {"manifest": str(path), "ok": not problems, "problems": problems}
         doc["warnings"] = warnings
+        if exempt:
+            doc["exemptions"] = exempt
         if args.data_root:
             doc["lane_usage"] = rows
         print(json.dumps(doc, indent=2))
@@ -438,12 +453,38 @@ def _validate(args) -> int:
     else:
         actions = len(manifest["actions"])
         print(f"{path}: ok ({actions} actions, {len(manifest.get('lanes', []))} lanes)")
+        for line in exempt:
+            print(f"{path}: {line}")
         for row in rows:
             print(_usage_line(row))
     if not args.json:
         for warning in warnings:
             print(f"{path}: warning: {warning}", file=sys.stderr)
     return 1 if problems else 0
+
+
+def _records_findings(manifest: dict, data_root: str, state_dir) -> tuple[list[str], list[str]]:
+    """(problems, warnings) of the records tree of a manifest with a ``records`` lane: it is the
+    broker's alone (problem), and a file in it that holds everything is named (warning).  The
+    broker's user is the state directory's owner when ``--state`` names it, else the caller."""
+    roots = [ld["root"] for ld in manifest.get("lanes", []) if ld["kind"] == "records"]
+    if not roots:
+        return [], []
+    from datetime import UTC, datetime
+
+    from homelabnext.records.state import fold, read_tree
+
+    from .records_state import stopping_files, tree_problem
+
+    tree = Path(data_root, roots[0])
+    if not os.path.lexists(tree):
+        return [], []  # the broker makes it, mode 0700
+    owner = Path(state_dir).stat().st_uid if state_dir else os.geteuid()
+    problem = tree_problem(tree, owner)
+    if problem:
+        return [problem], []
+    folded = fold(read_tree(tree), now=datetime.now(UTC))  # hermetic: allow the check's own time
+    return [], [f"records: {line}" for line in stopping_files(folded)]
 
 
 def _risk_problems(manifest: dict, policy_file: str | None) -> tuple[list[str], list[str]]:
@@ -659,11 +700,11 @@ class _Local:
         who = self._who()
         return {"caller": who, "actions": self.svc.actions_for(who)}
 
-    def call(self, action, params, target):
-        return self.svc.call(self._who(), action, params, target=target)
+    def call(self, action, params, target, related=None):
+        return self.svc.call(self._who(), action, params, target=target, related=related)
 
-    def submit(self, action, params, target):
-        rid = self.svc.submit(self._who(), action, params, target=target)
+    def submit(self, action, params, target, related=None):
+        rid = self.svc.submit(self._who(), action, params, target=target, related=related)
         waiting = self.svc.state.get_request(rid)["verdict"] == "needs-approval"
         return {"request_id": rid, "state": "pending", "awaiting_approval": waiting}
 
@@ -707,11 +748,11 @@ class _Remote:
     def actions(self):
         return self.c.actions()
 
-    def call(self, action, params, target):
-        return self.c.call(action, params, target=target)
+    def call(self, action, params, target, related=None):
+        return self.c.call(action, params, target=target, related=related)
 
-    def submit(self, action, params, target):
-        return self.c.submit(action, params, target=target)
+    def submit(self, action, params, target, related=None):
+        return self.c.submit(action, params, target=target, related=related)
 
     def status(self, rid):
         return self.c.status(rid)
@@ -750,10 +791,10 @@ def _run(args) -> int:
         )
         _out(args, doc, text or f"{doc['caller']} may do nothing")
     elif args.cmd == "call":
-        result = b.call(args.action, _params(args), args.target)
+        result = b.call(args.action, _params(args), args.target, args.related)
         _out(args, {"result": result}, json.dumps(result, default=repr))
     elif args.cmd == "submit":
-        doc = b.submit(args.action, _params(args), args.target)
+        doc = b.submit(args.action, _params(args), args.target, args.related)
         note = " (awaiting approval)" if doc["awaiting_approval"] else ""
         _out(args, doc, doc["request_id"] + note)
     elif args.cmd == "status":

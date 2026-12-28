@@ -20,9 +20,10 @@ from homelabnext.agent.digest import digest_of
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.broker import request_digest, validation
 from homelabnext.broker.service import BrokerService, validate_manifest
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = ROOT / "examples" / "broker"
+EXAMPLES = plain_broker_example.directory()
 EXAMPLE = EXAMPLES / "manifest.yml"
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)
 AGENT = "profile:triage"

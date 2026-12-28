@@ -21,9 +21,10 @@ from homelabnext.events.envelope import event_problems
 from homelabnext.notify.core import Message, Notifier
 from homelabnext.notify.senders import NtfySender
 from homelabnext.records.notes import parse_note, validate_note
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 VAULT = Path(__file__).resolve().parent / "fixtures" / "vault-proposals"
 AGENT = "profile:triage"
 URL = "https://status.lab.example/approvals"

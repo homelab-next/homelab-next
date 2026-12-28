@@ -37,9 +37,10 @@ from homelabnext.broker.server import (
     supported,
 )
 from homelabnext.broker.service import BrokerService, ManifestError, validate_manifest
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES = ROOT / "examples" / "broker"
+EXAMPLES = plain_broker_example.directory()
 ME = os.getuid()
 READER_UID = 4_000_001  # mapped to profile:reader; no process here has it
 RELAY_UID = 4_000_002  # the approval relay for issuer sso

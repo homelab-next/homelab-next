@@ -546,6 +546,16 @@ def test_an_invalid_target_is_denied_and_an_applied_one_is_finished_after_a_cras
     assert load_register(lab / "lessons")["lessons"][2]["status"] == "partial"
 
 
+def test_decide_on_a_closed_records_tree_says_so(lab, inbox, capsys):
+    inbox.chmod(0)
+    try:
+        args = ["decide", str(lab), str(inbox), "--as", "human:example-operator", "--dry-run"]
+        assert registers_main(args) == 1
+    finally:
+        inbox.chmod(0o700)
+    assert "[registers] FATAL: " in (err := capsys.readouterr().err) and "Permission denied" in err
+
+
 def test_decide_command_dry_run_moves_nothing(lab, inbox, capsys):
     _give_ll_003_a_control(lab)
     _intent(

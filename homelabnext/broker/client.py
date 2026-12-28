@@ -30,7 +30,13 @@ from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 
 from .tokens import BEARER_PREFIX, MAX_BEARER_BYTES
 
-__all__ = ["DEFAULT_CLIENT_TIMEOUT_S", "MAX_RESPONSE_BYTES", "BrokerClient", "run_inputs"]
+__all__ = [
+    "DEFAULT_CLIENT_TIMEOUT_S",
+    "MAX_RESPONSE_BYTES",
+    "RECORDS_HTTP",
+    "BrokerClient",
+    "run_inputs",
+]
 
 #: the operations that may carry a run's trace and token (the server's ``CALLER_OPS``)
 _RUN_OPS = frozenset(
@@ -39,6 +45,25 @@ _RUN_OPS = frozenset(
 
 DEFAULT_CLIENT_TIMEOUT_S = 600.0
 MAX_RESPONSE_BYTES = 64 << 20
+#: the HTTP status a page answers for a records refusal's ``reason``; any other reason is 403.
+#: 409: what was shown is no longer so, show it again
+RECORDS_HTTP = {
+    "records-digest-mismatch": 409,
+    "records-state-conflict": 409,
+    "records-not-decidable": 409,
+    "records-decided-elsewhere": 409,
+    "records-related-missing": 409,
+    "record-not-found": 404,
+    "records-off": 404,
+    "request-invalid": 400,
+    "records-note-invalid": 400,
+    "records-hold-exempt": 400,
+    "records-hold-spent": 400,
+    "hold-target-unknown": 400,
+    "record-event-invalid": 400,
+    "records-state-unavailable": 503,
+    "records-write-failed": 503,
+}
 #: the most read of one of a run's inputs
 _MAX_INPUT = 1 << 20
 
@@ -95,6 +120,11 @@ def _raise(response: Mapping[str, Any]) -> None:
         if isinstance(response.get(field), str):
             setattr(err, field, response[field])
     raise err
+
+
+def _linked(related: str | None) -> dict[str, str]:
+    """``related`` as a request field, sent only when given (an older broker refuses it)."""
+    return {} if related is None else {"related": related}
 
 
 class BrokerClient:
@@ -184,17 +214,29 @@ class BrokerClient:
         return self.request("actions")
 
     def call(
-        self, action: str, params: Mapping[str, Any] | None = None, *, target: str | None = None
+        self,
+        action: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        target: str | None = None,
+        related: str | None = None,
     ) -> Any:
-        return self.request("call", action=action, params=dict(params or {}), target=target)[
-            "result"
-        ]
+        return self.request(
+            "call", action=action, params=dict(params or {}), target=target, **_linked(related)
+        )["result"]
 
     def submit(
-        self, action: str, params: Mapping[str, Any] | None = None, *, target: str | None = None
+        self,
+        action: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        target: str | None = None,
+        related: str | None = None,
     ) -> dict[str, Any]:
         """``{request_id, state, awaiting_approval}``."""
-        return self.request("submit", action=action, params=dict(params or {}), target=target)
+        return self.request(
+            "submit", action=action, params=dict(params or {}), target=target, **_linked(related)
+        )
 
     def status(self, request_id: str) -> dict[str, Any]:
         return self.request("status", request_id=request_id)
@@ -275,6 +317,87 @@ class BrokerClient:
         """The last ``tail`` audit records matching ``match`` (relay only)."""
         return self.request("audit", tail=tail, **match)["records"]
 
+    # ---------------------------------------------------------------- a relay: records (ADR-0044)
+    def _records(self, op: str, issuer: str, subject: str, **fields: Any) -> dict[str, Any]:
+        return self.request(op, approver={"issuer": issuer, "subject": subject}, **fields)
+
+    def records_pending(
+        self, issuer: str, subject: str, *, ceiling: str, name: str | None = None
+    ) -> list[dict[str, Any]]:
+        """The inbox's notes as ``ceiling`` may see them; with ``name``, that one with its text."""
+        got = self._records("records-pending", issuer, subject, ceiling=ceiling, name=name)
+        return got["notes"]
+
+    def records_decide(
+        self,
+        issuer: str,
+        subject: str,
+        *,
+        name: str,
+        decision: str,
+        sha256: str,
+        ceiling: str,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        """``approve``, ``deny`` or ``complete`` the note ``name``, whose digest ``sha256`` the
+        person was shown."""
+        return self._records(
+            "records-decide",
+            issuer,
+            subject,
+            name=name,
+            decision=decision,
+            sha256=sha256,
+            ceiling=ceiling,
+            note=note,
+        )
+
+    def hold_place(
+        self,
+        issuer: str,
+        subject: str,
+        *,
+        target: str,
+        title: str,
+        reason: str,
+        until: str | None = None,
+    ) -> dict[str, Any]:
+        return self._records(
+            "hold-place", issuer, subject, target=target, title=title, reason=reason, until=until
+        )
+
+    def hold_release(
+        self, issuer: str, subject: str, *, name: str, note: str | None = None
+    ) -> dict[str, Any]:
+        return self._records("hold-release", issuer, subject, name=name, note=note)
+
+    def recall_raise(
+        self,
+        issuer: str,
+        subject: str,
+        *,
+        title: str,
+        parts: Mapping[str, str],
+        drill: bool,
+        exercise_id: str | None = None,
+        body: str | None = None,
+    ) -> dict[str, Any]:
+        return self._records(
+            "recall-raise",
+            issuer,
+            subject,
+            title=title,
+            parts=dict(parts),
+            drill=drill,
+            exercise_id=exercise_id,
+            body=body,
+        )
+
+    def recall_resolve(
+        self, issuer: str, subject: str, *, name: str, note: str | None = None
+    ) -> dict[str, Any]:
+        return self._records("recall-resolve", issuer, subject, name=name, note=note)
+
     # ---------------------------------------------------------------- the operator
     def agents(self) -> list[str]:
         """The agent keys the broker serves (an operator only: manifest 1.8 ``operators``)."""
@@ -315,12 +438,13 @@ class BrokerClient:
         params: Mapping[str, Any] | None = None,
         *,
         target: str | None = None,
+        related: str | None = None,
     ) -> dict[str, Any]:
         """A call made with a token (sandbox only), as the token's actor: ``{result, request_id,
         request_digest}``, or ``{state: pending, ...}`` when it needs approval (the token is
         paused)."""
         fields = {"action": action, "params": dict(params or {}), "target": target}
-        return self.request("token-call", bearer=token, **fields)
+        return self.request("token-call", bearer=token, **fields, **_linked(related))
 
     def token_submit(
         self,
@@ -329,10 +453,11 @@ class BrokerClient:
         params: Mapping[str, Any] | None = None,
         *,
         target: str | None = None,
+        related: str | None = None,
     ) -> dict[str, Any]:
         """``{state: pending, request_id, request_digest}``: the token is paused from here on."""
         fields = {"action": action, "params": dict(params or {}), "target": target}
-        return self.request("token-submit", bearer=token, **fields)
+        return self.request("token-submit", bearer=token, **fields, **_linked(related))
 
     def token_run(self, token: str, request_id: str) -> dict[str, Any]:
         """Run the request an earlier token of the execution paused on, once approved

@@ -1,13 +1,18 @@
 ---
 summary: Agents leave the file vault for the broker only once it carries the whole lifecycle (decisions, holds, tasks, findings, ledger, recalls) and its history.
-summary_of: outline:sha256:f41c0d8d7bbfb8bc
+summary_of: outline:sha256:cbfe42ef018de242
 build: partly
-build_done: 1
+build_done: 4
 build_total: 12
 ---
 # ADR-0044: The broker carries the vault's lifecycle
 
-- **Status:** accepted (by the operator, 2026-12-08; step 1 is in; steps 2 to 12 are not built yet)
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 4 are in, and step 5 but for its page;
+  steps 6 to 12 are not built. Step 4 took manifest 1.14 and request 1.3, the next free versions; `note` 1.5 and
+  `record_event` 1.0 are as claimed. `note` 1.5 refuses some notes 1.4 took, because
+  1.4 allowed any value under a key it did not declare (`tlp: AMBER`, `imported: true`,
+  `escalate: 'yes'`, `recall: drill-7`): the import of step 9 must look for them. "Status of the
+  build" has the detail)
 - **Date:** 2026-11-07
 - **Related:** ADR-0001 (schema versions), ADR-0010 (the records lifecycle), ADR-0014
   (append-only events, derived state), ADR-0017 (the broker), ADR-0019 (record uids and aliases),
@@ -126,7 +131,7 @@ they would keep the vault alive behind a module, with its self-asserted identity
    negative examples under `schemas/records/` checked by `tools/schema_check.py`. Versions follow
    ADR-0001.
 
-4. **The broker's lanes generalise to the records tree** (manifest 1.10). Lane kind `records`
+4. **The broker's lanes generalise to the records tree** (manifest 1.14). Lane kind `records`
    takes a `dir` (one of the fixed directories above; `hnx broker validate` refuses any other, and
    two lanes over one directory as it already does for roots), `note_types` and the event kinds
    it accepts (`transitions`). `records-inbox` stays as the name of `{kind: records, dir: inbox}`.
@@ -182,7 +187,7 @@ they would keep the vault alive behind a module, with its self-asserted identity
      is released only by a person (`hold-release`); an agent's own hold by that agent or a person.
    - **Linking an action to the record it carries out.** An action request that carries out an
      approved records note names it in a request-level `related` field (`schemas/broker/request`
-     1.2, covered by the request digest). For actions whose manifest entry sets `requires:
+     1.3, covered by the request digest). For actions whose manifest entry sets `requires:
      {approved_record: true}`, `decide()` refuses a request without one (`record-unlinked`), and
      refuses one whose note is not in `decided/approved`, is already completed, or is held
      (`record-held`). **Decided 2026-11-08 (operator):** every broker action that changes a live
@@ -252,7 +257,7 @@ they would keep the vault alive behind a module, with its self-asserted identity
      `missed`, `partial`, `blocked`, `cancelled`), the time to detect and the outcome, with an
      `expected_revision` (the folded state's sha256) so two closes cannot both land
      (`record-revision-conflict`).
-   - **No entry, no activity.** A new action precondition (manifest 1.10 `requires:
+   - **No entry, no activity.** A new action precondition (manifest 1.14 `requires:
      {deconflicted: <target param>}`) refuses an emulation action whose target has no `active`
      entry by the same caller covering now (`deconfliction-missing`), enforced where the action
      runs, not instructed. Because an opt-in gate fails open, `hnx broker validate` refuses an
@@ -374,11 +379,11 @@ they would keep the vault alive behind a module, with its self-asserted identity
     Both gain **Amended-by:** ADR-0044.
 
 **Schema versions this ADR claims:** records `note` 1.5 and the new `record_event` 1.0 (unique to
-this ADR); broker manifest 1.10 (unique); broker `request` 1.2 for `related`, which ADR-0047 also
-claims for `trace`; broker `audit`'s next minor for the operations `import`, `records-decide`,
+this ADR); broker manifest 1.14 and broker `request` 1.3 for `related` (1.10 and 1.2 were claimed when this
+was written and have since been taken); broker `audit`'s next minor for the operations `import`, `records-decide`,
 `hold-place`, `hold-release`, `recall-raise` and `recall-resolve`, where ADR-0047 claims audit 1.5
-for its trace fields. Both shared bumps are additive, so whichever pull request lands second takes
-the following minor (request 1.3, audit 1.6) and says so in its schema description.
+for its trace fields. A shared bump is additive, so whichever pull request lands second takes
+the following minor (audit 1.6) and says so in its schema description.
 
 ### Out of scope
 
@@ -441,7 +446,7 @@ the following minor (request 1.3, audit 1.6) and says so in its schema descripti
    in any file order fold to the same state; a task past `expires` reads `expired` with no file
    written; an expired ledger window reads `overdue`, never `closed`; a close with a stale
    `expected_revision` is refused; the registers' existing fold tests pass unchanged.
-4. **Manifest 1.10 lanes and preconditions, request 1.2 `related`**: kind `records`, `dir`,
+4. **Manifest 1.14 lanes and preconditions, request 1.3 `related`**: kind `records`, `dir`,
    `transitions`, `max_files: null`, `requires.deconflicted`, `requires.approved_record`, `findings`
    (default `per-run`) and `recall` on callers, `deconfliction.graders`, the records tree ownership
    check. Tests: each lane refusal by reason; a hold placed after an approval makes the approved
@@ -498,6 +503,76 @@ the following minor (request 1.3, audit 1.6) and says so in its schema descripti
     then `old-retired`. Its evidence: the `records` contract run, the clean reconciliation, the
     shadow comparison's seven clean days and the canary's three clean days with its decisions made
     on the hub.
+
+### Status of the build (2026-12-27)
+
+Plan steps against the tree. "Built" means present in homelab-next.
+
+| Step | State |
+|---|---|
+| 1 This ADR | Built: this file and its row in the ADR index |
+| 2 Records schema and event schema | Built: `records/note` 1.5 and `records/record_event` 1.0 with examples and negatives. A filed note with an `imported` block is refused (`lane-imported-set`) by every records inbox lane, also in a manifest without a records lane: a change for a manifest that stands today |
+| 3 The fold | Built: `homelabnext/records/state.py` |
+| 4 Lanes and preconditions | Built: `broker/lanes.py`, `records_state.py`, `preconditions.py`. The caller keys `findings` and `recall` and `deconfliction.graders` are only checked by `validate`; steps 6 and 7 act on them. **Open, for the owner:** should an approved note name the action and target it is for? Today any approved note satisfies `requires.approved_record` for every marked action, without limit; the person approving each request is shown which note it names. **Open:** `requires.deconflicted` is not enforced for an action whose handler targets a range guest |
+| 5 Relay operations and the decider in the broker | Built except the page: `broker/records_relay.py`, the client calls and their HTTP statuses, `--break-glass`, the decider's trust paragraph and its import tests. **Open, for the owner:** the page is not built until a screen of it is seen (below) |
+| 6 MCP tools | Not built |
+| 7 Findings and recall gates, invariants | Not built |
+| 8 The `records` contract minor | Not built |
+| 9 Vault import | Not built |
+| 10 Overlay | Not built |
+| 11 The canary | Not built |
+| 12 The switch | Not built |
+
+**The page, when built,** would list the inbox's notes beside the waiting action requests: name,
+type, who asks, and the title and text when the viewer's ceiling covers them, else the label. A
+completion request would show each item it closes. Approve, Deny and Complete would post the digest
+that was shown and answer 409 with the note as it is now. It would also place holds and raise
+recalls from a form, and release or resolve what is open; for that it needs a list of open holds and
+recalls, which no relay operation gives yet.
+
+Where the build differs from the decisions:
+
+- A `hold` may carry `placed_by` and a `finding` may carry `recall`, which decision 3 does not list.
+  An events folder is read as `<stem>.events` and as `<name>.md.events`.
+- `validate` refuses an unmarked `execute`, `privileged` or non-lane `write` action only in a
+  manifest with a lane of kind `records`. Without one it prints how many actions would need the
+  mark. The owner's decision of 2026-11-08 therefore takes effect with a lab's switch, not with an
+  update of the package.
+- With the lifecycle on, any hold refuses an action that is not exempt, a `read` one too. The
+  exempt actions pass the whole records check, so a person's hold on one has no effect; the relay
+  refuses to file it.
+- An active recall refuses nothing at the action gate. Diverting callers is step 7; refusing every
+  action would also refuse the fix.
+- A record that is not approved reads `record-held`, not `record-revision-conflict`.
+- A held or unlinked request is refused at `approve` too; `deny` is never refused.
+- `requires.deconflicted` takes the entry the caller filed (`requesting_agent`), and names a
+  parameter of the action. `validate` refuses a `class: emulation` action without it (a new, optional
+  key of the action). The other half of decision 6's rule, an action whose handler targets a range
+  guest, is **open**: neither the manifest, a handler document nor a ledger entry says which
+  targets are range guests.
+- An agent's hold on an action name stops that agent's requests only.
+- A `decided/` note's sidecar is written before the note, so the note never stands without it.
+- The 200-event limit is per writer and record, and does not apply to a closing event. A closing
+  event past the quota or the share counts in a reserve of an eighth of the lane; once that is used
+  up it is taken with the digest of its text in place of the text.
+- The sidecar's `via` is the relay peer, as decided; the completion that moved an item is then in
+  `completion`. A decision of the command line keeps `via` for the completion.
+- A person's hold or recall is filed with `requesting_agent: profile:person` and `placed_by:
+  human:<issuer:subject>`: the note schema wants a profile.
+- `records-pending` gives a note's text only when asked for it by name, and answers any signed-in
+  person, not only an approver; deciding needs an approver.
+- Above the viewer's ceiling a note is given without its file name, which is made of its title:
+  date, type, requester, label and digest only (decision 5 says "its name"). That holds in the
+  list, in `related` and in every error; an answer repeats a name only when the viewer typed it.
+  A note that cannot be read has no label and counts as red.
+- A hold that could stop nothing is not filed (`records-hold-spent`): one that ends in the past,
+  one on a record that has ended (denied, completed, released, resolved, closed or expired), one
+  on a request that is no longer pending.
+- A relay does not approve a register or strategy transition: its own decider reads the inbox.
+- Of the agent-facing packages only the broker service imports the decider:
+  `broker/records_relay.py` (not `service.py`, which is at its size limit) and `records_state.py`
+  for the recovery at start.
+- The MCP tools and the Code Mode stubs take `related` only where an action needs a record.
 
 ## Alternatives
 

@@ -144,7 +144,7 @@ def _status(arg: str, src: str, ctx: Context, now: str) -> Reading:
 
 
 def _records(arg: str, src: str, ctx: Context, now: str) -> Reading:
-    from homelabnext.records import ALL_LANES
+    from homelabnext.records import ALL_LANES, RecordsReader
     from homelabnext.records.notes import NoteError, parse_note
 
     m = _RECORDS.match(arg)
@@ -153,12 +153,18 @@ def _records(arg: str, src: str, ctx: Context, now: str) -> Reading:
     if not m or m["lane"] not in ALL_LANES:
         return Reading(None, f"{arg} is not a records lane", now, 0, src)
     d = ctx.records_root / m["lane"]
+    try:
+        names = RecordsReader(ctx.records_root).list(m["lane"])
+    except OSError as exc:  # closed to this user: no reading, never "no notes"
+        return Reading(None, f"cannot look into {m['lane']}: {exc.strerror}", now, 0, src)
     n = 0
-    for p in sorted(d.glob("*.md")) if d.is_dir() else ():
+    for name in names:
         try:
-            fm, _ = parse_note(p.read_text(encoding="utf-8"))
-        except (OSError, NoteError):
+            fm, _ = parse_note((d / name).read_text(encoding="utf-8"))
+        except (FileNotFoundError, NoteError):  # decided meanwhile, or no note at all
             continue
+        except OSError as exc:
+            return Reading(None, f"cannot read {m['lane']}/{name}: {exc.strerror}", now, 0, src)
         n += m["type"] is None or fm.get("type") == m["type"]
     return Reading(float(n), None, now, 1, f"{src}: {n} note(s) at {now}")
 

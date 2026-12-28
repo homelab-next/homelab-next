@@ -121,12 +121,12 @@ class ResendingRunner(ReferenceRunner):
     """Mutant: a resume sends every journalled step to the broker again (and then answers it
     from the journal, marked replayed, as if it had not)."""
 
-    def _replay(self, run, step, entry, op, action, target, fp):
+    def _replay(self, run, step, entry, op, action, target, fp, related):
         if not self._is_open(entry):
             args = getattr(run, "_last_args", {})
             with contextlib.suppress(Exception):
                 self.sandbox_broker.token_call(run.secret, action, args)
-        return super()._replay(run, step, entry, op, action, target, fp)
+        return super()._replay(run, step, entry, op, action, target, fp, related)
 
     def serve_call(self, run, msg):
         if isinstance(msg, dict):
@@ -138,7 +138,7 @@ class StepOnlyReplayRunner(ReferenceRunner):
     """Mutant: a resume replays a journalled step by its number, whatever the call at that step
     now is (its action, target and arguments are never compared)."""
 
-    def _replay(self, run, step, entry, op, action, target, fp):
+    def _replay(self, run, step, entry, op, action, target, fp, related):
         want = (entry.get("intent") or {}).get("intent") or {}
         call = (entry.get("intent") or {}).get("call", fp)
         return super()._replay(
@@ -149,6 +149,7 @@ class StepOnlyReplayRunner(ReferenceRunner):
             want.get("action", action),
             want.get("target"),
             call,
+            want.get("related"),
         )
 
 

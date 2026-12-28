@@ -506,8 +506,8 @@ def test_a_losing_move_never_removes_the_winners_sidecar(rec, tree, monkeypatch)
     def create(dest_dir, name, data, mode):
         if not state:
             state["x"] = 1
-            (dest_dir / name).write_bytes(data)
-            (dest_dir / f"{name}.decision.json").write_text('{"winner": true}\n')
+            (dest_dir / p.name).write_bytes(b"the winner's copy")
+            (dest_dir / f"{p.name}.decision.json").write_text('{"winner": true}\n')
         return real_create(dest_dir, name, data, mode)
 
     monkeypatch.setattr(decider, "_create", create)

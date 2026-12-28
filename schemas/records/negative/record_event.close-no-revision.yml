@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+event: close
+by: profile:triage
+at: '2026-01-02T00:00:00Z'
+verdict: detected
+time_to_detect_s: 42
+outcome: The burst rule fired

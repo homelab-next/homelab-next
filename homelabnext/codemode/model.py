@@ -52,7 +52,7 @@ import keyword
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from homelabnext.agent.digest import digest_of
@@ -303,6 +303,7 @@ class Method:
     params: Mapping[str, Any]  # a JSON Schema object
     result: Mapping[str, Any] | None = None  # None: the action declares no result schema
     target: str | None = None  # required | optional: the call names a svc: target; None: none
+    related: bool = False  # the action carries out an approved record the call may name
 
 
 @dataclass(frozen=True)
@@ -331,7 +332,11 @@ class ProfileModel:
             {
                 "profile": self.profile,
                 "source": self.source,
-                "methods": [asdict(m) for m in self.methods],
+                # a field at its default is left out: a site without the lifecycle keeps its digest
+                "methods": [
+                    {k: v for k, v in asdict(m).items() if k != "related" or v}
+                    for m in self.methods
+                ],
             }
         )
 
@@ -380,7 +385,26 @@ def _split(action: str) -> tuple[str, str]:
 
 
 def _lane_params(lane: _lanes.Lane) -> dict[str, Any]:
-    if lane.kind == "records-inbox":
+    if lane.kind == "records" and lane.transitions:
+        note = _lane_params(replace(lane, transitions=())) if lane.note_types else None
+        text = {"type": "string"}
+        events = {
+            "type": "object",
+            "properties": {
+                "record": {**text, "description": f"the file name of a note in {lane.dir}/"},
+                "event": {"enum": list(lane.transitions)},
+                "note": text,
+                "evidence": text,
+                "verdict": text,
+                "time_to_detect_s": {"type": ["integer", "null"]},
+                "outcome": text,
+                "expected_revision": text,
+            },
+            "required": ["record", "event"],
+            "additionalProperties": False,
+        }
+        return {"anyOf": [note, events]} if note else events
+    if lane.record_dir:
         return {
             "type": "object",
             "properties": {
@@ -417,9 +441,12 @@ def _lane_params(lane: _lanes.Lane) -> dict[str, Any]:
 
 
 def _lane_summary(lane: _lanes.Lane) -> str:
-    if lane.kind == "records-inbox":
+    if lane.record_dir:
         kinds = " or ".join(lane.note_types)
-        return f"File a {kinds} note into the records inbox (lane {lane.name})."
+        if not kinds:
+            return f"Append an event to a record in {lane.record_dir}/ (lane {lane.name})."
+        where = "inbox" if lane.record_dir == "inbox" else f"{lane.record_dir}/"
+        return f"File a {kinds} note into the records {where} (lane {lane.name})."
     whose = "your own" if lane.per_actor else "the shared"
     return f"Write a {lane.format} file into {whose} {lane.name} lane."
 
@@ -505,7 +532,9 @@ def _schema_problems(where: str, schema: Any, *, texts: bool = True) -> list[str
     return out
 
 
-def _param_problems(action: str, schema: Mapping[str, Any], target: str | None = None) -> list[str]:
+def _param_problems(
+    action: str, schema: Mapping[str, Any], target: str | None = None, related: bool = False
+) -> list[str]:
     problems = _schema_problems(f"{action}: params", schema)
     if problems:
         return problems
@@ -516,7 +545,12 @@ def _param_problems(action: str, schema: Mapping[str, Any], target: str | None =
             problems.append(
                 f"{action}: parameter {name!r} is not an identifier (the stubs take it by name)"
             )
-        elif name == "self" or (name == "params" and open_) or (name == "target" and target):
+        elif (
+            name == "self"
+            or (name == "params" and open_)
+            or (name == "target" and target)
+            or (name == "related" and related)
+        ):
             problems.append(f"{action}: parameter {name!r} clashes with the stub's own {name}")
     return problems
 
@@ -582,7 +616,8 @@ def build_models(
                 kind, params, result = "exec", doc["params_schema"], doc.get("result_schema")
                 text, target = doc["description"], doc.get("target")
             summary, bad = doc_line(f"{name}: description", text)
-            bad += _param_problems(name, params, target)
+            related = bool((entry.get("requires") or {}).get("approved_record"))
+            bad += _param_problems(name, params, target, related)
             if kind == "exec" and result is not None:
                 bad += _text_problems(f"{name}: result", result)
                 if _schema_problems(f"{name}: result", result, texts=False):
@@ -591,7 +626,17 @@ def build_models(
             if not bad:
                 methods.append(
                     Method(
-                        name, ns, meth, entry["tier"], needs, kind, summary, params, result, target
+                        name,
+                        ns,
+                        meth,
+                        entry["tier"],
+                        needs,
+                        kind,
+                        summary,
+                        params,
+                        result,
+                        target,
+                        related,
                     )
                 )
         models.append(ProfileModel(profile, manifest["manifest_id"], tuple(methods)))

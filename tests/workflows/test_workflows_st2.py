@@ -43,6 +43,7 @@ from homelabnext.workflows import (
 from homelabnext.workflows.st2 import evidence_tracked, render, render_repo
 from homelabnext.workflows.st2_runtime import admit, admit_event, decode, encode, run_step, step
 from homelabnext.workflows.tables import TableError, read_table
+from tests import plain_broker_example
 
 BINDING = ROOT / "workflows" / "stackstorm.yml"
 OUT = BINDING.with_suffix("")  # the rendered tree stands beside its binding
@@ -227,7 +228,7 @@ class ServiceAsClient:
 
 def broker_service(tmp_path) -> BrokerService:
     return BrokerService.from_manifest(
-        ROOT / "examples" / "broker" / "manifest.yml",
+        plain_broker_example.directory() / "manifest.yml",
         tmp_path / "state",
         data_root=tmp_path / "data",
         clock=lambda: T0,
@@ -1699,7 +1700,7 @@ def test_an_approved_request_the_engine_submitted_runs_exactly_once(tmp_path):
     the bridge -> the rule -> admit -> the approved-run step -> the broker runs it, once."""
     bus = FakeEventBus()
     svc = BrokerService.from_manifest(
-        ROOT / "examples" / "broker" / "manifest.yml",
+        plain_broker_example.directory() / "manifest.yml",
         tmp_path / "state",
         data_root=tmp_path / "data",
         clock=lambda: T0,
@@ -1807,7 +1808,7 @@ def test_an_agent_approval_never_runs_whatever_the_event_says_tier_used_is(tmp_p
     who approved: approver_kind in its status, never the event."""
     import shutil
 
-    shutil.copytree(ROOT / "examples" / "broker", tmp_path / "ex")
+    shutil.copytree(plain_broker_example.directory(), tmp_path / "ex")
     mf = tmp_path / "ex" / "manifest.yml"
     m = yaml.safe_load(mf.read_text())
     m["approvers"].append({"issuer": "sso", "subject": "bot-approver", "kind": "agent"})

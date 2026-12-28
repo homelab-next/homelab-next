@@ -75,19 +75,21 @@ class Broker:
     def __repr__(self) -> str:
         return "<broker>"
 
-    def call(self, action, args=None, *, target=None):
-        return self._ask("call", action, args, target)
+    def call(self, action, args=None, *, target=None, related=None):
+        return self._ask("call", action, args, target, related)
 
-    def submit(self, action, args=None, *, target=None):
+    def submit(self, action, args=None, *, target=None, related=None):
         """Submit the action for approval: the broker stores the request and the run pauses."""
-        return self._ask("submit", action, args, target)
+        return self._ask("submit", action, args, target, related)
 
-    def _ask(self, op, action, args, target):
+    def _ask(self, op, action, args, target, related):
         request = {"action": action, "args": args or {}}
         if op != "call":
             request["op"] = op
         if target is not None:
             request["target"] = target
+        if related is not None:
+            request["related"] = related
         line = json.dumps({"broker": request}).encode() + b"\n"
         if len(line) > LINE_MAX:  # sent, it would end the run instead of this one call
             raise Error(action, "request-too-large")

@@ -11,9 +11,10 @@ import pytest
 
 from homelabnext.broker.cli import main
 from homelabnext.cli import main as hnx
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 
 
 def test_validate_passes_on_the_example_and_fails_on_a_tampered_copy(tmp_path, capsys):
@@ -96,7 +97,9 @@ def broker(tmp_path, monkeypatch, capsys):
     return run
 
 
-def test_walkthrough(broker, tmp_path):
+def test_walkthrough(broker, tmp_path, monkeypatch, capsys):
+    # the example as shipped, records lanes and all: the walkthrough is what a reader runs
+    monkeypatch.setenv("HNX_BROKER_MANIFEST", str(ROOT / "examples" / "broker" / "manifest.yml"))
     note = '{"name":"queue-notes.md","content":"drains slowly\\n"}'
     rid = broker("submit", "memory.write", "--as", "profile:triage", "--params", note)["request_id"]
     assert (
@@ -114,16 +117,20 @@ def test_walkthrough(broker, tmp_path):
         code=1,
     )
     assert bad["error"] == "lane-name-invalid"
-    req = broker(
-        "submit",
-        "service.restart",
-        "--as",
-        "profile:triage",
-        "--target",
-        "svc:queue",
-        "--params",
-        '{"grace_s": 30}',
-    )
+    restart = ("submit", "service.restart", "--as", "profile:triage", "--target", "svc:queue",
+               "--params", '{"grace_s": 30}')  # fmt: skip
+    assert broker(*restart, code=1)["error"] == "record-unlinked"
+    filed = '{"note":{"title":"t","risk":"low","rollback":"set it back"},"body":"Seen twice."}'
+    pid = broker("submit", "proposal.file", "--as", "profile:triage", "--params", filed)[
+        "request_id"
+    ]
+    broker("run", pid, "--as", "profile:triage")
+    tree = tmp_path / "data" / "records"
+    [note] = [p.name for p in (tree / "inbox").glob("*.md")]
+    decide = ["records", "decide", "approve", note, "--root", str(tree), "--by", "sso:operator-one"]
+    assert hnx(decide) == 0
+    capsys.readouterr()
+    req = broker(*restart, "--related", note)
     assert req["awaiting_approval"] is True
     rid = req["request_id"]
     assert broker("run", rid, "--as", "profile:triage", code=1)["error"] == "approval-required"

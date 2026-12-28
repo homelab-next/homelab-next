@@ -50,7 +50,7 @@ its journal for an operator to reconcile against the broker's audit trail.
 **The fingerprint.**  The schema's ``request_digest`` is the broker's (secret arguments enter it
 keyed with the broker's digest key), so the runner cannot compute it for a call it has not sent.
 To tell a replayed call from a different one, every entry keeps ``call``: an HMAC-SHA256, under
-``journal.key``, of the canonical JSON of ``{action, target, args}`` (the action prefixed with its
+``journal.key``, of the canonical JSON of ``{action, target, args[, related]}`` (the action prefixed with its
 op), so a short secret argument is not recoverable from it offline.  The key sits beside the
 records with the same owner and mode: it is a fingerprint against **offline guessing** by someone
 who copies the journal, not tamper protection against the runner's own user, who can rewrite
@@ -270,9 +270,12 @@ class Journal:
             self._key = key
         return self._key
 
-    def fingerprint(self, action: str, target: str | None, args: Any) -> str:
+    def fingerprint(
+        self, action: str, target: str | None, args: Any, related: str | None = None
+    ) -> str:
         """The keyed fingerprint of one call: what a replayed call must match."""
-        body = canonical({"action": action, "target": target, "args": args})
+        linked = {} if related is None else {"related": related}
+        body = canonical({"action": action, "target": target, "args": args, **linked})
         return "hmac-sha256:" + hmac.new(self._secret(), body, hashlib.sha256).hexdigest()
 
     # ---------------------------------------------------------------- executions
@@ -417,7 +420,7 @@ class Journal:
                 isinstance(intent, dict)
                 and intent.get("op") in ("call", "submit")
                 and isinstance(intent.get("action"), str)
-                and (intent.get("target") is None or isinstance(intent.get("target"), str))
+                and all(isinstance(intent.get(k, ""), str | None) for k in ("target", "related"))
             ):
                 raise JournalError(f"step {step}: a malformed intent")
             for name in ("answer", "settled"):
@@ -474,15 +477,18 @@ class Journal:
         if not done:
             raise JournalError(f"step {step}: entry {kind} exists; a journal is append-only")
 
-    def intend(self, actor, execution_id, step, *, op, action, target, call) -> None:
+    def intend(self, actor, execution_id, step, *, op, action, target, call, related=None) -> None:
         """Record that step ``step`` is about to be sent (before it is)."""
+        intent = {"op": op, "action": action, "target": target}
+        if related is not None:
+            intent["related"] = related
         with self._lock:
             self._write(
                 actor,
                 execution_id,
                 step,
                 "i",
-                {"intent": {"op": op, "action": action, "target": target}, "call": call},
+                {"intent": intent, "call": call},
             )
 
     def answer(

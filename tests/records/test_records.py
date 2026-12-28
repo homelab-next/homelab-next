@@ -17,6 +17,7 @@ from homelabnext.records import (
     validate_note,
 )
 from homelabnext.records.decider import Decider, init_tree
+from homelabnext.records.state import note_problems
 
 ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 1, 1, 9, 30, tzinfo=UTC)
@@ -295,6 +296,19 @@ def test_reader_reads_all_lanes_and_filters_by_type(rec, tree):
         r.read("inbox", "../x.md")
 
 
+def test_a_lane_nobody_may_look_into_is_an_error_and_never_empty(tmp_path):
+    r = RecordsReader(tmp_path / "records")
+    assert r.list("inbox") == []  # not there yet
+    for closed in (tmp_path / "records", tmp_path / "records" / "inbox"):
+        (tmp_path / "records" / "inbox").mkdir(parents=True, exist_ok=True)
+        closed.chmod(0)
+        try:
+            with pytest.raises(PermissionError):
+                r.list("inbox")
+        finally:
+            closed.chmod(0o700)
+
+
 def test_reader_has_no_write_methods():
     assert not [m for m in dir(RecordsReader) if m.lstrip("_").startswith(("write", "move", "put"))]
 
@@ -348,9 +362,15 @@ def test_repo_schema_examples_validate_and_negatives_fail():
     assert ex and neg
     for f in ex:
         validate_note(parse_note(f.read_text())[0])
+        assert note_problems(parse_note(f.read_text())[0]) == []
     for f in neg:
+        if f.name.startswith("record_event"):
+            continue
+        fm = parse_note(f.read_text())[0]
+        if note_problems(fm):  # what the schema cannot say (the window of a ledger entry)
+            continue
         with pytest.raises(ValueError):
-            validate_note(parse_note(f.read_text())[0])
+            validate_note(fm)
 
 
 def test_bound_writer_stamps_its_identity_and_refuses_another(tree):

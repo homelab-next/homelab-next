@@ -21,9 +21,10 @@ from homelabnext.broker.execute import file_digest
 from homelabnext.broker.server import PeerMap, handle_request
 from homelabnext.broker.service import BrokerService, validate_manifest
 from homelabnext.conform.runner import mutation_runs, run_capability
+from tests import plain_broker_example
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "examples" / "broker" / "manifest.yml"
+EXAMPLE = plain_broker_example.directory() / "manifest.yml"
 AGENT = "profile:triage"
 RUNNER = "svc:codemode-runner"
 T0 = datetime(2026, 1, 15, 10, 0, tzinfo=UTC)

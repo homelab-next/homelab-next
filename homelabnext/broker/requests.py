@@ -8,6 +8,7 @@ fit); the methods read and write the service's own attributes, set in its ``__in
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Mapping
 from typing import Any
@@ -51,9 +52,9 @@ class _RequestsMixin:
     """Mixed into :class:`~homelabnext.broker.service.BrokerService`; not used on its own."""
 
     # ---------------------------------------------------------------- the contract: calls
-    def call(self, caller, command, args, *, target: str | None = None):
+    def call(self, caller, command, args, *, target: str | None = None, related=None):
         args = dict(args) if isinstance(args, Mapping) else args  # check and run one snapshot
-        act, request, decision = self._admit(caller, command, args, "call", target)
+        act, request, decision = self._admit(caller, command, args, "call", target, related)
         if not decision["enforced"]:
             return self._shadow(caller, act, request, decision, "call")
         if decision["verdict"] == "needs-approval":
@@ -73,13 +74,14 @@ class _RequestsMixin:
             if judged is not None and judged[1]["enforced"]:
                 why = f" (risk gate: {judged[1]['tier']}, score {judged[1]['score']})"
             raise Denied(f"{command!r} needs approval{why}: submit it", reason="approval-required")
+        self._note_named(request)
         return self._run_audited(caller, act, request, args, "call")
 
-    def submit(self, caller, command, args, *, target: str | None = None):
+    def submit(self, caller, command, args, *, target: str | None = None, related=None):
         # the copy that is checked is the copy that is kept: a caller's later change to its
         # mapping never reaches the handler
         args = dict(args) if isinstance(args, Mapping) else args
-        act, request, decision = self._admit(caller, command, args, "submit", target)
+        act, request, decision = self._admit(caller, command, args, "submit", target, related)
         return self._store(caller, command, args, act, request, decision)
 
     def _store(self, caller, command, args, act, request, decision, *, page=True) -> str:
@@ -366,22 +368,27 @@ class _RequestsMixin:
             raise _contract_error(exc) from None
         # the intent is on record before anything changes: when it cannot be written, the request
         # stays pending and its approval unused, to run once the trail can take it
-        # read again before the claim: a stop set meanwhile leaves the request pending and its
-        # approval unused
-        self.refuse_if_stopped(caller, "run", req["action"], request_id)
-        if not rec.get("counted"):  # filed outside any run: running it is this run's request
-            self._take_run(caller, req, "run", req["params"], act.spec)
-        self._started(caller, act, req, args, "run")
-        claimed = self.state.claim(
-            request_id,
-            {
-                "op": "run",
-                "by": caller,
-                "at": now,
-                "instance": self.state.instance_id(),
-                **process_identity(),
-            },
-        )
+        # no record is written between the records check and the claim: a hold placed after the
+        # approval stops the run here and leaves the approval unused
+        records = self._records.lock if self._records is not None else contextlib.nullcontext()
+        with records:
+            self._refuse_by_records(caller, req, "run", act.spec if act else None)
+            # read again before the claim: a stop set meanwhile leaves the request pending and its
+            # approval unused
+            self.refuse_if_stopped(caller, "run", req["action"], request_id)
+            if not rec.get("counted"):  # filed outside any run: running it is this run's request
+                self._take_run(caller, req, "run", req["params"], act.spec)
+            self._started(caller, act, req, args, "run")
+            claimed = self.state.claim(
+                request_id,
+                {
+                    "op": "run",
+                    "by": caller,
+                    "at": now,
+                    "instance": self.state.instance_id(),
+                    **process_identity(),
+                },
+            )
         if not claimed:
             self._audit(caller, req["action"], "run", "invalid", reason="not-pending", **extra)
             raise _reasoned(f"request {request_id!r} is no longer pending", "not-pending")
@@ -403,6 +410,7 @@ class _RequestsMixin:
             raise Denied(
                 f"request {request_id!r}: approval already used", reason="approval-replayed"
             )
+        self._note_named(req)
         try:
             result = self._run_audited(caller, act, req, args, "run", started=True)
         except Exception as exc:  # whatever ends the run, it ends: never "running" forever
@@ -484,6 +492,8 @@ class _RequestsMixin:
                 "kind": act.kind,
                 "needs_approval": verdict == "needs-approval",
             }
+            if "requires" in entry:  # only with the lifecycle on: what related is for
+                row["requires"] = dict(entry["requires"])
             if act.kind == "lane" and act.handler is not None:
                 row["lane"] = act.handler.name
                 row["params"] = _lane_params(act.handler)
@@ -498,7 +508,19 @@ class _RequestsMixin:
 
 def _lane_params(lane: _lanes.Lane) -> dict[str, str]:
     """A caller's description of a lane action's params (``actions_for``)."""
-    if lane.kind == "records-inbox":
+    if lane.kind == "records" and lane.transitions:
+        return {
+            "record": f"the file name of a note in {lane.dir}/",
+            "event": f"one of {', '.join(lane.transitions)}",
+            "note, evidence, verdict, time_to_detect_s, outcome, expected_revision": "what the "
+            "event needs",
+            **(
+                {"note": "a new note's front matter (instead of record and event)"}
+                if lane.note_types
+                else {}
+            ),
+        }
+    if lane.record_dir:
         return {
             "note": "records note frontmatter: title, risk, rollback, ...; requesting_agent is "
             f"bound to the caller; type one of {', '.join(lane.note_types)}",
