@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# A command's path that became writable since the rules were written shows here.
+- name: Fail unless every command is still safe
+  when: scoped_sudo_manifest | length > 0
+  ansible.builtin.include_tasks:
+    file: plan.yml
+    apply:
+      tags: [health]
+  tags: [health]
+
+- name: Fail on what would give a handler more than its commands
+  when: scoped_sudo_manifest | length > 0
+  ansible.builtin.include_tasks:
+    file: refuse.yml
+    apply:
+      tags: [health]
+  tags: [health]

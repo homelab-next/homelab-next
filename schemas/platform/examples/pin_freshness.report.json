@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "made": "2026-12-21T05:41:00Z",
+  "pins": [
+    {
+      "id": "role:example/example_version",
+      "path": "ansible/roles/example/defaults/main.yml",
+      "line": 3,
+      "pinned": "1.2.0",
+      "status": "behind (patch)",
+      "newest_on_line": "v1.2.1",
+      "newest": "v1.2.1"
+    }
+  ]
+}

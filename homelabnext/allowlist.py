@@ -26,7 +26,7 @@ def entries(path: Path | None, error: type[Exception], why: str = "") -> list[di
     import yaml
 
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    out = doc.get("allow", [])
+    out = doc.get("allow", []) if isinstance(doc, dict) else None
     if not isinstance(out, list):
         raise error(f"{path}: 'allow' must be a list")
     for i, e in enumerate(out):

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+event: review
+by: agent:example-auditor
+kind: agent
+role: audit
+date: '2026-12-28'
+verdict: pass
+digest: sha256:df1e55da5afb0ed9036509c9067352363ebc78b7dee59950d27954112fd3deba
+note: the store's address is asked for and no longer written in the text; no step locks out or destroys
+  the only working value

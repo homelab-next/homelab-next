@@ -277,7 +277,9 @@
     that:
       - status_hub_pulls is sequence and status_hub_pulls is not string
       - status_hub_pulls | length == 0 or status_hub_collect | bool
-      - status_hub_pulls | length == 0 or status_hub_pull_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - >-
+        status_hub_pulls | rejectattr('principal', 'defined') | list | length == 0
+        or status_hub_pull_key_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
       - status_hub_pull_key_ref not in status_hub_secret_refs
       - status_hub_pulls_oncalendar is match('^[A-Za-z0-9*:/,. -]{1,80}\Z')
       - status_hub_pulls | map(attribute='name') | select('match', '^[a-z0-9][a-z0-9_-]{0,62}\Z') | list | length == status_hub_pulls | length
@@ -304,3 +306,23 @@
       pulls need the collector and status_hub_pull_key_ref (a secret: reference not also in
       status_hub_secret_refs); the calendar is checked like the others
   when: status_hub_pulls | length > 0 or status_hub_pull_key_ref | length > 0
+
+# Certificates: the principal lands in a signing request, the rest in the helper's configuration.
+- name: Validate the certificate pulls
+  vars:
+    status_hub_cert_pulls: "{{ status_hub_pulls | selectattr('principal', 'defined') | list }}"
+  ansible.builtin.assert:
+    that:
+      - status_hub_cert_pulls | map(attribute='principal') | select('string') | select('match', '^hnx-pull-[a-z0-9_.-]{1,23}\Z') | list | length == status_hub_cert_pulls | length
+      - status_hub_pull_store_address is match('^https://[A-Za-z0-9.:\[\]-]+/?\Z')
+      - status_hub_pull_role_id is match('^[A-Za-z0-9._-]{1,128}\Z')
+      - status_hub_pull_secret_id_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - status_hub_pull_secret_id_ref not in status_hub_secret_refs
+      - status_hub_pull_approle_mount is match('^[a-z0-9]([a-z0-9_-]*[a-z0-9])?\Z')
+      - status_hub_pull_ssh_mount is match('^[a-z0-9]([a-z0-9_-]*[a-z0-9])?\Z')
+      - status_hub_pull_sign_role is match('^[a-z0-9]([a-z0-9_-]*[a-z0-9])?\Z')
+    fail_msg: >-
+      status_hub: a pull with a principal (named hnx-pull-...) needs status_hub_pull_store_address (https),
+      status_hub_pull_role_id, status_hub_pull_secret_id_ref (a secret: reference not also in
+      status_hub_secret_refs) and status_hub_pull_sign_role
+  when: status_hub_cert_pulls | length > 0

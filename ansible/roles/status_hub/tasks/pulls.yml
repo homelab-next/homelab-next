@@ -42,6 +42,31 @@
   no_log: true
   diff: false
   register: status_hub_pull_key
+  when: status_hub_pulls | rejectattr('principal', 'defined') | list | length > 0
+
+- name: Write the store sign-in of the certificate pulls, root only
+  ansible.builtin.copy:
+    dest: "{{ status_hub_pull_dir }}/secret_id"
+    content: "{{ lookup('hnx_secret', status_hub_pull_secret_id_ref) | trim }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  register: status_hub_pull_secret_id
+  when: status_hub_pulls | selectattr('principal', 'defined') | list | length > 0
+
+- name: Write the store's CA certificate
+  ansible.builtin.copy:
+    src: "{{ status_hub_pull_store_ca_src }}"
+    dest: "{{ status_hub_pull_dir }}/store_ca.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  register: status_hub_pull_store_ca
+  when: >-
+    status_hub_pull_store_ca_src | length > 0
+    and status_hub_pulls | selectattr('principal', 'defined') | list | length > 0
 
 - name: Pin each producer's host key (strict checking; no other host key is accepted)
   ansible.builtin.copy:
@@ -64,7 +89,8 @@
            'address': status_hub_registry_hosts[item.host | string].address | string,
            'user': item.user}
            | combine({'dest': item.dest} if item.dest is defined else {'bundle': item.bundle})
-           | combine({'ask': item.ask} if item.ask is defined else {})] }}
+           | combine({'ask': item.ask} if item.ask is defined else {})
+           | combine({'principal': item.principal} if item.principal is defined else {})] }}
   loop: "{{ status_hub_pulls }}"
   loop_control:
     label: "{{ item.name }}"
@@ -72,7 +98,17 @@
 - name: Write the helper's configuration (addresses by registry host, no secrets)
   ansible.builtin.copy:
     dest: "{{ status_hub_pull_dir }}/pulls.json"
-    content: "{{ {'key_file': status_hub_pull_dir ~ '/id_pull', 'known_hosts': status_hub_pull_dir ~ '/known_hosts', 'root': status_hub_root_dir, 'group': status_hub_group, 'entries': status_hub_pull_entries} | to_nice_json }}\n"
+    content: |
+      {{ {'key_file': status_hub_pull_dir ~ '/id_pull', 'known_hosts': status_hub_pull_dir ~ '/known_hosts',
+          'root': status_hub_root_dir, 'group': status_hub_group, 'entries': status_hub_pull_entries}
+         | combine({'certificates': {
+             'address': status_hub_pull_store_address,
+             'ca_file': (status_hub_pull_dir ~ '/store_ca.pem') if status_hub_pull_store_ca_src else none,
+             'approle_mount': status_hub_pull_approle_mount, 'role_id': status_hub_pull_role_id,
+             'secret_id_file': status_hub_pull_dir ~ '/secret_id', 'ssh_mount': status_hub_pull_ssh_mount,
+             'sign_role': status_hub_pull_sign_role}}
+           if status_hub_pull_entries | selectattr('principal', 'defined') | list | length > 0 else {})
+         | to_nice_json }}
     owner: root
     group: root
     mode: "0600"
@@ -105,7 +141,8 @@
   when: >-
     status_hub_start | bool and not ansible_check_mode and (status_hub_pull_script is changed
     or status_hub_pull_key is changed or status_hub_pull_known_hosts is changed
-    or status_hub_pull_config is changed or status_hub_pull_units is changed)
+    or status_hub_pull_config is changed or status_hub_pull_units is changed
+    or status_hub_pull_secret_id is changed or status_hub_pull_store_ca is changed)
   block:
     - name: Pull now when the helper, its key, its pins or its configuration changed
       ansible.builtin.systemd_service:
@@ -129,3 +166,17 @@
     state: started
     daemon_reload: "{{ status_hub_pull_units is changed }}"
   when: status_hub_start | bool and not ansible_check_mode
+
+# last, and only after a run that did not fail the play: a play that stops half way leaves the
+# configuration in place with every file it names
+- name: Remove the standing pull key once every pull signs in with a certificate
+  ansible.builtin.file:
+    path: "{{ status_hub_pull_dir }}/id_pull"
+    state: absent
+  when: status_hub_pulls | rejectattr('principal', 'defined') | list | length == 0
+
+- name: Remove the store sign-in when no pull uses a certificate
+  ansible.builtin.file:
+    path: "{{ status_hub_pull_dir }}/secret_id"
+    state: absent
+  when: status_hub_pulls | selectattr('principal', 'defined') | list | length == 0

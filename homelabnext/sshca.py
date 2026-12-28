@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """``hnx ssh-ca``: the secrets store's SSH user-certificate configuration, as code.
 
-    hnx ssh-ca check SPEC
-    hnx ssh-ca render SPEC [--format json|sh]
+    hnx ssh-ca check SPEC [--manifest BROKER-MANIFEST]
+    hnx ssh-ca render SPEC [--format json|sh] [--manifest BROKER-MANIFEST]
 
 SSH single sign-on without an LDAP outpost (docs/private-overlay.md, "SSH certificates"): a person
 logs in to the secrets store (OpenBao) with OIDC against the identity provider, and the store's SSH
@@ -22,9 +22,19 @@ an admin token. The writes overwrite (they are the configuration, not data), so 
 applying again converges. Enabling the engine, generating the CA key and the OIDC method's client
 configuration (it holds the client secret) are one-time operator steps, not rendered here.
 
+A pull role (``for: pull``, ADR-0049 decision 7) signs for the status hub's pull of status files: a
+certificate of at most 15 minutes with no extension, bound to ``source_addresses``, for principals no
+other role may sign, each named ``hnx-pull-...``. ``render`` also writes the hub's AppRole: its token holds this role's sign
+policy and nothing else (no ``default`` policy) and is spent by one request.
+
+A broker role (``for: broker``, ADR-0045 decision 8) signs for one handler of the broker's
+manifest: one role and one account per handler, a certificate of at most 15 minutes and never
+longer than the handler's ``timeout_s``, bound to ``source_addresses``. ``check`` and ``render``
+of a spec with such a role need ``--manifest``.
+
 Refused (exit 1, before anything is printed): an unknown key, a duplicate role, a principal that is
 not a plain name or is ``root``, a TTL above its maximum or above the cap for its kind (deploy 1 h,
-person 24 h), an extension outside OpenSSH's set, forwarding or user-rc extensions on a deploy role,
+person 24 h, broker and pull 15 min), an extension outside OpenSSH's set, forwarding or user-rc extensions on a deploy role,
 a person's role without groups or a deploy role with them, a source address that is not a
 network, and an ``oidc.user_claim`` other than :data:`homelabnext.edge_identity.USERNAME_CLAIM`
 (``preferred_username``: the claim the status hub's approver allowlist names people by too, so a
@@ -50,6 +60,8 @@ from homelabnext.edge_identity import USERNAME_CLAIM
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?\Z")
 #: a certificate principal: a plain account-like name, as the hosts' principals files hold them
 PRINCIPAL = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\Z")
+#: how a pull role's principals begin: role ssh_hardening refuses one on an account with no forced command
+PULL_PREFIX = "hnx-pull-"
 #: a claim name in the identity provider's ID token
 CLAIM = re.compile(r"[A-Za-z_][A-Za-z0-9_.:/-]{0,63}\Z")
 DURATION = re.compile(r"([1-9][0-9]{0,5})([smh])\Z")
@@ -65,7 +77,7 @@ EXTENSIONS = (
 #: what a deploy certificate may carry: a terminal at most, never a forwarding or a user rc file
 DEPLOY_EXTENSIONS = ("permit-pty",)
 #: the longest certificate per kind of holder
-CAP = {"deploy": 3600, "human": 24 * 3600}
+CAP = {"deploy": 3600, "human": 24 * 3600, "broker": 900, "pull": 900}
 KINDS = tuple(CAP)
 ROLE_KEYS = {
     "name",
@@ -76,7 +88,10 @@ ROLE_KEYS = {
     "extensions",
     "groups",
     "source_addresses",
+    "handler",
 }
+#: a broker action's name, as the handler schema writes it
+ACTION = re.compile(r"[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+\Z")
 TOP_KEYS = {"ssh_ca_version", "ssh_mount", "oidc_mount", "oidc", "roles"}
 OIDC_KEYS = {"audience", "redirect_uris", "user_claim", "groups_claim", "scopes", "login_ttl"}
 #: the CLI's local listener for an OIDC login (the store's documented default callback)
@@ -98,6 +113,7 @@ class Role:
     extensions: tuple[str, ...]
     groups: tuple[str, ...]
     source_addresses: tuple[str, ...]
+    handler: str = ""
 
     @property
     def policy(self) -> str:
@@ -170,9 +186,11 @@ def _role(where: str, raw: Any) -> Role:
             f"{where}: a deploy certificate carries no forwarding or user rc "
             f"(got {sorted(set(ext) - set(DEPLOY_EXTENSIONS))})"
         )
+    if kind in ("broker", "pull") and ext:
+        raise SpecError(f"{where}: a {kind} certificate carries no extension")
     groups = _names(f"{where}: groups", raw.get("groups"), NAME, required=kind == "human")
-    if kind == "deploy" and groups:
-        raise SpecError(f"{where}: a deploy role signs for the deploy's AppRole, not for groups")
+    if kind != "human" and groups:
+        raise SpecError(f"{where}: a {kind} role signs for an AppRole, not for groups")
     sources = raw.get("source_addresses") or []
     if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
         raise SpecError(f"{where}: source_addresses is a list of networks")
@@ -182,7 +200,23 @@ def _role(where: str, raw: Any) -> Role:
             nets.append(str(ipaddress.ip_network(s, strict=True)))
         except ValueError:
             raise SpecError(f"{where}: source_addresses: {s!r} is not a network") from None
-    return Role(name, kind, principals, ttl, max_ttl, tuple(ext), groups, tuple(nets))
+    if kind == "pull" and not all(p.startswith(PULL_PREFIX) for p in principals):
+        raise SpecError(f"{where}: a pull role's principals start with {PULL_PREFIX}")
+    if kind == "pull" and not nets:
+        raise SpecError(f"{where}: a pull role binds source_addresses")
+    handler = raw.get("handler")
+    if kind != "broker":
+        if handler is not None:
+            raise SpecError(f"{where}: handler is for a broker role")
+        handler = ""
+    else:
+        if not isinstance(handler, str) or not ACTION.match(handler):
+            raise SpecError(f"{where}: handler names the broker action the role signs for")
+        if len(principals) != 1:
+            raise SpecError(f"{where}: a broker role has exactly one account")
+        if not nets:
+            raise SpecError(f"{where}: a broker role binds source_addresses")
+    return Role(name, kind, principals, ttl, max_ttl, tuple(ext), groups, tuple(nets), handler)
 
 
 def parse(doc: Any, where: str = "spec") -> Spec:
@@ -203,6 +237,25 @@ def parse(doc: Any, where: str = "spec") -> Spec:
     seen = [r.name for r in roles]
     if len(set(seen)) != len(seen):
         raise SpecError(f"{where}: a role name is used twice")
+    handlers = [r.handler for r in roles if r.kind == "broker"]
+    if len(set(handlers)) != len(handlers):
+        raise SpecError(f"{where}: a handler has two broker roles; it has one")
+    others = {p for r in roles if r.kind != "broker" for p in r.principals}
+    taken: set[str] = set()
+    for r in (r for r in roles if r.kind == "broker"):
+        if r.principals[0] in taken | others:
+            raise SpecError(
+                f"{where}: the account {r.principals[0]} of handler {r.handler} is used by another "
+                "role; each handler has an account of its own"
+            )
+        taken.add(r.principals[0])
+    pulls = {p for r in roles if r.kind == "pull" for p in r.principals}
+    for r in (r for r in roles if r.kind != "pull"):
+        if shared := pulls & set(r.principals):
+            raise SpecError(
+                f"{where}: the principal {sorted(shared)[0]} is a pull role's and {r.name}'s; a pull "
+                "principal is the pull's alone"
+            )
     oidc = doc.get("oidc") or {}
     if not isinstance(oidc, dict):
         raise SpecError(f"{where}: oidc is a mapping")
@@ -263,6 +316,33 @@ def load(path: str | Path) -> Spec:
     return parse(load_unique(p, SpecError), str(p))
 
 
+def handler_problems(spec: Spec, manifest: str | Path | None) -> list[str]:
+    """Each broker role held against the broker manifest: its handler is one of the manifest's,
+    and no certificate outlives the handler's ``timeout_s``."""
+    broker = [r for r in spec.roles if r.kind == "broker"]
+    if not broker:
+        return []
+    if manifest is None:
+        return ["a broker role is judged against the broker manifest: give --manifest"]
+    from homelabnext.broker.service import ManifestError, load_manifest
+
+    try:
+        _, docs = load_manifest(manifest)
+    except ManifestError as exc:
+        return [f"{manifest}: {exc}"]
+    timeouts = {d["action"]: d["timeout_s"] for d in docs}
+    out = []
+    for r in broker:
+        if r.handler not in timeouts:
+            out.append(f"{r.name}: {r.handler} is no handler of the manifest")
+        elif seconds(r.name, r.max_ttl) > timeouts[r.handler]:
+            out.append(
+                f"{r.name}: max_ttl {r.max_ttl} is longer than the handler's timeout_s "
+                f"({timeouts[r.handler]})"
+            )
+    return out
+
+
 #: ``allowed_critical_options`` of every role.  The store's SSH engine treats an EMPTY list as "any
 #: critical option", and a request that names any critical option replaces the role's defaults
 #: entirely, so an empty list let a holder of the role's sign capability ask for
@@ -296,6 +376,22 @@ def writes(spec: Spec) -> list[dict[str, Any]]:
             "max_ttl": r.max_ttl,
         }
         out.append({"path": f"{spec.ssh_mount}/roles/{r.name}", "data": role})
+        if r.kind == "pull":
+            out.append(
+                {
+                    "path": f"auth/approle/role/{r.policy}",
+                    "data": {
+                        "bind_secret_id": True,
+                        "secret_id_num_uses": 0,
+                        "secret_id_ttl": 0,
+                        "token_policies": [r.policy],
+                        "token_no_default_policy": True,
+                        "token_num_uses": 1,
+                        "token_ttl": "60s",
+                        "token_max_ttl": "60s",
+                    },
+                }
+            )
         if r.kind == "human":
             out.append(
                 {
@@ -331,6 +427,14 @@ def render_sh(spec: Spec) -> str:
     deploy = [r.policy for r in spec.roles if r.kind == "deploy"]
     if deploy:
         lines.append("# add to the deploy AppRole's token_policies: " + ", ".join(deploy))
+    broker = [r.policy for r in spec.roles if r.kind == "broker"]
+    if broker:
+        lines.append("# add to the broker's token policies: " + ", ".join(broker))
+    for r in (r for r in spec.roles if r.kind == "pull"):
+        lines.append(
+            f"# the hub's sign-in: read auth/approle/role/{r.policy}/role-id and issue one "
+            f"secret_id (write -f auth/approle/role/{r.policy}/secret-id)"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -339,8 +443,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("check", help="validate the spec and list its roles")
     c.add_argument("spec")
+    c.add_argument("--manifest", help="the broker manifest, for broker roles")
     r = sub.add_parser("render", help="print the store's configuration writes")
     r.add_argument("spec")
+    r.add_argument("--manifest", help="the broker manifest, for broker roles")
     r.add_argument("--format", choices=("json", "sh"), default="json")
     try:
         args = ap.parse_args(argv)
@@ -350,6 +456,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         spec = load(args.spec)
     except SpecError as exc:
         print(f"hnx ssh-ca: {exc}", file=sys.stderr)
+        return 1
+    if problems := handler_problems(spec, args.manifest):
+        for problem in problems:
+            print(f"hnx ssh-ca: {problem}", file=sys.stderr)
         return 1
     if args.cmd == "check":
         for role in spec.roles:

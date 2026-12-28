@@ -721,8 +721,37 @@ report cannot reach a platform scope, so it cannot cause compaction or erase his
 built). Three libraries, no model call in any. **Nothing runs them:** there is no timer and no
 right. Two example profiles use them in tests ([the split](#the-coordinators-reader-and-actor)).
 
-- **Fold.** `homelabnext.agent.ledger.fold` turns the projects change feed and finished-job events
-  into one batch of `fleet-ledger` updates: fixed fields only, no free text of a source. `apply`
+- **Fold.** `homelabnext.agent.ledger.fold` turns its sources into one batch of `fleet-ledger`
+  updates: fixed fields only, no free text of a source. Each source has its own cursor:
+
+  | `fold(...)` argument | Records | What the ledger takes |
+  |---|---|---|
+  | `projects` | `changes_since` changes | a work item's status and time |
+  | `starts` | `agent.job.started` events (whole envelope) | opens `run-<id>` |
+  | `jobs` | `agent.job.finished` data | closes the run |
+  | `reports` | the controller's `GET /jobs/{id}` bodies | `pack_id` and digest of a `report_result` in `response_body` |
+  | `audit` | broker audit records | a run was refused something, or needed an approval: `keep` |
+
+  A record of `starts`, `reports` or `audit` that does not fit its schema is named by its source
+  and a digest in `Batch.misfits`; no record stops the fold.
+
+  **A caller must:** read each source from the ledger's cursor every time, also when the last
+  read was not moved past; give `starts` and `jobs` in every fold, from the first one; say
+  `more=True` for a full page; and read `audit` before `starts`, and `reports` after `jobs`.
+  A record of a run the ledger does not hold is counted, and its source keeps its cursor while
+  the starts or the ends are not read to their end, and while the record is under an hour old and
+  no newer start has been read. A warm run leaves for the cold tier only while `starts`,
+  `reports` and `audit` are read to their end, and once it ended over an hour before the newest
+  start. Fold until no source says `more`, or the warm tier grows past its cap until the store's
+  record cap stops the writes. A record dated over an hour ahead holds nothing and is counted.
+  A jobs or project record delivered again after its item left the warm tier counts twice (that
+  takes a lost cursor), and a denial can be lost when two machines' clocks disagree by more than
+  an hour.
+
+  With the ends read, a
+  run past `limits[profile]` seconds (`budgets.max_runtime_s`; 24 hours if not named) is marked
+  `overdue`, and 24 hours later closed as `overdue`. `ledger.cycle` runs one fold and its write,
+  with the nominated keys read from `coordinator-notes`. `apply`
   writes the batch and its cursors together or not at all; an update the store refuses for a
   retraction or the closure cap is reported as `dropped`, and the cursor still moves. A batch holds
   at most 64 updates, and a source with more keeps its cursor until a later run has taken them.

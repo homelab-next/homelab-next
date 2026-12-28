@@ -463,6 +463,11 @@ new catalog (the controller would refuse to start otherwise). The render reads e
 the render's own check reads it with the rest, and the controller's loader judges it
 (`Registry.CheckGrants`).
 
+**Tool names.** With `tool_names: true` in the spec, each kind lists its record's tool names, which
+the controller names a run's tool calls by; `--check` names a server whose list differs. Update
+the controller before turning it on: an older one refuses the key and does not start
+([orchestration controller](orchestration-controller.md)).
+
 **Run budgets are written once** (ADR-0047 decision 6), in the agent profile the render reads.
 The controller's profile file holds a copy under `budgets:`, the site's to write. The render
 compares the two, wrap-up and cost fields included, and refuses a copy that differs (it writes

@@ -138,10 +138,12 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	}
 	if outcome == retryRequeued {
 		requeued = true
+		sch.recordToolCalls(d, res) // the run may be cancelled before it runs again
 		return
 	}
 	if err != nil && sch.requeueBackendDown(d, err, attempt, &reserved) {
 		requeued = true
+		sch.recordToolCalls(d, res)
 		return
 	}
 	class := ""
@@ -167,6 +169,7 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		res.LocalFailedReason = profile.NameRuntimeLimit(ctx, res.LocalFailedReason)
 	}
 	sch.record(runID, res, err, class)
+	sch.recordToolCalls(d, res)
 	sch.mu.Lock()
 	entry := sch.execs[runID]
 	sch.mu.Unlock()

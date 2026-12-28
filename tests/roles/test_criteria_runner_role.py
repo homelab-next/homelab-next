@@ -100,7 +100,8 @@ def test_the_key_line_is_restricted_to_the_read_only_command():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     opts = defaults["criteria_runner_reader_options"]
     assert "restrict,command=" in opts
-    assert "--dir {{ criteria_runner_results_dir }}" in opts
+    assert 'command="{{ criteria_runner_reader_command }}"' in opts
+    assert "--dir {{ criteria_runner_results_dir }}" in defaults["criteria_runner_reader_command"]
     assert "hnx-status-reader" in defaults["criteria_runner_reader_script"]
 
 

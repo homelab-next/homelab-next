@@ -49,7 +49,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from homelabnext import _paths
-from homelabnext._yaml import UniqueKeyLoader
+from homelabnext._yaml import UniqueKeyLoader, safe_load
 from homelabnext.registry.model import secret_env_name
 
 from . import credentials, servers
@@ -538,6 +538,12 @@ ORCH_GRANTS_HEAD = (
 )
 
 
+#: the most tool names a kind lists (orchestrator/internal/grants MaxTools)
+ORCH_MAX_TOOLS = 256
+#: a tool's name (orchestrator/internal/grants ToolNamePattern, and the record's schema)
+ORCH_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+
+
 def orch_values(insts: Iterable[Instance]) -> dict[str, dict[str, set[str]]]:
     """``{server: {ENV: values}}``: every value a rendered instance gives an env parameter."""
     out: dict[str, dict[str, set[str]]] = {}
@@ -641,6 +647,7 @@ def orch_catalog(
     granted_ids: Iterable[str] = (),
     ctx: servers.LaunchContext | None = None,
     values: Mapping[str, Mapping[str, Iterable[str]]] | None = None,
+    tool_names: bool = False,
 ) -> tuple[str, list[str]]:
     """The controller's catalog: every grantable stdio server as a kind (:func:`orch_kind`;
     ``values``: :func:`orch_values` of the rendered instances).  A server that
@@ -648,7 +655,9 @@ def orch_catalog(
     A server that acts other than through the broker (an acting tool, and not ``acts_via:
     broker``, ADR-0030) is a kind only when a rendered profile is granted it, which the broker
     rule allows only as a policy's ``direct_mcp`` exception: the orchestrator's controller then
-    refuses any other profile's grant of it, a second barrier behind the profile checks."""
+    refuses any other profile's grant of it, a second barrier behind the profile checks.
+    ``tool_names``: each kind lists its record's tool names, which a controller from before
+    ADR-0047 step 8 refuses."""
     from homelabnext.agent.readers import table_broker_only
 
     granted_ids = set(granted_ids)
@@ -673,6 +682,15 @@ def orch_catalog(
             notes += why
             continue
         problems += why
+        if tool_names and rec.get("tools"):
+            entry["tools"] = sorted({str(t["name"]) for t in rec["tools"]})
+            problems += [
+                f"{sid}: a tool's name must match {ORCH_TOOL_NAME.pattern}"
+                for n in entry["tools"]
+                if not ORCH_TOOL_NAME.fullmatch(n)
+            ][:1]
+            if len(entry["tools"]) > ORCH_MAX_TOOLS:
+                problems.append(f"{sid}: more than {ORCH_MAX_TOOLS} tools")
         kinds[sid] = entry
     if problems:
         raise RenderError(problems)
@@ -1060,10 +1078,14 @@ def _spec_problems(spec: Any) -> list[str]:
     out = []
     extra = set(spec) - {
         "client", "catalog", "registry", "lanes", "profiles", "outputs", "owns", "check_profiles",
-        "policy", "lock", "npm_prefix", "checkout_root",
+        "policy", "lock", "npm_prefix", "checkout_root", "tool_names",
     }  # fmt: skip
     if extra:
         out.append(f"unknown key(s) {sorted(extra)}")
+    if "tool_names" in spec and (
+        client_name(spec.get("client")) != ORCHESTRATOR or type(spec["tool_names"]) is not bool
+    ):
+        out.append("tool_names is true or false, for the orchestrator's catalog only")
     if client_name(spec.get("client")) not in CLIENTS:
         out.append(
             f"client must be one of {list(CLIENTS)} (or an old name: {sorted(CLIENT_ALIASES)})"
@@ -1203,7 +1225,9 @@ def render_spec(
         problems = _fold_values(cat, others, values)
         if problems:
             raise RenderError(problems)
-        text, notes = orch_catalog(cat, {i.server for i in every}, ctx, values)
+        text, notes = orch_catalog(
+            cat, {i.server for i in every}, ctx, values, spec.get("tool_names") is True
+        )
         res.notes += notes
         for out in spec["outputs"]:
             res.outputs.append(Output(_inside(out_root, out["path"], "output"), text))
@@ -1378,6 +1402,15 @@ def _same(text: str) -> str:
     return text.replace("\r\n", "\n").rstrip("\n")
 
 
+def _tool_lists(text: str) -> dict[str, Any]:
+    """``{kind: its tools}`` of an orchestrator catalog's text; {} for any other file."""
+    try:
+        kinds = safe_load(text)["kinds"]
+        return {str(name): kind.get("tools") for name, kind in kinds.items()}
+    except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
 def drift(rendered: Rendered) -> list[str]:
     """The outputs whose file differs from the render (missing, hand-edited, stale), and every
     file the spec owns that no output renders."""
@@ -1387,5 +1420,12 @@ def drift(rendered: Rendered) -> list[str]:
             out.append(f"{o.path}: missing")
         elif _same(o.path.read_text(encoding="utf-8")) != _same(o.expected()):
             out.append(f"{o.path}: differs from the render (hand-edited or stale)")
+            if not o.splice:
+                have, want = _tool_lists(o.path.read_text(encoding="utf-8")), _tool_lists(o.text)
+                out += [
+                    f"{o.path}: server {_name(k)}: its tools list differs from its record"
+                    for k in sorted(have.keys() | want.keys())
+                    if have.get(k) != want.get(k)
+                ]
     out += [f"{f}: owned by the spec (owns:) but not rendered by it" for f in rendered.unlisted]
     return out

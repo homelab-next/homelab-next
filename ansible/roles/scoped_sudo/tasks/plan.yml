@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Read-only: the rules and every refusal (library/hnx_scoped_sudo.py), before anything changes. A manifest
+# that cannot be read fails here: it is never an empty one.  refuse.yml fails on the problems.
+# The refused programs are in ansible/roles/access_reads/module_utils/hnx_access.py.
+- name: Work out the rules from the manifest's actions and the site's commands
+  hnx_scoped_sudo:
+    handlers: "{{ [] if scoped_sudo_removing | default(false) else scoped_sudo_handlers }}"
+    actions: "{{ [] if scoped_sudo_removing | default(false) else (lookup('ansible.builtin.file', scoped_sudo_manifest) | from_yaml).actions }}"
+    reserved: "{{ scoped_sudo_reserved_accounts }}"
+    state: "{{ scoped_sudo_state_dir }}/accounts.json"
+    accounts_file: "{{ scoped_sudo_accounts_file }}"
+    group_file: "{{ scoped_sudo_group_file }}"
+    principals: "{{ ssh_hardening_authorized_principals | default({}) }}"
+    path_root: "{{ scoped_sudo_path_root }}"
+    root_uid: "{{ scoped_sudo_root_uid }}"
+  register: scoped_sudo_plan
+  check_mode: false
+  tags: [validate, health]
+
+- name: Say which accounts lose their access, before anything changes
+  ansible.builtin.debug:
+    msg: "scoped_sudo: {{ scoped_sudo_plan.notes | join('; ') }}"
+  when: scoped_sudo_plan.notes | length > 0
+  tags: [validate, health]
+

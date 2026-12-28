@@ -224,7 +224,7 @@ COMMANDS: dict[str, tuple[str, Main]] = {
     ),
     "schema-check": ("check schemas, examples, negatives and frozen baselines", _schema_check),
     "secrets": (
-        "the credentials a lab names: plan (list them) | seed (create the missing ones in OpenBao)",
+        "the credentials a lab names: plan (list them) | seed (create the missing ones) | rotate | audit | drill",
         lambda a: importlib.import_module("homelabnext.secretseed.cli").main(a),
     ),
     "swap": (
@@ -275,6 +275,11 @@ COMMANDS: dict[str, tuple[str, Main]] = {
             "|st2 (render the pinned packs as a StackStorm pack; run its event bridge)"
         ),
         lambda a: importlib.import_module("homelabnext.workflows.cli").main(a),
+    ),
+    "pins": (
+        "a site's own compose specs: check --root DIR refuses :latest and a missing digest "
+        "(docs/private-overlay.md)",
+        lambda a: importlib.import_module("homelabnext.pins").main(a),
     ),
     "recovery": (
         (

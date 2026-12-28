@@ -55,6 +55,13 @@
   ansible.builtin.include_tasks: pulls.yml
   when: status_hub_pulls | length > 0
 
+# the collector reads the report beside every file; a damaged one would never be written again
+- name: Remove the report of earlier pulls on a hub that pulls nothing
+  ansible.builtin.file:
+    path: "{{ status_hub_root_dir }}/.pulls.json"
+    state: absent
+  when: status_hub_pulls | length == 0
+
 - name: Enable the collector's timer (a pass every minute; the first one runs now)
   ansible.builtin.systemd_service:
     name: hnx-hub-collect.timer

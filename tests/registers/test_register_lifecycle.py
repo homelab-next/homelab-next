@@ -291,8 +291,8 @@ def test_active_only_skips_graduated_and_replaced_records(tmp_path):
     p = d / f("RB-001")
     p.write_text(p.read_text().replace("review_by:", f"superseded_by: {U['RB-002']}\nreview_by:"))
     active = [e["uid"] for e in load_register(d, active_only=True)["runbooks"]]
-    assert active == [U["RB-002"], U["RB-003"]]
-    assert len(load_register(d)["runbooks"]) == 3
+    assert active == [U["RB-002"], U["RB-003"], "01a2b819-06bd-777c-a9d1-5ef14130733c"]
+    assert len(load_register(d)["runbooks"]) == 4
 
 
 @pytest.mark.static

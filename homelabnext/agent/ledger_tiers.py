@@ -217,6 +217,8 @@ class Plan:
                 for f in ("closed_at", "id", "profile", "report_digest", "status", "tlp")
             }
             line["updated_at"] = value["updated_at"]
+            if "report_at" in value:
+                line["report_at"] = value["report_at"]
             cites[kept] = cites[key]
             return {key: None, kept: canonical_json(line)}, "warm-keep", 1, cites
         return None

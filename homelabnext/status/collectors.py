@@ -212,12 +212,16 @@ MAX_RECORDS = 4096
 MAX_RECORD = 64 << 10
 
 
+#: the most the pull helper's report holds (hnx-hub-pull, MAX_REPORT)
+MAX_REPORT = 1 << 20
+
+
 def _never_pulled(root: Path, file: str) -> str | None:
     """The pull that files ``file`` and has never succeeded (the pull helper's report,
     ``<root>/.pulls.json``), else None."""
     try:
         report = root / ".pulls.json"
-        if report.stat().st_size > MAX_RECORD:
+        if report.stat().st_size > MAX_REPORT:
             return None
         entries = json.loads(report.read_text(encoding="utf-8"))["entries"]
         folder, _, name = file.rpartition("/")
@@ -231,21 +235,56 @@ def _never_pulled(root: Path, file: str) -> str | None:
     return None
 
 
-def _load_last_runs(path: Path) -> dict[str, list[Any]]:
+def _unmeasured(root: Path) -> list[tuple[dict[str, Any], str]]:
+    """The pulls with a certificate whose last run failed, each with its sentence: the file such a
+    pull filed before says nothing about now (ADR-0049 decision 7).  No report: none.  A report
+    that is too large or cannot be read raises: it may hide any of them."""
+    try:
+        report = root / ".pulls.json"
+        if report.stat().st_size > MAX_REPORT:
+            raise ValueError("too large")
+        doc = json.loads(report.read_text(encoding="utf-8"))
+        if doc.get("overflow"):
+            raise ValueError("overflow")
+        return [
+            (e, str(e.get("error") or "the pull failed")[:400])
+            for e in doc["entries"].values()
+            if e.get("certificate") and e.get("ok") is False
+        ]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise CollectError(
+            "could not measure: the pull report (.pulls.json) is too large or cannot be read"
+        ) from None
+
+
+def _pull_files(entry: dict[str, Any], file: str) -> bool:
+    bundle = entry.get("bundle") or {}
+    folder, _, name = file.rpartition("/")
+    member = bundle.get("dir") == folder and name.split(".")[0] in bundle.get("modules", ())
+    return entry.get("dest") == file or member
+
+
+def _load_last_runs(path: Path, failed: dict[str, str] | None = None) -> dict[str, list[Any]]:
     """Every ``*.json`` of a last-run record directory, at its top level and one level down
     (``<dir>/<host>/<job>.json``, one subdirectory per shipped host).  A file that cannot be read
     is listed by name under ``unreadable``, never dropped: it is a job that cannot be seen.
     ``hosts`` names, per record, the host subdirectory it was read from (``None`` at the top
     level): the mapping takes the host from there, so one host's records cannot speak for
-    another's."""
+    another's.  ``failed`` names the records whose pull could not measure them (name to sentence):
+    each is listed unreadable and its old copy is not read."""
     records: list[Any] = []
     hosts: list[str | None] = []
     unreadable: list[tuple[str, str]] = []
     files = sorted([*path.glob("*.json"), *path.glob("*/*.json")])
     if len(files) > MAX_RECORDS:
         raise CollectError(f"{path.name}: more than {MAX_RECORDS} last-run records")
+    unreadable += [(n, f"could not measure: {why}") for n, why in (failed or {}).items()]
     for f in files:
         name = f.relative_to(path).as_posix()
+        if name in (failed or {}):
+            continue
         try:
             if f.stat().st_size > MAX_RECORD:
                 unreadable.append((name, f"larger than {MAX_RECORD} bytes"))
@@ -267,12 +306,22 @@ class FileCollector:
         if spec.mapping.get("builtin") == "broker-pending" and ctx.broker is not None:
             return _map(spec, [dict(r) for r in ctx.broker.pending()], ctx)
         path = _inside(ctx.root, spec.file or "")
+        failed = _unmeasured(ctx.root)
+        for entry, why in failed:
+            if _pull_files(entry, spec.file or ""):
+                raise CollectError(f"{spec.file}: could not measure: {why}")
         if spec.mapping.get("builtin") == "records-lanes":
             if not path.is_dir():
                 raise CollectError(f"{spec.file}: no records directory")
             return _map(spec, _load_records(path), ctx)
         if spec.mapping.get("builtin") == "job-last-run" and path.is_dir():
-            return _map(spec, _load_last_runs(path), ctx)
+            folder = f"{(spec.file or '').rstrip('/')}/"
+            under = {
+                e["dest"][len(folder) :]: why
+                for e, why in failed
+                if str(e.get("dest") or "").startswith(folder)
+            }
+            return _map(spec, _load_last_runs(path, under), ctx)
         try:
             if path.stat().st_size > MAX_PAYLOAD:
                 raise CollectError(f"{spec.file}: larger than {MAX_PAYLOAD} bytes")

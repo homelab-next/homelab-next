@@ -59,10 +59,12 @@ def test_every_rule_has_a_fixture():
 
 
 SHIPPED = [
+    "access_reads",
     "agent_rehome",
     "agent_users",
     "aide",
     "auditd",
+    "break_glass_account",
     "broker",
     "broker_link",
     "chrony",
@@ -96,6 +98,7 @@ SHIPPED = [
     "restore_drill",
     "rkhunter",
     "rsyslog_forward",
+    "scoped_sudo",
     "siem_agent_watch",
     "siem_enrollment_ca",
     "ssh_hardening",

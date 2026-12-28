@@ -1,14 +1,16 @@
 ---
 summary: Each principal holds its own credential, short-lived where it can be; every secret has an owner and rotates by a verb and a drill; standing ones expire.
-summary_of: outline:sha256:862db64283ad1cbd
+summary_of: outline:sha256:686d29d108eedbba
 build: partly
+build_done: 12
+build_total: 15
 ---
 # ADR-0045: Credentials are per principal and short-lived
 
-- **Status:** accepted (by the operator, 2026-12-08; steps 1 and 2, step 9's controller
-  authentication on by default, step 10 (the `agent_users` role and the keyring check's three
-  refusals) and step 11's per-run-credential conformance check are in; steps 3 to 8, the rest of
-  step 11, and steps 12 to 15 are not built yet)
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 8 and 10 are in, of step 9
+  controller authentication on by default, of step 11 the per-run keys' delivery and check, and
+  steps 12 and 13. Not in: step 15, and the open parts of steps 9, 11 and 14. Step 3's schema is service 2.23, not 2.10; "Status of the build" has the
+  detail)
 - **Date:** 2026-11-07
 - **Related:** ADR-0017 (the broker), ADR-0021 (the private overlay; credentials only in OpenBao),
   ADR-0022 and ADR-0038 (the LLM gateway and its keys), ADR-0026 (the orchestrator's stages),
@@ -439,6 +441,28 @@ requests the operator merges there.
     unclassified names; standing exceptions with their classes and dates; a fresh admin key seeded
     under `secret:llm-gateway/admin-key`, and `secret:llm-gateway/master-key` not seeded at all;
     `plan --strict` and `secrets audit --metadata` wired into its checks and its server criteria.
+
+### Status of the build (2026-12-27)
+
+Plan steps against the tree. "Built" means present in homelab-next.
+
+| Step | State |
+|---|---|
+| 1 This ADR | Built: this file and its row in the ADR index |
+| 2 Gateway admin key | Built: `admin_key`, the `broad` and `fresh` marks and `seed` refusing a supplied value |
+| 3 Service schema `credentials` | Built as service 2.23 (2.10 was taken by then): `holds`, `verifies` and the four refusals of `hnx registry validate`, for references some row lists, so a registry without the field reads as before. Differs from decision 2 on "counts as held": a `front_door` or status-source secret is not held by a row that lists it under `verifies`, or while another row lists it under `holds`, since the implied row is often the checker and the real holder could not be written. A listed IdP client secret is held by its client's row. An admin key behind a `front_door` alone passes `validate`; `plan --strict` finds it |
+| 4 `secrets plan` names and owners | Built: `--registry`, `--profiles`, the owner column, `--strict`; the overlay template's `checks.yml` runs `plan lab --strict` |
+| 5 Spec keys | Built: `max_age`, `local_only`, `exceptions` (the 180 days judged from git) and `drill`, read and checked. An expired exception covers nothing under `--strict`. A broad rule without an exception is a `plan --strict` finding, not a plain `plan` refusal, so a site that changed nothing keeps working. The 365-day age of offline break-glass material (decision 11) has no spelling: a permanent exception takes at most 90 days |
+| 6 `secrets rotate` | Built: `--run` writes, `--finish --run` destroys every older version that each verifier's probe (the spec's `probes`, a bearer `GET`) refuses; `--back` is the way back and keeps the value's date. A name nothing verifies is declared under `unverified` and destroyed by number. The Vaultwarden copy is written with `--copy` |
+| 7 `secrets audit`, F-04 and F-06 | Built: both modes; F-04 and F-06 are in the example register, run by the lab. F-06's drill-record rule came with step 14 |
+| 8 Gateway client keys | Built: `key-svc-<service>`, the `svc-` slug refusal and `render --check --registry [--secrets]`; off without `--registry` |
+| 9 Controller authentication | Part: on by default, profiling behind `admin`. Not found: `on_behalf_of` and the conformance `auth` feature |
+| 10 Agent users | Built: the `agent_users` role and the keyring check's three refusals |
+| 11 Per-run agent keys | Part: the sealed keys, per-profile units and polkit rule (orchestration role) and the `per-run-credential` check. Missing: the backend-key standing exception with the cutover's date |
+| 12 Site `access.ssh`, break-glass account | Built: site schema 1.7, the `guests validate` refusals and the `break_glass_account` role with its probe. Differs from decision 8: with `lab/ssh-ca.yml` present and no `access` at all, `validate` prints a note and does not refuse, so a site that changed nothing stays green; it refuses once `access` is there and is not `certificates` without the `deploy/ssh-key` exception. `certificates` also needs that spec with a deploy role. A new guest's first deploy still needs a key on its cloud-init account. Open: certificate trust from the first boot. It needs a site field for the CA public key and principals, user data that writes the sshd drop-in and principals file, the `access` section passed to the renderer, and every VM snippet uploaded again |
+| 13 Scoped root for broker handlers | Built: `for: broker` roles (checked against `--manifest`) and the `scoped_sudo` role. The commands are a site variable beside the manifest, not a field of the handler. The broker does not yet ask for these certificates: no remote-host handler has landed |
+| 14 Drills | Built: `hnx secrets drill run\|verify` on names under `drill/` and the gateway key of a drill's own registry row (`llm-gateway/key-svc-drill...`): rotate, the way back, rotate again, finish (three deploys), the record, F-06's 90-day rule; tests against this repository's gateway (old key 401, new served) and, nightly, the pinned secret store; the rotation runbook |
+| 15 Overlay | Not in this repository |
 
 ## Alternatives
 

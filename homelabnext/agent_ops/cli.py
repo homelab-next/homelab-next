@@ -99,14 +99,17 @@ def _collect(cfg: Settings, now: datetime) -> int:
             **dict(live),
         )
         try:
-            counts, unread = collect(bus, sources, lake, cfg.tlp, cfg.lookback_s, now)
+            notes: list[str] = []
+            counts, unread = collect(bus, sources, lake, cfg.tlp, cfg.lookback_s, now, notes)
         finally:
             bus.close()
     except Exception as exc:
         print(f"hnx agent-ops collect: {_said(exc)}", file=sys.stderr)
         return 100
-    keys = ("runs", "calls", "held", "refused", "quarantined", "retried", "untraced")
+    keys = ("runs", "calls", "tools", "held", "refused", "quarantined", "retried", "untraced")
     print("agent-ops collect: " + ", ".join(f"{counts[k]} {k}" for k in keys))
+    for note in notes:
+        print(f"agent-ops collect: {note}")
     for source, exc in unread.items():
         print(f"hnx agent-ops collect: {source} failed: {_said(exc)}", file=sys.stderr)
     if unread:

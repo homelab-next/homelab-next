@@ -728,7 +728,7 @@ jobs:
   # The way back to a root token (LL-566) and the store's return from its snapshot (ADR-0042 step 5),
   # rehearsed against the secret store's real pinned release: the archive the role installs, refused
   # unless its sha256 is the role's own.  It runs only when the role (the pin and its checksums with
-  # it), a rehearsal or this job changes; otherwise the decide step says so and the job passes with
+  # it), a rehearsal, the secret commands the drill runs or this job changes; otherwise the decide step says so and the job passes with
   # nothing run, so it always reports under its name.  A skip of a test is a failure here.  The
   # nightly runs the same steps every night (nightly.yml).
   secret-store-recovery:
@@ -746,7 +746,7 @@ jobs:
         env:
           HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
-          RECOVERY_PATHS: 'tests/roles/(test_secret_store_recovery|test_secret_store_restore|secret_store_support)\.py|tests/suite_policy\.py|docs/recovery\.md|\.github/workflows/ci\.yml'
+          RECOVERY_PATHS: 'tests/roles/(test_secret_store_lab|test_secret_store_recovery|test_secret_store_restore|test_secret_store_drill|secret_store_support)\.py|compose/lab-in-a-box/(server_secrets\.py|server-secrets\.yml|config/secret-store/server\.hcl)|homelabnext/secretseed/.*|tests/suite_policy\.py|docs/recovery\.md|\.github/workflows/ci\.yml'
         run: |
           set -euo pipefail
           base=$(python3 -m homelabnext.gitbase)
@@ -794,8 +794,10 @@ jobs:
         env:
           HNX_REQUIRE_TOOLS: bao
           RECOVERY_TESTS: >-
+            tests/roles/test_secret_store_lab.py
             tests/roles/test_secret_store_recovery.py
             tests/roles/test_secret_store_restore.py
+            tests/roles/test_secret_store_drill.py
         # the report is read back, so a skip for any reason fails this step
         run: |
           set -euo pipefail

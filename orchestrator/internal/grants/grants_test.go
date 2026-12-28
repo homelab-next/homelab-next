@@ -3,9 +3,12 @@
 package grants
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -471,5 +474,32 @@ func TestRender_NilCatalogWithGrantsIsAnErrorNotAPanic(t *testing.T) {
 	}
 	if got, err := c.Render(nil, Owner{}); err != nil || len(got) != 0 {
 		t.Fatalf("no grants and no catalog is fine, got %v %v", got, err)
+	}
+}
+
+// A kind's tools are names only, bounded, and reach the rendered server; a runner never reads them.
+func TestKindToolsAreCheckedAndRendered(t *testing.T) {
+	load := func(tools string) (*Catalog, error) {
+		return ParseCatalog([]byte("kinds:\n  notes:\n    command: /bin/notes\n    tools: "+tools+"\n"), testZones)
+	}
+	c, err := load("[notes.search, list-all]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Render([]Grant{{Name: "notes-a", Kind: "notes"}}, Owner{})
+	if err != nil || !slices.Equal(got["notes-a"].Tools, []string{"notes.search", "list-all"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if data, err := json.Marshal(got); err != nil || strings.Contains(string(data), "list-all") {
+		t.Fatalf("%s %v", data, err)
+	}
+	many := make([]string, MaxTools+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("t%d", i)
+	}
+	for _, bad := range []string{"[\"a b\"]", "[\"../x\"]", "[_x]", "[.x]", "[1x]", "[a, a]", "[" + strings.Repeat("x", 65) + "]", "[" + strings.Join(many, ",") + "]", "{a: b}"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%.40s loads", bad)
+		}
 	}
 }

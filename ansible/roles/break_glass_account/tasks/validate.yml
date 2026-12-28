@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# The inputs and every refusal, changing nothing.
+- name: Validate the inputs
+  ansible.builtin.include_tasks:
+    file: inputs.yml
+    apply:
+      tags: [validate]
+  tags: [validate]
+
+- name: Read everything that would refuse the account
+  ansible.builtin.include_tasks:
+    file: preflight.yml
+    apply:
+      tags: [validate]
+  tags: [validate]

@@ -367,9 +367,9 @@ timer and no new right.
 
 | Step | State |
 |---|---|
-| 1 The fold, its cursors and its all-or-nothing write (decisions 2 to 5) | Built in part (`homelabnext/agent/ledger.py`): the projects change feed and finished-job events only. `report_result`s and the broker's audit trail are not read, so a value's last report and `blocked_on` are null, as is a work item's assigned profile. No source opens a `run-` key and nothing marks a run `overdue` |
+| 1 The fold, its cursors and its all-or-nothing write (decisions 2 to 5) | Built in part (`homelabnext/agent/ledger.py`, `ledger_sources.py`): reads the projects change feed, finished-job and started-job events, the reports in the controller's job records and the broker's audit trail; starts open `run-` keys and a run past its profile's limit is `overdue`. A work item's assigned profile, last report and `blocked_on` stay null: a `report_result` names no work item and has no `blocked_on` |
 | 2 A draft schema for a ledger value | Built (`schemas/agent/ledger_value`, draft; `homelabnext/agent/ledger_values.py`). The fold writes only values that pass it, and names a stored one that does not |
-| 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Built in part (`homelabnext/agent/ledger_tiers.py`): the caps are arguments of the fold with defaults, not profile fields; nothing reads `coordinator-notes`, the caller passes the nominated keys; no source says that an item is linked to an incident or an approval, so no class follows from it |
+| 3 Retention classes, warm and cold tiers, caps and nominations (decision 8) | Built in part (`homelabnext/agent/ledger_tiers.py`): nominations are read from `coordinator-notes` (`ledger.cycle`); a refusal or an approval in the audit trail makes a run `keep`. Open: the caps are arguments with defaults, not profile fields (the profile schema has none: `memory_limits` and `budgets` are closed objects without them); no source links an item to an **incident** (a project item's links are `supports`, `serves`, `measures` and `answers`), so no class follows from that; a work item has no approval link |
 | 4 The pack renderer (decisions 6 and 7) | Built (`homelabnext/agent/ledger_pack.py`). Its share is an argument, not yet a field of the context manifest |
 | 5 The reader and actor profiles and their handoff (decision 1) | Built as example profiles (`examples/coordinator`): `accept` refuses an actor that could read or is granted more than the handoff's actions, a free-text output field and a cited key or digest the pack did not render, and hands the actor only the fields an action uses. `requests_of` gives a replayed report the same requests, and the controller takes one job for their `idempotency_key`. Nothing files them. Open: the broker front gives its own request ids, so the broker holds two records for a replay until it takes a derived id; and nothing holds a model session of the actor to the request code builds (below). Not live: no shipped broker manifest grants the actor |
 | 6 Patterns and lesson proposals (decision 9) | Built as library code and in the example handoff (`homelabnext/agent/coordinator_notes.py`): `render` shows a due pattern, `accept` refuses one the pack did not show, and `requests_of` gives a `proposal.file` request for each one the reader names. Nothing files them. Open: no shipped broker manifest has `proposal.file` or grants it to the actor; the example broker's lane takes the request |
@@ -382,8 +382,8 @@ Where the build differs from the text above:
   job.
 - A pattern is one kind (`repeated-failure`, `repeated-timeout`, `repeated-cancel`,
   `repeated-reopen`) of one profile among the `warm-` keys of class `keep` and the `exc-` keys, 3 or
-  more by default. Exceptions already counted into a rollup are not seen, nothing is marked
-  `overdue`, and an exception key holds no reopen count.
+  more by default. Exceptions already counted into a rollup are not seen, an `overdue` run makes
+  no pattern of its own, and an exception key holds no reopen count.
 - A pattern is due only in the cycle whose new entries reach the threshold, told from the entries'
   own times and the last cycle's time, so nothing is stored for it. So a due pattern the reader does
   not name, or one past the five a cycle shows, is not shown again. A poisoned report can use that
@@ -402,8 +402,26 @@ Where the build differs from the text above:
 - Two cycles can render the same ledger text, so the pack's `ledger` block also holds the cycle's
   time. A report names its pack's hash, so equal answers of two cycles give two ids, and a replay,
   which uses the stored pack, gives the same one.
-- No source fills a value's last report yet (step 1), so a report digest the reader cites is in
-  practice that of a report rendered as an input item of its pack.
+- No store of the platform holds a `report_result`. The fold reads one from the `response_body`
+  of the controller's job record (`GET /jobs/{id}`), when the run answered with one; no shipped
+  profile is shown to do so. The fold checks its schema and its profile, not its pack. The job
+  API has no list, so the caller asks for the runs whose ends it read.
+- A report or audit record of a run the ledger does not hold is counted. Its source keeps its
+  cursor while the starts or the ends are not read to their end, and while the record is under an
+  hour old and no newer start has been read; after that it is passed.
+- A warm run leaves for the cold tier only while the starts, the reports and the audit trail are
+  read to their end, so the warm tier can be over its cap while one of them is behind.
+- Of two reports of one run the one of the later job record is held, else the larger digest.
+- Only an audit record that names a verified run (a run token) says anything of a run. An
+  approver's own `approve` or `deny` names no run; the run's request that needed the approval does.
+- The overdue rule is this code's: overdue past `budgets.max_runtime_s` (24 hours for a profile
+  the caller does not name), closed as `overdue` 24 hours later. Nothing is marked while the ends
+  are not read to their end. The end that comes later replaces it, without counting a reopen.
+- A start more than an hour older than the newest start of an earlier fold that had read the
+  starts to their end opens nothing. So a warm run stays until it ended over an hour before the
+  newest start, and the warm tier can be over its cap by that hour's runs.
+- A report or audit record dated more than an hour ahead of the clock never holds its source; if
+  its run is not in the ledger it is only counted.
 - The pack's ledger list holds the keys with a line of their own: a `count` entry and a rollup are
   shown as counts and cannot be cited.
 - An exception key's value holds `profile` and `tlp` beside the four fields of decision 8: folding

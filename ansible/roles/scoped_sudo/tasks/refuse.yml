@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every problem of the plan, named.
+- name: Refuse what would give a handler more than its commands
+  ansible.builtin.assert:
+    that: scoped_sudo_plan.problems | length == 0
+    fail_msg: "scoped_sudo: {{ scoped_sudo_plan.problems | join('; ') }}"
+    quiet: true
+  tags: [validate, health]

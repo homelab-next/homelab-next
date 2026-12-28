@@ -361,7 +361,6 @@
    "ntfy": 8
   },
   "homelabnext/cli.py": {
-   "openbao": 1,
    "stackstorm": 2
   },
   "homelabnext/compute/gen/node_mirror.py": {
@@ -1613,9 +1612,9 @@
    "northwind-objects": 2
   },
   "tests/secretseed/test_secret_seed.py": {
-   "openbao": 46,
+   "openbao": 35,
    "tailscale": 10,
-   "vaultwarden": 17
+   "vaultwarden": 16
   },
   "tests/sop/test_capability_pages.py": {
    "iceberg": 3,

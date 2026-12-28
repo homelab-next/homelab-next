@@ -49,12 +49,16 @@ criteria:
       Run the export job on the guest and fix what it reports, then hand its manifest to the check.
   - id: core-recovery/engines-supported
     cadence: "Mon *-*-* 06:23:00 UTC"
-    statement: No pinned data engine is past its end of support unaccepted, and each was looked up.
+    statement: No pinned data engine is past its end of support unaccepted, each was looked up, and the pin-freshness report is current.
     evidence: auto
     observable: /opt/hnx/bin/hnx scripts run core-recovery/end-of-life
-    expected: exit 0; lines ending soon, just replaced or accepted are named as warnings
+    expected: >-
+      exit 0; lines ending soon, just replaced or accepted are named as warnings, newer releases as
+      information. A pin-freshness report that is missing, unreadable or older than 14 days is
+      "could not measure"
     positive_control: {fixture: tests/recovery/fixtures/end-of-life}
     remediation: >-
       Past its end: dump from the old line, restore into a supported one as a service drill,
       then move the pin. Not looked up or look again: read the row's source page and record the
-      answer with the day you read it (modules/core-recovery/data/end-of-life.yml).
+      answer with the day you read it (modules/core-recovery/data/end-of-life.yml). No report:
+      python tools/pin_freshness.py report --json build/pin-freshness.json.

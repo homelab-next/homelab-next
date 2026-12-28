@@ -43,3 +43,30 @@
       ssh_hardening: each user CA and revoked key is one public key line ("<type> <base64> [comment]",
       never a private key), the principals map plain user names to non-empty lists of plain
       principal names, and the CA, principals and revoked paths are plain absolute paths
+
+# A forced command is what a certificate of that principal can do and nothing else, so it goes into a
+# principals line only as plain words, never onto the account ansible connects as (which it would
+# leave able to run that one command), and its principals open no account without a command.
+- name: Validate the forced commands of certificate accounts
+  vars:
+    ssh_hardening_forced: "{{ ssh_hardening_forced_commands.keys() | list if ssh_hardening_forced_commands is mapping else [] }}"
+    ssh_hardening_forced_principals: >-
+      {{ ssh_hardening_forced | select('in', ssh_hardening_authorized_principals)
+         | map('extract', ssh_hardening_authorized_principals) | flatten }}
+    ssh_hardening_free_principals: >-
+      {{ ssh_hardening_authorized_principals.keys() | reject('in', ssh_hardening_forced)
+         | map('extract', ssh_hardening_authorized_principals) | flatten }}
+  ansible.builtin.assert:
+    that:
+      - ssh_hardening_forced_commands is mapping
+      - ssh_hardening_forced | reject('in', ssh_hardening_authorized_principals) | list | length == 0
+      - ssh_hardening_keep_user not in ssh_hardening_forced
+      - ssh_hardening_forced_commands.values() | select('string') | select('match', '^/[A-Za-z0-9._/=-]+( [A-Za-z0-9._/=-]+)*\Z') | list | length == ssh_hardening_forced | length
+      - ssh_hardening_forced_principals | intersect(ssh_hardening_free_principals) | length == 0
+      # the pull's principals (hnx ssh-ca gives them this prefix) never open an account without a command
+      - ssh_hardening_free_principals | select('string') | select('match', 'hnx-pull-') | list | length == 0
+    fail_msg: >-
+      ssh_hardening: a forced command is an absolute path and plain words, for an account listed in
+      ssh_hardening_authorized_principals that is not the kept account, and its principals are listed
+      for no account without a command. A principal named hnx-pull-... is the status hub's pull: its
+      account needs an entry in ssh_hardening_forced_commands (so it is never the kept account)

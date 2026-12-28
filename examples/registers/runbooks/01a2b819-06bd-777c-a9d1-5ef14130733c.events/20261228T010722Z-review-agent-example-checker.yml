@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+event: review
+by: agent:example-checker
+kind: agent
+role: check
+date: '2026-12-28'
+verdict: pass
+digest: sha256:df1e55da5afb0ed9036509c9067352363ebc78b7dee59950d27954112fd3deba
+note: read the changed lines and the flags of every command against the code; the rest is the text of
+  the review before

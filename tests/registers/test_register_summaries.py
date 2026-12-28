@@ -44,7 +44,7 @@ def _summary_line(path) -> str:
 @pytest.mark.static
 def test_every_example_record_carries_a_valid_summary():
     rep = lint_summaries([REPO / "examples/registers"], REPO)
-    assert rep.ok and rep.records == 8 and rep.missing_records == []
+    assert rep.ok and rep.records == 9 and rep.missing_records == []
     for kind in KINDS:
         for e in load_register(REPO / "examples/registers" / kind)[kind]:
             assert e["summary"] and len(e["summary"]) <= 160
@@ -55,7 +55,7 @@ def test_the_repository_lint_passes(capsys):
     assert main(["summaries", str(REPO / "examples/registers"), str(REPO / "docs")]) == 0
     line = capsys.readouterr().out.strip().splitlines()[-1]
     assert re.fullmatch(
-        r"\[registers\] summaries: 8 record\(s\), 0 without a summary; \d+ page\(s\), 0 without "
+        r"\[registers\] summaries: 9 record\(s\), 0 without a summary; \d+ page\(s\), 0 without "
         r"a summary, \d+ with a generated one",
         line,
     )
@@ -115,7 +115,7 @@ def test_json_output_is_deterministic(src, capsys):
     first = capsys.readouterr().out
     assert main(["summaries", str(src), "--json"]) == 0
     assert capsys.readouterr().out == first
-    assert json.loads(first)["records"] == 8
+    assert json.loads(first)["records"] == 9
 
 
 def test_the_write_path_keeps_the_summary_in_front_order(src):

@@ -6,7 +6,7 @@
 # write a report, tear down.
 #
 #   compose/lab-in-a-box/smoke.sh [--keep] [--no-build] [--require-conformance] [--report-dir DIR]
-#                                 [--cold-start | --power-cut] [--service-drill]
+#                                 [--cold-start | --power-cut] [--service-drill] [--server-secrets]
 #
 # --cold-start and --power-cut (cold_start.py, ADR-0042 decision 8) change how the stack comes up:
 # tier by tier in the order of the recovery graph, then a clean stop (--cold-start) or a kill
@@ -15,6 +15,10 @@
 #
 # --service-drill (drill_service.py, ADR-0042 decision 3), after the other checks: the catalog's
 # database is dumped, restored into a throw-away instance of its own and checked there.
+#
+# --server-secrets (server-secrets.yml, ADR-0042 decision 6; off by default): the secret store runs
+# in server mode, sealed after every start, and server_secrets.py unseals it with throw-away shares
+# that are never written.  With --cold-start or --power-cut the restart has to unseal it again.
 #
 # Exit codes: 0 all good; 1 a service or check failed; 2 usage; 3 docker or compose missing, or the
 # bind guard could not resolve the compose configuration (nothing was run); 4 refused a
@@ -50,6 +54,7 @@ build=1
 mode=""
 service_drill=0
 require_conformance=0
+server_secrets=0
 report_dir="$repo/build/lab-smoke"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -60,8 +65,9 @@ while [ $# -gt 0 ]; do
       [ -z "$mode" ] || { echo "smoke.sh: give one of --cold-start and --power-cut" >&2; exit 2; }
       mode="${1#--}" ;;
     --service-drill) service_drill=1 ;;
+    --server-secrets) server_secrets=1 ;;
     --report-dir) shift; report_dir="${1:?--report-dir needs a path}" ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "smoke.sh: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -87,7 +93,9 @@ mkdir -p "$report_dir"
 rm -f "$report_dir/cold-start.json" "$report_dir/checks.json" "$report_dir/drills.json"
 env_args=(--env-file "$here/.env.example")
 [ -f "$here/.env" ] && env_args+=(--env-file "$here/.env")
-dc() { docker compose "${env_args[@]}" -f "$here/docker-compose.yml" "$@"; }
+compose_files=(-f "$here/docker-compose.yml")
+[ "$server_secrets" -eq 0 ] || compose_files+=(-f "$here/server-secrets.yml")
+dc() { docker compose "${env_args[@]}" "${compose_files[@]}" "$@"; }
 
 # the environment wins over both files, as it does for docker compose (and for the bind guard);
 # the values are the guard's own reading of the files, never the files run as bash
@@ -233,8 +241,9 @@ trap finish EXIT
 if [ -n "$mode" ]; then
   cold_args=(--mode "$mode" --report-dir "$report_dir" --wait "${LAB_COLD_WAIT_S:-420}")
   [ "$build" -eq 1 ] || cold_args+=(--no-build)
+  [ "$server_secrets" -eq 0 ] || cold_args+=(--server-secrets)
   if ! python3 "$here/cold_start.py" "${cold_args[@]}" -- \
-    docker compose "${env_args[@]}" -f "$here/docker-compose.yml"; then
+    docker compose "${env_args[@]}" "${compose_files[@]}"; then
     uptime_hint
     status=1
     exit "$status"
@@ -246,6 +255,10 @@ else
   if ! dc "${up_args[@]}"; then
     echo "smoke.sh: the stack did not become healthy" >&2
     uptime_hint
+    status=1
+    exit "$status"
+  fi
+  if [ "$server_secrets" -eq 1 ] && ! python3 "$here/server_secrets.py"; then
     status=1
     exit "$status"
   fi

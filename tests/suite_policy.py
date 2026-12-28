@@ -77,6 +77,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -432,6 +433,23 @@ def require_nft_check() -> str:
 def require_dnsmasq() -> str:
     """The path of dnsmasq (for ``--test``), found in the sbin directories too."""
     return require_tool("dnsmasq", search_path=SBIN_PATH)
+
+
+def require_visudo_includes() -> str:
+    """visudo that judges a set with includes for a user who is not root: visudo-rs refuses an
+    included directory root does not own, which counts as the tool being unusable."""
+
+    def classic_or_root() -> bool:
+        visudo = shutil.which("visudo", path=SBIN_PATH)
+        said = subprocess.run([visudo, "--version"], capture_output=True, text=True, check=False)
+        return "visudo-rs" not in said.stdout + said.stderr or os.geteuid() == 0
+
+    return require_tool(
+        "visudo",
+        available=classic_or_root,
+        search_path=SBIN_PATH,
+        unusable="visudo-rs refuses an include root does not own (classic visudo not installed)",
+    )
 
 
 def require_root_setpriv() -> str:

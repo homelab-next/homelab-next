@@ -29,6 +29,10 @@ LAB = ROOT / "compose" / "lab-in-a-box"
 SERVICES = yaml.safe_load((LAB / "docker-compose.yml").read_text())["services"]
 ACTIVE = sorted(n for n, s in SERVICES.items() if not s.get("profiles"))
 REGISTRY = load(ROOT / "examples" / "services.yml")
+sys.path.insert(0, str(LAB))
+import cold_start as rehearsal
+import server_secrets
+
 LOOPBACK = socket.inet_ntoa(socket.INADDR_LOOPBACK.to_bytes(4, "big"))
 
 FAKE_DOCKER = """
@@ -265,8 +269,11 @@ def smoke(tmp_path, env, *args):
 @pytest.mark.requires_tool("bash")
 def test_smoke_fails_the_report_and_tears_down_after_a_tier_1_failure(tmp_path, fake):
     keys = re.findall(r"^(LAB_PORT_\w+)=", (LAB / ".env.example").read_text(), re.M)
-    env = {**fake, **free_ports(keys), "FAKE_UNHEALTHY": "cases"}
-    p = smoke(tmp_path, env, "--power-cut")
+    for _ in range(3):  # exit 5: someone took one of the ports after free_ports let go of it
+        env = {**fake, **free_ports(keys), "FAKE_UNHEALTHY": "cases"}
+        p = smoke(tmp_path, env, "--power-cut")
+        if p.returncode != 5:
+            break
     assert p.returncode == 1, p.stdout + p.stderr
     report = json.loads((tmp_path / "r" / "report.json").read_text())
     assert report["ok"] is False and report["checks"] == []
@@ -292,7 +299,7 @@ def test_the_nightly_runs_both_in_a_job_of_its_own_and_no_pull_request_does():
     assert job["timeout-minutes"] == 40 and "if" not in job
     (step,) = [s for s in job["steps"] if "smoke.sh" in s.get("run", "")]
     assert step["env"] == {"MODE": "${{ matrix.mode }}"}  # never an expression inside run:
-    assert 'smoke.sh "--$MODE" --require-conformance --report-dir ' in step["run"]
+    assert 'smoke.sh "--$MODE" --require-conformance --server-secrets --report-dir ' in step["run"]
     (upload,) = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
     assert upload["if"] == "always()" and "${{ matrix.mode }}" in upload["with"]["name"]
     ci = (flows / "ci.yml").read_text()
@@ -312,3 +319,35 @@ def test_an_unexpected_error_still_writes_the_report(tmp_path, fake):
     p, report, _ = cold_start(tmp_path, fake, "power-cut", "--registry", str(registry))
     assert p.returncode == 1 and report["ok"] is False
     assert report["failed"]["reason"].startswith("unexpected error: ")
+
+
+class Gated:
+    """A stand-in unseal gate: what it was called after, and how often."""
+
+    def __init__(self, unsealed=0, fail=None):
+        self.unsealed, self.fail, self.seen = unsealed, fail, []
+
+    def __call__(self):
+        if self.fail:
+            raise server_secrets.GateError(self.fail)
+        self.unsealed += 1
+        self.seen.append(self.unsealed)
+
+
+@pytest.mark.parametrize("fail", [None, "still sealed after 2 shares"])
+def test_the_unseal_gate_runs_after_the_secret_stores_tier(fake, monkeypatch, fail):
+    services = {"secrets": {"healthcheck": {}}, "web": {"healthcheck": {}}}
+    st = rehearsal.Stack(["docker", "compose"], services, 5)
+    st.must = lambda *a, **k: ""
+    st.judge = lambda service: (True, "healthy")
+    st.gate = gate = Gated(fail=fail)
+    report = {"phases": []}
+    if fail:
+        with pytest.raises(rehearsal.Failed) as caught:
+            rehearsal.start(st, [["secrets"], ["web"]], "restart", report)
+        assert caught.value.detail["reason"] == f"unseal: {fail}"
+        assert caught.value.detail["tier"] == 1
+        assert [r["state"] for r in report["phases"][0]["tiers"]] == ["failed", "not-started"]
+    else:
+        rehearsal.start(st, [["secrets"], ["web"]], "restart", report)
+        assert gate.unsealed == 1

@@ -148,7 +148,8 @@ def _(store):  # the subject: any implementation of the Protocol
 
 Every suite has a `version` (`MAJOR.MINOR.PATCH`, `1.0.0` for most of them); its first two
 parts are the **contract version** ([ADR-0041](adr/0041-capability-contracts-are-versioned.md)).  A check
-says where it sits in that history, and a protocol module does the same for its members:
+says where it sits in that history, and a protocol module does the same for its members, data types,
+fields and constants:
 
 ```python
 SUITE.check("delete-is-idempotent", "...", since="1.1")  # arrives at 1.1
@@ -157,6 +158,23 @@ SUITE.check("quota", "...", severity_since={"should": "1.0", "must": "1.3"})  # 
 SINCE = {"ObjectStore.delete": "1.1"}  # in the protocol module: qualified name -> version
 UNTIL = {"ObjectStore.old_list": "2.0"}
 ```
+
+**A new data type, field, enum member or constant** needs its tag in the same `SINCE` map of the protocol
+module the suite names, or it changes every frozen version and the gate refuses it:
+
+```python
+SINCE = {
+    "ObjectLock": "1.1",  # a data type or exception, by class name
+    "ObjectInfo.tier": "1.1",  # a field of a data type, or a member of an enum: Type.name
+    "MAX_PART_BYTES": "1.1",  # a constant of __all__
+}
+```
+
+The surface of an older version leaves them out, so it stays as it was frozen. A method of a data type is
+`Type.method`. What arrives in a minor must not break a caller of the one before: a field needs a default and
+stands last or is keyword-only, and a new exception derives from one the older version already has. Otherwise
+it is a new major. An attribute a Protocol inherits is a member like its own. `UNTIL` takes the same names. A new name inside a set
+constant cannot be tagged.
 
 `hnx conform run CAP --contract-version X.Y` runs
 exactly the checks whose `since` is at most `X.Y` and whose `until`, if any, is above it, each at
@@ -182,8 +200,8 @@ hnx conform run inference --target FILE --claimed     # at every version that ta
 ```
 
 The other jobs use `--claimed` or, in a module test with a stand-in server, `claimed_checks`.
-The fake is run at every minor the lock holds, and each mutant must be caught at every live minor
-of the newest major.  A report (and invariant X-10) runs a target at the versions it claims; its
+The fake is run at every minor the lock holds, and each mutant must be caught at every version
+held, of any major, that runs its check.  A report (and invariant X-10) runs a target at the versions it claims; its
 entry carries the newest one, and when there are several, `versions` with what each showed.
 
 ### The lock
@@ -202,7 +220,13 @@ hnx conform versions freeze CAP | --all      # write or extend a lock; never rew
 ```
 
 `freeze` refuses a changed surface (that is a new contract version) and a changed digest without a higher
-patch in `Suite.version`. The gate that classifies every change (a contract_check tool under tools) is the next step.
+patch in `Suite.version`. While two majors are held, one module serves both, so `freeze` also gives the newest
+minor of each older major a patch record.
+
+`tools/contract_check.py` (`make gates`) judges every change against the lock. With `--base` it also refuses
+a mutant of the base that is gone, or fails another check, while a version still held runs its check;
+a renamed mutant is a deleted one and a new one. A `NOTE` line, which fails nothing, reports a new minor or
+major that a patch or a minor would have covered.
 
 ### A new major, deprecation and removal
 

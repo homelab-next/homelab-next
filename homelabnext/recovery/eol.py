@@ -283,6 +283,55 @@ def load(path: Path) -> dict[str, Any]:
     return doc
 
 
+#: the report is made weekly: older than two runs is too old
+REPORT_MAX_AGE_DAYS = 14
+_REPORT_CAP = 4 << 20
+
+
+def load_freshness(path: Path, today: datetime.date) -> list[dict[str, Any]]:
+    """The pins of the pin-freshness report at ``path``; ``ValueError`` or ``OSError`` when it is
+    missing, does not fit ``platform/pin_freshness``, is older than :data:`REPORT_MAX_AGE_DAYS`,
+    is dated after ``today`` or compared no pin."""
+    import json
+
+    import jsonschema
+
+    with path.open("rb") as fh:
+        raw = fh.read(_REPORT_CAP + 1)
+    if len(raw) > _REPORT_CAP:
+        raise ValueError(f"larger than {_REPORT_CAP} bytes")
+    schema = json.loads(
+        paths.schema_file("platform", "pin_freshness.schema.json").read_text(encoding="utf-8")
+    )
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+        error = next(iter(jsonschema.Draft202012Validator(schema).iter_errors(doc)), None)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    if error:
+        where = "/".join(map(str, error.absolute_path)) or "<root>"
+        raise ValueError(f"{where}: does not fit the schema ({error.validator})")
+    age = (today - datetime.date.fromisoformat(doc["made"][:10])).days
+    if age < 0:
+        raise ValueError(f"made {doc['made']}, a day still to come")
+    if age > REPORT_MAX_AGE_DAYS:
+        raise ValueError(f"made {doc['made']}, {age} d ago (limit {REPORT_MAX_AGE_DAYS} d)")
+    # an upstream outage gives a report of today that says nothing
+    if not any(p["status"] == "current" or p["status"].startswith("behind") for p in doc["pins"]):
+        raise ValueError("no pin in it was compared with its upstream")
+    return doc["pins"]
+
+
+def newer(rows: list[Mapping[str, Any]]) -> list[str]:
+    """One line per pin the report shows behind its upstream: information, never a verdict."""
+    out = []
+    for r in rows:
+        if r["status"].startswith("behind"):
+            pinned = r["pinned"].split("@", 1)[0]
+            out.append(f"{r['id']}: pinned {pinned}, newest {r['newest']} ({r['status']})")
+    return out
+
+
 def _in_line(tag: str, line: str) -> bool:
     version = tag[1:] if re.match(r"v\d", tag) else tag
     return version == line or version.startswith((line + ".", line + "-"))

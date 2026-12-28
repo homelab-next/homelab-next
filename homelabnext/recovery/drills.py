@@ -7,7 +7,8 @@ last verified drill (``last_verified``, ``snapshot``) and its last failure (``la
 
 * **fail** when its last failure is newer than its last verified drill, or it was never verified,
   or its last verified drill is older than ``--max-age``;
-* **warn** when it is older than ``--interval`` but within ``--max-age`` (overdue, not yet stale);
+* **warn** when it is older than ``--interval`` but within ``--max-age`` (overdue, not yet stale),
+  or a later service drill proved nothing (``last_not_proven``);
 * **ok** otherwise.
 
 A service drill (kind ``service``, :mod:`homelabnext.recovery.service_drill`) is kept at
@@ -66,7 +67,7 @@ def _ts(value: Any) -> datetime.datetime | None:
 
 def _time_problem(row: Any, now: datetime.datetime) -> str | None:
     """Why the record's times cannot be believed: not UTC, or after now."""
-    for key in ("last_verified", "last_failure"):
+    for key in ("last_verified", "last_failure", "last_not_proven"):
         value = row.get(key) if isinstance(row, dict) else None
         if value is None:
             continue
@@ -88,14 +89,19 @@ def judge(
     if unbelievable:
         return "fail", unbelievable
     ok, bad = _ts(row.get("last_verified")), _ts(row.get("last_failure"))
+    unproven = _ts(row.get("last_not_proven"))
+    why_not = f"not proven: {str(row.get('not_proven', ''))[:120]}"
     if ok is None:
-        return "fail", "never verified" + (f"; last failure {row['last_failure']}" if bad else "")
+        why = "never verified" + (f"; last failure {row['last_failure']}" if bad else "")
+        return "fail", why + (f"; {why_not}" if unproven else "")
     if bad is not None and bad >= ok:
         return "fail", f"the last drill failed ({str(row.get('failure', ''))[:120]})"
     age = now - ok
     days = age.total_seconds() / 86400
     if age > max_age:
         return "fail", f"last verified {days:.0f} d ago (limit {max_age.days} d)"
+    if unproven is not None and unproven >= ok:
+        return "warn", f"last verified {days:.0f} d ago; the last drill was {why_not}"
     if age > interval:
         return "warn", f"last verified {days:.0f} d ago (due every {interval.days} d)"
     return "ok", f"verified {days:.0f} d ago"

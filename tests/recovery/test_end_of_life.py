@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import subprocess
 import sys
@@ -325,7 +326,65 @@ def test_the_check_fails_on_its_control():
     assert rc == 1 and "support ended 2025-01-31" in out, out
 
 
+def report(root, made="2027-01-01T05:41:00Z", status="current", **change):
+    pin = {"id": "role:x/x_version", "path": "a.yml", "line": 1, "pinned": "1.0.0"}
+    pin |= {"status": status, "newest_on_line": "v1.0.1", "newest": "v1.0.1"}
+    doc = {"schema_version": "1.0", "made": made, "pins": [pin]} | change
+    (root / "build").mkdir(parents=True, exist_ok=True)
+    path = root / "build" / "pin-freshness.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("made", "change", "why"),
+    [
+        (None, {}, "No such file"),
+        ("2026-12-17T05:41:00Z", {}, "15 d ago"),
+        ("2027-01-02T05:41:00Z", {}, "still to come"),
+        ("2027-01-01T05:41:00Z", {"pins": []}, "does not fit the schema"),
+        ("2027-01-01T05:41:00Z", {"schema_version": "2.0"}, "does not fit the schema"),
+    ],
+)
+def test_without_a_current_report_it_could_not_measure(tmp_path, made, change, why):
+    role(tmp_path, f'x_image: "{DB}:17.4{DIGEST}"\n')
+    path = tmp_path / "t.yml"
+    path.write_text(yaml.safe_dump(table()))
+    if made:
+        report(tmp_path, made, **change)
+    args = ("--pins", tmp_path, "--table", path, "--today", "2027-01-01")
+    rc, out = check(*args)
+    assert rc == 100 and why in out and "report was not read" in out, out
+    # what is past its end stays red
+    path.write_text(yaml.safe_dump(table(end="2026-01-01")))
+    assert check(*args)[0] == 1
+
+
+def test_a_newer_release_is_information_and_fails_nothing(tmp_path):
+    role(tmp_path, f'x_image: "{DB}:17.4{DIGEST}"\n')
+    path = tmp_path / "t.yml"
+    path.write_text(yaml.safe_dump(table()))
+    made = report(tmp_path, "2026-12-18T05:41:00Z", status="behind (patch)")
+    args = ("--pins", tmp_path, "--table", path, "--today", "2027-01-01", "--freshness", made)
+    rc, out = check(*args)
+    assert rc == 0 and "INFO     newer release: role:x/x_version: pinned 1.0.0" in out, out
+
+
+def test_the_report_the_tool_writes_is_the_one_the_check_reads(tmp_path):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import pin_freshness as pf
+
+    now = datetime.datetime(2027, 1, 1, 5, 41, tzinfo=datetime.UTC)
+    pin = pf.Pin("role:x/x_version", "a.yml", 1, "1.0.0", "version")
+    path = tmp_path / "r.json"
+    found = pf.build([pin], lambda _url: [], now, sources={pin.id: ("github", "o/r")})
+    path.write_text(json.dumps(pf.document(found, now)))
+    [row] = eol.load_freshness(path, now.date())
+    assert row["id"] == "role:x/x_version" and row["status"] == "current"
+
+
 def test_the_checks_exit_codes(tmp_path):
+    report(tmp_path)
     folder = tmp_path / "ansible" / "roles" / "x" / "defaults"
     folder.mkdir(parents=True)
     (folder / "main.yml").write_text(f'x_image: "{DB}:17.4{DIGEST}"\n')
@@ -426,6 +485,7 @@ def test_a_site_is_judged_by_the_modules_it_selects(tmp_path):
     )
     path = tmp_path / "t.yml"
     path.write_text(yaml.safe_dump(table(not_engines=["registry.example.com/base"])))
+    report(tmp_path)
     args = ("--pins", tmp_path, "--table", path, "--today", "2027-01-01")
     rc, out = check(*args)
     assert rc == 1 and "judging the whole tree" in out.splitlines()[0] and other in out, out
@@ -438,3 +498,51 @@ def test_a_site_is_judged_by_the_modules_it_selects(tmp_path):
     assert rc == 100 and "module elsewhere" in out, out
     site.write_text("slots: {}\n")
     assert check(*args, "--site", site)[0] == 100
+
+
+def test_a_report_in_which_nothing_was_compared_is_not_current(tmp_path):
+    role(tmp_path, f'x_image: "{DB}:17.4{DIGEST}"\n')
+    path = tmp_path / "t.yml"
+    path.write_text(yaml.safe_dump(table()))
+    report(tmp_path, status="not checked")
+    rc, out = check("--pins", tmp_path, "--table", path, "--today", "2027-01-01")
+    assert rc == 100 and "no pin in it was compared" in out, out
+
+
+def test_a_deeply_nested_report_does_not_hide_a_row_past_its_end(tmp_path):
+    role(tmp_path, f'x_image: "{DB}:17.4{DIGEST}"\n')
+    path = tmp_path / "t.yml"
+    path.write_text(yaml.safe_dump(table(end="2026-01-01")))
+    report(tmp_path).write_text("[" * 100000 + "]" * 100000)
+    rc, out = check("--pins", tmp_path, "--table", path, "--today", "2027-01-01")
+    assert rc == 1 and "nested too deeply" in out, out
+
+
+def test_the_readme_says_how_a_site_writes_the_report():
+    text = (MODULE / "README.md").read_text()
+    assert "python tools/pin_freshness.py report --json build/pin-freshness.json\n```" in text
+
+
+@pytest.mark.requires_tool("jq")
+def test_only_this_repositorys_scheduled_or_manual_runs_supply_the_report(tmp_path):
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "end-of-life.yml").read_text())
+    [step] = [
+        s for s in workflow["jobs"]["check"]["steps"] if "pin-freshness report" in s.get("name", "")
+    ]
+    ours, fork = {"full_name": "o/r"}, {"full_name": "someone/r"}
+    runs = [
+        {"id": 1, "event": "schedule", "head_repository": fork},
+        {"id": 2, "event": "pull_request", "head_repository": ours},
+        {"id": 3, "event": "workflow_dispatch", "head_repository": ours},
+        {"id": 4, "event": "schedule", "head_repository": ours},
+    ]
+    (tmp_path / "runs.json").write_text(json.dumps({"workflow_runs": runs}))
+    gh = tmp_path / "gh"
+    gh.write_text(
+        f'#!/bin/sh\nif [ "$1" = api ]; then cat "{tmp_path}/runs.json"; exit; fi\n'
+        f'if [ "$2" = list ]; then echo 1; exit; fi\necho "$3" >"{tmp_path}/took"\n'
+    )
+    gh.chmod(0o755)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "REPO": "o/r", "BRANCH": "main"}
+    subprocess.run(["bash", "-c", step["run"]], cwd=tmp_path, env=env, check=True, timeout=30)
+    assert (tmp_path / "took").read_text().strip() == "3"

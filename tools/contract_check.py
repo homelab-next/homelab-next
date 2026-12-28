@@ -18,23 +18,26 @@ For every suite it compares the surface extracted at each non-removed version wi
 entry in ``conformance/versions/<capability>.json``, and the digest of the suite's import closure
 with the newest patch record.  It refuses:
 
-* a surface or digest that differs from the lock (naming the bump the change needs);
+* a surface or digest that differs from the lock (naming the bump the change needs); during an
+  overlap the digest is also held against the newest patch record of each older major;
 * a ``since`` or ``until`` that names no version, or a minor that skips one;
 * a ``Suite.version`` that is not the newest entry and patch of the live major;
 * a declared schema (``SCHEMAS``) whose live major is not the one the contract froze;
 * a ``retroactive`` check that a patch record lists and the suite no longer has as one;
-* a mutant that survives its check at an older minor of the live major;
+* a mutant that survives its check at any older version still held, of any major;
 * a removed version whose removal conditions (decision 6) do not hold: a later dated release,
   the window, no consumer in the tree, and none of the code that only it ran;
 * with ``--base``, any lock entry or patch record at the base that is changed or missing, except
-  a status that moves forward;
+  a status that moves forward, and a mutant of the base that is gone, or fails another check,
+  while a version still held runs its check;
 * an in-tree target binding (other than a built-in) without ``versions``, or a claim of a version
   that is not in the lock or is removed, or of two minors of one major;
 * an in-tree module slot with a conformance target and no ``contract_versions`` (the module loader
   holds the two equal).
 
-Not yet: a patch record on each older major during an overlap, a mutant deleted by the same change,
-and a note for a bump larger than needed.
+It reports, and does not refuse (a ``NOTE`` line), a new minor or major whose surface differs so
+little from the one before that a patch or a minor would do: with ``--base`` for each entry the
+base did not hold, else for the newest entry.
 
 Usage: ``python tools/contract_check.py [--root DIR] [--base REF]``
 """
@@ -43,10 +46,14 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import io
+import itertools
 import json
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -65,7 +72,13 @@ from homelabnext.conform.consumers import consumers  # noqa: E402
 from homelabnext.conform.core import Suite, run_checks  # noqa: E402
 from homelabnext.conform.matrix import MANIFEST_GLOBS, TARGET_GLOBS  # noqa: E402
 from homelabnext.conform.registry import names  # noqa: E402
-from homelabnext.conform.versions import member_tags, minors, parse, patch_of  # noqa: E402
+from homelabnext.conform.versions import (  # noqa: E402
+    member_tags,
+    minors,
+    parse,
+    patch_of,
+    suite_ceiling,
+)
 
 #: a status only ever moves to a higher number
 STATUS = {"live": 0, "deprecated": 1, "removed": 2}
@@ -97,6 +110,49 @@ def _check_changes(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, 
         out.append(("MINOR", "changed its severity_since"))
     if old["summary"] != new["summary"]:
         out.append(("MINOR", "has a new summary"))
+    return out
+
+
+def _mark(name: str) -> str:
+    return f'(tag it in the protocol module with the next minor: SINCE = {{"{name}": "X.Y"}})'
+
+
+def _type_changes(old: dict[str, Any], new: dict[str, Any], version: str) -> list[tuple[str, str]]:
+    """What differs between two entries of one type, each new field, enum member or method by
+    name."""
+    name = old["name"]
+    held = {f["name"] for f in old.get("fields", [])}
+    had = {m["name"] for m in old.get("methods", [])}
+    what = "member" if new["kind"] == "enum" else "field"
+    out: list[tuple[str, str]] = [
+        ("MINOR", f"method {name}.{m['name']} is new at {version} {_mark(name + '.' + m['name'])}")
+        for m in new.get("methods", [])
+        if m["name"] not in had
+    ]
+    for f in new.get("fields", []):
+        if f["name"] in held:
+            continue
+        full = f"{name}.{f['name']}"
+        if f["default"] == "required":
+            out.append(("MAJOR", f"{what} {full} is new and has no default"))
+        else:
+            out.append(("MINOR", f"{what} {full} is new at {version} {_mark(full)}"))
+    rest = dict(new)
+    for key, names_held in (("fields", held), ("methods", had)):
+        if key in rest:
+            rest[key] = [r for r in rest[key] if r["name"] in names_held]
+    if "kw_only" in rest:
+        rest["kw_only"] = [n for n in rest["kw_only"] if n in held]
+        if not rest["kw_only"] and "kw_only" not in old:
+            del rest["kw_only"]
+    if rest != old:
+        out.append(
+            (
+                "MAJOR",
+                f"type {name} changed (a MINOR if it only grew: a field with a default, or a "
+                "new name in a set)",
+            )
+        )
     return out
 
 
@@ -135,16 +191,18 @@ def changes(locked: dict[str, Any], now: dict[str, Any], version: str) -> list[t
     for key, what in (("types", "type"), ("constants", "constant")):
         old, new = _by(locked[key], "name"), _by(now[key], "name")
         out += [("MAJOR", f"{what} {n} was removed") for n in sorted(old.keys() - new.keys())]
-        out += [("MINOR", f"{what} {n} is new") for n in sorted(new.keys() - old.keys())]
         out += [
-            (
-                "MAJOR",
-                f"{what} {n} changed (a MINOR if it only grew: a field with a default, or a "
-                "new name in a set)",
-            )
-            for n in sorted(old.keys() & new.keys())
-            if old[n] != new[n]
+            ("MINOR", f"{what} {n} is new at {version} {_mark(n)}")
+            for n in sorted(new.keys() - old.keys())
         ]
+        for n in sorted(old.keys() & new.keys()):
+            if old[n] == new[n]:
+                continue
+            if key == "types":
+                out += _type_changes(old[n], new[n], version)
+            else:
+                grew = "a MINOR if it only grew: a new name in a set"
+                out.append(("MAJOR", f"constant {n} changed ({grew})"))
 
     old_f, new_f = set(locked["features"]), set(now["features"])
     out += [("MAJOR", f"feature {f!r} was removed") for f in sorted(old_f - new_f)]
@@ -360,6 +418,7 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
     out += _retroactive_problems(specs, held)
 
     same_surface = True
+    changed: set[str] = set()
     for version, entry in sorted(held.items(), key=lambda kv: parse(kv[0])):
         if entry["status"] == "removed":
             continue
@@ -374,6 +433,8 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
         ]
         found = changes(entry["surface"], now, version)
         out += [f"{what}: needs a {bump} (entry {version} is frozen)" for bump, what in found]
+        if found:
+            changed.add(version)
         if version == newest:
             same_surface = not found
             for name, major in now["schemas"].items():
@@ -399,8 +460,22 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
             f"freeze {cap}`)"
         )
 
+    tips = {
+        parse(v)[0]: v
+        for v in sorted(held, key=parse)
+        if held[v]["status"] != "removed" and parse(v)[0] < live_major
+    }
+    for version in tips.values():
+        last = held[version]["patches"][-1]
+        if digest and version not in changed and digest != last["suite_digest"]:
+            out.append(
+                f"its code changed since {version}.{last['patch']}: one module serves every major, "
+                f"so major {parse(version)[0]} needs its patch record too (run `hnx conform "
+                f"versions freeze {cap}`)"
+            )
+
     for version, entry in held.items():
-        if parse(version)[0] != live_major or version == newest or entry["status"] == "removed":
+        if version == newest or entry["status"] == "removed":
             continue
         running = {s.id for s in suite.specs_at(version)}
         for name, mutant in getattr(module, "MUTANTS", {}).items():
@@ -418,6 +493,42 @@ def suite_problems(cap: str, root: Path, schema_majors: dict[str, int], today: d
                     f"mutant {name!r} survives check {mutant.fails!r} at {version}: a patch may "
                     "not weaken a check"
                 )
+    return out
+
+
+# -------------------------------------------------------------------------- larger bumps
+
+
+def oversize_notes(cap: str, root: Path, held_at_base: set[str] | None) -> list[str]:
+    """Decision 9: a bump larger than needed is allowed and reported.  Each entry is held against
+    the one before it; without a base only the newest is."""
+    lock = surface.load_lock(cap, root)
+    if lock is None:
+        return []
+    suite: Suite = surface.load_module(cap, root).SUITE
+    held = lock["versions"]
+    order = sorted(held, key=parse)
+    pairs = list(itertools.pairwise(order))
+    if held_at_base is None:
+        pairs = pairs[-1:]
+    out = []
+    for before, version in pairs:
+        if held_at_base is not None and version in held_at_base:
+            continue
+        old = held[before]["surface"]
+        new, _ = surface.without_retroactive(held[version]["surface"], old, suite)
+        bumps = {bump for bump, _ in changes(old, new, version)}
+        major_step = parse(version)[0] > parse(before)[0]
+        if major_step and "MAJOR" not in bumps:
+            would = "a minor" if "MINOR" in bumps else "a patch"
+        elif not major_step and not bumps:
+            would = "a patch"
+        else:
+            continue
+        out.append(
+            f"{version} is a larger bump than needed: its surface differs from {before} so little "
+            f"that {would} would do"
+        )
     return out
 
 
@@ -569,6 +680,99 @@ def _entry_history(
     return out
 
 
+def _versions_at(root: Path, base: str, cap: str) -> set[str]:
+    rel = f"{surface.LOCK_DIR}/{cap}.json"
+    if _git(root, "cat-file", "-e", f"{base}:{rel}").returncode:
+        return set()
+    return set(json.loads(_show(root, base, rel))["versions"])
+
+
+#: run with the base's tree first on the path: each suite module's mutants and the check each
+#: fails, written to a file so that what a suite prints cannot spoil it
+_MUTANTS_OF = """
+import importlib, json, sys
+sys.path.insert(0, sys.argv[1])
+out = {}
+for name in sys.argv[3:]:
+    try:
+        module = importlib.import_module(name)
+        out[name] = {k: m.fails for k, m in getattr(module, "MUTANTS", {}).items()}
+    except Exception as exc:
+        out[name] = f"{type(exc).__name__}: {exc}"
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(out, f)
+"""
+#: seconds the base's suites may take to import
+MUTANTS_TIMEOUT = 60
+
+
+def _mutants_at(root: Path, base: str, modules: list[str]) -> dict[str, Any]:
+    """``module -> {mutant: check}`` (or why it cannot be imported) for the suite modules ``base``
+    holds.  The base's code is run, in a child process, since a mutant table is code."""
+    # a checkout the child can load schemas from: the package finds them beside pyproject.toml
+    paths = ["conformance", "homelabnext", "schemas", "pyproject.toml"]
+    paths = [p for p in paths if not _git(root, "cat-file", "-e", f"{base}:{p}").returncode]
+    if not paths or not _git(root, "diff", "--quiet", base, "--", *paths).returncode:
+        return {}  # nothing a mutant table is made of has changed
+    tar = _git(root, "archive", "--format=tar", base, "--", *paths)
+    if tar.returncode:
+        raise BaseError(f"cannot read the tree at {base}")
+    with tempfile.TemporaryDirectory() as tmp:
+        tree, result, errors = Path(tmp, "tree"), Path(tmp, "mutants.json"), Path(tmp, "stderr")
+        with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as archive:
+            archive.extractall(tree, filter="data")
+        there = [m for m in modules if tree.joinpath(*m.split(".")).with_suffix(".py").is_file()]
+        cannot = f"the suites at {base} cannot be run"
+        with errors.open("wb") as err:  # files, not pipes: nothing it starts can hold us
+            try:
+                r = subprocess.run(
+                    [sys.executable, "-B", "-c", _MUTANTS_OF, str(tree), str(result), *there],
+                    cwd=tree,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err,
+                    check=False,
+                    timeout=MUTANTS_TIMEOUT,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise BaseError(f"{cannot}: not done after {MUTANTS_TIMEOUT} s") from exc
+        try:
+            return json.loads(result.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            said = errors.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+            why = f": {said[-1][:300]}" if said else ""
+            raise BaseError(f"{cannot}: the run ended with exit {r.returncode}{why}") from exc
+
+
+def mutant_problems(root: Path, base: str, capabilities: Sequence[str]) -> list[str]:
+    """Mutants of ``base`` that no longer fail their check although a version still held runs the
+    check (one gone with a check that only removed versions ran is not a finding)."""
+    modules = {surface.module_name(cap): cap for cap in capabilities}
+    out: list[str] = []
+    for name, was in _mutants_at(root, base, list(modules)).items():
+        cap = modules[name]
+        if isinstance(was, str):
+            out.append(f"{cap}: its mutants at {base} cannot be read: {was}")
+            continue
+        try:
+            module = surface.load_module(cap, root)
+            suite = module.SUITE
+            held = surface.live_versions(cap, root) or [suite_ceiling(suite)]
+            live = {s.id for v in held for s in suite.specs_at(v)}
+            now = {k: m.fails for k, m in getattr(module, "MUTANTS", {}).items()}
+        except Exception as exc:  # what cannot be read is an error, never a pass
+            out.append(f"{cap}: its mutants cannot be compared: {type(exc).__name__}: {exc}")
+            continue
+        for mutant, check_id in sorted(was.items()):
+            if check_id not in live or now.get(mutant) == check_id:
+                continue
+            how = f"now fails {now[mutant]!r} instead" if mutant in now else "was deleted"
+            out.append(
+                f"{cap}: mutant {mutant!r} {how}, but its check {check_id!r} is still live: keep "
+                "it (a renamed mutant is a deleted one and a new one)"
+            )
+    return out
+
+
 # ------------------------------------------------------------------------------------ main
 
 
@@ -578,11 +782,14 @@ def check(
     *,
     capabilities: Sequence[str] | None = None,
     today: date | None = None,
+    notes: list[str] | None = None,
 ) -> list[str]:
-    """Every problem of the tree at ``root``; with ``base`` also against that commit's locks."""
+    """Every problem of the tree at ``root``; with ``base`` also against that commit's locks and
+    mutants.  ``notes`` gains what is reported and not refused."""
     caps = list(capabilities if capabilities is not None else names(True))
     today = today or datetime.now(UTC).date()
     out = history_problems(root, base) if base else []
+    out += mutant_problems(root, base, caps) if base else []
     out += claim_problems(root)
     out += changelog_problems(root)
     try:
@@ -595,6 +802,9 @@ def check(
     for cap in caps:
         try:
             out += [f"{cap}: {p}" for p in suite_problems(cap, root, schema_majors, today)]
+            if notes is not None:
+                held_at_base = _versions_at(root, base, cap) if base else None
+                notes += [f"{cap}: {n}" for n in oversize_notes(cap, root, held_at_base)]
         except Exception as exc:  # what cannot be read is an error, never a pass
             out.append(f"{cap}: cannot be checked: {type(exc).__name__}: {exc}")
     return out
@@ -605,11 +815,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=REPO_ROOT)
     ap.add_argument("--base", help="refuse a lock entry or patch record changed since this commit")
     args = ap.parse_args(argv)
+    notes: list[str] = []
     try:
-        problems = check(args.root.resolve(), args.base)
+        problems = check(args.root.resolve(), args.base, notes=notes)
     except BaseError as exc:
         print(f"contract_check: {exc}", file=sys.stderr)
         return 2
+    for n in notes:
+        print(f"NOTE {n}")
     for p in problems:
         print(f"ERROR {p}")
     against = f" against {args.base}" if args.base else ""

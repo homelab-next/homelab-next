@@ -27,11 +27,15 @@ from __future__ import annotations
 
 import ast
 import builtins
+import dataclasses
 import hashlib
 import importlib
+import inspect
 import io
 import json
 import re
+import sys
+import typing
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -248,6 +252,57 @@ def closure_digest(module: str, root: str | Path | None = None) -> str | None:
 
 # ---------------------------------------------------------------------------------- surface
 
+#: the locks written before an exception's other bases were recorded hold only its first one.
+#: These are the exceptions that had more then: one is recorded only when it differs from this.
+_UNRECORDED_BASES = {
+    "conformance.protocols.codemode_executor.ProgramTooLarge": ("ValueError",),
+    "conformance.protocols.codemode_executor.UnencodableProgram": ("ValueError",),
+    "conformance.protocols.codemode_executor.UnsupportedLanguage": ("ValueError",),
+    "homelabnext.context.model.InvalidDocument": ("ValueError",),
+    "homelabnext.context.model.InvalidQuery": ("ValueError",),
+    "homelabnext.lake.errors.EndpointNotConfigured": ("LookupError",),
+    "homelabnext.lake.errors.MissingExtra": ("ImportError",),
+    "homelabnext.lake.errors.UnknownTable": ("KeyError",),
+    "homelabnext.projects.model.InvalidField": ("ValueError",),
+    "homelabnext.projects.model.InvalidReference": ("ValueError",),
+    "homelabnext.projects.model.NotFound": ("LookupError",),
+}
+
+#: the same for the attributes a Protocol inherits, which those locks hold none of: the version
+#: each counts from and its type.  Listed and unchanged it stays out of the surface; any other
+#: inherited attribute is frozen like a member, and a listed one that differs is refused.
+_UNRECORDED_ATTRIBUTES = {
+    "conformance.protocols.cases.CasePortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.cases.CasePortability.slot": ("1.1", "str"),
+    "conformance.protocols.detections.DetectionPortability.export_formats": (
+        "1.1",
+        "tuple[str, ...]",
+    ),
+    "conformance.protocols.detections.DetectionPortability.slot": ("1.1", "str"),
+    "conformance.protocols.dns.DnsPortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.dns.DnsPortability.slot": ("1.1", "str"),
+    "conformance.protocols.events.EventPortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.events.EventPortability.slot": ("1.1", "str"),
+    "conformance.protocols.idp.IdpPortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.idp.IdpPortability.slot": ("1.1", "str"),
+    "conformance.protocols.object_store.ObjectPortability.export_formats": (
+        "1.1",
+        "tuple[str, ...]",
+    ),
+    "conformance.protocols.object_store.ObjectPortability.slot": ("1.1", "str"),
+    "conformance.protocols.orchestration.OrchestrationPortability.export_formats": (
+        "1.2",
+        "tuple[str, ...]",
+    ),
+    "conformance.protocols.orchestration.OrchestrationPortability.slot": ("1.2", "str"),
+    "conformance.protocols.projects.ProjectPortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.projects.ProjectPortability.slot": ("1.1", "str"),
+    "conformance.protocols.records.RecordsPortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.records.RecordsPortability.slot": ("1.1", "str"),
+    "conformance.protocols.secrets.SecretPortability.export_formats": ("1.1", "tuple[str, ...]"),
+    "conformance.protocols.secrets.SecretPortability.slot": ("1.1", "str"),
+}
+
 
 def _const(value: Any) -> str:
     """``repr`` of a contract constant, with sets sorted so the text does not depend on the
@@ -277,6 +332,50 @@ def _render(method: Any) -> str:
     return render_signature(method)
 
 
+def _inherited(cls: type) -> dict[str, str]:
+    """``name -> type`` of the attributes a Protocol class takes from the classes it extends."""
+    from homelabnext.sop.capabilities import _ann
+
+    skipped = set(inspect.get_annotations(cls))
+    out: dict[str, str] = {}
+    for base in cls.__mro__[1:]:
+        if base in (object, typing.Protocol, typing.Generic):
+            continue
+        for name, type_ in inspect.get_annotations(base).items():
+            if not name.startswith("_") and name not in skipped:
+                out.setdefault(name, _ann(type_))
+    return out
+
+
+def _unrecorded(shape: Any, proto_module: Any) -> list[tuple[str, str, str]]:
+    """The rows of the attributes ``shape`` inherits that the surface holds: all but those of
+    ``_UNRECORDED_ATTRIBUTES`` that are as listed (``ConformError`` for one that is not)."""
+    since, until = member_tags(proto_module)
+    found = _inherited(vars(proto_module)[shape.name])
+    out = []
+    for name, type_ in found.items():
+        qual = f"{shape.name}.{name}"
+        listed = _UNRECORDED_ATTRIBUTES.get(f"{proto_module.__name__}.{qual}")
+        if listed is None:
+            out.append((name, "attribute", type_))
+        elif listed != (since.get(qual, "1.0"), type_):
+            raise ConformError(
+                f"{proto_module.__name__}: {qual} is in no lock and counts from {listed[0]} as "
+                f"{listed[1]}: it is now since {since.get(qual, '1.0')} as {type_} "
+                "(a change of it is a new member)"
+            )
+    prefix = f"{proto_module.__name__}.{shape.name}."
+    for key in _UNRECORDED_ATTRIBUTES:
+        name = key.removeprefix(prefix)
+        held = {*found, *(f.name for f in shape.fields)}
+        if key.startswith(prefix) and name not in held and f"{shape.name}.{name}" not in until:
+            raise ConformError(
+                f"{proto_module.__name__}: {shape.name}.{name} is gone and was never tagged "
+                "with the major that removes it (UNTIL)"
+            )
+    return out
+
+
 def _members(protocols: list[Any], proto_module: Any, version: str) -> list[dict[str, Any]]:
     """Protocol members live at ``version``, with the versions that bound them."""
     live = protocol_members_at(proto_module, version)
@@ -287,6 +386,8 @@ def _members(protocols: list[Any], proto_module: Any, version: str) -> list[dict
         rows = [(m.name, "method", _render(m)) for m in shape.methods] + [
             (f.name, "attribute", f.type) for f in shape.fields
         ]
+        if own:
+            rows += _unrecorded(shape, proto_module)
         for name, kind, sig in rows:
             qual = f"{shape.name}.{name}"
             if own and qual not in live:
@@ -316,6 +417,122 @@ def check_entry(spec: Any, version: str) -> dict[str, Any]:
     }
 
 
+def _class_of(shape: Any) -> type:
+    found = getattr(sys.modules.get(shape.module), shape.name, None)
+    if not isinstance(found, type):
+        raise ConformError(f"{shape.module}: {shape.name} cannot be found to freeze it")
+    return found
+
+
+def _positional(cls: type) -> list[str]:
+    """The fields of a dataclass a caller may pass by position, in order."""
+    if not dataclasses.is_dataclass(cls):
+        return []
+    return [f.name for f in dataclasses.fields(cls) if f.init and not f.kw_only]
+
+
+def _facts(shape: Any, cls: type) -> dict[str, Any]:
+    """What a type entry records only where it is so, so that older locks stay as they are:
+    ``kw_only`` (the keyword-only fields of a dataclass) and ``bases`` (all of an exception's,
+    when it has more than the first one the entry names)."""
+    if shape.kind == "dataclass":
+        only = [f.name for f in dataclasses.fields(cls) if f.kw_only]
+        return {"kw_only": only} if only else {}
+    if shape.kind == "exception":
+        bases = [b.__name__ for b in cls.__bases__]
+        usual = [bases[0], *_UNRECORDED_BASES.get(f"{cls.__module__}.{cls.__name__}", ())]
+        return {"bases": bases} if bases != usual else {}
+    return {}
+
+
+def _tagged_types(
+    contract: Any, shapes: list[Any], constants: list[str], version: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The data types and constant names live at ``version``: the protocol module's ``SINCE`` and
+    ``UNTIL`` name a type (``"Type"``), a field, enum member or method (``"Type.name"``) or a
+    constant (``"NAME"``) as they name a member of a Protocol.  A ``ConformError``: a tag naming
+    none of these, and what arrives in a minor but would break a caller of the one before
+    (ADR-0041 decision 1): a field with no default, a positional field before an older one, an
+    exception that no exception of the older surface would catch."""
+    since, until = member_tags(contract)
+    by_name: dict[str, Any] = {}
+    for shape in shapes:
+        by_name.setdefault(shape.name, shape)
+    classes = {n: _class_of(s) for n, s in by_name.items()}
+    fields = {f"{n}.{f.name}": f for n, s in by_name.items() for f in s.fields}
+    methods = {f"{n}.{m.name}" for n, s in by_name.items() for m in s.methods}
+    protocols = {
+        n
+        for n, c in vars(contract).items()
+        if getattr(c, "_is_protocol", False) and getattr(c, "__module__", "") == contract.__name__
+    }
+    stray = sorted(
+        k
+        for k in {*since, *until}
+        # a member of one of the module's Protocols is protocol_members_at's to judge
+        if not ("." in k and k.partition(".")[0] in protocols)
+        and k not in {*by_name, *constants, *fields, *methods}
+    )
+    if stray:
+        raise ConformError(
+            f"{contract.__name__}: SINCE/UNTIL name no member, type, constant or field: {stray}"
+        )
+
+    def arrived(name: str) -> tuple[int, int]:
+        return parse(since.get(name, "1.0"))
+
+    def refuse(what: str) -> None:
+        raise ConformError(f"{contract.__name__}: {what}")
+
+    for name, f in sorted(fields.items()):
+        if arrived(name)[1] and f.default == "required":
+            refuse(
+                f"field {name} is tagged since {since[name]} and has no default: a required "
+                "field is a MAJOR (give it a default)"
+            )
+    for name, cls in sorted(classes.items()):
+        order = _positional(cls)
+        for i, field_name in enumerate(order):
+            full = f"{name}.{field_name}"
+            older = [o for o in order[i + 1 :] if arrived(f"{name}.{o}") < arrived(full)]
+            if arrived(full)[1] and older:
+                refuse(
+                    f"field {full} is tagged since {since[full]} and stands before the older "
+                    f"field {older[0]!r}, which breaks positional callers: put it last or make "
+                    "it kw_only"
+                )
+        if by_name[name].kind != "exception" or not arrived(name)[1]:
+            continue
+        held = sorted(
+            n for n, s in by_name.items() if s.kind == "exception" and arrived(n) < arrived(name)
+        )
+        if not any(issubclass(cls, classes[n]) for n in held):
+            may = f"derive it from one of {held}" if held else "there is none, so it is a MAJOR"
+            refuse(
+                f"exception {name} is tagged since {since[name]} and no exception of the older "
+                f"surface catches it: {may}"
+            )
+    at = parse(version)
+
+    def live(name: str) -> bool:
+        return arrived(name) <= at and (name not in until or at < parse(until[name]))
+
+    types = []
+    for name, shape in by_name.items():
+        if not live(name):
+            continue
+        entry = {**_type_entry(shape), **_facts(shape, classes[name])}
+        for key in ("fields", "methods"):
+            if key in entry:
+                entry[key] = [r for r in entry[key] if live(f"{name}.{r['name']}")]
+        if "kw_only" in entry:
+            entry["kw_only"] = [n for n in entry["kw_only"] if live(f"{name}.{n}")]
+            if not entry["kw_only"]:
+                del entry["kw_only"]
+        types.append(entry)
+    return types, [n for n in constants if live(n)]
+
+
 def extract(capability: str, version: str, root: str | Path | None = None) -> dict[str, Any]:
     """The contract surface of ``capability`` at contract ``version`` (``ValueError`` for a
     version the suite cannot run at).
@@ -324,6 +541,7 @@ def extract(capability: str, version: str, root: str | Path | None = None) -> di
     ``until``), ``members`` (the Protocol members live at it), ``types`` (data types, enums and
     exceptions of the contract module), ``constants``, ``features`` (the feature vocabulary of
     the live checks) and ``schemas`` (``$id`` name to major, as the suite declares in ``SCHEMAS``).
+    Types, fields and constants are those live at ``version`` (:func:`_tagged_types`).
     Documentation is not part of it.
     """
     from homelabnext.sop.capabilities import contract_shapes
@@ -338,18 +556,13 @@ def extract(capability: str, version: str, root: str | Path | None = None) -> di
     protocols, data, constants, errors = contract_shapes(contract)
     protocols.sort(key=lambda s: s.name != proto_name)
     specs = sorted(suite.specs_at(version), key=lambda s: s.id)
-    seen: set[str] = set()
-    types: list[dict[str, Any]] = []
-    for shape in [*data, *errors]:
-        if shape.name not in seen:
-            seen.add(shape.name)
-            types.append(_type_entry(shape))
+    types, live = _tagged_types(contract, [*data, *errors], [n for n, _ in constants], version)
     return {
         "checks": [check_entry(s, version) for s in specs],
         "members": _members(protocols, contract, version),
         "types": sorted(types, key=lambda t: t["name"]),
         "constants": sorted(
-            ({"name": n, "value": _const(getattr(contract, n))} for n, _ in constants),
+            ({"name": n, "value": _const(getattr(contract, n))} for n in live),
             key=lambda c: c["name"],
         ),
         "features": sorted({r for s in specs for r in s.requires}),
@@ -519,6 +732,8 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
     * A lock: the surface of the newest version must equal its entry (a changed surface is a new
       version, never a rewrite); a changed digest appends one patch record numbered as
       ``Suite.version`` says, and that number must be above the last one recorded.
+    * During an overlap one module serves every major, so the newest minor of each older major
+      that is not removed gets a patch record too, numbered one above its own last (decision 9).
     * Nothing changed: nothing is written, so freezing twice is the same as freezing once.
 
     A ``retroactive`` check may join an already frozen version; the new patch record lists it and,
@@ -535,8 +750,12 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
     lock = load_lock(capability, root) or {"capability": capability, "versions": {}}
     held: dict[str, Any] = lock["versions"]
     actions: list[str] = []
-    listed = {i for e in held.values() for p in e["patches"] for i in p["retroactive"]}
-    joined: set[str] = set()  # retroactive checks no record lists yet
+    listed = {
+        (parse(v)[0], i) for v, e in held.items() for p in e["patches"] for i in p["retroactive"]
+    }
+    joined: dict[int, set[str]] = {}  # per major: retroactive checks no record of it lists yet
+    #: the newest minor of each major that still has code: where an older major's records go
+    tips = {parse(m)[0]: m for m in minors(suite) if held.get(m, {}).get("status") != "removed"}
     for minor in minors(suite):
         entry = held.get(minor)
         if entry is not None and entry["status"] == "removed":
@@ -545,14 +764,18 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
         if record is None:
             raise ConformError(f"{capability}: the suite module is not a file of the checkout")
         now = extract(capability, minor, root)
+        major = parse(minor)[0]
+        older = major < parse(suite.version)[0]
+        records_here = minor == (tips[major] if older else ceiling)
+        found = joined.setdefault(major, set())
         if entry is not None:
             now, taken = without_retroactive(now, entry["surface"], suite)
             now = without_new_until(now, entry["surface"])
-            joined |= set(taken) - listed
-        if minor == ceiling:
-            record["retroactive"] = sorted(joined)
+            found |= {i for i in taken if (major, i) not in listed}
+        if records_here:
+            record["retroactive"] = sorted(found)
             held_here = {c["id"] for c in entry["surface"]["checks"]} if entry else set()
-            unheld = sorted(joined - held_here) if entry else []
+            unheld = sorted(found - held_here) if entry else []
             if unheld:
                 specs = {s.id: s for s in suite.specs}
                 record["retroactive_checks"] = [check_entry(specs[i], minor) for i in unheld]
@@ -565,9 +788,15 @@ def freeze(capability: str, root: str | Path | None = None, *, today: str) -> Fr
                 f"{capability}: the surface at {minor} differs from its lock entry; a change of "
                 "surface is a new contract version (an entry is never rewritten)"
             )
-        if minor != ceiling:
+        if not records_here:
             continue
         newest = entry["patches"][-1]
+        if older:
+            if newest["suite_digest"] != record["suite_digest"]:
+                record["patch"] = newest["patch"] + 1
+                entry["patches"].append(record)
+                actions.append(f"{minor}: patch {record['patch']} recorded")
+            continue
         if newest["suite_digest"] == record["suite_digest"] and newest["patch"] == patch:
             continue
         if newest["suite_digest"] == record["suite_digest"]:

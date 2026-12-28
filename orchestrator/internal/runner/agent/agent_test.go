@@ -556,3 +556,26 @@ func TestRun_ContextClaimWithAGatewayThatReportsNoWatermark(t *testing.T) {
 		t.Errorf("a claim judged while the gateway dropped records: %s", got)
 	}
 }
+
+// The report lists a run's tool calls by name and number, and at most runner.MaxToolEntries.
+func TestSummaryListsAndBoundsToolCalls(t *testing.T) {
+	var b strings.Builder
+	for i := range 10000 {
+		fmt.Fprintf(&b, `{"type":"tool_call","server":"notes","tool":"notes_query","start":"2026-12-01T10:00:00Z","duration_ms":1,"outcome":"ok","span_id":"%016x"}`+"\n", i+1)
+	}
+	recs, why := parseStream([]byte(b.String()), 4<<20)
+	if why != "" {
+		t.Fatal(why)
+	}
+	u := summary(recs, "main-reasoner")
+	list, _ := u[runner.UsageToolEntries].([]any)
+	if u["tool_calls"] != 10000.0 || len(list) != runner.MaxToolEntries || u[runner.UsageToolEntriesLeftOut] != 10000.0-runner.MaxToolEntries {
+		t.Fatalf("%v calls, %d listed, %v left out", u["tool_calls"], len(list), u[runner.UsageToolEntriesLeftOut])
+	}
+	if first, _ := list[0].(map[string]any); len(first) != 6 || first["tool"] != "notes_query" || first["type"] != nil {
+		t.Fatalf("entry %v", list[0])
+	}
+	if _, ok := summary(nil, "main-reasoner")[runner.UsageToolEntries]; ok {
+		t.Fatal("a run with no tool call lists none")
+	}
+}

@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Read-only: every refusal (library/hnx_break_glass.py, which reads through
+# ansible/roles/access_reads/module_utils/hnx_access.py), before anything changes (and in --check).
+- name: Read everything that would refuse the account
+  hnx_break_glass:
+    name: "{{ break_glass_account_name }}"
+    deploy_user: "{{ break_glass_account_deploy_user }}"
+    public_key: "{{ break_glass_account_public_key }}"
+    refused_keys: "{{ break_glass_account_refused_keys }}"
+    key_also_on: "{{ break_glass_account_key_also_on }}"
+    password_hash: "{{ lookup('hnx_secret', break_glass_account_password_ref) | trim }}"
+    ssh_group: "{{ break_glass_account_ssh_group }}"
+    marker: "{{ break_glass_account_state_dir }}/account.json"
+    passwd_file: "{{ break_glass_account_accounts_file }}"
+    group_file: "{{ break_glass_account_group_file }}"
+    from_addresses: "{{ break_glass_account_from_addresses }}"
+    keygen: "{{ break_glass_account_keygen_cli }}"
+    health: "{{ break_glass_account_checking_health | default(false) }}"
+    shadow_file: "{{ break_glass_account_shadow_file }}"
+    shell: "{{ break_glass_account_shell }}"
+    home_dir: "{{ break_glass_account_home_dir }}"
+    dropin: "{{ break_glass_account_sudoers_dropin }}"
+    rule: "{{ break_glass_account_rule }}"
+    sudo: "{{ break_glass_account_sudo_cli }}"
+    owner_uid: "{{ break_glass_account_owner_uid }}"
+    sshd: "{{ break_glass_account_sshd_cli }}"
+    sshd_config: "{{ break_glass_account_sshd_config }}"
+  register: break_glass_account_preflight
+  no_log: true
+  check_mode: false
+  tags: [validate, health]
+
+- name: Refuse an account that would be another's, weak, or shut out
+  ansible.builtin.assert:
+    that: break_glass_account_preflight.problems | length == 0
+    fail_msg: "break_glass_account: {{ break_glass_account_preflight.problems | join('; ') }}"
+    quiet: true
+  tags: [validate, health]

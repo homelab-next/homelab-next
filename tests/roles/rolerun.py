@@ -363,6 +363,35 @@ def _run_case_chunk(tmp_path, tag, role, tasks_from, base_vars, overrides, env):
     ]
 
 
+def role_module(role, name):
+    """One role-local module, imported for direct calls, with the repo's module_utils."""
+    import importlib.util
+
+    import pytest
+
+    pytest.importorskip("ansible.module_utils.basic")
+
+    def load(spec_name, path):
+        spec = importlib.util.spec_from_file_location(spec_name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec_name] = mod
+        spec.loader.exec_module(mod)
+        return mod
+
+    load(
+        "ansible.module_utils.hnx_access",
+        ANSIBLE / "roles" / "access_reads" / "module_utils" / "hnx_access.py",
+    )
+    return load(f"hnx_test_{name}", ANSIBLE / "roles" / role / "library" / f"{name}.py")
+
+
+def bare_site_config(tmp_path) -> dict:
+    """The environment of a site whose ansible.cfg names ``roles_path`` and nothing else."""
+    cfg = tmp_path / "bare.cfg"
+    cfg.write_text(f"[defaults]\nroles_path = {ANSIBLE / 'roles'}\n")
+    return {"ANSIBLE_CONFIG": str(cfg)}
+
+
 def host_writes_into_mounts(unit_text: str, engine: str) -> tuple[list[str], list[str]]:
     """``(mounted, offending)`` of one unit: the host folders its container mounts writable, and the lines by which the
     host (not the engine) names a path below one of them.  A container can plant a link there that root then follows."""

@@ -31,6 +31,14 @@ argument_specs:
         elements: str
         description: "Public keys the hub's pull account presents (type, base64, an optional comment); the key line is restricted to the read-only forced command. Empty: no reader account."
         default: []
+      criteria_runner_reader_principal:
+        type: str
+        description: "The certificate principal of the hub's pull. Set it only after the hub's pull entry names it and one pull has succeeded. Set: the standing keys are removed from the reader's authorized_keys, after the journal has shown a certificate sign-in of the account and after the role has seen that sshd trusts an authority and that the reader's principals file binds this principal to the reader command. Empty: the standing keys."
+        default: ""
+      criteria_runner_reader_principals_dir: {type: path, description: "sshd's principals directory (role ssh_hardening).", default: /etc/ssh/hnx_principals}
+      criteria_runner_sshd_cli: {type: str, description: "sshd, asked for the reader's effective settings.", default: sshd}
+      criteria_runner_journalctl_cli: {type: str, description: "journalctl, asked whether the hub has signed in with a certificate.", default: journalctl}
+      criteria_runner_reader_command: {type: str, description: "The reader's forced command (computed); ssh_hardening_forced_commands must say the same.", default: ""}
       criteria_runner_reader_from:
         type: list
         elements: str

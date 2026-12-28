@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# The account, then its way in. The marker is written first, so a run that stops half way is taken
+# up again and `remove` knows what is the role's own. The home is root's: the account cannot plant
+# a link there or add a key.
+- name: Check before anything changes
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Make the account
+  when: not ansible_check_mode
+  block:
+    - name: Ensure the state directory exists
+      ansible.builtin.file:
+        path: "{{ break_glass_account_state_dir }}"
+        state: directory
+        mode: "0700"
+    - name: Record that the account is this role's
+      ansible.builtin.copy:
+        dest: "{{ break_glass_account_state_dir }}/account.json"
+        content: "{{ {'name': break_glass_account_name} | to_json }}\n"
+        mode: "0600"
+    - name: Ensure the groups exist
+      ansible.builtin.group:
+        name: "{{ item }}"
+        system: true
+      loop:
+        - "{{ break_glass_account_name }}"
+        - "{{ break_glass_account_ssh_group }}"
+    - name: Ensure the account exists, in its own group and the ssh group and no other
+      ansible.builtin.user:
+        name: "{{ break_glass_account_name }}"
+        group: "{{ break_glass_account_name }}"
+        groups: ["{{ break_glass_account_ssh_group }}"]
+        append: false
+        shell: "{{ break_glass_account_shell }}"
+        home: "{{ break_glass_account_home_dir }}/{{ break_glass_account_name }}"
+        create_home: false
+    - name: Check again, now that Match blocks can name the account
+      ansible.builtin.include_tasks: preflight.yml
+    - name: Ensure the home and .ssh exist, owned by root
+      ansible.builtin.file:
+        path: "{{ break_glass_account_home_dir }}/{{ break_glass_account_name }}{{ item }}"
+        state: directory
+        owner: "{{ break_glass_account_owner_uid }}"
+        group: "{{ break_glass_account_owner_gid }}"
+        mode: "0755"
+      loop: ["", /.ssh]
+    - name: Write the one key (only a file ssh-keygen parses replaces the live one)
+      ansible.builtin.copy:
+        dest: "{{ break_glass_account_home_dir }}/{{ break_glass_account_name }}/.ssh/authorized_keys"
+        content: "{{ break_glass_account_public_key }}\n"
+        owner: "{{ break_glass_account_owner_uid }}"
+        group: "{{ break_glass_account_owner_gid }}"
+        mode: "0644"
+        validate: "{{ break_glass_account_keygen_cli }} -l -f %s"
+    - name: Set the password sudo asks for
+      ansible.builtin.user:
+        name: "{{ break_glass_account_name }}"
+        password: "{{ lookup('hnx_secret', break_glass_account_password_ref) | trim }}"
+        update_password: always
+      no_log: true
+
+- name: Give the account sudo behind its password
+  ansible.builtin.include_role:
+    name: scoped_sudo
+    tasks_from: install
+  vars:
+    scoped_sudo_install_dest: "{{ break_glass_account_sudoers_dropin }}"
+    scoped_sudo_install_state: present
+    scoped_sudo_install_content: "{{ break_glass_account_rule }}"
+    scoped_sudo_sudoers_file: "{{ break_glass_account_sudoers_file }}"
+    scoped_sudo_visudo_cli: "{{ break_glass_account_visudo_cli }}"
+    scoped_sudo_owner_uid: "{{ break_glass_account_owner_uid }}"
+    scoped_sudo_owner_gid: "{{ break_glass_account_owner_gid }}"

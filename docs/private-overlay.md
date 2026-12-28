@@ -1,6 +1,6 @@
 ---
 summary: 'The public repo and the private overlay: where data lives, how hnx finds it, encryption, bootstrap, reviews, the pinned commit, deploys and SSH certificates.'
-summary_of: outline:sha256:b4c93d67bb8bee49
+summary_of: outline:sha256:276a49ec863ce175
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The public repository and the private overlay
@@ -98,6 +98,13 @@ hnx needs no special mode for an overlay; it uses the lookups it already has.
     variable: two of them in one lookup or one controller process are refused (and
     `hnx registry validate` refuses two in one registry), rather than one silently getting the
     other's value. Give secrets names that stay distinct after the mapping.
+* **Who holds a credential.** A registry row may list what it uses (service schema 2.23,
+  ADR-0045): `credentials: {holds: [...], verifies: [...]}`, `secret:` references only. `holds` is
+  what the service presents, signs or decrypts with; `verifies` is what it checks callers against.
+  `front_door.secret` and `status_sources[].auth.secret` count as held by their row without being
+  repeated. For a reference some row lists, `hnx registry validate` refuses two holders, one row
+  that both holds and verifies it, two verifiers, and a gateway's admin key held by any row. A
+  signer holding a key that one checker verifies is fine.
 * **Sealed files.** The site, registry, guest and customization readers decrypt a SOPS-encrypted
   file transparently (`homelabnext/sops.py`): a file with a top-level `sops` metadata mapping is
   passed to the `sops` binary (`$HNX_SOPS`, else `sops` on `PATH`; no shell, stdin closed, a
@@ -213,8 +220,7 @@ Order matters: each step needs the one before it, and nothing secret is ever wri
          bao write -f -field=secret_id auth/approle/role/hnx-snapshot/secret-id
          | bao kv put -mount=secret openbao/snapshot-secret-id value=-
          (then destroy the old secret_id's accessor)
-       # max_age: 21d   ADR-0045 decision 10's key (at most 30 days: the secret_id_ttl), once hnx
-       #                reads it; today's loader refuses unknown keys, so it stays a comment until then
+       max_age: 21d   # below the 30-day secret_id_ttl (nothing warns by age yet)
    ```
 5. **A path into the lab.** Either
    * **Tailscale** (no inbound exposure): declare the deploy's access in `lab/site.yml`
@@ -290,6 +296,67 @@ draws the value; an `external` one marked so is written to OpenBao by hand. A ru
 marked rule gives no such protection, and because the first matching rule wins, `seed` stops (exit
 2) when an unmarked rule comes before a marked one for the same name.
 
+#### Owners, ages and standing exceptions
+
+`plan` can also say whose each secret is (ADR-0045 decisions 2 and 3):
+
+```sh
+hnx secrets plan lab ansible ../homelab-next/ansible/roles ../homelab-next/modules \
+  --spec lab/secrets.yml --registry lab/services.yml --profiles 'build/profiles/*.json' --strict
+```
+
+`--registry` adds each IdP client secret the realm generator computes and `--profiles` (compiled
+agent profiles, repeatable) each gateway key the gateway renderer derives, and either one, or
+`--strict`, adds an owner column:
+
+| Owner | Where it is declared |
+|---|---|
+| `service:<row>` | the row's `credentials.holds` and its IdP client; its `front_door.secret` and `status_sources[].auth.secret`, unless the row lists that name under `verifies` (it only checks it) or another row under `holds` |
+| `profile:<id>` | a compiled agent profile: its gateway key |
+| `site` | named in a site file (the router's keys) |
+| `deploy` | the spec's `also:`; a gateway's admin key, which no service holds |
+| `module:<id>` | `secret:<id>/...` of a module whose `module.yml` is among the files, when nothing above names it |
+
+Only what `plan` is given counts: without `--registry` no name is a service's. No row may hold a
+gateway's admin key; `registry validate` refuses it for a name listed under `credentials`, and only
+`plan --strict` finds it where a `front_door` or status source alone names it.
+
+A spec may also say how old a value may get and which broad credentials are accepted:
+
+* `max_age: <n>d` or `<n>h` on a rule; at most 90d on a `token` or `hex` rule unless it says
+  `local_only: true` with a `why`.
+* `exceptions:` for credentials marked `broad`: `{match, why, permanent: true}` (every rule it
+  covers then needs a `max_age` of at most 90d), or `{match, why, expires: YYYY-MM-DD,
+  replaced_by}`, at most 180 days after the first commit, in any file of the history, with a
+  transitional exception that may cover one of the same names (read from git, so the checkout needs
+  its whole history; an uncommitted one counts from today). Respelling, moving or rewording it does
+  not restart the days, and neither does a new date: past 180 days it is made permanent or what
+  replaces it is finished. A `match` of `*` alone is refused. What can still get around this is a
+  rewritten history, or an exception kept only outside YAML and JSON files: the review of the
+  change is the control.
+* `drill:` the generated, not broad, secrets made for a drill that `hnx secrets drill` rotates, and
+  `drill_rows:` the registry rows that are the drill's own.
+
+An exception past its `expires` covers nothing under `--strict` and fails `audit`. A spec that git
+ignores is refused when it has a transitional one. An older `hnx` refuses a spec that uses these
+keys.
+
+**What a site does.** Nothing has to change: without the new options and keys `plan`, `seed` and
+`registry validate` read a lab as before. To pass `plan --strict`:
+
+1. Add a rule for each `unclassified` name.
+2. Give each `unowned` name an owner: `credentials.holds` on its service's row (the `edge_tls`
+   files and `metrics.auth` secrets are not counted by themselves), or `also:` for the deploy's.
+3. For two owners, keep one, and list a checker under `verifies`.
+4. Give each `broad` rule an exception (the template now has them for the admin keys).
+5. Add `fetch-depth: 0` to the checkout of a job that runs `plan` on a spec with a transitional
+   exception. The template's `checks.yml` runs `plan lab --strict`.
+6. These names exist only as defaults in code, so no scan of your files sees them unless you write
+   them down (in `also:` or your own settings): `blue/lake-password`, `exercise/lake-password`,
+   `honeytokens/lake-password`, `openproject/api-token`, `openproject/webhook-secret`,
+   `status/ingest/cloud-token`, and, without a gateway spec that names them,
+   `llm-gateway/admin-key` and `llm-gateway/key-telemetry-reader`.
+
 How `seed` writes:
 
 * **Never over an existing value.** It writes only where OpenBao has none, and each write is a
@@ -324,12 +391,166 @@ The item reaches `bw` on its standard input, never on a command line, and `bw` r
 environment it needs (never `BAO_TOKEN`). An item that already exists is left as it is, and a
 `--dry-run` creates nothing there either.
 
-* **OpenBao stays the source of truth.** The deploy never reads Vaultwarden, and a value rotated
-  in OpenBao is not updated there (delete the item and seed again).
+* **OpenBao stays the source of truth.** The deploy never reads Vaultwarden. A value changed in
+  OpenBao by hand is not updated there (delete the item and seed again); `rotate --copy` updates it.
 * **Break-glass material is not seeded.** OpenBao's unseal keys and root-token recovery, and the
   operator's age identity, go into Vaultwarden by hand. They also need a copy off the lab (paper,
   or a password manager the lab does not host): a Vaultwarden on the lab is down exactly when you
   need them. The Bitwarden apps' offline copy of the vault helps, but it does not replace that.
+
+#### Rotating and auditing
+
+As the operator (`BAO_ADDR`, `BAO_TOKEN`), with what the commands below read. The token needs
+`read` on `<mount>/config` besides the name's data and metadata: `rotate` asks how many versions
+the mount keeps.
+
+```sh
+F=(lab ansible ../homelab-next/ansible/roles ../homelab-next/modules)
+R=(--registry lab/services.yml --profiles 'build/profiles/*.json')   # leave --profiles out where none are compiled
+```
+
+1. `hnx secrets rotate NAME "${F[@]}" --spec lab/secrets.yml "${R[@]}"` says what would happen and who to
+   redeploy. Add `--run` to do it. An `external` name needs `--ask`, or `--from-file FILE` (mode
+   0600, or `-` for a pipe; a trailing newline is removed and said). Only the value changes: the
+   version's other fields are carried over. `--copy` updates the password vault's copy too. A mount
+   or a secret that keeps one version (`max_versions`) is refused.
+2. Deploy the holder and the verifiers. The old version stays readable until step 3.
+3. `hnx secrets rotate NAME "${F[@]}" --spec ... "${R[@]}" --finish --copy --run` tries the current and every
+   older value at each verifier and destroys the older versions that every one of them refuses
+   while it accepts the current one. It exits 1 when a probe fails and 100 when something could not
+   be checked. `--force --reason TEXT` destroys anyway and records why (kept in the metadata);
+   with more than one older version, name each with `--version N`.
+
+To go back before step 3: `hnx secrets rotate NAME ... --back --copy --run` writes the newest
+version that is neither current nor left by an earlier way back as a new one (or `--version N`),
+and records the date its value is from, which the audit keeps using. Typed a second time it says
+"already back" and changes nothing. Deploy, then step 3 with `--finish --copy`, so the password vault does not keep
+the value that is destroyed. (`bao kv rollback` works too, but the audit then takes the old value
+for a new one.) A run that stopped half-way leaves nothing to repair: `rotate` refuses while an
+older version is readable, and `--finish` takes it from there.
+
+**Who verifies.** Step 3 needs a probe for every verifier: those the registry lists
+(`credentials.verifies`), those an earlier rotation recorded and those the spec's probes name.
+A probe is `GET url` with the value as a bearer token (2xx for the current value, 401 or 403 for
+an old one):
+
+```yaml
+probes:   # the gateway's row lists secret:llm-gateway/admin-key under credentials.verifies
+  - {match: "llm-gateway/admin-key", verifier: "service:llm-gateway", url: "https://llm-gateway.example.com/v1/models"}
+  - {match: "llm-gateway/key-*", verifier: "service:llm-gateway", url: "https://llm-gateway.example.com/v1/models"}  # ca_file: too
+unverified:
+  - {match: "example/signing-salt", why: "only the service itself reads it"}
+```
+
+An empty registry entry is not "nobody": for a name no service checks callers on, say so under
+`unverified`, and `--finish --version N` destroys the version you name.
+
+**Audit.** `hnx secrets audit --metadata "${F[@]}" --spec lab/secrets.yml "${R[@]}"`
+needs `list` and `read` on the mount's `metadata/` only. It reports names past their rotate-by date
+(`max_age`, else 90 days for a `token` or `hex` and 365 for the rest), unfinished rotations (an
+older version is not destroyed), stale and unowned names, names the files hold that the store does
+not, deleted versions, times in the future and expired exceptions. It exits 1 on a finding and 100
+when something could not be read, or the mount lists nothing. `hnx secrets audit --values` reads
+**every** value to find one value under two names; it runs at a terminal only, asks first, and
+prints names.
+
+##### The rotation drill
+
+`hnx secrets drill` proves that a rotation and the way back work, on a secret made for nothing
+else. The first one to set up is a gateway client key: the lab's gateway already tells an accepted
+key from a refused one, so nothing new has to verify it.
+
+**What a site adds.** In `lab/secrets.yml`:
+
+```yaml
+drill: [llm-gateway/key-svc-drill-gateway]
+drill_rows: [drill-gateway]          # the drill's own rows: a real row listed here is taken at your word
+probes:
+  - {match: llm-gateway/key-svc-drill-gateway, verifier: "service:llm-gateway", url: "https://llm-gateway.example.com/v1/models"}  # ca_file: too
+```
+
+In `lab/services.yml`, the row that owns the key, and the name under the gateway's row:
+
+```yaml
+services:
+  llm-gateway:
+    # ...what is there, and:
+    credentials: {verifies: ["secret:llm-gateway/key-svc-drill-gateway"]}
+  drill-gateway:
+    capability: drill-client
+    impl: drill-client
+    host: infer-core
+    protocol: http
+    port: 4999
+    health: {kind: http, path: /healthz, expect_status: 200}
+    upstreams: [llm-gateway]
+    owner: ml-team
+    version: "1.0.0"
+    tls: none
+    tags: [compute]
+    credentials: {holds: ["secret:llm-gateway/key-svc-drill-gateway"]}
+```
+
+In the gateway spec, under `keys:` (give it a role nothing is billed for):
+
+```yaml
+  - {name: drill-gateway, key: "secret:llm-gateway/key-svc-drill-gateway", owner: drill-gateway, roles: [mdl:main-reasoner-a], data_tier: local-only}
+```
+
+**`drill_rows:` is taken at your word.** A real service's row added to it is accepted, and nothing
+can tell: the review of that change is the control. `drill run` and `drill verify` print the rows
+they treat as the drill's own; read the line.
+
+**The scan** (`--site`) reads every file under those paths, whatever its name, comment lines too,
+follows links, and refuses when something cannot be read. It skips `.git`, `__pycache__`,
+`node_modules`, `.terraform` and `.venv`. No scan can see a name that is put together from a
+variable or encoded, or a use that is in a file outside `--site`.
+
+A drill name is under `drill/`, or is the key of a row in `drill_rows` named `drill` or `drill-...`
+in the form above. A generated name that is not broad. Refused: a name another registry row uses, a
+name any other file of the site refers to, and a name that exists and that no drill created (name
+another, or delete that one with all its versions in the store if nothing needs it).
+
+**The token** needs, on the mount: `create`, `read`, `update` on `data/<name>` and
+`metadata/<name>`, `update` on `destroy/<name>`, `read` on `config`; the audit needs `list` and
+`read` on `metadata/`. `BAO_ADDR` and `BAO_KV_MOUNT` are spelled the same for the drill and for the
+audit: the record names the store by them, and a pass of another store does not count.
+
+**The record** is a JSON file the site keeps, `lab/drill-record.json` here, committed with the
+overlay (ignore `lab/drill-record.json.lock`). It holds no value.
+
+```sh
+F=(lab ansible ../homelab-next/ansible/roles ../homelab-next/modules)
+D=(--spec lab/secrets.yml --registry lab/services.yml --record lab/drill-record.json --site "${F[@]}")
+
+hnx secrets drill run "${D[@]}"      # first time: creates the key and says so (exit 100)
+# render and deploy the gateway
+hnx secrets drill run "${D[@]}"      # rotates it
+# deploy
+hnx secrets drill verify "${D[@]}"   # new key served, old one refused; writes the way back
+# deploy
+hnx secrets drill verify "${D[@]}"   # the way back proved; finishes and rotates again
+# deploy
+hnx secrets drill verify "${D[@]}"   # finishes and records a pass (exit 0)
+
+hnx secrets audit --metadata "${F[@]}" --spec lab/secrets.yml --registry lab/services.yml \
+  --drills lab/drill-record.json
+```
+
+The last command is what F-06 runs, with `--drills` (add `--profiles 'build/profiles/*.json'` where
+profiles are compiled; a pattern that matches nothing is refused). A timer, if wanted, is the site's own.
+
+**Exit 100** means a deploy is next, or something could not be asked: the line says which.
+**Exit 1** means something failed, and the record says so. Read the line: a verifier that was not
+deployed yet (deploy, then the same command again), or one that still takes the old key, or the
+store answering an error (repair it, then `drill run`). **"No drill in progress"**: nothing was
+started, the drill ended, or somebody else wrote the name since: `drill run`.
+
+A drill that stopped half-way is cleared by the next `drill run`: it destroys the older versions
+of its own name, only once every verifier accepts the current value, and says what it found. Until
+then deploy the current value. F-06 is green only with a pass of every listed name in this store,
+at most 90 days old, with no failure written after it, no drill begun more than a day ago and not
+ended, and no name in the record that is no longer listed.
 
 ### Tailscale: the deploy tag, least access
 
@@ -656,7 +877,7 @@ job needs it and checks out only the commit it hands on), the private leak check
 (`private-leak-check`), the module loader (`module-loader`: `hnx modules check --root hnx
 --overlay . --deploy`, with the pinned `hnx`, the overlay read as data), the specs the operator
 applies by hand (`lab-specs`: `hnx ssh-ca check lab/ssh-ca.yml` and `hnx secrets plan lab --spec
-lab/secrets.yml`, each when the file exists; the plan reads names only and reaches no store), the
+lab/secrets.yml` over the whole history, each when the file exists; the plan reads names only and reaches no store), the
 site review tier (`site-review-tier`), the swap gate (`swap-gate`), the binding check
 (`registry-bindings`: `hnx registry bindings lab/services.yml`, with `lab/model_roles.json` and
 the selection's `requires` when present and the evaluation report's canary bindings as the base
@@ -702,6 +923,40 @@ homelab-next's `main` whose CI run is green, proved on `main` in the same way. T
 the pin gives: no overlay change records or reviews the move, so whatever lands green on `main`
 runs with the deploy's credentials. The template in `examples/private-overlay/` keeps the pin,
 which remains the default.
+
+## The pins of your own compose specs
+
+The public repository lints its own images. Your overlay's compose specs are yours to check, so
+that a restore can start the code that wrote the data
+([ADR-0042](adr/0042-restores-are-tested-and-the-lab-can-cold-start.md) decision 10). Add one step
+to the overlay's `checks.yml`, after the step that installs `hnx`:
+
+```yaml
+- run: hnx pins check --root .
+```
+
+It reads every YAML file under the folder (and JSON files named like a compose file), but no dot folder and no git checkout inside it (so not
+the `./hnx` checkout). A compose spec is a `services` mapping whose entries have an `image`: a
+`compose_app_spec` or a compose file. Each needs a tag that is not `latest` and a `sha256` digest.
+Templates (`*.j2`) are not read, and a pin written as a template cannot be judged, so it is a
+finding; so is a spec or a service written as a template, and a linked folder that leads out of
+what is read. A `build` service is not judged when its image is
+under `localhost/` or its `pull_policy` is `build` or `never` (compose pulls first otherwise). Exit 0 is clean, 1 a
+finding, 2 a file or folder it could not read, 100 no image judged (a wrong folder, or no spec at
+all).
+
+To excuse a finding for a time, list it in `pin-check.allow.yml` at the root:
+
+```yaml
+allow:
+  - path: ansible/group_vars/all/feeds.yml
+    service: feeds          # optional
+    reason: the vendor deletes old digests of this feed
+    expires: 2027-03-31
+```
+
+Every entry needs a reason and a day. It excuses nothing after its day, and an entry that excuses
+nothing is itself a finding.
 
 ## The leak checks, both directions
 
@@ -757,11 +1012,30 @@ provider's client must put the groups in the ID token under the `groups_claim` (
 mapper) and allow the redirect URIs of `oidc.redirect_uris`. Re-rendering and running the writes
 again converges (they overwrite the roles; the CA key is never rewritten).
 
+**A broker handler's certificate** (`for: broker`, ADR-0045 decision 8): one entry per handler,
+with `handler` (the manifest's action), one account in `principals`, `ttl` of at most 15 minutes and
+at most the handler's `timeout_s`, and `source_addresses`. `check` and `render` then need
+`--manifest lab/broker/manifest.yml` (add it to `checks.yml`'s line). The host side is
+`scoped_sudo`; [who can get into a machine](who-can-get-in.md) has the whole picture. A role that
+leaves the spec stays in OpenBao until it is deleted there (`bao delete ssh/roles/<name>`).
+
+**The status hub's pull** (`for: pull`, ADR-0049 decision 7): certificates of at most 15 minutes with no
+extension, bound to `source_addresses` (the hub's), for principals no other role may sign: one for each
+purpose. `render` also writes the hub's AppRole (`auth/approle/role/hnx-ssh-<role>`): its token has this
+role's sign policy, no `default` policy, and one use. Read its `role-id` and issue one `secret_id`. Every
+principal of such a role is named `hnx-pull-...`, and `ssh_hardening` refuses that name on an account
+without a forced command. Switch the hub first, see one good pull, then set
+`criteria_runner_reader_principal` on each producer: that removes its standing key. The steps are in
+[status, "Pulled status files"](status.md#pulled-status-files).
+
 **The host side** is the `ssh_hardening` role: `ssh_hardening_trusted_user_ca_keys` (the CA's
 public key line; never a private key, every line parsed by `ssh-keygen -l` before it replaces the
 live file) and `ssh_hardening_authorized_principals` (local account to principals, for example
 `{ansible: [hnx-deploy], admin: [hnx-admin]}`; an account not listed accepts no certificate, and
-its principals file is removed when it leaves the list). `ssh_hardening_revoked_keys` revokes a
+its principals file is removed when it leaves the list). `ssh_hardening_forced_commands` (account to
+command) writes that account's principals as `restrict,command="..."`, so their certificate runs that one
+command; the kept account cannot have one, and such a principal is listed for no account without one.
+`ssh_hardening_revoked_keys` revokes a
 key or certificate outright. The role checks through `sshd -T` that the effective configuration
 reads its CA, principals and revocation files, so an earlier drop-in cannot quietly point sshd
 elsewhere. The lockout guard still requires an unrevoked authorized key for the account ansible

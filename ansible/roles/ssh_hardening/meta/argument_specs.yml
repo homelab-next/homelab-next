@@ -37,6 +37,10 @@ argument_specs:
         type: path
         description: One principals file per listed account (files for accounts no longer listed are removed).
         default: /etc/ssh/hnx_principals
+      ssh_hardening_forced_commands: &forced
+        type: dict
+        description: "Local account -> the one command a certificate runs there (its principals lines carry restrict and command). The account is in ssh_hardening_authorized_principals and is not the kept account."
+        default: {}
       ssh_hardening_keep_user_cert_only: &certonly
         type: bool
         description: Accept a CA and a principal as the kept account's only way in (no authorized key). Turn on only after a deploy succeeded with a certificate from this CA.
@@ -125,6 +129,7 @@ argument_specs:
       ssh_hardening_trusted_user_ca_file: *cafile
       ssh_hardening_authorized_principals: *principals
       ssh_hardening_principals_dir: *pdir
+      ssh_hardening_forced_commands: *forced
       ssh_hardening_keep_user_cert_only: *certonly
       ssh_hardening_revoked_keys: *revoked
       ssh_hardening_revoked_keys_file: *revfile

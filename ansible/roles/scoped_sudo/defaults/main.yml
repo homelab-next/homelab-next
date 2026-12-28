@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Root for the broker's remote-host handlers, and no more (ADR-0045 decision 8). Off until
+# scoped_sudo_manifest names the broker manifest.
+# The broker manifest on the controller: a handler that is not in its actions loses its rule and
+# its account's access.
+scoped_sudo_manifest: ""
+# The site's file of this: [{action: svc.verb, account: h-name, commands: [[/usr/bin/x, arg]]}].
+scoped_sudo_handlers: []
+# The group sshd admits (ssh_hardening's first allow group).
+scoped_sudo_ssh_group: "{{ (ssh_hardening_allow_groups | default(['hnx-ssh'])) | first }}"
+# Accounts that are never a handler's.
+scoped_sudo_reserved_accounts:
+  - root
+  - "{{ ssh_hardening_keep_user | default(ansible_user | default('ansible')) }}"
+  - "{{ break_glass_account_name | default('hnx-breakglass') }}"
+scoped_sudo_shell: /bin/sh
+scoped_sudo_dropin: /etc/sudoers.d/hnx-scoped-sudo
+scoped_sudo_sudoers_file: /etc/sudoers
+scoped_sudo_visudo_cli: visudo
+# ssh_hardening's principals directory: a handler that goes loses its file here too.
+scoped_sudo_principals_dir: "{{ ssh_hardening_principals_dir | default('/etc/ssh/hnx_principals') }}"
+scoped_sudo_state_dir: /var/lib/homelabnext/scoped-sudo
+scoped_sudo_accounts_file: /etc/passwd
+scoped_sudo_group_file: /etc/group
+# What the path check starts at and who must own it (only tests change them).
+scoped_sudo_path_root: /
+scoped_sudo_root_uid: 0
+scoped_sudo_owner_uid: 0
+scoped_sudo_owner_gid: 0

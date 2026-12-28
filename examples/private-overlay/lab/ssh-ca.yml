@@ -19,6 +19,13 @@ oidc:
   scopes: [openid]
   login_ttl: 10m
 roles:
+  # the status hub's pull of status files, off until you uncomment it (docs/status.md, "Pulled status
+  # files"): minutes long, one principal for each purpose, from the hub's address only
+  # - name: hnx-hub-pull
+  #   for: pull
+  #   principals: [hnx-pull-criteria]
+  #   ttl: 5m
+  #   source_addresses: ["192.0.2.20/32"]
   # the deploy job: signs a key it generates per job, with its AppRole token (attach the policy
   # hnx-ssh-hnx-deploy to the AppRole); no terminal, no forwarding. The certificate must outlive
   # the deploy run (a new SSH connection after it expires fails), so ttl is at least the deploy

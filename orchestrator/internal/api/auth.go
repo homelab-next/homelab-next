@@ -262,7 +262,7 @@ func (c *credential) allowsReadOnly(method, path string) bool {
 		return false
 	}
 	switch path {
-	case "/jobs":
+	case "/jobs", "/jobs/{id}/tool-calls":
 		return c.scopes[ScopeRead]
 	case "/admin/queue-summary", "/admin/fleet":
 		return c.scopes[ScopeRead] || c.scopes[ScopeStatus]

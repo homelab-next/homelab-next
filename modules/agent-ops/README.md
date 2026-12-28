@@ -6,12 +6,26 @@ Names and numbers only: a record that carries text is refused and counted.
 
 A timer runs `hnx agent-ops collect` every ten minutes: finished runs from the bus, model calls from
 the gateway's usage log, broker requests from the broker's audit. A call whose trace no listed job
-has is held for the next pass; one held past half the look-back window fails the pass. Tool calls
-are **not** in it: no read route gives the runner's entries.
+has is held for the next pass; one held past half the look-back window fails the pass.
+
+Tool calls come from the controller (`GET /jobs/{id}/tool-calls`), for each run that reported some.
+They are the runtime's own claim (the run's stream is a file the agent can write), so their rows are
+never `verified`. A row holds the server (`component`), the tool, start, duration and outcome. The
+controller keeps a tool's name only when the run was given its server and the server's `tools` in
+the catalog, or the profile's `allowed_tools`, names it; any other reads `unknown`, and the
+collector's output names the servers, so a site sees which list is missing
+([tool names](../../docs/orchestration-controller.md)). At most 200 a
+run; the rest are counted. A row's parent is the run's span: no entry says which model call asked.
+Only the Hermes runtime reports entries, and of its MCP calls alone. `trace-complete` judges that
+report: a call a runtime leaves out is not seen, and a refused entry is no finding. The collector's
+output says the number refused, and next to the runtimes' count the gateway's `tool_calls` per model
+call, which is the verified one (they differ: a built-in tool is no MCP call). A pass writes at most
+500 runs' tool calls and reads at most 1000, the oldest first; after 50 failed reads in a row, or 500
+that give no row, it goes on from the newest. The rest wait for the next.
 
 | Check | Red when |
 |---|---|
-| `agent-ops/trace-complete` | a finished run has no run span, or made model calls and has no model-call span; an agent's call names a trace no run has; from `agent_ops_run_binding_required_from` on, one names none |
+| `agent-ops/trace-complete` | a finished run has no run span, or made model calls and has no model-call span, or reported tool calls and has no tool-call span; an agent's call names a trace no run has; from `agent_ops_run_binding_required_from` on, one names none |
 | `agent-ops/within-budget` | a run's recorded usage is past its budget by more than the controller allows for replies in flight |
 
 A check answers pass, red or **could not measure**: a source it cannot read; no job at all (none

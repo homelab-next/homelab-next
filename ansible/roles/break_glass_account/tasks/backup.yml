@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+- name: Nothing to back up
+  ansible.builtin.debug:
+    msg: "Nothing to back up; the account is rebuilt from the key and the hash"
+  tags: [backup]

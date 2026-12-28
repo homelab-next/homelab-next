@@ -8,6 +8,12 @@
     },
     {
       "rule": "py/overly-permissive-file",
+      "path": "ansible/roles/scoped_sudo/library/hnx_sudoers.py",
+      "fingerprint": "d813a5f8142de53d:1",
+      "reason": "A sudoers drop-in is root:root and mode 0440: `visudo -c` calls any other mode wrong."
+    },
+    {
+      "rule": "py/overly-permissive-file",
       "path": "conformance/fakes/agent_runner_unit.py",
       "fingerprint": "c09569a79b0425c6:1",
       "reason": "Test fixture: the mode is required by the conformance check."

@@ -753,6 +753,12 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             failed = row.get("last_failure")
             fail_t = parse_iso(str(failed)) if isinstance(failed, str) else None
             times = [fail_t]
+            unproven_t = None
+            if isinstance(row.get("last_not_proven"), str):
+                with contextlib.suppress(ValueError):
+                    unproven_t = parse_iso(row["last_not_proven"])
+                times.append(unproven_t)
+            why_not = f"the last drill was not proven: {str(row.get('not_proven', ''))[:80]}"
             if isinstance(verified, str):
                 with contextlib.suppress(ValueError):  # an unreadable one is said below
                     times.append(parse_iso(verified))
@@ -765,11 +771,10 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
                     summary = f"never verified; last failure {age_text(now - fail_t)} ago: {str(row['failure'])[:160]}"
                     out.append(Draft(item, "fail", clean_summary(summary)))
                 else:
-                    out.append(
-                        Draft(
-                            item, "unknown", clean_summary("not drilled yet (no record of a pass)")
-                        )
-                    )
+                    summary = "not drilled yet (no record of a pass)"
+                    if unproven_t is not None:
+                        summary = f"never verified; {why_not}"
+                    out.append(Draft(item, "unknown", clean_summary(summary)))
                 continue
             try:
                 ok_t = parse_iso(verified)
@@ -788,6 +793,9 @@ def drill_records(payload: Any, mapping: Mapping[str, Any], now: float) -> list[
             state, over = _age_state(age, limits)
             snap = row.get("snapshot") if isinstance(row.get("snapshot"), str) else ""
             summary = f"last verified {age_text(age)} ago{over}"
+            if unproven_t is not None and unproven_t >= ok_t:
+                state = "warn" if state == "ok" else state
+                summary += f"; {why_not}"
             if snap:
                 summary += f"; snapshot {snap}"
             out.append(Draft(item, state, clean_summary(summary), value=max(0, int(age))))
