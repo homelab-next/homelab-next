@@ -15,8 +15,10 @@ media_automation_client_login_pattern: '^[A-Za-z0-9._~!@#%^*+=:,-]{12,128}\Z'
 # the lab's own flaresolverr image carries the browser's version after the application's
 media_automation_derived_tag_pattern: '^v[0-9]+(\.[0-9]+){2}-chromium[0-9]+(\.[0-9]+){3}\Z'
 media_automation_flaresolverr_repository: "{{ media_automation_flaresolverr_image.split('@')[0].rsplit(':', 1)[0] }}"
-# every app's image, by app name (the upgrade hook and the validation read this)
-media_automation_images:
+# every app's image, by app name (the upgrade hook and the validation read this); the transcode server's
+# only when it is enabled
+media_automation_images: "{{ media_automation_images_always | combine({'tdarr': media_automation_tdarr_image} if media_automation_tdarr_enabled | bool else {}) }}"
+media_automation_images_always:
   gluetun: "{{ media_automation_gluetun_image }}"
   qbittorrent: "{{ media_automation_qbittorrent_image }}"
   nzbget: "{{ media_automation_nzbget_image }}"
@@ -26,8 +28,10 @@ media_automation_images:
   radarr: "{{ media_automation_radarr_image }}"
   lidarr: "{{ media_automation_lidarr_image }}"
   seerr: "{{ media_automation_seerr_image }}"
-  tdarr: "{{ media_automation_tdarr_image }}"
-media_automation_ports:
+media_automation_ports: >-
+  {{ media_automation_ports_always
+     + ([media_automation_tdarr_port] if media_automation_tdarr_enabled | bool else []) }}
+media_automation_ports_always:
   - "{{ media_automation_sonarr_port }}"
   - "{{ media_automation_radarr_port }}"
   - "{{ media_automation_lidarr_port }}"
@@ -35,7 +39,6 @@ media_automation_ports:
   - "{{ media_automation_qbittorrent_port }}"
   - "{{ media_automation_nzbget_port }}"
   - "{{ media_automation_seerr_port }}"
-  - "{{ media_automation_tdarr_port }}"
 # the apps whose config directory is the module's state (config/<app>); the config.xml of the
 # first four is what a restore and the helpers look for
 media_automation_config_apps: [gluetun, qbittorrent, nzbget, prowlarr, sonarr, radarr, lidarr, seerr, tdarr]
@@ -44,7 +47,10 @@ media_automation_downloads_dir: "{{ media_automation_library_path }}/{{ media_au
 media_automation_state_dir: "{{ media_automation_data_root }}/state"
 media_automation_helpers_dir: "{{ media_automation_dir }}/helpers"
 # what the export leaves out: logs, and the cover art the apps re-download
-media_automation_export_excludes: ['./*/log', './*/logs', './*/MediaCover', './*/logs.db*', './*/cache']
+# and the folder of a transcode server that is switched off, which stays on disk
+media_automation_export_excludes: >-
+  {{ ['./*/log', './*/logs', './*/MediaCover', './*/logs.db*', './*/cache']
+     + ([] if media_automation_tdarr_enabled | bool else ['./tdarr']) }}
 # the subdirectories of the downloads directory the clients write under (created when absent)
 media_automation_downloads_tree:
   - qbittorrent

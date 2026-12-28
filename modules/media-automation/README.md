@@ -336,6 +336,17 @@ endpoint, off until an administrator turns it on (Tools, MCP).
 (main, health, readiness, backup, export, restore, recover, upgrade), as the ansible argument validator
 requires; the variable list is the role's `defaults/main.yml`.
 
+## Running without Tdarr
+
+`media_automation_tdarr_enabled: false` (default `true`) leaves Tdarr out: no service, image, port, directory or
+health check. The next install removes its container (`compose up --remove-orphans`, this project only); the other
+containers are not recreated. Its folder `config/tdarr` under `media_automation_data_root` and the scratch directory
+`media_automation_cache_dir` are **not deleted**: remove them by hand when you no longer want them. The export leaves
+the folder out and `restore` keeps the live one. Setting the switch back to `true` starts Tdarr on the old folder.
+
+A Tdarr container made before `config/tdarr/server` was mounted holds the only copy of its database, and removing
+it loses it. To keep it, install once with the switch `true` (the database is copied out), then set it `false`.
+
 ## Tdarr and NZBGet are never on a LAN address
 
 Tdarr has no authentication the role can vouch for, and NZBGet keeps the image's well-known default login,

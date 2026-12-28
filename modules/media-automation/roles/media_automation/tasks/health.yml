@@ -26,15 +26,16 @@
         url: "http://{{ media_automation_ui_bind if item.name in ['nzbget', 'tdarr'] else media_automation_bind }}:{{ item.port | int }}{{ item.path }}"
         status_code: "{{ item.codes }}"
         timeout: "{{ media_automation_health_timeout | int }}"
-      loop:
-        - {name: sonarr, port: "{{ media_automation_sonarr_port }}", path: /ping, codes: [200]}
-        - {name: radarr, port: "{{ media_automation_radarr_port }}", path: /ping, codes: [200]}
-        - {name: lidarr, port: "{{ media_automation_lidarr_port }}", path: /ping, codes: [200]}
-        - {name: prowlarr, port: "{{ media_automation_prowlarr_port }}", path: /ping, codes: [200]}
-        - {name: qbittorrent, port: "{{ media_automation_qbittorrent_port }}", path: /, codes: [200, 401, 403]}
-        - {name: nzbget, port: "{{ media_automation_nzbget_port }}", path: /, codes: [200, 401]}
-        - {name: seerr, port: "{{ media_automation_seerr_port }}", path: /api/v1/status, codes: [200]}
-        - {name: tdarr, port: "{{ media_automation_tdarr_port }}", path: /, codes: [200]}
+      loop: >-
+        {{ [{'name': 'sonarr', 'port': media_automation_sonarr_port, 'path': '/ping', 'codes': [200]},
+            {'name': 'radarr', 'port': media_automation_radarr_port, 'path': '/ping', 'codes': [200]},
+            {'name': 'lidarr', 'port': media_automation_lidarr_port, 'path': '/ping', 'codes': [200]},
+            {'name': 'prowlarr', 'port': media_automation_prowlarr_port, 'path': '/ping', 'codes': [200]},
+            {'name': 'qbittorrent', 'port': media_automation_qbittorrent_port, 'path': '/', 'codes': [200, 401, 403]},
+            {'name': 'nzbget', 'port': media_automation_nzbget_port, 'path': '/', 'codes': [200, 401]},
+            {'name': 'seerr', 'port': media_automation_seerr_port, 'path': '/api/v1/status', 'codes': [200]}]
+           + ([{'name': 'tdarr', 'port': media_automation_tdarr_port, 'path': '/', 'codes': [200]}]
+              if media_automation_tdarr_enabled | bool else []) }}
       loop_control:
         label: "{{ item.name }}"
       changed_when: false
