@@ -1,6 +1,6 @@
 ---
 summary: The decision cascade (floor to a human), its model roles, the ai_answer record of who answered, the grounding check of an answer and the grounded tier.
-summary_of: outline:sha256:0fb18e398c730991
+summary_of: outline:sha256:7154a7b4310100c7
 ---
 # Decisions and models
 
@@ -82,6 +82,49 @@ Who may count: every user that asks must be able to write the folder of `--metri
 users, give the folder a shared group with write access; the lock and the totals are then `0660`
 of that group. The `.prom` file is `0644` for the exporter. A totals file that is not totals
 starts again from 0; one that may not be read is left alone.
+
+## The audit of live answers
+
+A share of the fast role's answers is asked again of the fallback role
+([ADR-0055](adr/0055-clef-decision-questions-and-distillation.md) decision 4d). The share is the
+question file's `sample_audit_pct` (default 10; 0 is refused for `live` and `live-unvalidated`).
+Which items are chosen depends only on the question's id and the item's id (`--item-id`; without
+it, a hash of the input). Only answers that the fast role gave are sampled, so a question that is
+not `live` has none.
+
+1. Make the sample directory yourself: `install -d -m 700 DIR`, owned by the user that asks. It
+   holds judged inputs, which can be private.
+2. `hnx decide ask ... --samples DIR [--item-id ID]` writes a chosen answer down and does nothing
+   else: the answer and the calls are the same. A directory that is missing, full, open to
+   others or not writable is one line on stderr and a count.
+3. `hnx decide audit run --samples DIR --base-url URL --report FILE [--limit 20]` asks the fallback
+   role about waiting samples. It agrees: a count, and the input is deleted. It disagrees: the item
+   waits for a person. The call fails, or the reply is not only an answer with its confidence: the
+   sample keeps waiting. Exit 100 if a call failed.
+4. `hnx decide audit queue --samples DIR` lists what waits and how old the oldest is.
+   `audit queue show ID` prints one item with control characters escaped; the two models' answers
+   are shown only with `--answers`, so that they do not steer the label.
+5. `hnx decide audit queue label ID LABEL --by NAME --samples DIR` records your label, with your
+   name, as a gold [candidate](decide/gold-sets.md#candidates-from-the-audit). Nothing else makes
+   one. A candidate already there is overwritten only with `--replace`, which says what it replaces.
+6. `hnx decide audit queue drop ID --samples DIR` discards an entry without a label (an unclear
+   input, or a question that is gone). `show` and `label` say when an entry was judged under an
+   older version or wording.
+
+An item that was agreed on, labelled or dropped is not sampled again for the same version and
+wording. Only its hash is kept, the latest 10000.
+
+`run` and `queue label --report FILE` add one record per question to the report: `sampled`,
+`asked`, `agreed`, `disagreed`, `checked`, `dropped`, `errors`, and no text.
+`hnx decide audit agreement --gate QUESTION --report FILE` reads it. The `.prom` file of `ask` also
+counts `hnx_decide_audit_samples_total{question,result}` (`sampled`, `not_written`). Nothing alerts
+on `not_written` yet.
+
+The directory's own mode and owner are checked; the folders above it are yours to protect. A
+`counts.json` or `settled.json` that cannot be read is renamed, said once, and started again.
+
+The directory takes at most 500 waiting items and 16 MiB. Files are 0600. Nothing is deleted for
+its age. A sample of an older wording is not asked; `run` counts it, and `--drop-stale` deletes it.
 
 ## Model roles
 

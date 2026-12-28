@@ -279,6 +279,7 @@ Cascade(spec, tiers, scanner, corroborators={name: fn})      # noise_gate specs:
 ModelTier(...).decide(item)                                  # schema-validated reply, retried once, then invalid -> escalate (A-04)
 annotate(records, cascade) -> [records + decide_* columns]   # batch/ingest: records in == records out (K-13)
 provenance.from_decision(decision) -> dict                  # the ai_answer record (ADR-0061): source, producer, model_role, why; names only
+samples.record|run|held|label|flush(directory, ...)          # the audit share and operator queue (ADR-0055 4d)
 safety.check() -> [SpecResult]                               # hnx decide safety: REQUIRED safety specs pass their cases (K-15)
 
 # homelabnext.golden

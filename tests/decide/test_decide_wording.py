@@ -23,6 +23,7 @@ from homelabnext.decide.questions import (
 from homelabnext.decide.safety import SPECS_DIR
 
 SHA = "a" * 64
+DUPLICATE = "duplicate_or_subsumes"
 
 
 def _doc(qid: str = "vault-overlap") -> dict:
@@ -226,8 +227,12 @@ def _live(**measured) -> dict:
         "date": "2026-12-27",
         "gold_sha256": SHA,
         "served_by": "fast",
+        "version": 1,
+        "items": 200,
         "headline": 0.04,
         "macro_f1": 0.9,
+        "latency_p95_ms": 900,
+        "error_rate": 0.0,
         **measured,
     }
     return doc
@@ -291,3 +296,61 @@ def test_a_live_question_passes_its_own_bar(key, value, message):
 def test_a_run_on_the_bar_passes_and_an_eval_question_may_record_a_failing_one():
     assert parse_question(_live(headline=0.10, macro_f1=0.80))
     assert parse_question({**_live(headline=0.5), "status": "eval"})
+
+
+@pytest.mark.parametrize(
+    "key,value,message",
+    [
+        ("items", 1, "does not pass pass_bar.min_gold_items"),
+        ("latency_p95_ms", 10**9, "does not pass pass_bar.latency_p95_ms"),
+        ("error_rate", 0.9, "does not pass pass_bar.max_error_rate"),
+        ("error_rate", "none", r"error_rate: a number in \[0, 1\]"),
+        ("items", None, "items: a whole number of 0 or more"),
+    ],
+)
+def test_a_live_question_passes_the_whole_bar(key, value, message):
+    with pytest.raises(QuestionError, match=message):
+        parse_question(_live(**{key: value}))
+
+
+@pytest.mark.parametrize("recall", [None, {}, {DUPLICATE: 0.2}])
+def test_a_live_question_passes_the_recall_floors_of_its_bar(recall):
+    doc = _live(**({} if recall is None else {"label_recall": recall}))
+    doc["pass_bar"]["label_recall_min"] = {DUPLICATE: 0.9}
+    with pytest.raises(QuestionError, match=f"label_recall_min.{DUPLICATE}"):
+        parse_question(doc)
+    doc["measured"]["label_recall"] = {DUPLICATE: 0.95}
+    assert parse_question(doc).status == "live"
+
+
+def test_a_run_of_an_older_version_does_not_travel_to_the_same_wording():
+    doc = _live()
+    doc["version"] = 2  # the wording, and so its hash, is the same
+    for status in ("live", "eval"):
+        with pytest.raises(QuestionError, match="of another version"):
+            parse_question({**doc, "status": status})
+
+
+def test_live_needs_every_part_of_the_run():
+    for key in _live()["measured"]:
+        doc = _live()
+        del doc["measured"][key]
+        with pytest.raises(QuestionError, match="measured"):
+            parse_question(doc)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("items", float("inf")),
+        ("items", 200.0),
+        ("items", True),
+        ("version", True),
+        ("version", 1.0),
+        ("latency_p95_ms", float("inf")),
+        ("date", float("inf")),
+    ],
+)
+def test_a_run_is_recorded_in_whole_and_finite_numbers(key, value):
+    with pytest.raises(QuestionError, match=f"measured.{key}"):
+        parse_question({**_live(**{key: value}), "status": "eval"})

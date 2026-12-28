@@ -1,6 +1,6 @@
 ---
 summary: How to make, check, freeze and run a question gold set; eval refuses a changed file or any overlap with training data.
-summary_of: outline:sha256:b0e26b53a464125e
+summary_of: outline:sha256:17bad673de9ae5d2
 ---
 # Gold sets for decision questions
 
@@ -40,10 +40,19 @@ relative to it. Without the setting, pass `--data`.
 ## What the question file records
 
 - `eval_set.gold_sha256`: the frozen hash. Required once `status` is `eval` or `live`.
-- `measured`: required for `live`: `{wording, date, gold_sha256, served_by, headline,
-  macro_f1}`. `wording` is copied from the eval report and must be the question's own hash,
-  `gold_sha256` is `eval_set.gold_sha256`, and for `live` `headline` and `macro_f1` pass the
-  file's `pass_bar`.
+- `measured`: required for `live`: `{wording, version, date, gold_sha256, served_by, items,
+  headline, macro_f1, latency_p95_ms, error_rate}`, and `label_recall` (label to recall) when the
+  bar has `label_recall_min`. Copy them from the eval report (`headline` is `headline.rate`,
+  `latency_p95_ms` is `latency_ms.p95`, the recalls are `per_label.<label>.recall`). `wording`
+  and `version` must be the question's own, `gold_sha256` is `eval_set.gold_sha256`, and for
+  `live` every number passes the file's `pass_bar`.
+
+## Candidates from the audit
+
+`hnx decide audit queue label` (see [decide](../decide.md#the-audit-of-live-answers)) writes what a
+person labelled to `candidates.<question>.v<next version>.jsonl` in the sample directory. It is not
+a gold set: join the rows you want into the next version's set, outside that directory, and freeze
+it as above.
 
 ## Change a question's wording
 
