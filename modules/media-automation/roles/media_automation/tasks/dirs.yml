@@ -14,10 +14,6 @@
         {'path': media_automation_data_root ~ '/config', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0750'},
         {'path': media_automation_data_root ~ '/config/gluetun', 'owner': media_automation_owner, 'group': media_automation_group, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/seerr', 'owner': media_automation_seerr_uid | int, 'group': media_automation_seerr_gid | int, 'mode': '0700'},
-        {'path': media_automation_data_root ~ '/config/tdarr', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
-        {'path': media_automation_data_root ~ '/config/tdarr/configs', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
-        {'path': media_automation_data_root ~ '/config/tdarr/server', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
-        {'path': media_automation_data_root ~ '/config/tdarr/logs', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/qbittorrent', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/nzbget', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/prowlarr', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
@@ -25,8 +21,13 @@
         {'path': media_automation_data_root ~ '/config/radarr', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/config/lidarr', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
         {'path': media_automation_data_root ~ '/state', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
-        {'path': media_automation_data_root ~ '/export', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
-        {'path': media_automation_cache_dir, 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'}] }}
+        {'path': media_automation_data_root ~ '/export', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'}]
+       + ([{'path': media_automation_data_root ~ '/config/tdarr', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
+           {'path': media_automation_data_root ~ '/config/tdarr/configs', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
+           {'path': media_automation_data_root ~ '/config/tdarr/server', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
+           {'path': media_automation_data_root ~ '/config/tdarr/logs', 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'},
+           {'path': media_automation_cache_dir, 'owner': media_automation_uid | int, 'group': media_automation_gid | int, 'mode': '0700'}]
+          if media_automation_tdarr_enabled | bool else []) }}
   loop_control:
     label: "{{ item.path }}"
   tags: [backup, export, restore]

@@ -38,6 +38,7 @@
 # last before the stack is rendered: whatever can refuse the run has had its turn
 - name: Keep the transcode server's database across the container it replaces
   ansible.builtin.include_tasks: tdarr-data.yml
+  when: media_automation_tdarr_enabled | bool
 
 - name: Render and start the stack
   ansible.builtin.include_role:

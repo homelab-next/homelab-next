@@ -321,7 +321,7 @@ elif FAIL in a:
 
 
 def _converge_over_a_container(
-    tmp_path: Path, mounts: list[str], ids=("old-id",), here=0, fail="", start=True
+    tmp_path: Path, mounts: list[str], ids=("old-id",), here=0, fail="", start=True, **kw
 ):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
@@ -334,7 +334,7 @@ def _converge_over_a_container(
         tmp_path,
         ROLE,
         "main",
-        mv(tmp_path, media_automation_start=start),
+        mv(tmp_path, media_automation_start=start, **kw),
         env={**SECRETS, "PATH": f"{bindir}:{os.environ['PATH']}"},
     )
     return r, log.read_text().splitlines()
@@ -452,6 +452,93 @@ def test_restore_keeps_the_live_transcode_database_only_when_the_export_has_none
     assert r.returncode == 0, r.stdout + r.stderr
     kept = "exported" if exported else "live"
     assert (server / "DB2" / "database.db").read_text() == kept
+
+
+# ----------------------------------------------------------------------------- without the transcode server
+
+OFF = {"media_automation_tdarr_enabled": False}
+
+
+def test_switched_off_only_the_transcode_server_leaves_the_compose_file(tmp_path):
+    main_ok(tmp_path)
+    before = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
+    main_ok(tmp_path, **OFF)
+    after = yaml.safe_load((tmp_path / "app" / "docker-compose.yml").read_text())
+    del before["services"]["tdarr"]
+    assert after == before  # every other definition unchanged: compose recreates none of them
+    assert "8265" not in (tmp_path / "app" / "docker-compose.yml").read_text()
+
+
+def test_switched_off_makes_no_folder_and_deletes_none(tmp_path):
+    main_ok(tmp_path, **OFF)
+    assert not (tmp_path / "data" / "config" / "tdarr").exists()
+    assert not (tmp_path / "cache").exists()
+    main_ok(tmp_path)
+    database = _tdarr_server(tmp_path) / "database.db"
+    database.write_text("libraries")
+    main_ok(tmp_path, **OFF)
+    assert database.read_text() == "libraries"
+    main_ok(tmp_path)  # and on again: the old folder
+    assert database.read_text() == "libraries"
+
+
+def test_switched_off_a_start_touches_no_container_by_hand(tmp_path):
+    r, calls = _converge_over_a_container(tmp_path, ["bind /app/configs"], **OFF)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not [c for c in calls if c.startswith(("ps ", "inspect ", "pull ", "stop ", "cp "))]
+    assert not [c for c in calls if "tdarr" in c or "restart" in c or "recreate" in c]
+    assert [c for c in calls if c.endswith(" up -d --remove-orphans")]
+
+
+def test_switched_off_health_asks_nothing_of_it(tmp_path):
+    with Stack() as s:
+        # nothing listens there: a request to it would fail the run
+        v = mv(
+            tmp_path,
+            ansible_host=s.host,
+            **{**_ports(s.port), "media_automation_tdarr_port": 1},
+            **OFF,
+        )
+        r = run_role(tmp_path, ROLE, "health", v, env=_env(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_switched_off_it_is_no_app_of_the_stack_to_upgrade(tmp_path):
+    target = "ghcr.io/haveagitgat/tdarr:9.9.9@sha256:" + "0" * 64
+    r = run_role(
+        tmp_path,
+        ROLE,
+        "upgrade",
+        mv(
+            tmp_path,
+            media_automation_upgrade_app="tdarr",
+            media_automation_target_image=target,
+            **OFF,
+        ),
+        env=SECRETS,
+    )
+    assert r.returncode != 0 and "names an app of the stack" in r.stdout
+
+
+def test_switched_off_the_export_leaves_the_folder_out_and_restore_keeps_the_live_one(tmp_path):
+    data = tmp_path / "data"
+    _config(data)
+    server = _tdarr_server(tmp_path)
+    server.mkdir(parents=True)
+    (server / "database.db").write_text("live")
+    _docker_log(tmp_path)
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    r = run_role(tmp_path, ROLE, "export", mv(tmp_path, **OFF), env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    with tarfile.open(data / "export" / "media-automation-config.tar.gz") as t:
+        assert not [n for n in t.getnames() if "tdarr" in n]
+    members = {f"{a}/config.xml": "<Config/>" for a in (P, "radarr", "lidarr", "prowlarr")}
+    members["tdarr/server/database.db"] = "from an older export"
+    source = str(_archive(tmp_path, members))
+    v = mv(tmp_path, media_automation_restore_source=source, **OFF)
+    r = run_role(tmp_path, ROLE, "restore", v, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (server / "database.db").read_text() == "live"
 
 
 # ----------------------------------------------------------------------------- refusals
