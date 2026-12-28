@@ -179,11 +179,19 @@ LIBRARY_CHUNK_RE = re.compile(
 )
 ENTRY_SPLIT_RE = re.compile(r"^(?=\[[\d, ]+\])", re.MULTILINE)  # where a source list's entry starts
 COLLECTION_PAGE_RE = re.compile(r"""href=["']/library/collections/([0-9A-Za-z-]+)["']""")
-DIGEST_COUNT_RE = re.compile(r"^- (?:Reports|Items): (\d{1,6})[ \t]*$", re.MULTILINE)
-DIGEST_HEAD_RE = re.compile(r"^#{1,2} .*$", re.MULTILINE)  # "## " starts an entry, both end one
-# what may stand outside the entries: the title and the digest's own counts
-PREAMBLE_RE = re.compile(r"(?:#.*|- (?:Source|TLP|Reports|Items|CVEs):.*)?\Z")
-ENTRY_URL_RE = re.compile(r"^[ \t]*(?:-[ \t]*)?URL:[ \t]*(\S+)[ \t]*$", re.MULTILINE)
+# The service keeps an uploaded markdown file as plain text: no "#", no "- ", every heading, list
+# item and paragraph apart by a blank line. An entry is found by the line under its title, which
+# names its source and date; its address is the "URL:" line after that one.
+DIGEST_PARAGRAPH_RE = re.compile(r"[^\n]+(?:\n[^\n]+)*")
+DIGEST_ENTRY_RE = re.compile(
+    r"Source: [^\n]*\| Published:[^\n]*\| Marking:[^\n]*\| Confidence:[^\n]*"
+    r"|Feed: [^\n]*\| Published: \d{4}-\d\d-\d\d \d\d:\d\dZ"
+)
+DIGEST_URL_RE = re.compile(r"URL:[ \t]*(\S+)")
+DIGEST_DATED = "| Published:"  # once in every entry, also in one the other patterns do not find
+DIGEST_COUNT_RE = re.compile(r"(?:Reports|Items): (\d{1,6})")
+# what may stand before the first entry, after the digest's title: the digest's own facts
+PREAMBLE_RE = re.compile(r"(?:Source|TLP|Reports|Items|CVEs):[^\n]*")
 DIGEST_WORDS = "one of these pages, through a digest"
 DIGEST_SHOWN = 10
 DIGEST_LINE_RE = re.compile(rf"\n[ \t]*{DIGEST_WORDS}: ([^\n]*)")
@@ -569,15 +577,15 @@ class Engine:
     def resources(self, rid: str) -> dict[int, set[str]]:
         """{citation number: the address of its own result}. The appended source list has one
         entry per document, with one chunk's address for all of its numbers."""
-        rows = self._rows(rid)
-        try:
-            found: dict[int, set[str]] = {}
-            for row in rows:
+        found: dict[int, set[str]] = {}
+        for row in self._rows(rid):
+            try:  # a row that names no number leaves only its own number without a row
                 index = str(row["metadata"]["original_data"]["index"])
-                if index.isascii() and index.isdigit():
-                    found.setdefault(int(index), set()).add(str(row["url"]))
-        except (ValueError, KeyError, TypeError) as e:
-            raise EngineUnavailable("resources: unreadable answer") from e
+            except (KeyError, TypeError):
+                continue
+            if index.isascii() and index.isdigit() and len(index) <= 9:
+                url = row.get("url")
+                found.setdefault(int(index), set()).add(url if isinstance(url, str) else "")
         return found
 
     def document_collections(self, document: str) -> list[str]:
@@ -649,35 +657,86 @@ class _ChunkPage(HTMLParser):
             self._name.append(data)
 
 
-def _digest(document: str) -> tuple[list[tuple[int, int, str | None]], list[tuple[int, int]]]:
-    """A digest's entries as (start, end, address), and the parts outside them that are not its
-    preamble. The address is the one "URL:" line of the list under the entry's heading; an entry
-    with none, several or something else there has none."""
-    heads = list(DIGEST_HEAD_RE.finditer(document))
-    ends = [m.start() for m in heads[1:]] + [len(document)]
-    entries, strays = [], []
-    first = heads[0].start() if heads else len(document)
-    parts = [(0, first, None)] + [(m.start(), end, m) for m, end in zip(heads, ends, strict=True)]
-    for start, end, head in parts:
-        if head is not None and head.group(0).startswith("## "):
-            block = document[head.end() : end].lstrip("\n").split("\n\n", 1)[0].splitlines()
-            urls = [m.group(1) for line in block if (m := ENTRY_URL_RE.match(line))]
-            listed = all(line.startswith("- ") or ENTRY_URL_RE.match(line) for line in block)
-            entries.append((start, end, urls[0] if listed and len(urls) == 1 else None))
-        # only the digest's own top is preamble: after an entry nothing is
-        elif entries or not all(
-            PREAMBLE_RE.match(x.strip()) for x in document[start:end].splitlines()
-        ):
-            strays.append((start, end))
+def _digest(document: str) -> tuple[list[tuple[int, int, int, str | None]], list[tuple[int, int]]]:
+    """A digest's entries as (start, own end, end, address), and the parts before them that are not
+    its preamble. An entry starts with the paragraph before its source line, its title. A title
+    that was all markup leaves nothing there, and that paragraph is then the last of the entry
+    before: so an entry's end reaches over the next one's title, to the next source line. The
+    address is the one "URL:" paragraph after the source line; with none or two there is none."""
+    paras = [(m.start(), m.group(0).strip()) for m in DIGEST_PARAGRAPH_RE.finditer(document)]
+    lines = [i for i, (_at, p) in enumerate(paras) if DIGEST_ENTRY_RE.fullmatch(p)]
+    if not lines:
+        return [], [(0, len(document))]
+
+    def address(i):
+        found = DIGEST_URL_RE.fullmatch(paras[i][1]) if i < len(paras) else None
+        return found.group(1) if found else None
+
+    starts = [
+        paras[i - 1 if i and not PREAMBLE_RE.fullmatch(paras[i - 1][1]) else i][0] for i in lines
+    ]
+    own_ends = [*starts[1:], len(document)]
+    ends = [*(paras[i][0] for i in lines[1:]), len(document)]
+    entries = [
+        (start, own, end, address(i + 1) if address(i + 2) is None else None)
+        for i, start, own, end in zip(lines, starts, own_ends, ends, strict=True)
+    ]
+    strays = [
+        (at, at + len(p))
+        for n, (at, p) in enumerate(paras)
+        if n and at < starts[0] and not PREAMBLE_RE.fullmatch(p)
+    ]
     return entries, strays
 
 
 def _counted(document: str) -> bool:
     """Whether the digest holds exactly as many entries as it says: text quoted into one can
-    carry a heading and a "URL:" line of its own."""
-    heads = [m.start() for m in DIGEST_HEAD_RE.finditer(document) if m.group(0)[:3] == "## "]
-    said = DIGEST_COUNT_RE.findall(document[: heads[0]] if heads else document)
-    return len(said) == 1 and int(said[0]) == len(heads)
+    look like an entry of its own, and an entry the service's reading ran together is not found."""
+    entries, _strays = _digest(document)
+    head = document[: entries[0][0]] if entries else document
+    said = [m.group(1) for p in head.split("\n\n") if (m := DIGEST_COUNT_RE.fullmatch(p.strip()))]
+    return len(said) == 1 and int(said[0]) == len(entries) == document.count(DIGEST_DATED)
+
+
+def _chunk_origin(
+    document: str, chunk: str, private_domains, until: float | None
+) -> tuple[list[str] | None, str]:
+    """(the addresses, "") or (None, the fixed word for why not): see chunk_origins."""
+    needle = chunk.strip()
+    at = document.find(needle) if needle else -1
+    if at < 0:
+        return None, "chunk-not-in-text"
+    entries, strays = _digest(document)
+    if not entries:
+        return None, "no-page-list"
+    if not _counted(document):
+        return None, "count-differs"
+    found: list[str] = []
+    while at >= 0:  # every place the chunk's words stand
+        if until is not None and time.monotonic() >= until:
+            return None, "time-up"
+        end = at + len(needle)
+
+        def touched(a, b, at=at, end=end):
+            return document[max(at, a) : min(end, b)].strip()
+
+        inside = [(a, own, url) for a, own, b, url in entries if touched(a, b)]
+        if not inside or any(touched(a, b) for a, b in strays):
+            return None, "outside-entries"
+        # the entries whose own words these are come first: the first page is the one that counts
+        inside.sort(key=lambda e: not touched(e[0], e[1]))
+        for _a, _own, url in inside:
+            # the address is written into a markdown link: nothing that could end it or start another
+            if (
+                url is None
+                or not public_host(url, private_domains)
+                or not _encodes(url)
+                or set(url) & set("[]<>\"'`\\")
+            ):
+                return None, "entry-without-address"
+            found.append(url.replace("(", "%28").replace(")", "%29"))
+        at = document.find(needle, at + 1)
+    return list(dict.fromkeys(found)), ""
 
 
 def chunk_origins(
@@ -688,32 +747,7 @@ def chunk_origins(
     no entry, holds words outside every entry, or one of its entries gives no public address; None
     too when the time (until, on the monotonic clock) is up. The whole entry is read, so a chunk that
     starts inside one entry and runs into the next is not given the second one's address alone."""
-    needle = chunk.strip()
-    entries, strays = _digest(document)
-    found: list[str] = []
-    at = document.find(needle) if needle else -1
-    if at < 0 or not _counted(document):
-        return None
-    while at >= 0:  # every place the chunk's words stand
-        if until is not None and time.monotonic() >= until:
-            return None
-        end = at + len(needle)
-
-        def touched(a, b, at=at, end=end):
-            return document[max(at, a) : min(end, b)].strip()
-
-        inside = [url for a, b, url in entries if touched(a, b)]
-        if not inside or any(touched(a, b) for a, b in strays):
-            return None
-        for url in inside:
-            # the address is written into a markdown link: nothing that could end it or start another
-            if url is None or not public_host(url, private_domains) or not _encodes(url):
-                return None
-            if set(url) & set("[]<>\"'`\\"):
-                return None
-            found.append(url.replace("(", "%28").replace(")", "%29"))
-        at = document.find(needle, at + 1)
-    return list(dict.fromkeys(found))
+    return _chunk_origin(document, chunk, private_domains, until)[0]
 
 
 def _encodes(value: str) -> bool:
@@ -768,12 +802,15 @@ def library_origins(
     research_id: str,
     private_domains=(),
     budget_s: float = LIBRARY_BUDGET_S,
+    reasons: dict | None = None,
 ) -> dict:
     """{citation number: (kind, addresses, document)}, kind one of ORIGINS. Only reads. A number
     is judged by its own result's address, never by the one its document's entry shows.
     "restricted": the service's list, the document's page or its chunk page puts it in a
     collection not marked public. Whatever cannot be read, for any reason or within budget_s, is
-    "none": a report in hand is never lost to these reads."""
+    "none": a report in hand is never lost to these reads. reasons is given {number: the fixed
+    word for why it is "none"}."""
+    reasons = {} if reasons is None else reasons
     until = time.monotonic() + budget_s
     numbers = [n for e in entries for n in e["numbers"]]
     out = {n: ("none", [], "") for n in numbers}
@@ -783,24 +820,26 @@ def library_origins(
             for key in (str(c.get("name", "")).strip(), str(c.get("id", ""))):
                 public[key] = public.get(key, True) and c.get("is_public") is True
     except Exception:
+        reasons.update(dict.fromkeys(numbers, "collections-unreadable"))
         return out
     try:
-        rows = engine.resources(research_id)
+        rows, no_rows = engine.resources(research_id), "no-row"
     except Exception:
-        rows = {}
+        rows, no_rows = {}, "sources-unreadable"
     documents: dict[str, tuple] = {}
     for entry in entries:
         rid = entry["document"]
         if rid not in documents and time.monotonic() < until:
             try:
                 documents[rid] = (
+                    "",
                     engine.document_collections(rid),
                     engine.chunks(rid),
                     engine.document_text(rid),
                 )
-            except Exception:
-                documents[rid] = ([], {}, "")  # a failed read is not asked for again
-        member, sections, text = documents.get(rid, ([], {}, ""))
+            except Exception:  # a failed read is not asked for again
+                documents[rid] = ("document-unreadable", [], {}, "")
+        failed, member, sections, text = documents.get(rid, ("time-up", [], {}, ""))
         closed = any(
             not public.get(key, False) for key in (*entry["collections"], *member, *sections)
         )
@@ -810,19 +849,37 @@ def library_origins(
                 continue
             own = rows.get(n, set())
             m = LIBRARY_CHUNK_RE.match(next(iter(own))) if len(own) == 1 else None
-            if not member or not m or m.group(1).lower() != rid or numbers.count(n) != 1:
-                continue
-            try:
-                found = [
-                    chunk_origins(text, chunk, private_domains, until)
-                    for chunks in sections.values()
-                    for chunk in chunks.get(int(m.group(2)), ())
-                ]
-            except Exception:
-                continue
-            if found and None not in found:
-                urls = list(dict.fromkeys(u for one in found for u in one))
-                out[n] = ("one" if len(urls) == 1 else "several", urls, rid)
+            if failed:
+                reasons[n] = failed
+            elif not member:
+                reasons[n] = "no-collection"
+            elif numbers.count(n) != 1:
+                reasons[n] = "number-listed-twice"
+            elif not own:
+                reasons[n] = no_rows
+            elif len(own) > 1:
+                reasons[n] = "several-rows"
+            elif not m:
+                reasons[n] = "no-chunk-in-address"
+            elif m.group(1).lower() != rid:
+                reasons[n] = "other-document"
+            else:
+                try:
+                    found = [
+                        _chunk_origin(text, chunk, private_domains, until)
+                        for chunks in sections.values()
+                        for chunk in chunks.get(int(m.group(2)), ())
+                    ]
+                except Exception:
+                    found = [(None, "check-failed")]
+                bad = next((why for urls, why in found if urls is None), None)
+                if not found:
+                    reasons[n] = "no-such-chunk"
+                elif bad:
+                    reasons[n] = bad
+                else:
+                    urls = list(dict.fromkeys(u for one, _why in found for u in one))
+                    out[n] = ("one" if len(urls) == 1 else "several", urls, rid)
     return out
 
 
@@ -862,10 +919,15 @@ def library_outcome(
     engine: Engine, text: str, listed: list[str], research_id: str, private_domains=()
 ) -> tuple[dict, dict | None]:
     """(counts per ORIGINS, what to make of the report or None). All or nothing: None unless every
-    library citation has its page and no library address would be left."""
+    library citation has its page and no library address would be left. Where any is "none" the
+    counts carry "reasons": {a fixed word: how many}, numbers and those words only."""
     entries = library_entries(text)
-    origins = library_origins(engine, entries, research_id, private_domains)
+    reasons: dict[int, str] = {}
+    origins = library_origins(engine, entries, research_id, private_domains, reasons=reasons)
     counts = {kind: sum(o[0] == kind for o in origins.values()) for kind in ORIGINS}
+    if reasons:
+        words = list(reasons.values())
+        counts["reasons"] = {word: words.count(word) for word in sorted(set(words))}
     if counts["none"] or counts["restricted"]:
         return counts, None
     new = resolve_text(text, origins)
@@ -879,6 +941,7 @@ def library_outcome(
     left = library_paths(new, stray)
     if left or not origins:
         counts["none"] = len(left) or len(library_paths(text, listed))
+        counts["reasons"] = {"address-left" if origins else "no-source-entry": counts["none"]}
         return counts, None
     pages: dict[str, str] = {}
     for entry in entries:
@@ -2175,8 +2238,10 @@ def cmd_run(args) -> int:
         if counts.get("restricted"):
             also = f"; points into the restricted collection: {counts['restricted']}{also}"
         if counts.get("none"):
+            words = ", ".join(f"{w} {n}" for w, n in counts.get("reasons", {}).items())
             also = (
-                f"; points into the account's own library, origin unknown: {counts['none']}{also}"
+                f"; points into the account's own library, origin unknown: {counts['none']}"
+                f" ({words}){also}"
             )
         outcome["why"] = f"cited addresses that are not public http(s) addresses: {private}{also}"
     elif outcome["status"] == OK:
