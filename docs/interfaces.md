@@ -594,7 +594,7 @@ change until its ADR is accepted):
 | `platform/module_inventory` | 1.0 | `schemas/platform/module_inventory.schema.json` | draft |
 | `platform/module_lock` | 1.0 | `schemas/platform/module_lock.schema.json` | draft |
 | `platform/module_selection` | 1.0 | `schemas/platform/module_selection.schema.json` | draft |
-| `platform/module_swap` | 1.0 | `schemas/platform/module_swap.schema.json` | draft |
+| `platform/module_swap` | 1.1 | `schemas/platform/module_swap.schema.json` | draft |
 | `platform/novelty_spec` | 1.0 | `schemas/platform/novelty_spec.schema.json` | draft |
 | `platform/orchestrator_profile` | 1.0 | `schemas/platform/orchestrator_profile.schema.json` | draft |
 | `platform/pin_freshness` | 1.0 | `schemas/platform/pin_freshness.schema.json` | stable |

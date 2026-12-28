@@ -67,22 +67,32 @@ out of `cti-pipeline`, the hub screens.
   indicator, a router, a path) and is not judged, so a private address that is not the site's own, cited
   only in the prose, passes this check.
 - **A citation of the account's own library** (a chunk of one of its documents): the documents are
-  digests of public pages, one entry per page with a `URL:` line. The service's source list has one
-  entry per document with one chunk's address for all of its numbers, so each number's own address is
-  read from the research's result rows (`/research/api/resources/<id>`). The driver reads that chunk
-  and its document with the run's own sign-in and gives the number the address of the entry the chunk
-  lies in; where it lies in several, the source list names them (at most 10) as "one of these pages,
-  through a digest", and the host floor counts the citation as one. No citation number changes. It is
-  all or nothing: with a number whose origin is not wholly known (no row of its own, no chunk, not
-  readable, words outside the entries, more or fewer entries than the digest says it has, an entry
-  without one public address), or a document in any collection not marked public, the report stays as
-  written and is refused `private-source`, with a count of each in `why` and in the record's
-  `library`. A digest without `- URL:` lines (the daily CVE digests and the actor profiles of the
-  library this was built against) is always refused. The record is written, status `pending`, before
-  these reads, which have five minutes. Every query ends with a line asking the service to open the
-  original page and cite that. `library-check --config-dir DIR --record FILE` (run with the job's two
-  credentials) prints what these rules and the publisher check say of a kept record, as counts only,
-  and writes nothing.
+  digests of public pages, one entry per page. The service keeps an uploaded markdown file as plain
+  text, with no `#` and no `- `: an entry is a title, a line `Source: .. | Published: .. | Marking: .. |
+  Confidence: ..` (or `Feed: .. | Published: YYYY-MM-DD HH:MMZ`), then `URL: <page>`, and the digest
+  says `Reports: N` or `Items: N` above them. The service's source list has one entry per document
+  with one chunk's address for all of its numbers, so each number's own address is read from the
+  research's result rows (`/research/api/resources/<id>`). The driver reads that chunk and its
+  document with the run's own sign-in and gives the number the address of the entry the chunk lies in;
+  where it lies in several, the source list names them (at most 10) as "one of these pages, through a
+  digest", and the host floor counts the citation as one. A chunk that starts at a title also names the
+  entry before it, after its own: a title that was all markup leaves no line, and those words would be
+  that entry's. No citation number changes. It is all or nothing: with a number whose origin is not
+  wholly known, or a document in any collection not marked public, the report stays as written and is
+  refused `private-source`. The record's `library` then counts each kind and, under `reasons`, why
+  numbers are "none", as these words and numbers only (also in `why`): `collections-unreadable`,
+  `document-unreadable`, `sources-unreadable` (the result rows), `no-row`, `several-rows`,
+  `no-chunk-in-address`, `other-document`, `number-listed-twice`, `no-collection`, `no-such-chunk`,
+  `chunk-not-in-text`, `no-page-list` (no entry line in the document), `count-differs`,
+  `outside-entries`, `entry-without-address`, `time-up`, `check-failed`, `address-left`,
+  `no-source-entry`. A document that names no page per entry (the CVE digests and actor profiles of the
+  library this was built against) is `no-page-list`: a report that cites one is always refused. The
+  addresses are those of the service's plain text: it drops marks that markdown reads (`_x_` between
+  slashes becomes `x`), so a digest's writer should write each address as `<address>`. The record is
+  written, status `pending`, before these reads, which have five minutes. Every query ends with a line
+  asking the service to open the original page and cite that. `library-check --config-dir DIR --record
+  FILE` (run with the job's two credentials) prints what these rules and the publisher check say of a
+  kept record, as counts only, and writes nothing.
 - **A named publisher and its page** (`publisher_mismatch`, a mark, never a failure): the research
   service's model writes the citation numbers and can write a wrong one. `cti_research_publishers` maps a
   name to its domains; a sentence that names one and cites, but nothing on those domains, is counted with

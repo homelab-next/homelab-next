@@ -62,8 +62,8 @@ site puts what they read, readable by that account:
 | the guests that must have a drill, one id per line | `/etc/hnx-modules/core-recovery/required-guests.txt` |
 | the export manifests | `/var/lib/homelabnext/recovery/manifests` |
 
-`engines-supported` reads the pins of a source tree: the weekly unit records it as `skip`, "not run on
-hosts", and it runs from a checkout.
+`engines-supported` needs the image pins and no source tree: `hnx invariants units` reads them at
+deploy time and they are installed beside the check (see [End of life](#end-of-life)).
 
 Dumps are judged only with `core_recovery_manifests_dir`. Nothing brings the manifests there: the
 site does, readable by the unit's account, one folder per registry host where two hosts run one
@@ -71,8 +71,8 @@ application. Not judged by any of this: that every stateful row has a `recovery`
 registry rows match live listeners.
 
 The time judged by F-14 is the guest restore and its checks: no drill starts a service yet.
-The end-of-life check is not run here: it reads the pins of a source tree, which a backup host
-does not hold.
+The end-of-life check is not run here: the role `core_recovery` installs no pins. The criterion
+units (role `criteria_runner`) run it.
 
 ## End of life
 
@@ -100,8 +100,12 @@ The shipped criterion names no selection.
 
 The workflow [end-of-life](../../.github/workflows/end-of-life.yml) runs the criterion on this tree
 every Monday through `hnx invariants run`. A failure fails the run and is put in one tracking issue.
-**No role runs it on a site, so a site's own selection does not turn red by itself:** run the check
-with `--site`, or schedule the register from a checkout.
+**On a host** (role `criteria_runner`), `hnx invariants units` writes `data/pins.json` (the pins and
+the day they were read) and `data/pin-freshness.json` (the report) beside the check. Give it `--site
+lab/modules.yml`, or the whole tree is judged. The host judges what the last deploy read: pins older
+than 35 days, or a report older than 14 days, are "could not measure". The day is the day the tree was
+read, not the tree's age: from a git checkout the first line also names the commit and its date. So make the report, render and
+install the units at least every 14 days.
 
 The check also reads the pin-freshness report (`python tools/pin_freshness.py report --json
 build/pin-freshness.json`, or `--freshness FILE`). Missing, unreadable, dated in the future or
@@ -109,9 +113,10 @@ older than 14 days is "could not measure" (exit 100), never a pass; a row past i
 Newer releases are listed as information. The `pin-freshness` workflow uploads the report and
 `end-of-life` downloads the newest one.
 
-A site writes it itself. The check already runs from a checkout, so run this there before the
-criterion, at least every 14 days (a weekly timer does; it asks the releases upstream, so it needs
-the network). Without it the criterion could not measure:
+A site writes it itself. Run this in the checkout before the check, or before `hnx invariants units`
+(which takes `build/pin-freshness.json`, or `--freshness FILE`), at least every 14 days (a weekly
+timer does; it asks the releases upstream, so it needs the network). Without it the criterion could
+not measure:
 
 ```sh
 python tools/pin_freshness.py report --json build/pin-freshness.json

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/platform/module_swap/1.0",
+  "$id": "https://schemas.example.internal/homelabnext/platform/module_swap/1.1",
   "x-draft": "ADR-0027 (accepted 2026-12-08): the module-keyed part of swap record 1.2; not frozen, may change until platform/swap_record takes these fields",
   "title": "Module swap",
   "description": "What a swap record 1.2 adds to the 1.1 record (ADR-0027, accepted 2026-12-08; docs/modules.md, 'Swap record 1.2'): the swap keyed on the outgoing and incoming provider modules and the slot instances they serve instead of a capability and two adapters; the route as an endpoint or as the selection lines that change; the cutover legs across instances; the dependants report that gates the cutover, core modules included; field meaning changes; the migration evidence or a recorded decision to start empty; the outgoing provider's revoked credentials; and the model roles an inference swap rebinds, with their pinned evaluation. The 1.1 record's steps, gates and hash-chained log are unchanged and not repeated here. Semantic rules (the report recomputed from the manifests and the site, the legs, the selection diff) are in homelabnext.modules.swap.",
@@ -500,6 +500,27 @@
       ],
       "description": "one binding of the role: by pin digest or by model-store entry"
     },
+    "accepted_role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "pins", "accepted_by", "date", "reason"],
+      "properties": {
+        "role": {
+          "type": "string",
+          "maxLength": 68,
+          "pattern": "^mdl:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$(?!\\n)"
+        },
+        "pins": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$(?!\\n)"},
+          "description": "the pin digest of every binding of the role, so the acceptance ends with the next model"
+        },
+        "accepted_by": {"type": "string", "minLength": 1, "maxLength": 64, "description": "the owner's name; never an agent"},
+        "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?!\\n)"},
+        "reason": {"type": "string", "maxLength": 500, "pattern": "\\S"}
+      }
+    },
     "model_role_leg": {
       "type": "object",
       "additionalProperties": false,
@@ -555,6 +576,13 @@
               "type": "boolean",
               "default": false,
               "description": "the new table's canary entries must have run live (pins check --require-live); the record may ask for live, never waive it: the checker's policy requires live by default, and the new binding's entry must be live unless the table after is the shipped example"
+            },
+            "accepted": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/accepted_role"},
+              "description": "a named owner's acceptance (1.1) of the egress-canary problems of a role the swap does not touch, no role twice. An item takes away that role's canary problems and nothing else (not staleness, coverage, the golden suites or the summary), and only when the role's row is the same in both role tables, no leg and no model_role_changes names it, no binding of it is on an instance the swap moves, no touched role newly falls back into it, the pins are the role's own, the owner is not an agent, the date is not in the future and its canary does not pass in the report (homelabnext.modules.swap)"
             }
           }
         }

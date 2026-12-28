@@ -169,7 +169,7 @@ role's units: the named scripts and the data files their headers list under `dat
 `criteria_runner` installs them, root-owned, in `/usr/local/share/homelabnext/criteria` (one list of
 files per host role; a file goes when no list names it), and every unit runs from there. A missing
 script or data file refuses the render; `--modules-dir <overlay>/lab/modules` adds a site's modules.
-A `source_tree: true` script reads the whole tree: the unit records it as `skip`, "not run on hosts".
+A `source_tree: true` script is a `skip` on hosts (`core-recovery/end-of-life` excepted: `units` reads its pins).
 What a check reads on the host, the site puts there; the module's README says where.
 
 Refused: arguments that make a check answer without looking (`-h`, `--help`, `--control`,

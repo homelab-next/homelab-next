@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,7 +108,8 @@ func TestBadFileIsRefused(t *testing.T) {
 	for _, bad := range []string{`{`, `{"version":2}`,
 		`{"version":1,"replacement":"x","key_names":["a"],"patterns":[{"id":"p","regex":"(","group":""}]}`,
 		`{"version":1,"replacement":"x","key_names":["a"],"patterns":[{"id":"p","regex":"a","group":"nope"}]}`,
-		`{"version":1,"replacement":"x","key_names":["a"],"keep_matches":["("],"patterns":[{"id":"p","regex":"a"}]}`} {
+		`{"version":1,"replacement":"x","key_names":["a"],"keep_matches":["("],"patterns":[{"id":"p","regex":"a"}]}`,
+		`{"version":1,"replacement":"x","key_names":["a"],"patterns":[{"id":"p","regex":"a","unclosed":{"end":"(","regex":"a"}}]}`} {
 		if _, err := New([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
@@ -123,5 +125,29 @@ func TestFieldKeepsTheCommandOfASudoRule(t *testing.T) {
 	want := `[{"content":"a ALL=(root) NOPASSWD: /usr/bin/true\npassword=[redacted credential]","role":"tool"}]`
 	if err != nil || n != 1 || string(got) != want {
 		t.Fatalf("got %s %d %v", got, n, err)
+	}
+}
+
+func TestAKeyBlockIsMatchedAsByItsWholePattern(t *testing.T) {
+	m := mustMasker(t)
+	i := slices.IndexFunc(m.patterns, func(p pattern) bool { return p.id == "private-key-block" })
+	p := m.patterns[i]
+	begin, end := "-----BEGIN "+"PRIVATE KEY-----", "-----END "+"PRIVATE KEY-----"
+	parts := []string{begin, end, "-----END CERTIFICATE-----", "QUJD\n", " text. ", "-----"}
+	texts := []string{""}
+	for range 6 {
+		for _, t := range texts {
+			for _, part := range parts {
+				texts = append(texts, t+part)
+			}
+		}
+		slices.Sort(texts)
+		texts = slices.Compact(texts)
+	}
+	for _, text := range texts {
+		got, want := p.matches(text), p.re.FindAllStringSubmatchIndex(text, -1)
+		if !slices.EqualFunc(got, want, slices.Equal[[]int]) {
+			t.Fatalf("%q: %v, the whole pattern finds %v", text, got, want)
+		}
 	}
 }

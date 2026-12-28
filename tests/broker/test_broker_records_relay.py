@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import ast
 import fcntl
+import hashlib
 import json
 import os
 import select
+import stat
 import subprocess
 import sys
 from datetime import timedelta
@@ -476,6 +478,51 @@ def _killed_at(line: int, work, names) -> bool:
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 9
 
 
+def _disk(root: Path) -> str:
+    """The digest of every name, kind, mode and content under ``root``."""
+    seen = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        info = path.lstat()
+        body = path.read_bytes() if stat.S_ISREG(info.st_mode) else b""
+        seen.update(repr((str(path.relative_to(root)), info.st_mode, body)).encode())
+    return seen.hexdigest()
+
+
+def _kill_points(work, names, root: Path) -> list[int]:
+    """Run ``work`` once in a child and answer the lines it is worth killing at: each one before
+    which the disk is not as it was before the line above, and one past the last. A process that
+    dies leaves the disk and nothing else, so a kill at any other line repeats the one before."""
+    out, into = os.pipe()
+    pid = os.fork()
+    if not pid:
+        seen, last, points = 0, None, []
+
+        def trace(frame, event, arg):
+            nonlocal seen, last
+            if frame.f_code.co_filename not in names:
+                return None
+            if event == "line":
+                seen += 1
+                now = _disk(root)
+                if now != last:
+                    last = now
+                    points.append(seen)
+            return trace
+
+        try:
+            sys.settrace(trace)
+            work()
+            sys.settrace(None)
+            os.write(into, json.dumps([*points, seen + 1]).encode())
+        finally:
+            os._exit(0)
+    os.close(into)
+    with os.fdopen(out, "rb") as fh:
+        got = fh.read()
+    os.waitpid(pid, 0)
+    return json.loads(got)
+
+
 def _sound(root: Path) -> None:
     for lane in ("approved", "denied", "completed"):
         for note in (root / "decided" / lane).glob("*.md"):
@@ -506,11 +553,16 @@ def test_a_kill_at_every_line_leaves_the_tree_sound_and_the_work_can_be_done(tmp
     kept = tmp_path / "kept"
     shutil.copytree(root, kept)
     names = {relay.__file__, inbox.__file__} if what != "complete" else {_decider.__file__}
-    for line in range(1, 2000):
+
+    def fresh() -> None:
         shutil.rmtree(root)
         shutil.copytree(kept, root)
         svc._records.changed()
         svc._records.fold(now=svc._now())
+
+    points = _kill_points(lambda: work(svc), names, root)
+    for line in points:
+        fresh()
         killed = _killed_at(line, lambda: work(svc), names)
         _decider.recover_claims(root)
         _sound(root)
@@ -526,7 +578,7 @@ def test_a_kill_at_every_line_leaves_the_tree_sound_and_the_work_can_be_done(tmp
             work(svc)  # doing it again finishes it
     else:
         pytest.fail("never ran to the end")
-    assert line > expect
+    assert len(points) > expect
 
 
 def test_a_field_an_operation_does_not_take_is_refused(tmp_path):

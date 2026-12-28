@@ -190,6 +190,7 @@ jobs:
           HNX_REQUIRE_TOOLS: bao
           RECOVERY_TESTS: >-
             tests/roles/test_secret_store_lab.py
+            tests/roles/test_secret_store_rehearsal.py
             tests/roles/test_secret_store_recovery.py
             tests/roles/test_secret_store_restore.py
             tests/roles/test_secret_store_drill.py

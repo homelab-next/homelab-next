@@ -12,10 +12,10 @@ counts:
   scripts-allow: 48
   caddy-lint-allow: 4
   credential-headers-allow: 1
-  criterion-observable-allow: 5
+  criterion-observable-allow: 0
   identifier-names-allow: 26
   module-state-allow: 306
-  positive-control-allow: 1
+  positive-control-allow: 0
   run-output-lint-allow: 0
   shared-helpers-allow: 29
   staging-proof-allow: 48
@@ -35,10 +35,10 @@ digests:
   scripts-allow: sha256:c740483177976815a6b4d1c0d51d016228a954eaa00b0c1eca13540b078abce5
   caddy-lint-allow: sha256:b14357e3e396abaf43255c870a43e23f4acedbdb85692c67777de507fe0740c8
   credential-headers-allow: sha256:741f0c84795e4d682d16a229a223a75fc3080304ad8d56716be9730c2524c230
-  criterion-observable-allow: sha256:b3b5bc6a2fd23033580d574d66932bb9c132f8de7cbe12c0f3a91119a242eb7e
+  criterion-observable-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   identifier-names-allow: sha256:47fe264edbe007c21413926344e627ac399f86e8dd819f540197d04de6642a56
   module-state-allow: sha256:be0742c89caf4ef260f728061a3609e9d065221933cc85dc7595b06f832cb87d
-  positive-control-allow: sha256:7693a13725b3fbf27c60cd9bdadb2ca3e3b50287e8f463b41072ee526a6774d6
+  positive-control-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   run-output-lint-allow: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   shared-helpers-allow: sha256:3ad683deb7d58cfa74e67ea0ddf909d7a38a87af0cc5a8b1730aba7562797bbc
   staging-proof-allow: sha256:f1fea2010c0307c39babbfd2baa9c5cb469c49f485fabb43a465f3069845cade

@@ -409,8 +409,120 @@ def test_check(tmp_path, doc, snap, capsys):
     write_record(tmp_path / "fleet.json", now)
     assert check(settings(tmp_path, doc)) == 0
     (snap / "human/approved").rmdir()
-    assert check(settings(tmp_path, doc)) == 100
+    assert check(settings(tmp_path, doc)) == 1
     assert "human/approved/" in capsys.readouterr().err
+
+
+def run_check(tmp_path, doc, at=NOW):
+    s = settings(tmp_path, doc)
+    return check(s, Facts(s, now=lambda: at))
+
+
+@pytest.mark.parametrize(
+    "lose",
+    [
+        lambda snap, tmp: (snap / "tasking/queue.md").unlink(),
+        lambda snap, tmp: (snap / "human/denied").rmdir(),
+        lambda snap, tmp: (tmp / "fleet.json").unlink(),
+        lambda snap, tmp: write_record(tmp / "fleet.json", NOW - timedelta(minutes=31)),
+    ],
+    ids=["queue-gone", "folder-gone", "record-gone", "record-old"],
+)
+def test_a_source_that_answers_with_a_fact_missing_or_old_is_red(tmp_path, doc, snap, lose):
+    assert run_check(tmp_path, doc) == 0
+    lose(snap, tmp_path)
+    assert run_check(tmp_path, doc) == 1
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("schedule_file", "lab/none.json"),
+        ("board_file", "lab/none.yml"),
+        ("profiles_dir", "lab/none/"),
+        ("guest_nodes", ["node-none"]),
+    ],
+)
+def test_a_repository_that_lacks_the_fact_is_red(tmp_path, doc, key, value):
+    assert run_check(tmp_path, {**doc, key: value}) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ref": "refs/heads/none"},
+        {"token_file": "/nonexistent/token"},
+        {"notes_root": "/nonexistent/vault"},
+    ],
+    ids=["ref", "controller", "snapshot"],
+)
+def test_a_source_that_cannot_be_asked_is_never_red(tmp_path, doc, change):
+    assert run_check(tmp_path, {**doc, **change}) == 100
+
+
+def test_a_record_from_a_time_to_come_is_not_measured(tmp_path, doc):
+    assert run_check(tmp_path, doc, NOW - timedelta(hours=2)) == 100
+
+
+def unread(at=None):
+    """Every source of the fleet record down: no rows, at most the last good time."""
+    last = {"last_good": f"{at:%Y-%m-%dT%H:%M:%SZ}"} if at else {}
+    feeds = {name: s["feeds"] for name, s in fleet_sources()["sources"].items()}
+    return {name: {"feeds": f, **last} for name, f in feeds.items()}
+
+
+@pytest.mark.parametrize("last_good", [None, NOW - timedelta(hours=3)], ids=["never", "3h-ago"])
+def test_a_record_whose_sources_are_all_down_could_not_ask(tmp_path, doc, last_good):
+    write_record(tmp_path / "fleet.json", **unread(last_good))
+    assert run_check(tmp_path, doc) == 100
+
+
+def test_a_record_that_records_nothing_down_and_is_undated_is_red(tmp_path, doc):
+    path = tmp_path / "fleet.json"
+    record = json.loads(path.read_text())
+    record["read_at"] = {}
+    path.write_text(json.dumps(record))
+    assert run_check(tmp_path, doc) == 1
+
+
+@pytest.mark.parametrize(
+    ("spec", "tool"),
+    [
+        ("HEAD:lab/schedules.json", "schedule_facts"),  # the file's own object
+        ("HEAD:lab/profiles", "schedule_facts"),  # a folder that is listed
+        ("HEAD:lab", "board_summary"),  # the way to one named file
+    ],
+    ids=["file", "listing", "path"],
+)
+def test_a_repository_object_that_cannot_be_read_is_never_red(tmp_path, doc, spec, tool):
+    doc = {**doc, "callers": [{"user": "mgr-user", "agent": "manager", "tools": [tool]}]}
+    repo = Path(doc["repo"])
+    sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", spec], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert run_check(tmp_path, doc) == 0
+    broken = repo / ".git" / "objects" / sha[:2] / sha[2:]
+    broken.chmod(0o644)
+    broken.write_bytes(b"not an object")
+    assert run_check(tmp_path, doc) == 100
+
+
+@pytest.mark.parametrize("fault", ["queue-too-large", "queue-is-a-folder", "file-is-a-folder"])
+def test_an_answer_that_cannot_be_read_as_one_is_not_measured(
+    tmp_path, doc, snap, monkeypatch, fault
+):
+    if fault == "queue-too-large":
+        monkeypatch.setattr(facts_mcp, "QUEUE_MAX", 10)
+    elif fault == "queue-is-a-folder":
+        (snap / "tasking/queue.md").unlink()
+        (snap / "tasking/queue.md").mkdir()
+    else:
+        doc = {**doc, "schedule_file": "lab/profiles"}
+    assert run_check(tmp_path, doc) == 100
+
+
+def test_red_wins_over_a_source_that_could_not_be_asked(tmp_path, doc):
+    assert run_check(tmp_path, {**doc, "token_file": "/nonexistent/token"}, NOW + timedelta(1)) == 1
 
 
 @pytest.mark.parametrize(

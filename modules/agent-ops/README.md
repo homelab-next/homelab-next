@@ -52,7 +52,8 @@ run with a cloud leg is red on what was recorded and otherwise not measured.
 Only that user may read the audit records. The unit hides the rest of the broker, as `agent-watch`
 does, but keeps the network.
 
-The two checks run as that user too, never as root: give the criteria units
+The two checks ([checks/run-criteria.py](checks/run-criteria.py), which calls `hnx agent-ops check`)
+run as that user too, never as root: give the criteria units
 `--user agent-ops=<the broker's user>` (`hnx invariants units`).
 
 So **the broker's user can read this module's four secrets**, and one is wide: the controller's

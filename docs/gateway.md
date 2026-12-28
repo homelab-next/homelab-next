@@ -122,7 +122,10 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
     a quote, a backslash, `;`, `&`, `|`, `<`, `>`, `(` or `)` on;
   - a value over several lines, and one in plain `'…'` or `"…"` whose closing quote is missing (cut
     in the `\'` or `'"'"'` form of a logged command it is masked);
-  - a value that already holds `[redacted credential]`, left by an earlier pattern.
+  - a value that already holds `[redacted credential]` in the text as it was sent.
+  Each pattern reads the text with the earlier patterns' finds replaced and also as it was sent, so
+  a value that holds another secret is masked whole; credentials that lie in one another count once.
+  The Python copy gives the same text for ASCII input; beside letters outside ASCII it can hide more.
   Not covered either: the values without such a name on a `(command continued)` line, and hex split
   into several runs. There is no switch. A masked request is
   logged as `credentials masked` with the request id, the caller's alias and the **count** only, never

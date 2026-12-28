@@ -104,21 +104,40 @@ def test_an_allowed_entry_excuses_its_exact_command_only(module):
     assert _problems(module, "old-check run --other", allowed=allowed)
 
 
+OLD = "/opt/hnx/bin/hnx agent-ops check --criterion trace-complete"
+
+
+def _load(path):
+    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+
+
+def _listed_tree(top: Path) -> Path:
+    """A tree with a copy of a module whose one criterion keeps an older command, and the list that
+    excuses exactly that (the shipped list is empty)."""
+    mod_dir = top / "modules" / "agent-ops"
+    shutil.copytree(ROOT / "modules" / "agent-ops", mod_dir)
+    path = mod_dir / "criteria" / "criteria.yml"
+    doc = _load(path)
+    doc["criteria"][0]["observable"] = OLD
+    path.write_text(yaml.safe_dump(doc))
+    listed = top / mr.OBSERVABLE_ALLOW
+    listed.parent.mkdir()
+    entry = {"id": doc["criteria"][0]["id"], "observable": OLD, "reason": "older form"}
+    listed.write_text(yaml.safe_dump({"allow": [entry]}))
+    return mod_dir
+
+
+def _refused(mod_dir: Path, roots) -> list[str]:
+    found = mr.module_problems(_load(mod_dir / "module.yml"), mod_dir, {}, _load, roots)
+    return [p for p in found if "may not run this observable" in p]
+
+
 def test_the_loader_refuses_and_only_the_public_tree_is_excused(tmp_path):
     """The rule is part of ``module_problems``: an in-tree module keeps a listed command; the same
     manifest outside the public tree (a site's own module) is refused."""
-    src = ROOT / "modules" / "agent-ops"
-    doc = yaml.safe_load((src / "module.yml").read_text(encoding="utf-8"))
-
-    def load(path):
-        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-
-    def refused(mod_dir, roots):
-        found = mr.module_problems(doc, mod_dir, {}, load, roots)
-        return [p for p in found if "may not run this observable" in p]
-
-    assert refused(src, (ROOT / "modules",)) == []
-    assert len(refused(src, (tmp_path,))) == 2
+    mod_dir = _listed_tree(tmp_path)
+    assert _refused(mod_dir, (tmp_path / "modules",)) == []
+    assert len(_refused(mod_dir, (tmp_path / "elsewhere",))) == 1
 
 
 def test_an_installed_hnx_reads_the_list_of_the_tree_the_modules_are_in(tmp_path, monkeypatch):
@@ -127,23 +146,12 @@ def test_an_installed_hnx_reads_the_list_of_the_tree_the_modules_are_in(tmp_path
     and every site check of this repository's own modules failed)."""
     monkeypatch.setenv("HNX_DATA_DIR", str(ROOT))  # an installed copy carries its own schemas
     monkeypatch.setattr(mr.paths, "checkout_root", lambda: None)
-
-    def load(path):
-        return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-
-    def refused(tree, mid):
-        mod_dir = tree / "modules" / mid
-        found = mr.module_problems(
-            load(mod_dir / "module.yml"), mod_dir, {}, load, (tree / "modules",)
-        )
-        return [p for p in found if "may not run this observable" in p]
-
-    listed = sorted({e["id"].split("/")[0] for e in ALLOW})
-    assert listed
-    assert [p for mid in listed for p in refused(ROOT, mid)] == []
-    # the list is that tree's own: a copy of the modules without it gets no exception
-    shutil.copytree(ROOT / "modules" / listed[0], tmp_path / "modules" / listed[0])
-    assert refused(tmp_path, listed[0])
+    mod_dir = _listed_tree(tmp_path / "tree")
+    assert _refused(mod_dir, (tmp_path / "tree" / "modules",)) == []
+    # the list is that tree's own: a copy of the module without it gets no exception
+    bare = tmp_path / "bare" / "modules" / "agent-ops"
+    shutil.copytree(mod_dir, bare)
+    assert _refused(bare, (tmp_path / "bare" / "modules",))
 
 
 def test_every_entry_of_the_allow_file_is_still_needed_and_has_a_reason():
