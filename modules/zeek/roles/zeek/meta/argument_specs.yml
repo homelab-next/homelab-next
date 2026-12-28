@@ -39,7 +39,7 @@ argument_specs:
       zeek_base_image: &id003
         type: str
         description: The official image, repository:tag@sha256:digest.
-        default: docker.io/zeek/zeek:8.0.8@sha256:cc06c95fa3214786f576aff720e91455160864fbc4ad855a348fa831c63f1653
+        default: docker.io/zeek/zeek:8.0.12@sha256:5eb423520d93734dcac6a05ac9a81069e020a2badabe40a8c98739420af37eb2
       zeek_script_packages: &id004
         type: list
         description: Packages built into the local image, [{name, version}], each pinned to a full 40-hex commit.
