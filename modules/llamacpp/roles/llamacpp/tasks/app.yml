@@ -43,14 +43,12 @@
       compose_app_export_dir: "{{ llamacpp_data_root }}/export"
       compose_app_owner: "{{ llamacpp_owner }}"
       compose_app_group: "{{ llamacpp_gid }}"
-      compose_app_bind_extra:
-        - path: "{{ llamacpp_model_dir }}"
-          reason: the model store's directory of the one GGUF entry served, mounted read-only
+      compose_app_bind_extra: "{{ llamacpp_model_bind_extra + llamacpp_adapter_bind_extra }}"
       compose_app_spec:
         services:
           llamacpp: >-
             {{ llamacpp_service_base | combine(llamacpp_program_extra) | combine(llamacpp_gpu_extra)
-               | combine({'group_add': llamacpp_groups}) }}
+               | combine({'group_add': llamacpp_groups}) | combine(llamacpp_adapter_extra) }}
   vars:
     llamacpp_models_gid_value: "{{ llamacpp_models_gid if llamacpp_models_gid | string != '' else (llamacpp_model_dir_stat.stat.gid | default('')) }}"
     llamacpp_render_gid_value: "{{ llamacpp_render_gid if llamacpp_render_gid | string != '' else (llamacpp_render_stat.stat.gid | default('')) }}"

@@ -6,7 +6,7 @@
 #   purpose: Refuse to start the inference server unless the GPU's power cap is at or under the limit and the weights are the pinned bytes.
 #   owner: platform
 #   trigger: [role:llamacpp]
-#   inputs: the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory
+#   inputs: the backend, the power limit in watts, the GPU (a DRM render node, or NVIDIA card indices or all), the model store's listing, the pinned digest and the model directory, and when the role has adapters an --adapter PATH=sha256:HEX per entry (checked the same way as the model bytes)
 #   outputs: one line on stdout per check that passed; the refusal on stderr
 #   installs_to: /usr/local/libexec/homelabnext/hnx-llamacpp-precheck
 #   exit:
@@ -39,9 +39,9 @@
 #     directory: a file or a directory on its path that links out of it refuses.
 #  The limit is the operator's 200 W rule at most: --max-watts above it is a usage error.
 set -eu
-usage() { echo "usage: hnx-llamacpp-precheck --backend B --max-watts N [--render-node NODE] [--gpu-index N] [--attrs A,B] [--sysfs-root DIR] [--proc-root DIR] [--dev-root DIR] [--cdi-spec FILE] [--model-file NAME --listing F --digest sha256:HEX --model-dir D | --power-only]" >&2; exit 2; }
+usage() { echo "usage: hnx-llamacpp-precheck --backend B --max-watts N [--render-node NODE] [--gpu-index N] [--attrs A,B] [--sysfs-root DIR] [--proc-root DIR] [--dev-root DIR] [--cdi-spec FILE] [--model-file NAME --listing F --digest sha256:HEX --model-dir D [--adapter PATH=sha256:HEX ...] | --power-only]" >&2; exit 2; }
 cdispec=""
-backend="" max="" mfile="" node="" idx=0 sysfs=/sys proc=/proc devroot=/dev listing="" digest="" dir="" power_only=0 attrs=""
+backend="" max="" mfile="" node="" idx=0 sysfs=/sys proc=/proc devroot=/dev listing="" digest="" dir="" power_only=0 attrs="" adapters=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --backend) [ "$#" -ge 2 ] || usage; backend=$2; shift 2 ;;
@@ -57,6 +57,10 @@ while [ "$#" -gt 0 ]; do
     --listing) [ "$#" -ge 2 ] || usage; listing=$2; shift 2 ;;
     --digest) [ "$#" -ge 2 ] || usage; digest=$2; shift 2 ;;
     --model-dir) [ "$#" -ge 2 ] || usage; dir=$2; shift 2 ;;
+    # A LoRA adapter in llamacpp_adapters (ADR-0055 decision 10): one PATH=sha256:HEX argument per
+    # entry. The role renders --adapter per adapter and this script checks each file's bytes against
+    # its digest before llama-server starts, as hnx-model-verify does for the base model.
+    --adapter) [ "$#" -ge 2 ] || usage; adapters="$adapters $2"; shift 2 ;;
     --power-only) power_only=1; shift ;;
     *) usage ;;
   esac
@@ -184,3 +188,16 @@ outside=$(awk 'length($1) == 64 { p = substr($0, 67); if (substr(p, 1, 1) == "*"
 [ -z "$outside" ] || refuse "$(printf '%s\n' "$outside" | head -n 1) resolves outside $dir"
 sha256sum --check --strict --quiet "$listing" >&2 || refuse "$dir does not match $listing"
 echo "hnx-llamacpp-precheck: the weights in $dir are the pinned bytes"
+# Every LoRA adapter the role declared: sha256 of PATH must equal the sha256:HEX digest given beside
+# it, before llama-server opens it. --adapter PATH=sha256:HEX, repeated.
+for a in $adapters; do
+  case "$a" in *=sha256:*) ;; *) refuse "--adapter '$a' is not PATH=sha256:HEX" ;; esac
+  apath=${a%=sha256:*}
+  awant=sha256:${a#*=sha256:}
+  case "$awant" in sha256:*[!0-9a-f]*|sha256:) refuse "--adapter '$a' has no sha256:HEX digest" ;; esac
+  [ "${#awant}" -eq 71 ] || refuse "--adapter '$a' has a sha256 that is not 64 hex characters"
+  [ -f "$apath" ] || refuse "adapter $apath is missing"
+  have=$(sha256sum < "$apath" | cut -d ' ' -f 1)
+  [ "sha256:$have" = "$awant" ] || refuse "adapter $apath is sha256:$have, the module pins $awant"
+  echo "hnx-llamacpp-precheck: adapter $apath matches $awant"
+done

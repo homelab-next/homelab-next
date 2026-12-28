@@ -44,6 +44,75 @@ llamacpp_digest_pattern: '^sha256:[0-9a-f]{64}\Z'
 llamacpp_ref_pattern: '^[^@:]+(/[^@:]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}\Z'
 llamacpp_model_dir: "{{ llamacpp_store_root }}/gguf/{{ llamacpp_model_repo }}"
 llamacpp_listing: "{{ llamacpp_store_root }}/manifests/listings/{{ llamacpp_model_store_id }}.sha256"
+# The one GGUF entry the role serves (the base model): one read-only bind of its directory.
+llamacpp_model_bind_extra:
+  - path: "{{ llamacpp_model_dir }}"
+    reason: the model store's directory of the one GGUF entry served, mounted read-only
+# When llamacpp_adapters is non-empty, the service's volumes grow by one read-only mount per unique
+# adapter store id (compose_app_bind_extra also carries those paths); when empty, combine is a no-op
+# and the rendered service is byte for byte as before. The two base entries (the model dir and the
+# cache) are the ones llamacpp_service_base.volumes lists in its dash form, so the taint scanner can
+# still resolve each volume string on its own.
+llamacpp_adapter_extra: >-
+  {{ {'volumes': [llamacpp_model_dir ~ ':' ~ llamacpp_container_models_dir ~ ':ro',
+                  llamacpp_data_root ~ '/cache:' ~ llamacpp_container_cache_dir] + llamacpp_adapter_volumes}
+     if llamacpp_adapters | length > 0 else {} }}
+# Where the container sees the LoRA adapter files when llamacpp_adapters is non-empty: the store's
+# gguf root is bind-mounted read-only at this path, and every adapter's container path is
+# <this root>/<store_id>/<file>. The --lora-scaled flag joins "<path>:<scale>" items with commas.
+llamacpp_adapter_container_root: /adapters
+# container paths of every adapter, same order as llamacpp_adapters. --lora-scaled takes
+# <path>:<scale>; the path carries the stable store_id so a caller can read /lora-adapters and
+# tell entries apart by their last two segments. (Under the mount root, the host directory is
+# gguf/<repo>, not /<store_id>.)
+llamacpp_adapter_container_paths: >-
+  {%- set out = [] -%}
+  {%- for a in llamacpp_adapters -%}
+  {%- set _ = out.append(llamacpp_adapter_container_root ~ '/' ~ a.store_id ~ '/' ~ a.file) -%}
+  {%- endfor -%}
+  {{ out }}
+# `<path>:0` for every adapter, joined with commas on one --lora-scaled flag. MEASURED on
+# server-b13235 (2026-12-28, modules/llamacpp/tools/lora-proof.py): `--lora <paths>
+# --lora-init-without-apply` leaves every adapter at scale 1.0 for a request that names no
+# `lora` field, which would let the base model answer as if every adapter were on. The
+# `--lora-scaled <path>:0` form loads each adapter at scale 0 instead; a request that opts in
+# with `lora: [{id, scale}]` then turns an adapter on by id.
+llamacpp_adapter_scaled_specs: >-
+  {%- set out = [] -%}
+  {%- for p in llamacpp_adapter_container_paths -%}
+  {%- set _ = out.append(p ~ ':0') -%}
+  {%- endfor -%}
+  {{ out }}
+# host paths of every adapter, same order as llamacpp_adapters. model_store lays an entry out under
+# gguf/<source.repo> (homelabnext/models/store.py:139), not gguf/<store_id>, so the host path reads from repo.
+llamacpp_adapter_host_paths: >-
+  {%- set out = [] -%}
+  {%- for a in llamacpp_adapters -%}
+  {%- set _ = out.append(llamacpp_store_root ~ '/gguf/' ~ a.repo ~ '/' ~ a.file) -%}
+  {%- endfor -%}
+  {{ out }}
+# unique store ids among the adapters: the container gets one read-only bind mount per store id, at
+# /adapters/<store_id>, so a model-store entry the role does not need is not in the container.
+# validate enforces one repo per store_id, so each unique id has a well-defined repo.
+llamacpp_adapter_store_ids: "{{ llamacpp_adapters | map(attribute='store_id') | unique | list }}"
+# compose volumes for every unique adapter store id, same order as llamacpp_adapter_store_ids. The
+# HOST side is gguf/<repo> (the store's layout); the CONTAINER side is /adapters/<store_id>.
+llamacpp_adapter_volumes: >-
+  {%- set out = [] -%}
+  {%- for s in llamacpp_adapter_store_ids -%}
+  {%- set r = (llamacpp_adapters | selectattr('store_id', 'equalto', s) | first).repo -%}
+  {%- set _ = out.append(llamacpp_store_root ~ '/gguf/' ~ r ~ ':' ~ llamacpp_adapter_container_root ~ '/' ~ s ~ ':ro') -%}
+  {%- endfor -%}
+  {{ out }}
+# compose_app bind-extra entries (external paths the module shows it mounts): one per adapter store
+# id, with the host path matching the volumes' left side (gguf/<repo>).
+llamacpp_adapter_bind_extra: >-
+  {%- set out = [] -%}
+  {%- for s in llamacpp_adapter_store_ids -%}
+  {%- set r = (llamacpp_adapters | selectattr('store_id', 'equalto', s) | first).repo -%}
+  {%- set _ = out.append({'path': llamacpp_store_root ~ '/gguf/' ~ r, 'reason': 'the model store entry that holds a LoRA adapter (llamacpp_adapters), mounted read-only'}) -%}
+  {%- endfor -%}
+  {{ out }}
 llamacpp_gpu_layers: "{{ (llamacpp_n_gpu_layers | string) if llamacpp_backend in llamacpp_gpu_backends else '0' }}"
 # The model file: a relative path inside the store entry (the store's own file-path grammar, at
 # most four directories deep), never absolute, never a "." or ".." segment (each segment starts
@@ -147,7 +216,8 @@ llamacpp_command: >-
      + (['--rope-scale', llamacpp_extra_args.rope_scale | string] if llamacpp_extra_args.rope_scale is defined else [])
      + (['--yarn-orig-ctx', llamacpp_extra_args.yarn_orig_ctx | string] if llamacpp_extra_args.yarn_orig_ctx is defined else [])
      + (['--spec-type', 'draft-mtp'] if llamacpp_extra_args.spec_type | default('none') == 'draft-mtp' else [])
-     + (['--spec-draft-n-max', llamacpp_extra_args.spec_draft_n_max | string] if llamacpp_extra_args.spec_draft_n_max is defined else []) }}
+     + (['--spec-draft-n-max', llamacpp_extra_args.spec_draft_n_max | string] if llamacpp_extra_args.spec_draft_n_max is defined else [])
+     + (['--lora-scaled', llamacpp_adapter_scaled_specs | join(',')] if llamacpp_adapters | length > 0 else []) }}
 # The second program's arguments (the image's entrypoint is its Python server). --media-root is an
 # empty, read-only folder of the image, so no picture or video path in a request can be read.
 llamacpp_sensenova_command: >-
@@ -186,7 +256,15 @@ llamacpp_precheck_power: >-
      + (['--gpu-index', llamacpp_cuda_gpus, '--proc-root', llamacpp_proc_root, '--dev-root', llamacpp_dev_root, '--cdi-spec', llamacpp_cdi_spec]
         if llamacpp_backend == 'cuda' else []) }}
 llamacpp_precheck_full: >-
-  {{ llamacpp_precheck_power + ['--model-file', llamacpp_model_file, '--listing', llamacpp_listing, '--digest', llamacpp_model_digest, '--model-dir', llamacpp_model_dir] }}
+  {{ llamacpp_precheck_power + ['--model-file', llamacpp_model_file, '--listing', llamacpp_listing, '--digest', llamacpp_model_digest, '--model-dir', llamacpp_model_dir] + llamacpp_precheck_adapters }}
+# One --adapter PATH=sha256:HEX per entry in llamacpp_adapters (empty when the list is empty, so
+# the ExecStartPre line is byte for byte as before). Same order as llamacpp_adapters.
+llamacpp_precheck_adapters: >-
+  {%- set out = [] -%}
+  {%- for a in llamacpp_adapters -%}
+  {%- set _ = out.extend(['--adapter', llamacpp_store_root ~ '/gguf/' ~ a.repo ~ '/' ~ a.file ~ '=' ~ a.digest]) -%}
+  {%- endfor -%}
+  {{ out }}
 # Where the render node and the hwmon power files are read: the guest's own /dev and /sys. Test seams
 # only: a role var, so no inventory or group variable can point the power check at another tree
 # (only an extra variable, which a test passes).

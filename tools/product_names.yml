@@ -142,6 +142,8 @@ allow:
     reason: "the regression tests of the two ACME renewal scripts' install under their unit's capability set (modules/caddy's and role openbao's), named for the two products whose templates they render"
   - path: "tests/roles/test_caddy_role.py"
     reason: "the tests of the caddy module's roles (modules/caddy/roles/caddy and caddy_auth_proxy), named for the module id as a module role must be (role:<module id>)"
+  - path: "tests/modules/test_llamacpp_lora_proof.py"
+    reason: "the unit tests of the llamacpp provider module's own LoRA proof script (modules/llamacpp/tools/lora-proof.py), which is loaded by its path; the provider module's tests are named for the provider"
   - path: "homelabnext/conform/adapters/caddy.py"
     reason: "the edge provider module's conformance adapter (modules/caddy's provides.slots.edge.adapter), a shared adapter as the module rules require, named for its module like the ntfy one; it drives the product's own binary"
   - path: "homelabnext/generators/realm_format.py"

@@ -28,6 +28,30 @@
   register: llamacpp_weights
   failed_when: not (llamacpp_weights.stat.exists and llamacpp_weights.stat.isreg)
 
+# Every adapter the site lists must be on disk before the unit is written: an adapter named in the
+# command line that is not in the store would take the base server down at restart (llama-server
+# refuses to start when --lora-scaled names a path it cannot open). The precheck would catch it at every
+# start, but by then the unit has been replaced. Follow=false here too, same as the weights check.
+- name: Refuse when an adapter's directory is not a real directory (not a link out of the store)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop: "{{ llamacpp_adapter_host_paths | map('dirname') | unique | list }}"
+  register: llamacpp_adapter_dirs
+  failed_when: not (llamacpp_adapter_dirs.stat.exists and llamacpp_adapter_dirs.stat.isdir)
+  when: llamacpp_adapters | length > 0
+
+- name: Refuse when an adapter file listed in llamacpp_adapters is not in the store (run model_store first)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+    get_checksum: false
+  loop: "{{ llamacpp_adapter_host_paths }}"
+  register: llamacpp_adapter_files
+  failed_when: not (llamacpp_adapter_files.stat.exists and llamacpp_adapter_files.stat.isreg)
+  when: llamacpp_adapters | length > 0
+
 - name: Create the directory of the pre-start check
   ansible.builtin.file:
     path: "{{ llamacpp_precheck_bin | dirname }}"
