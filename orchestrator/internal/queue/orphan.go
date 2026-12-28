@@ -172,7 +172,11 @@ func (sch *Scheduler) emitTerminal(runID string) {
 	e := sch.execs[runID]
 	sch.mu.Unlock()
 	byStop := j.State == store.StateCancelled && e != nil && e.byStop.Load()
-	sch.counters.record(j.AgentKey, j.State, j.Attempts, byStop)
+	agent := j.AgentKey
+	if j.Purpose != "" {
+		agent = "" // how a memory pass ended is nothing about the agent's own runs
+	}
+	sch.counters.record(agent, j.State, j.Attempts, byStop)
 }
 
 // emitDeferredFinished emits runID's deferred finished record, if one is pending.

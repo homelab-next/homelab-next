@@ -51,6 +51,8 @@ type JobSummary struct {
 	ProfileFileRevision string `json:"profile_file_revision,omitempty"`
 	// ProfileRevisionDrift: a retry that ran another profile revision than its parent.
 	ProfileRevisionDrift bool `json:"profile_revision_drift,omitempty"`
+	// Purpose is "consolidate" for a memory pass, whose state is no state of the agent's own runs.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // ListJobsResponse is GET /jobs's body. NextBeforeSeq is set when the page is full: pass it as
@@ -132,6 +134,7 @@ func handleListJobs(s *store.Store, loaded func(string) (string, string)) http.H
 				RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 				FailureClass: j.FailureReason(), ProfileRevisionDrift: j.ProfileRevisionDrift(),
 				TraceID: j.TraceID, APICalls: j.APICalls, ToolCalls: j.ToolCalls, ToolCallsRefused: j.ToolCallsRefused, Recall: j.Recall,
+				Purpose: j.Purpose,
 			})
 			if loaded != nil && j.ProfileRevision != "" {
 				if rev, file := loaded(j.AgentKey); rev == j.ProfileRevision {

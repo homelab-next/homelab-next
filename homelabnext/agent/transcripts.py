@@ -9,9 +9,11 @@ detail records.  It is read from three places:
 * a directory with ``<run_id>/pack.json`` and ``<run_id>/report.json``;
 * the activity store (read only), joined on the job row's session id.
 
-A session is bound when the first record stored of it came from the profile's own run spool.  Any
-other session is refused; in a bound one, a record stored under another source is dropped and
-counted.  The ``approval`` payload is dropped here, so nothing later can show it.
+A session is bound when the first record stored of it came from the profile's own source.  In a
+bound one, a record stored under another source is dropped and counted.  A run of any other
+session, or of no session, is shown with no step records and is marked ``unbound``: no record of
+it is read, and like any transcript without records it can never confirm.  The ``approval``
+payload is dropped here, so nothing later can show it.
 
 Every run that is not made a transcript is counted under one reason of :data:`REASONS`, except
 that a run which is not ready yet (:data:`UNREADY`) and ended less than :data:`READY_WAIT` ago
@@ -23,19 +25,20 @@ of one instant a microsecond apart), so the cursor, a time, can stand between an
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import stat
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from homelabnext._sqlite import DatabaseError, transaction
+from homelabnext._sqlite import ChangedWhileRead, DatabaseError, read_wal, transaction
 
 from .. import tlp
 from .deny import DenySet
@@ -51,6 +54,8 @@ from .pack import (
 
 #: the job states that end a run
 FINISHED = ("done", "failed", "cancelled", "budget_killed")
+#: how often a read of the activity store starts over when the store changes under it
+READ_TRIES = 3
 #: the most finished runs of one agent read from the job rows after the cursor
 MAX_ROWS = 100_000
 #: the most bytes of one pack or report file
@@ -58,7 +63,6 @@ MAX_FILE = 4 * 1024 * 1024
 #: why a finished run is not a transcript
 REASONS = (
     "shadow",
-    "no-session",
     "session-shared",
     "no-pack",
     "no-outcome",
@@ -71,7 +75,8 @@ REASONS = (
     "over-ceiling",
     "too-many-sources",
 )
-#: the reasons that may pass: the run's files or records have not arrived
+#: the reasons that may pass: the run's files or records have not arrived (a run whose session
+#: has no record yet is waited for, then shown ``unbound``)
 UNREADY = ("no-pack", "no-outcome", "session-not-bound")
 #: how long a run is waited for, and every run after it with it
 READY_WAIT = timedelta(hours=24)
@@ -109,6 +114,7 @@ class Transcript:
     rendered: tuple[str, ...]  # what the run's pack rendered
     memory: tuple[str, ...]  # the memory revisions its pack showed
     pairs: tuple[tuple[str, ...], ...]
+    unbound: bool = False  # shown without its step records
 
     @property
     def digest(self) -> str:
@@ -122,6 +128,7 @@ class Dropped:
     runs: Counter = field(default_factory=Counter)
     foreign_rows: int = 0
     waiting: str | None = None  # why the read ended at a run that is waited for
+    source_absent: bool = False  # the store has records, and none from the profile's source
 
 
 def stamp(text: str) -> str:
@@ -161,6 +168,19 @@ def read_jobs(db: str | Path, agent_key: str, after: str | None) -> list[Run]:
         raise AgentError(f"cannot read the job rows: {type(exc).__name__}") from None
     if len(got) > MAX_ROWS:  # an unordered part of them would skip runs for good
         raise AgentError(f"more than {MAX_ROWS} finished runs of {agent_key} to read")
+    return _ordered(got, shared, after)
+
+
+def given_runs(rows: Iterable[Mapping[str, Any]], after: str | None) -> list[Run]:
+    """What :func:`read_jobs` gives, of job rows handed over instead of read (a pass's request).
+    A session is shared here when two of these rows name it: no other row is known."""
+    got = [(r["run_id"], r["session_id"], r["state"], r["shadow"], r["finished_at"]) for r in rows]
+    named = Counter(r[1] for r in got if r[1])
+    return _ordered(got, {s for s, n in named.items() if n > 1}, after)
+
+
+def _ordered(got: list[Any], shared: set[str], after: str | None) -> list[Run]:
+    """Rows as :class:`Run`, oldest first, each with a time of its own, after ``after``."""
     out, last = [], ""
     for at, row in sorted(((stamp(r[4]), r) for r in got), key=lambda x: (x[0], x[1][0])):
         if at <= last:
@@ -196,9 +216,9 @@ def _document(directory: str | Path, run_id: str, name: str) -> dict[str, Any] |
 
 def _records(
     con: Any, session_id: str, via: str, since: float
-) -> tuple[list[dict[str, Any]], int] | None:
+) -> tuple[list[dict[str, Any]], int] | Literal[False] | None:
     """The detail records of a session bound to ``via`` and how many foreign rows were left
-    out; None when the session is not ``via``'s."""
+    out; None when nothing is stored of the session (yet), False when it is another source's."""
     union = (
         "SELECT event_id, via, received FROM summary WHERE session_id = ?"
         " UNION ALL SELECT event_id, via, received FROM detail WHERE session_id = ?"
@@ -207,8 +227,10 @@ def _records(
         f"SELECT via FROM ({union}) ORDER BY received, via = ? LIMIT 1",
         (session_id, session_id, via),
     ).fetchone()
-    if first is None or first[0] != via:
+    if first is None:
         return None
+    if first[0] != via:
+        return False
     foreign = con.execute(
         f"SELECT COUNT(DISTINCT event_id) FROM ({union}) WHERE via != ?",
         (session_id, session_id, via),
@@ -248,34 +270,60 @@ def read_runs(
     owner: str,
     runs_dir: str | Path,
     activity: str | Path,
-    via: str,
+    via: str | None,
     since: float,
     ceiling: tlp.Label,
     deny: DenySet,
     now: datetime,
-    dropped: Dropped,
-) -> Iterator[Transcript]:
-    """Yield a :class:`Transcript` for each of ``runs`` (in their order) that may be one, counting
-    the others in ``dropped``.  ``since`` is the retention cutoff (epoch seconds): no record past
-    it is read, whether or not the store has purged it.  The read ends at a run waited for
-    (``dropped.waiting``)."""
+    full: Callable[[list[Transcript], Transcript], bool] = lambda _taken, _next: False,
+) -> tuple[list[Transcript], Dropped]:
+    """A :class:`Transcript` for each of ``runs`` (in their order) that may be one, and what was
+    left out.  ``since`` is the retention cutoff (epoch seconds): no record past it is read,
+    whether or not the store has purged it.  The read ends at a run waited for
+    (``Dropped.waiting``), or before the transcript ``full`` says no longer fits.  The store is
+    another user's: it is read without a file being made, all of it again when it changed
+    meanwhile.  ``via`` None: the profile has no source of its own, so the store is not opened and
+    every run is ``unbound``."""
     young, unreported = (
         (now - wait).astimezone(UTC).strftime(_STAMP_FORMAT) for wait in (READY_WAIT, REPORT_WAIT)
     )
-    try:
-        with transaction(activity, query_only=True) as con:
-            for run in runs:
-                got = _one(run, owner, runs_dir, con, via, since, ceiling, deny, dropped)
-                since_when = unreported if got == "no-outcome" else young
-                if got in UNREADY and run.finished_at > since_when:
-                    dropped.waiting = got
-                    return
-                if isinstance(got, str):
-                    dropped.runs[got] += 1
-                else:
-                    yield got
-    except (DatabaseError, OSError) as exc:
-        raise AgentError(f"cannot read the activity store: {type(exc).__name__}") from None
+    runs = list(runs)
+    for _ in range(READ_TRIES):
+        taken: list[Transcript] = []
+        dropped = Dropped()
+        try:
+            with contextlib.nullcontext() if via is None else read_wal(activity) as con:
+                dropped.source_absent = via is not None and _absent(con, via)
+                for run in runs:
+                    got = _one(run, owner, runs_dir, con, via, since, ceiling, deny, dropped, young)
+                    since_when = unreported if got == "no-outcome" else young
+                    if got in UNREADY and run.finished_at > since_when:
+                        dropped.waiting = got
+                        break
+                    if isinstance(got, str):
+                        dropped.runs[got] += 1
+                    elif full(taken, got):
+                        break
+                    else:
+                        taken.append(got)
+        except ChangedWhileRead:
+            continue
+        except (DatabaseError, OSError) as exc:
+            raise AgentError(f"cannot read the activity store: {type(exc).__name__}") from None
+        return taken, dropped
+    raise AgentError(f"the activity store changed while it was read, {READ_TRIES} times over")
+
+
+def _absent(con: Any, via: str) -> bool:
+    """True when the store has records and none of them came from ``via``."""
+
+    def any_of(where: str, *args: str) -> bool:
+        return any(
+            con.execute(f"SELECT 1 FROM {table}{where} LIMIT 1", args).fetchone()
+            for table in ("summary", "detail")
+        )
+
+    return any_of("") and not any_of(" WHERE via = ?", via)
 
 
 def _one(
@@ -283,16 +331,15 @@ def _one(
     owner: str,
     runs_dir: str | Path,
     con: Any,
-    via: str,
+    via: str | None,
     since: float,
     ceiling: tlp.Label,
     deny: DenySet,
     dropped: Dropped,
+    young: str,
 ) -> Transcript | str:
     if run.shadow:
         return "shadow"
-    if not run.session_id:
-        return "no-session"
     if run.shared:  # its records cannot be told from the other run's, a denied one's included
         return "session-shared"
     pack = _document(runs_dir, run.run_id, "pack")
@@ -326,15 +373,16 @@ def _one(
     # checked before anything of the run is read further
     if deny.reaches([*names, *shown]):
         return "denied"
-    found = _records(con, run.session_id, via, since)
-    if found is None:
+    # no session, or no source of the profile's: no record can ever be the run's
+    found = _records(con, run.session_id, via, since) if via and run.session_id else False
+    if found is None and run.finished_at > young:  # its records may still arrive
         return "session-not-bound"
-    records, foreign = found
+    records, foreign = found or ([], 0)
     dropped.foreign_rows += foreign
     kept = [_kept(r) for r in records]
     content = json.dumps(
         {"run_id": run.run_id, "finished_at": run.finished_at, "state": run.state,
-         "report": report, "records": kept},
+         "report": report, "records": kept, **({} if found else {"unbound": True})},
         sort_keys=True, ensure_ascii=False, separators=(",", ":"),
     )  # fmt: skip
     uid = _uid(run.finished_at, f"{owner}\0{run.run_id}\0{sha256_text(content)}")
@@ -352,4 +400,5 @@ def _one(
         rendered=tuple(sorted(names)),
         memory=tuple(shown),
         pairs=pairs,
+        unbound=not found,
     )

@@ -77,6 +77,9 @@ type Session struct {
 	// Budgets are the run's budgets, as data (ADR-0047 decision 6): the gateway and the broker
 	// enforce them, and the session reports a refusal (BudgetExhausted). Zero is no budget.
 	Budgets Budgets
+	// Purpose marks a memory pass (ADR-0050): a runner refuses one with a toolset or a server.
+	// It is never part of a session's spec.
+	Purpose string
 }
 
 // The contract's credential names (ADR-0051 decision 8): the files a session finds under its

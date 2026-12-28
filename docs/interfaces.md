@@ -545,7 +545,7 @@ change until its ADR is accepted):
 | `events/agent.honeytoken.seen` | 1.1 | `schemas/events/agent.honeytoken.seen.schema.json` | stable |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
 | `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
-| `events/agent.job.finished` | 1.4 | `schemas/events/agent.job.finished.schema.json` | stable |
+| `events/agent.job.finished` | 1.5 | `schemas/events/agent.job.finished.schema.json` | stable |
 | `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
 | `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
 | `events/agent.memory.consolidated` | 1.0 | `schemas/events/agent.memory.consolidated.schema.json` | draft |
@@ -637,7 +637,7 @@ change until its ADR is accepted):
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
-| `status/orchestration_export` | 1.4 | `schemas/status/orchestration_export.schema.json` | stable |
+| `status/orchestration_export` | 1.5 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
 | `status/views` | 1.29 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |

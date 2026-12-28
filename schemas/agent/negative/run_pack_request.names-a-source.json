@@ -1,0 +1,35 @@
+{
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "agent_key": "reader",
+  "lane": "real",
+  "trace_id": "fedcba9876543210fedcba9876543210",
+  "grants": {
+    "toolsets": [
+      "lake"
+    ],
+    "servers": [
+      {
+        "id": "lake",
+        "kind": "lake"
+      }
+    ]
+  },
+  "purpose": "consolidate",
+  "runs": [
+    {
+      "run_id": "00112233445566778899aabbccddeeff",
+      "session_id": "session-1",
+      "state": "done",
+      "shadow": false,
+      "finished_at": "2026-01-15T10:00:00Z"
+    },
+    {
+      "run_id": "ffeeddccbbaa99887766554433221100",
+      "session_id": "",
+      "state": "budget_killed",
+      "shadow": true,
+      "finished_at": "2026-01-15T11:00:00.5Z"
+    }
+  ],
+  "via": "spool:/srv/spool"
+}

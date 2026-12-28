@@ -391,6 +391,10 @@ argument_specs:
         elements: str
         description: 'The pack helper: an absolute program and the arguments of `hnx agent run pack` (without --records and the request).'
         default: []
+      orchestration_run_pack_sources:
+        type: dict
+        description: 'A memory pass: each profile id and the activity source that is its own, written as /etc/hnx-run-pack/sources.json (root, 0644), which the pack command''s --sources names; an empty or null source says the profile has none here (reports and packs only). Empty: no file.'
+        default: {}
       orchestration_run_pack_report_command:
         type: list
         elements: str

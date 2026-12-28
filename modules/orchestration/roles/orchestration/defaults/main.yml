@@ -247,6 +247,11 @@ orchestration_memory_index_uid: 0
 orchestration_run_pack_records_dir: ""
 orchestration_run_pack_command: []
 orchestration_run_pack_user: ""
+# a memory pass: which activity source is each profile's own (profile id: source name, as the activity store records it). The role writes it
+# root:root 0644 as /etc/hnx-run-pack/sources.json; the pack command then names that path with `--sources`, and `--agents PATH` too.
+# Empty: no file, no `--sources`, and no profile gets a pass. A profile whose source is empty or null has none of its own here: its pass
+# is shown reports and packs only, never step records, and can confirm nothing. A profile that is not listed gets no pass.
+orchestration_run_pack_sources: {}
 # the owner of the records directory: the helper's user
 orchestration_run_pack_records_owner: "{{ orchestration_run_pack_user }}"
 # the report helper (`hnx agent run report` with the files it reads; --records, --keep-days and the run's own inputs are added). It

@@ -15,6 +15,7 @@ it open): then both files are there already and none is made."""
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,6 +23,9 @@ from pathlib import Path
 #: the journal modes a writer may set
 JOURNAL_MODES = ("WAL", "DELETE")
 _HEADER = b"SQLite format 3\x00"
+#: longer than the step of a file's times (a kernel tick): a file unchanged this long gets new
+#: ones from its next write, so that write is seen
+_SETTLE_S = 0.02
 
 
 def is_wal(path: str | Path) -> bool:
@@ -32,6 +36,77 @@ def is_wal(path: str | Path) -> bool:
 
 
 DatabaseError = sqlite3.DatabaseError
+
+
+class ChangedWhileRead(sqlite3.OperationalError):
+    """The database changed under a reader that took no lock: what it read may be torn."""
+
+
+def _file_state(path: Path) -> tuple[int, int, int, int]:
+    st = path.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _open_wal(path: Path) -> tuple[sqlite3.Connection, tuple[int, int, int, int] | None]:
+    """A read-only connection to ``path`` as its ``-wal`` says it can be read now, and, for one
+    that takes no lock, the file's state before the open."""
+    unlocked = None
+    if not Path(f"{path}-wal").exists():
+        unlocked, how = _file_state(path), "mode=ro&immutable=1"
+        time.sleep(_SETTLE_S)
+        if _file_state(path) != unlocked:
+            raise ChangedWhileRead(f"{path} is being written")
+    elif Path(f"{path}-shm").exists():
+        how = "mode=ro"
+    else:
+        time.sleep(_SETTLE_S)  # a writer that opens or closes shows this for a moment
+        raise ChangedWhileRead(f"{path} has a -wal and no -shm: reading it would make one")
+    db = sqlite3.connect(f"{path.as_uri()}?{how}", uri=True, timeout=10)
+    try:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()  # fails here, not later
+    except BaseException:
+        db.close()
+        raise
+    return db, unlocked
+
+
+@contextmanager
+def read_wal(path: str | Path) -> Iterator[sqlite3.Connection]:
+    """A connection that reads a WAL database of another user and never makes a file: ``-wal`` or
+    ``-shm`` made by a reader would belong to it, and the owner could not open its database again.
+    With the ``-wal`` there the database is read with ``mode=ro``, what is still in the ``-wal``
+    included.  Without it no writer has anything outside the file, which is read ``immutable``, so
+    without a lock: :class:`ChangedWhileRead` is raised afterwards when the file changed or a
+    ``-wal`` appeared, and the caller reads again.
+
+    That unlocked read costs a wait of 20 ms before it starts.  The file must show the same times
+    before and after the wait: they step only once a kernel tick, so a write in the same tick as
+    the one before it would otherwise leave them as they were and go unseen.
+
+    A caller must have no write access to the directory: a writer that closes between the look at
+    its files and the ``mode=ro`` open leaves a moment in which SQLite would make them."""
+    real = Path(path).resolve()
+    try:
+        db, unlocked = _open_wal(real)
+    except DatabaseError:  # a writer may have come or gone: look again, once
+        db, unlocked = _open_wal(real)
+
+    def unchanged() -> None:
+        if unlocked is None:
+            return
+        if Path(f"{real}-wal").exists() or _file_state(real) != unlocked:
+            raise ChangedWhileRead(f"{real} changed while it was read")
+
+    try:
+        try:
+            yield db
+        except Exception:
+            unchanged()  # a torn read can fail in any way
+            raise
+        unchanged()
+    finally:
+        db.close()
 
 
 def backup_database(source: str | Path, dest: str | Path, *, read_only: bool = False) -> None:

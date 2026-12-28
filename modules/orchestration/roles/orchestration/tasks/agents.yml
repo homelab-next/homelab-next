@@ -55,6 +55,37 @@
   ansible.builtin.include_tasks: memory_init.yml
   when: orchestration_run_pack_records_dir != '' and not ansible_check_mode
 
+# Which activity source is a profile's own, for a memory pass: fixed at deploy, root's, and read by
+# the helper, which refuses it when anyone else could have written it. It holds no secret, and the
+# helper's user is not in the controller's group, so it is not under the configuration directory.
+- name: Create the directory of the memory passes' sources file
+  ansible.builtin.file:
+    path: /etc/hnx-run-pack
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: orchestration_run_pack_sources | length > 0
+
+- name: Write the memory passes' sources file
+  ansible.builtin.copy:
+    # an empty name is written as null: the profile has no source of its own here
+    content: >-
+      {{ dict(orchestration_run_pack_sources.keys()
+              | zip(orchestration_run_pack_sources.values() | map('default', none, true))) | to_nice_json }}
+    dest: /etc/hnx-run-pack/sources.json
+    owner: root
+    group: root
+    mode: "0644"
+  when: orchestration_run_pack_sources | length > 0
+
+# Emptied again: the file goes, so no later command line finds an old one.
+- name: Remove the memory passes' sources file
+  ansible.builtin.file:
+    path: /etc/hnx-run-pack/sources.json
+    state: absent
+  when: orchestration_run_pack_sources | length == 0
+
 # The render reads the configuration the controller is about to check (controller.check.yaml) and
 # the profiles just installed. --check writes nothing and exits 1 when a file differs or is
 # missing, so a converged host is asked once and nothing is rewritten.

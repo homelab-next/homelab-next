@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runpack"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
@@ -61,6 +62,8 @@ type SubmitRequest struct {
 	// passthrough.
 	Input       json.RawMessage `json:"input,omitempty"`
 	RequestBody json.RawMessage `json:"request_body,omitempty"`
+	// Purpose makes the job a memory pass ("consolidate"): scope admin only.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // SubmitResponse is a submit's answer: 201 for a new job, 200 for a replay.
@@ -131,7 +134,9 @@ type JobResponse struct {
 	// What became of the run's report (ADR-0068 decision 8).
 	ReportState string `json:"report_state,omitempty"`
 	ReportClass string `json:"report_class,omitempty"`
-	Model       string `json:"model,omitempty"`
+	// Purpose is "consolidate" for a memory pass.
+	Purpose string `json:"purpose,omitempty"`
+	Model   string `json:"model,omitempty"`
 	// The retry lineage: the run this one retries, the run that retried it, and how many retries
 	// precede it (0: an original submit).
 	RetryOfRunID   string `json:"retry_of_run_id,omitempty"`
@@ -181,7 +186,7 @@ const maxProfileIDLen = 128
 var submitFields = map[string]bool{
 	"agent_key": true, "profile_id": true, "priority": true, "task_description": true, "idempotency_key": true,
 	"shadow": true, "retry_of_run_id": true, "reason": true, "input": true, "request_body": true,
-	"routine": true,
+	"routine": true, "purpose": true,
 }
 
 // errNotStrict is a body that is not exactly one JSON object of SubmitRequest's keys.
@@ -237,7 +242,14 @@ func validProfileID(id string) bool {
 	return true
 }
 
-func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.SubmitLimits, fleet Fleet) http.HandlerFunc {
+// mayStartPass: the request's token has scope admin and may name no actor, so names none. With authentication off no
+// request has a scope, so none may.
+func mayStartPass(ctx context.Context) bool {
+	p, ok := principalFrom(ctx)
+	return ok && p.admin && p.actor == "" && !p.mayName
+}
+
+func handleSubmit(s *store.Store, agentKnown, passReady func(string) bool, limits store.SubmitLimits, fleet Fleet) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if fleet != nil && fleet.State().Stopped {
 			refuseStopped(w)
@@ -259,6 +271,27 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			submitError(w, http.StatusBadRequest, SubmitError{Reason: "invalid_body",
 				Error: "the body must be one JSON object of the submit's keys, each spelled exactly and given once"})
 			return
+		}
+		// ADR-0050 decision 2: a pass is started by the platform only, never by an agent or for one
+		if req.Purpose != "" {
+			switch {
+			case !mayStartPass(r.Context()):
+				submitError(w, http.StatusForbidden, SubmitError{Reason: "purpose_forbidden",
+					Error: "purpose needs a token with scope admin, naming no actor"})
+				return
+			case req.Purpose != runpack.PurposeConsolidate:
+				submitError(w, http.StatusBadRequest, SubmitError{Reason: "unknown_purpose",
+					Error: "purpose is consolidate or absent"})
+				return
+			case req.Shadow:
+				submitError(w, http.StatusBadRequest, SubmitError{Reason: "shadow_with_purpose",
+					Error: "a memory pass writes memory, so it has no shadow run"})
+				return
+			case req.TaskDescription != "":
+				submitError(w, http.StatusBadRequest, SubmitError{Reason: "task_with_purpose",
+					Error: "a memory pass takes no task_description: its task is the pack's"})
+				return
+			}
 		}
 		if req.AgentKey == "" {
 			http.Error(w, "agent_key is required", http.StatusBadRequest)
@@ -314,12 +347,18 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			http.Error(w, "priority must be between 1 and 100", http.StatusBadRequest)
 			return
 		}
+		if req.Purpose != "" && req.RetryOfRunID == "" && (passReady == nil || !passReady(req.AgentKey)) {
+			submitError(w, http.StatusUnprocessableEntity, SubmitError{Reason: "pack_off",
+				Error: "the profile's runs get no run pack, so no memory pass of it can run"})
+			return
+		}
 		ctx := r.Context()
 		j := &store.Job{
 			RunID: newRunID(), AgentKey: req.AgentKey, ProfileID: req.ProfileID, Priority: req.Priority,
 			State: store.StateQueued, Shadow: req.Shadow, IdempotencyKey: req.IdempotencyKey,
 			CreatedAt: time.Now().UTC(), TaskDescription: req.TaskDescription,
 			SubmittedBy: CallerFrom(ctx), OnBehalfOf: actorFrom(ctx), RetryOfRunID: req.RetryOfRunID, Routine: req.Routine,
+			Purpose: req.Purpose,
 		}
 		create := func() {
 			if req.RetryOfRunID != "" {
@@ -327,6 +366,8 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 					MayAccess: func(submittedBy, onBehalfOf string) bool { return mayResubmit(ctx, submittedBy, onBehalfOf) },
 					Reason:    req.Reason,
 					Limits:    limits,
+
+					MayStartPass: mayStartPass(ctx),
 				})
 			} else {
 				err = s.CreateSubmit(j, limits)
@@ -350,6 +391,8 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 				status = http.StatusNotFound
 			case store.RefusalConflict:
 				status = http.StatusConflict
+			case store.RefusalForbidden:
+				status = http.StatusForbidden
 			}
 			submitError(w, status, SubmitError{Error: refusal.Detail, Reason: refusal.Reason,
 				RetryOfRunID: req.RetryOfRunID, RetriedByRunID: refusal.RetriedByRunID, FailureClass: refusal.FailureClass})
@@ -399,9 +442,9 @@ func answerReplay(w http.ResponseWriter, ctx context.Context, s *store.Store, re
 		http.Error(w, "duplicate idempotency key, and its job cannot be resolved", http.StatusConflict)
 		return
 	}
-	if existing.AgentKey != req.AgentKey || existing.RetryOfRunID != req.RetryOfRunID || (req.RetryOfRunID == "" && existing.Shadow != req.Shadow) {
+	if existing.AgentKey != req.AgentKey || existing.RetryOfRunID != req.RetryOfRunID || (existing.Purpose != req.Purpose && (req.RetryOfRunID == "" || req.Purpose != "")) || (req.RetryOfRunID == "" && existing.Shadow != req.Shadow) {
 		submitError(w, http.StatusUnprocessableEntity, SubmitError{Reason: "idempotency_key_mismatch", RetryOfRunID: req.RetryOfRunID,
-			Error: "the idempotency key was already used for a different submit (agent_key, retry_of_run_id or shadow differs); use a new key"})
+			Error: "the idempotency key was already used for a different submit (agent_key, retry_of_run_id, shadow or purpose differs); use a new key"})
 		return
 	}
 	writeJSON(w, http.StatusOK, SubmitResponse{RunID: existing.RunID, RetryOfRunID: existing.RetryOfRunID})
@@ -461,6 +504,7 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			MemoryIndexNotice: j.MemoryIndexNotice,
 			PackID:            j.PackID, PackNotice: j.PackNotice,
 			ReportState: j.ReportState, ReportClass: j.ReportClass,
+			Purpose:      j.Purpose,
 			RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 			FailureClass: j.FailureReason(), ProfileRevision: j.ProfileRevision,
 			ParentProfileRevision: j.ParentProfileRevision, ProfileRevisionDrift: j.ProfileRevisionDrift(),

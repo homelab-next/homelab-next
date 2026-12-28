@@ -475,8 +475,9 @@ own text with its digest. The pack holds `access` and `terms`, that text as one 
 (fenced and escaped, not screened, nothing in it can be cited), `report-form` (how to hand a report
 back, with a random mark of this dispatch) and, for a profile with an index file, `memory-index`
 with its rows in the memory block. Linked knowledge (`include:`) is not in it. With `purpose:
-consolidate` it is the memory pass's pack instead, with no grants; this needs `--jobs`, `--agents`
-and `--spool`, as `hnx agent memory consolidate` does.
+consolidate` it is the memory pass's pack instead, with no grants. The finished job rows come in
+the request (`runs`), and the command needs `--agents` (the config that names the activity store)
+and `--sources FILE` (below).
 
 `RUNS/<run_id>/` gets `pack.json`, `prompt` and then `result.json` (`agent/run_pack_result`), in
 that order, mode `0640` in a `0750` folder with the group of `RUNS`. A pack that cannot be built
@@ -1224,8 +1225,8 @@ decision.
 
 Offline consolidation of memory is being built in steps. The store and the memory index file are
 built, and the controller injects the index ([A job's
-prompt](orchestration-controller.md#a-jobs-prompt)). No pass runs yet: nothing builds a pass's pack
-or calls a model.
+prompt](orchestration-controller.md#a-jobs-prompt)). The pack helper builds a pass's pack when
+asked for one; nothing asks yet, so no pass runs.
 
 A profile opts in with `memory_consolidation`, and may then state `memory_index`:
 
@@ -1308,7 +1309,7 @@ A pass report is applied with `MemoryStore.apply_report` like any other. Its pac
 for each transcript, that run's pack hash and what it had rendered
 (`assemble_pack(..., transcripts=)`). Only a report with status `ok` moves the pass's cursor.
 
-**What a pass is given** (ADR-0050 plan step 6a; nothing is dispatched yet):
+**What a pass is given** (ADR-0050 plan step 6; nothing is dispatched yet):
 
 ```
 hnx agent memory consolidate COMPILED.json --dry-run --policy P --lock L --state memory.json \
@@ -1329,14 +1330,32 @@ records dropped, the memory entries shown. It writes no data and calls no model.
   this profile and the report naming its hash. A controller writes them for a profile with
   `prompt_context.run_pack` alone, so a dry run leaves out every other run (`no-pack`) and says so
   on stderr.
-- Its activity records are read only from a session whose first stored record came from
-  `spool:SPOOL`; a record from another source is dropped and counted. The `approval` payload is
-  never read into the pack, nor is a record older than the store keeps.
+- Its activity records are read only from a session whose first stored record came from the
+  profile's own source (`spool:SPOOL` in the dry run); a record from another source is dropped and
+  counted. A run of no session, or of another source's, is shown with its report and no records,
+  marked `unbound`. The `approval` payload is never read into the pack, nor is a record older than
+  the store keeps. The pack of a pass counts them as `unbound` in `left_out`, and fails as
+  `profile` when the store has records and none from the source the sources file names.
+- The store is read without a file being made in its directory, so the reader needs no write
+  access there; a store that keeps changing under it fails the pack, and the pass is tried later.
 - A run whose pack rendered a retracted source is left out, and so are runs that name one session,
   whose records cannot be told apart.
 - A run shown in part, redacted by the screen or without any record cannot be a confirmation's
   only cite. Platform scopes are never in the memory block.
 - `hypothesis_ttl` longer than the activity store's `retention_days` is refused.
+
+The pack helper (`hnx agent run pack`, `purpose: consolidate`) builds the same pass from the job
+rows in the request. A list of 5000 rows is taken as cut and fails (`over-bound`). Its `--sources`
+file is a JSON object, profile id to the activity source that is that profile's own: at most 64 KiB,
+owned by root, writable by nobody else, as is every directory above it. No two profiles share a
+source, and no source may start `push:`. A profile named with `null` has no source of its own here:
+all its runs are `unbound`, none is waited for on account of records, and the activity store is not
+opened (it need not be there; the retention still comes from `--agents`). That is how a site whose
+records only arrive by push says so; a name the store holds nothing from is taken for a mistake. In the pack of a pass a session counts as shared only
+among the rows of the request, the agent's own finished runs: one shared with a run that is still
+going, or with another agent's, is not seen as shared. A profile it does not name gets no pass, nor does one
+whose `memory_consolidation.model_role` is not its `model_role` (`profile`). The result carries
+`pass.budgets`, the run budgets of the pass.
 
 ## Prompt templates (G-01)
 

@@ -289,7 +289,7 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	reports := newReporting(cfg, st, lg.Printf)
 	sch, err := queue.New(queue.Config{
 		Reports: reports,
-		Recall:  recalls, Packs: packs, PackAgent: packAgent,
+		Recall:  recalls, Packs: packs, PackAgent: packAgent, PackKeepDays: packKeepDays(cfg),
 		Fleet: fleet, Tokens: s.tokens, Usage: usage,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
@@ -502,7 +502,7 @@ func storeRefusal(err error, lg *log.Logger) int {
 func apiConfig(s *site, st *store.Store, sch *queue.Scheduler, pool *backends.Policy, sender *events.OutboxSender, auth *api.Authenticator, lg *log.Logger) api.Config {
 	cfg := s.cfg
 	c := api.Config{
-		Store: st, AgentKnown: sch.HasProfile, Auth: auth, Unauthenticated: auth == nil, Pprof: cfg.APIPprof,
+		Store: st, AgentKnown: sch.HasProfile, PassReady: sch.PassReady, Auth: auth, Unauthenticated: auth == nil, Pprof: cfg.APIPprof,
 		MaxUnfinishedPerCaller: cfg.APIMaxUnfinishedPerCaller,
 		CancelRun:              sch.CancelRun,
 		LoadedRevision:         sch.LoadedRevision,

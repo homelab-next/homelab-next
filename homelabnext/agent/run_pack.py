@@ -72,6 +72,10 @@ MAX_PROMPT_BYTES = 1 << 20
 MAX_REQUEST = 8 * 1024 * 1024
 #: more than any session section holds: nothing of a run's pack is cut, its bytes are checked
 UNCUT = 1 << 30
+#: a request with this many job rows is a cut list, which would skip runs (the schema's maxItems)
+MAX_RUNS = 5000
+#: the most bytes of the sources file
+MAX_SOURCES = 64 * 1024
 DIR_MODE, FILE_MODE = 0o750, 0o640
 PACK, PROMPT, RESULT = "pack.json", "prompt", "result.json"
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
@@ -215,21 +219,47 @@ def _ordinary(
     return pack, left_out
 
 
+def _source(path: str, profile_id: str) -> str | None:
+    """The activity source that is ``profile_id``'s own, from the file fixed at deploy: root's,
+    writable by nobody else, one source per profile.  None: the file says it has none here."""
+    problems = memory_index.check(path, 0)  # root alone
+    if problems:
+        raise Refused("profile", "the sources file is not trusted: " + "; ".join(problems))
+    try:
+        named = json.loads(_read(path, MAX_SOURCES))
+        names = [n for n in named.values() if n is not None]
+        if not all(isinstance(n, str) and n for n in names) or len(set(names)) != len(names):
+            raise ValueError("every profile needs a source of its own")
+        if any(n.startswith("push:") for n in names):
+            raise ValueError("a push sender is no profile's own source")
+    except (OSError, ValueError, AttributeError, AgentError, RecursionError) as exc:
+        raise Refused("profile", f"the sources file {path}: {exc}") from None
+    if profile_id not in named:
+        raise Refused("profile", f"the sources file does not name {profile_id}")
+    return named[profile_id]
+
+
 def _memory_pass(
     profile: VerifiedProfile,
     run: Mapping[str, Any],
     backend: FileBackend,
     deny: DenySet,
     *,
-    jobs: str,
+    runs: Sequence[Mapping[str, Any]],
     records: str,
     agents: str,
-    spool: str,
+    sources: str,
     now: Callable[[], datetime],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The pack of a memory pass, and what it left out, by class."""
     if not cons.enabled(profile):
         raise Refused("profile", f"{profile['id']} has no memory_consolidation")
+    if profile["memory_consolidation"]["model_role"] != profile["model_role"]:
+        # a pass runs on the profile's own model role until the gateway has a role per purpose
+        raise Refused("profile", f"{profile['id']}: the pass's model role is not the profile's")
+    via = _source(sources, profile["id"])
+    if len(runs) >= MAX_RUNS:
+        raise Refused("over-bound", f"{len(runs)} job rows: the list is cut")
     activity, days = _activity(agents)
     try:
         check_ttl(profile, days)
@@ -239,10 +269,10 @@ def _memory_pass(
         profile,
         MemoryStore(backend, now=now),
         deny=deny,
-        jobs=jobs,
+        runs=runs,
         runs_dir=records,
         activity=activity,
-        spool=spool,
+        via=via,
         retention_days=days,
         now=now,
         run=run,
@@ -256,8 +286,13 @@ def _memory_pass(
     if built.dropped.foreign_rows:
         rows = built.dropped.foreign_rows
         left_out.append({"section": "records", "class": "foreign", "count": rows})
+    unbound = sum(t.unbound for t in built.transcripts)
+    if unbound:  # shown, but without step records: none of them can confirm anything
+        left_out.append({"section": "runs", "class": "unbound", "count": unbound})
     if built.memory_left_out:
         left_out.append({"section": "memory", "class": "not-shown", "count": built.memory_left_out})
+    if built.dropped.source_absent and unbound:  # a mistyped name would use them up for nothing
+        raise Refused("profile", f"the activity store has no record from {via!r}", left_out)
     if built.pack is None:
         raise Refused("deferred", "no finished run can be shown to a pass", left_out)
     return built.pack, left_out
@@ -332,9 +367,8 @@ def pack_run(
     records: str,
     runs_on: str | None = None,
     broker: str | None = None,
-    jobs: str | None = None,
     agents: str | None = None,
-    spool: str | None = None,
+    sources: str | None = None,
     now: Callable[[], datetime] = _now,
     mark: Callable[[], str] = _new_mark,
 ) -> tuple[dict[str, Any], str | None]:
@@ -342,8 +376,8 @@ def pack_run(
     was written and, for a failed one, why (for the log; never stored)."""
     consolidating = request.get("purpose") == PURPOSE_CONSOLIDATE
     with _run_folder(records, request["run_id"]) as (folder, gid):
-        if consolidating and not (jobs and agents and spool):
-            raise AgentError("a memory pass needs --jobs, --agents and --spool")
+        if consolidating and not (agents and sources):
+            raise AgentError("a memory pass needs --agents and --sources")
         result: dict[str, Any] = {
             "run_id": request["run_id"],
             "trace_id": request["trace_id"],
@@ -356,12 +390,11 @@ def pack_run(
                 _there(path, "deny-file")
             for path in (policy, lock):  # a profile: only the run's own has to be there
                 _there(path, "profile")
-            for path in (registry, broker, jobs, agents):
+            for path in (registry, broker, *((agents, sources) if consolidating else ())):
                 if path is not None:
                     _there(path, None)
-            for path in (index_dir, spool):
-                if path is not None and not os.path.isdir(path):
-                    raise AgentError(f"{path} is not a directory")
+            if not os.path.isdir(index_dir):
+                raise AgentError(f"{index_dir} is not a directory")
             profile = _profile(request["agent_key"], profiles, policy, lock)
             grants = _grants(request, profile)
             if not consolidating:
@@ -381,7 +414,8 @@ def pack_run(
             if consolidating:
                 pack, left_out = _memory_pass(
                     profile, run, backend, denyset,
-                    jobs=jobs, records=records, agents=agents, spool=spool, now=now,
+                    runs=request.get("runs") or [], records=records, agents=agents,
+                    sources=sources, now=now,
                 )  # fmt: skip
             else:
                 pack, left_out = _ordinary(
@@ -398,6 +432,8 @@ def pack_run(
             result.update(status="failed", failure=exc.failure, left_out=exc.left_out)
             _write(folder / RESULT, canonical_json(result), gid)
             return result, str(exc)
+        if consolidating:
+            result["pass"] = {"budgets": dict(profile["memory_consolidation"]["budgets"])}
         result.update(
             status="ready",
             pack_id=sha256_text(body),
@@ -469,9 +505,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--runs-on", help="registry host the agent runs on")
     p.add_argument("--broker", help="broker manifest, to list the profile's broker actions")
-    p.add_argument("--jobs", help="memory pass: the controller's job database")
     p.add_argument("--agents", help="memory pass: the agents config that names the activity store")
-    p.add_argument("--spool", help="memory pass: the profile's own run spool directory")
+    p.add_argument("--sources", help="memory pass: each profile's own activity source (root's)")
     sub.add_parser("report", help="check a finished run's report and apply it")
     sub.add_parser("retire", help="remove run folders past retention")
     s = sub.add_parser("show", help="read a stored run back and check it")
@@ -535,9 +570,8 @@ def main(argv: list[str], *, now: Callable[[], datetime] = _now) -> int:
             records=args.records,
             runs_on=args.runs_on,
             broker=args.broker,
-            jobs=args.jobs,
             agents=args.agents,
-            spool=args.spool,
+            sources=args.sources,
         )
     except (
         AgentError,

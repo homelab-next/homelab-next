@@ -105,6 +105,8 @@ func Load(t *config.RunTokens, lookup func(string) (string, bool)) (*Keys, error
 type Run struct {
 	RunID, TraceID, AgentKey, KeyAlias string
 	Budgets                            trace.Budgets
+	// NoBroker: the run reaches no broker (a memory pass), so it gets no token for one.
+	NoBroker bool
 }
 
 // Source holds the tokens of the runs being executed. It is the agent runner's TokenSource.
@@ -146,7 +148,7 @@ func (s *Source) Issue(r Run, now, deadline time.Time) (names []string, release 
 			return nil, release, err
 		}
 	}
-	if s.keys.broker != nil {
+	if s.keys.broker != nil && !r.NoBroker {
 		if err := mint(runner.RunTokenBroker, trace.AudienceBroker, "", s.keys.broker); err != nil {
 			return nil, release, err
 		}

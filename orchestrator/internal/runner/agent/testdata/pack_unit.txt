@@ -1,0 +1,55 @@
+# Rendered by `controller agent-units` (hnx gen agent-units); never edit: re-render.
+# The helper that builds one run's pack (ADR-0068); the instance name is the run id. The
+# controller may only start and stop instances (the polkit rule).
+[Unit]
+Description=Run pack %i
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+User=hnx-memory
+# No group of the controller's: the helper reads what this user and its own groups read, and
+# what the host leaves world-readable. The records get the controller's group from their
+# directory's setgid bit.
+ExecStart="/opt/hnx/bin/hnx" "agent" "run" "pack" "--state" "/var/lib/hnx/memory/state.json" "--profile" "100%%$$x" "--records" "/var/lib/hnx/run-records" "%d/request"
+# 3: the helper wrote why it built no pack
+SuccessExitStatus=3
+TimeoutStartSec=20
+UMask=0027
+Environment="PATH=/usr/local/bin:/usr/bin:/bin" "LANG=C.UTF-8"
+# the request: the controller's 0600 file, copied by the service manager
+LoadCredential=request:/var/lib/orchestrator/runs/pack/%i
+ReadWritePaths=/var/lib/hnx/run-records
+ReadWritePaths=-/var/lib/hnx/memory
+PrivateTmp=yes
+PrivatePIDs=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount
+SystemCallErrorNumber=EPERM
+IPAddressDeny=any
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=512
+CPUQuota=200%
+KillMode=control-group
+TimeoutStopSec=10
+Restart=no

@@ -536,3 +536,26 @@ func TestRecall_AQueuedRecallRunIsDroppedWhenItsRecallHasEnded(t *testing.T) {
 		t.Fatalf("%s %q", j.State, j.LocalFailedReason)
 	}
 }
+
+// A memory pass is no run of the agent's: a queued one holds no waking back, and one that ran
+// since the recall does not count for an ack without a run.
+func TestRecall_AMemoryPassIsNoRunOfTheAgents(t *testing.T) {
+	r := newRecallRig(t, false, nil)
+	started := time.Now().UTC()
+	for id, j := range map[string]*store.Job{
+		"queued-pass": {AgentKey: "a", State: store.StateQueued},
+		"ran-pass":    {AgentKey: "b", State: store.StateDone, StartedAt: &started},
+	} {
+		j.RunID, j.Priority, j.Purpose, j.CreatedAt, j.IdempotencyKey = id, 50, "consolidate", started, id
+		if err := r.st.CreateJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.b.set(func() { r.b.acked["b"] = true })
+	r.wake()
+	for _, agent := range []string{"a", "b"} {
+		if n := len(r.jobs(agent)); n != 2 {
+			t.Errorf("%s has %d jobs, want the pass and a recall run", agent, n)
+		}
+	}
+}

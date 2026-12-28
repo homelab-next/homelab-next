@@ -641,7 +641,7 @@ word of the operator's. Whatever the pass finds goes out as a suggestion that a 
 | 3. The store | Built: rungs, the pass's rules, expiry, review, retraction through transcripts |
 | 4. The renderer and the index file | Built. No deploy role calls `render` yet |
 | 5. The controller's blocks | Built. The dispatch profile's block is written by hand |
-| 6. The pass | 6a built (reads and prepares, a dry run); 6b and 6c wait for the delivery of packs and reports to real runs, which no step had; until then a dry run in a live site leaves out every run (`no-pack`). The Stuck counter (`after_pass`) has no caller yet |
+| 6. The pass | 6a (reads and prepares, a dry run) and 6b (a pass as a job, started by an operator) built. 6c, the timer and the page for a stuck window, is not: the Stuck counter (`after_pass`) has no caller yet |
 | 7. Counting and the replay | Not built |
 | 8. Memory arms in the task evals | Not built |
 | 9. Docs | Not built: each step brings its own part |
@@ -722,8 +722,8 @@ Where step 6, part a, differs from the text above (each is the stricter reading)
 - **The owner's job rows** are those whose `agent_key` is the profile's name (`profile:<name>`).
   The controller's `profile_id` is the dispatch profile's, and nothing else ties the two. Shadow
   runs are left out.
-- **The pack and the report** of a run are kept nowhere yet. The reader takes them from
-  `<runs>/<run_id>/pack.json` and `report.json`, which the stage-3 runner is to write. A run without
+- **The pack and the report** of a run are read from `<runs>/<run_id>/pack.json` and `report.json`,
+  which the helpers of ADR-0068 write. A run without
   both, whose pack is another profile's or a pass's, or whose report names another pack, is left
   out, and each is counted by reason.
 - **Binding.** A session belongs to the source of the first record stored in it. The spool
@@ -746,11 +746,24 @@ Where step 6, part a, differs from the text above (each is the stricter reading)
   the window: nothing after it is read, so the cursor cannot pass it. After 24 hours it is left
   out and counted, and is not read again once a later run is applied.
 - **A stuck window** that the cursor has left is recovered, even when the new one is refused.
-- **The activity store** is opened `mode=rw` with every write refused: it is in WAL mode with no
-  writer holding it between collections, so a read-only open would refuse it. A log a crashed
-  writer left is not checkpointed by this reader (on Python 3.11 it is).
+- **The activity store** is another user's WAL database, and this reader makes no file beside it
+  (`-wal` and `-shm` of its own would lock the owner out). With the `-wal` there it is opened
+  `mode=ro`; without it `immutable`, and read again, three times at most, when it changed
+  meanwhile.
 - **Stated limit.** A tool's output recorded in a transcript may quote a source that is denied or
   labelled above the ceiling and that the run's pack never rendered. Nothing can tell, so it goes
   in, shown at the ceiling.
 - **The command** is `hnx agent memory consolidate COMPILED.json --dry-run`; without `--dry-run`
   it refuses.
+
+Where step 6, part b, differs: the job rows come in the pack request, and the controller leaves the
+session out of a row when any other job row names the same one (a running job's session counts from
+when its runner reports it); each profile's own source is one line of a root-owned file fixed at
+deploy, not a spool directory, and a `push:` name is refused; a pass runs on the profile's own model role until the
+gateway has a role per purpose. A run of no session, or of a session another source owns, is no
+longer left out: it is shown with its report, what its pack says it rendered and no step records,
+marked `unbound` (a session with no record yet is waited for first). The runner in use reports by
+push, through one sender for all agents and in summary only, so otherwise a pass would be shown
+none of its runs; nothing new travels or is stored, and the pack and report are the run folder's,
+which only the memory user writes. Such a transcript counts as truncated: it can carry a suggestion
+or a new hypothesis, never a confirmation.

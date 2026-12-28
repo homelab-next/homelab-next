@@ -276,7 +276,7 @@ func (w *Waker) wake(r Record, a Addressed) error {
 		return errors.New("no profile of the controller has that agent key")
 	}
 	for _, state := range unfinished {
-		jobs, err := w.Store.ListJobs(store.ListFilter{AgentKey: agent, State: state, Limit: 1})
+		jobs, err := w.Store.ListJobs(store.ListFilter{AgentKey: agent, OwnRuns: true, State: state, Limit: 1})
 		if err != nil || len(jobs) > 0 {
 			return err // a run queued or running is let finish
 		}
@@ -319,7 +319,7 @@ func (w *Waker) ranSince(agent, recalledAt string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("recalled_at %q is no time", recalledAt)
 	}
-	jobs, err := w.Store.ListJobs(store.ListFilter{AgentKey: agent, Limit: recentRuns})
+	jobs, err := w.Store.ListJobs(store.ListFilter{AgentKey: agent, OwnRuns: true, Limit: recentRuns})
 	if err != nil {
 		return false, err
 	}

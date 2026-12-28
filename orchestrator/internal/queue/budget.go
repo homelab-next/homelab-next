@@ -126,6 +126,7 @@ func (sch *Scheduler) issue(ctx context.Context, d *dispatch) func() {
 	}
 	names, release, err := sch.cfg.Tokens.Issue(runauth.Run{
 		RunID: job.RunID, TraceID: job.TraceID, AgentKey: p.AgentKey, KeyAlias: p.GatewayKeyAlias, Budgets: p.Budgets.Token(),
+		NoBroker: d.purpose != "",
 	}, time.Now(), deadline)
 	if err != nil {
 		// a token error carries a code, never a claim or a key

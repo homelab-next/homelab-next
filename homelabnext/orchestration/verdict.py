@@ -106,7 +106,7 @@ _BLIND_STATES = ("failed", "budget_killed")
 #: terminal states this command looks past (they judge nothing: an operator's cancel)
 _SKIPPED_STATES = ("cancelled",)
 _MAX_BODY = 4 << 20
-LIST_LIMIT = 20
+LIST_LIMIT = 100
 
 
 class SettingsError(ValueError):
@@ -305,6 +305,7 @@ def judge(agent: AgentSetting, controller: Controller, now: float) -> Judgement 
         for j in controller.newest(key)  # newest first
         if j.get("agent_key", key) == key
         and not j.get("shadow")
+        and not j.get("purpose")  # a memory pass is no run of the agent's
         and j.get("state") not in _SKIPPED_STATES
     ]
     if jobs and jobs[0].get("state") not in ("done", *_BLIND_STATES):

@@ -7,9 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
+	"time"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runpack"
@@ -52,7 +55,16 @@ func (sch *Scheduler) holdPack(ctx context.Context, d *dispatch) string {
 		req.Grants.Servers = append(req.Grants.Servers, runpack.Server{ID: id, Kind: kindOf(id, s.Servers[id])})
 	}
 	pass := d.purpose == runpack.PurposeConsolidate
-	if !pass {
+	if pass {
+		runs, notice := sch.passRuns(job.AgentKey)
+		if notice == runpack.OverBound {
+			return sch.noPassPack(d, notice) + fmt.Sprintf(": more than %d finished runs in keep_days", maxPassRuns)
+		}
+		if notice != "" {
+			return sch.noPassPack(d, notice)
+		}
+		req.Runs = runs
+	} else {
 		req.Dispatch = &runpack.Dispatch{Text: d.packText, SHA256: runpack.Digest(d.packText)}
 	}
 	pack, notice := sch.cfg.Packs.Pack(ctx, req)
@@ -73,20 +85,71 @@ func (sch *Scheduler) holdPack(ctx context.Context, d *dispatch) string {
 			return widerPack
 		}
 		s.Prompt, s.Toolsets, s.Servers = pack.Prompt, toolsets, servers
+		if pass {
+			// the pass's budgets in place of the profile's, for the session, the run's limit and
+			// its token alike; the profile's own max_runtime_s still holds
+			own := *d.prof
+			own.Budgets = pack.Budgets
+			d.prof = own.WithinRuntime(sch.jobDeadline())
+			s.Budgets = sessionBudgets(d.prof)
+		}
 		if sch.cfg.Reports != nil {
 			s.ReportPath = sch.cfg.Reports.Copy(job.RunID)
 		}
 		sch.recordPack(job.RunID, store.PackRecord{PackID: pack.ID, SHA256: promptDigest(s.Prompt), Bytes: len(s.Prompt)})
 		return ""
 	}
+	if pass {
+		if n := runpack.RequestBytes(req); notice == runpack.OverBound && n > runpack.MaxRequestBytes {
+			return sch.noPassPack(d, notice) + fmt.Sprintf(": the request of %d finished runs is %d bytes, at most %d",
+				len(req.Runs), n, runpack.MaxRequestBytes)
+		}
+		return sch.noPassPack(d, notice)
+	}
 	sch.counters.packLeftOutOf(job.AgentKey, notice)
 	sch.recordPack(job.RunID, store.PackRecord{Notice: notice, SHA256: promptDigest(s.Prompt), Bytes: len(s.Prompt)})
-	if pass {
-		sch.logf("queue: run=%s agent=%s pack_notice=%s: a memory pass needs its pack", job.RunID, job.AgentKey, notice)
-		return "pack-" + notice
-	}
 	sch.logf("queue: run=%s agent=%s pack_notice=%s: dispatched with the controller's own prompt", job.RunID, job.AgentKey, notice)
 	return ""
+}
+
+// noPassPack records why a memory pass has no pack and returns why it cannot run.
+func (sch *Scheduler) noPassPack(d *dispatch, notice string) string {
+	sch.counters.packLeftOutOf(d.job.AgentKey, notice)
+	sch.recordPack(d.job.RunID, store.PackRecord{Notice: notice, SHA256: promptDigest(d.session.Prompt), Bytes: len(d.session.Prompt)})
+	sch.logf("queue: run=%s agent=%s pack_notice=%s: a memory pass needs its pack", d.job.RunID, d.job.AgentKey, notice)
+	return "pack-" + notice
+}
+
+// maxPassRuns is the most job rows a pass is given: the helper takes a list of 5000 as a cut one.
+const maxPassRuns = 4999
+
+// passRuns are a memory pass's job rows: the finished runs of its agent key that a run's records
+// are still kept for, or the pack_notice.
+func (sch *Scheduler) passRuns(agentKey string) ([]runpack.Run, string) {
+	keep := sch.cfg.PackKeepDays
+	if keep <= 0 {
+		keep = config.DefaultKeepDays
+	}
+	rows, err := sch.cfg.Store.FinishedRuns(agentKey, time.Now().AddDate(0, 0, -keep), maxPassRuns+1)
+	switch {
+	case err != nil:
+		sch.logf("queue: agent=%s cannot read its finished runs: %v", agentKey, err)
+		return nil, runpack.UnitFailed
+	case len(rows) > maxPassRuns:
+		// a part of them would skip runs for good
+		return nil, runpack.OverBound
+	}
+	out := make([]runpack.Run, len(rows))
+	for i, r := range rows {
+		out[i] = runpack.Run{RunID: r.RunID, SessionID: r.SessionID, State: string(r.State), Shadow: r.Shadow, FinishedAt: r.FinishedAt}
+	}
+	return out, ""
+}
+
+// PassReady reports whether a memory pass of agentKey would get its pack as the profiles are now.
+func (sch *Scheduler) PassReady(agentKey string) bool {
+	p, err := sch.resolve(agentKey)
+	return err == nil && sch.wantsPack(p)
 }
 
 func (sch *Scheduler) recordPack(runID string, p store.PackRecord) {

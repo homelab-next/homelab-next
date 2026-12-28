@@ -2,6 +2,7 @@
 """What a memory-consolidation pass reads and is given (ADR-0050 plan step 6, part a)."""
 
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -28,6 +29,7 @@ ROLES = {"main-reasoner": {"bindings": [{"backend": "svc:local"}]}}
 
 def profile(*, platform=(), **block):
     s = spec()
+    s["model_role"] = "mdl:main-reasoner"  # the role a pass's pack is built for
     s["memory_consolidation"] = {
         "model_role": "mdl:main-reasoner",
         "budgets": dict(s["budgets"]),
@@ -109,7 +111,7 @@ class World:
             jobs=self.jobs,
             runs_dir=self.runs,
             activity=self.activity,
-            spool=self.spool,
+            via=kw.pop("via", self.via),
             retention_days=kw.pop("retention_days", 14),
             now=lambda: at,
             **kw,
@@ -164,16 +166,51 @@ def test_a_row_under_a_foreign_via_is_dropped_and_counted(world):
     assert "injected" not in built.pack["text"] and "output 1" in built.pack["text"]
 
 
-def test_a_session_stored_under_another_via_is_refused(world):
+def test_a_session_stored_under_another_via_is_shown_without_its_records(world):
     world.job(1)
     world.record(1, via="push:sender", tool_output="from a push sender")  # first: it owns it
     world.record(1, tool_output="from the spool")
     world.files(1)
     world.run(2)
     built = world.build(at=LATER)
+    assert shown(built) == ["run-1", "run-2"] and not built.dropped.runs
+    text = built.pack["text"]
+    assert "from a push sender" not in text and "from the spool" not in text
+    unbound, bound = [json.loads(t.content) for t in built.transcripts]
+    assert unbound["unbound"] is True and unbound["records"] == [] and unbound["report"]
+    assert "unbound" not in bound and built.pack["transcripts"][0]["truncated"] is True
+
+
+def test_a_run_of_no_session_is_shown_at_once_without_records(world):
+    world.job(1, session="")
+    world.record(1, session="", tool_output="no session's own")
+    world.files(1)
+    built = world.build()
+    assert shown(built) == ["run-1"] and "no session's own" not in built.pack["text"]
+    assert json.loads(built.transcripts[0].content)["unbound"] is True
+
+
+@pytest.mark.parametrize("source", ["foreign", "none", "own"])
+def test_an_unbound_run_never_confirms_a_hypothesis(world, source):
+    bound = source == "own"
+    world.clock = NOW - timedelta(hours=3)  # the hypothesis is older than the run that bears it out
+    world.run(1, finished="2026-01-15T08:00:00Z")
+    world.apply(world.build(), add("a", "A"))
+    world.clock = NOW
+    world.job(2)
+    world.files(2)
+    world.record(2, via="push:sender" if source == "foreign" else None, tool_output="it held")
+    built = world.build(**({"via": None} if source == "none" else {}))
     assert shown(built) == ["run-2"]
-    assert built.dropped.runs == {"session-not-bound": 1}
-    assert "from a push sender" not in built.pack["text"]
+    rev = world.store.read(world.profile, "analyst")
+    confirm = {"scope": "analyst", "op": "verify", "key": "a",
+               "consolidation_reason": "confirmed", "expect_rev": 1}  # fmt: skip
+    if bound:
+        world.apply(built, confirm)
+    else:
+        with pytest.raises(Exception, match="truncated or redacted"):
+            world.apply(built, confirm)
+        assert world.store.read(world.profile, "analyst") == rev
 
 
 def test_the_approval_payload_never_reaches_the_pack(world):
@@ -254,8 +291,12 @@ def test_a_run_not_ready_yet_is_waited_for_and_then_left_out(world, missing, rea
     assert not built.dropped.runs and built.later == 2
     world.apply(built, add("a", "A"))
     assert shown(world.build()) == []
-    late = world.build(at=LATER)  # waited long enough: passed over and counted
-    assert shown(late) == ["run-3"] and late.dropped.runs == {reason: 1}
+    late = world.build(at=LATER)  # waited long enough: passed over, or shown without records
+    if missing == "records":
+        assert shown(late) == ["run-2", "run-3"] and not late.dropped.runs
+        assert json.loads(late.transcripts[0].content)["unbound"] is True
+    else:
+        assert shown(late) == ["run-3"] and late.dropped.runs == {reason: 1}
     if missing == "records":
         world.record(2, tool_output="output 2")
     else:
@@ -383,7 +424,6 @@ def test_platform_scopes_are_never_in_a_pass_memory_block(tmp_path):
     "spoil, reason",
     [
         ("shadow", "shadow"),
-        ("no session", "no-session"),
         ("no pack", "no-pack"),
         ("linked pack", "no-pack"),
         ("no report", "no-report"),
@@ -393,7 +433,7 @@ def test_platform_scopes_are_never_in_a_pass_memory_block(tmp_path):
     ],
 )
 def test_a_run_that_cannot_be_read_is_left_out_and_counted(world, spoil, reason):
-    world.run(1, shadow=int(spoil == "shadow"), session="" if spoil == "no session" else None)
+    world.run(1, shadow=int(spoil == "shadow"))
     where = world.runs / "run-1"
     pack = json.loads((where / "pack.json").read_text())
     if spoil == "no pack":
@@ -513,3 +553,27 @@ def test_the_dry_run_says_when_every_run_has_no_pack(
 def test_without_dry_run_nothing_is_dispatched(world, tmp_path, monkeypatch, capsys):
     assert cli(world, tmp_path, monkeypatch) == 2
     assert "only --dry-run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("changes", [1, 3], ids=["once", "every time"])
+def test_a_store_that_changes_while_it_is_read_is_read_again_then_given_up(
+    world, monkeypatch, changes
+):
+    world.run(1)
+    world.job(2, shadow=1)
+    real, reads = tr._absent, []
+
+    def absent(con, via):  # asked once at the start of every read
+        reads.append(via)
+        if len(reads) <= changes:
+            os.utime(world.activity, ns=(len(reads), len(reads)))
+        return real(con, via)
+
+    monkeypatch.setattr(tr, "_absent", absent)
+    if changes < tr.READ_TRIES:
+        built = world.build()
+        assert shown(built) == ["run-1"] and built.dropped.runs == {"shadow": 1}
+    else:
+        with pytest.raises(AgentError, match="changed while it was read"):
+            world.build()
+    assert len(reads) == min(changes + 1, tr.READ_TRIES)

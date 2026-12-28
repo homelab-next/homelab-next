@@ -75,6 +75,7 @@ const (
 	RefusalNotFound      = "not_found"
 	RefusalConflict      = "conflict"
 	RefusalUnprocessable = "unprocessable"
+	RefusalForbidden     = "forbidden"
 )
 
 // ResubmitRefusal is CreateJob's answer when a job with RetryOfRunID may not be created. Reason
@@ -102,6 +103,7 @@ const (
 	RefusePayloadOverride  = "payload_override"   // 422: a resubmit replays its parent's task and cannot carry its own
 	RefuseAlreadyRetried   = "already_retried"    // 409: the run already has its one retry
 	RefuseRetryChainSpent  = "retry_chain_spent"  // 409: the run is itself a retry
+	RefusePassCaller       = "pass_caller"        // 403: a memory pass is resubmitted by an admin only
 )
 
 // ResubmitCheck is the policy CreateResubmit applies, inside its transaction, to a job whose
@@ -118,6 +120,8 @@ type ResubmitCheck struct {
 	Reason string
 	// Limits bound the resubmit's submitter like any submit (CreateSubmit).
 	Limits SubmitLimits
+	// MayStartPass: the caller may start a memory pass, so it may resubmit one.
+	MayStartPass bool
 }
 
 // checkResubmit checks j (RetryOfRunID set) against its parent inside tx and fills in j's task
@@ -166,6 +170,10 @@ func checkCallerResubmit(j, parent *Job, check *ResubmitCheck) error {
 		return &ResubmitRefusal{Kind: RefusalUnprocessable, Reason: RefuseAgentKeyMismatch,
 			Detail: fmt.Sprintf("run %s is agent_key %q, not %q", parent.RunID, parent.AgentKey, j.AgentKey)}
 	}
+	if parent.Purpose != "" && !check.MayStartPass {
+		return &ResubmitRefusal{Kind: RefusalForbidden, Reason: RefusePassCaller,
+			Detail: "run " + parent.RunID + " is a memory pass: only a token with scope admin, naming no actor, may resubmit it"}
+	}
 	class := parent.FailureReason()
 	switch parent.State {
 	case StateFailed, StateBudgetKilled:
@@ -192,6 +200,11 @@ func checkCallerResubmit(j, parent *Job, check *ResubmitCheck) error {
 		return &ResubmitRefusal{Kind: RefusalUnprocessable, Reason: RefusePayloadOverride,
 			Detail: "run " + parent.RunID + " is not a shadow run; a resubmit keeps its lane"}
 	}
+	if j.Purpose != "" && j.Purpose != parent.Purpose {
+		return &ResubmitRefusal{Kind: RefusalUnprocessable, Reason: RefusePayloadOverride,
+			Detail: "a resubmit keeps run " + parent.RunID + "'s purpose; omit purpose"}
+	}
+	j.Purpose = parent.Purpose
 	j.TaskDescription = parent.TaskDescription
 	// The retry belongs to the parent's owner, whoever asked for it (an admin resubmitting
 	// another caller's run), as the scheduler's own retries do; otherwise the owner's next

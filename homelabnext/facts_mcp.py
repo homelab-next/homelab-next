@@ -522,7 +522,11 @@ class Facts:
                 rows = doc.get("jobs") if isinstance(doc, dict) else None
                 if not isinstance(rows, list):
                     raise ToolError("controller /jobs: not a job list")
-                real = [j for j in rows if isinstance(j, dict) and not j.get("shadow")]
+                real = [
+                    j
+                    for j in rows  # a memory pass is no run of the agent's
+                    if isinstance(j, dict) and not j.get("shadow") and not j.get("purpose")
+                ]
                 seen, pages = seen + len(real), pages + 1
                 last = next((j for j in real if j.get("state") not in _IN_FLIGHT), None)
                 before = doc.get("next_before_seq")

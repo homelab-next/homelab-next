@@ -2,7 +2,7 @@
 summary: For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.
 summary_of: outline:sha256:703612a771830d23
 build: partly
-build_done: 4
+build_done: 5
 build_total: 8
 ---
 # ADR-0068: A run holds its pack and hands back a report
@@ -121,9 +121,18 @@ changes (decision 14).
      the ceiling policy, the lock, the registry, the memory index directory, the deny file, the
      state file that holds the deny file's stamp, and the run records directory. The controller
      chooses none of them. A named input that is not there fails the pack; it is never read as
-     "nothing to filter". A pass also needs the activity store and its own profile's spool, which
-     one fixed template cannot name for every profile: step 5 settles how. It writes only the request,
+     "nothing to filter". It writes only the request,
      a `0600` file of its own that the unit loads with `LoadCredential=`, as a run's inputs are.
+   - **What a pass reads.** The pass's helper is the same unit. Its job rows come in the request
+     (`runs`), written by the controller from its own database: the helper's user has no group of
+     the controller's and never opens that database. Which activity source is a profile's own is a
+     file fixed at deploy (`--sources`), owned by root, one line per profile id. The request carries
+     no path and no source name. The reader compares that name with the store's; it opens no spool
+     directory, and it reads the activity store without making a file, so the unit is given no new
+     writable path. A profile
+     the file does not name gets no pass (`profile`). One it names with `null` has no source of its own
+     here, as where records only arrive by push: the store is not opened, and every run is shown with
+     its report and pack only.
    - **Why this user.** The assembler reads the deny file and, for a pass, the memory state and
      what ADR-0050's transcript reader reads. The controller's user must not hold the memory
      state: its facts commands and exec-runner sessions run under it.
@@ -538,7 +547,7 @@ release. Steps 6 and 7 wait until something needs them.
 | 2. The pack command | Built |
 | 3. The controller holds the pack | Built |
 | 4. The report | Built |
-| 5. Grants and the pass at dispatch | Not built |
+| 5. Grants and the pass at dispatch | Built. Only an operator's request starts a pass; the timer is ADR-0050's step 6, part c |
 | 6. Contract 1.1 | Not built |
 | 7. `dispatch` in parts | Not built |
 | 8. Docs | Not built: each step brings its own part |
@@ -556,6 +565,14 @@ Where steps 3 and 4 differ from the text above:
 - **A folder that is gone** gives the class `no-record` once.
 - **A new site.** The deploy makes the memory's state and deny files (`hnx agent memory init`) as root: the
   deny file is root's, the state file its directory's owner's.
+
+Where step 5 differs from the text above:
+
+- **The pass's row** is stored under the agent key `pass.<key>`, which can name no profile. A controller
+  from before this step therefore fails a queued pass instead of running it with the profile's tools.
+- **Bounds.** A pass is given at most 4999 finished runs and 1 MiB of them. Over that it fails with
+  `pack-over-bound` and says the number: a part of the runs would skip the rest for good.
+- **What a pass may read** is in ADR-0050, "Where step 6, part b, differs".
 
 ### Operator decisions
 

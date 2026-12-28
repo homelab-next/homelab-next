@@ -132,6 +132,7 @@ def controller():
     Controller.jobs = {
         "lead": [
             {"state": "running"},
+            {"state": "failed", "purpose": "consolidate", "finished_at": "2027-01-10T11:30:00Z"},
             {"state": "failed", "shadow": True, "finished_at": "2027-01-10T11:00:00Z"},
             {"state": "done", "finished_at": "2027-01-10T10:00:00Z"},
         ],

@@ -3,7 +3,7 @@
   "$id": "https://schemas.example.internal/homelabnext/agent/run_pack_request/1.0",
   "title": "Run pack request",
   "x-draft": "ADR-0068 (step 2): no controller sends or reads it yet; frozen once one does",
-  "description": "What `hnx agent run pack` is asked for (ADR-0068 decision 3): one dispatch of one run. agent_key names the compiled profile (profile:<agent_key>). grants are the toolsets and MCP servers (id and kind) the run is about to be dispatched with; a kind the profile is not granted fails the pack. dispatch is the text built for the run, with its digest; a memory pass (purpose consolidate) needs none, and one given is not used.",
+  "description": "What `hnx agent run pack` is asked for (ADR-0068 decision 3): one dispatch of one run. agent_key names the compiled profile (profile:<agent_key>). grants are the toolsets and MCP servers (id and kind) the run is about to be dispatched with; a kind the profile is not granted fails the pack. dispatch is the text built for the run, with its digest; a memory pass (purpose consolidate) needs none, and one given is not used. runs, for a memory pass only, are the finished job rows of this agent key, from the controller's own database; at 5000 the list is taken as cut and the pack fails.",
   "type": "object",
   "properties": {
     "run_id": {
@@ -85,8 +85,67 @@
         "sha256"
       ],
       "additionalProperties": false
+    },
+    "runs": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$(?!\\n)"
+          },
+          "session_id": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "state": {
+            "enum": [
+              "done",
+              "failed",
+              "cancelled",
+              "budget_killed"
+            ]
+          },
+          "shadow": {
+            "type": "boolean"
+          },
+          "finished_at": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d{1,9})?(Z|[+-]\\d\\d:\\d\\d)$(?!\\n)"
+          }
+        },
+        "required": [
+          "run_id",
+          "session_id",
+          "state",
+          "shadow",
+          "finished_at"
+        ],
+        "additionalProperties": false
+      }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "runs"
+        ]
+      },
+      "then": {
+        "required": [
+          "purpose"
+        ],
+        "properties": {
+          "purpose": {
+            "const": "consolidate"
+          }
+        }
+      }
+    }
+  ],
   "required": [
     "run_id",
     "agent_key",

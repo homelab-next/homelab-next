@@ -88,6 +88,16 @@
         (['agent', '--state', '--deny'] | difference(orchestration_run_pack_command) | length == 0
          and orchestration_run_pack_command[-1] not in ['--state', '--deny'])
       - orchestration_run_pack_command is sequence and orchestration_run_pack_command is not string
+      # the sources file: the command names it exactly when the role has its content, or no pack is built at all
+      - orchestration_run_pack_sources is mapping
+      # as two words: the role and the helper look for the option's name alone
+      - orchestration_run_pack_command | select('match', '^--(sources|agents)=') | list | length == 0
+      - (orchestration_run_pack_sources | length > 0) == ('--sources' in orchestration_run_pack_command)
+      - >-
+        orchestration_run_pack_sources | length == 0 or
+        (orchestration_run_pack_records_dir != '' and '--agents' in orchestration_run_pack_command
+         and orchestration_run_pack_command[-1] != '--sources'
+         and orchestration_run_pack_command[orchestration_run_pack_command.index('--sources') + 1] == '/etc/hnx-run-pack/sources.json')
       - orchestration_run_pack_report_command is sequence and orchestration_run_pack_report_command is not string
       # the report writes the memory the pack read
       - >-

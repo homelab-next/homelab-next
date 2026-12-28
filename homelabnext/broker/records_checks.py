@@ -273,6 +273,8 @@ def _findings(args: argparse.Namespace, manifest: Mapping[str, Any]) -> tuple[in
         ran = []
         for row in rows:
             start = _when(row.get("started_at"))
+            if row.get("purpose"):  # a memory pass holds no tool: it files no finding
+                continue
             if f"profile:{row.get('agent_key')}" == profile and start is not None:
                 end = _when(row.get("finished_at"))
                 ran.append((start, end, str(row.get("run_id"))))

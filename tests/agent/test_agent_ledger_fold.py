@@ -266,3 +266,11 @@ def test_entries_above_the_ceiling_stop_the_fold():
 
     with pytest.raises(LedgerError, match="2 entries"):
         ledger.entries(Withholding(), _coordinator())
+
+
+def test_a_memory_pass_is_no_run_of_the_agents():
+    passed = {"purpose": "consolidate"}
+    batch = fold({}, now=NOW, jobs=Feed([_job("run-9", "failed", **passed)], "e-1"),
+                 reports=Feed([{"run_id": "run-9", "agent_key": "responder", "response_body": "{}", **passed}], "r-1"))  # fmt: skip
+    assert [u for u in batch.updates if "run-9" in u["key"]] == []
+    assert batch.unattached == 0 and batch.misfits == ()

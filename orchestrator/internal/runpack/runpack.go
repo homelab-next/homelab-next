@@ -25,8 +25,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/prompt"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/safefs"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/trace"
 )
 
 // Why a dispatch has no pack (ADR-0068 decision 5): the closed list of a job's pack_notice.
@@ -41,8 +43,8 @@ const (
 	Mismatch   = "mismatch"
 )
 
-// maxRequestBytes is the most a service manager hands a unit as a credential.
-const maxRequestBytes = 1 << 20
+// MaxRequestBytes is the most a service manager hands a unit as a credential.
+const MaxRequestBytes = 1 << 20
 
 // helperFailures are the classes the helper itself may write into a failed result.
 var helperFailures = []string{Deferred, Profile, DenyFile, Grants, OverBound, Mismatch}
@@ -77,6 +79,36 @@ type Request struct {
 	TraceID  string    `json:"trace_id"`
 	Grants   GrantSet  `json:"grants"`
 	Dispatch *Dispatch `json:"dispatch,omitempty"`
+	// Runs are a memory pass's job rows: the finished runs of AgentKey, oldest first.
+	Runs []Run `json:"runs,omitempty"`
+}
+
+// Run is one finished job row, as the helper reads it.
+type Run struct {
+	RunID      string `json:"run_id"`
+	SessionID  string `json:"session_id"`
+	State      string `json:"state"`
+	Shadow     bool   `json:"shadow"`
+	FinishedAt string `json:"finished_at"`
+}
+
+// Budgets are a memory pass's budgets as result.json names them; convertible to profile.Budgets.
+type Budgets struct {
+	MaxInputTokens  int64    `json:"max_input_tokens"`
+	MaxOutputTokens int64    `json:"max_output_tokens"`
+	MaxRuntimeS     int64    `json:"max_runtime_s"`
+	MaxToolCalls    *int64   `json:"max_tool_calls"`
+	MaxCostUSD      *float64 `json:"max_cost_usd"`
+	WrapUpCalls     *int64   `json:"wrap_up_calls"`
+	WrapUpTools     []string `json:"wrap_up_tools"`
+}
+
+// maxRuntimeS is the profile's own bound on max_runtime_s.
+const maxRuntimeS = 1_000_000_000
+
+func (b *Budgets) valid() bool {
+	return b != nil && b.MaxToolCalls != nil && b.MaxRuntimeS <= maxRuntimeS &&
+		trace.ValidBudgets(profile.Budgets(*b).Token())
 }
 
 // GrantSet is the toolsets and MCP servers of a run.
@@ -113,6 +145,9 @@ type result struct {
 	PackID         string    `json:"pack_id"`
 	PromptSHA256   string    `json:"prompt_sha256"`
 	Grants         *GrantSet `json:"grants"`
+	Pass           *struct {
+		Budgets *Budgets `json:"budgets"`
+	} `json:"pass"`
 }
 
 // Pack is a stored pack as the controller hands it over.
@@ -122,6 +157,8 @@ type Pack struct {
 	// Grants are what the run may be dispatched with, as the pack records them: the caller holds
 	// them to what it rendered itself.
 	Grants GrantSet
+	// Budgets are a memory pass's, in place of the profile's; nil for an ordinary run.
+	Budgets *profile.Budgets
 }
 
 // Launch runs the helper once for runID, on the request at requestPath, until it ends or ctx does,
@@ -193,7 +230,7 @@ func (b *Builder) build(ctx context.Context, req Request) (*Pack, string) {
 	switch {
 	case err != nil:
 		return fail(UnitFailed, fmt.Errorf("the request: %w", err))
-	case len(data) > maxRequestBytes:
+	case len(data) > MaxRequestBytes:
 		return fail(OverBound, fmt.Errorf("the request is %d bytes, more than a unit takes", len(data)))
 	}
 	path := filepath.Join(b.RequestDir, req.RunID)
@@ -245,7 +282,25 @@ func (b *Builder) build(ctx context.Context, req Request) (*Pack, string) {
 	if len(text) == 0 || !utf8.Valid(text) || Digest(string(text)) != r.PromptSHA256 {
 		return fail(Mismatch, errors.New("the prompt does not have the digest the result names"))
 	}
-	return &Pack{ID: r.PackID, Prompt: string(text), Grants: *r.Grants}, ""
+	pack := &Pack{ID: r.PackID, Prompt: string(text), Grants: *r.Grants}
+	if req.Purpose == PurposeConsolidate {
+		if r.Pass == nil || !r.Pass.Budgets.valid() {
+			return fail(Mismatch, errors.New("result.json of a memory pass has no budgets a run can have"))
+		}
+		b := profile.Budgets(*r.Pass.Budgets)
+		pack.Budgets = &b
+	}
+	return pack, ""
+}
+
+// RequestBytes is how long req is as the helper gets it, 0 when it cannot be written: more than
+// MaxRequestBytes is over-bound.
+func RequestBytes(req Request) int {
+	data, err := encode(req)
+	if err != nil {
+		return 0
+	}
+	return len(data)
 }
 
 // encode is req as the helper reads it: <, > and & stay themselves, so the text is no longer in

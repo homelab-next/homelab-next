@@ -1370,6 +1370,33 @@ reads the queued list once and orders it once, so its cost is linear in the queu
 outage too (one pass over 750 held local-only jobs: 74 s before, 0.5 s now; 1,750: past ten
 minutes before, 1.0 s now).
 
+**A memory pass** (ADR-0050: a job with `purpose: consolidate`) runs one at a time with its agent
+key's runs: it is not admitted while a run of the key runs, and no run of the key while it runs;
+neither holds a backend while it waits. Runs are not queued behind a waiting pass, so it starts at
+the first admission that finds the key idle and stays queued while there is never one; aging then
+puts it ahead of runs of its own priority. It is built from its pack alone: it fails `pack-off`
+where the profile's runs get none, `pack-<class>` where this one could not be built, and its
+session has no toolset, no server, no broker token and the pack's budgets. Its answer is not held to
+the profile's findings check or acceptance contract.
+
+It is given the finished runs of its key within `keep_days` that had a pack; one with none has
+nothing to read. A session id that another job row names too, of any agent and in any state, is left
+empty, so that run is shown with its report alone: a session is read only when it is one run's.
+Two bounds fail a pass with `pack-over-bound`, and the job's error names which: more than 4999 such
+runs, or a request over 1 MiB. A row is at most about 184 bytes with a 36-character session id and
+212 with 64, so ids that long can meet the second bound just short of the first. Neither list is
+ever cut.
+A pass is not counted in the prompt size that admission expects of the agent's next run.
+How it ended is nothing about the agent: it publishes `agent.job.finished` alone, counts in
+`jobs_finished_total` but in no per-agent series (so a failed pass pages nobody), and holds back no
+recall waking. The job list and detail carry its `purpose`; a reader of an agent's answers or state
+leaves such rows out.
+
+**Going back** to a controller from before memory passes needs no step. It ignores `jobs.purpose`,
+so a pass's row is stored under the agent key `pass.<key>`, which names no profile (a key holds no
+`.`): that controller fails a queued pass `no profile is registered`, starts no session and refuses
+a resubmit of a finished one. It shows such rows under that key.
+
 - **Admission.** The queued job with the lowest effective priority runs first (`priority - 5` for
   every 15 minutes waited, never below 1; submit order on a tie). A run that already holds a claim
   is skipped (another pass is admitting it). Each admission decision reserves once, from the
@@ -1624,6 +1651,11 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   `idempotency_key_mismatch` when the key was used for another. A resubmit is stored under its
   parent's owner, so its replay is looked up there once the caller may see the parent (an admin
   replaying its resubmit of a caller's run gets the child, not a conflict).
+- **`purpose`** (`consolidate`, a memory pass) is taken from a token with scope `admin` without
+  `names_actors` that names no actor, and 403 from every other request, so from all of them with
+  authentication off. A pass takes no `task_description` (400) and no `shadow` (400: it writes
+  memory), is refused (422 `pack_off`) for a profile whose runs get no pack, and only such a token
+  may resubmit it; a resubmit keeps its parent's purpose.
 - **Size caps.** A submit body is at most `api.MaxSubmitBytes` (512 KiB) before it is decoded and
   a task at most `api.MaxTaskBytes` (256 KiB), each over its cap a 413; an idempotency key at most
   128 bytes. Every response is bounded too: a job's answer is cut when the scheduler stores it

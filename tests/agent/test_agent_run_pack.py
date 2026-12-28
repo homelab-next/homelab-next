@@ -4,6 +4,7 @@
 import contextlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import pytest
 from agent_support import inputs, library, manifest, spec, uid, verified, write_policy_lock
 from memory_admin_support import operator
 from memory_index_support import backend, profile, record
-from test_agent_memory_pass import NOW, World
+from test_agent_memory_pass import NOW, ROLES, World, add
 from test_agent_pack import GOLDEN_HASH
 
 from homelabnext import cli
@@ -115,6 +116,8 @@ class Site:
 @pytest.fixture(autouse=True)
 def _trusted_from_the_test_folder(monkeypatch, tmp_path):
     monkeypatch.setattr(memory_index, "_TRUST_ABOVE", tmp_path.parent)
+    # the tests' own user stands for root: the sources file is root's alone
+    monkeypatch.setattr(memory_index, "_ROOT_OWNERS", frozenset({0, os.geteuid()}))
 
 
 @pytest.fixture
@@ -257,6 +260,9 @@ class PassSite:
         world.backend.transact(world.profile["id"], lambda old, _deny: old)
         (tmp / "memory-deny.json").write_text(json.dumps({"log": [], "reach": []}))
         (tmp / "agents.yml").write_text(json.dumps({"store": "activity.db"}))
+        self.sources = tmp / "sources.json"
+        self.sources.write_text(json.dumps({world.profile["id"]: world.via}))
+        self.sources.chmod(0o644)
         site = tmp / "site"
         site.mkdir()
         policy, lock = write_policy_lock(site, world.profile)
@@ -270,15 +276,28 @@ class PassSite:
             "deny": str(tmp / "memory-deny.json"),
             "index_dir": str(site),
             "records": str(world.runs),
-            "jobs": str(world.jobs),
             "agents": str(tmp / "agents.yml"),
-            "spool": str(world.spool),
+            "sources": str(self.sources),
             "now": lambda: NOW,
+            "mark": lambda: MARK,
         }
 
+    def rows(self):
+        """The job rows as the controller would send them: every finished one in the world."""
+        with contextlib.closing(sqlite3.connect(self.world.jobs)) as db:
+            got = db.execute(
+                "SELECT run_id, session_id, state, shadow, finished_at FROM jobs"
+                " WHERE state != 'running'"
+            ).fetchall()
+        names = ("run_id", "session_id", "state", "shadow", "finished_at")
+        return [dict(zip(names, (*r[:3], bool(r[3]), r[4]), strict=True)) for r in got]
+
     def pack(self, **extra):
-        asked = request(purpose="consolidate", **extra)
+        asked = request(purpose="consolidate", **{"runs": self.rows(), **extra})
         return run_pack.pack_run(asked, **self.args)[0]
+
+    def stored(self):
+        return json.loads((self.world.runs / RUN / "pack.json").read_text())
 
 
 def test_a_memory_pass_records_no_grants_whatever_the_request_says(tmp_path):
@@ -295,6 +314,9 @@ def test_a_memory_pass_records_no_grants_whatever_the_request_says(tmp_path):
     names = [s["name"] for s in pack["sections"]]
     assert "report-form" in names and "run-0000" in names
     assert not {"dispatch", "access", "terms"} & set(names)
+    budgets = world.profile["memory_consolidation"]["budgets"]
+    assert result["pass"] == {"budgets": dict(budgets)}
+    assert schema_errors("agent", "run_pack_result", result) == []
 
 
 @pytest.mark.parametrize(
@@ -380,7 +402,7 @@ def test_missing_state_and_deny_files_never_serve_a_retracted_value(site):
     assert not site.state.exists()
 
 
-@pytest.mark.parametrize("name", ["registry", "broker", "jobs", "agents", "index_dir", "spool"])
+@pytest.mark.parametrize("name", ["registry", "broker", "agents", "sources", "index_dir"])
 def test_any_other_missing_input_ends_the_call_without_a_result(tmp_path, name):
     site = PassSite(tmp_path)
     site.world.run(1)
@@ -487,7 +509,7 @@ def test_a_new_dispatch_removes_the_old_report_and_a_killed_writes_leftover(site
 def test_an_old_result_is_removed_before_anything_else_can_fail(site):
     site.pack()
     folder = site.records / RUN
-    with pytest.raises(AgentError, match="--jobs"):
+    with pytest.raises(AgentError, match="--sources"):
         site.pack(request(purpose="consolidate"))
     assert not (folder / "result.json").exists()
     site.pack()
@@ -763,17 +785,37 @@ def test_a_setgid_records_folder_needs_no_chown_and_no_chmod(site, monkeypatch):
     assert {stat.S_IMODE((folder / n).stat().st_mode) for n in ("pack.json", "prompt")} == {0o640}
 
 
-def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(site):
-    """Both halves joined: the Go reader writes the request, this command answers it, and the
-    reader takes the pack (internal/runpack)."""
+def run_go_test(name: str, package: str, env: dict[str, str]) -> None:
+    """Run one Go test that needs the real helper; it exists with the tag ``realhelper`` only."""
     require_tool(
         "go",
         available=lambda: subprocess.run(
-            ["go", "list", "-deps", "./internal/runpack"],
+            ["go", "list", "-deps", package],
             cwd=REPO / "orchestrator", env=OFFLINE, capture_output=True, check=False,
         ).returncode == 0,
         unusable="the orchestrator module is not available offline",
     )  # fmt: skip
+    done = subprocess.run(
+        ["go", "test", "-tags=realhelper", "-count=1", "-v", "-run", f"^{name}$", package],
+        cwd=REPO / "orchestrator", env={**OFFLINE, **env}, capture_output=True, text=True,
+        timeout=100, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"--- PASS: {name}" in done.stdout, done.stdout
+
+
+def test_the_controller_runs_a_pass_from_the_pack_this_command_built():
+    """The scheduler asks this command for a pass's pack and starts the session with it."""
+    run_go_test(
+        "TestPass_EndToEndWithTheRealHelper",
+        "./internal/queue/",
+        {"HNX_RUNPACK_PYTHON": sys.executable},
+    )
+
+
+def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(site):
+    """Both halves joined: the Go reader writes the request, this command answers it, and the
+    reader takes the pack (internal/runpack)."""
     argv = site.argv(request())
     # as conftest does in this process: one uid plays the operator and the runtime here
     start = (
@@ -782,15 +824,166 @@ def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(sit
     )
     # the reader appends --records and its own request file
     command = [sys.executable, "-c", start, *argv[:3], *argv[4:-2]]
-    env = {
-        **OFFLINE,
-        "PYTHONPATH": str(REPO),
-        "HNX_RUNPACK_HELPER": json.dumps({"command": command, "records": str(site.records)}),
-    }
-    done = subprocess.run(
-        ["go", "test", "-tags=realhelper", "-count=1", "-v", "-run",
-         "TestRunPack_ReadsWhatTheRealHelperWrote", "./internal/runpack/"],
-        cwd=REPO / "orchestrator", env=env, capture_output=True, text=True, timeout=100, check=False,
-    )  # fmt: skip
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "--- PASS: TestRunPack_ReadsWhatTheRealHelperWrote" in done.stdout, done.stdout
+    run_go_test(
+        "TestRunPack_ReadsWhatTheRealHelperWrote",
+        "./internal/runpack/",
+        {
+            "PYTHONPATH": str(REPO),
+            "HNX_RUNPACK_HELPER": json.dumps({"command": command, "records": str(site.records)}),
+        },
+    )
+
+
+def test_a_pass_from_request_rows_is_the_pass_the_job_database_gives(tmp_path):
+    site = PassSite(tmp_path)
+    world = site.world
+    world.run(1)
+    world.apply(world.build(), add("a", "A"))  # a cursor: run 1 is behind it
+    world.run(2, finished="2026-01-15T10:30:00Z")
+    world.run(3, finished="2026-01-15T10:30:00Z")
+    world.run(4, session="s-9")
+    world.run(5, session="s-9")
+    world.run(6, shadow=1)
+    result = site.pack(runs=site.rows()[::-1])  # whatever order they come in
+    run = {"run_id": RUN, "lane": "real", "grants": {"toolsets": [], "servers": []},
+           "report_mark": MARK, "purpose": "consolidate"}  # fmt: skip
+    built = world.build(run=run)
+    assert [t.run_id for t in built.transcripts] == ["run-2", "run-3"]
+    assert built.dropped.runs == {"session-shared": 2, "shadow": 1}
+    assert result["pack_id"] == digest_of(built.pack) == digest_of(site.stored())
+
+
+def test_another_agents_row_in_a_request_is_not_this_profiles_run(tmp_path):
+    """The helper cannot check a row's owner: the run folder's own pack says whose run it was."""
+    site = PassSite(tmp_path)
+    world = site.world
+    world.run(1)
+    world.run(2, agent="zulu")
+    path = world.runs / "run-2" / "pack.json"
+    pack = json.loads(path.read_text())
+    pack["profile"]["id"] = "profile:zulu"
+    path.write_text(json.dumps(pack))
+    result = site.pack()
+    assert {"section": "runs", "class": "other-profile", "count": 1} in result["left_out"]
+    assert "output 2" not in site.stored()["text"]
+
+
+@pytest.mark.parametrize("count, failure", [(4999, "deferred"), (5000, "over-bound")])
+def test_a_full_list_of_rows_fails_the_pack(tmp_path, count, failure):
+    site = PassSite(tmp_path)
+    row = {"session_id": "", "state": "done", "shadow": True, "finished_at": "2026-01-15T10:00:00Z"}
+    result = site.pack(runs=[{**row, "run_id": f"run-{n}"} for n in range(count)])
+    assert (result["status"], result["failure"]) == ("failed", failure)
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    ["link", "group-writable", "folder-writable", "not-root", "too-large", "push", "shared",
+     "list", "unnamed"],
+)  # fmt: skip
+def test_a_sources_file_that_is_not_roots_word_for_the_profile_gives_no_pass(
+    tmp_path, monkeypatch, spoil
+):
+    site = PassSite(tmp_path)
+    site.world.run(1)
+    path, own = site.sources, {site.world.profile["id"]: site.world.via}
+    if spoil == "link":
+        path.rename(tmp_path / "elsewhere.json")
+        path.symlink_to(tmp_path / "elsewhere.json")
+    elif spoil == "group-writable":
+        path.chmod(0o664)
+    elif spoil == "folder-writable":
+        (tmp_path / "etc").mkdir()
+        site.args["sources"] = str(path.rename(tmp_path / "etc" / path.name))
+        (tmp_path / "etc").chmod(0o777)
+    elif spoil == "not-root":
+        monkeypatch.setattr(memory_index, "_ROOT_OWNERS", frozenset({0}))
+    elif spoil == "too-large":
+        path.write_text(json.dumps(own) + " " * run_pack.MAX_SOURCES)
+    elif spoil == "push":
+        path.write_text(json.dumps({**own, "profile:zulu": "push:x"}))
+    elif spoil == "shared":
+        path.write_text(json.dumps({**own, "profile:zulu": site.world.via}))
+    elif spoil == "list":
+        path.write_text(json.dumps([site.world.via]))
+    else:
+        path.write_text(json.dumps({"profile:zulu": site.world.via}))
+    result = site.pack()
+    assert (result["status"], result["failure"]) == ("failed", "profile")
+    assert not (site.world.runs / RUN / "pack.json").exists()
+
+
+def test_a_pass_on_a_model_role_that_is_not_the_profiles_fails_as_profile(tmp_path):
+    s = spec()
+    s["model_role"] = "mdl:main-reasoner"
+    s["memory_consolidation"] = {"model_role": "mdl:stronger", "budgets": dict(s["budgets"])}
+    roles = {**ROLES, "stronger": ROLES["main-reasoner"]}
+    site = PassSite(tmp_path, verified(compile_profile(s, library(), roles=roles)))
+    site.world.run(1)
+    result = site.pack()
+    assert (result["status"], result["failure"]) == ("failed", "profile")
+
+
+def test_an_ordinary_request_with_job_rows_is_not_a_request(site):
+    assert cli.main(site.argv({**request(), "runs": []})) == 2
+    assert list(site.records.iterdir()) == []
+
+
+def test_the_command_builds_a_pass_from_agents_and_sources(tmp_path, capsys):
+    site = PassSite(tmp_path)
+    site.world.run(1)
+    a = site.args
+    (tmp_path / "request.json").write_text(
+        json.dumps(request(purpose="consolidate", runs=site.rows()))
+    )
+    argv = ["agent", "run", "pack", str(tmp_path / "request.json"), "--profile", a["profiles"][0]]
+    for name in ("policy", "lock", "registry", "state", "deny", "records", "agents", "sources"):
+        argv += [f"--{name}", a[name]]
+    assert cli.main([*argv, "--index-dir", a["index_dir"]]) == 0
+    assert json.loads(capsys.readouterr().out)["kind"] == "pass"
+
+
+def test_a_pass_counts_the_runs_it_shows_without_their_records(tmp_path):
+    site = PassSite(tmp_path)
+    world = site.world
+    world.run(1)
+    for n in (2, 3):
+        world.job(n)
+        world.record(n, via="push:sender")
+        world.files(n)
+    result = site.pack()
+    assert result["left_out"] == [{"section": "runs", "class": "unbound", "count": 2}]
+    assert schema_errors("agent", "run_pack_result", result) == []
+
+
+def test_a_source_the_store_holds_nothing_from_fails_the_pack(tmp_path):
+    site = PassSite(tmp_path)
+    site.world.run(1)
+    site.sources.write_text(json.dumps({site.world.profile["id"]: "spool:/mistyped"}))
+    result = site.pack()
+    assert (result["status"], result["failure"]) == ("failed", "profile")
+    assert not (site.world.runs / RUN / "pack.json").exists()
+    # with no run to show nothing would be used up: that is an ordinary wait
+    assert site.pack(runs=[])["failure"] == "deferred"
+
+
+@pytest.mark.parametrize("named", ["agents", "sources"])
+def test_an_ordinary_pack_does_not_look_at_what_only_a_pass_reads(site, named):
+    result = site.pack(**{named: str(site.tmp / "gone")})
+    assert result["status"] == "ready"
+
+
+def test_a_profile_named_with_null_is_shown_its_runs_at_once_and_the_store_is_not_opened(tmp_path):
+    site = PassSite(tmp_path)
+    world = site.world
+    world.run(1)
+    world.job(2)  # a young run with no record: with a source of its own it would be waited for
+    world.files(2)
+    site.sources.write_text(json.dumps({world.profile["id"]: None, "profile:zulu": None}))
+    for path in tmp_path.glob("activity.db*"):
+        path.unlink()
+    result = site.pack()
+    assert result["status"] == "ready"
+    assert result["left_out"] == [{"section": "runs", "class": "unbound", "count": 2}]
+    assert "output 1" not in site.stored()["text"]
+    assert not list(tmp_path.glob("activity.db*"))

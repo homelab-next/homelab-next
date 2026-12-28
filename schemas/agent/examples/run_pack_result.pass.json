@@ -1,0 +1,27 @@
+{
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "trace_id": "fedcba9876543210fedcba9876543210",
+  "kind": "pass",
+  "status": "ready",
+  "pack_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "prompt_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "prompt_bytes": 1200,
+  "grants": {
+    "toolsets": [],
+    "servers": []
+  },
+  "left_out": [
+    {
+      "section": "runs",
+      "class": "waiting"
+    }
+  ],
+  "pass": {
+    "budgets": {
+      "max_input_tokens": 100000,
+      "max_output_tokens": 8000,
+      "max_runtime_s": 900,
+      "max_tool_calls": 0
+    }
+  }
+}
