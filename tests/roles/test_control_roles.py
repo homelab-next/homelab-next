@@ -4037,6 +4037,82 @@ def test_auditd_health_wants_both_keys_of_the_persistence_group(first):
     assert "no rule is loaded for systemd_persistence" in results[1][1]
 
 
+def _first(tmp_path):
+    there = [tmp_path / "lib" / "security", tmp_path / "pam.d"]
+    for folder in there:
+        folder.mkdir(parents=True)
+    plain = tmp_path / "a-file"
+    plain.write_text("")
+    # one folder whose parent is missing too: the kernel would refuse its watch
+    others = [tmp_path / "other-arch" / "security", plain]
+    v = auditd_vars(
+        tmp_path,
+        auditd_rule_groups=["auth_binaries"],
+        auditd_auth_binary_folders=[
+            {"path": str(p), "key": "auth_config" if p == there[1] else "auth_binaries"}
+            for p in [there[0], *others, there[1]]
+        ],
+    )
+    return {"role": "auditd", "tasks_from": "config", "extra_vars": v, "setup": {"v": v, "there": there}}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_auth_binaries_group_watches_only_the_folders_that_are_there(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    rules = tmp_path / "50-homelabnext.rules"
+    lines = [line for line in rules.read_text().splitlines() if line.startswith("-")]
+    modules, config = first.setup["there"]
+    assert lines == [
+        "-w /usr/sbin/sshd -p wa -k auth_binaries",
+        f"-w {modules} -p wa -k auth_binaries",
+        f"-w {config} -p wa -k auth_config",
+    ]
+    # the look at the folders happens in a check run too: it finds nothing to change
+    again = run_role(tmp_path, "auditd", "config", first.setup["v"], check=True)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert re.search(r"changed=0\s", again.stdout), again.stdout
+
+
+@pytest.mark.static
+def test_auditd_auth_binaries_folders_cover_the_architectures_and_the_group_is_opt_in():
+    import yaml
+
+    role = Path(__file__).resolve().parents[2] / "ansible" / "roles" / "auditd"
+    fixed = yaml.safe_load((role / "vars" / "main.yml").read_text(encoding="utf-8"))
+    assert {f["path"]: f["key"] for f in fixed["auditd_auth_binary_folders"]} == {
+        "/usr/lib/x86_64-linux-gnu/security": "auth_binaries",
+        "/usr/lib/aarch64-linux-gnu/security": "auth_binaries",
+        "/usr/lib/security": "auth_binaries",
+        "/usr/lib64/security": "auth_binaries",
+        "/usr/lib/openssh": "auth_binaries",
+        "/etc/pam.d": "auth_config",
+    }
+    assert "auth_binaries" in fixed["auditd_known_groups"]
+    defaults = yaml.safe_load((role / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    assert "auth_binaries" not in defaults["auditd_rule_groups"]
+
+
+def _first(tmp_path):
+    programs = "-w /usr/sbin/sshd -p wa -k auth_binaries\n"
+    config = "-w /etc/pam.d -p wa -k auth_config\n"
+    cases = [
+        {"auditd_auditctl_cli": fake(tmp_path / f"auditctl-{i}",
+                                     f"import sys\nprint('enabled 1\\n' if sys.argv[1] == '-s' else {loaded!r}, end='')\n")}
+        for i, loaded in enumerate([programs + config, programs])
+    ]  # fmt: skip
+    v = auditd_vars(tmp_path, auditd_rule_groups=["auth_binaries"])
+    return {"runner": run_cases, "role": "auditd", "tasks_from": "health", "base_vars": v,
+            "overrides": cases}  # fmt: skip
+
+
+@first_run(_first)
+def test_auditd_health_wants_both_keys_of_the_auth_binaries_group(first):
+    results, _ = first
+    assert [not f for f, _ in results] == [True, False], results
+    assert "no rule is loaded for auth_config" in results[1][1]
+
+
 AUDIT_STATES = [
     ("-w /etc/passwd -p wa -k hnx-identity\n-a always,exit -S adjtimex -F key=hnx-time\n", "enabled 1\n", True),
     ("-w /etc/passwd -p wa -k hnx-identity\n", "enabled 1\n", False),
