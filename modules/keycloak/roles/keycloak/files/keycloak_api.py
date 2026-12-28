@@ -361,7 +361,8 @@ def with_secrets(doc: dict, secrets: dict) -> dict:
         if not isinstance(value, str) or len(value) < 32:
             raise Refused(
                 f"client {c['clientId']}: no secret of 32 characters or more was given "
-                f"(its name in the secret store's idp/clients area: {c['clientId']})"
+                f"(its entry in the secret store: idp/clients/{c['clientId']}, or the one "
+                "keycloak_client_secret_refs names for it)"
             )
         c["secret"] = value
     return out

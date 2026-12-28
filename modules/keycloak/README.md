@@ -66,7 +66,8 @@ deployment as before. The same option scopes the edge's Caddy output.
 - **Groups** are the registry's group-to-role table: for the new lab, `lab-approvers` (approve on
   the hub) and `lab-admins` (view), from the hub row's `roles`. **Clients**: one confidential
   client per `auth: idp` service and one for the auth proxy (oauth2-proxy), its callback on every
-  site it guards. Each client's secret is `idp/clients/<client>` in the secret store (the generator's name;
+  site it guards. Each client's secret is `idp/clients/<client>` in the secret store (the generator's name, unless
+  `keycloak_client_secret_refs` names another entry;
   the auth proxy's is `idp/clients/<auth-proxy row name>`, which H3's `modules/caddy`
   reads too). The issuer the auth proxy is configured with is `https://<public name>/realms/<lab
   name>`, and every token carries the `groups` claim with those group names.
@@ -208,7 +209,7 @@ The overlay carries every real value ([selection](../../docs/modules/selection.m
    `A-Z a-z 0-9 . _ ~ + / = @ % ^ * -`, different), `keycloak/tls-cert` and `keycloak/tls-key`
    (the lab CA's server certificate for `keycloak_tls_server_name`, e.g. `idp.svc.<domain>`),
    `keycloak/ca` (the lab CA's certificate), and one `idp/clients/<client>` per client the
-   rendered realm names (32 characters or more), including the auth proxy's.
+   rendered realm names (32 to 256 of `A-Z a-z 0-9 . _ ~ + / = -`), including the auth proxy's.
 5. **The realm**: `hnx registry generate lab/services.yml <out> --only idp_realm
    --reserved-username <name> ...` with the site's reserved names (at least the Stage 4 proof
    approver, which is built in, and any other proof or test caller the site has used).
@@ -257,6 +258,35 @@ HNX_IDP_ADMIN_USER=hnx-admin HNX_IDP_ADMIN_PASSWORD=<from the secret store> \
     --target <checkout>/modules/keycloak/conformance/target.yml
 ```
 
+## Replace one client's secret
+
+If the store lets the login that makes entries create but not change them, a leaked client secret is replaced
+under a new name. First look for the old name (`idp/clients/<client>`) in the site's variables: several
+applications can sign in with one client, and each reads it through a setting of its own.
+
+1. Create the new entry, e.g. `idp/clients/<client>-2` (32 to 256 of `A-Z a-z 0-9 . _ ~ + / = -`, a name no
+   client has). Under `idp/clients` whatever reads the old entry can usually read it too. The census
+   labels an entry there by its `namespaces` setting. `secrets/metadata.json` lists `idp/clients/<client>` only,
+   so a new entry gets no `hnx_module` key from it. An entry elsewhere needs access and an owner seen to.
+2. Name it in the role's variables (here the auth proxy's client):
+
+   ```yaml
+   keycloak_client_secret_refs:
+     auth-proxy: secret:idp/clients/auth-proxy-2
+   ```
+
+3. Install Keycloak. The realm takes the new secret; the run reports `client <client> secret`, and the map
+   by itself recreates and restarts no container.
+4. Straight after, point each application that signs in with this client at the new entry (its own setting,
+   e.g. `caddy_auth_proxy_client_ref` or `openwebui_oidc_client_secret_ref`) and install it. Between steps
+   3 and 4, sign-ins of those applications fail.
+
+Keep the line in the map: without it the next run reads `idp/clients/<client>` again and puts the old secret
+back.
+
+**The way back** (only while the old secret may still be used): take the line out, install Keycloak, then set
+each application's own reference back and install it. Sign-ins of those applications fail in between.
+
 ## Known limits
 
 - **Upgrading from an OTP-era realm.** A realm imported from a render before 2026-11-13 binds
@@ -282,7 +312,8 @@ HNX_IDP_ADMIN_USER=hnx-admin HNX_IDP_ADMIN_PASSWORD=<from the secret store> \
   database's container) or the admin's (the admin console), then the secret; `health` fails while
   the stored admin password does not sign in.
 - **Client secrets are outside the module's namespace** (`idp/clients/<client>` in the secret store, the
-  generator's names, ADR-0034), so `credentials` cannot list them; the role reads them by name.
+  generator's names, ADR-0034), so `credentials` cannot list them; the role reads them by name
+  (`keycloak_client_secret_refs` names another entry for single clients).
 - **The containers are on a bridge network**, so `egress: none` is what the IdP is configured to
   do (no identity brokering, no SMTP, no remote JWKS), not a network rule (`hnx modules check`
   warns).

@@ -36,6 +36,9 @@ keycloak_db_user: keycloak
 keycloak_admin_user: hnx-admin
 keycloak_admin_login_ref: secret:keycloak/admin-password
 keycloak_db_login_ref: secret:keycloak/db-password
+# another entry for single clients' secrets, client id -> secret:<name> (README, "Replace one client's secret");
+# a client that is not named here has the entry idp/clients/<client>
+keycloak_client_secret_refs: {}
 # the server certificate and key (PEM) the lab's internal CA issued for keycloak_tls_server_name,
 # and that CA's certificate (PEM; the hooks verify the server with it)
 keycloak_tls_cert_ref: secret:keycloak/tls-cert

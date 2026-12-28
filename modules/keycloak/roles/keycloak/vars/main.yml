@@ -39,6 +39,18 @@ keycloak_login_value_pattern: '^[A-Za-z0-9._~+/=@%^*-]{24,256}\Z'
 keycloak_username_pattern: '^[a-z0-9](?:[a-z0-9._@-]{0,62}[a-z0-9])?\Z'
 # the secret-store area of the OIDC clients' secrets (the idp_realm generator's, ADR-0034)
 keycloak_client_area: secret:idp/clients
+# the reference of client `item`'s secret (a loop over keycloak_client_ids): the site's own, else the area's
+keycloak_client_ref: "{{ keycloak_client_secret_refs.get(item, keycloak_client_area ~ '/' ~ item) }}"
+# clients whose entry in the site's map is not a secret: reference, and keys of such entries that name no client (a
+# swapped pair: the key may be the secret, so it is only counted). Neither ever holds what stands in the map's place
+keycloak_unfit_keys: >-
+  {{ [] if keycloak_client_secret_refs is not mapping else
+     keycloak_client_secret_refs.keys() | difference(keycloak_client_secret_refs | dict2items
+       | selectattr('value', 'string') | selectattr('value', 'match', keycloak_ref_pattern) | map(attribute='key')) }}
+keycloak_unfit_clients: "{{ keycloak_client_ids | intersect(keycloak_unfit_keys) }}"
+# ids the site's map names that the realm has no client for (client ids only, so the refusal can be shown:
+# the role lint wants no_log on a task that names a *_secret_* variable)
+keycloak_unknown_clients: "{{ keycloak_client_secret_refs.keys() | difference(keycloak_client_ids) }}"
 keycloak_scripts: "{{ role_path }}/files"
 keycloak_placeholder_pattern: '^\$\(env:[A-Z0-9_]+\)\Z'
 keycloak_client_id_pattern: '^[a-z][a-z0-9-]{0,62}\Z'
