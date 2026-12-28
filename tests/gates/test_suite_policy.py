@@ -782,6 +782,20 @@ def test_timings_come_from_the_durations_the_shards_recorded(tmp_path):
     assert shard_report.load_timings(tmp_path / "none.json") is None
 
 
+def test_timings_that_do_not_know_a_fifth_of_the_time_are_outdated():
+    reports = [{"durations": {"a::known": 8.0, "a::new": 1.9, "a::quick": 0.9}}]
+    timings = ({shard_report.timing_key("a::known"): 5.0}, 0.1)
+    assert (
+        shard_report.outdated_timings(reports, timings) == ""
+    )  # 1.9 of 9.9 s; the quick ones never count
+    reports.append({"durations": {"b::new": 1.0}})
+    assert "take 27% of the time" in shard_report.outdated_timings(reports, timings)
+    assert (
+        shard_report.outdated_timings(reports, None) == ""
+    )  # no file: the hash split, nothing to renew
+    assert shard_report.outdated_timings([{}], timings) == ""
+
+
 SHARDED = {
     f"{suite}__test_{suite}_{name}": "".join(f"def test_{k}():\n    pass\n\n" for k in range(5))
     for suite in ("a", "b")
