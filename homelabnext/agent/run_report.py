@@ -66,6 +66,7 @@ from .run_pack import (
     _there,
     _write,
     read_record,
+    settle_folder,
 )
 from .run_records import KEEP_DAYS, OUTCOME, RUN_ID, retire_and_say
 from .run_records import keep_days as _keep_days
@@ -281,7 +282,9 @@ def _create(path: Path, text: str, gid: int) -> None:
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            os.fchown(fh.fileno(), -1, gid)
+            # asked only when it differs: the unit's sandbox refuses the call itself
+            if os.fstat(fh.fileno()).st_gid != gid:
+                os.fchown(fh.fileno(), -1, gid)
             os.fchmod(fh.fileno(), FILE_MODE)
             fh.write(text)
             fh.flush()
@@ -305,8 +308,7 @@ def report_run(
     folder = Path(records) / run_id
     with contextlib.suppress(FileExistsError):
         os.mkdir(folder, DIR_MODE)
-        os.chown(folder, -1, gid)
-        os.chmod(folder, DIR_MODE)
+        settle_folder(folder, gid)
     if not stat.S_ISDIR(os.lstat(folder).st_mode):
         raise AgentError(f"{folder} is not a directory")
     with directory_lock(folder, timeout=0):

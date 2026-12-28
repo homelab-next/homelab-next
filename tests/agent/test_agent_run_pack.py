@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The pack of one run (ADR-0068, implementation step 2): ``hnx agent run pack|show``."""
 
+import contextlib
 import json
 import os
 import stat
@@ -26,11 +27,13 @@ from homelabnext.agent import (
     memory_index,
     run_pack,
 )
+from homelabnext.agent import memory as memory_mod
 from homelabnext.agent.digest import digest_of, sha256_text
 from homelabnext.agent.memory import FileBackend, MemoryStore
 from homelabnext.agent.schemas import schema_errors
-from homelabnext.memory_admin import MemoryAdmin
-from homelabnext.state import StateLockBusy
+from homelabnext.memory_admin import MemoryAdmin, principal
+from homelabnext.memory_admin import cli as admin_cli
+from homelabnext.state import StateLockBusy, StateStore
 from homelabnext.state.store import directory_lock
 from tests.suite_policy import require_tool
 
@@ -599,6 +602,65 @@ def test_init_makes_both_files_of_a_new_site_and_a_pack_is_ready(tmp_path):
     other.write_bytes(site.deny.read_bytes())
     site.deny = other
     assert site.pack()["failure"] == "deny-file"
+
+
+def test_init_writes_the_deny_file_as_the_caller_and_only_the_state_as_its_owner(
+    tmp_path, monkeypatch
+):
+    """Run by root, a deny file written as the state's owner would be one the runtime can write
+    (and in a directory of root's the write fails)."""
+    site = new_site(tmp_path)
+    as_owner, wrote = [False], []
+
+    @contextlib.contextmanager
+    def dropped(path, expect=None):
+        as_owner[0] = True
+        try:
+            yield
+        finally:
+            as_owner[0] = False
+
+    monkeypatch.setattr(memory_mod, "_as_owner", dropped)
+    write, rewrite = memory_mod.DenyFile.write, StateStore.rewrite
+    monkeypatch.setattr(
+        memory_mod.DenyFile, "write", lambda s, d: wrote.append(("deny", *as_owner)) or write(s, d)
+    )
+    monkeypatch.setattr(
+        StateStore,
+        "rewrite",
+        lambda s, fn: wrote.append(("state", *as_owner)) or rewrite(s, fn),
+    )
+    assert init(site) == 0
+    assert wrote == [("deny", False), ("state", True)]
+
+
+@pytest.mark.parametrize("fault", [None, "open directory", "linked directory", "linked lock"])
+def test_init_by_root_makes_nothing_where_another_user_could_change_it(
+    tmp_path, monkeypatch, capsys, fault
+):
+    site = new_site(tmp_path)
+    monkeypatch.setattr(admin_cli, "_euid", lambda: 0)
+    monkeypatch.setattr(principal, "_TRUST_ABOVE", tmp_path)
+    monkeypatch.setattr(principal, "_ROOT_OWNERS", frozenset({0, os.getuid()}))
+    tmp_path.chmod(0o755)
+    real, elsewhere = tmp_path / "deny", tmp_path / "elsewhere"
+    real.mkdir(mode=0o755)
+    elsewhere.write_text("a file of somebody else")
+    elsewhere.chmod(0o600)
+    site.deny = real / "deny.json"
+    if fault == "open directory":
+        real.chmod(0o775)
+    elif fault == "linked directory":
+        (tmp_path / "link").symlink_to(real)
+        site.deny = tmp_path / "link" / "deny.json"
+    elif fault == "linked lock":
+        (real / "deny.json.lock").symlink_to(elsewhere)
+    before = sorted(p.name for p in real.iterdir())
+    assert init(site) == (1 if fault else 0)
+    if fault:
+        assert "nothing was made" in capsys.readouterr().err
+        assert sorted(p.name for p in real.iterdir()) == before and not site.state.exists()
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o600
 
 
 def test_init_writes_nothing_over_files_that_fit(site, capsys):

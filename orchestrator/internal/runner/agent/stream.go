@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"syscall"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runpack"
 )
 
 // The usage stream's bounds (ADR-0051 decision 4).
@@ -52,6 +54,34 @@ func readBounded(path string, limit int64) ([]byte, error) {
 		return nil, errors.New("not a regular file")
 	}
 	return io.ReadAll(io.LimitReader(f, limit+1))
+}
+
+// maxReportBytes bounds the copy of a session's report file.
+const maxReportBytes = runpack.MaxReportFile
+
+// copyReport copies the report file the session left in out to dst, the controller's own 0600
+// file, without reading it: no file is no copy. One that is a link, no plain file, unreadable or
+// too large is copied as an empty file, which the helper records as unreadable. A copy that
+// cannot be written is left out, and the helper then takes the report from the answer.
+func copyReport(out, dst string) {
+	if dst == "" {
+		return
+	}
+	data, err := readBounded(filepath.Join(out, "report.json"), maxReportBytes)
+	switch {
+	case err == nil && data == nil:
+		return
+	case err != nil || len(data) > maxReportBytes:
+		data = nil
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return
+	}
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		_ = os.Remove(dst)
+	}
 }
 
 // parseStream is the stream's records, or why it breaks a bound or holds an invalid record (the

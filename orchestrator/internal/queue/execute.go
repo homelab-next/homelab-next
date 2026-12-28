@@ -79,6 +79,13 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		return
 	}
 	requeued := false
+	// deferred first, so it runs last: the state is written, the capacity released and the
+	// event out before the report is looked at (ADR-0068 decision 8)
+	defer func() {
+		if !requeued && sch.cfg.Reports != nil {
+			sch.cfg.Reports.Finished(runID)
+		}
+	}()
 	defer func() {
 		if !requeued {
 			sch.emitTerminal(runID)

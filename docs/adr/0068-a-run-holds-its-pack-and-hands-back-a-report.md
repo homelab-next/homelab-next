@@ -2,7 +2,7 @@
 summary: For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.
 summary_of: outline:sha256:703612a771830d23
 build: partly
-build_done: 2
+build_done: 4
 build_total: 8
 ---
 # ADR-0068: A run holds its pack and hands back a report
@@ -536,12 +536,26 @@ release. Steps 6 and 7 wait until something needs them.
 |---|---|
 | 1. This record | Built |
 | 2. The pack command | Built |
-| 3. The controller holds the pack | Not built |
-| 4. The report | Not built |
+| 3. The controller holds the pack | Built |
+| 4. The report | Built |
 | 5. Grants and the pass at dispatch | Not built |
 | 6. Contract 1.1 | Not built |
 | 7. `dispatch` in parts | Not built |
 | 8. Docs | Not built: each step brings its own part |
+
+Where steps 3 and 4 differ from the text above:
+
+- **The end of a long answer.** The service manager lets one unit have 1 MiB of credentials in all. Of an
+  answer over 512 KiB only the end is handed over, from the start of a line, and the request says so
+  (`answer_cut`, `answer_bytes`). The report's block stands at the end. A second block in the part left
+  out is therefore not seen, so not `ambiguous`. A block with more than 512 KiB behind it is lost
+  (`none`), and so is one after the first 1 MiB, which is all a job stores.
+- **Catching up.** The running controller does it at its start and once an hour. `controller report
+  --pending` is for a controller that does not run; beside a running one it does nothing, and a
+  controller cannot start until it has ended.
+- **A folder that is gone** gives the class `no-record` once.
+- **A new site.** The deploy makes the memory's state and deny files (`hnx agent memory init`) as root: the
+  deny file is root's, the state file its directory's owner's.
 
 ### Operator decisions
 

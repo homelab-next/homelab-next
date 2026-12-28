@@ -7,7 +7,13 @@
 //	unitdriver render REQUEST.json   # the suite as the deploy: one profile's template, to stdout
 //	unitdriver polkit USER SLUG...   # the polkit rule for those profiles, to stdout
 //	unitdriver run < REQUEST.json    # the suite as the controller: one attempt, its outcome to stdout
+//	unitdriver helper pack|report RUN_ID   # as the controller: that run's helper unit, to its end
+//	unitdriver helper retire               # as the controller: the retention unit, to its end
+//	unitdriver handin RECORDS REQUEST ANSWER [REPORT]   # as the controller: one run's report
 //
+// handin is the controller's own hand-in (package runpack: the copies, the answer's end, the unit
+// and the stored outcome) and prints the outcome's state and class.
+// helper prints the unit's exit status (the controller's own launcher of the ADR-0068 helpers).
 // run is the controller's own code path (runner/agent's RunPrepared): it writes the run's inputs,
 // starts the run's unit over the system bus, stops it on SIGTERM (the suite's cancel), and reads
 // how it ended. It runs as the controller's user, so the polkit rule is what lets it act.
@@ -27,6 +33,7 @@ import (
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
 	agent "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runpack"
 )
 
 // renderRequest is a template to render.
@@ -59,7 +66,7 @@ type runRequest struct {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: unitdriver render FILE | polkit USER SLUG... | run")
+		fmt.Fprintln(os.Stderr, "usage: unitdriver render FILE | polkit USER SLUG... | helper pack|report RUN_ID | helper retire | handin RECORDS REQUEST ANSWER [REPORT] | run")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -70,11 +77,78 @@ func main() {
 			os.Exit(2)
 		}
 		os.Stdout.Write(agent.RenderPolkit(os.Args[2], os.Args[3:]))
+	case "helper":
+		os.Exit(helper(os.Args[2:]))
+	case "handin":
+		os.Exit(handin(os.Args[2:]))
 	case "run":
 		os.Exit(run(os.Stdin, os.Stdout))
 	default:
 		os.Exit(2)
 	}
+}
+
+// helper starts one helper unit as the controller's launcher does and waits for its end.
+func helper(args []string) int {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	units := &agent.PackUnits{}
+	var status int
+	var err error
+	switch {
+	case len(args) == 2 && args[0] == "pack":
+		status, err = units.Launch(ctx, args[1], "")
+	case len(args) == 2 && args[0] == "report":
+		status, err = units.Report(ctx, args[1], "")
+	case len(args) == 1 && args[0] == "retire":
+		status, err = units.Retire(ctx)
+	default:
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "unitdriver helper:", err)
+		return 1
+	}
+	fmt.Println(status)
+	return 0
+}
+
+// handin hands one finished run's report in as the controller does.
+func handin(args []string) int {
+	if len(args) != 3 && len(args) != 4 {
+		return 2
+	}
+	files := make([][]byte, len(args)-1)
+	for i, path := range args[1:] {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "unitdriver handin:", err)
+			return 2
+		}
+		files[i] = data
+	}
+	var req runpack.ReportRequest
+	if err := json.Unmarshal(files[0], &req); err != nil {
+		fmt.Fprintln(os.Stderr, "unitdriver handin:", err)
+		return 2
+	}
+	units := &agent.PackUnits{}
+	r := &runpack.Reporter{
+		RecordsDir: args[0], Dir: agent.ReportDir(agent.DefaultInputRoot), Limit: time.Minute, Launch: units.Report,
+		Logf: func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
+	}
+	if len(files) == 3 {
+		if err := os.WriteFile(r.Copy(req.RunID), files[2], 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "unitdriver handin:", err)
+			return 1
+		}
+	}
+	state, class, ok := r.Report(context.Background(), req, string(files[1]))
+	if !ok {
+		return 1
+	}
+	fmt.Println(state, class)
+	return 0
 }
 
 func render(args []string) int {

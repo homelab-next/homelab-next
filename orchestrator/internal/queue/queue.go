@@ -98,6 +98,8 @@ type Config struct {
 	// nil = no pack.
 	Packs     PackBuilder
 	PackAgent func(agentKey string) bool
+	// Reports handles the report of a finished run that had a pack (ADR-0068); nil = none.
+	Reports *Reporting
 	// Purpose is a job's purpose (runpack.PurposeConsolidate for a memory pass). nil, as long as
 	// no job has one: ADR-0050's dispatch of a pass sets it.
 	Purpose func(*store.Job) string
@@ -238,6 +240,9 @@ func New(cfg Config) (*Scheduler, error) {
 	cfg.Contracts = cloneContracts(cfg.Contracts)
 	sch := &Scheduler{cfg: cfg, execs: map[string]*runExec{}}
 	sch.SetProfiles(cfg.Profiles)
+	if cfg.Reports != nil {
+		cfg.Reports.live = sch.executing
+	}
 	return sch, nil
 }
 
@@ -299,6 +304,14 @@ func (sch *Scheduler) LoadedRevision(agentKey string) (revision, file string) {
 func (sch *Scheduler) HasProfile(agentKey string) bool {
 	_, err := sch.resolve(agentKey)
 	return err == nil
+}
+
+// executing says runID's executor has not returned.
+func (sch *Scheduler) executing(runID string) bool {
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	_, ok := sch.execs[runID]
+	return ok
 }
 
 // CancelRun cancels the context of runID's live executor, which stops its session (the runner

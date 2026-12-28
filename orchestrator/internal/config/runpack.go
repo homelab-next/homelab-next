@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,10 +16,11 @@ import (
 
 // The run_pack block's defaults (ADR-0068 decisions 10 and 12) and the largest time limit.
 const (
-	DefaultPackTimeoutS = 20
-	DefaultKeepDays     = 30
-	maxPackTimeoutS     = 600
-	maxKeepDays         = 3650
+	DefaultPackTimeoutS   = 20
+	DefaultKeepDays       = 30
+	maxPackTimeoutS       = 600
+	DefaultReportTimeoutS = 30
+	maxKeepDays           = 3650
 )
 
 // RunPack is the run_pack block: where the run records are, the helper that writes them and how
@@ -36,6 +38,31 @@ type RunPack struct {
 	Command []string `yaml:"command"`
 	// User is the platform's memory user the pack unit runs as. The unit launcher's only.
 	User string `yaml:"user"`
+	// ReportCommand is the report helper's fixed argv, as `hnx agent run report` with the files
+	// it reads; the records directory, the retention and the run's own inputs are appended. The
+	// retention command is the same program's `agent run retire`. ReportTimeoutS bounds one call
+	// of either (default 30).
+	ReportCommand  []string `yaml:"report_command"`
+	ReportTimeoutS int      `yaml:"report_timeout_s"`
+}
+
+// ReportLimit is one report's time limit.
+func (r RunPack) ReportLimit() time.Duration {
+	if r.ReportTimeoutS == 0 {
+		return DefaultReportTimeoutS * time.Second
+	}
+	return time.Duration(r.ReportTimeoutS) * time.Second
+}
+
+// RetireCommand is the retention command's argv: ReportCommand up to its `run report`, then
+// retire; nil when ReportCommand has none.
+func (r RunPack) RetireCommand() []string {
+	for i := 1; i < len(r.ReportCommand); i++ {
+		if r.ReportCommand[i-1] == "run" && r.ReportCommand[i] == "report" {
+			return append(slices.Clone(r.ReportCommand[:i]), "retire")
+		}
+	}
+	return nil
 }
 
 // Limit is one build's time limit.
@@ -61,6 +88,24 @@ func plainPath(p string) bool {
 	return filepath.IsAbs(p) && filepath.Clean(p) == p && p != "/" && !strings.ContainsAny(p, " %$\"'\\\n\r\t\x00")
 }
 
+// checkHelper holds a helper's argv to an absolute program and plain arguments, none of them one
+// the controller appends itself.
+func checkHelper(name string, argv []string, appended ...string) error {
+	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
+		return fmt.Errorf("%s must start with an absolute program", name)
+	}
+	for _, a := range argv {
+		if strings.ContainsAny(a, "\x00\n\r") {
+			return fmt.Errorf("%s: an argument holds a NUL or a line break", name)
+		}
+		flag, _, _ := strings.Cut(a, "=")
+		if slices.Contains(appended, flag) {
+			return fmt.Errorf("%s names %s: the controller appends it", name, flag)
+		}
+	}
+	return nil
+}
+
 func (c Config) checkRunPack() error {
 	r := c.RunPack
 	if r == nil {
@@ -78,16 +123,17 @@ func (c Config) checkRunPack() error {
 	if r.KeepDays < 0 || r.KeepDays > maxKeepDays {
 		return fmt.Errorf("run_pack.keep_days %d: want 1 to %d", r.KeepDays, maxKeepDays)
 	}
-	if len(r.Command) == 0 || !filepath.IsAbs(r.Command[0]) {
-		return errors.New("run_pack.command must start with an absolute program")
+	if err := checkHelper("run_pack.command", r.Command, "--records"); err != nil {
+		return err
 	}
-	for _, a := range r.Command {
-		if strings.ContainsAny(a, "\x00\n\r") {
-			return errors.New("run_pack.command: an argument holds a NUL or a line break")
-		}
-		if a == "--records" || strings.HasPrefix(a, "--records=") {
-			return errors.New("run_pack.command names --records: the controller appends records_dir")
-		}
+	if err := checkHelper("run_pack.report_command", r.ReportCommand, "--records", "--keep-days", "--request", "--answer", "--report-file"); err != nil {
+		return err
+	}
+	if r.RetireCommand() == nil {
+		return errors.New("run_pack.report_command must be an `agent run report` command: its arguments hold run, then report")
+	}
+	if r.ReportTimeoutS < 0 || r.ReportTimeoutS > maxPackTimeoutS {
+		return fmt.Errorf("run_pack.report_timeout_s %d: want 1 to %d", r.ReportTimeoutS, maxPackTimeoutS)
 	}
 	if c.Runner.Agent.Launcher != "unit" {
 		return nil

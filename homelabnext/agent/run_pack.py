@@ -267,6 +267,17 @@ def _write(path: Path, text: str, gid: int) -> None:
     atomic_write_text(path, text, mode=FILE_MODE, gid=gid)  # both set before the name exists
 
 
+def settle_folder(folder: Path, gid: int) -> None:
+    """The group and permissions of a run's folder.  A records directory with the setgid bit gives
+    the folder its group and keeps it on the files; a chmod by a user outside that group would drop
+    the bit, so none is made unless the permissions are wrong."""
+    info = os.lstat(folder)
+    if info.st_gid != gid:
+        os.chown(folder, -1, gid, follow_symlinks=False)
+    if stat.S_IMODE(info.st_mode) & 0o777 != DIR_MODE:
+        os.chmod(folder, DIR_MODE | (info.st_mode & stat.S_ISGID))
+
+
 @contextlib.contextmanager
 def _run_folder(records: str, run_id: str) -> Iterator[tuple[Path, int]]:
     """The run's folder, locked (:class:`StateLockBusy` at once when another call holds it) and
@@ -286,14 +297,7 @@ def _run_folder(records: str, run_id: str) -> Iterator[tuple[Path, int]]:
         for left in folder.iterdir():
             if _LEFTOVER.fullmatch(left.name):
                 left.unlink(missing_ok=True)
-        info = os.lstat(folder)
-        if info.st_gid != gid:
-            os.chown(folder, -1, gid, follow_symlinks=False)
-        # A records directory with the setgid bit gives the folder its group and keeps it on the
-        # files. A chmod by a user outside that group would drop the bit, so none is made unless
-        # the permissions are wrong.
-        if stat.S_IMODE(info.st_mode) & 0o777 != DIR_MODE:
-            os.chmod(folder, DIR_MODE | (info.st_mode & stat.S_ISGID))
+        settle_folder(folder, gid)
         yield folder, gid
 
 

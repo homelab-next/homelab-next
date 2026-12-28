@@ -3,14 +3,18 @@
 package main
 
 import (
+	"database/sql"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/config"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
 // check refuses the setting on a profile that is not local_only or that the exec runner runs, and
@@ -62,7 +66,7 @@ func TestRunPackCheck_RefusesACloudProfileTheExecRunnerAndAShortKeepDays(t *test
 func packSite(t *testing.T) string {
 	t.Helper()
 	return unitSite(t, func(s string) string {
-		return s + "\nrun_pack:\n  records_dir: /var/lib/hnx/run-records\n  user: hnx-memory\n  command: [/opt/hnx/bin/hnx, agent, run, pack]\n"
+		return s + "\nrun_pack:\n  records_dir: /var/lib/hnx/run-records\n  user: hnx-memory\n  command: [/opt/hnx/bin/hnx, agent, run, pack]\n  report_command: [/opt/hnx/bin/hnx, agent, run, report, --state, /var/lib/hnx/memory/state.json, --index-dir, /var/lib/hnx/memory-index]\n"
 	})
 }
 
@@ -77,10 +81,17 @@ func TestRunPackUnits_AreRenderedWithTheBlockAlone(t *testing.T) {
 		if code != exitOK {
 			t.Fatalf("agent-units = %d\n%s%s", code, stdout, errs)
 		}
-		_, err := os.Stat(filepath.Join(out, "etc/systemd/system/hnx-run-pack@.service"))
 		rule, rerr := os.ReadFile(filepath.Join(out, agentrunner.RenderPolkitRule))
-		if (err == nil) != c.want || rerr != nil || strings.Contains(string(rule), "hnx-run-pack") != c.want {
-			t.Errorf("want the pack rendered %v: %v\n%s", c.want, err, rule)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		for unit, named := range map[string]string{
+			"hnx-run-pack@.service": "hnx-run-pack", "hnx-run-report@.service": "hnx-run-report", "hnx-run-retire.service": "hnx-run-retire",
+		} {
+			_, err := os.Stat(filepath.Join(out, "etc/systemd/system", unit))
+			if (err == nil) != c.want || strings.Contains(string(rule), named) != c.want {
+				t.Errorf("want %s rendered %v: %v\n%s", unit, c.want, err, rule)
+			}
 		}
 	}
 }
@@ -101,5 +112,76 @@ func TestRunPackStart_SweepsLeftRequests(t *testing.T) {
 	}
 	if _, err := os.Stat(other); err != nil {
 		t.Errorf("the sweep took more than requests: %v", err)
+	}
+}
+
+// While a controller serves, `report --pending` starts nothing of its units: it says so and ends
+// with its own code. With no controller it does the work.
+func TestRunReportCommand_DoesNothingBesideAServingController(t *testing.T) {
+	cfg := packSite(t)
+	st, err := store.Open(filepath.Join(filepath.Dir(cfg), "state", "controller.db")) // as serve holds it
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := runCmd(t, "report", "--config", cfg, "--pending")
+	if code != exitServing || !strings.Contains(errs, "the running controller does this by itself") || out != "" {
+		t.Errorf("beside a controller = %d %q %q", code, out, errs)
+	}
+	st.Close()
+	if code, out, errs = runCmd(t, "report", "--config", cfg, "--pending"); code != exitOK || !strings.Contains(out, "reports handled: 0") {
+		t.Errorf("alone = %d %q %q", code, out, errs)
+	}
+}
+
+// The serving controller catches up by itself while it runs: a run that becomes finished without
+// an executor gets its report looked at.
+func TestRunReportServe_CatchesUpWhileItRuns(t *testing.T) {
+	old := reportCatchUpEvery
+	reportCatchUpEvery = 10 * time.Millisecond
+	t.Cleanup(func() { reportCatchUpEvery = old })
+	records := t.TempDir()
+	key := filepath.Join(t.TempDir(), "key")
+	writeFile(t, key, "a-key-of-the-test\n", 0o600)
+	cfg, dir := siteConfig(t, func(s string) string {
+		s = replace("runner:\n  kind: exec\n  exec: {argv: [/bin/true]}\n", "runner:\n  kind: agent\n  agent:\n    launcher: development\n    unisolated: true\n"+
+			"    body: [/bin/true]\n    gateway_key_file: "+key+"\n    gateway_url: 'http://"+loopback+":4000'\n")(s)
+		s = replace("home: home-a", "home: main-reasoner")(s)
+		return s + "\nrun_pack:\n  records_dir: " + records + "\n  user: hnx-memory\n  command: [/bin/false, agent, run, pack]\n" +
+			"  report_command: [/bin/false, agent, run, report, --state, /nonexistent/state.json, --index-dir, /nonexistent/index]\n"
+	})
+	path := filepath.Join(dir, "state", "controller.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "0123456789abcdef0123456789abcdef"
+	if err := st.CreateJob(&store.Job{RunID: id, AgentKey: "collector", State: store.StateQueued, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE jobs SET state = 'failed'`); err != nil {
+		t.Fatal(err)
+	}
+	base, _, _, _, _ := serveSite(t, cfg)
+	if code := get(t, base+"/jobs", "token-one"); code != http.StatusOK {
+		t.Fatalf("serve is not up: %d", code)
+	}
+	// after the start's catching up: a finished run with a pack and no executor, its record gone
+	if _, err := db.Exec(`UPDATE jobs SET pack_id = 'sha256:1'`); err != nil {
+		t.Fatal(err)
+	}
+	var class sql.NullString
+	for end := time.Now().Add(20 * time.Second); class.String != "no-record" && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if err := db.QueryRow(`SELECT report_class FROM jobs`).Scan(&class); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if class.String != "no-record" {
+		t.Fatalf("report_class = %q", class.String)
 	}
 }

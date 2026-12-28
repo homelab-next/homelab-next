@@ -130,6 +130,15 @@ func RenderUnits(cfg RenderConfig, profiles []UnitProfile) (map[string]RenderedF
 			return nil, err
 		}
 		out[filepath.Join(RenderSystemdDir, PackUnitPrefix+"@.service")] = RenderedFile{Data: unit, Mode: 0o644}
+		for name, render := range map[string]func(RenderConfig) ([]byte, error){
+			ReportUnitPrefix + "@.service": renderReportTemplate, RetireUnitName: renderRetireUnit,
+		} {
+			data, err := render(cfg)
+			if err != nil {
+				return nil, err
+			}
+			out[filepath.Join(RenderSystemdDir, name)] = RenderedFile{Data: data, Mode: 0o644}
+		}
 	}
 	out[RenderPolkitRule] = RenderedFile{Data: renderPolkit(cfg.ControllerUser, slugs, cfg.Pack != nil), Mode: 0o644}
 	return out, nil
@@ -365,7 +374,7 @@ func renderPolkit(user string, slugs []string, pack bool) []byte {
 	w("    }")
 	runs := fmt.Sprintf("/^hnx-agent-(?:%s)@[0-9a-f]{32}\\.service$/.test(unit)", strings.Join(slugs, "|"))
 	if pack {
-		runs = "(" + runs + " ||\n         /^" + PackUnitPrefix + "@[0-9a-f]{32}\\.service$/.test(unit))"
+		runs = "(" + runs + " ||\n         /^(?:" + PackUnitPrefix + "|" + ReportUnitPrefix + ")@[0-9a-f]{32}\\.service$/.test(unit) ||\n         unit == \"" + RetireUnitName + "\")"
 	}
 	w("    if ((verb == \"start\" || verb == \"stop\") &&")
 	w("        %s) {", runs)

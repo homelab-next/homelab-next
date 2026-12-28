@@ -391,6 +391,15 @@ argument_specs:
         elements: str
         description: 'The pack helper: an absolute program and the arguments of `hnx agent run pack` (without --records and the request).'
         default: []
+      orchestration_run_pack_report_command:
+        type: list
+        elements: str
+        description: 'The report helper: an absolute program and the arguments of `hnx agent run report` (without --records, --keep-days and the run''s inputs).'
+        default: []
+      orchestration_run_pack_report_timeout_seconds:
+        type: int
+        description: Seconds one report or retention call may take.
+        default: 30
       orchestration_run_pack_user:
         type: str
         description: The platform's memory user, which the pack unit runs as.

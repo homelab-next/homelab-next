@@ -20,6 +20,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -438,6 +439,15 @@ def run_pack_vars(tmp: Path) -> dict:
                 str(tmp / "memory" / "deny"),
             ],
         ],
+        "orchestration_run_pack_report_command": [
+            *[hnx, "agent", "run", "report"],
+            *[
+                "--state",
+                str(tmp / "memory" / "state.json"),
+                "--deny",
+                str(tmp / "memory" / "deny"),
+            ],
+        ],
         "orchestration_run_pack_user": "hnx-memory",
         "orchestration_run_pack_records_owner": USER,
     }
@@ -466,6 +476,8 @@ def test_the_run_pack_block_is_rendered_only_for_a_records_directory(tmp_path, o
         "pack_timeout_s": 20,
         "keep_days": 30,
         "command": over["orchestration_run_pack_command"],
+        "report_command": over["orchestration_run_pack_report_command"],
+        "report_timeout_s": 30,
         "user": "hnx-memory",
     }
 
@@ -480,6 +492,15 @@ def test_the_run_pack_block_is_rendered_only_for_a_records_directory(tmp_path, o
         {"orchestration_run_pack_user": "root"},
         {"orchestration_runner_kind": "exec", "orchestration_agent_profiles": []},
         {"orchestration_run_pack_timeout_seconds": 0},
+        {"orchestration_run_pack_report_command": []},
+        {"orchestration_run_pack_report_command": ["/usr/bin/hnx", "agent", "run", "report"]},
+        {
+            "orchestration_run_pack_report_command": [
+                *["/usr/bin/hnx", "agent", "run", "report"],
+                *["--state", "/var/lib/other.json", "--deny", "/var/lib/other-deny.json"],
+            ]
+        },
+        {"orchestration_run_pack_report_timeout_seconds": 0},
     ],
 )
 def test_a_half_set_run_pack_is_refused_before_a_file_is_written(tmp_path, over):
@@ -499,6 +520,26 @@ def test_memory_inits_refusal_stops_the_role_with_its_message_before_any_unit(tm
     assert not (tmp_path / "etc" / "orchestration" / "controller.yaml").exists()
     # the role never makes either file itself
     assert not (tmp_path / "memory").exists()
+
+
+@pytest.mark.parametrize("open_one", ["the program", "its directory", "a directory above"])
+def test_a_program_others_can_change_is_not_run_as_root(tmp_path, open_one):
+    v = profile_vars(tmp_path, **run_pack_vars(tmp_path))
+    v["orchestration_run_pack_records_dir"] = str(tmp_path / "var" / "run-records")
+    program = tmp_path / "venv" / "bin" / "python"
+    program.parent.mkdir(parents=True)
+    program.symlink_to(tmp_path / "hnx")  # as a virtual environment's: the link is what is judged
+    for key in ("orchestration_run_pack_command", "orchestration_run_pack_report_command"):
+        v[key] = [str(program), *v[key][1:]]
+    if open_one == "the program":
+        program.unlink()
+        shutil.copy2(tmp_path / "hnx", program)
+        program.chmod(0o775)
+    else:
+        (program.parent if open_one == "its directory" else tmp_path / "venv").chmod(0o775)
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env())
+    assert r.returncode != 0 and "writable by its group or others" in r.stdout, r.stdout
+    assert not (tmp_path / "hnx.log").exists()
 
 
 def test_the_real_controller_accepts_the_rendered_selection_and_refuses_a_profile_with_no_runner(

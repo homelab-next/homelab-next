@@ -29,6 +29,19 @@ func PackRequestDir(inputRoot string) string { return filepath.Join(inputRoot, "
 // PackUnitName is a run's helper unit.
 func PackUnitName(runID string) string { return PackUnitPrefix + "@" + runID + ".service" }
 
+// The report and retention units (ADR-0068 decisions 7 and 10): the pack unit's user, hardening
+// and polkit form.
+const (
+	ReportUnitPrefix = "hnx-run-report"
+	RetireUnitName   = "hnx-run-retire.service"
+)
+
+// ReportDir holds each run's folder of copies, under the unit launcher's input root.
+func ReportDir(inputRoot string) string { return filepath.Join(inputRoot, "report") }
+
+// ReportUnitName is a run's report unit.
+func ReportUnitName(runID string) string { return ReportUnitPrefix + "@" + runID + ".service" }
+
 // PackUnit is what the pack unit's template fixes at deploy.
 type PackUnit struct {
 	// User is the platform's memory user.
@@ -39,33 +52,123 @@ type PackUnit struct {
 	RecordsDir string
 	// Limit is TimeoutStartSec=, so a unit ends even when its controller has.
 	Limit time.Duration
+
+	// ReportCommand is the report helper's argv and RetireCommand the retention's; the records
+	// directory, KeepDays and a run's files are appended. ReportLimit bounds one call of either.
+	ReportCommand, RetireCommand []string
+	KeepDays                     int
+	ReportLimit                  time.Duration
+}
+
+// helperUnit is what one of the three helper units has of its own.
+type helperUnit struct {
+	comment     []string
+	description string
+	// argv is the command's part from the configuration, appended the part fixed here.
+	argv     []string
+	appended string
+	limit    time.Duration
+	// success is one more exit status that is a success; 0 for none.
+	success    int
+	credential string
+	// write are the directories the unit may write.
+	write []string
+}
+
+// helperWrites are the ReadWritePaths of a helper that writes records and reads or writes memory:
+// the state is read under a lock file beside it, which a read opens for writing.
+func helperWrites(records string, argv []string, options ...string) []string {
+	out := []string{records}
+	for _, o := range options {
+		path := runpack.Option(argv, o)
+		if o == "--state" {
+			if !plainUnitPath(path) {
+				continue
+			}
+			path = filepath.Dir(path)
+		} else if !plainUnitPath(path) {
+			continue
+		}
+		out = append(out, "-"+path)
+	}
+	return out
 }
 
 // renderPackTemplate is hnx-run-pack@.service: a run unit's hardening, no network, no credential
 // but the request.
 func renderPackTemplate(cfg RenderConfig) ([]byte, error) {
 	p := cfg.Pack
+	return renderHelperUnit(cfg, helperUnit{
+		comment: []string{
+			"# The helper that builds one run's pack (ADR-0068); the instance name is the run id. The",
+			"# controller may only start and stop instances (the polkit rule).",
+		},
+		description: "Run pack %i", argv: p.Command,
+		appended: `"--records" ` + execQuote(p.RecordsDir) + ` "%d/request"`,
+		limit:    p.Limit, success: runpack.ExitFailedResult,
+		credential: "# the request: the controller's 0600 file, copied by the service manager\n" +
+			"LoadCredential=request:" + PackRequestDir(cfg.InputRoot) + "/%i",
+		write: helperWrites(p.RecordsDir, p.Command, "--state"),
+	})
+}
+
+// renderReportTemplate is hnx-run-report@.service. Its credentials are the files of the run's
+// folder, run_request, run_answer and, when the runtime left a report file, run_report.
+func renderReportTemplate(cfg RenderConfig) ([]byte, error) {
+	p := cfg.Pack
+	return renderHelperUnit(cfg, helperUnit{
+		comment: []string{
+			"# The helper that checks one finished run's report and applies it to memory (ADR-0068);",
+			"# the instance name is the run id. The controller may only start and stop instances.",
+		},
+		description: "Run report %i", argv: p.ReportCommand,
+		appended: fmt.Sprintf(`"--records" %s "--keep-days" "%d" "%%i" "--request" "%%d/run_%s" "--answer" "%%d/run_%s" "--report-file" "%%d/run_%s"`,
+			execQuote(p.RecordsDir), p.KeepDays, runpack.ReportRequestFile, runpack.ReportAnswerFile, runpack.ReportCopyFile),
+		limit: p.ReportLimit,
+		credential: "# the controller's 0600 copies of the run's state, answer and report file\n" +
+			"LoadCredential=run:" + ReportDir(cfg.InputRoot) + "/%i",
+		write: helperWrites(p.RecordsDir, p.ReportCommand, "--state", "--index-dir"),
+	})
+}
+
+// renderRetireUnit is hnx-run-retire.service: it writes the run records and nothing else.
+func renderRetireUnit(cfg RenderConfig) ([]byte, error) {
+	p := cfg.Pack
+	return renderHelperUnit(cfg, helperUnit{
+		comment: []string{
+			"# Removes run records past their retention (ADR-0068); the controller starts it once a",
+			"# day and may only start and stop it.",
+		},
+		description: "Run records retention", argv: p.RetireCommand,
+		appended: fmt.Sprintf(`"--records" %s "--keep-days" "%d"`, execQuote(p.RecordsDir), p.KeepDays),
+		limit:    p.ReportLimit, write: []string{p.RecordsDir},
+	})
+}
+
+func renderHelperUnit(cfg RenderConfig, u helperUnit) ([]byte, error) {
+	p := cfg.Pack
 	if !userRe.MatchString(p.User) || p.User == "root" || p.User == cfg.ControllerUser || strings.HasPrefix(p.User, UnitPrefix) {
 		return nil, fmt.Errorf("agent-units: the pack unit's user %q must be a name, never root, the controller's user or an agent's", p.User)
 	}
-	if len(p.Command) == 0 || !filepath.IsAbs(p.Command[0]) || !filepath.IsAbs(p.RecordsDir) || p.Limit < time.Second {
-		return nil, errors.New("agent-units: the pack unit needs an absolute command, a records directory and a time limit")
+	if len(u.argv) == 0 || !filepath.IsAbs(u.argv[0]) || !filepath.IsAbs(p.RecordsDir) || u.limit < time.Second {
+		return nil, errors.New("agent-units: a helper unit needs an absolute command, a records directory and a time limit")
 	}
-	argv := make([]string, 0, len(p.Command)+3)
-	for _, a := range p.Command {
+	argv := make([]string, 0, len(u.argv)+1)
+	for _, a := range u.argv {
 		if strings.ContainsAny(a, "\x00\n\r") {
-			return nil, errors.New("agent-units: a pack command argument holds a NUL or a line break")
+			return nil, errors.New("agent-units: a helper command argument holds a NUL or a line break")
 		}
 		argv = append(argv, execQuote(a))
 	}
-	argv = append(argv, `"--records"`, execQuote(p.RecordsDir), `"%d/request"`)
+	argv = append(argv, u.appended)
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
 	w("# Rendered by `controller agent-units` (hnx gen agent-units); never edit: re-render.")
-	w("# The helper that builds one run's pack (ADR-0068); the instance name is the run id. The")
-	w("# controller may only start and stop instances (the polkit rule).")
+	for _, line := range u.comment {
+		w("%s", line)
+	}
 	w("[Unit]")
-	w("Description=Run pack %%i")
+	w("Description=%s", u.description)
 	w("CollectMode=inactive-or-failed")
 	w("")
 	w("[Service]")
@@ -75,17 +178,18 @@ func renderPackTemplate(cfg RenderConfig) ([]byte, error) {
 	w("# what the host leaves world-readable. The records get the controller's group from their")
 	w("# directory's setgid bit.")
 	w("ExecStart=%s", strings.Join(argv, " "))
-	w("# 3: the helper wrote why it built no pack")
-	w("SuccessExitStatus=%d", runpack.ExitFailedResult)
-	w("TimeoutStartSec=%d", int(p.Limit.Round(time.Second).Seconds()))
+	if u.success != 0 {
+		w("# %d: the helper wrote why it built no pack", u.success)
+		w("SuccessExitStatus=%d", u.success)
+	}
+	w("TimeoutStartSec=%d", int(u.limit.Round(time.Second).Seconds()))
 	w("UMask=0027")
 	w("Environment=%s %s", envQuote("PATH", "/usr/local/bin:/usr/bin:/bin"), envQuote("LANG", "C.UTF-8"))
-	w("# the request: the controller's 0600 file, copied by the service manager")
-	w("LoadCredential=request:%s/%%i", PackRequestDir(cfg.InputRoot))
-	w("ReadWritePaths=%s", p.RecordsDir)
-	// the memory state is read under a lock file beside it, which a read opens for writing
-	if state := runpack.Option(p.Command, "--state"); plainUnitPath(state) {
-		w("ReadWritePaths=-%s", filepath.Dir(state))
+	if u.credential != "" {
+		w("%s", u.credential)
+	}
+	for _, path := range u.write {
+		w("ReadWritePaths=%s", path)
 	}
 	w("PrivateTmp=yes")
 	w("PrivatePIDs=yes")
@@ -149,11 +253,23 @@ func (p *PackUnits) manager() (unitManager, error) {
 // Launch starts runID's helper unit and waits for its end, or stops it when ctx ends. The request
 // is the file the unit's LoadCredential= names, which the caller has written.
 func (p *PackUnits) Launch(ctx context.Context, runID, _ string) (int, error) {
+	return p.run(ctx, PackUnitName(runID))
+}
+
+// Report is a runpack.ReportLaunch: the unit's LoadCredential= names the folder the caller wrote.
+func (p *PackUnits) Report(ctx context.Context, runID, _ string) (int, error) {
+	return p.run(ctx, ReportUnitName(runID))
+}
+
+// Retire runs the retention unit once.
+func (p *PackUnits) Retire(ctx context.Context) (int, error) { return p.run(ctx, RetireUnitName) }
+
+// run starts unit and waits for its end, or stops it when ctx ends.
+func (p *PackUnits) run(ctx context.Context, unit string) (int, error) {
 	m, err := p.manager()
 	if err != nil {
 		return 0, err
 	}
-	unit := PackUnitName(runID)
 	stop := func() {
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

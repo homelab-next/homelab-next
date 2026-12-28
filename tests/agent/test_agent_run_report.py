@@ -8,7 +8,10 @@ import json
 import logging
 import os
 import stat
+import subprocess
+import sys
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from agent_support import uid, write_policy_lock
@@ -17,7 +20,7 @@ from memory_index_support import backend as backend_of
 from memory_index_support import profile, record
 from test_agent_memory_pass import NOW, World
 from test_agent_memory_retraction import _cli, _cli_env
-from test_agent_run_pack import MARK, RUN, TRACE, Site, request
+from test_agent_run_pack import MARK, OFFLINE, REPO, RUN, TRACE, Site, request
 
 from homelabnext import cli
 from homelabnext.agent import AgentError, memory, memory_index, run_records, run_report
@@ -25,6 +28,7 @@ from homelabnext.agent.memory import MemoryStore, MemoryUpdateError
 from homelabnext.agent.schemas import schema_errors
 from homelabnext.memory_admin import MemoryAdmin
 from homelabnext.state.store import directory_lock
+from tests.suite_policy import require_tool
 
 SECRET_SHAPE = "ghp_" + "a1B2" * 9
 VALUE = "the finding was a stale exception"
@@ -272,6 +276,24 @@ def test_a_run_without_a_pack_is_not_applied(run, why):
     out = run.report(hand_in(update()), **extra)
     assert (out["state"], out["class"]) == ("not-applied", "no-pack")
     assert run.live() is None
+
+
+def test_a_folder_the_report_makes_keeps_the_controllers_group(run, monkeypatch):
+    """A run without a pack has no folder yet: the setgid records directory gives it the group, and
+    a chmod by the helper, no member of that group, would drop the bit."""
+    for path in run.folder.iterdir():
+        path.unlink()
+    run.folder.rmdir()
+    run.site.records.chmod(0o2750)
+    real, asked = os.chmod, []
+    monkeypatch.setattr(os, "chmod", lambda p, *a, **k: (asked.append(Path(p)), real(p, *a, **k)))
+    old = os.umask(0o027)
+    try:
+        out = run.report(hand_in(update()))
+    finally:
+        os.umask(old)
+    assert (out["state"], out["class"]) == ("not-applied", "no-pack")
+    assert run.folder not in asked and stat.S_IMODE(run.folder.stat().st_mode) == 0o2750
 
 
 def test_a_second_run_of_the_helper_changes_nothing(run):
@@ -746,3 +768,53 @@ def test_a_retry_with_an_invalid_hand_in_is_applied_and_not_stored(run, monkeypa
     out = run.report({k: v for k, v in again.items() if v is not None})
     assert (out["state"], out["updates"]) == ("applied", 1)
     assert not (run.folder / "report.json").exists()
+
+
+def test_the_controllers_halves_join_both_commands(tmp_path):
+    """A pack and then a report through the Go builder and reporter (internal/runpack): memory
+    changes once, and an answer with another mark changes nothing."""
+    require_tool(
+        "go",
+        available=lambda: subprocess.run(
+            ["go", "list", "-deps", "./internal/runpack"],
+            cwd=REPO / "orchestrator", env=OFFLINE, capture_output=True, check=False,
+        ).returncode == 0,
+        unusable="the orchestrator module is not available offline",
+    )  # fmt: skip
+    site = Site(tmp_path)
+    site.write_index()
+    argv = site.argv(request())
+    # as conftest does in this process: one uid plays the operator and the runtime here
+    start = (
+        "import sys; from homelabnext.agent import memory, memory_index; "
+        "from pathlib import Path; memory._CHECK_DENY_WRITABLE = False; "
+        "memory_index._TRUST_ABOVE = Path(sys.argv.pop(1)); "
+        "from homelabnext.cli import main; sys.exit(main(sys.argv[1:]))"
+    )
+    run = [sys.executable, "-c", start, str(site.tmp.parent)]
+    flags = argv[4:-2]  # --profile .. --index-dir D
+    at = flags.index("--registry")
+    env = {
+        **OFFLINE,
+        "PYTHONPATH": str(REPO),
+        "HNX_RUNREPORT_HELPER": json.dumps(
+            {
+                "pack": [*run, *argv[:3], *flags],
+                "report": [*run, "agent", "run", "report", *flags[:at], *flags[at + 2 :]],
+                "records": str(site.records),
+            }
+        ),
+    }
+    done = subprocess.run(
+        ["go", "test", "-count=1", "-v", "-run", "TestRunReport_JoinsTheRealHelpers",
+         "./internal/runpack/"],
+        cwd=REPO / "orchestrator", env=env, capture_output=True, text=True, timeout=100, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "--- PASS: TestRunReport_JoinsTheRealHelpers" in done.stdout, done.stdout
+    memory_now = site.backend.load(site.profile["id"])
+    assert sorted(
+        (k, e["rev"])
+        for k, e in memory_now["entries"]["analyst"].items()
+        if k in ("joined", "large", "not-joined")
+    ) == [("joined", 1), ("large", 1)]

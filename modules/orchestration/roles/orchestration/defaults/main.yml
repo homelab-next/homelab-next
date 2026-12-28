@@ -249,6 +249,12 @@ orchestration_run_pack_command: []
 orchestration_run_pack_user: ""
 # the owner of the records directory: the helper's user
 orchestration_run_pack_records_owner: "{{ orchestration_run_pack_user }}"
+# the report helper (`hnx agent run report` with the files it reads; --records, --keep-days and the run's own inputs are added). It
+# checks a finished run's report and writes memory, as the same user; --state and --deny name the files the pack command names. The
+# retention runs as the same program's `agent run retire`.
+orchestration_run_pack_report_command: []
+# seconds one report or one retention call may take
+orchestration_run_pack_report_timeout_seconds: 30
 # seconds one build may take, and days a run's records are kept (at least the activity store's retention)
 orchestration_run_pack_timeout_seconds: 20
 orchestration_run_pack_keep_days: 30

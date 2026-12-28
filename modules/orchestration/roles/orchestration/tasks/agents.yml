@@ -48,9 +48,10 @@
 
 # The helper fails every pack while the memory's state or deny file is missing, and a fresh site has
 # neither. `memory init` makes both only when neither exists, changes nothing when both fit and
-# refuses anything else with its own message, so it alone creates them (ADR-0068). It runs as the
-# helper's user, from the program the pack command names, before the pack unit is rendered.
-- name: Start the memory's state and deny files, as the memory user
+# refuses anything else with its own message, so it alone creates them (ADR-0068). It runs as root,
+# from the program the pack command names, before the pack unit is rendered: the deny file must be
+# one the memory user cannot write, and the command gives the state file to its directory's owner.
+- name: Start the memory's state and deny files
   ansible.builtin.include_tasks: memory_init.yml
   when: orchestration_run_pack_records_dir != '' and not ansible_check_mode
 

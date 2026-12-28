@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +23,8 @@ import (
 
 func packUnit() *PackUnit {
 	return &PackUnit{User: "hnx-memory", RecordsDir: "/var/lib/hnx/run-records", Limit: 20 * time.Second,
+		ReportCommand: []string{"/opt/hnx/bin/hnx", "agent", "run", "report", "--state", "/var/lib/hnx/memory/state.json", "--index-dir", "/var/lib/hnx/memory-index"},
+		RetireCommand: []string{"/opt/hnx/bin/hnx", "agent", "run", "retire"}, KeepDays: 30, ReportLimit: 30 * time.Second,
 		Command: []string{"/opt/hnx/bin/hnx", "agent", "run", "pack", "--state", "/var/lib/hnx/memory/state.json", "--profile", "100%$x"}}
 }
 
@@ -54,6 +58,18 @@ func TestRunPack_ThePolkitRuleAllowsStartAndStopOfAPackForARunIDAndNothingElse(t
 		a("start", "x-hnx-run-pack@"+id+".service", false),
 		a("start", "hnx-run-packs@"+id+".service", false),
 		a("start", "hnx-run-pack@"+id+".timer", false),
+		a("start", "hnx-run-report@"+id+".service", true),
+		a("stop", "hnx-run-report@"+id+".service", true),
+		a("start", "hnx-run-retire.service", true),
+		a("stop", "hnx-run-retire.service", true),
+		a("restart", "hnx-run-report@"+id+".service", false),
+		a("start", "hnx-run-report@"+"latest.service", false),
+		a("start", "hnx-run-reports@"+id+".service", false),
+		a("start", "hnx-run-retire@"+id+".service", false),
+		a("start", "hnx-run-retire.service.d", false),
+		a("start", "x-hnx-run-retire.service", false),
+		a("restart", "hnx-run-retire.service", false),
+		{User: "hnx-memory", Verb: "start", Unit: "hnx-run-retire.service", Action: manage},
 		a("start", "sshd.service", false),
 		{User: "hnx-memory", Verb: "start", Unit: "hnx-run-pack@" + id + ".service", Action: manage},
 		{User: "orchestrator", Verb: "start", Unit: "hnx-run-pack@" + id + ".service", Action: "org.freedesktop.systemd1.manage-unit-files"},
@@ -97,11 +113,11 @@ console.log(JSON.stringify(` + string(in) + `.map(function (q) {
 	if bad := wrong(rule); len(bad) != 0 {
 		t.Fatalf("the rule answers these wrongly: %+v\n%s", bad, rule)
 	}
-	const pack = `/^hnx-run-pack@[0-9a-f]{32}\.service$/`
+	const pack = `/^(?:hnx-run-pack|hnx-run-report)@[0-9a-f]{32}\.service$/`
 	for name, mutant := range map[string][2]string{
 		"any verb":          {`(verb == "start" || verb == "stop") &&`, ``},
-		"any instance name": {pack, `/^hnx-run-pack@.*\.service$/`},
-		"unanchored":        {pack, `/hnx-run-pack@[0-9a-f]{32}\.service/`},
+		"any instance name": {pack, `/^hnx-run-(?:pack|report)@.*\.service$/`},
+		"unanchored":        {pack, `/hnx-run-(?:pack|report)@[0-9a-f]{32}\.service/`},
 		"any unit":          {pack + `.test(unit)`, `true`},
 		"any user":          {`subject.user != "orchestrator"`, `false`},
 		"transient too":     {`indexOf("transient") >= 0`, `indexOf("no such word") >= 0`},
@@ -251,5 +267,89 @@ func TestRunPack_AStartWaitsForTheEarlierStop(t *testing.T) {
 	status, err := (&PackUnits{bus: f}).Launch(ctx, "0123456789abcdef0123456789abcdef", "")
 	if want := []string{"stop", "start", "start", "start"}; err != nil || status != 0 || !slices.Equal(f.log(), want) {
 		t.Fatalf("Launch = %d, %v; calls %v", status, err, f.log())
+	}
+}
+
+// The report's template and the retention unit: the pack unit's user and hardening, and no write
+// access past what each needs.
+func TestRunReport_TheRenderedUnits(t *testing.T) {
+	cfg := renderCfg()
+	cfg.Pack = packUnit()
+	out, err := RenderUnits(cfg, []UnitProfile{{Slug: "triage", Revision: "0123456789ab"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) []string {
+		return strings.Split(string(out["etc/systemd/system/"+name].Data), "\n")
+	}
+	pick := func(lines []string, prefix string) (got []string) {
+		for _, l := range lines {
+			if v, ok := strings.CutPrefix(l, prefix); ok {
+				got = append(got, v)
+			}
+		}
+		return got
+	}
+	// everything from PrivateTmp= on is the hardening, one for all three
+	hardening := func(lines []string) string {
+		return strings.Join(lines[slices.Index(lines, "PrivateTmp=yes"):], "\n")
+	}
+	pack, report, retire := read("hnx-run-pack@.service"), read("hnx-run-report@.service"), read("hnx-run-retire.service")
+	for name, lines := range map[string][]string{"report": report, "retire": retire} {
+		if hardening(lines) != hardening(pack) || !slices.Equal(pick(lines, "User="), []string{"hnx-memory"}) || !slices.Equal(pick(lines, "TimeoutStartSec="), []string{"30"}) {
+			t.Errorf("%s:\n%s", name, strings.Join(lines, "\n"))
+		}
+		if len(pick(lines, "SupplementaryGroups=")) != 0 || len(pick(lines, "SuccessExitStatus=")) != 0 {
+			t.Errorf("%s has what it must not:\n%s", name, strings.Join(lines, "\n"))
+		}
+	}
+	for name, c := range map[string]struct{ got, want []string }{
+		"the report writes":    {pick(report, "ReadWritePaths="), []string{"/var/lib/hnx/run-records", "-/var/lib/hnx/memory", "-/var/lib/hnx/memory-index"}},
+		"the retention writes": {pick(retire, "ReadWritePaths="), []string{"/var/lib/hnx/run-records"}},
+		"the pack writes":      {pick(pack, "ReadWritePaths="), []string{"/var/lib/hnx/run-records", "-/var/lib/hnx/memory"}},
+		"the report loads":     {pick(report, "LoadCredential="), []string{"run:/var/lib/orchestrator/runs/report/%i"}},
+		"the retention loads":  {pick(retire, "LoadCredential="), nil},
+		"the report runs":      {pick(report, "ExecStart="), []string{`"/opt/hnx/bin/hnx" "agent" "run" "report" "--state" "/var/lib/hnx/memory/state.json" "--index-dir" "/var/lib/hnx/memory-index" "--records" "/var/lib/hnx/run-records" "--keep-days" "30" "%i" "--request" "%d/run_request" "--answer" "%d/run_answer" "--report-file" "%d/run_report"`}},
+		"the retention runs":   {pick(retire, "ExecStart="), []string{`"/opt/hnx/bin/hnx" "agent" "run" "retire" "--records" "/var/lib/hnx/run-records" "--keep-days" "30"`}},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("%s = %q, want %q", name, c.got, c.want)
+		}
+	}
+}
+
+// The report file is copied without being read: a link, a FIFO, a directory or one over the bound
+// becomes an empty file, which the helper records as unreadable; no file is no copy.
+func TestRunReport_AReportFileThatIsALinkOrTooLargeIsNotFollowedOrCopied(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte(`{"status":"ok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		make func(path string) error
+		want []byte // nil: no copy
+	}{
+		"none":      {func(string) error { return nil }, nil},
+		"a file":    {func(p string) error { return os.WriteFile(p, []byte("{}"), 0o600) }, []byte("{}")},
+		"a link":    {func(p string) error { return os.Symlink(secret, p) }, []byte{}},
+		"a fifo":    {func(p string) error { return syscall.Mkfifo(p, 0o600) }, []byte{}},
+		"a folder":  {func(p string) error { return os.Mkdir(p, 0o700) }, []byte{}},
+		"too large": {func(p string) error { return os.WriteFile(p, make([]byte, maxReportBytes+1), 0o600) }, []byte{}},
+		"the bound": {func(p string) error { return os.WriteFile(p, make([]byte, maxReportBytes), 0o600) }, make([]byte, maxReportBytes)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, dst := t.TempDir(), filepath.Join(t.TempDir(), "report")
+			if err := c.make(filepath.Join(out, "report.json")); err != nil {
+				t.Fatal(err)
+			}
+			copyReport(out, dst)
+			got, err := os.ReadFile(dst)
+			switch {
+			case c.want == nil && !os.IsNotExist(err):
+				t.Errorf("a copy: %q, %v", got, err)
+			case c.want != nil && (err != nil || !bytes.Equal(got, c.want)):
+				t.Errorf("copy of %d bytes (%v), want %d", len(got), err, len(c.want))
+			}
+		})
 	}
 }

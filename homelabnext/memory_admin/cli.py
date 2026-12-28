@@ -213,6 +213,11 @@ def _init(args: argparse.Namespace) -> dict[str, Any]:
     backend = FileBackend(
         args.state, deny_path=args.deny, quarantine=False, lock_timeout=LOCK_TIMEOUT
     )
+    if _euid() == 0:  # the memory's user must not be able to change what root writes there
+        paths = (backend.deny.path, backend.deny.lock_path)
+        wrong = dict.fromkeys(why for p in paths for why in check_root_owned(p))
+        if wrong:
+            raise MemoryAdminError(f"nothing was made: {'; '.join(wrong)}")
     made = backend.initialise()
     note = (
         "the deny file and its stamp made"

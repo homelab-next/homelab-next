@@ -93,14 +93,19 @@ control host). Everything else has a default; the ones that size the service:
 
 ## Run packs (off by default)
 
-With `orchestration_run_pack_records_dir` (and `_command`, `_user`; runner kind `profile`) the
-role writes the controller's `run_pack` block, makes the records directory and renders
-`hnx-run-pack@.service`. The unit runs as the memory user with no group of the controller's:
+With `orchestration_run_pack_records_dir` (and `_command`, `_report_command`, `_user`; runner kind
+`profile`) the role writes the controller's `run_pack` block, makes the records directory and
+renders `hnx-run-pack@.service`, `hnx-run-report@.service` and `hnx-run-retire.service`. The
+memory user must be able to write the memory state's directory and the memory index directory. The
+pack unit runs as the memory user with no group of the controller's:
 it reads what that user and its own groups read, and world-readable files. The records directory
 is the service group's with the setgid bit. A profile then opts in with `prompt_context.run_pack: true`
 ([A job's prompt](../../docs/orchestration-controller.md)). The memory user and the files the
 command reads must be on the host already, except the memory's state and deny files (`--state
-PATH`, `--deny PATH` in the command): the role runs `hnx agent memory init` for them as that user.
+PATH`, `--deny PATH` in the command): the role runs `hnx agent memory init` for them as root. Their
+directories must be there: the state's belongs to the memory user, the deny file's to root, writable
+by nobody else. The installation the command names must be root's: the role checks the program and the
+directories above it before it runs it, not what the program loads from elsewhere.
 
 ## Module job units: a job that runs as its module's own unit
 

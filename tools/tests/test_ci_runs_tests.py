@@ -1363,3 +1363,25 @@ def test_the_recovery_rehearsal_fetches_the_roles_pin_and_gates_every_step_on_th
     ).stdout.split()
     assert re.fullmatch(r"https://\S+/v([0-9.]+)/[a-z]+_\1_linux_amd64\.tar\.gz", out[0]), out
     assert re.fullmatch(r"[0-9a-f]{64}", out[1]), out
+
+
+def test_the_unit_launcher_job_runs_on_a_change_of_the_run_helpers():
+    doc = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    (paths,) = [
+        step["env"]["UNIT_LAUNCHER_PATHS"]
+        for step in doc["jobs"]["unit-launcher"]["steps"]
+        if "UNIT_LAUNCHER_PATHS" in step.get("env", {})
+    ]
+    for changed in (
+        "orchestrator/internal/runpack/report.go",
+        "orchestrator/internal/config/runpack.go",
+        "homelabnext/agent/run_report.py",
+        "conformance/agent-runner/unit-host.yml",
+    ):
+        assert re.search(paths, changed), changed
+
+
+def test_the_unit_launcher_host_play_does_each_thing_once():
+    plays = yaml.safe_load((ROOT / "conformance" / "agent-runner" / "unit-host.yml").read_text())
+    names = [task["name"] for play in plays for task in play.get("tasks", [])]
+    assert sorted(set(names)) == sorted(names), names

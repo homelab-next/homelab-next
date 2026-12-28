@@ -12,6 +12,7 @@
 //	controller migrate --config FILE [--site-renames FILE] [--profile-aliases FILE] [--scope FILE]
 //	                   [--engine-metrics FILE] [--allow-unauthenticated-api] --out FILE
 //	controller agent-units --config FILE --out DIR [--check]
+//	controller report  --config FILE --pending
 //
 // Exit statuses: 0 success; 1 a problem with the configuration, its files or the service; 2 a usage
 // error or an unreadable file; 3 (serve) the database needs a migration and no --migrate-backup
@@ -35,6 +36,7 @@ const (
 	exitProblem        = 1
 	exitUsage          = 2
 	exitBackupRequired = 3
+	exitServing        = 4 // `report`: a controller is running and does it itself
 )
 
 func main() {
@@ -49,6 +51,7 @@ const usageText = `usage:
   controller migrate --config FILE --out FILE [--site-renames FILE] [--profile-aliases FILE]
                      [--scope FILE] [--engine-metrics FILE] [--allow-unauthenticated-api]
   controller agent-units --config FILE --out DIR [--check]
+  controller report  --config FILE --pending
 `
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -74,6 +77,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return dbStatus(args[1:], stdout, stderr)
 	case "migrate":
 		return migrate(args[1:], stdout, stderr)
+	case "report":
+		return report(args[1:], stdout, stderr)
 	case "agent-units":
 		return agentUnits(args[1:], stdout, stderr)
 	case agentrunner.SupervisorCommand:

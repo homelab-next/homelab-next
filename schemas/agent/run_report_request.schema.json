@@ -3,7 +3,7 @@
   "$id": "https://schemas.example.internal/homelabnext/agent/run_report_request/1.0",
   "x-draft": "ADR-0068 step 4: no controller sends or reads it yet; frozen once one does",
   "title": "run_report_request",
-  "description": "What the controller knows of a finished run whose report is to be handled (ADR-0068 decision 7). pack_id is the job row's and absent for a run that had no pack; prompt_sha256 is the job row's, as sha256:<hex>.",
+  "description": "What the controller knows of a finished run whose report is to be handled (ADR-0068 decision 7). pack_id is the job row's and absent for a run that had no pack; prompt_sha256 is the job row's, as sha256:<hex>. answer_cut and answer_bytes are there when the answer file holds only the end of an answer of that many bytes.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,6 +35,13 @@
     "prompt_sha256": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "answer_cut": {
+      "const": true
+    },
+    "answer_bytes": {
+      "type": "integer",
+      "minimum": 1
     }
   }
 }

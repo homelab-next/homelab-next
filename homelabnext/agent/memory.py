@@ -720,6 +720,9 @@ class DenyFile:
             _flock(
                 fd, fcntl.LOCK_EX if fcntl else 0, self.lock_path, self.LOCK_TRIES, self.LOCK_WAIT
             )
+            # whatever the umask: readers open it.  On the open file, never by its name
+            if stat.S_IMODE(os.fstat(fd).st_mode) != self.MODE:
+                os.fchmod(fd, self.MODE)
             yield self._read()
         finally:
             os.close(fd)
@@ -964,29 +967,31 @@ class FileBackend:
         writes, no retraction) gets those two added and keeps the rest.  With both there and the
         stamp fitting, nothing is written (False).  A stamped state without its deny file, a deny
         file without a state file, or a stamp that does not fit is :class:`DenyFileProblem`: a
-        lost file is never made again."""
-        with self.deny.exclusive() as deny, self._as_owner():
-            have_state, have_deny = os.path.lexists(self.path), self.deny.exists()
-            unstamped = have_state and self._store.get(DENY_STAMP) is None
-            if have_state != have_deny and not (unstamped and not have_deny):
-                there, gone = self.path, self.deny.path
-                if have_deny:
-                    there, gone = gone, there
-                raise DenyFileProblem(f"{there} exists and {gone} does not: nothing was made")
-            if have_state and have_deny:
-                problem = self._stamp_problem({DENY_STAMP: self._store.get(DENY_STAMP)}, deny)
-                if problem:
-                    raise DenyFileProblem(problem)
-                return False
-            self.deny.write(_empty_deny())
-            os.chmod(self.deny.lock_path, DenyFile.MODE)  # whatever the umask: readers open it
+        lost file is never made again.  Run by root, the deny file is root's and the state file
+        its directory's owner's, as every later write leaves them."""
+        with self.deny.exclusive() as deny:
+            with self._as_owner():
+                have_state, have_deny = os.path.lexists(self.path), self.deny.exists()
+                unstamped = have_state and self._store.get(DENY_STAMP) is None
+                if have_state != have_deny and not (unstamped and not have_deny):
+                    there, gone = self.path, self.deny.path
+                    if have_deny:
+                        there, gone = gone, there
+                    raise DenyFileProblem(f"{there} exists and {gone} does not: nothing was made")
+                if have_state and have_deny:
+                    problem = self._stamp_problem({DENY_STAMP: self._store.get(DENY_STAMP)}, deny)
+                    if problem:
+                        raise DenyFileProblem(problem)
+                    return False
+            self.deny.write(_empty_deny())  # by the caller: the state's owner must not write it
             stamp = {"path": str(self.deny.path), "log": 0, "reach": 0}
 
             def mark(data: dict[str, Any]) -> bool:
                 data[DENY_STAMP] = stamp
                 return True
 
-            self._store.rewrite(mark)
+            with self._as_owner():
+                self._store.rewrite(mark)
         return True
 
 

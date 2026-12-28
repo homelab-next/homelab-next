@@ -172,7 +172,8 @@ func renderAgentUnits(s *site, res addrResolver) (map[string]agentrunner.Rendere
 		RuntimeMax: ceiling + runtimeGrace, ActivityToken: u.ActivityToken,
 	}
 	if r := s.cfg.RunPack; r != nil {
-		rc.Pack = &agentrunner.PackUnit{User: r.User, Command: r.Command, RecordsDir: r.RecordsDir, Limit: r.Limit()}
+		rc.Pack = &agentrunner.PackUnit{User: r.User, Command: r.Command, RecordsDir: r.RecordsDir, Limit: r.Limit(),
+			ReportCommand: r.ReportCommand, RetireCommand: r.RetireCommand(), KeepDays: r.Keep(), ReportLimit: r.ReportLimit()}
 	}
 	var profiles []agentrunner.UnitProfile
 	for _, p := range agentProfiles(s.cfg, s.profiles.All()) {

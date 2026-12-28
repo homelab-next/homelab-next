@@ -493,8 +493,10 @@ on a terminal it writes control characters as `\xNN`.
 Every named input must be there: a missing or unreadable state or deny file is `deny-file` (so both
 must exist, empty ones included, before the first pack), a profile, policy or lock is `profile`,
 and any other one ends the call without a result. Of the `--profile` files only the run's own has
-to be readable. A new site has neither file: make both once, as root or the deny file's owner,
-in directories that exist, with `--deny` naming the operators file's `deny_file`:
+to be readable. A new site has neither file: make both once, as root, in directories that exist
+(the state's belongs to the user that writes memory, the deny file's to root), with `--deny` naming
+the operators file's `deny_file`. The state file then belongs to its directory's owner. Run by root
+it makes nothing when another user could change the deny file, its lock or a directory above them:
 
 ```sh
 hnx agent memory init --state memory.json --deny memory-deny.json
@@ -521,7 +523,8 @@ hnx agent run report RUN_ID --request report-request.json --answer answer [--rep
 ```
 
 The request (`run_report_request`) says the run's final state and finish time and, for a run that
-had a pack, the job row's `pack_id` and `prompt_sha256`. Only a `done` run writes memory. The
+had a pack, the job row's `pack_id` and `prompt_sha256`; `answer_cut` and `answer_bytes` say the
+answer file holds only the end of a longer answer. Only a `done` run writes memory. The
 report is `--report-file` when that file is there; otherwise the answer's one block between
 `<<<report MARK>>>` and `<<<end report MARK>>>`, with the mark of that run's pack. It holds one
 JSON object of at most 256 KiB. `pack_id`, `profile` and the empty lists are added when absent;
@@ -556,8 +559,8 @@ or show one of its revisions. It exits 3 when there are folders it could not loo
 each by full path. **They may hold the withdrawn value: remove them by hand.** A second purge does
 not find it there, even after their permissions are repaired. `hnx agent memory consolidate
 --dry-run` waits at a finished run without an outcome for at most one hour, then counts it
-(`no-outcome`). Starting the calls a stopped controller missed (`--pending`) needs the job rows:
-that is the controller's part, not built yet.
+(`no-outcome`). The controller makes these calls and the ones a stopped controller missed
+([the run queue](orchestration-controller.md)).
 
 ## Linked knowledge: `include:` rules
 
@@ -1323,8 +1326,9 @@ records dropped, the memory entries shown. It writes no data and calls no model.
   waited for the same way, for one hour (`no-outcome`). With an outcome and no `report.json` it is
   left out at once (`no-report`): no report will come.
 - A run needs `RUNS/<run_id>/pack.json`, `outcome.json` and `report.json`, the pack assembled for
-  this profile and the report naming its hash. No controller writes them for a real run yet, so a
-  dry run in a live site leaves out every run (`no-pack`) and says so on stderr.
+  this profile and the report naming its hash. A controller writes them for a profile with
+  `prompt_context.run_pack` alone, so a dry run leaves out every other run (`no-pack`) and says so
+  on stderr.
 - Its activity records are read only from a session whose first stored record came from
   `spool:SPOOL`; a record from another source is dropped and counted. The `approval` payload is
   never read into the pack, nor is a record older than the store keeps.

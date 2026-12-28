@@ -3,7 +3,11 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +19,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/queue"
 	agentrunner "github.com/homelab-next/homelab-next/orchestrator/internal/runner/agent"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runpack"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
 // activityRetentionDays is how long the activity store keeps detail records when its settings do
@@ -65,6 +70,91 @@ func packProblems(s *site, profiles []*profile.Profile) (problems []error, notes
 		problems = append(problems, fmt.Errorf("run_pack.keep_days %d is under the activity store's retention of %d days", r.Keep(), floor))
 	}
 	return problems, notes
+}
+
+// newReporting is what handles a finished run's report (ADR-0068), nil without a run_pack block.
+func newReporting(cfg config.Config, st queue.ReportStore, logf func(string, ...any)) *queue.Reporting {
+	r := cfg.RunPack
+	if r == nil {
+		return nil
+	}
+	h := &runpack.Reporter{RecordsDir: r.RecordsDir, Limit: r.ReportLimit(), Logf: logf}
+	if cfg.Runner.Agent.Launcher == agentrunner.LauncherUnit {
+		h.Dir = agentrunner.ReportDir(cfg.Runner.Agent.Unit.WithDefaults().InputRoot)
+		units := &agentrunner.PackUnits{}
+		h.Launch, h.Retire = units.Report, units.Retire
+	} else {
+		base := cfg.Runner.RunDirBase
+		if base == "" {
+			base = os.TempDir()
+		}
+		h.Dir = filepath.Join(base, "hnx-report-requests")
+		env := profile.FactsCommand{}.Environ(os.Environ())
+		h.Launch = runpack.ReportCommand(r.ReportCommand, r.RecordsDir, r.Keep(), env)
+		h.Retire = runpack.RetireCommand(r.RetireCommand(), r.RecordsDir, r.Keep(), env)
+	}
+	return queue.NewReporting(st, h, logf)
+}
+
+// report is `controller report --config FILE --pending`: the finished runs with a pack and no
+// report outcome, or a failed one, get their report handled, at most queue.ReportCatchUp a call.
+// The serving controller does the same itself, at its start and hourly; while it runs it holds the
+// database's lock and this command does nothing (exit 4), so never a second starter of its units.
+func report(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("controller report", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", "", "the controller's configuration (required)")
+	pending := fs.Bool("pending", false, "handle the reports that have no outcome (required)")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || !*pending {
+		fmt.Fprintln(stderr, "usage: controller report --config FILE --pending")
+		return exitUsage
+	}
+	s, problems := loadSite(*cfgPath)
+	if len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Fprintln(stderr, "controller report:", oneLine(p.Error()))
+		}
+		return exitProblem
+	}
+	if s.cfg.RunPack == nil || s.cfg.DBPath == "" {
+		fmt.Fprintln(stderr, "controller report: the configuration has no run_pack block or no db_path")
+		return exitProblem
+	}
+	path := s.path(s.cfg.DBPath)
+	// never migrates: that is serve's, behind its backup
+	if waiting, err := store.PendingMigrations(path); err != nil || len(waiting) > 0 {
+		fmt.Fprintln(stderr, "controller report: the database is not at this release's schema: start the controller first")
+		return exitProblem
+	}
+	st, err := store.Open(path)
+	if errors.Is(err, store.ErrInstanceLocked) {
+		fmt.Fprintln(stderr, "controller report: the running controller does this by itself; nothing was done.")
+		return exitServing
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "controller report:", oneLine(err.Error()))
+		return exitProblem
+	}
+	defer st.Close()
+	lg := log.New(stderr, "", log.LstdFlags|log.LUTC)
+	reports := newReporting(s.cfg, st, lg.Printf)
+	n, err := reports.CatchUp()
+	reports.Wait()
+	if err != nil {
+		fmt.Fprintln(stderr, "controller report:", oneLine(err.Error()))
+		return exitProblem
+	}
+	failed := 0
+	for k, c := range reports.Counters().Reports {
+		if k.State == runpack.ReportError {
+			failed += c
+		}
+	}
+	fmt.Fprintf(stdout, "reports handled: %d, of them failed: %d\n", n, failed)
+	if failed > 0 {
+		return exitProblem
+	}
+	return exitOK
 }
 
 // newPacks builds the scheduler's pack builder, nil without a run_pack block, and says which

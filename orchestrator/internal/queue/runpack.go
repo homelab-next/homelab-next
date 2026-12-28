@@ -73,6 +73,9 @@ func (sch *Scheduler) holdPack(ctx context.Context, d *dispatch) string {
 			return widerPack
 		}
 		s.Prompt, s.Toolsets, s.Servers = pack.Prompt, toolsets, servers
+		if sch.cfg.Reports != nil {
+			s.ReportPath = sch.cfg.Reports.Copy(job.RunID)
+		}
 		sch.recordPack(job.RunID, store.PackRecord{PackID: pack.ID, SHA256: promptDigest(s.Prompt), Bytes: len(s.Prompt)})
 		return ""
 	}

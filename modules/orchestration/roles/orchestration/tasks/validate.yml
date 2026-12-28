@@ -88,6 +88,18 @@
         (['agent', '--state', '--deny'] | difference(orchestration_run_pack_command) | length == 0
          and orchestration_run_pack_command[-1] not in ['--state', '--deny'])
       - orchestration_run_pack_command is sequence and orchestration_run_pack_command is not string
+      - orchestration_run_pack_report_command is sequence and orchestration_run_pack_report_command is not string
+      # the report writes the memory the pack read
+      - >-
+        orchestration_run_pack_records_dir == '' or
+        (orchestration_run_pack_report_command | length > 0 and orchestration_run_pack_report_command[0] is match('^/')
+         and ['run', 'report', '--state', '--deny'] | difference(orchestration_run_pack_report_command) | length == 0
+         and orchestration_run_pack_report_command[-1] not in ['--state', '--deny']
+         and orchestration_run_pack_report_command[orchestration_run_pack_report_command.index('--state') + 1]
+             == orchestration_run_pack_command[orchestration_run_pack_command.index('--state') + 1]
+         and orchestration_run_pack_report_command[orchestration_run_pack_report_command.index('--deny') + 1]
+             == orchestration_run_pack_command[orchestration_run_pack_command.index('--deny') + 1])
+      - orchestration_run_pack_report_timeout_seconds | int >= 1 and orchestration_run_pack_report_timeout_seconds | int <= 600
       - orchestration_run_pack_timeout_seconds | int >= 1 and orchestration_run_pack_timeout_seconds | int <= 600
       - orchestration_run_pack_keep_days | int >= 1
       # reference facts are chosen by the systems they share with a profile

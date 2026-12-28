@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -301,17 +300,7 @@ func (b *Builder) Sweep() {
 func Command(argv []string, recordsDir string, env []string) Launch {
 	return func(ctx context.Context, _, requestPath string) (int, error) {
 		args := append(slices.Clone(argv[1:]), "--records", recordsDir, requestPath)
-		cmd := exec.CommandContext(ctx, argv[0], args...)
-		cmd.Env = env
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-		cmd.WaitDelay = time.Second
-		err := cmd.Run()
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.Exited() {
-			return exit.ExitCode(), nil
-		}
-		return 0, err
+		return runCommand(ctx, append([]string{argv[0]}, args...), env)
 	}
 }
 
