@@ -78,6 +78,7 @@ tests/roles/test_context_role.py
 tests/roles/test_criteria_checks_installed.py
 tests/roles/test_inference_sensenova_role.py
 tests/roles/test_secret_store_recovery.py
+tests/roles/test_secret_store_rehearsal.py
 tests/roles/test_secret_store_restore.py
 tests/roles/test_serving_roles.py
 tests/roles/test_threat_intel_own_images.py
