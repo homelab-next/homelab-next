@@ -70,3 +70,78 @@
         fail_msg: >-
           os_hardening: kernel module {{ os_hardening_hit | join(', ') }} is builtin in the running
           kernel; modprobe cannot refuse it. Leave it out of os_hardening_kernel_modules.
+
+- name: Validate the account names of the linger allow list and the start limit list
+  ansible.builtin.assert:
+    that:
+      - (os_hardening_linger_allowed + os_hardening_login_start_limit_off_users) | reject('match', '^[A-Za-z_][A-Za-z0-9_.-]*\$?\Z') | list | length == 0
+    fail_msg: "os_hardening: os_hardening_linger_allowed and os_hardening_login_start_limit_off_users are lists of account names"
+
+# polkit before 0.106 reads no .rules file: the rule would be written and refuse nobody.
+- name: Refuse a polkit that would ignore the linger rule
+  when: os_hardening_linger_off | bool
+  block:
+    - name: Ask polkit for its version
+      ansible.builtin.command:
+        argv: [/bin/sh, -c, 'command -v "$1" >/dev/null 2>&1 || exit 127; exec "$1" --version', sh, "{{ os_hardening_pkaction_cli }}"]
+      register: os_hardening_polkit
+      changed_when: false
+      failed_when: false  # 127: no such program, so no polkit; the assert below judges the rest
+      check_mode: false
+    - name: Fail unless there is no polkit or it reads rules files
+      vars:
+        os_hardening_polkit_number: "{{ os_hardening_polkit.stdout | default('') | regex_search('[0-9]+(?:\\.[0-9]+)*') | default('', true) }}"
+      ansible.builtin.assert:
+        that: >-
+          os_hardening_polkit.rc == 127
+          or (os_hardening_polkit.rc == 0 and os_hardening_polkit_number != ''
+              and os_hardening_polkit_number is version('0.106', '>='))
+        fail_msg: >-
+          os_hardening: leave os_hardening_linger_off false here: polkit older than 0.106 reads no
+          .rules file (pkaction said: {{ os_hardening_polkit.stdout | default('', true) or os_hardening_polkit.stderr | default('nothing', true) }})
+
+# Said before the rule is written: the rule ends nothing, so someone has to decide about each one.
+- name: Refuse a lingering user that is not on the allow list
+  when: os_hardening_linger_off | bool
+  block:
+    - name: List the lingering users
+      ansible.builtin.find:
+        paths: "{{ os_hardening_linger_dir }}"
+        file_type: any
+        hidden: true
+      register: os_hardening_lingering
+    - name: Fail on a lingering user nobody listed
+      vars:
+        os_hardening_foreign: >-
+          {{ os_hardening_lingering.files | map(attribute='path') | map('basename')
+             | reject('in', os_hardening_linger_allowed) | sort }}
+      ansible.builtin.assert:
+        that: os_hardening_foreign | length == 0
+        fail_msg: >-
+          os_hardening: lingering user {{ os_hardening_foreign | join(', ') }} is not in
+          os_hardening_linger_allowed. The role never ends lingering: list the user there, or run
+          loginctl disable-linger for it.
+
+- name: Look up the accounts that get no start limit
+  ansible.builtin.command:
+    argv: ["{{ os_hardening_getent_cli }}", passwd, "{{ item }}"]
+  loop: "{{ os_hardening_login_start_limit_off_users | unique }}"
+  register: os_hardening_accounts
+  changed_when: false
+  failed_when: os_hardening_accounts.rc not in [0, 2]  # 2: no such account, named below
+  check_mode: false
+
+- name: Fail on an unknown account
+  vars:
+    os_hardening_unknown: >-
+      {% set names = [] %}{% for r in os_hardening_accounts.results %}{% if r.rc != 0 or r.stdout.split(':')[0] != r.item %}{% set _ = names.append(r.item) %}{% endif %}{% endfor %}{{ names }}
+  ansible.builtin.assert:
+    that: os_hardening_unknown | length == 0
+    fail_msg: "os_hardening: there is no account named {{ os_hardening_unknown | join(', ') }}"
+
+- name: Fail on two listed accounts with one uid
+  ansible.builtin.assert:
+    that: os_hardening_login_uids | unique | length == os_hardening_login_uids | length
+    fail_msg: >-
+      os_hardening: two accounts of os_hardening_login_start_limit_off_users have the same uid
+      ({{ os_hardening_login_start_limit_off_users | unique | zip(os_hardening_login_uids) | map('join', '=') | join(', ') }})

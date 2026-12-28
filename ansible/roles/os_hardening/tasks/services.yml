@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# systemctl is asked about each unit by name: service_facts lists .service units only, so a .socket
+# unit was never found. Every socket is stopped before any service (a listening socket starts its
+# service again), and every unit is stopped before the first mask (one masked while it runs can stay
+# "failed", and monitoring then alerts for ever).
+- name: Ask which of the listed units are there
+  ansible.builtin.command:
+    argv: ["{{ os_hardening_systemctl_cli }}", show, -p, LoadState, --value, "{{ item }}"]
+  loop: "{{ (os_hardening_services | select('match', '.*\\.socket\\Z') | list) + (os_hardening_services | reject('match', '.*\\.socket\\Z') | list) }}"
+  register: os_hardening_units
+  changed_when: false
+  check_mode: false  # read-only: it runs in --check too
+
+- name: Stop and disable each one present, sockets first
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ os_hardening_present_units }}"
+
+- name: Mask each one
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+  loop: "{{ os_hardening_present_units }}"
+
+# Only these units: any other failed unit is somebody's to look at.
+- name: Ask which of them are left failed
+  ansible.builtin.command:
+    argv: ["{{ os_hardening_systemctl_cli }}", show, -p, ActiveState, --value, "{{ item }}"]
+  loop: "{{ os_hardening_present_units }}"
+  register: os_hardening_unit_states
+  changed_when: false
+  check_mode: false
+
+- name: Clear the failed state of each masked unit left failed
+  ansible.builtin.command:
+    argv: ["{{ os_hardening_systemctl_cli }}", reset-failed, "{{ item }}"]
+  loop: "{{ os_hardening_failed_units }}"
+  changed_when: true
+
+- name: Say which failed states would be cleared
+  ansible.builtin.debug:
+    msg: "os_hardening would clear the failed state of {{ item }}"
+  loop: "{{ os_hardening_failed_units }}"
+  changed_when: true
+  when: ansible_check_mode

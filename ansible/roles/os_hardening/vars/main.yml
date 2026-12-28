@@ -1,3 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Fixed, not settings: the items the role knows.
 os_hardening_known_items: [sysctl, filesystems, services, file_modes, core_dumps]
+# Derived from what the role asked the host.
+os_hardening_present_units: >-
+  {{ os_hardening_units.results | rejectattr('stdout', 'in', ['', 'not-found']) | map(attribute='item') | list }}
+os_hardening_failed_units: >-
+  {{ os_hardening_unit_states.results | selectattr('stdout', 'eq', 'failed') | map(attribute='item') | list }}
+# uid of each account in os_hardening_login_start_limit_off_users, as getent gave it (validate.yml).
+os_hardening_login_uids: >-
+  {{ os_hardening_accounts.results | map(attribute='stdout') | map('split', ':') | map(attribute=2) | list }}
+os_hardening_start_limit_dropins: >-
+  {%- set paths = [] -%}
+  {%- for uid in os_hardening_login_uids -%}
+  {%- for unit in ['user-runtime-dir', 'user'] -%}
+  {%- set _ = paths.append(os_hardening_systemd_dir ~ '/' ~ unit ~ '@' ~ uid ~ '.service.d/' ~ os_hardening_start_limit_name) -%}
+  {%- endfor -%}
+  {%- endfor -%}
+  {{ paths }}
+# Ours by name, in a drop-in folder of one of those two templates, and of no account listed now.
+os_hardening_stale_dropins: >-
+  {{ os_hardening_found_dropins.files | map(attribute='path')
+     | select('search', '/(?:user|user-runtime-dir)@[0-9]+\.service\.d/[^/]+\Z')
+     | reject('in', os_hardening_start_limit_dropins) | sort }}
+os_hardening_start_limit_name: 60-homelabnext-hardening-start-limit.conf
+os_hardening_start_limit_content: "[Unit]\nStartLimitIntervalSec=0\n"
+os_hardening_polkit_content: |
+  // Managed by homelabnext (role os_hardening); local changes are overwritten.
+  polkit.addRule(function(action, subject) {
+      if (action.id == "org.freedesktop.login1.set-self-linger" ||  // workstation-ref: allow a logind action id, not a host
+          action.id == "org.freedesktop.login1.set-user-linger") {  // workstation-ref: allow a logind action id, not a host
+          return polkit.Result.NO;
+      }
+  });
