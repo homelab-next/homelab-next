@@ -22,8 +22,12 @@ build: partly
   [the controller](../orchestration-controller.md)
   ("The runner seam", "The trust boundary", "Stage 3 (the provider)", "Carried past PR 2.7b"),
   [modules](../modules.md), `examples/modules/slots.yml` (`agent-runtime`)
+- **Amended:** 2026-12-28 by ADR-0068 (contract 1.1: the optional features `pack-input`
+  and `report-file`; two more unit templates in the polkit rule; `report.json` among a run's
+  outputs)
 - **Depends-on:** ADR-0026, ADR-0027, ADR-0045, ADR-0047
 - **Amends:** ADR-0026, ADR-0047
+- **Amended-by:** ADR-0068
 
 ## Context
 

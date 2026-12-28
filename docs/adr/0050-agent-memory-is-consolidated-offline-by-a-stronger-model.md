@@ -18,8 +18,12 @@ build_total: 9
   `homelabnext/status/agents/`, `orchestrator/internal/prompt`, `tests/agent/replay/`; Anthropic,
   [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory)
   (2026-11-06)
+- **Amended:** 2026-12-28 by ADR-0068 (the session of decision 9's dependency: a run's
+  pack and report, the pass's empty grants in its pack, and a reader that waits for a run's
+  outcome)
 - **Depends-on:** ADR-0033, ADR-0037
 - **Amends:** ADR-0013, ADR-0037
+- **Amended-by:** ADR-0068
 
 ## Context
 

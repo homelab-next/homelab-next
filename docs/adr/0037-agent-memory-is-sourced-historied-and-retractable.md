@@ -37,7 +37,9 @@ build: built
   `homelabnext/agent/knowledge.py`, `schemas/agent/report_result.schema.json`
 - **Depends-on:** ADR-0033
 - **Amends:** ADR-0035
-- **Amended-by:** ADR-0050
+- **Amended:** 2026-12-28 by ADR-0068 (a pack may record its run; the platform, not the
+  model, writes a handed-in report's `pack_id` and `profile`; one run's pack is applied once)
+- **Amended-by:** ADR-0050, ADR-0068
 
 ## Context
 
