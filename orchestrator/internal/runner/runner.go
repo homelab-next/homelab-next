@@ -51,7 +51,11 @@ type Session struct {
 	Servers   map[string]Server
 	Target    Target
 	UsagePath string // where the runner writes the usage report; "" = none
-	Limits    Limits
+	// ReportPath is where the runner copies the report file the session left
+	// ($HNX_RUN_DIR/report.json, ADR-0068 decision 6); "" = nowhere. A runner removes what is
+	// there before it starts, so the file is its own session's.
+	ReportPath string
+	Limits     Limits
 	// GatewayTag is the tag every model request of the session carries to the gateway
 	// (inference.GatewayTag), so the gateway's usage records join the job's. "" = untagged. How
 	// a runner passes it to its harness is the runner's business; it travels here, as a field,

@@ -115,7 +115,7 @@ func (r *Runner) manager() (unitManager, error) {
 // inputs the template loads as credentials, makes the run's output directory, starts the unit,
 // stops it for a cancel, the ceiling, a stall or the stream's bound, reads how it ended from the
 // service manager before the manager collects it, and removes both directories.
-func (r *Runner) runUnit(ctx context.Context, sp *spec, inputs map[string][]byte, usagePath string, res *runner.Result, records *[]record) (*runner.Result, error) {
+func (r *Runner) runUnit(ctx context.Context, sp *spec, inputs map[string][]byte, usagePath, reportPath string, res *runner.Result, records *[]record) (*runner.Result, error) {
 	m, err := r.manager()
 	if err != nil {
 		return res, refuse("the unit launcher: %v", err)
@@ -199,6 +199,7 @@ func (r *Runner) runUnit(ctx context.Context, sp *spec, inputs map[string][]byte
 	// (bounded and scrubbed by the body; read here bounded again, without following a link), and it
 	// ends up in the run's error text, so the run record says why and not only "exit status 1".
 	res.Stderr = tailFile(filepath.Join(outDir, "body.log"))
+	copyReport(outDir, reportPath) // before the run's directory goes
 	return r.conclude(ctx, h, sp, unitRecord(ue, seen, h.why()), time.Now(), usagePath, res, records)
 }
 
@@ -399,7 +400,7 @@ func (r *Runner) RunPrepared(ctx context.Context, specJSON []byte, inputs map[st
 		}
 	}
 	if err == nil {
-		res, err = r.runUnit(ctx, sp, inputs, "", res, &recs)
+		res, err = r.runUnit(ctx, sp, inputs, "", "", res, &recs)
 	}
 	if err != nil {
 		out.Class, out.Detail = runner.ClassOf(err).String(), err.Error()

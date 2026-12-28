@@ -38,6 +38,35 @@ from .schemas import schema_errors
 #: decision 7)
 MAX_MEMORY_UPDATES = 64
 MAX_CITES = 128
+
+#: the pack section that says how a run hands its report back (ADR-0068 decision 6)
+REPORT_FORM_SECTION = "report-form"
+
+_REPORT_FORM = """\
+End your answer with exactly one report block, in this form:
+<<<report {mark}>>>
+{{"status": "partial", "summary": "what you did and found"}}
+<<<end report {mark}>>>
+The block holds one JSON object. status is ok, partial or deferred; ok needs at least one entry in
+cites, each {{"source": ..., "ref": ...}}. summary is required. Add unknowns (a list of strings)
+and memory_updates only if you have them. Leave out pack_id and profile.
+"""
+
+
+def report_form_section(mark: str) -> dict[str, Any]:
+    """The ``report-form`` manifest section of the run whose report mark is ``mark``.  It is a
+    session section, so that one run's mark does not change the stable prefix."""
+    text = _REPORT_FORM.format(mark=mark)
+    return {
+        "name": REPORT_FORM_SECTION,
+        "tier": "session",
+        "source": "static",
+        "required": True,
+        "max_chars": len(text),
+        "text": text,
+    }
+
+
 MEM_PREFIX = "mem:"
 #: the one refusal of a ``mem:`` source the pack's memory block does not show: whoever's memory
 #: it names and whether or not the revision exists (ADR-0037 decision 11)

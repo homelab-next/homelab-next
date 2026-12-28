@@ -511,7 +511,7 @@ change until its ADR is accepted):
 <!-- hnx:gen:fact:schema-versions -->
 | schema (`$id` name) | version | file | status |
 |---|---|---|---|
-| `agent/context_manifest` | 1.4 | `schemas/agent/context_manifest.schema.json` | stable |
+| `agent/context_manifest` | 1.5 | `schemas/agent/context_manifest.schema.json` | stable |
 | `agent/golden_task` | 1.2 | `schemas/agent/golden_task.schema.json` | stable |
 | `agent/handoff` | 1.0 | `schemas/agent/handoff.schema.json` | stable |
 | `agent/injection_corpus` | 1.0 | `schemas/agent/injection_corpus.schema.json` | stable |
@@ -520,6 +520,10 @@ change until its ADR is accepted):
 | `agent/profile` | 1.9 | `schemas/agent/profile.schema.json` | stable |
 | `agent/prompt_template` | 1.0 | `schemas/agent/prompt_template.schema.json` | stable |
 | `agent/report_result` | 1.3 | `schemas/agent/report_result.schema.json` | stable |
+| `agent/run_pack_request` | 1.0 | `schemas/agent/run_pack_request.schema.json` | draft |
+| `agent/run_pack_result` | 1.0 | `schemas/agent/run_pack_result.schema.json` | draft |
+| `agent/run_report_outcome` | 1.0 | `schemas/agent/run_report_outcome.schema.json` | draft |
+| `agent/run_report_request` | 1.0 | `schemas/agent/run_report_request.schema.json` | draft |
 | `agent/task_eval` | 1.0 | `schemas/agent/task_eval.schema.json` | draft |
 | `broker/approval` | 1.1 | `schemas/broker/approval.schema.json` | stable |
 | `broker/audit` | 1.10 | `schemas/broker/audit.schema.json` | stable |

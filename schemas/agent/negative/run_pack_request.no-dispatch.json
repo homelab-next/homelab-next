@@ -1,0 +1,17 @@
+{
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "agent_key": "reader",
+  "lane": "real",
+  "trace_id": "fedcba9876543210fedcba9876543210",
+  "grants": {
+    "toolsets": [
+      "lake"
+    ],
+    "servers": [
+      {
+        "id": "lake",
+        "kind": "lake"
+      }
+    ]
+  }
+}

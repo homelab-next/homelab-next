@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""``hnx agent memory dependents|retract|review|lift|purge|restamp``: the operator's memory tools
+"""``hnx agent memory init|dependents|retract|review|lift|purge|restamp``: the operator's memory tools
 (ADR-0037 decisions 12 to 14, amended 2026-11-06).  Operator only, and a dry run unless
 ``--apply``.  Run it through ``sudo``: the agent runtime owns the state file, and the write keeps
 that owner.
 
+``init --state FILE --deny FILE``               before a site's first pack: make the state file and
+                                                an empty deny file with its stamp, when neither
+                                                exists; a state file that was never stamped gets
+                                                them too.  Nothing is written when both exist and
+                                                the stamp fits.  A stamped state without its deny
+                                                file, a deny file alone, or a stamp that does not
+                                                fit is refused.  It reads no operators file.
 ``dependents SOURCE [--revision all|this] [--include-exposed] [--include-alias UID ...]``
                                                 what a retraction of SOURCE would reach: its
                                                 alias set (and any ambiguous digest), the cited
@@ -27,13 +34,15 @@ Every ``--apply`` (``retract``, ``review``, ``lift``, ``purge``, ``restamp``) ne
 ``--index-dir DIR`` (the memory index files to bring up to date) or ``--no-index``.
 ``purge OWNER TARGET --reason R [--apply]``      blank a value: TARGET is a ``sha256:`` value
                                                 digest (OWNER ``*`` for every owner holding it) or
-                                                ``<scope>/<key>@<rev>``.
+                                                ``<scope>/<key>@<rev>``.  With ``--records DIR``
+                                                (the run records, ADR-0068) the owner's run
+                                                folders that hold it are removed too.
 ``restamp OWNER --reason R [--apply --expect-now T]``
                                                 re-stamp records stamped in the future (the dry
                                                 run lists from -> to); ``--expect-now`` is the
                                                 UTC time you believe it is (ISO 8601).
 
-Every command takes ``--state FILE`` (the runtime's memory state file) and ``--operators FILE``
+Every other command takes ``--state FILE`` (the runtime's memory state file) and ``--operators FILE``
 (honoured only for root; default ``/etc/homelabnext/memory-operators.yml``, see
 :mod:`homelabnext.memory_admin.principal`), whose ``deny_file`` names the one deny file the runtime
 reads too.  The owner of the state file is refused as an operator; the state file's path must hold
@@ -41,7 +50,9 @@ no link and be owned only by root or that owner, and a corrupt state file is ref
 quarantined by an operator run); the deny file must be owned by root or the operator, writable by
 no one else.  Run as root, every state-file operation runs as the state file's owner.  Output is JSON on stdout.  Exit codes: 0 done (or a dry run),
 1 refused (who ran it, the operators file's ownership or content, a stale ``--confirm``, a bad
-argument), 2 a usage error or a file that cannot be read.
+argument), 2 a usage error or a file that cannot be read, 3 a ``purge --records`` that could not
+look into some run folders: they may hold the value, are named by full path on stderr and in
+``not_looked_into``, and are to be removed by hand (a second purge does not find them).
 """
 
 from __future__ import annotations
@@ -103,6 +114,9 @@ def _parser() -> argparse.ArgumentParser:
         p.add_argument("--include-alias", action="append", default=[], metavar="UID",
                        help="also deny a foreign uid an ambiguous digest is paired with")  # fmt: skip
 
+    i = sub.add_parser("init", help="make the empty state and deny files of a new site")
+    i.add_argument("--state", required=True, help="the runtime's memory state file")
+    i.add_argument("--deny", required=True, help="the deny file (the operators file's deny_file)")
     d = sub.add_parser("dependents", help="what retracting SOURCE would reach (the dry run)")
     scope(d)
     r = sub.add_parser("retract", help="retract SOURCE and everything built on it")
@@ -118,6 +132,7 @@ def _parser() -> argparse.ArgumentParser:
     pg = sub.add_parser("purge", help="blank a value in every record that holds it")
     pg.add_argument("owner", help="a profile id, or * (with a value digest) for every owner")
     pg.add_argument("target", help="sha256:<value digest> or <scope>/<key>@<rev>")
+    pg.add_argument("--records", help="the run records directory: its folders holding the value go")
     rs = sub.add_parser("restamp", help="re-stamp records stamped in the future")
     rs.add_argument("owner")
     rs.add_argument("--expect-now", help="the UTC time you believe it is (needed with --apply)")
@@ -194,7 +209,27 @@ def _index(args: argparse.Namespace, owner: int) -> IndexFiles | None:
     return IndexFiles(directory, profiles=profiles, owner=owner)
 
 
+def _init(args: argparse.Namespace) -> dict[str, Any]:
+    backend = FileBackend(
+        args.state, deny_path=args.deny, quarantine=False, lock_timeout=LOCK_TIMEOUT
+    )
+    if _euid() == 0:  # the memory's user must not be able to change what root writes there
+        paths = (backend.deny.path, backend.deny.lock_path)
+        wrong = dict.fromkeys(why for p in paths for why in check_root_owned(p))
+        if wrong:
+            raise MemoryAdminError(f"nothing was made: {'; '.join(wrong)}")
+    made = backend.initialise()
+    note = (
+        "the deny file and its stamp made"
+        if made
+        else "both files are there and fit: nothing was written"
+    )
+    return {"made": made, "note": note}
+
+
 def _run(args: argparse.Namespace) -> dict[str, Any]:
+    if args.cmd == "init":
+        return _init(args)
     if args.operators is not None and _euid() != 0:
         raise MemoryAdminError(
             "--operators is honoured only for root (run through sudo); without it the command "
@@ -253,7 +288,16 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     if args.cmd == "lift":
         return admin.lift(args.source, args.reason, by=by, dry_run=not args.apply)
     if args.cmd == "purge":
-        return admin.purge(args.owner, args.target, args.reason, by=by, dry_run=not args.apply)
+        if args.records is not None and not os.path.isdir(args.records):
+            raise MemoryAdminError(f"--records {args.records} is not a directory")
+        return admin.purge(
+            args.owner,
+            args.target,
+            args.reason,
+            by=by,
+            dry_run=not args.apply,
+            records=args.records,
+        )
     return admin.restamp(
         args.owner,
         args.reason,
@@ -274,4 +318,14 @@ def main(argv: list[str]) -> int:
         print(f"hnx agent memory {args.cmd}: refused: {exc}", file=sys.stderr)
         return 1
     sys.stdout.write(json.dumps(out, indent=2, sort_keys=True) + "\n")
+    unread = out.get("not_looked_into")
+    if unread:
+        print(
+            f"hnx agent memory {args.cmd}: could not look into {len(unread)} folders. They may "
+            "hold the withdrawn value: remove them by hand. A second purge does not find them:",
+            *unread,
+            sep="\n",
+            file=sys.stderr,
+        )
+        return 3
     return 0

@@ -250,6 +250,12 @@ func (h *run) why() string {
 // Run implements runner.Runner. It never returns a nil *Result.
 func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, error) {
 	res := &runner.Result{}
+	if s.ReportPath != "" {
+		// an earlier attempt's report is not this one's
+		if err := os.Remove(s.ReportPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return res, fmt.Errorf("%w: an earlier attempt's report copy: %v", errRefused, err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return res, runner.Wrap(runner.KilledByController, fmt.Errorf("agent runner: not started: %w", err))
 	}
@@ -273,7 +279,7 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 			return res, err
 		}
 		inputs["prompt"] = []byte(s.Prompt)
-		return r.runUnit(ctx, sp, inputs, s.UsagePath, res, nil)
+		return r.runUnit(ctx, sp, inputs, s.UsagePath, s.ReportPath, res, nil)
 	}
 	grants, pin, err := buildGrants(s)
 	if err != nil {
@@ -355,6 +361,7 @@ func (r *Runner) Run(ctx context.Context, s runner.Session) (*runner.Result, err
 	end := time.Now()
 	rec := readRecord(rd, waitErr)
 	res.Stderr = tailFile(filepath.Join(h.root, "body.log"))
+	copyReport(h.out, s.ReportPath)
 	return r.conclude(ctx, h, sp, rec, end, s.UsagePath, res, nil)
 }
 

@@ -696,7 +696,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
-		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice, on_behalf_of,
+		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice, on_behalf_of, pack_id, pack_notice, report_state, report_class,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -1126,6 +1126,48 @@ func (s *Store) UpdateMemoryProvenance(runID, digest, blockSHA256, notice string
 	return err
 }
 
+// PackRecord is what a dispatch of a profile with a run pack leaves on its row: the pack or the
+// notice, and the prompt it was given. It follows every dispatch, so the row names the last.
+type PackRecord struct {
+	PackID, Notice string
+	SHA256         string
+	Bytes          int
+}
+
+// UpdatePackRecord records p. With a pack the row's memory index is cleared: the prompt is the
+// pack's text, which holds its own.
+func (s *Store) UpdatePackRecord(runID string, p PackRecord) error {
+	_, err := s.db.Exec(`UPDATE jobs SET pack_id = ?, pack_notice = ?, prompt_sha256 = ?, prompt_bytes = ? WHERE run_id = ?`,
+		nullIfEmpty(p.PackID), nullIfEmpty(p.Notice), nullIfEmpty(p.SHA256), p.Bytes, runID)
+	if err == nil && p.PackID != "" {
+		err = s.UpdateMemoryProvenance(runID, "", "", "")
+	}
+	return err
+}
+
+// ReportError is the report_state of a run whose helper failed: it is tried again, unless its
+// class is ReportNoRecord.
+const (
+	ReportError    = "error"
+	ReportNoRecord = "no-record"
+)
+
+// UpdateReport records what became of a finished run's report.
+func (s *Store) UpdateReport(runID, state, class string) error {
+	_, err := s.db.Exec(`UPDATE jobs SET report_state = ?, report_class = ? WHERE run_id = ?`, nullIfEmpty(state), nullIfEmpty(class), runID)
+	return err
+}
+
+// ReportsPending are the run ids of at most limit finished runs with a pack whose report is still
+// to be handled: those never tried first, the newest first, then, with failed, those whose helper
+// failed.
+func (s *Store) ReportsPending(limit int, failed bool) ([]string, error) {
+	return runIDsIn(s.db, `SELECT run_id FROM jobs WHERE state IN (?, ?, ?, ?) AND pack_id IS NOT NULL AND pack_id != ''
+		AND (report_state IS NULL OR (? AND report_state = ? AND COALESCE(report_class, '') != ?))
+		ORDER BY report_state IS NOT NULL, seq DESC LIMIT ?`,
+		StateDone, StateFailed, StateBudgetKilled, StateCancelled, failed, ReportError, ReportNoRecord, limit)
+}
+
 // UpdatePromptProvenance records a dispatch's PromptProvenance. It runs before the runner starts.
 func (s *Store) UpdatePromptProvenance(runID string, p PromptProvenance) error {
 	_, err := s.db.Exec(
@@ -1305,7 +1347,7 @@ func scanJob(row scannable) (*Job, error) {
 	var completed, failed, cacheReadTokens, promptBytes, attempts sql.NullInt64
 	var turnExitReason, auxByTask, injLessons, injRunbooks, injFacts, factsNotice, promptSHA sql.NullString
 	var costUSD sql.NullFloat64
-	var onBehalfOf sql.NullString
+	var onBehalfOf, packID, packNotice, reportState, reportClass sql.NullString
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
 	var traceID, parentTraceID, budgetExhausted sql.NullString
@@ -1321,7 +1363,7 @@ func scanJob(row scannable) (*Job, error) {
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
 		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
-		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &onBehalfOf, &retriedBy,
+		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &onBehalfOf, &packID, &packNotice, &reportState, &reportClass, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1379,6 +1421,8 @@ func scanJob(row scannable) (*Job, error) {
 	j.InjectedRunbooks = injRunbooks.String
 	j.InjectedFacts, j.FactsNotice = injFacts.String, factsNotice.String
 	j.MemoryIndexDigest, j.MemoryBlockSHA256, j.MemoryIndexNotice = memDigest.String, memBlock.String, memNotice.String
+	j.PackID, j.PackNotice = packID.String, packNotice.String
+	j.ReportState, j.ReportClass = reportState.String, reportClass.String
 	j.PromptSHA256 = promptSHA.String
 	j.PromptBytes = int(promptBytes.Int64)
 	j.Attempts = int(attempts.Int64)

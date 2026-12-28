@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -64,6 +65,10 @@ type serveHooks struct {
 	// hostRoot, when set, is where unisolatedServe looks for agent units and users ("" is /).
 	hostRoot string
 }
+
+// reportCatchUpEvery is how often the serving controller looks for finished runs that never reached
+// their report. A var so a test can shorten it.
+var reportCatchUpEvery = time.Hour
 
 // serve is `controller serve`: load the site, open the database (refusing a pending migration
 // unless --migrate-backup takes a backup first), build the pool, the runner, the scheduler and the
@@ -280,9 +285,12 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 	if waker != nil {
 		recalls = waker
 	}
+	packs, packAgent := newPacks(cfg, lg.Printf)
+	reports := newReporting(cfg, st, lg.Printf)
 	sch, err := queue.New(queue.Config{
-		Recall: recalls,
-		Fleet:  fleet, Tokens: s.tokens, Usage: usage,
+		Reports: reports,
+		Recall:  recalls, Packs: packs, PackAgent: packAgent,
+		Fleet: fleet, Tokens: s.tokens, Usage: usage,
 		Store: st, Pool: pool, Profiles: s.profiles, Lessons: s.lessons, Contracts: s.contracts, Acceptance: s.acceptance, Grants: s.catalog,
 		KeyringDir: s.path(cfg.KeyringDir), ProfileSystems: s.profileSystems, RunbooksFull: cfg.RunbooksFullCount(),
 		MemoryIndexDir: s.path(cfg.MemoryIndexDir), MemoryIndexUID: cfg.MemoryIndexUID,
@@ -334,6 +342,16 @@ func serve(args []string, stderr io.Writer, hooks *serveHooks) int {
 		waker.Known = sch.HasProfile
 		every := cmp.Or(cfg.Recall.TickSeconds, config.DefaultRecallTick)
 		go waker.Run(admit, time.Duration(every)*time.Second)
+	}
+	var periodic sync.WaitGroup
+	if reports != nil {
+		// what a stopped controller missed (ADR-0068 decision 9), and the records' retention
+		if _, err := reports.CatchUp(); err != nil {
+			lg.Printf("controller: run reports: %v", err)
+		}
+		periodic.Add(2)
+		go func() { defer periodic.Done(); reports.RunCatchUp(admit, reportCatchUpEvery) }()
+		go func() { defer periodic.Done(); reports.RunRetire(admit, 24*time.Hour) }()
 	}
 	schedDone := make(chan struct{})
 	go func() { defer close(schedDone); sch.RunAdmitting(admit, ctx, tickInterval) }()
@@ -392,6 +410,10 @@ loop:
 	}
 	cancel()
 	<-schedDone
+	if reports != nil {
+		periodic.Wait()
+		reports.Stop() // before the store is closed
+	}
 	if sender != nil {
 		sender.Close(sctx)
 	}
@@ -633,6 +655,25 @@ func writeMetrics(w io.Writer, sch *queue.Scheduler, pool *backends.Policy, st *
 	for _, k := range left {
 		m.Sample(metrics.Name("memory_index_left_out_total"), float64(c.MemoryIndexLeftOut[k]),
 			metrics.Label{Name: "agent", Value: k.Agent}, metrics.Label{Name: "reason", Value: k.Reason})
+	}
+	m.Family(metrics.Name("run_pack_left_out_total"), "counter", "Dispatches that got no run pack since the controller started, by agent and reason.")
+	packless := slices.SortedFunc(maps.Keys(c.RunPackLeftOut), func(a, b queue.PackLeftOut) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Reason, b.Reason))
+	})
+	for _, k := range packless {
+		m.Sample(metrics.Name("run_pack_left_out_total"), float64(c.RunPackLeftOut[k]),
+			metrics.Label{Name: "agent", Value: k.Agent}, metrics.Label{Name: "reason", Value: k.Reason})
+	}
+	if n, ok := sch.ReportCounters(); ok {
+		m.Family(metrics.Name("run_report_total"), "counter", "Outcomes of finished runs' reports since the controller started, by agent, state and class.")
+		for _, k := range slices.SortedFunc(maps.Keys(n.Reports), func(a, b queue.ReportCount) int {
+			return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.State, b.State), cmp.Compare(a.Class, b.Class))
+		}) {
+			m.Sample(metrics.Name("run_report_total"), float64(n.Reports[k]), metrics.Label{Name: "agent", Value: k.Agent},
+				metrics.Label{Name: "state", Value: k.State}, metrics.Label{Name: "class", Value: k.Class})
+		}
+		m.Family(metrics.Name("run_retire_failed_total"), "counter", "Retention calls of the run records that failed since the controller started.")
+		m.Sample(metrics.Name("run_retire_failed_total"), float64(n.RetireFailed))
 	}
 	m.Family(metrics.Name("backend_up"), "gauge", "Whether the backend's last health probe answered (1) or not (0).")
 	m.Family(metrics.Name("backend_in_flight"), "gauge", "Sessions the controller has running on the backend.")

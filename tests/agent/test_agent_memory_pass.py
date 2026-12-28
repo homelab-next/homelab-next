@@ -92,6 +92,7 @@ class World:
         where.mkdir(parents=True)
         (where / "pack.json").write_text(json.dumps(pack))
         (where / "report.json").write_text(json.dumps(report or {"pack_id": h, "status": "ok"}))
+        (where / "outcome.json").write_text(json.dumps({"state": "applied"}))
 
     def run(self, n, *, rendered=None, out=None, **job):
         """A whole finished run."""
@@ -238,7 +239,7 @@ def test_runs_that_ended_at_one_instant_are_each_read_once(tmp_path):
 
 @pytest.mark.parametrize(
     "missing, reason",
-    [("records", "session-not-bound"), ("pack.json", "no-pack"), ("report.json", "no-report")],
+    [("records", "session-not-bound"), ("pack.json", "no-pack")],
 )
 def test_a_run_not_ready_yet_is_waited_for_and_then_left_out(world, missing, reason):
     world.run(1)

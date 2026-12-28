@@ -258,6 +258,11 @@ func loadSite(path string) (*site, []error) {
 		problems = append(problems, sel...)
 		s.notes = append(s.notes, notes...)
 	}
+	if s.profiles != nil {
+		pp, notes := packProblems(s, s.profiles.All())
+		problems = append(problems, pp...)
+		s.notes = append(s.notes, notes...)
+	}
 	s.tokens = runauth.NewSource()
 	problems = append(problems, checkRunKeys(cfg)...)
 	if r, err := newRunner(cfg, s.tokens); err != nil {

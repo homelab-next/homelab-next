@@ -113,6 +113,13 @@ naming a denied identifier is dropped too (``select_knowledge(..., retracted=)``
 it).  What was left out is listed in the pack's ``retracted`` block (input items by section and
 uid, knowledge by id, memory entries by count only), present only when something was.
 
+Runs (ADR-0068).  ``run=`` records the dispatch a pack was built for as its ``run`` block,
+``{run_id, lane, purpose?, grants, report_mark}``, so a pack id then belongs to one dispatch of one
+run; a pack assembled without it hashes as before.  Only such a pack may have a section of
+``source: dispatch``: the text the platform built for this run.  It is fenced and escaped like
+every session section (it may not be ``tier: stable``), is not screened, declares no item and is
+labelled ``red``.
+
 ``inputs`` shape::
 
     {"sections": {<section name>: <text>}, "pregates": {<gate id>: <pregate_output dict>},
@@ -121,6 +128,7 @@ uid, knowledge by id, memory entries by count only), present only when something
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import unicodedata
@@ -160,6 +168,12 @@ log = logging.getLogger(__name__)
 INDEX_SECTION = "memory-index"
 #: the purpose of a memory-consolidation pass's pack (ADR-0050 decision 2)
 PURPOSE_CONSOLIDATE = "consolidate"
+#: the section source of the text the platform built for one run (ADR-0068 decision 3)
+DISPATCH_SOURCE = "dispatch"
+#: the fields a pack's ``run`` block must have (``purpose`` only when the run has one)
+_RUN_FIELDS = frozenset({"run_id", "lane", "grants", "report_mark"})
+#: why an index over the profile's cap is left out
+INDEX_OVER_CAP = "it is over the profile's cap"
 #: the most identifiers one pack may render (ADR-0037 decision 9)
 MAX_RENDERED = 1024
 #: how far in the future a pre-gate's ``observed_at`` may be before the output is refused
@@ -403,6 +417,13 @@ def _is_stamp(value: Any) -> bool:
     return isinstance(value, str) and _STAMP.fullmatch(value) is not None
 
 
+def _run_block(run: Any) -> dict[str, Any]:
+    """A copy of ``run`` as the pack's ``run`` block."""
+    if not isinstance(run, Mapping) or not _RUN_FIELDS <= set(run) <= _RUN_FIELDS | {"purpose"}:
+        raise SpecError(f"run= is {{{', '.join(sorted(_RUN_FIELDS))}, purpose?}}")
+    return copy.deepcopy(dict(run))
+
+
 def _static_label(section: Mapping[str, Any]) -> str:
     """The declared label of a manifest section: a static section's ``tlp``, else ``red``."""
     if "tlp" not in section:
@@ -436,7 +457,8 @@ def fence_key(line: str, width: int | None = None) -> str:
     NFKD-folded (a full-width delimiter reads as the ASCII one, and a precomposed accented
     letter decomposes, so it and its base letter plus a combining mark read the same), invisible
     characters, combining marks included, are dropped wherever they are
-    (:data:`_INVISIBLE_CATEGORIES`, :data:`_BLANK_FILLERS`), and leading whitespace is skipped.
+    (:data:`_INVISIBLE_CATEGORIES`, :data:`_BLANK_FILLERS`), so are control characters that are
+    not whitespace, and leading whitespace is skipped.
     With ``width``, folding stops once that many characters are kept, so a very long line costs
     no more than its start."""
     out: list[str] = []
@@ -446,6 +468,8 @@ def fence_key(line: str, width: int | None = None) -> str:
                 c in _BLANK_FILLERS or unicodedata.category(c) in _INVISIBLE_CATEGORIES
             ):
                 continue
+            if (c < " " or "\x7f" <= c <= "\x9f") and not c.isspace():
+                continue  # NUL, ESC and the like show as nothing
             if not out and c.isspace():
                 continue
             out.append(c)
@@ -530,6 +554,7 @@ def assemble_pack(
     purpose: str | None = None,
     transcripts: Any = None,
     memory_index: Mapping[str, Any] | None = None,
+    run: Mapping[str, Any] | None = None,
 ) -> tuple[dict, str]:
     """Return ``(pack, hash)``.  Does no I/O and does not mutate its arguments; the only clock
     is ``now`` (below).
@@ -574,6 +599,8 @@ def assemble_pack(
     text becomes the ``memory-index`` section and its rows join the memory block.  An index over
     the profile's cap, for another profile, digest or ceiling, or showing a retracted revision is
     left out whole (``omitted``, a logged notice), never cut.
+    ``run``: ``{run_id, lane, purpose?, grants, report_mark}``, the dispatch this pack is for,
+    recorded as its ``run`` block; a ``source: dispatch`` section needs it (see the module doc).
     """
     if now is not None and not callable(now):
         raise SpecError("now must be a callable returning a timezone-aware datetime")
@@ -592,6 +619,10 @@ def assemble_pack(
             )
         if s.get("tier") not in _RANK:
             raise SpecError(f"section {s.get('name')!r}: tier must be one of {list(TIERS)}")
+        if s.get("source") == DISPATCH_SOURCE and (run is None or s["tier"] == "stable"):
+            raise SpecError(
+                f"section {s.get('name')!r}: a dispatch section needs run= and may not be stable"
+            )
     unfenceable = stable_input_problems(manifest) + delimiter_problems(manifest)
     if unfenceable:
         raise SpecError("; ".join(unfenceable))
@@ -603,6 +634,7 @@ def assemble_pack(
     live = frozenset(s["name"] for s in manifest["sections"] if s.get("live"))
     if any(s["source"] != "input" for s in manifest["sections"] if s["name"] in live):
         raise SpecError("live is declared on input sections only (ADR-0050 decision 6)")
+    run_block = None if run is None else _run_block(run)
     if purpose not in (None, PURPOSE_CONSOLIDATE):
         raise SpecError(f"purpose is {PURPOSE_CONSOLIDATE!r} or absent")
     if transcripts is not None and (purpose is None or profile is None):
@@ -861,6 +893,8 @@ def assemble_pack(
         pack["memory"] = block
     if purpose is not None:
         pack["purpose"] = purpose
+    if run_block is not None:
+        pack["run"] = run_block
     if transcripts is not None:
         pack["transcripts"] = _transcripts(transcripts, provenance["inputs"])
     if ledger is not None:
@@ -974,7 +1008,7 @@ def _provenance(
             label = str(max(found)) if found else _RED
         elif source in ("static", "memory-index"):
             label = static_labels[name]
-        else:  # a pre-gate verdict is lab data (ADR-0033 decision 2)
+        else:  # a pre-gate verdict and a run's dispatch text are lab data (ADR-0033 decision 2)
             label = _RED
         sections.append({"name": name, "tlp": label})
     return {
@@ -1033,7 +1067,7 @@ def _index_problem(doc: Any, profile: VerifiedProfile) -> str | None:
     if named != (profile["id"], profile["digest"], ceiling):
         return "it names another profile, digest or ceiling"
     if size > block["max_bytes"] or count > block["max_entries"]:
-        return "it is over the profile's cap"
+        return INDEX_OVER_CAP
     return None
 
 

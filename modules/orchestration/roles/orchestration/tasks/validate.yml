@@ -74,6 +74,34 @@
       - orchestration_runbooks_full is integer and orchestration_runbooks_full >= 0 and orchestration_runbooks_full <= 4
       - orchestration_memory_index_uid is integer and orchestration_memory_index_uid >= 0
       - orchestration_memory_index_uid == 0 or orchestration_memory_index_dir != ''
+      # the run pack: only the agent runner's runs have one, and it is never half set
+      - orchestration_run_pack_records_dir == '' or orchestration_runner_kind == 'profile'
+      - >-
+        orchestration_run_pack_records_dir == '' or
+        (orchestration_run_pack_command | length > 0 and orchestration_run_pack_command[0] is match('^/')
+         and orchestration_run_pack_user is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+         and orchestration_run_pack_user not in ['root', orchestration_user])
+      - orchestration_run_pack_records_dir == '' or orchestration_run_pack_records_dir is match(orchestration_path_pattern)
+      # `memory init` is told the same two files the helper reads
+      - >-
+        orchestration_run_pack_records_dir == '' or
+        (['agent', '--state', '--deny'] | difference(orchestration_run_pack_command) | length == 0
+         and orchestration_run_pack_command[-1] not in ['--state', '--deny'])
+      - orchestration_run_pack_command is sequence and orchestration_run_pack_command is not string
+      - orchestration_run_pack_report_command is sequence and orchestration_run_pack_report_command is not string
+      # the report writes the memory the pack read
+      - >-
+        orchestration_run_pack_records_dir == '' or
+        (orchestration_run_pack_report_command | length > 0 and orchestration_run_pack_report_command[0] is match('^/')
+         and ['run', 'report', '--state', '--deny'] | difference(orchestration_run_pack_report_command) | length == 0
+         and orchestration_run_pack_report_command[-1] not in ['--state', '--deny']
+         and orchestration_run_pack_report_command[orchestration_run_pack_report_command.index('--state') + 1]
+             == orchestration_run_pack_command[orchestration_run_pack_command.index('--state') + 1]
+         and orchestration_run_pack_report_command[orchestration_run_pack_report_command.index('--deny') + 1]
+             == orchestration_run_pack_command[orchestration_run_pack_command.index('--deny') + 1])
+      - orchestration_run_pack_report_timeout_seconds | int >= 1 and orchestration_run_pack_report_timeout_seconds | int <= 600
+      - orchestration_run_pack_timeout_seconds | int >= 1 and orchestration_run_pack_timeout_seconds | int <= 600
+      - orchestration_run_pack_keep_days | int >= 1
       # reference facts are chosen by the systems they share with a profile
       - orchestration_reference_facts_file == '' or orchestration_profile_systems_file != ''
       - orchestration_reference_facts_agents is sequence and orchestration_reference_facts_agents is not string

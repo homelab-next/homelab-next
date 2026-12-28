@@ -18,6 +18,15 @@
         home: /nonexistent
         shell: /usr/sbin/nologin
 
+    # ADR-0068: the run helpers' units run as the platform's memory user
+    - name: Create the memory user (the run helpers' units)
+      ansible.builtin.user:
+        name: hnx-memory
+        system: true
+        create_home: false
+        home: /nonexistent
+        shell: /usr/sbin/nologin
+
     - name: Create the controller's state and run-input directories
       ansible.builtin.file:
         path: "{{ item }}"

@@ -19,6 +19,9 @@
                                                   ``docs/terms.md``).
 ``keyring build|check SOURCES``                   generate the keyring from its sources, or fail
                                                   when the committed one has drifted (M-12).
+``run pack|show``                                 build and store the context pack of one run,
+                                                  or read a stored one (ADR-0068;
+                                                  ``hnx agent run pack --help``).
 ``lint [PATH ...]``                               readers cannot act (G-03) and actors act only
                                                   through the broker (G-13): every agent profile
                                                   and context manifest under PATH (default
@@ -227,6 +230,10 @@ def _knowledge(profile: Any, args: argparse.Namespace) -> Any:
 
 
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["run"]:
+        from .run_pack import main as run_main
+
+        return run_main(argv[1:])
     ap = argparse.ArgumentParser(prog="hnx agent", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("compile", help="compile a profile spec")

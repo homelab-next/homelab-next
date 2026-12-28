@@ -20,6 +20,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from test_orchestration_role import (
     ROLE,
     ROOT,
     SECRETS,
+    USER,
     fake_binary,
     registry,
     sha,
@@ -414,6 +416,130 @@ def test_validation_refuses_what_would_leave_a_job_units_profile_without_its_dis
         assert "orchestration_runner_dispatch: true" in got[i][1], got[i]
     assert "the agent runner alone is not offered" in got[7][1]
     assert "under exec\n" in got[8][1] or "under exec" in got[8][1]
+
+
+#: stands for ``hnx``: it logs how it was run; with a ``refuse`` file beside it, it refuses
+FAKE_HNX = """import os, sys
+open("%(tmp)s/hnx.log", "a").write(" ".join(sys.argv[1:]) + "\\n")
+if os.path.exists("%(tmp)s/refuse"):
+    sys.exit("memory init: only one of the two files exists")
+"""
+
+
+def run_pack_vars(tmp: Path) -> dict:
+    hnx = fake(tmp / "hnx", FAKE_HNX % {"tmp": str(tmp)})
+    return {
+        "orchestration_run_pack_records_dir": "/var/lib/hnx/run-records",
+        "orchestration_run_pack_command": [
+            *[hnx, "agent", "run", "pack"],
+            *[
+                "--state",
+                str(tmp / "memory" / "state.json"),
+                "--deny",
+                str(tmp / "memory" / "deny"),
+            ],
+        ],
+        "orchestration_run_pack_report_command": [
+            *[hnx, "agent", "run", "report"],
+            *[
+                "--state",
+                str(tmp / "memory" / "state.json"),
+                "--deny",
+                str(tmp / "memory" / "deny"),
+            ],
+        ],
+        "orchestration_run_pack_user": "hnx-memory",
+        "orchestration_run_pack_records_owner": USER,
+    }
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_run_pack_block_is_rendered_only_for_a_records_directory(tmp_path, on):
+    records = tmp_path / "var" / "run-records"
+    over = {**run_pack_vars(tmp_path), "orchestration_run_pack_records_dir": str(records)}
+    r = run_role(
+        tmp_path, ROLE, "main", profile_vars(tmp_path, **(over if on else {})), env=agent_env()
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    cfg = yaml.safe_load((tmp_path / "etc" / "orchestration" / "controller.yaml").read_text())
+    assert records.is_dir() is on
+    log = tmp_path / "hnx.log"
+    memory = tmp_path / "memory"
+    init = f"agent memory init --state {memory / 'state.json'} --deny {memory / 'deny'}"
+    assert (log.read_text().splitlines() if log.exists() else []) == ([init] if on else [])
+    if not on:
+        assert "run_pack" not in cfg
+        return
+    assert oct(records.stat().st_mode & 0o7777) == "0o2750"
+    assert cfg["run_pack"] == {
+        "records_dir": str(records),
+        "pack_timeout_s": 20,
+        "keep_days": 30,
+        "command": over["orchestration_run_pack_command"],
+        "report_command": over["orchestration_run_pack_report_command"],
+        "report_timeout_s": 30,
+        "user": "hnx-memory",
+    }
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"orchestration_run_pack_command": []},
+        {"orchestration_run_pack_command": ["/usr/bin/hnx", "agent", "run", "pack"]},
+        {"orchestration_run_pack_command": ["hnx"]},
+        {"orchestration_run_pack_user": ""},
+        {"orchestration_run_pack_user": "root"},
+        {"orchestration_runner_kind": "exec", "orchestration_agent_profiles": []},
+        {"orchestration_run_pack_timeout_seconds": 0},
+        {"orchestration_run_pack_report_command": []},
+        {"orchestration_run_pack_report_command": ["/usr/bin/hnx", "agent", "run", "report"]},
+        {
+            "orchestration_run_pack_report_command": [
+                *["/usr/bin/hnx", "agent", "run", "report"],
+                *["--state", "/var/lib/other.json", "--deny", "/var/lib/other-deny.json"],
+            ]
+        },
+        {"orchestration_run_pack_report_timeout_seconds": 0},
+    ],
+)
+def test_a_half_set_run_pack_is_refused_before_a_file_is_written(tmp_path, over):
+    v = profile_vars(tmp_path, **{**run_pack_vars(tmp_path), **over})
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env())
+    assert r.returncode != 0, r.stdout
+    assert not (tmp_path / "etc" / "orchestration").exists()
+
+
+def test_memory_inits_refusal_stops_the_role_with_its_message_before_any_unit(tmp_path):
+    (tmp_path / "refuse").touch()
+    v = profile_vars(tmp_path, **run_pack_vars(tmp_path))
+    v["orchestration_run_pack_records_dir"] = str(tmp_path / "var" / "run-records")
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env())
+    assert r.returncode != 0 and "only one of the two files exists" in r.stdout, r.stdout
+    assert "agent-units --config" not in (tmp_path / "ctl.log").read_text()
+    assert not (tmp_path / "etc" / "orchestration" / "controller.yaml").exists()
+    # the role never makes either file itself
+    assert not (tmp_path / "memory").exists()
+
+
+@pytest.mark.parametrize("open_one", ["the program", "its directory", "a directory above"])
+def test_a_program_others_can_change_is_not_run_as_root(tmp_path, open_one):
+    v = profile_vars(tmp_path, **run_pack_vars(tmp_path))
+    v["orchestration_run_pack_records_dir"] = str(tmp_path / "var" / "run-records")
+    program = tmp_path / "venv" / "bin" / "python"
+    program.parent.mkdir(parents=True)
+    program.symlink_to(tmp_path / "hnx")  # as a virtual environment's: the link is what is judged
+    for key in ("orchestration_run_pack_command", "orchestration_run_pack_report_command"):
+        v[key] = [str(program), *v[key][1:]]
+    if open_one == "the program":
+        program.unlink()
+        shutil.copy2(tmp_path / "hnx", program)
+        program.chmod(0o775)
+    else:
+        (program.parent if open_one == "its directory" else tmp_path / "venv").chmod(0o775)
+    r = run_role(tmp_path, ROLE, "main", v, env=agent_env())
+    assert r.returncode != 0 and "writable by its group or others" in r.stdout, r.stdout
+    assert not (tmp_path / "hnx.log").exists()
 
 
 def test_the_real_controller_accepts_the_rendered_selection_and_refuses_a_profile_with_no_runner(

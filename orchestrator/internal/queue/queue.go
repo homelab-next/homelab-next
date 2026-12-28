@@ -61,6 +61,7 @@ type Store interface {
 	UpdateAcceptance(runID, record string) error
 	UpdatePromptProvenance(runID string, p store.PromptProvenance) error
 	UpdateMemoryProvenance(runID, digest, blockSHA256, notice string) error
+	UpdatePackRecord(runID string, p store.PackRecord) error
 	UpdateProfileRevision(runID, revision string) error
 	UpdateAttempts(runID string, attempts int) error
 	SetDeadline(runID string, at time.Time) error
@@ -92,6 +93,16 @@ type Config struct {
 	// and who beside root owns it (prompt.Input); "" = no index.
 	MemoryIndexDir string
 	MemoryIndexUID int
+	// Packs has the pack of a run built (ADR-0068) for a profile with prompt_context.run_pack
+	// that is local_only and, by PackAgent (nil: every profile), one the agent runner runs.
+	// nil = no pack.
+	Packs     PackBuilder
+	PackAgent func(agentKey string) bool
+	// Reports handles the report of a finished run that had a pack (ADR-0068); nil = none.
+	Reports *Reporting
+	// Purpose is a job's purpose (runpack.PurposeConsolidate for a memory pass). nil, as long as
+	// no job has one: ADR-0050's dispatch of a pass sets it.
+	Purpose func(*store.Job) string
 	// ProfileSystems maps an agent key to the canonical systems it works on; a record sharing one
 	// scores a bonus in the matcher. nil = none.
 	ProfileSystems map[string][]string
@@ -229,6 +240,9 @@ func New(cfg Config) (*Scheduler, error) {
 	cfg.Contracts = cloneContracts(cfg.Contracts)
 	sch := &Scheduler{cfg: cfg, execs: map[string]*runExec{}}
 	sch.SetProfiles(cfg.Profiles)
+	if cfg.Reports != nil {
+		cfg.Reports.live = sch.executing
+	}
 	return sch, nil
 }
 
@@ -290,6 +304,14 @@ func (sch *Scheduler) LoadedRevision(agentKey string) (revision, file string) {
 func (sch *Scheduler) HasProfile(agentKey string) bool {
 	_, err := sch.resolve(agentKey)
 	return err == nil
+}
+
+// executing says runID's executor has not returned.
+func (sch *Scheduler) executing(runID string) bool {
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	_, ok := sch.execs[runID]
+	return ok
 }
 
 // CancelRun cancels the context of runID's live executor, which stops its session (the runner
@@ -785,7 +807,12 @@ type Counters struct {
 	// MemoryIndexLeftOut counts the dispatches whose memory index was left out, by agent and
 	// class of the reason.
 	MemoryIndexLeftOut map[MemoryLeftOut]uint64
+	// RunPackLeftOut counts the dispatches that got no run pack, by agent and pack_notice.
+	RunPackLeftOut map[PackLeftOut]uint64
 }
+
+// PackLeftOut keys Counters.RunPackLeftOut.
+type PackLeftOut struct{ Agent, Reason string }
 
 // MemoryLeftOut keys Counters.MemoryIndexLeftOut.
 type MemoryLeftOut struct{ Agent, Reason string }
@@ -806,6 +833,16 @@ type counters struct {
 	attempts uint64
 
 	memoryLeftOut map[MemoryLeftOut]uint64
+	packLeftOut   map[PackLeftOut]uint64
+}
+
+func (c *counters) packLeftOutOf(agent, reason string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.packLeftOut == nil {
+		c.packLeftOut = map[PackLeftOut]uint64{}
+	}
+	c.packLeftOut[PackLeftOut{agent, reason}]++
 }
 
 func (c *counters) memoryLeftOutOf(agent, reason string) {
@@ -858,6 +895,7 @@ func (sch *Scheduler) Counters() Counters {
 		out.LastByAgent[k] = v
 	}
 	out.MemoryIndexLeftOut = maps.Clone(c.memoryLeftOut)
+	out.RunPackLeftOut = maps.Clone(c.packLeftOut)
 	for k, v := range c.finished {
 		out.Finished[k] = v
 	}

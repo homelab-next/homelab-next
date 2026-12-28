@@ -142,8 +142,8 @@ func TestMigrate_FromTheLastSchemaBeforeTheRename(t *testing.T) {
 		`INSERT INTO event_outbox (event_id, body, created_at) VALUES ('evt-1', '{}', '2026-10-01T00:00:00Z')`,
 	)
 	steps, err := PendingMigrations(path)
-	if want := "[rename column jobs.hermes_session_id to session_id add column jobs.task_sha256 add column jobs.acceptance add column jobs.injected_facts add column jobs.facts_notice add column jobs.trace_id add column jobs.parent_trace_id add column jobs.budget_exhausted add column jobs.tool_calls add column jobs.tool_entries add column jobs.tool_calls_refused add column jobs.routine add column jobs.memory_index_digest add column jobs.memory_block_sha256 add column jobs.memory_index_notice add column jobs.on_behalf_of create table fleet_stop drop index idx_jobs_idempotency create index idx_jobs_idempotency_owner create index idx_jobs_submitter_created_jd create index idx_jobs_submitter_state]"; err != nil || fmt.Sprint(steps) != want {
-		t.Fatalf("pending = %v, %v; want the rename, the task digest, the acceptance record, the reference facts, the trace and spent budget, the tool calls, the routine mark, the memory index's record, the actor, the stop flag, the key index's replacement and the submitter indexes alone", steps, err)
+	if want := "[rename column jobs.hermes_session_id to session_id add column jobs.task_sha256 add column jobs.acceptance add column jobs.injected_facts add column jobs.facts_notice add column jobs.trace_id add column jobs.parent_trace_id add column jobs.budget_exhausted add column jobs.tool_calls add column jobs.tool_entries add column jobs.tool_calls_refused add column jobs.routine add column jobs.memory_index_digest add column jobs.memory_block_sha256 add column jobs.memory_index_notice add column jobs.on_behalf_of add column jobs.pack_id add column jobs.pack_notice add column jobs.report_state add column jobs.report_class create table fleet_stop drop index idx_jobs_idempotency create index idx_jobs_idempotency_owner create index idx_jobs_submitter_created_jd create index idx_jobs_submitter_state]"; err != nil || fmt.Sprint(steps) != want {
+		t.Fatalf("pending = %v, %v; want the rename, the task digest, the acceptance record, the reference facts, the trace and spent budget, the tool calls, the routine mark, the memory index's record, the actor, the run pack, the stop flag, the key index's replacement and the submitter indexes alone", steps, err)
 	}
 	s, _ := migrateWithBackup(t, path)
 	j, err := s.GetJob("r1")
@@ -231,5 +231,78 @@ func TestSchema_NewDatabaseHasEveryListedColumn(t *testing.T) {
 	}
 	if strings.Contains(jobsTableDDL(), legacySessionColumn) {
 		t.Error("a new database names the old session column")
+	}
+}
+
+// A database of the release before the run pack (the callers' columns, none of the pack's) needs
+// the two columns and nothing else, behind a backup; its rows read back with no pack.
+func TestMigrate_AddsTheRunPackColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orch.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := queued("old-run", "watcher")
+	old.OnBehalfOf = "profile:asker"
+	if err := s.CreateJob(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"pack_id", "pack_notice"} {
+		if _, err := s.db.Exec(`ALTER TABLE jobs DROP COLUMN ` + column); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	steps, err := PendingMigrations(path)
+	if want := "[add column jobs.pack_id add column jobs.pack_notice]"; err != nil || fmt.Sprint(steps) != want {
+		t.Fatalf("pending = %v, %v; want %s", steps, err, want)
+	}
+	m, _ := migrateWithBackup(t, path)
+	j, err := m.GetJob("old-run")
+	if err != nil || j.OnBehalfOf != "profile:asker" || j.PackID != "" || j.PackNotice != "" {
+		t.Fatalf("migrated row = %+v, %v", j, err)
+	}
+	if err := m.UpdatePackRecord("old-run", PackRecord{PackID: "sha256:1", SHA256: "2", Bytes: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ = m.GetJob("old-run"); j.PackID != "sha256:1" || j.PromptSHA256 != "2" || j.PromptBytes != 3 {
+		t.Fatalf("recorded = %+v", j)
+	}
+}
+
+// A database of the release with the run pack and no report needs the two report columns and
+// nothing else; its finished runs with a pack are then reports to handle.
+func TestMigrate_AddsTheReportColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orch.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateJob(queued("old-run", "watcher")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePackRecord("old-run", PackRecord{PackID: "sha256:1", SHA256: "2", Bytes: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE jobs SET state = ?`, StateDone); err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"report_state", "report_class"} {
+		if _, err := s.db.Exec(`ALTER TABLE jobs DROP COLUMN ` + column); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	steps, err := PendingMigrations(path)
+	if want := "[add column jobs.report_state add column jobs.report_class]"; err != nil || fmt.Sprint(steps) != want {
+		t.Fatalf("pending = %v, %v; want %s", steps, err, want)
+	}
+	m, _ := migrateWithBackup(t, path)
+	j, err := m.GetJob("old-run")
+	if err != nil || j.PackID != "sha256:1" || j.ReportState != "" || j.ReportClass != "" {
+		t.Fatalf("migrated row = %+v, %v", j, err)
+	}
+	if ids, err := m.ReportsPending(10, false); err != nil || len(ids) != 1 {
+		t.Fatalf("pending reports = %v, %v", ids, err)
 	}
 }

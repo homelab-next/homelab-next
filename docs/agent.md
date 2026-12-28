@@ -1,6 +1,6 @@
 ---
 summary: Agent profiles under a policy ceiling, schemas, context packs, session access, keyring, memory, broker contracts and the tool-result envelope.
-summary_of: outline:sha256:87a83bd849c078bf
+summary_of: outline:sha256:fd7dad21ebc75c28
 ---
 # Agent profiles, context packs and the broker contracts
 
@@ -45,7 +45,7 @@ fakes. Contracts live in `schemas/agent/` and `schemas/broker/`; code in `homela
 | `broker/audit` | one audit record of the broker service: operation, outcome, machine reason, redacted args |
 
 All are versioned 1.0 except `agent/profile` (1.9), `agent/report_result` (1.3),
-`agent/context_manifest` (1.4), `agent/golden_task` (1.2), `broker/manifest` (1.15),
+`agent/context_manifest` (1.5), `agent/golden_task` (1.2), `broker/manifest` (1.15),
 `broker/handler` (1.3), `broker/audit` (1.10) and `broker/decision` (1.2); every later minor is
 additive, and each schema's `description` says what each minor added. Every version is
 frozen under `schemas/_frozen/`, and registered with `tools/schema_check.py`
@@ -401,7 +401,7 @@ pack, pack_hash = assemble_pack(manifest, {"sections": {...}, "pregates": {...}}
   of their text that starts with the delimiter is prefixed `[escaped] `. A line is what any line
   boundary ends (CR, VT, FF, NEL, U+2028 and U+2029 as well as LF), and the test reads the line
   as a reader sees it: NFKD-folded (a full-width delimiter reads as the ASCII one, and a
-  precomposed accented letter as its base letter), with format characters, combining marks and
+  precomposed accented letter as its base letter), with format and control characters, combining marks and
   blank fillers (U+3164, U+FFA0, U+115F, U+1160, U+2800) dropped wherever they are and leading
   whitespace skipped. The delimiters are folded the same way, trailing whitespace dropped, before
   they are compared, so a full-width, space-led, zero-width-laced or accented (precomposed or
@@ -456,6 +456,111 @@ session starts; a named profile no linted file has is a problem, and a manifest 
 a note. Stable content is never cut, so a block that does not fit `budget_chars` defers the pack. On the command line,
 `hnx agent pack MANIFEST --inputs F --profile P --policy POLICY --lock LOCK --registry R
 [--runs-on HOST] [--broker M]` (the profile is verified against the policy and the lock first).
+
+## The pack of a run
+
+ADR-0068 builds this in steps. So far there is the command alone: **nothing uses it yet**. The
+controller still builds each run's prompt itself and no report comes back into memory. By hand, an
+operator can build the pack a run of a profile would be given, and read it:
+
+```
+hnx agent run pack REQUEST.json --profile COMPILED.json ... --policy P --lock L --registry R \
+    --state memory.json --deny memory-deny.json --index-dir DIR --records RUNS [--runs-on HOST] [--broker M]
+hnx agent run show RUN_ID --records RUNS [--prompt | --pack]
+```
+
+`REQUEST.json` (`agent/run_pack_request`) names the run, the agent (`profile:<agent_key>`), the
+lane, the trace, the toolsets and MCP servers the run would be given, and `dispatch`, the run's
+own text with its digest. The pack holds `access` and `terms`, that text as one `dispatch` section
+(fenced and escaped, not screened, nothing in it can be cited), `report-form` (how to hand a report
+back, with a random mark of this dispatch) and, for a profile with an index file, `memory-index`
+with its rows in the memory block. Linked knowledge (`include:`) is not in it. With `purpose:
+consolidate` it is the memory pass's pack instead, with no grants; this needs `--jobs`, `--agents`
+and `--spool`, as `hnx agent memory consolidate` does.
+
+`RUNS/<run_id>/` gets `pack.json`, `prompt` and then `result.json` (`agent/run_pack_result`), in
+that order, mode `0640` in a `0750` folder with the group of `RUNS`. A pack that cannot be built
+leaves only a `result.json` with `status: failed` and a class (`deferred`, `profile`,
+`deny-file`, `grants`, `over-bound`, `mismatch`) and exits 3; so a folder holds a whole pack when
+its result says `ready`. An ordinary run's result also carries `dispatch_sha256`, the digest of
+the request it answers. `left_out` names what a pack does not hold: an index file that may not be
+shown (`missing`, `refused`, `over-cap`, `retracted`; it is trusted as the controller trusts it:
+owned by root or the caller up to `/`, writable by no group or other, no link, a label within the
+profile's ceiling), and for a pass the runs, records and memory entries it could not take, with a
+count. `show` exits 0 for a whole pack, 3 for a failed result and 1 when there is no whole record;
+on a terminal it writes control characters as `\xNN`.
+
+Every named input must be there: a missing or unreadable state or deny file is `deny-file` (so both
+must exist, empty ones included, before the first pack), a profile, policy or lock is `profile`,
+and any other one ends the call without a result. Of the `--profile` files only the run's own has
+to be readable. A new site has neither file: make both once, as root, in directories that exist
+(the state's belongs to the user that writes memory, the deny file's to root), with `--deny` naming
+the operators file's `deny_file`. The state file then belongs to its directory's owner. Run by root
+it makes nothing when another user could change the deny file, its lock or a directory above them:
+
+```sh
+hnx agent memory init --state memory.json --deny memory-deny.json
+```
+
+A site that already has memory writes but never had a retraction has a state file without a deny
+stamp: the command adds the empty deny file and its stamp and leaves the rest of the state. It
+writes nothing when both are there and the stamp fits. It refuses a stamped state without its
+deny file (restore that from a backup: it is never made again), a deny file without a state file,
+and a stamp that does not fit. A new call for a run first removes its old
+`result.json`; a second call for the same run at the same time fails at once. The deny file must be one the caller cannot write
+(see "Agent memory"), so run the command as the user that reads memory, not as the one who owns
+the deny file. The records hold `red` text: keep them on the host.
+
+## The report of a run
+
+[ADR-0068](adr/README.md) step 4. When a run has ended, its report is checked and applied against
+the pack stored for it:
+
+```sh
+hnx agent run report RUN_ID --request report-request.json --answer answer [--report-file report.json] \
+    --profile COMPILED.json ... --policy P --lock L --state memory.json --deny memory-deny.json \
+    --index-dir DIR --records RUNS [--keep-days 30]
+```
+
+The request (`run_report_request`) says the run's final state and finish time and, for a run that
+had a pack, the job row's `pack_id` and `prompt_sha256`; `answer_cut` and `answer_bytes` say the
+answer file holds only the end of a longer answer. Only a `done` run writes memory. The
+report is `--report-file` when that file is there; otherwise the answer's one block between
+`<<<report MARK>>>` and `<<<end report MARK>>>`, with the mark of that run's pack. It holds one
+JSON object of at most 256 KiB. `pack_id`, `profile` and the empty lists are added when absent;
+nothing else is repaired. The stored pack must have the request's digests and run id, and the
+profile must still verify with the digest the pack names. Then the store's own checks run, and it
+refuses a second batch from one run's pack (`duplicate`). A call that finds the store's record of
+an applied batch answers `applied`, even when the profile was recompiled since, and writes the
+missing `report.json` when the report handed in is the one applied. A report with a number that is
+not finite or a key twice is `unreadable`; a gone or changed `pack.json` is `mismatch`.
+
+`outcome.json` (`run_report_outcome`) is written once: `applied`, `none`, `refused` with a class,
+or `not-applied` (`run-state`, `no-pack`), with counts only; `report.json` is stored for an applied
+report alone. Memory is written first and the outcome last, so a call that was killed can be made
+again. Exit 0: the run has an outcome. Exit 2: not a request. Exit 1: nothing was decided (a named
+input missing, a deny file or lock that could not be had, a clock behind the log); call again.
+
+Run folders whose newest file is older than `--keep-days` (30) are removed, oldest first, at
+most 20 a call, whatever their state: no record is kept longer. `run pack` and `run report` do it
+after their own work, and it has a command of its own, to be started daily:
+
+```sh
+hnx agent run retire --records RUNS [--keep-days 30]
+```
+
+It prints how many it removed, how many of them had no outcome and how many are left over. A folder
+that cannot be removed is named, does not count towards the 20 and is tried again (`retire` then
+exits 1). Age is read from the clock, so a clock that jumps forward can remove a running run's
+folder.
+
+`hnx agent memory purge ... --records RUNS` also removes the owner's run folders that hold the value
+or show one of its revisions. It exits 3 when there are folders it could not look into, and names
+each by full path. **They may hold the withdrawn value: remove them by hand.** A second purge does
+not find it there, even after their permissions are repaired. `hnx agent memory consolidate
+--dry-run` waits at a finished run without an outcome for at most one hour, then counts it
+(`no-outcome`). The controller makes these calls and the ones a stopped controller missed
+([the run queue](orchestration-controller.md)).
 
 ## Linked knowledge: `include:` rules
 
@@ -1038,7 +1143,8 @@ everything built on it, by an operator, never by a profile.
   needs `expect_now` (the time the operator believes it is) within 5 minutes of the clock. Each
   such stamp becomes now, the old one kept as `restamped_from`, with a `restamp` record.
 - **`hnx agent memory {dependents,retract,review,lift,purge,restamp} --state FILE
-  [--operators FILE]`** is the command: operator only, a dry run unless `--apply` (`retract
+  [--operators FILE]`** is the command (`init`, under "The pack of a run", makes a new site's
+  files): operator only, a dry run unless `--apply` (`retract
   --apply` needs the dry run's `--confirm`, except to complete one already denied with the same
   settings; `restamp --apply` needs `--expect-now`). Output is JSON; exit 0 done or a dry run, 1
   refused, 2 a usage error or an unreadable file (the operators file included).
@@ -1215,11 +1321,14 @@ records dropped, the memory entries shown. It writes no data and calls no model.
 - The runs are the finished job rows of the agent key that is the profile's name, after the cursor,
   oldest first, at most `max_runs` of them. A run left out does not count; it is passed over for
   good once a later run's report applies.
-- A run without its pack, report or records that ended less than 24 hours ago is waited for, and
-  every run after it with it (`waiting_for` in the counts).
-- A run needs `RUNS/<run_id>/pack.json` and `report.json`, the pack assembled for this profile and
-  the report naming its hash. Nothing delivers a real run's pack and report yet, so a dry run in a
-  live site leaves out every run (`no-pack`) and says so on stderr.
+- A run without its pack or records that ended less than 24 hours ago is waited for, and every run
+  after it with it (`waiting_for` in the counts). A run with a pack and no `outcome.json` yet is
+  waited for the same way, for one hour (`no-outcome`). With an outcome and no `report.json` it is
+  left out at once (`no-report`): no report will come.
+- A run needs `RUNS/<run_id>/pack.json`, `outcome.json` and `report.json`, the pack assembled for
+  this profile and the report naming its hash. A controller writes them for a profile with
+  `prompt_context.run_pack` alone, so a dry run leaves out every other run (`no-pack`) and says so
+  on stderr.
 - Its activity records are read only from a session whose first stored record came from
   `spool:SPOOL`; a record from another source is dropped and counted. The `approval` payload is
   never read into the pack, nor is a record older than the store keeps.
@@ -1408,6 +1517,8 @@ hnx agent pack MANIFEST --inputs INPUTS.json [--out pack.json] [--denylist FILE]
                [--profile PROFILE.json --policy POLICY.yml --lock profiles.lock
                 --registry services.yml [--runs-on HOST] [--broker M]]
                [--root DIR] [--task-path FILE ...] [--task-text T | --task-file F] [--explain]
+hnx agent run pack REQUEST.json ...   (see "The pack of a run")
+hnx agent run show RUN_ID --records DIR [--prompt | --pack]
 hnx agent keyring build|check SOURCES.yml
 hnx agent lint [PATH ...] [--classes FILE] [--rule readers-cannot-act|actors-act-via-broker|manifests-fit-their-profiles] [--policy POLICY.yml]
 hnx agent prompts lint [TEMPLATE|DIR ...]

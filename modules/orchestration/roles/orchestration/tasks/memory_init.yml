@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# `hnx agent memory init` for the run pack (ADR-0068), as this run's user (root); see agents.yml.
+- name: Look for the two files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ orchestration_run_pack_command[orchestration_run_pack_command.index('--state') + 1] }}"
+    - "{{ orchestration_run_pack_command[orchestration_run_pack_command.index('--deny') + 1] }}"
+  register: orchestration_memory_files
+
+- name: Read the user this play runs as
+  ansible.builtin.command:
+    argv: [id, -u]
+  register: orchestration_memory_uid
+  changed_when: false
+  check_mode: false
+
+# links are looked at themselves: a virtual environment's python is a link into /usr
+- name: Look at the program and at every directory above it
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: >-
+    {%- set parts = orchestration_run_pack_command[0].split('/') -%}
+    {%- set ns = namespace(chain=[]) -%}
+    {%- for n in range(2, parts | length + 1) -%}
+    {%- set ns.chain = ns.chain + [parts[:n] | join('/')] -%}
+    {%- endfor -%}
+    {{ ns.chain }}
+  register: orchestration_memory_program
+
+- name: Refuse a program another user could change
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.stat.uid | string in ['0', orchestration_memory_uid.stdout | trim]
+      # a sticky directory (/tmp: the first digit of the mode is odd) lets nobody replace another's file
+      - item.stat.islnk or item.stat.mode[0] in '1357' or not (item.stat.wgrp or item.stat.woth)
+    fail_msg: >-
+      orchestration: {{ item.item }} (on the path of orchestration_run_pack_command's program) is missing, or not
+      owned by root or the user this play runs as, or writable by its group or others: the program is not run
+  loop: "{{ orchestration_memory_program.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Run memory init
+  ansible.builtin.command:
+    argv: >-
+      {{ orchestration_run_pack_command[:orchestration_run_pack_command.index('agent')]
+         + ['agent', 'memory', 'init', '--state', orchestration_run_pack_command[orchestration_run_pack_command.index('--state') + 1],
+             '--deny', orchestration_run_pack_command[orchestration_run_pack_command.index('--deny') + 1]] }}
+  changed_when: orchestration_memory_files.results | rejectattr('stat.exists') | list | length > 0

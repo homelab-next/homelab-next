@@ -883,7 +883,7 @@ jobs:
           HNX_PUSH_BEFORE: ${{ github.event.before }}
           # the runner (the controller's launcher and its render), a runtime provider, polkit, and
           # what the suite and this job read; tests/conform/test_agent_runner_parts.py holds it
-          UNIT_LAUNCHER_PATHS: '^(orchestrator/internal/runner/|orchestrator/cmd/controller/|orchestrator/go\.(mod|sum)$|conformance/(fakes/(agent_runner|runner_)|suites/agent_runner\.py|protocols/agent_runner\.py|agent-runner/)|ansible/roles/agent_users/|examples/modules/[^/]+-agent-runtime/|modules/[^/]+/conformance/|schemas/runner/|tests/suite_policy\.py$|\.github/workflows/ci\.yml$)|polkit'
+          UNIT_LAUNCHER_PATHS: '^(orchestrator/internal/runner/|orchestrator/cmd/controller/|orchestrator/internal/runpack/|orchestrator/internal/config/runpack\.go$|orchestrator/go\.(mod|sum)$|conformance/(fakes/(agent_runner|runner_)|suites/agent_runner\.py|protocols/agent_runner\.py|agent-runner/)|homelabnext/(agent|state)/|ansible/roles/agent_users/|examples/modules/[^/]+-agent-runtime/|modules/[^/]+/conformance/|schemas/runner/|tests/suite_policy\.py$|\.github/workflows/ci\.yml$)|polkit'
         run: |
           set -euo pipefail
           base=$(python3 -m homelabnext.gitbase)
@@ -916,6 +916,9 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/hnx-unitdriver" ./internal/runner/agent/unitdriver
           sudo install -m 0755 "$RUNNER_TEMP/hnx-unitdriver" /usr/local/bin/hnx-unitdriver
+          # the controller itself, whose agent-units renders the run helpers' units (ADR-0068)
+          go build -o "$RUNNER_TEMP/hnx-controller" ./cmd/controller
+          sudo install -m 0755 "$RUNNER_TEMP/hnx-controller" /usr/local/bin/hnx-controller
       # outside /home and /tmp, which a run's unit hides: the suite's bodies, probes and servers
       - name: the host (agent_users) and the checkout outside /home
         if: steps.decide.outputs.affected == 'true'
@@ -925,7 +928,7 @@ jobs:
           sudo chmod -R a+rX /opt/hnx-src
           sudo env "PATH=$PATH" ANSIBLE_ROLES_PATH="$PWD/ansible/roles" \
             ansible-playbook -i localhost, -c local conformance/agent-runner/unit-host.yml
-      - name: the agent-runner suite against the unit launcher, every check and mutant; may not skip
+      - name: the agent-runner suite against the unit launcher, every check and mutant, and the run helpers' units; may not skip
         if: steps.decide.outputs.affected == 'true'
         env:
           HNX_REQUIRE_TOOLS: systemctl
@@ -933,6 +936,8 @@ jobs:
           HNX_UNIT_DRIVER: /usr/local/bin/hnx-unitdriver
           HNX_CONFORM_WORLD_DIR: /var/lib/hnx-conform-world
           UNIT_TESTS: conformance/agent-runner/test_conformance_agent_runner_unit.py
+          HELPER_TESTS: conformance/agent-runner/test_conformance_run_helper_units.py
+          HNX_CONTROLLER_BIN: /usr/local/bin/hnx-controller
         # each variable by name: the runner's sudo ignores -E. The report is read back, so a skip
         # fails this step whatever happened to the variables.
         run: |
@@ -941,13 +946,13 @@ jobs:
           cd /opt/hnx-src
           sudo env "PATH=$PATH" "HOME=$HOME" \
             "HNX_REQUIRE_TOOLS=$HNX_REQUIRE_TOOLS" "HNX_THROWAWAY_HOST=$HNX_THROWAWAY_HOST" \
-            "HNX_UNIT_DRIVER=$HNX_UNIT_DRIVER" "HNX_CONFORM_WORLD_DIR=$HNX_CONFORM_WORLD_DIR" \
-            python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$UNIT_TESTS"
+            "HNX_UNIT_DRIVER=$HNX_UNIT_DRIVER" "HNX_CONFORM_WORLD_DIR=$HNX_CONFORM_WORLD_DIR" "HNX_CONTROLLER_BIN=$HNX_CONTROLLER_BIN" \
+            python -m pytest -q -rs -m "not live and not experimental" -p no:cacheprovider --junitxml="$report" "$UNIT_TESTS" "$HELPER_TESTS"
           grep -Eq 'errors="0" failures="0" skipped="0" tests="[1-9][0-9]*"' "$report" ||
             { echo "::error::the unit launcher's suite did not run whole"; exit 1; }
       - name: what the service manager and polkit said, when a check failed
         if: failure() && steps.decide.outputs.affected == 'true'
-        run: sudo journalctl --no-pager -n 400 -u polkit -u 'hnx-agent-*' || true
+        run: sudo journalctl --no-pager -n 400 -u polkit -u 'hnx-agent-*' -u 'hnx-run-*' || true
 
   # The REAL Hermes provider under the REAL rendered run unit, against a stub gateway (LL-703).
   # unit-launcher above runs the launcher with a fake body, and agent-runtime-hermes runs the

@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/agent/run_pack_result/1.0",
+  "title": "Run pack result",
+  "x-draft": "ADR-0068 (step 2): no controller sends or reads it yet; frozen once one does",
+  "description": "result.json of a run's record (ADR-0068 decisions 4 and 5), written last. ready: pack.json and prompt beside it are whole, pack_id and prompt_sha256 are the digests of their bytes and grants are what the run may be dispatched with. failed: no pack was stored and failure says why; kind says whether it was an ordinary run or a memory pass, which the caller treats differently. left_out names what a ready pack does not hold, by class. An ordinary run's result carries dispatch_sha256, the digest the request it answers names.",
+  "type": "object",
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$(?!\\n)"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$(?!\\n)"
+    },
+    "kind": {
+      "enum": [
+        "run",
+        "pass"
+      ]
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "failed"
+      ]
+    },
+    "failure": {
+      "enum": [
+        "deferred",
+        "profile",
+        "deny-file",
+        "grants",
+        "over-bound",
+        "mismatch"
+      ]
+    },
+    "pack_id": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    },
+    "prompt_sha256": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    },
+    "prompt_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "grants": {
+      "type": "object",
+      "properties": {
+        "toolsets": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "servers": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+              },
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$(?!\\n)"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "toolsets",
+        "servers"
+      ],
+      "additionalProperties": false
+    },
+    "left_out": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+          },
+          "class": {
+            "enum": [
+              "missing",
+              "refused",
+              "over-cap",
+              "retracted",
+              "not-shown",
+              "foreign",
+              "waiting",
+              "shadow",
+              "no-session",
+              "session-shared",
+              "no-pack",
+              "no-report",
+              "other-profile",
+              "own-pass",
+              "report-mismatch",
+              "session-not-bound",
+              "no-outcome",
+              "denied",
+              "over-ceiling",
+              "too-many-sources"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "section",
+          "class"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dispatch_sha256": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+    }
+  },
+  "required": [
+    "run_id",
+    "trace_id",
+    "kind",
+    "status",
+    "left_out"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "status": {
+        "const": "ready"
+      }
+    },
+    "required": [
+      "status"
+    ]
+  },
+  "then": {
+    "required": [
+      "pack_id",
+      "prompt_sha256",
+      "prompt_bytes",
+      "grants"
+    ],
+    "not": {
+      "required": [
+        "failure"
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "failure"
+    ],
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "pack_id"
+          ]
+        },
+        {
+          "required": [
+            "prompt_sha256"
+          ]
+        },
+        {
+          "required": [
+            "prompt_bytes"
+          ]
+        },
+        {
+          "required": [
+            "grants"
+          ]
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "run"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "dispatch_sha256"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "dispatch_sha256"
+          ]
+        }
+      }
+    }
+  ]
+}

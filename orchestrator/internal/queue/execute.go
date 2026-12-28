@@ -55,6 +55,10 @@ type dispatch struct {
 	affinity backends.Affinity
 	locality backends.Locality
 	start    time.Time // when the dispatch began: the findings check wants a newer file
+	// packText is the prompt the run pack takes in (prompt.Meta.Dispatch), "" for a dispatch
+	// with no pack; wantPack whether this dispatch asks for one; purpose the job's.
+	packText, purpose string
+	wantPack          bool
 }
 
 // execute runs one admitted job to a terminal state (or back to queued). Every transition is a
@@ -75,6 +79,13 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		return
 	}
 	requeued := false
+	// deferred first, so it runs last: the state is written, the capacity released and the
+	// event out before the report is looked at (ADR-0068 decision 8)
+	defer func() {
+		if !requeued && sch.cfg.Reports != nil {
+			sch.cfg.Reports.Finished(runID)
+		}
+	}()
 	defer func() {
 		if !requeued {
 			sch.emitTerminal(runID)
@@ -122,6 +133,15 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	defer cancel()
 	if started != nil {
 		ctx = backends.WithStarted(ctx, started)
+	}
+	// The pack is built before anything of the session starts, inside the job's deadline.
+	if reason := sch.holdPack(ctx, d); reason != "" {
+		sch.failRunning(runID, reason)
+		return
+	}
+	if sch.stopped() {
+		sch.cancelForStop(runID)
+		return
 	}
 	release := sch.issue(ctx, d)
 	defer release()
@@ -282,7 +302,13 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 	if only := sch.cfg.ReferenceFactsAgents; len(only) > 0 && !slices.Contains(only, prof.AgentKey) {
 		factsFile = ""
 	}
+	purpose := ""
+	if sch.cfg.Purpose != nil {
+		purpose = sch.cfg.Purpose(job)
+	}
+	wantPack := sch.wantsPack(prof)
 	text, meta, err := prompt.Build(ctx, prompt.Input{
+		ForPack:   wantPack,
 		Profile:   *prof,
 		Index:     sch.cfg.Lessons,
 		Task:      task,
@@ -371,6 +397,9 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			GatewayTag: tag,
 			Budgets:    sessionBudgets(prof),
 		},
+		wantPack: wantPack,
+		packText: meta.Dispatch,
+		purpose:  purpose,
 		usage:    usage,
 		affinity: backends.AffinityOf(prof.BackendAffinity),
 		locality: backends.LocalityOf(prof.LocalOnly),

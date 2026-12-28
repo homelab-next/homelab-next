@@ -159,6 +159,7 @@ def atomic_write_text(
     exclusive: bool = False,
     mode: int | None = None,
     new_file_mode: int = NEW_FILE_MODE,
+    gid: int | None = None,
 ) -> Path:
     """Write ``text`` to ``path`` so a reader sees the whole old file or the whole new one.
 
@@ -167,7 +168,8 @@ def atomic_write_text(
     the target instead, which fails with :class:`FileExistsError` when the name already exists:
     an exclusive create that never overwrites and never leaves a partial file under the name.
     ``mode`` defaults to the replaced file's mode, else ``new_file_mode`` (``0600``); the mode is set
-    on the temp file before the rename, so the name never shows another mode.
+    on the temp file before the rename, so the name never shows another mode.  ``gid`` is set on
+    it there too.
     """
     p = Path(path)
     tmp = p.with_name(f".{p.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
@@ -179,6 +181,9 @@ def atomic_write_text(
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, NEW_FILE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            # asked only when it differs: a sandbox may refuse the call itself
+            if gid is not None and os.fstat(fh.fileno()).st_gid != gid:
+                os.fchown(fh.fileno(), -1, gid)
             if hasattr(os, "fchmod"):
                 os.fchmod(fh.fileno(), mode)  # not subject to the umask
             fh.write(text)

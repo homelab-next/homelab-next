@@ -1317,6 +1317,43 @@ facts command that fails, leaves its block out and never fails a dispatch.
   cut, since a cut would drop the task's end or a contract unseen. Before it is an error, the
   runbooks rendered in full ("Lessons and runbooks in a job's prompt") drop back to summaries, one
   at a time, and each drop is logged.
+- **Run pack** (ADR-0068; off unless the profile has `prompt_context.run_pack` and the
+  configuration a `run_pack` block: `records_dir`, `command`, `pack_timeout_s` 20, `keep_days` 30,
+  and for the unit launcher `user`). The helper's unit runs as that user with no group of the
+  controller's, so it reads what the user and its own groups read and what is world-readable;
+  `records_dir` is owned by it, has the controller's group and the setgid bit (`2750`). The setting needs `local_only` and the agent runner;
+  `controller check` refuses it elsewhere, and a `keep_days` under the activity store's retention.
+  Before the session the controller writes a 0600 request (the prompt without `[key-ring]` and
+  `[memory-index]`, the rendered toolsets and servers), starts `hnx-run-pack@<run id>.service`
+  (`command`, then `--records` and the request) and reads `result.json` and `prompt` without
+  following a link. They count only if the unit ended well, the result names this request
+  (`dispatch_sha256`) and the prompt has its digest. The session then gets that prompt
+  (`prompt_sha256` is its digest, the job's `pack_id` its pack) and the result's toolsets and
+  servers; a result that records more than the run was rendered with fails the job. Otherwise the
+  run keeps the controller's own prompt, the job's `pack_notice` says why (`unit-failed`,
+  `timeout`, `deferred`, `profile`, `deny-file`, `grants`, `over-bound`, `mismatch`) and
+  `run_pack_left_out_total{agent,reason}` counts it; a memory pass fails before any attempt
+  instead. A cancel or a stop while the pack is built ends the job as any other cancel does.
+- **Run report** (ADR-0068; the `run_pack` block's `report_command` and `report_timeout_s` 30).
+  When a run that had a pack is finished, its state written, its backend released and its event
+  out, the controller starts `hnx-run-report@<run id>.service` with 0600 copies of the run's state,
+  its answer and, when the runtime left one, `$HNX_RUN_DIR/report.json` (at most 256 KiB, never
+  followed; anything else there counts as `unreadable`). One unit's credentials hold 1 MiB
+  together, so of an answer over 512 KiB the end is handed over, from the start of a line, and the
+  request says so (`answer_cut`, `answer_bytes`). The stored answer itself keeps its first 1 MiB:
+  a block at the end of a longer one is lost. Reports of one profile run one after
+  another and no job waits for them. The job's `report_state` and `report_class` are the helper's
+  `outcome.json`, or `error` when it failed, timed out or left none;
+  `run_report_total{agent,state,class}` counts them. A run without a pack gets no unit
+  (`not-applied`, `no-pack`, when its profile asked for one). Nothing of this changes the job's
+  state or event.
+  At its start the controller takes up to 100 finished runs with a pack and no outcome, or `error`;
+  once an hour, up to 100 with no outcome, which covers runs that ended with no executor. A run
+  whose folder is gone gets `error` with `no-record` once and is left alone. `controller report
+  --config FILE --pending` does the same as a start when no controller runs; beside a serving one,
+  which holds the database's lock, it does nothing and exits 4. A report file is kept until the run has an outcome.
+  Once a day, and at each start, `hnx-run-retire.service` removes records past `keep_days`; a
+  failure is a log line and `run_retire_failed_total`.
 
 ### The run queue
 

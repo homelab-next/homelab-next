@@ -1,0 +1,114 @@
+{"spec_version":"1.0","run_id":"RUN-ID","agent_key":"triage","lane":"real","prompt":{"credential":"prompt"},"toolsets":["notes"],"servers":["notes"],"target":{"gateway_url":"GATEWAY-URL","model_role":"main-reasoner","cloud":false},"limits":{"timeout_s":60,"stall_timeout_s":0,"max_turns":0,"liveness":"cpu"},"gateway_tag":"hnx/RUN-ID","trace":"TRACE","credentials":{"gateway_key":"gateway-key"}}
+--- grants
+{"grants_version":"1.0","profile":"triage","profile_digest":"sha256:b1cee72014fa19ff8ad8a48fe4dd16982ec066e0800e0efbd72e29b34254a71d","servers":{"notes":{"kind":"notes","transport":"stdio","locality":"non-local","command":"/usr/bin/notes-mcp","args":["--ro"],"env":{"NOTES_DIR":"/srv/notes"}}}}
+--- etc/hnx-agent/triage/grants.json
+{
+  "grants_version": "1.0",
+  "profile": "triage",
+  "profile_digest": "sha256:9f9d700eac0a71634a9a1a2760c8a5e6ceb1a1390afe91abb959d4660ac99d62",
+  "servers": {
+    "notes": {
+      "kind": "notes",
+      "transport": "stdio",
+      "locality": "non-local",
+      "command": "/usr/bin/notes-mcp",
+      "args": [
+        "--ro"
+      ],
+      "env": {
+        "NOTES_DIR": "/srv/notes"
+      }
+    }
+  }
+}
+
+--- etc/polkit-1/rules.d/50-hnx-agent-runs.rules
+// Rendered by `controller agent-units` (hnx gen agent-units); never edit: re-render.
+// The controller (orchestrator) may start and stop agent run units, and nothing else (ADR-0051
+// decision 7): no transient unit, no restart, reload, kill or property change, nothing for an
+// agent's uid. Anything not matched falls through to the default deny.
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units" || subject.user != "orchestrator") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var verb = action.lookup("verb");
+    var unit = action.lookup("unit");
+    var message = action.lookup("polkit.message") || "";
+    if (message.indexOf("transient") >= 0) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if ((verb == "start" || verb == "stop") &&
+        /^hnx-agent-(?:triage)@[0-9a-f]{32}\.service$/.test(unit)) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
+
+--- etc/systemd/system/hnx-agent-triage@.service
+# Rendered by `controller agent-units` (hnx gen agent-units); never edit: re-render.
+# One session of agent profile triage per instance; the instance name is the run id (ADR-0051
+# decision 7). The controller may only start and stop instances (the polkit rule).
+[Unit]
+Description=Agent session %i (profile triage)
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+User=hnx-agent-triage
+Group=hnx-agent-triage
+ExecStart="/usr/local/bin/runtime-body" "--profile" "100%%$$x"
+WorkingDirectory=/var/lib/hnx-agent/triage/%i
+UMask=0007
+Environment="PATH=/usr/local/bin:/usr/bin:/bin" "LANG=C.UTF-8"
+Environment="HNX_GATEWAY_URL=GATEWAY-URL"
+Environment="HNX_GRANTS_FILE=/etc/hnx-agent/triage/grants.json" "HNX_GRANTS_SHA256=sha256:8cb13996fa04ce26a5355ff89eec0ef9280ad9289655dcec56a24b019fce5e1d"
+Environment="HNX_RUN_DIR=/var/lib/hnx-agent/triage/%i"
+# the profile's gateway key, sealed to this host; plaintext only in this run's credentials
+LoadCredentialEncrypted=gateway-key:/etc/credstore.encrypted/hnx-agent-triage.gateway-key
+# the run's inputs: the controller's 0600 files, copied by the service manager
+LoadCredential=spec:/var/lib/orchestrator/runs/%i/in/spec
+LoadCredential=prompt:/var/lib/orchestrator/runs/%i/in/prompt
+LoadCredential=run-token-gateway:/var/lib/orchestrator/runs/%i/in/run-token-gateway
+LoadCredential=run-token-broker:/var/lib/orchestrator/runs/%i/in/run-token-broker
+# sibling runs share the uid: each sees only its own run directory and credentials
+TemporaryFileSystem=/var/lib/hnx-agent:ro /run/credentials:ro
+BindPaths=/var/lib/hnx-agent/triage/%i
+PrivateTmp=yes
+PrivatePIDs=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount
+# a filtered call fails with EPERM instead of killing the run with SIGSYS (systemd's default): a runtime
+# calls chown(2) on files it owns and ignores the refusal, as it does under any unprivileged user, and a
+# session killed on its first one never starts (LL-702); the call is still refused, so no property is weaker
+SystemCallErrorNumber=EPERM
+# the gateway, the resolvers the deploy names and each granted network server's declared
+# addresses; nothing else, and nothing resolved when a run starts
+IPAddressDeny=any
+IPAddressAllow=GATEWAY-ADDR
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=512
+CPUQuota=200%
+RuntimeMaxSec=10800
+KillMode=control-group
+TimeoutStopSec=10
+Restart=no

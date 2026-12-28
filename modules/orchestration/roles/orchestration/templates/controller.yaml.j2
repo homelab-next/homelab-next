@@ -155,6 +155,16 @@ memory_index_dir: {{ orchestration_memory_index_dir | to_json }}
 memory_index_uid: {{ orchestration_memory_index_uid | int }}
 {% endif %}
 {% endif %}
+{% if orchestration_run_pack_records_dir != '' %}
+run_pack:
+  records_dir: {{ orchestration_run_pack_records_dir | to_json }}
+  pack_timeout_s: {{ orchestration_run_pack_timeout_seconds | int }}
+  keep_days: {{ orchestration_run_pack_keep_days | int }}
+  command: {{ orchestration_run_pack_command | to_json }}
+  report_command: {{ orchestration_run_pack_report_command | to_json }}
+  report_timeout_s: {{ orchestration_run_pack_report_timeout_seconds | int }}
+  user: {{ orchestration_run_pack_user | to_json }}
+{% endif %}
 {% if orchestration_acceptance_dir != '' %}
 acceptance_dir: {{ orchestration_acceptance_dir | to_json }}
 {% endif %}
