@@ -164,9 +164,9 @@ def test_roles_holds_only_the_two_contributed_roles():
 def test_the_manifest_names_the_secrets_no_egress_and_a_provisional_slot():
     manifest = ld.load_yaml(MODULE / "module.yml")
     assert [c["secret"] for c in manifest["credentials"]] == [
-        ref("admin-password"), ref("client-config"),
+        ref("admin-password"), ref("client-config"), ref("lake-password"),
     ]  # fmt: skip
-    assert [c["holder"] for c in manifest["credentials"]] == ["provider", "granted"]
+    assert [c["holder"] for c in manifest["credentials"]] == ["provider", "granted", "provider"]
     assert manifest["egress"] == "none"
     assert list(manifest["provides"]["slots"]) == [SLOT]
     slot = manifest["provides"]["slots"][SLOT]
@@ -225,7 +225,7 @@ def test_the_criteria_run_the_check_script_the_role_installs():
     (entry,) = manifest["contributes"]["invariants"]
     crit = ld.load_yaml(MODULE / entry["file"])["criteria"]
     assert [c["id"] for c in crit] == [
-        f"{MID}/{n}" for n in ("service-up", "clients-enrolled", "clients-fresh")
+        f"{MID}/{n}" for n in ("service-up", "clients-enrolled", "clients-fresh", "results-in-lake")
     ]
     installed = ld.load_yaml(SERVER / "vars" / "main.yml")[f"{SP}check_script"]
     header = next((SERVER / "files").glob(f"hnx_{MID}_check.py")).read_text()

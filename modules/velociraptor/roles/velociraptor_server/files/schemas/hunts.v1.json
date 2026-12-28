@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/lake/endpoint_forensics/hunts/1.0",
+  "title": "endpoint_forensics.hunts",
+  "description": "One row of one baseline hunt on one endpoint. Appended, never updated. Personal and security data: accounts, keys, sudo rules, scheduled commands.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "uid": {
+      "type": "string",
+      "description": "The row's content key: a hash of the hunt, the artifact, the source, the client and the masked row without the machine's name, and which of equal rows it is."
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the server started the hunt (the same on every reading of it)."
+    },
+    "collected_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the row was read from the server."
+    },
+    "hunt_id": {
+      "type": "string"
+    },
+    "client_id": {
+      "type": "string",
+      "description": "The endpoint."
+    },
+    "hostname": {
+      "type": "string"
+    },
+    "artifact": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string",
+      "description": "The file the row is about, where it has one."
+    },
+    "data": {
+      "type": "string",
+      "description": "The row as JSON, credentials masked. Of authorized keys and sudo rules: one line per row."
+    },
+    "item": {
+      "type": "string",
+      "description": "A hash of the masked row without times and the machine's name: what makes it the same thing in another hunt."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "data was cut at its size limit."
+    },
+    "tlp": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "uid",
+    "time",
+    "hunt_id",
+    "client_id",
+    "artifact",
+    "data",
+    "item"
+  ],
+  "x-lake": {
+    "table": "hunts",
+    "key": [
+      "time",
+      "uid"
+    ],
+    "time_column": "time",
+    "partition": "day(time)",
+    "ocsf_class_uid": 0,
+    "ocsf_version": "0"
+  }
+}

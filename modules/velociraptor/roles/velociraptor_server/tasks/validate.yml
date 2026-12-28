@@ -39,6 +39,26 @@
       schedule the role knows and sane hunt and freshness bounds
   tags: [health, backup, restore, export, upgrade, readiness]
 
+- name: Validate the lake sender's settings
+  ansible.builtin.assert:
+    that:
+      - velociraptor_server_lake_domain is match('^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z')
+      - velociraptor_server_lake_warehouse is match('^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,127}\Z')
+      - velociraptor_server_lake_user is match('^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}\Z')
+      - velociraptor_server_lake_schedule is match('^[A-Za-z0-9*:/,. -]{3,80} UTC\Z')
+      - velociraptor_server_lake_account is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - velociraptor_server_lake_account != 'root'
+      - velociraptor_server_results_group != 'root'
+      - velociraptor_server_lake_login_ref is match('^secret:[a-z0-9][a-z0-9/_.-]*\Z')
+      - >-
+        [velociraptor_server_lake_catalog_bearer_ref, velociraptor_server_lake_ca_ref]
+        | reject('equalto', '') | reject('match', '^secret:[a-z0-9][a-z0-9/_.-]*\Z') | list | length == 0
+    fail_msg: >-
+      velociraptor lake: a domain, a warehouse, a login, a calendar ending in UTC, secret references
+      (never a value) and a velociraptor_server_results_group other than root are required
+  when: velociraptor_server_lake_enabled | bool
+  tags: [health, backup, restore, export, upgrade, readiness]
+
 # The allow-list is the hunt principal's whole authority: it is read and judged here, before
 # anything is rendered or granted. The principal holds exactly the catalog's permissions, which
 # must be inside the grantable set, and no artifact may need a permission the principal lacks.

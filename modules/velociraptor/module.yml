@@ -34,8 +34,13 @@ credentials:
     identity: certificate
     holder: granted
     purpose: the client configuration the server generated (client/client.config.yaml; its authority, dial addresses and nonce, no private key); the endpoint role refuses an empty or placeholder one
+  - secret: secret:velociraptor/lake-password
+    identity: password
+    holder: provider
+    purpose: the lake login the sender writes endpoint_forensics.hunts with; read only when velociraptor_server_lake_enabled
 identifiers:
   - {kind: secret-name, name: velociraptor, on_remove: keep}
+  - {kind: lake-namespace, name: endpoint_forensics, on_remove: keep}
 requires:
   capabilities:
     - cap: cap:secrets
@@ -52,6 +57,18 @@ requires:
       footprint: {cpu: 1, memory_mb: 256, disk_gb: 1}
       roles: [role:velociraptor_client]
       purpose: the client baseline control on every endpoint the site wants hunted; it dials the server's clients' port and takes no inbound connection
+prefers:
+  capabilities:
+    - cap: cap:lake-query
+      version: "1.0"
+      purpose: the lake sender (off unless velociraptor_server_lake_enabled) inserts into endpoint_forensics.hunts through the engine
+      fallback:
+        behaviour: the lake sender stays off, or its run fails and the criterion says which hunts are not in; the server and its hunts are unchanged
+    - cap: cap:lake-catalog
+      version: "1.0"
+      purpose: the catalog endpoint_forensics.hunts is created in and its batch ledger kept in
+      fallback:
+        behaviour: the lake sender stays off, or its run fails and the criterion says which hunts are not in; the server and its hunts are unchanged
 provides:
   slots:
     endpoint-forensics:
@@ -71,6 +88,8 @@ contributes:
     - {role: role:velociraptor_client, hook: readiness}
   invariants:
     - file: invariants/criteria.yml
+  lake_tables:
+    - file: lake/endpoint_forensics.hunts.table.yml
   docs:
     - file: README.md
 data:
@@ -80,6 +99,9 @@ data:
     export: {formats: [object-tree], via: role:velociraptor_server}
     import: {formats: [object-tree], via: role:velociraptor_server}
     retention: {keep: forever}
+not_state:
+  - {id: hunt-marks, path: state/marks, reason: "what the cycle knows of each hunt's file: lost, the hunts are read and sent again and nothing lands twice; an accepted gap has to be accepted again"}
+  - {id: lake-status, path: lake, reason: "the sender's status file: the next run writes it again, and the lake keeps the rows"}
 lifecycle:
   install: {playbook: playbooks/install.yml}
   upgrade: {playbook: playbooks/upgrade.yml, note: "a pinned image bump (tag and digest) of the server, together with the endpoint role's release and checksum (the two must be the same release): validated and recorded, the state exported, then converged; the start guard keeps the configuration, so the new image cannot rotate the certificate authority"}
