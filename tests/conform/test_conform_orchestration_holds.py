@@ -3,6 +3,7 @@
 
 import itertools
 import threading
+import time
 
 import pytest
 
@@ -147,9 +148,16 @@ def test_more_defects_the_holds_checks_catch(defect, check, monkeypatch):
     assert res.status == "fail", res
 
 
-def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(monkeypatch):
+@pytest.mark.parametrize(
+    "stall_s", [0, 4 * TTLReleaseOrchestrator.TTL_S], ids=["prompt", "stalled"]
+)
+def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(
+    stall_s, monkeypatch
+):
     """A loaded machine ran the timer's thread only after the check had stopped watching the live
-    run: the hold then went away right after the cancel, as if the cancel had released it."""
+    run: the hold then went away right after the cancel, as if the cancel had released it.  A
+    machine that stalls between the grant and the check's first look (``stalled``) shows the same
+    defect one step earlier: the hold is over before it was ever seen."""
     cancelled = threading.Event()
 
     class Late(threading.Timer):
@@ -158,6 +166,10 @@ def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(
             self.function()
 
     class Subject(TTLReleaseOrchestrator):
+        def _start(self, run_id):
+            super()._start(run_id)
+            time.sleep(stall_s)
+
         def cancel(self, run_id):
             super().cancel(run_id)
             cancelled.set()
@@ -167,7 +179,8 @@ def test_a_hold_that_ends_by_a_timer_is_caught_when_the_timer_thread_comes_late(
         (res,) = run_checks(suite.SUITE, Subject, only=["cancel-running-run-frees-capacity"])
     finally:
         cancelled.set()  # a check that never came to its cancel leaves no thread waiting
-    assert res.status == "fail" and "lost its hold" in res.evidence, res
+    caught = ("lost its hold", "a running run holds no capacity")
+    assert res.status == "fail" and any(said in res.evidence for said in caught), res
 
 
 class _RunTableCapacity(FakeOrchestrator):
