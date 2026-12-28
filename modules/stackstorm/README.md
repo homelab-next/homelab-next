@@ -374,11 +374,14 @@ A new install is on 7.0. A site installed on 4.4 is moved by one command, with `
 on the 7.0 pin (the default):
 
 ```
+ANSIBLE_ROLES_PATH=modules/stackstorm/roles:ansible/roles \
 ansible-playbook -i <inventory> modules/stackstorm/playbooks/upgrade.yml \
   -e stackstorm_target_service=mongo -e stackstorm_target_image=<the 7.0 pin>
 ```
 
-(add `-e hnx_module_slice=...` as the refusal says, when the containers run in a slice). Until it has
+(run it in the repository's folder; from elsewhere give all three paths in full, otherwise the role
+`stackstorm` is not found. Add `-e stackstorm_mongo_image=<the 7.0 pin>` while the site's own variables
+still hold the 4.4 pin, and `-e hnx_module_slice=...` as the refusal says, when the containers run in a slice). Until it has
 run, a normal install **stops** before it writes anything. A site that wants to wait keeps the 4.4 pin in
 its own variables.
 

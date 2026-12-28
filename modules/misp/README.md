@@ -380,12 +380,14 @@ holes back with it.
 Upstream split the application from its web server in v2.5.53. An existing install upgrades in place:
 
 ```bash
+ANSIBLE_ROLES_PATH=modules/misp/roles:ansible/roles \
 ansible-playbook -i <inventory> modules/misp/playbooks/upgrade.yml \
   -e misp_target_core_image=<the role's default misp_core_image, or the lab's own> \
   -e misp_target_nginx_image=<the role's default misp_nginx_image, or the own pair's; the same version> \
   -e misp_target_modules_image=<the role's default misp_modules_image, or the current pin>
 ```
 
+Run it in the repository's folder; from elsewhere give the paths in full, otherwise the role `misp` is not found.
 Give only the targets: the current pins come from the inventory, and a pin given with `-e` as well is
 refused. A run that does not go through the rendered `modules.yml` also needs
 `-e hnx_module_slice=<the role's slice>` when the containers run in one (it stops and says so). `--check`
