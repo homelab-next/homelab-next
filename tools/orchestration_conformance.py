@@ -268,7 +268,9 @@ def _kill(pid: int, still: Callable[[int], bool]) -> bool:
 
 def _gone(pid: int, wait_s: float | None = None) -> bool:
     """Wait until ``pid`` no longer runs (a zombie of ours is reaped); False when it still runs
-    after ``wait_s`` (GONE_WAIT_S)."""
+    after ``wait_s`` (GONE_WAIT_S).  A process whose first thread is dead is a zombie by its
+    state while its other threads still end, and until the last has ended it holds its files, a
+    lock among them: a zombie counts as gone once it has that one thread left."""
     deadline = time.monotonic() + (GONE_WAIT_S if wait_s is None else wait_s)
     while True:
         with contextlib.suppress(ChildProcessError):
@@ -276,8 +278,9 @@ def _gone(pid: int, wait_s: float | None = None) -> bool:
                 return True
         try:
             with open(f"/proc/{pid}/stat", encoding="ascii") as f:
-                if f.read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
-                    return True
+                dead = f.read().rsplit(")", 1)[1].split()[0] in ("Z", "X")
+            if dead and len(os.listdir(f"/proc/{pid}/task")) <= 1:
+                return True
         except (OSError, IndexError):
             return True
         if time.monotonic() >= deadline:

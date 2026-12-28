@@ -5,6 +5,7 @@ rest on (the runner body's pid file, the adapter's process faults) hold on their
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import http.server
 import json
@@ -361,6 +362,40 @@ def test_a_restart_kills_the_controller_before_its_sessions(tmp_path, monkeypatc
         for p in (controller, session, stale, impostor):
             p.kill()
             p.wait()
+
+
+#: a process that takes a lock, starts a second thread and ends its first one: a zombie by its
+#: state, as a killed controller is while its last threads end, and still the lock's holder
+HALF_GONE = """
+import ctypes, fcntl, sys, threading
+held = open(sys.argv[1], "w")
+fcntl.flock(held, fcntl.LOCK_EX)
+threading.Thread(target=threading.Event().wait).start()
+print("ready", flush=True)
+ctypes.CDLL(None).pthread_exit(None)
+"""
+
+
+def test_a_process_is_gone_only_when_its_last_thread_is(tmp_path):
+    lock = tmp_path / "lock"
+    with subprocess.Popen(
+        [sys.executable, "-c", HALF_GONE, str(lock)], stdout=subprocess.PIPE, text=True
+    ) as proc:
+        try:
+            assert proc.stdout.readline() == "ready\n"
+            state, deadline = "", time.monotonic() + 10
+            while state != "Z" and time.monotonic() < deadline:
+                time.sleep(0.01)
+                state = Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+            assert state == "Z"
+            with open(lock) as f, pytest.raises(BlockingIOError):
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert harness._gone(proc.pid, wait_s=0.1) is False
+        finally:
+            proc.kill()
+        assert harness._gone(proc.pid) is True
+        with open(lock) as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def test_a_restart_fails_loudly_when_the_controller_outlives_its_kill(tmp_path, monkeypatch):
