@@ -59,6 +59,23 @@ from .state import (
 from .tokens import BEARER_PREFIX, execution_key, secret_digest
 
 
+def codemode_runner_problems(manifest: Mapping[str, Any]) -> list[str]:
+    """``codemode.execute``'s runner is named exactly: the action's ``runner`` is a listed
+    runner, and with more than one listed the action names one (a run never belongs to whichever
+    runner asks first)."""
+    runners = [r["service"] for r in (manifest.get("codemode") or {}).get("runners", [])]
+    out = []
+    for a in manifest["actions"]:
+        if a.get("runner") and a["action"] != CODEMODE_EXECUTE:
+            out.append(f"{a['action']}: only {CODEMODE_EXECUTE} names a runner")
+        elif a["action"] == CODEMODE_EXECUTE:
+            if a.get("runner") and a["runner"] not in runners:
+                out.append(f"{a['action']}: runner {a['runner']} is not in codemode.runners")
+            elif not a.get("runner") and len(runners) > 1:
+                out.append(f"{a['action']}: codemode.runners lists several; name its runner")
+    return out
+
+
 class _CodemodeTokensMixin:
     """Mixed into :class:`~homelabnext.broker.service.BrokerService`; not used on its own."""
 

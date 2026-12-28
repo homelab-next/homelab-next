@@ -22,6 +22,7 @@ steps:
       agent_key: cti-graph-sync
       idempotency_key: $event.id
       priority: 70
+      routine: true
       task_description: "cti-graph-sync: scheduled run, 0 13 * * * UTC, lane real"
 fixtures:
   - name: cti-graph-sync-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-graph-sync
             idempotency_key: evt-c06-1
             priority: 70
+            routine: true
             task_description: "cti-graph-sync: scheduled run, 0 13 * * * UTC, lane real"
           result: executed
   - name: another-schedule-ignored

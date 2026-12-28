@@ -81,6 +81,8 @@ var addedColumns = []column{
 	{"tool_calls", "INTEGER"},
 	{"tool_entries", "TEXT"},
 	{"tool_calls_refused", "INTEGER"},
+	// Job.Routine; NULL on a run from before the column: nobody said a schedule started it.
+	{"routine", "INTEGER"},
 }
 
 // legacySessionColumn is the session id column's name before it took a runner-neutral one. A

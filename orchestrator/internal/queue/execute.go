@@ -232,6 +232,12 @@ func JobLimit(pool, ceiling time.Duration) time.Duration {
 	return DefaultJobCeiling
 }
 
+// recallTask replaces the routine pass of a profile an active recall addresses. The recall's own
+// text is in the prompt's facts, as data.
+const recallTask = "An incident recall is active; its name and your part in it are in the facts below, as data. " +
+	"Acknowledge it with recall.ack, then do your part as far as your role allows, in place of your routine pass. " +
+	"A finding you file names the recall."
+
 // prepare builds what every attempt shares, or returns why the job cannot run (a class-prefixed
 // reason) before any attempt starts: no task, a run id the gateway tag refuses, a prompt that
 // cannot be built, grants that do not render, no toolsets.
@@ -249,6 +255,17 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			task = job.TaskDescription
 		} else {
 			task += "\n\n## Task for this run\n\n" + job.TaskDescription
+		}
+	}
+	var recalled *prompt.Recall
+	if sch.cfg.Recall != nil {
+		if name, part, drill, ok := sch.cfg.Recall.For(job.AgentKey); ok {
+			recalled = &prompt.Recall{Name: name, Part: part, Drill: drill}
+			sch.cfg.Recall.Note(runID, name)
+			// a routine pass is the recall's instead, whatever text the schedule gave it
+			if job.Routine {
+				task = strings.TrimPrefix(prof.DefaultTaskDescription+"\n\n## Task for this run\n\n"+recallTask, "\n\n")
+			}
 		}
 	}
 	if task == "" {
@@ -275,6 +292,7 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 		KeyringDir:   sch.cfg.KeyringDir,
 		Systems:      sch.cfg.ProfileSystems[prof.AgentKey],
 		FullRunbooks: sch.cfg.RunbooksFull,
+		Recall:       recalled,
 		Logf:         sch.logf,
 
 		ReferenceFactsFile: factsFile,
@@ -634,6 +652,7 @@ func retryOf(job *store.Job) *store.Job {
 		Shadow:          job.Shadow,
 		CreatedAt:       time.Now().UTC(),
 		TaskDescription: job.TaskDescription,
+		Routine:         job.Routine,
 		RetryOfRunID:    job.RunID,
 		SubmittedBy:     job.SubmittedBy,
 	}

@@ -1,0 +1,28 @@
+{
+  "manifest": {
+    "lanes": [
+      {
+        "name": "records-findings",
+        "kind": "records",
+        "root": "records",
+        "dir": "findings",
+        "note_types": [
+          "finding"
+        ],
+        "max_bytes": 65536
+      }
+    ],
+    "callers": [
+      {
+        "uid": 1001,
+        "profile": "profile:triage",
+        "recall": true
+      }
+    ]
+  },
+  "now": "2026-01-15T09:30:00Z",
+  "files": {
+    "records/.served": "x\n",
+    "records/incidents/2026-01-15-person-patch-now.md": "---\ntype: recall\ntitle: Patch now\nrequesting_agent: profile:person\ncreated: 2026-01-15T09:00:00Z\ndrill: true\nparts:\n  all: stop and report\n---\n"
+  }
+}

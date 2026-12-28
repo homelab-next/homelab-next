@@ -197,4 +197,9 @@ run_usage:
   gateway_url: {{ orchestration_run_usage_gateway_url | to_json }}
   key: {file: {{ ('/run/credentials/' ~ orchestration_unit ~ '/run-usage-key') | to_json }}}
 {% endif %}
+{% if orchestration_recall_broker_socket != '' %}
+recall:
+  broker_socket: {{ orchestration_recall_broker_socket | to_json }}
+  tick_seconds: {{ orchestration_recall_tick_seconds | int }}
+{% endif %}
 scope: {{ orchestration_scope | to_json }}

@@ -62,6 +62,7 @@
         "agent_key": "$output.dispatch.agent_key",
         "idempotency_key": "$request_id",
         "priority": 50,
+        "routine": true,
         "task_description": "Run your standing task. The coordinator asked for this run."
       }
     },

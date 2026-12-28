@@ -22,6 +22,7 @@ steps:
       agent_key: cti-threat-digest
       idempotency_key: $event.id
       priority: 70
+      routine: true
       task_description: "cti-threat-digest: scheduled run, 30 15 * * * UTC, lane real"
 fixtures:
   - name: cti-threat-digest-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-threat-digest
             idempotency_key: evt-c25-1
             priority: 70
+            routine: true
             task_description: "cti-threat-digest: scheduled run, 30 15 * * * UTC, lane real"
           result: executed
   - name: another-schedule-ignored

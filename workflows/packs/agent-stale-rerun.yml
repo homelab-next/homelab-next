@@ -27,6 +27,7 @@ steps:
       agent_key: $event.data.to_agent
       idempotency_key: $event.id
       priority: 80
+      routine: true
       task_description: $event.data.note
 fixtures:
   - name: stale-agent-rerun
@@ -41,7 +42,7 @@ fixtures:
       calls:
         - action: agent.job.submit
           target: svc:orchestrator
-          params: {agent_key: intel-analyst, idempotency_key: evt-stale-0001, priority: 80, task_description: tasks/stale/intel-analyst.md}
+          params: {agent_key: intel-analyst, idempotency_key: evt-stale-0001, priority: 80, routine: true, task_description: tasks/stale/intel-analyst.md}
           result: executed
   - name: an-agent-cannot-declare-another-stale
     event:

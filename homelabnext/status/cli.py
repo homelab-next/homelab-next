@@ -819,6 +819,7 @@ def main(argv: list[str] | None = None, *, clock: Callable[[], float] = time.tim
         details=_hub(args, reg, specs, clock).details,
         opens=_opens(views, reg),
         waiting=approvals.waiting if approvals is not None else None,
+        apart=approvals.waiting_apart if approvals is not None else None,
     )
     settings = _settings_site(args, views, approvals, clock)
     if hud is not None:
@@ -1245,6 +1246,7 @@ def _hud_site(
     details=None,
     opens=None,
     waiting=None,
+    apart=None,
 ):
     """The HUD home page when the views file has a ``hud:`` block and a front door is configured
     (the tier at ``/`` is decided by the front door; without one, ``/`` is the public page)."""
@@ -1266,6 +1268,7 @@ def _hud_site(
         details=details,
         opens=opens,
         waiting=waiting,
+        apart=apart,
     )
 
 

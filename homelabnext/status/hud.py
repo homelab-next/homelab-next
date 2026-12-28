@@ -304,6 +304,7 @@ class Ctx:
     #: :func:`.hud_words.waiting_words` of the Approvals page; None when this hub serves none
     waiting: tuple[str, str, str] | None = None
     waiting_count: int | None = None  # the count itself; None when it could not be taken
+    notes_count: int = 0  # of that count, the notes
     limits: dict[str, Limit] = field(default_factory=dict)
     seats: Mapping[str, str] = field(default_factory=dict)  # criterion id to its seat
     #: an item's key to :class:`.send_site.Sent`; None when this hub sends no agent
@@ -1145,13 +1146,16 @@ class HudSite:
         details: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None,
         opens: Mapping[str, tuple[str, str]] | None = None,
         waiting: Callable[[], int | None] | None = None,
+        apart: Callable[[], tuple[int | None, int]] | None = None,
     ):
         """``details``: when, where and how often per reading, asked for on every page;
         ``opens``: source id to the address (``{id}``: the event's own id) and the words of the
         link to the product that holds the event; ``waiting``: how many requests wait on the
         Approvals page, None when it could not be counted
-        (:meth:`.approvals.ApprovalsSite.waiting`)."""
+        (:meth:`.approvals.ApprovalsSite.waiting`); ``apart``: that count and how many of it are
+        notes, of one answer (:meth:`.approvals.ApprovalsSite.waiting_apart`)."""
         self.waiting = waiting
+        self.apart = apart
         self.details = details
         self.opens = opens or {}
         self.history = history
@@ -1321,7 +1325,9 @@ class HudSite:
             ),
             "",
         )
-        count = self.waiting() if self.waiting is not None else None
+        count, notes = None, 0
+        if self.waiting is not None:
+            count, notes = self.apart() if self.apart is not None else (self.waiting(), 0)
         now = self.clock()
         return Ctx(
             [dict(o) for o in doc.get("observations", [])],
@@ -1334,8 +1340,9 @@ class HudSite:
             words=self.views.get("words") or {},
             names=self.names,
             details=self.details() if self.details is not None else {},
-            waiting=W.waiting_words(count) if self.waiting is not None else None,
+            waiting=W.waiting_words(count, notes) if self.waiting is not None else None,
             waiting_count=count,
+            notes_count=notes,
             sent=self.sender.look(now, user) if self.sender is not None else None,
             can_send=self.sender is not None and self.sender.ready(),
         )

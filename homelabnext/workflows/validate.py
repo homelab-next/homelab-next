@@ -222,6 +222,15 @@ def _steps(doc, steps, manifest, uni: Universe) -> list[tuple[str, str]]:
             out.append(("spec", f"{where}: {why}"))
         if kind == "prompt":
             out += _slots(where, step, uni)
+        if (
+            step.get("action") == "agent.job.submit"
+            and doc["trigger"]["event"] == "homelabnext.schedule.fired"
+            and not isinstance(step["params"].get("routine"), bool)
+        ):
+            # an incident recall's run takes a routine run's place (ADR-0047 decision 12): a
+            # forgotten mark would leave a schedule's job running through one, unseen
+            why = "a scheduled job says routine: true or routine: false"
+            out.append(("routine", f"{where}: {why}"))
         if kind == "action" and manifest is not None:
             out += _action(where, doc, step, manifest, tainted)
         if kind == "prompt" or (kind == "enrich" and _reads_tainted(step, tainted)):
@@ -488,8 +497,10 @@ def handler_problem(root: Path, manifest_rel: str, handler: str) -> str | None:
     has no handler file: the broker's own code runs it, in a lane the manifest declares."""
     from homelabnext.broker.execute import file_digest
     from homelabnext.broker.lanes import LANE_HANDLER
+    from homelabnext.broker.preconditions import RECALL_STATUS_HANDLER
+    from homelabnext.broker.records_read import RECORDS_HANDLER
 
-    if handler == LANE_HANDLER:
+    if handler in (LANE_HANDLER, RECORDS_HANDLER, RECALL_STATUS_HANDLER):
         return None
     base = (root / manifest_rel).parent
     path = base / handler

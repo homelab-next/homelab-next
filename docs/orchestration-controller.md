@@ -1,6 +1,6 @@
 ---
 summary: 'The orchestration controller: adapter, holds, history, gateway calls, optional features, its core in orchestrator/ and the controller binary.'
-summary_of: outline:sha256:84b12a0d918fbe4c
+summary_of: outline:sha256:2978bd819d33cda7
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # The orchestration controller as the `orchestration` capability
@@ -644,6 +644,43 @@ none, unless it is given one (`MigrateOptions.Scope`).
 
 The migration's entry point on the command line is `controller migrate` (PR 2.7b, "The controller
 binary" below).
+
+### Incident recalls
+
+With `recall: {broker_socket: /run/hnx-broker/broker.sock}` (ADR-0047 decision 12; absent = off) the controller asks the broker's
+`recall.status` every `tick_seconds` (10, at most 60). The broker knows it by its uid: list that uid as a caller whose profile may
+`recall.status` and nothing else, its grant with `recall_sees_all: true` (`examples/broker/manifest.production.yml`). While a recall is active:
+
+- every addressed profile with no run queued or running gets one run on the real lane. Unacked when that run has ended, it gets
+  at most three more, 5, 15 and 45 minutes after the run before; then none;
+- every run of an addressed profile carries the recall's name and part in its prompt, as fenced data, and says so when it is
+  a drill. A job submitted with `routine: true` (a schedule or the coordinator's queue started it) is told to do the recall in
+  place of its task. Any other job, asked for by a person or an agent, keeps its task and only gets the facts;
+- the run's `/jobs` rows, its `agent.job.finished` (`recall`) and its root span's name (`recall:<name>`) name the recall;
+- nothing is submitted while the fleet is stopped. No budget or grant changes.
+
+An answer that cannot be read wakes nobody and is logged. The runs keep what was known for 5 minutes: longer than a slow start
+of the broker, shorter than the 15 minutes an agent has to ack. After that no run is replaced, which is logged once, as is the
+next answer; after a restart nothing is known until the first one. `GET /health` says `recall: {known, last_answer}`.
+No alert reads `recall.known` (the module ships none for the controller): check it after a broker or grant change. A grant
+without `recall_sees_all` is refused and reads `known: false`. The
+controller has no audit trail of its own, so this is in its log. The broker records the controller's `recall.status` only when
+the answer changes.
+
+The controller reaches the broker over its socket only, so both run on one host; the role's `orchestration_recall_broker_socket`
+sets it up. The store gets a table `recall_runs`, made only when this is set, and a column `jobs.routine`.
+
+A recall run that is queued when the calls are not known (the broker silent for 5 minutes, or not yet asked after a restart) is
+held, not dispatched. After 15 more minutes (the ack window) it is cancelled with a reason, no attempt used, and it counts as no
+waking. One whose recall is over is cancelled. Which runs are routine: every pack under `workflows/packs/` that submits
+a job on a timer says `routine: true`, also the one that makes up a missed scheduled pass (nobody asked for its task); a scheduled pack
+that says neither does not validate. A schedule that must keep running through a
+recall says `routine: false`. **Limit:** a routine job dispatched while the calls are not known, so after a restart before
+the broker's first answer too, is not replaced and runs its own task.
+
+**Before switching recalls on**, update every deployed consumer of `orchestration_export` 1.3: an export of a recall run is 1.4.
+**Before updating the schedule packs or the coordinator's hand-off**, update the controller: an older one refuses the unknown
+key `routine`.
 
 ### Grants: the catalog render is the loader's input
 

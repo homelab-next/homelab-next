@@ -113,6 +113,11 @@ says.  A score that cannot be read leaves a program's request ``unrated``.  Wher
 gate judged no waiting request, the board looks as it would without the gate.  A program's request,
 judged or not read, gets no *Approve with changes*, says why, and the POST refuses one (``409``).
 
+**Records.**  With a broker that keeps records (ADR-0044) the page also has the notes that wait
+for a decision, the holds and the calls to all agents (:mod:`.approvals_records`): the same door,
+form token and ``POST``; a changed note is ``409``.  Without one the page has none of their lines,
+style or script.
+
 **Approve with changes.**  A card whose proposal has text carries an *Edit before approving* box
 (a ``<details>`` holding a ``<textarea>`` of the proposal body, never its header, and a note);
 its form posts ``decision=modify`` with ``modified_text`` (UTF-8, bounded, no control characters; line
@@ -150,6 +155,7 @@ from homelabnext.broker import (
 )
 from homelabnext.broker.state import is_id
 
+from . import approvals_records as records
 from . import grounding_record, mdsafe
 from .agents.auth import AccessLog, Decision, authorize
 from .agents.config import ApprovalsSettings, FrontDoor
@@ -162,6 +168,7 @@ from .mdsafe import marked, name_html, name_words, one_line
 from .render import _e, nav_html, shell_html
 from .request_formats import DEFAULT, Formats, header_rest, parse_header, split_review
 from .serve import RefusalLimiter, style_hash
+from .views import route_ceiling
 
 #: the built-in format's action and actor, for a site program that reads a text with
 #: :func:`_facts`; they go when the built-in format does
@@ -319,9 +326,9 @@ _JS = r"""
     ev.preventDefault();
     var body = new URLSearchParams(new FormData(f));
     if (btn && btn.name) { body.set(btn.name, btn.value); }
-    var btns = qa("button", card);
+    var btns = qa("button__REC_BTNS__", card);
     btns.forEach(function (b) { b.disabled = true; });
-    function undo() { btns.forEach(function (b) { b.disabled = false; }); }
+    function undo() { __REC_UNDO__.forEach(function (b) { b.disabled = false; }); }
     card.setAttribute("data-sending", "1");
     var sent = body.get("request_id");
     var made = null;  // the hub's words, once it has said the decision was made
@@ -345,9 +352,9 @@ _JS = r"""
         made = typeof ours.message === "string" ? ours.message : "";
         card.removeAttribute("data-lost");
         settle(card, ours);
-        return;
+__REC_DONE__        return;
       }
-      var refusal = null;
+__REC_CONFIRM__      var refusal = null;
       if (ours && ours.ok === false && ours.outcome === "refused" && typeof ours.message === "string") {
         refusal = ours.message;
       } else if (x.status >= 400 && x.status < 500 && /^(refused|forbidden): [^\n]*\n?$/.test(x.text)) {
@@ -524,14 +531,14 @@ _JS = r"""
       var dy = anchor.getBoundingClientRect().top - top0;
       if (dy) { window.scrollBy(0, dy); }
     }
-  }
-  var polling = false;
+__REC_MERGE__  }
+__REC_FUNCS__  var polling = false;
   function poll() {
     if (polling || doc.hidden || !window.fetch || !window.DOMParser) { return; }
     var at = location.pathname + location.search;
     var asked = answers;
     polling = true;
-    fetch(at, {credentials: "same-origin", headers: {"Accept": "text/html"}}).then(function (r) {
+    fetch(at, {credentials: "same-origin"__REC_HAVE__}).then(function (r) {
       if (!r.ok) { throw new Error("status"); }
       return r.text();
     }).then(function (t) {
@@ -561,13 +568,24 @@ for _name, _words in (
     ("SIGNED_OUT", SIGNED_OUT),
 ):
     _JS = _JS.replace(f"__{_name}__", json.dumps(_words))
+#: the script of a page with records, and of one without: the latter has none of their lines,
+#: and these where the former has its own
+_PLAIN = {"__REC_HAVE__": ', headers: {"Accept": "text/html"}', "__REC_UNDO__": "btns"}
+_JS_RECORDS = _JS
+for _place, _lines in records.JS.items():
+    _JS_RECORDS = _JS_RECORDS.replace(_place, _lines)
+    _JS = _JS.replace(_place, _PLAIN.get(_place, ""))
 
 
-def script_hash() -> str:
-    """CSP source for the page's one inline ``<script>``."""
+def _sha(text: str) -> str:
     return (
-        "'sha256-" + base64.b64encode(hashlib.sha256(_JS.encode("utf-8")).digest()).decode() + "'"
+        "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
     )
+
+
+def script_hash(with_records: bool = False) -> str:
+    """CSP source for the page's one inline ``<script>``."""
+    return _sha(_JS_RECORDS if with_records else _JS)
 
 
 #: the hub's CSP with forms allowed to post back to the hub (and nowhere else), and the one inline
@@ -582,6 +600,13 @@ CSP = (
 #: which the same-origin check rightly refuses; ``same-origin`` sends the real Origin to this host
 #: and still nothing to any other
 _PAGE_HEADERS = {"Content-Security-Policy": CSP, "Referrer-Policy": "same-origin"}
+#: the same with the records' own style and script
+_RECORDS_HEADERS = {
+    **_PAGE_HEADERS,
+    "Content-Security-Policy": CSP.replace(
+        f"style-src {style_hash()}", f"style-src {style_hash()} {_sha(records.CSS)}"
+    ).replace(script_hash(), script_hash(True)),
+}
 
 
 def _age(created: str, now: float) -> str:
@@ -1607,7 +1632,7 @@ def approval_lapsed(row: Mapping[str, Any]) -> bool:
     return row.get("approval_state") == "expired"
 
 
-class ApprovalsSite:
+class ApprovalsSite(records._RecordsPages):
     """``/approvals`` over one broker relay client (``BrokerClient`` or anything with its
     ``pending``, ``audit``, ``approve`` and ``deny`` methods)."""
 
@@ -1623,6 +1648,7 @@ class ApprovalsSite:
         score_client: Any = None,
         timer: Callable[[], float] = time.monotonic,
         formats: Formats = DEFAULT,
+        ceiling: str | None = None,
     ) -> None:
         """``count_client``: the client :meth:`waiting` asks, when it is not ``client`` (one that
         gives up sooner).  ``score_client``: likewise for the records of the broker's scores;
@@ -1630,6 +1656,9 @@ class ApprovalsSite:
         texts filed for a decision."""
         self.client = client
         self.formats = formats
+        #: the TLP ceiling of this page's readers (ADR-0033): what of the records is shown
+        self.ceiling = ceiling or route_ceiling(PAGE).value
+        self._init_records()
         self.settings = settings
         self.front_door = front_door
         self.clock = clock
@@ -1649,6 +1678,7 @@ class ApprovalsSite:
         self._count_client = count_client if count_client is not None else client
         self._count_lock = threading.Lock()
         #: (asked at, the answer, when the broker last gave one)
+        self._notes = 0  # of the count below, the notes
         self._count: tuple[float, int | None, float | None] | None = None
         self._judged_lock = threading.Lock()
         #: request id -> (judgement, when to look again; None: a filed record never changes).
@@ -1659,6 +1689,10 @@ class ApprovalsSite:
         self._bulk_failed = False
         self._score_client = score_client if score_client is not None else client
         self._timer = timer
+
+    #: what the records' pages (:mod:`.approvals_records`) take from this one
+    unknown_words = UNKNOWN
+    _age_of = staticmethod(_age)
 
     @classmethod
     def from_settings(
@@ -1697,7 +1731,7 @@ class ApprovalsSite:
             if self._count is None or not 0 <= now - self._count[0] < COUNT_TTL_S:
                 answered = self._count[2] if self._count is not None else None
                 try:
-                    n: int | None = undecided(self._count_client.pending())
+                    n: int | None = self._waiting_now()
                     answered = now
                 except Exception as exc:  # down, refused or not understood: not measured
                     print(
@@ -1706,6 +1740,32 @@ class ApprovalsSite:
                     n = None
                 self._count = (now, n, answered)
             return self._count[1:]
+
+    @staticmethod
+    def _asked(client: Any) -> tuple[list[Mapping[str, Any]], int | None]:
+        """The pending rows, and with records how many notes wait (None: no records).  One call;
+        a broker without records is never asked anything of them."""
+        both = getattr(client, "waiting_counts", None)
+        if both is None:
+            return as_rows(client.pending()), None
+        rows, notes = both()
+        return as_rows(rows), notes
+
+    def _waiting_now(self) -> int:
+        """The one count of what waits for a person: the requests, and with records the notes."""
+        if not hasattr(self._count_client, "waiting_counts"):
+            self._notes = 0
+            return undecided(self._count_client.pending())  # an answer that is no list raises
+        rows, notes = self._count_client.waiting_counts()
+        self._notes = notes or 0
+        return undecided(rows) + self._notes
+
+    def waiting_apart(self) -> tuple[int | None, int]:
+        """:meth:`waiting` and how many of it are notes, both of one answer of the broker."""
+        self.counted()
+        with self._count_lock:
+            n = self._count[1] if self._count is not None else None
+            return n, (self._notes if n is not None else 0)
 
     def last_counted(self) -> float | None:
         """When the broker last answered :meth:`counted`, without asking it now."""
@@ -1870,12 +1930,16 @@ class ApprovalsSite:
             self.access_log.append_throttled(d.user or "", "approvals-grounding")
             return self._record_json()
         q = urllib.parse.parse_qs(query)
+        note = q.get("note", [None])[0]
+        have = frozenset(str(headers.get("X-Have-Notes") or "").split(","))
         only = q.get("request", [None])[0]
         only = only if is_id(only) else None
         self.access_log.append(d.user or "", "approvals", request=only)
         can_decide = self.may_decide(client, headers, d.user or "")
         private = authorize(self.front_door, client, headers).allowed
-        return self._page(doc, d, private, can_decide, only, q)
+        if note is not None and records.is_note_name(note):
+            return self.records_note_page(doc, d, private, can_decide, note)
+        return self._page(doc, d, private, can_decide, only, q, have=have)
 
     def _page(
         self,
@@ -1885,10 +1949,13 @@ class ApprovalsSite:
         can_decide: bool,
         only: str | None,
         q: Mapping[str, list[str]] | None = None,
+        said: records.Said | None = None,
+        code: int = 200,
+        have: frozenset[str] = frozenset(),
     ) -> Response:
         user = d.user or ""
         try:
-            pending = as_rows(self.client.pending())
+            pending, notes = self._asked(self.client)
             recent = self._recent()
         except Exception as exc:  # the broker is down or refused the relay: say so, show nothing
             main = f'<h2>Approvals</h2><p class="fail">{_e(broker_silent(exc))}</p>'
@@ -1908,7 +1975,9 @@ class ApprovalsSite:
             f'<p class="muted">signed in as <code>{_e(user)}</code> &middot; {_e(role)} &middot; '
             f"{filed}</p>",
         ]
-        flash = self._flash(q or {})
+        # the records stand only where the broker keeps them, and not beside one request
+        read = None if only or notes is None else self.records_read(subject, can_decide)
+        flash = self._flash(q or {}) or self._records_flashed(q or {}, read, now)
         if flash:
             parts.append(f'<p class="flash" role="status">{_e(flash)}</p>')
         if only:
@@ -1920,6 +1989,9 @@ class ApprovalsSite:
         decided = self._decided_by(rows, recent)
         scores = self.judgements(pending)
         parts.append(self._board(rows, user, now, can_decide, only, q or {}, decided, scores))
+        if read is not None:
+            expand = self._view(q or {}, "open") == "all"
+            parts.append(self.records_html(read, rows, user, now, can_decide, expand, said, have))
         if only and not rows:
             parts.append(self._gone(only, recent, now))
         parts.append('<h3>Recent decisions</h3><div id="recent">')
@@ -1930,8 +2002,28 @@ class ApprovalsSite:
             doc,
             private,
             "".join(parts),
+            code=code,
             refresh_s=int(refresh) if refresh in map(str, _REFRESH) else None,
+            with_records=read is not None,
         )
+
+    def records_page(
+        self, doc, attempt, client: str | None, headers: Any, said: records.Said, code: int
+    ) -> Response:
+        """The page again, with what a record's form posted without the script is told."""
+        private = authorize(self.front_door, client, headers).allowed
+        return self._page(doc, attempt.decision, private, True, None, {}, said, code)
+
+    def _records_flashed(self, q, read: records.Read | None, now: float) -> str:
+        word, _, name = (q.get("flash") or [""])[0].partition(".")
+        said = self.records_flash(word, name)
+        if said and word == "held" and read is not None and read.held is not None:
+            for hold in read.held.get("holds") or []:
+                if hold.get("name") == name:  # said back
+                    end = hold.get("until")
+                    when = f"until {self._when(end, now)}" if end else "until released"
+                    said = f"On hold {when}."
+        return said
 
     # ---------------------------------------------------------------- the grounding record
     def _grounding(self, pending) -> tuple[list[dict], int, dict[str, Any] | None]:
@@ -2541,7 +2633,14 @@ class ApprovalsSite:
         )
 
     def _shell(
-        self, doc, private: bool, main: str, *, code: int = 200, refresh_s: int | None = None
+        self,
+        doc,
+        private: bool,
+        main: str,
+        *,
+        code: int = 200,
+        refresh_s: int | None = None,
+        with_records: bool = False,
     ) -> Response:
         """``private``: the request may see the private menu group (the viewer group)."""
         # auto-refresh is a background poll by the page's script (:data:`_JS`, ``data-poll`` on the
@@ -2552,16 +2651,19 @@ class ApprovalsSite:
             if refresh_s
             else ""
         )
+        if with_records:
+            main = f"<style>{records.CSS}</style>{main}"
         html = shell_html(
             doc,
             "Approvals",
             main,
             nav=nav_html(doc, live=True, private=private),
             head=head,
-            tail=f"<script>{_JS}</script>",
+            tail=f"<script>{_JS_RECORDS if with_records else _JS}</script>",
             app=private,  # an approver outside the viewer groups cannot fetch what the tags link
         )
-        return code, HTML, html.encode("utf-8", "backslashreplace"), dict(_PAGE_HEADERS)
+        headers = _RECORDS_HEADERS if with_records else _PAGE_HEADERS
+        return code, HTML, html.encode("utf-8", "backslashreplace"), dict(headers)
 
     # ---------------------------------------------------------------- the decision
     def refuse(self, client: str | None, headers: Any, code: int, reason: str) -> Response:
@@ -2579,10 +2681,19 @@ class ApprovalsSite:
         attempt = self.door().attempt(client, headers, request=None, decision=None)
         user, log, refuse = attempt.user, attempt.log, attempt.refuse
         f = attempt.form(
-            "decide", read_body, max_bytes=MAX_FORM_BYTES, fields=FORM_FIELDS, required=_REQUIRED
+            "decide",
+            read_body,
+            max_bytes=MAX_FORM_BYTES,
+            fields=FORM_FIELDS | records.FIELDS,
+            required=_REQUIRED,
         )
         if not isinstance(f, dict):
             return f
+        rid = f["request_id"]
+        if rid.endswith(".md") or rid in ("hold", "call"):  # no request is called so
+            return self.records_write(doc, attempt, client, headers, f)
+        if not set(f) <= FORM_FIELDS:
+            return refuse(400, "decide", "unexpected or repeated form fields")
         subject = user  # the door let it through: a canonical subject, unchanged
         rid, digest, op, note = f["request_id"], f["digest"], f["decision"], f.get("note") or None
         if not is_id(rid):
@@ -2743,13 +2854,19 @@ class ApprovalsSite:
 
     @staticmethod
     def _answer(
-        headers: Any, rid: str, word: str, message: str, state_html: str, recent_html: str = ""
+        headers: Any,
+        rid: str,
+        word: str,
+        message: str,
+        state_html: str,
+        recent_html: str = "",
+        asked: str = "",
     ) -> Response:
         """A decision made: JSON for the page's script (it updates the card in place), else ``303``
         back to the page, so a form post without the script leaves no result page to click away
         from.  ``word`` is one of :data:`_FLASH`'s keys."""
         if "application/json" in (headers.get("Accept") or ""):
-            doc = {"ok": True, "request_id": rid, "outcome": word, "message": message,
+            doc = {"ok": True, "request_id": asked or rid, "outcome": word, "message": message,
                    "state_html": state_html, "recent_html": recent_html}  # fmt: skip
             return 200, "application/json", json.dumps(doc).encode("utf-8"), {}
         return (

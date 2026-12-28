@@ -766,9 +766,10 @@ def missing_tail(missing: Sequence[str]) -> str:
     return f". Not counted here yet: {', '.join(missing)}" if missing else ""
 
 
-def waiting_words(count: int | None) -> tuple[str, str, str]:
-    """``(state, sentence, short)`` of the requests that wait for a person's decision; None: the
-    count could not be taken, which is never told as "none"."""
+def waiting_words(count: int | None, notes: int = 0) -> tuple[str, str, str]:
+    """``(state, sentence, short)`` of what waits for a person's decision: ``count`` requests and
+    notes together, ``notes`` of them notes, told apart.  None: the count could not be taken,
+    which is never told as "none"."""
     if count is None:
         return (
             "unknown",
@@ -777,8 +778,24 @@ def waiting_words(count: int | None) -> tuple[str, str, str]:
         )
     if not count:
         return "ok", "No request is waiting for a decision.", "none waiting"
-    said = "1 request is" if count == 1 else f"{count} requests are"
-    return "warn", f"{said} waiting for a decision.", f"{count} waiting"
+    requests = count - notes
+    parts = [
+        f"{n} {word if n == 1 else word + 's'}"
+        for n, word in ((requests, "request"), (notes, "note"))
+        if n
+    ]
+    verb = "is" if count == 1 else "are"
+    short = ", ".join(parts) if requests and notes else f"{count} waiting"
+    return "warn", f"{' and '.join(parts)} {verb} waiting for a decision.", short
+
+
+def notes_words(requests: int, notes: int) -> str | None:
+    """The phone app's line about the notes, which are decided on the website; None: no note."""
+    if not notes:
+        return None
+    parts = [f"{requests} {'request' if requests == 1 else 'requests'}"] if requests else []
+    parts.append(f"{notes} {'note' if notes == 1 else 'notes'}")
+    return f"{', '.join(parts)} on the website"
 
 
 def unmapped_words(needs: str = "") -> tuple[str, str]:

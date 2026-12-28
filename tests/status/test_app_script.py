@@ -1267,3 +1267,18 @@ def test_the_farewell_worker_removes_the_stores_and_itself_and_answers_nothing()
     assert got["stores"] == {"another": ["/x"]}
     assert got["log"] == {"skipped": True, "unregistered": True}
     assert got["listens"] == ["activate", "install"] and (got["got"], got["asked"]) == ([None], [])
+
+
+@in_jsdom
+def test_now_and_approvals_say_the_notes_and_lead_to_the_website(lab):
+    lab.broker.rows = []
+    line = "3 notes on the website"
+    answers = told(lab, HOME, REQUESTS)
+    answers = edit(
+        edit(answers, HOME, notes=3, notes_said=line), REQUESTS, notes=3, notes_said=line
+    )
+    for url in ("/app", "/app/requests"):
+        seen = one(answers, url=url)
+        assert line in seen["view"] and ["/approvals", line] in seen["links"], seen
+    assert "Nothing waits for a decision" not in seen["view"]
+    assert "No request waits for a decision" in seen["view"]

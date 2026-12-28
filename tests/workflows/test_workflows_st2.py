@@ -753,7 +753,12 @@ SCHED_PACK = {
             "kind": "action",
             "action": "agent.job.submit",
             "target": "svc:orchestrator",
-            "params": {"agent_key": "digest", "idempotency_key": "$event.id", "priority": 70},
+            "params": {
+                "agent_key": "digest",
+                "idempotency_key": "$event.id",
+                "priority": 70,
+                "routine": True,
+            },
         }
     ],
     "fixtures": [],

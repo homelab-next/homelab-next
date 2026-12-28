@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Criteria of the records-checks module (registers/invariant 1.1 ids, <module id>/<slug>; ADR-0044
+# decisions 4, 8 and 11 and ADR-0047 decision 12; G-14 to G-16 and R-11 of the checklist). Exit 0 is a pass, 1 red, 100 could not
+# measure: a missing records tree, manifest or job list is never a pass. They read the broker's own
+# files, so they run on the broker's host. They page only when newly red.
+criteria:
+  - id: records-checks/records-decided-by-a-person
+    cadence: "*-*-* *:35:00 UTC"
+    statement: Every records decision on a served tree came through a relay from an allowlisted person.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run records-checks/records-decisions
+    positive_control: {fixture: modules/records-checks/fixtures/decisions-red.json}
+    expected: exit 0
+    timeout: 900
+    remediation: >-
+      The line names the record. A command line decision is break-glass: review it with the person named. A decision record that is missing or names another account means something but the broker wrote the tree.
+  - id: records-checks/every-run-filed-a-finding
+    cadence: "*-*-* *:35:00 UTC"
+    statement: Every finished run of a per-run caller left a finding.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run records-checks/records-findings
+    positive_control: {fixture: modules/records-checks/fixtures/findings-red.json}
+    expected: exit 0
+    timeout: 900
+    remediation: >-
+      The line names the run. Read its trace for why it ended without finding.file; a caller that files none takes findings: none with a reason in the manifest.
+  - id: records-checks/records-have-room
+    cadence: "*-*-* *:35:00 UTC"
+    statement: Every records directory is under 80% of its lane's byte cap.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run records-checks/records-capacity
+    positive_control: {fixture: modules/records-checks/fixtures/capacity-red.json}
+    expected: exit 0
+    timeout: 900
+    remediation: >-
+      Raise the lane's max_total_bytes before finding.file starts refusing.
+  - id: records-checks/every-addressed-agent-acked
+    cadence: "*-*-* *:0/15:00 UTC"
+    statement: Every addressed agent has acked an active recall.
+    evidence: auto
+    observable: /opt/hnx/bin/hnx scripts run records-checks/records-acks
+    positive_control: {fixture: modules/records-checks/fixtures/acks-red.json}
+    expected: exit 0
+    timeout: 900
+    remediation: >-
+      The line names the agent and the recall. Read the profile's recall runs on the controller: after the last
+      repeat no more are submitted, so start one by hand or have a person resolve the recall.

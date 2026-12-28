@@ -2,13 +2,13 @@
 summary: Agents leave the file vault for the broker only once it carries the whole lifecycle (decisions, holds, tasks, findings, ledger, recalls) and its history.
 summary_of: outline:sha256:cbfe42ef018de242
 build: partly
-build_done: 4
+build_done: 7
 build_total: 12
 ---
 # ADR-0044: The broker carries the vault's lifecycle
 
-- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 4 are in, and step 5 but for its page;
-  steps 6 to 12 are not built. Step 4 took manifest 1.14 and request 1.3, the next free versions; `note` 1.5 and
+- **Status:** accepted (by the operator, 2026-12-08; steps 1 to 7 are in;
+  steps 8 to 12 are not built. Step 4 took manifest 1.14 and request 1.3, the next free versions; `note` 1.5 and
   `record_event` 1.0 are as claimed. `note` 1.5 refuses some notes 1.4 took, because
   1.4 allowed any value under a key it did not declare (`tlp: AMBER`, `imported: true`,
   `escalate: 'yes'`, `recall: drill-7`): the import of step 9 must look for them. "Status of the
@@ -513,22 +513,22 @@ Plan steps against the tree. "Built" means present in homelab-next.
 | 1 This ADR | Built: this file and its row in the ADR index |
 | 2 Records schema and event schema | Built: `records/note` 1.5 and `records/record_event` 1.0 with examples and negatives. A filed note with an `imported` block is refused (`lane-imported-set`) by every records inbox lane, also in a manifest without a records lane: a change for a manifest that stands today |
 | 3 The fold | Built: `homelabnext/records/state.py` |
-| 4 Lanes and preconditions | Built: `broker/lanes.py`, `records_state.py`, `preconditions.py`. The caller keys `findings` and `recall` and `deconfliction.graders` are only checked by `validate`; steps 6 and 7 act on them. **Open, for the owner:** should an approved note name the action and target it is for? Today any approved note satisfies `requires.approved_record` for every marked action, without limit; the person approving each request is shown which note it names. **Open:** `requires.deconflicted` is not enforced for an action whose handler targets a range guest |
-| 5 Relay operations and the decider in the broker | Built except the page: `broker/records_relay.py`, the client calls and their HTTP statuses, `--break-glass`, the decider's trust paragraph and its import tests. **Open, for the owner:** the page is not built until a screen of it is seen (below) |
-| 6 MCP tools | Not built |
-| 7 Findings and recall gates, invariants | Not built |
+| 4 Lanes and preconditions | Built: `broker/lanes.py`, `records_state.py`, `preconditions.py`. The caller keys `findings` and `recall` act since step 7; `deconfliction.graders` is only checked by `validate`. **Open, for the owner:** should an approved note name the action and target it is for? Today any approved note satisfies `requires.approved_record` for every marked action, without limit; the person approving each request is shown which note it names. **Open:** `requires.deconflicted` is not enforced for an action whose handler targets a range guest |
+| 5 Relay operations and the decider in the broker | Built: `broker/records_relay.py`, the client calls and their HTTP statuses, `--break-glass`, the decider's trust paragraph and its import tests, and the Approvals page's notes, holds and calls (`status/approvals_records.py`), after the owner saw a drawing of it (below) |
+| 6 MCP tools | Built: `broker/mcp_tools.py` (`RECORDS_TOOLS`), `broker/records_read.py`, the catalog record. The three reads pass every hold, a hold on everything too (an agent has to read `held_by`); the fleet stop refuses them like any agent request, the emergency switch does not raise them |
+| 7 Findings and recall gates, invariants | Built: `broker/recall.py`, `records_checks.py`, the `records-checks` module, checklist rows G-14 to G-16. A hub page is not part of this step (its drawing waits for the owner). **Open:** nothing installs the module's controller settings, so G-15 is "could not measure" until a site writes them; the production example shows the grant the controller needs, commented |
 | 8 The `records` contract minor | Not built |
 | 9 Vault import | Not built |
 | 10 Overlay | Not built |
 | 11 The canary | Not built |
 | 12 The switch | Not built |
 
-**The page, when built,** would list the inbox's notes beside the waiting action requests: name,
-type, who asks, and the title and text when the viewer's ceiling covers them, else the label. A
-completion request would show each item it closes. Approve, Deny and Complete would post the digest
-that was shown and answer 409 with the note as it is now. It would also place holds and raise
-recalls from a form, and release or resolve what is open; for that it needs a list of open holds and
-recalls, which no relay operation gives yet.
+**The page** lists the inbox's notes under the waiting action requests, with their buttons on the
+closed card: Approve or Deny, and Complete for a completion request, which shows each item it
+closes. It posts the digest that was shown, and a note that changed is refused with 409. It places
+and releases holds, and raises and ends recalls; for the list of what is open the relay got one more
+read, `records-open`. A broker without a records lane leaves the page as it was. The phone app does
+not list notes yet, although its count of what waits includes them.
 
 Where the build differs from the decisions:
 
@@ -538,8 +538,8 @@ Where the build differs from the decisions:
   manifest with a lane of kind `records`. Without one it prints how many actions would need the
   mark. The owner's decision of 2026-11-08 therefore takes effect with a lab's switch, not with an
   update of the package.
-- With the lifecycle on, any hold refuses an action that is not exempt, a `read` one too. The
-  exempt actions pass the whole records check, so a person's hold on one has no effect; the relay
+- With the lifecycle on, any hold refuses an action that is not exempt, a `read` one too; the
+  three records reads are exempt. The exempt actions pass the whole records check, so a person's hold on one has no effect; the relay
   refuses to file it.
 - An active recall refuses nothing at the action gate. Diverting callers is step 7; refusing every
   action would also refuse the fix.
@@ -568,11 +568,42 @@ Where the build differs from the decisions:
 - A hold that could stop nothing is not filed (`records-hold-spent`): one that ends in the past,
   one on a record that has ended (denied, completed, released, resolved, closed or expired), one
   on a request that is no longer pending.
+- `records-open` is audited, when refused, as `records-pending` with `read: records-open`, so the
+  audit schema did not change.
+- A recall or hold above the approver's ceiling is listed without its name, which holds its title.
+- A note is kept with a denial only, so the page refuses an approval that carries a note.
 - A relay does not approve a register or strategy transition: its own decider reads the inbox.
 - Of the agent-facing packages only the broker service imports the decider:
   `broker/records_relay.py` (not `service.py`, which is at its size limit) and `records_state.py`
   for the recovery at start.
+- A finding filed in a run carries `run_id` (optional in `note` 1.5, the broker's to write).
+- The broker refuses a run's second finding only when the run token verifies. The free-form `finding.write` lane is not gated.
+- `recall.ack` takes `recall` and `body` only; `recall.status` is a built-in handler, and a caller that is not addressed reads
+  every addressed part, for the controller.
+- The page of an escalation has the Approvals page as its link: no hub page shows a finding. It carries the note's name, which
+  is made of the slug (the title, unless the agent gave one), at every ceiling, as decision 8 says. A notifier with no known
+  ceiling gets no text. A page not yet sent is marked in the state folder, and what waits for one actor goes as one page.
+- A sandbox's Code Mode calls get `recall` in the answer; the Code Mode stubs do not show it to the program.
+- G-15 matches a finding by `run_id`, else by the caller and the run's start and end, one finding to one run, and judges runs
+  finished an hour to seven days ago. A run without a run token files as often as it likes; the check's line counts the findings
+  that name no run. G-14 to G-16 with nothing to judge are "could not measure".
 - The MCP tools and the Code Mode stubs take `related` only where an action needs a record.
+- The records tools are registered only where the manifest has a records lane. The three reads
+  are actions with a new handler, `builtin/records`, and a grant of one declares `tlp_ceiling`
+  (manifest 1.15): the broker had no ceiling for an agent. A note above it gives its label only.
+- `task.update`, `task.close`, `hold.release` and `deconfliction.close` are manifest actions of
+  their own over the lanes that `task.file`, `hold.place` and `deconfliction.register` write.
+- Each action over a records lane writes only its own part (`RECORDS_WRITES`).
+- The tasking of a blind entry is a `task` only, a grader's or one a person approved (not any
+  approved note, as decision 9 reads), assigned to the caller, with the entry's targets in its
+  `targets`.
+- A records list leaves out what is above the ceiling and counts it; a match never compares it.
+- Decision 7's "the manifest's mapped profiles" is read as the profiles the manifest's `callers`
+  map a user to; with `dev_identity`, where the command line acts as any granted profile, those
+  of `grants` too. A person is no assignee.
+- Only a grant with `recall_sees_all: true` (the controller's) reads every addressed profile's
+  part, in `recall.status` and in the recall and ack records; an addressed caller reads its own
+  (and every recall's title and name), any other sees no recall and `recall.status` refuses it.
 
 ## Alternatives
 

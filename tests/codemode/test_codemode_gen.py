@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,15 @@ import yaml
 from homelabnext import cli
 from homelabnext.codemode import CodemodeError, build_models, render, render_files
 from homelabnext.codemode.cli import main
-from homelabnext.codemode.render import GENERATOR, check, py_type, ts_type, write
+from homelabnext.codemode.render import (
+    GENERATOR,
+    LINE_LENGTH,
+    _py_signature,
+    check,
+    py_type,
+    ts_type,
+    write,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "examples" / "broker"
@@ -463,3 +472,33 @@ def test_calls_are_synchronous_in_both_languages():
         "ServiceRestartResult;" in files["triage/types.d.ts"]
     )
     assert "the run pauses until it is decided" in files["triage/types.d.ts"]
+
+
+def _literal(n: int, width: int) -> str:
+    return "Literal[" + ", ".join(f'"{chr(97 + i) * width}"' for i in range(n)) + "]"
+
+
+@pytest.mark.parametrize(
+    ("arg", "returns", "count"),
+    [
+        ("zz: str", "Any", 1),
+        # def, self, *, the opened list (its entries on one line, or one a line), the end
+        (f"state: {_literal(9, 6)} = ...", "Any", 1 + 2 + 3 + 1),
+        (f"state: {_literal(14, 8)}", "Any", 1 + 2 + 16 + 1),
+        (f"state: list[{_literal(14, 8)}] = ...", "Any", 1 + 2 + 18 + 1),
+        # the arguments fit on one line, the result does not
+        ("zz: str", f"list[{_literal(14, 8)}]", 1 + 1 + 18),
+    ],
+)
+def test_a_signature_is_wrapped_as_the_formatter_wraps_it(arg, returns, count):
+    lines = _py_signature("call", ["self", "*", arg], returns)
+    assert len(lines) == count and all(len(line) <= LINE_LENGTH for line in lines)
+    text = "\n".join(["class A:", *lines[:-1], lines[-1] + " ...", ""])
+    ast.parse(text)
+    ruff = shutil.which("ruff")
+    if ruff:
+        done = subprocess.run(
+            [ruff, "format", "--isolated", f"--line-length={LINE_LENGTH}", "--stdin-filename=a.pyi", "-"],
+            input=text, capture_output=True, text=True, check=True, timeout=30,
+        )  # fmt: skip
+        assert done.stdout == text

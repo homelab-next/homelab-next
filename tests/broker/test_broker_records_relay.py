@@ -19,7 +19,7 @@ import yaml
 from conformance.protocols.broker import BrokerError
 from homelabnext.broker import records_relay as relay
 from homelabnext.broker.client import RECORDS_HTTP, BrokerClient
-from homelabnext.broker.server import PeerMap, handle_request
+from homelabnext.broker.server import BrokerServer, PeerMap, handle_request
 from homelabnext.broker.service import BrokerService, validate_manifest
 from homelabnext.records import decider as _decider
 from homelabnext.records import inbox
@@ -137,22 +137,19 @@ def test_a_person_approves_what_was_shown(tmp_path):
     submit(svc, name)
 
 
-def test_the_relay_over_the_socket_names_its_peer(tmp_path):
+def served(svc, path):
+    """``svc`` on a real socket, where this test's user is seen as the relay."""
+    srv = BrokerServer(svc, path)
+    srv.credentials = lambda _conn: (os.getpid(), UID, os.getgid())
+    srv.start()
+    return srv
+
+
+def test_the_relay_over_the_socket_names_its_peer(tmp_path, short_sock_dir):
     svc = svc_(tmp_path)
     name = file(svc, "proposal", title="Restart it")
-    peers = PeerMap(svc.manifest)
-
-    class Relay(BrokerClient):
-        def _exchange(self, op, bearer, fields):
-            body = {"v": 1, "op": op, **{k: v for k, v in fields.items() if v is not None}}
-            got = handle_request(svc, peers, UID, json.dumps(body).encode())
-            if not got["ok"]:
-                from homelabnext.broker.client import _raise
-
-                _raise(got)
-            return got
-
-    client = Relay("unused")
+    srv = served(svc, short_sock_dir / "broker.sock")
+    client = BrokerClient(srv.path)
     (entry,) = client.records_pending("sso", "operator-one", ceiling="red")
     reason = None
     try:
@@ -182,6 +179,7 @@ def test_the_relay_over_the_socket_names_its_peer(tmp_path):
     body = json.dumps({"v": 1, "op": "records-pending", "ceiling": "red"}).encode()
     got = handle_request(svc, PeerMap(svc.manifest), os.getuid() + 7, body)
     assert got["ok"] is False
+    srv.close()
 
 
 def test_the_digest_must_be_the_one_shown(tmp_path):

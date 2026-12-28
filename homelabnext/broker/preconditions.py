@@ -22,9 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from conformance.protocols.broker import Denied
+from homelabnext import tlp
 
 from .common import _Refused, log
-from .lanes import LANE_HANDLER, MAX_DEPTH, unstorable
+from .lanes import LANE_HANDLER, MAX_DEPTH, RECORDS_HANDLER, unstorable
 
 __all__ = [
     "EXEMPT_ACTIONS",
@@ -47,6 +48,9 @@ EXEMPT_ACTIONS = frozenset(
         "endpoint.kill-process",
     }
 )
+#: the built-in that reads the active recalls, and the one action it may be
+RECALL_STATUS_HANDLER = "builtin/recall-status"
+RECALL_STATUS = "recall.status"
 #: the tiers that change a live system
 CHANGING_TIERS = ("write", "execute", "privileged")
 
@@ -81,6 +85,10 @@ def exemption(action: Mapping[str, Any]) -> str:
     """Why the manifest action ``action`` passes the records preconditions, "" if it does not."""
     if action.get("handler") == LANE_HANDLER:
         return "a lane write changes no live system"
+    if action.get("handler") == RECALL_STATUS_HANDLER:
+        return "a recall must be readable whatever is held"
+    if action.get("handler") == RECORDS_HANDLER:
+        return "a records read changes nothing, and it shows the holds"
     if action.get("action") in EXEMPT_ACTIONS:
         return "a stop or containment action must work before anyone filed a note"
     return ""
@@ -114,6 +122,15 @@ def requires_problems(
         for a in manifest["actions"]
         if a.get("class") == "emulation" and not (a.get("requires") or {}).get("deconflicted")
     ]
+    for a in manifest["actions"]:
+        if a["handler"] != RECALL_STATUS_HANDLER:
+            continue
+        want = (RECALL_STATUS, "read", False)
+        if (a["action"], a["tier"], a["requires_approval"]) != want or not _lifecycle(manifest):
+            emulation.append(
+                f"action {a['action']}: {RECALL_STATUS_HANDLER} is {RECALL_STATUS}, tier read, "
+                "without approval, in a manifest with a lane of kind records"
+            )
     if not _lifecycle(manifest):
         return emulation + [
             f"action {a['action']}: requires needs a lane of kind records to check it against"
@@ -165,6 +182,12 @@ def caller_problems(manifest: Mapping[str, Any]) -> list[str]:
             out.append(f"callers: {who}: findings: none needs a reason")
         if "reason" in caller and caller.get("findings") != "none":
             out.append(f"callers: {who}: reason is for findings: none")
+    addressed = {c.get("profile") for c in manifest.get("callers", []) if c.get("recall") is True}
+    out += [
+        f"grants: {g['profile']}: recall_sees_all is not for a profile a recall addresses"
+        for g in manifest.get("grants", [])
+        if g.get("recall_sees_all") and g["profile"] in addressed
+    ]
     granted = {g["profile"] for g in manifest.get("grants", [])}
     out += [
         f"deconfliction.graders: {who} is not a granted profile"
@@ -283,9 +306,10 @@ class _PreconditionsMixin:
         return {**facts, "said": record_said(facts)}
 
     def _records_refusal(
-        self, request: Mapping[str, Any], params: Mapping[str, Any]
+        self, request: Mapping[str, Any], params: Mapping[str, Any], reader: str | None = None
     ) -> tuple[str, str] | None:
-        """(reason, message) why the records tree refuses ``request`` now, else None."""
+        """(reason, message) why the records tree refuses ``request`` now, else None.  An agent
+        ``reader`` is not told the name of a hold above its ceiling."""
         if self._records is None:
             return None
         from .records_state import StateUnavailable  # it imports this module
@@ -322,9 +346,12 @@ class _PreconditionsMixin:
                 held = record.held_by if record else folded.holds_on(related)
                 why += [w for h in held if (w := f"held by {h}") not in why]
             why = [
-                f"{w} ({folded.whose(w[8:], action=action)})" if w.startswith("held by ") else w
+                f"{self._hold_said(w[8:], reader, now)} ({folded.whose(w[8:], action=action)})"
+                if w.startswith("held by ")
+                else w
                 for w in why
             ]
+            why = list(dict.fromkeys(why))
             if why:
                 return "record-held", f"{action}: {'; '.join(why)}"
             param = requires.get("deconflicted")
@@ -339,6 +366,30 @@ class _PreconditionsMixin:
             return "records-state-unavailable", f"{action}: {exc}"
         return None
 
+    def _hold_said(self, hold: str, reader: str | None, now: Any) -> str:
+        """``held by <hold>``; its file name holds its title, so without it for an agent whose
+        lowest ``tlp_ceiling`` (none declared: the lowest there is) is under the hold's label."""
+        name = hold.rsplit("/", 1)[-1]
+        if reader is None or not name.lower().endswith(".md"):
+            return f"held by {hold}"
+        with self._records.lock:
+            if any(fm.get("requesting_agent") == reader for _, fm, _ in self._records.fronts(name)):
+                return f"held by {hold}"
+            summary = self._records.summaries([name], now=now).get(name)
+        ceiling = min(
+            (
+                tlp.parse(g["tlp_ceiling"])
+                for g in self._view().get("grants", [])
+                if g["profile"] == reader and "tlp_ceiling" in g
+            ),
+            default=tlp.Label.CLEAR,
+        )
+        # a copy that cannot be read, or no note at all, has no label: the strictest one
+        label = summary.label if summary else tlp.Label.RED
+        if tlp.allows(ceiling, label.value):
+            return f"held by {hold}"
+        return "held by a hold above your ceiling"
+
     def _check_odd(self, actor: str, odd: str, lane: bool) -> None:
         """Raise for params :func:`storable` refused, counted against the call rate."""
         if odd:
@@ -348,7 +399,7 @@ class _PreconditionsMixin:
 
     def _check_records(self, request: Mapping[str, Any], params: Mapping[str, Any]) -> None:
         """Raise :class:`_Refused` when the records tree refuses ``request``."""
-        refusal = self._records_refusal(request, params)
+        refusal = self._records_refusal(request, params, request["actor"])
         if refusal is not None:
             raise _Refused("denied", *refusal)
 
@@ -356,7 +407,8 @@ class _PreconditionsMixin:
         self, caller: str, request: Mapping[str, Any], operation: str, spec: Any, **extra: Any
     ) -> None:
         """The audited refusal of an operation on a stored request."""
-        refusal = self._records_refusal(request, request["params"])
+        reader = request["actor"] if caller == request["actor"] else None
+        refusal = self._records_refusal(request, request["params"], reader)
         if refusal is None:
             return
         reason, message = refusal

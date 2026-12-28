@@ -292,6 +292,12 @@ orchestration_broker_run_token_keys: []
 # with its telemetry role. The controller reads the running runs' spend there and cancels one past its budget.
 orchestration_run_usage_gateway_url: ""
 orchestration_run_usage_key_ref: ""
+# Incident recalls (ADR-0047 decision 12; off by default): the broker's socket on this host. The controller asks it for
+# recall.status, so the broker's manifest lists this service user's uid as a caller granted that action alone with recall_sees_all: true, and the group
+# is the one that may connect (the broker role's broker_clients_group).
+orchestration_recall_broker_socket: ""
+orchestration_recall_broker_group: hnx-broker-clients
+orchestration_recall_tick_seconds: 10
 # Explicit opt-in, LAN only, for an events forwarder or a gateway that has no TLS: the bearer token
 # or the gateway key then travels in clear. Off: the role refuses either over plain http.
 orchestration_allow_plain_http: false

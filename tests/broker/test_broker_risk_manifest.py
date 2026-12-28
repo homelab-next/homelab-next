@@ -36,7 +36,14 @@ _LANE_WRITES = {
     "proposal.file": (2, "auto", "auto", "auto"),
 }
 _RECORD_WRITES = dict.fromkeys(
-    ("task.file", "hold.place", "finding.file", "deconfliction.register", "recall.ack"),
+    (
+        *("task.file", "task.update", "task.close", "hold.place", "hold.release", "finding.file"),
+        *("deconfliction.register", "deconfliction.close", "recall.ack"),
+    ),
+    (1, "auto", "auto", "auto"),
+)
+_RECORD_READS = dict.fromkeys(
+    ("records.read", "records.list", "deconfliction.match", "recall.status"),
     (1, "auto", "auto", "auto"),
 )
 _READS = {
@@ -69,10 +76,11 @@ EXPECTED = {
         "approval.test": (1, "auto", HOLD, HOLD),
         "vault.gate": (4, "auto_notify", HOLD, HOLD),
     },
-    EXAMPLE: {**_LANE_WRITES, **_RECORD_WRITES, **_READS, **_RESTART},
+    EXAMPLE: {**_LANE_WRITES, **_RECORD_WRITES, **_RECORD_READS, **_READS, **_RESTART},
     PRODUCTION: {
         **_LANE_WRITES,
         **_RECORD_WRITES,
+        **_RECORD_READS,
         "service.status": _READS["service.status"],
         **_RESTART,
     },
@@ -237,9 +245,13 @@ def test_a_manifest_without_risk_stays_valid_and_warns_for_what_runs_something()
     problems, warnings = risk.risk_findings(manifest)
     assert problems == []
     assert sorted(w.split(":")[0] for w in warnings) == [
+        "deconfliction.match",
         "dhcp.leases",
         "dns.lookup",
         "hypervisor.guests",
+        "recall.status",
+        "records.list",
+        "records.read",
         "service.restart",
         "service.status",
     ]
@@ -251,7 +263,7 @@ def policy_with(**changes):
 
 def test_a_policy_can_require_the_declarations():
     problems, warnings = risk.risk_findings(undeclared(), policy_with(require_declarations=True))
-    assert len(problems) == 5
+    assert len(problems) == 9
     assert warnings == []
 
 
@@ -259,7 +271,7 @@ def test_an_enforcing_policy_refuses_an_undeclared_action_a_gated_caller_holds()
     policy = policy_with(mode="enforce", applies_to=["profile:reader"])
     problems, warnings = risk.risk_findings(undeclared(), policy)
     assert [p.split(":")[0] for p in problems] == ["service.status"]
-    assert len(warnings) == 4
+    assert len(warnings) == 8
     assert risk.risk_findings(undeclared(), policy_with(applies_to=["profile:reader"]))[0] == []
 
 
@@ -305,7 +317,7 @@ def test_validate_warns_on_stderr(tmp_path, capsys):
     target.write_text(yaml.safe_dump(undeclared()))
     assert main(["validate", str(target)]) == 0
     out = capsys.readouterr()
-    assert "ok (13 actions" in out.out
+    assert "ok (21 actions" in out.out
     assert "warning: service.restart: runs something and declares no risk" in out.err
 
 

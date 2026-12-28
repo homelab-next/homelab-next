@@ -1,0 +1,719 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.example.internal/homelabnext/records/note/1.6",
+  "title": "Records note frontmatter",
+  "description": "YAML frontmatter of a records note (the generalised vault note). The filename convention is <YYYY-MM-DD>-<requesting-agent>-<slug>.md (checked by tools/schema_check.py, not expressible in JSON Schema). Lanes: inbox/ (writable by agents), decided/{approved,denied,completed}/ (decision-maker only). 1.1 added, additively, type register-transition: an agent's request to change a lesson's or runbook's lifecycle status, applied only by the register decider (hnx registers decide). 1.2 added retired_on, which replaces on: an unquoted on is the YAML 1.1 boolean true, so it never arrived as a key named on (a note with a non-string key is invalid). 1.3 added, additively, type strategy-transition (a request to close or retire a strategy record: an objective, measure, requirement or RFI; applied only by hnx strategy decide) and type strategy-rfi (a request to raise an RFI from a gap: a red or not-measurable measure, or an unmet requirement). 1.4 widens, additively, every record reference (record, superseded_by, raised_by) to a record uid (a UUIDv7, ADR-0019); the numbered code a record carried before uids is still accepted and resolves through the tree's aliases.yml with a deprecation warning. 1.5 (ADR-0044) adds, additively, types hold, recall, recall-ack and deconfliction; task.kind; finding.escalate and finding.recall; an optional tlp (absent reads red) and imported block on every note. A deconfliction window (end after start, at most 90 days) and executed_by equal to requesting_agent are checked by homelabnext.records.state.note_problems, not expressible here. 1.4 took any value under a key it did not declare, so 1.5 refuses some notes 1.4 took (tlp: AMBER, imported: true, escalate: 'yes' on a finding, recall: drill-7 on a finding, another kind on a task); an import of older notes must look for them. 1.6 adds, additively, finding.run_id: the run that filed the finding, set by the broker and never by the writer.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "enum": [
+        "proposal",
+        "completion-request",
+        "finding",
+        "escalation",
+        "task",
+        "register-transition",
+        "strategy-transition",
+        "strategy-rfi",
+        "hold",
+        "recall",
+        "recall-ack",
+        "deconfliction"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "requesting_agent": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/profile_id"
+    },
+    "created": {
+      "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+    },
+    "related": {
+      "type": "array",
+      "items": {
+        "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/rel_path"
+      },
+      "uniqueItems": true
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/svc_id"
+            },
+            {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/cap_id"
+            },
+            {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/profile_id"
+            }
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 50
+        },
+        "model_role": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/mdl_id"
+        }
+      },
+      "required": [
+        "source"
+      ]
+    },
+    "tlp": {
+      "enum": [
+        "clear",
+        "green",
+        "amber",
+        "amber+strict",
+        "red"
+      ],
+      "description": "1.5 (ADR-0033). Absent reads red."
+    },
+    "imported": {
+      "type": "object",
+      "description": "1.5: set only by the importer (ADR-0044 decision 10); the identity is what the source claimed.",
+      "properties": {
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "legacy_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/sha256"
+        },
+        "identity": {
+          "const": "asserted"
+        }
+      },
+      "required": [
+        "from",
+        "legacy_id",
+        "sha256",
+        "identity"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "type",
+    "title",
+    "requesting_agent",
+    "created"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "proposal"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "risk",
+          "rollback"
+        ],
+        "properties": {
+          "risk": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "rollback": {
+            "type": "string",
+            "minLength": 1
+          },
+          "affects": {
+            "type": "array",
+            "items": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0"
+            },
+            "minItems": 1
+          },
+          "status": {
+            "enum": [
+              "proposed"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "completion-request"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "related"
+        ],
+        "properties": {
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^decided/approved/[A-Za-z0-9._-]+\\.md$"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "outcome": {
+            "enum": [
+              "implemented",
+              "already-done",
+              "superseded"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "finding"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "area",
+          "severity"
+        ],
+        "properties": {
+          "area": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+          },
+          "severity": {
+            "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/severity"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "run_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "escalate": {
+            "type": "boolean"
+          },
+          "recall": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}-[a-z][a-z0-9-]*\\.md$(?!\\n)"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "escalation"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason",
+          "to"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "description": "Role name, not a person."
+          },
+          "deadline": {
+            "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "task"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "assigned_to",
+          "done_when",
+          "expires"
+        ],
+        "properties": {
+          "assigned_to": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+          },
+          "done_when": {
+            "type": "string",
+            "minLength": 10,
+            "description": "The observable condition that defines completion."
+          },
+          "expires": {
+            "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "closed",
+              "expired"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "rfi"
+            ],
+            "default": "task"
+          }
+        }
+      },
+      "$comment": "register-transition (1.1) sits in this else branch so allOf keeps its 1.0 length (additive evolution)",
+      "else": {
+        "if": {
+          "properties": {
+            "type": {
+              "const": "register-transition"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        "then": {
+          "required": [
+            "record",
+            "from",
+            "to",
+            "reason"
+          ],
+          "properties": {
+            "record": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(LL|RB)-\\d{3,}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?!\\n)"
+                }
+              ],
+              "description": "The record's uid (1.4); a legacy numbered code still resolves, with a warning."
+            },
+            "from": {
+              "type": "string",
+              "pattern": "^[a-z]+$",
+              "description": "The status the requester saw; the decider denies the intent when it is no longer current."
+            },
+            "to": {
+              "type": "string",
+              "pattern": "^[a-z]+$"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "retired_by": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "incorporated_into": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "superseded_by": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(LL|RB)-\\d{3,}$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?!\\n)"
+                }
+              ],
+              "description": "The replacing record's uid (1.4); a legacy numbered code still resolves, with a warning."
+            },
+            "on": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/date",
+              "description": "Deprecated (1.2): not read by the decider, which refuses it; use retired_on. An unquoted on is the YAML 1.1 boolean true."
+            },
+            "retired_on": {
+              "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/date",
+              "description": "1.2: retired_on for a retirement (default: the date the intent was created)."
+            }
+          }
+        },
+        "$comment": "strategy-transition and strategy-rfi (1.3) nest in this else branch so allOf keeps its 1.0 length",
+        "else": {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "strategy-transition"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "record",
+              "from",
+              "to",
+              "reason"
+            ],
+            "properties": {
+              "record": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:SO|OO|TO|TT|MOP|MOE|CCIR|FFIR|PIR|RFI)-\\d{3,}$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?!\\n)"
+                  }
+                ],
+                "description": "The record's uid (1.4); a legacy numbered code still resolves, with a warning."
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^[a-z]+(?:-[a-z]+)*$",
+                "description": "The status the requester saw; denied when it is no longer current."
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[a-z]+(?:-[a-z]+)*$"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Why: the answer, the no-find, the expiry; it becomes the record's resolution."
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "strategy-rfi"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "required": [
+                "raised_by",
+                "question",
+                "triage"
+              ],
+              "properties": {
+                "raised_by": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:MOP|MOE|CCIR|FFIR|PIR)-\\d{3,}$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?!\\n)"
+                    }
+                  ],
+                  "description": "The uid of the measure or requirement whose gap raises the RFI (1.4); a legacy numbered code still resolves, with a warning."
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 10,
+                  "maxLength": 1000
+                },
+                "triage": {
+                  "enum": [
+                    "collection",
+                    "production"
+                  ],
+                  "description": "collection: the answer needs data we do not hold; production: we hold it and must produce the answer."
+                },
+                "ltiov": {
+                  "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/date",
+                  "description": "Last time the information is of value (default: the doctrine's rfi_default_ltiov_days after created)."
+                },
+                "tasked_to": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_.-]*:[A-Za-z0-9_.@-]+$"
+                  },
+                  "uniqueItems": true
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "type": {
+                    "const": "hold"
+                  }
+                },
+                "required": [
+                  "type"
+                ]
+              },
+              "then": {
+                "required": [
+                  "target",
+                  "reason"
+                ],
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$(?!\\n)",
+                    "description": "An approved record's file name, a broker request id or an action name."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "until": {
+                    "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+                  },
+                  "placed_by": {
+                    "type": "string",
+                    "pattern": "^human:\\S+$(?!\\n)",
+                    "description": "Set when a person placed the hold: then only a person releases it."
+                  }
+                }
+              },
+              "else": {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "recall"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "parts",
+                    "drill"
+                  ],
+                  "properties": {
+                    "parts": {
+                      "type": "object",
+                      "minProperties": 1,
+                      "propertyNames": {
+                        "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "drill": {
+                      "type": "boolean"
+                    },
+                    "exercise_id": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "else": {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "recall-ack"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "recall",
+                      "recalled_at",
+                      "part"
+                    ],
+                    "properties": {
+                      "recall": {
+                        "type": "string",
+                        "pattern": "^\\d{4}-\\d{2}-\\d{2}-[a-z][a-z0-9-]*\\.md$(?!\\n)"
+                      },
+                      "recalled_at": {
+                        "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+                      },
+                      "part": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "else": {
+                    "if": {
+                      "properties": {
+                        "type": {
+                          "const": "deconfliction"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "mode",
+                        "window_start",
+                        "window_end",
+                        "targets",
+                        "techniques",
+                        "sources",
+                        "expected_telemetry",
+                        "expected_detections",
+                        "blue_instruction",
+                        "blind",
+                        "executed_by"
+                      ],
+                      "properties": {
+                        "mode": {
+                          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/slug"
+                        },
+                        "window_start": {
+                          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+                        },
+                        "window_end": {
+                          "$ref": "https://schemas.example.internal/homelabnext/ids/common/1.0#/$defs/timestamp"
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^\\S+$(?!\\n)"
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "techniques": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^T\\d{4}(\\.\\d{3})?$(?!\\n)"
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^\\S+$(?!\\n)"
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "expected_telemetry": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "expected_detections": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "uniqueItems": true
+                        },
+                        "blue_instruction": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "blind": {
+                          "type": "boolean"
+                        },
+                        "executed_by": {
+                          "$ref": "https://schemas.example.internal/homelabnext/ids/logical-id/1.0#/$defs/profile_id"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

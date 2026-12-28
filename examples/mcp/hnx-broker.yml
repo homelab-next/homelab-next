@@ -2,7 +2,7 @@
 # MCP catalog record (schemas/platform/mcp_server.schema.json, docs/mcp-catalog.md). Fictional,
 # like every example: the package, image and hash values name nothing real.
 id: hnx-broker
-description: Named broker actions, memory, findings and proposals as the authenticated caller (hnx broker mcp, docs/broker.md);
+description: Named broker actions, memory, findings, proposals and records as the authenticated caller (hnx broker mcp, docs/broker.md);
   what the agent may do is the broker manifest's grant.
 owner: platform-team
 status: active
@@ -25,12 +25,25 @@ tools:
 - {name: broker_run, classes: [exec], approval: true}
 - {name: broker_status, classes: [read], approval: false}
 - {name: broker_submit, classes: [exec], approval: true}
+- {name: deconfliction_close, classes: [record-write], approval: false}
+- {name: deconfliction_match, classes: [read], approval: false}
+- {name: deconfliction_register, classes: [record-write], approval: false}
+- {name: finding_file, classes: [record-write], approval: false}
 - {name: finding_write, classes: [record-write], approval: false}
+- {name: hold_place, classes: [record-write], approval: false}
+- {name: hold_release, classes: [record-write], approval: false}
 - {name: memory_write, classes: [record-write], approval: false}
 - {name: proposal_file, classes: [record-write], approval: false}
+- {name: recall_ack, classes: [record-write], approval: false}
+- {name: recall_status, classes: [read], approval: false}
+- {name: records_list, classes: [read], approval: false}
+- {name: records_read, classes: [read], approval: false}
+- {name: task_close, classes: [record-write], approval: false}
+- {name: task_file, classes: [record-write], approval: false}
+- {name: task_update, classes: [record-write], approval: false}
 acts_via: broker
 author: agent:example-builder
 reviews:
-- {by: 'agent:example-checker', kind: agent, role: check, date: '2026-10-20', verdict: pass, digest: 'sha256:7b356f38f5c1'}
-- {by: 'agent:example-auditor', kind: agent, role: audit, date: '2026-10-21', verdict: pass, digest: 'sha256:7b356f38f5c1'}
-- {by: 'human:example-operator', kind: human, role: approve, date: '2026-10-21', verdict: pass, digest: 'sha256:7b356f38f5c1'}
+- {by: 'agent:example-checker', kind: agent, role: check, date: '2026-10-20', verdict: pass, digest: 'sha256:8cd11aa8c881'}
+- {by: 'agent:example-auditor', kind: agent, role: audit, date: '2026-10-21', verdict: pass, digest: 'sha256:8cd11aa8c881'}
+- {by: 'human:example-operator', kind: human, role: approve, date: '2026-10-21', verdict: pass, digest: 'sha256:8cd11aa8c881'}

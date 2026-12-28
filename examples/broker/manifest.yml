@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Example broker manifest (schemas/broker/manifest 1.14): one agent profile with three write lanes,
+# Example broker manifest (schemas/broker/manifest 1.15): one agent profile with three write lanes,
 # a read-only status action, an approval-gated restart and three read-only lookups (a service's
 # name, a DHCP server's leases, a hypervisor node's guests).  Walkthrough: docs/broker.md.
 #   hnx broker validate examples/broker/manifest.yml
@@ -72,6 +72,23 @@ actions:
      risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
   - {action: deconfliction.register, tier: write, handler: builtin/lane, lane: ledger, requires_approval: false,
      risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: task.update, tier: write, handler: builtin/lane, lane: tasks, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: task.close, tier: write, handler: builtin/lane, lane: tasks, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: hold.release, tier: write, handler: builtin/lane, lane: holds, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  - {action: deconfliction.close, tier: write, handler: builtin/lane, lane: ledger, requires_approval: false,
+     risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
+  # the reads of the records tree; each grant of one declares a tlp_ceiling
+  - {action: records.read, tier: read, handler: builtin/records, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
+  - {action: records.list, tier: read, handler: builtin/records, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
+  - {action: deconfliction.match, tier: read, handler: builtin/records, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
+  - {action: recall.status, tier: read, handler: builtin/recall-status, requires_approval: false,
+     risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
   - {action: recall.ack, tier: write, handler: builtin/lane, lane: recall-acks, requires_approval: false,
      risk: {reversibility: 1, blast_radius: 0, sensitivity: 0, reach: 0}}
   - {action: service.status, tier: read, handler: handlers/service-status.sh, requires_approval: false,
@@ -88,12 +105,21 @@ actions:
      risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
   - {action: hypervisor.guests, tier: read, handler: handlers/hypervisor-guests.sh, requires_approval: false,
      risk: {reversibility: 0, blast_radius: 0, sensitivity: 1, reach: 0}}
+  # The controller of an incident recall (ADR-0047 decision 12) is the one profile that reads every
+  # part (recall_sees_all); to switch it on (manifest.production.yml says the rest):
+  #   callers: - {user: hnx-orchestrator, profile: profile:controller}
+  #   grants:  - {profile: profile:controller, actions: [recall.status], max_tier: read, recall_sees_all: true}
 grants:
   - profile: profile:triage
     actions: [memory.write, finding.write, proposal.file, task.file, hold.place, finding.file,
-              deconfliction.register, recall.ack, service.status, service.restart,
+              deconfliction.register, recall.ack, recall.status,
+              task.update, task.close, hold.release, deconfliction.close, records.read, records.list,
+              deconfliction.match,
+              service.status, service.restart,
               dns.lookup, dhcp.leases, hypervisor.guests]
     max_tier: execute
+    # the highest label of a record it may read (ADR-0033); a local agent, so every label
+    tlp_ceiling: red
   - profile: profile:reader
     actions: [service.status]
     max_tier: read

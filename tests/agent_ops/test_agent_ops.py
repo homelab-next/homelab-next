@@ -1004,3 +1004,11 @@ def test_the_check_says_how_many_entries_were_refused_and_stays_green():
     got = complete(runs=[run(tool_calls=3, tool_calls_refused=3)], spans=spanned)
     assert got.status == "pass" and "3 tool-call entries refused (no finding)" in got.evidence
     assert "refused" not in complete(runs=[run()], spans=spanned).evidence
+
+
+def test_the_root_span_of_a_recall_run_names_the_recall():
+    path = ROOT / "schemas" / "events" / "examples" / "agent.job.finished.recall.json"
+    event = json.loads(path.read_text(encoding="utf-8"))
+    assert spans.run_span(event, "amber")["name"] == "recall:2026-01-15-person-patch-now.md"
+    del event["data"]["recall"]
+    assert spans.run_span(event, "amber")["name"] is None

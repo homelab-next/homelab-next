@@ -5,6 +5,7 @@ package api
 import (
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/homelab-next/homelab-next/orchestrator/internal/fleetstop"
 )
@@ -22,14 +23,33 @@ func refuseStopped(w http.ResponseWriter) {
 		Error: "the fleet is stopped: no job is accepted until the operator starts it"})
 }
 
-// handleHealth is open: whether the fleet is stopped, and which switch holds it.
-func handleHealth(f Fleet) http.HandlerFunc {
+// RecallHealth is the recall waker (recall.Waker).
+type RecallHealth interface {
+	Health() (known bool, lastAnswer time.Time)
+}
+
+type recallHealth struct {
+	Known      bool       `json:"known"`
+	LastAnswer *time.Time `json:"last_answer,omitempty"`
+}
+
+// handleHealth is open: whether the fleet is stopped and which switch holds it, and whether the
+// incident recalls are known (no name of one).
+func handleHealth(f Fleet, recalls RecallHealth) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		st := f.State()
+		var heard *recallHealth
+		if recalls != nil {
+			known, last := recalls.Health()
+			heard = &recallHealth{Known: known}
+			if !last.IsZero() {
+				heard.LastAnswer = &last
+			}
+		}
 		writeJSON(w, http.StatusOK, struct {
 			Status string `json:"status"`
 			fleetstop.State
-		}{"ok", st})
+			Recall *recallHealth `json:"recall,omitempty"`
+		}{"ok", f.State(), heard})
 	}
 }
 

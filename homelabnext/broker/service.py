@@ -153,7 +153,7 @@ from . import isolated as _isolated
 from . import lanes as _lanes
 from . import risk as _risk
 from .approvals import _ApprovalsMixin, check_approvals_url
-from .codemode_tokens import _CodemodeTokensMixin
+from .codemode_tokens import _CodemodeTokensMixin, codemode_runner_problems
 from .common import (
     _APPROVAL_STATES as _APPROVAL_STATES,
 )
@@ -312,6 +312,7 @@ from .fleet import START_ACTION, STOP_ACTION, STOP_HANDLER, FleetStop, _FleetMix
 from .gating import _GatingMixin
 from .paging import _PagingMixin, _takes_scope
 from .preconditions import (
+    RECALL_STATUS_HANDLER,
     _PreconditionsMixin,
     caller_problems,
     check_related,
@@ -319,7 +320,13 @@ from .preconditions import (
     requires_problems,
     storable,
 )
-from .records_relay import _RecordsRelayMixin
+from .recall import _RecallMixin
+from .records_read import (
+    READ_DOCS,
+    RECORDS_HANDLER,
+    _RecordsReadMixin,
+    read_problems,
+)
 from .records_state import (
     StateUnavailable,
     lane_overlaps,
@@ -490,32 +497,20 @@ def validate_manifest(
                 problems.append(f"{a['action']}: a lane action's handler is {_lanes.LANE_HANDLER}")
             if a["tier"] != "write":
                 problems.append(f"{a['action']}: a lane action is tier write, not {a['tier']}")
-        elif a["handler"].startswith("builtin/"):
+            kind = getattr(lanes.get(a.get("lane")), "kind", "")
+            if kind == "records" and a["action"] not in _lanes.RECORDS_WRITES:
+                problems.append(f"{a['action']}: no entry in the table of records writes")
+        elif a["handler"] == RECORDS_HANDLER:
+            problems += read_problems(manifest, a)
+        elif a["handler"].startswith("builtin/") and a["handler"] != RECALL_STATUS_HANDLER:
             problems.append(f"{a['action']}: {a['handler']} is not a built-in handler")
-        else:
+        elif a["handler"] != RECALL_STATUS_HANDLER:
             exec_actions.append(a)
     problems += check_manifest_handlers({"actions": exec_actions}, docs)
     problems += _peer_problems(manifest)
-    problems += _codemode_runner_problems(manifest)
+    problems += codemode_runner_problems(manifest)
     problems += run_problems(manifest, docs)
     return docs, problems
-
-
-def _codemode_runner_problems(manifest: Mapping[str, Any]) -> list[str]:
-    """``codemode.execute``'s runner is named exactly: the action's ``runner`` is a listed
-    runner, and with more than one listed the action names one (a run never belongs to whichever
-    runner asks first)."""
-    runners = [r["service"] for r in (manifest.get("codemode") or {}).get("runners", [])]
-    out = []
-    for a in manifest["actions"]:
-        if a.get("runner") and a["action"] != CODEMODE_EXECUTE:
-            out.append(f"{a['action']}: only {CODEMODE_EXECUTE} names a runner")
-        elif a["action"] == CODEMODE_EXECUTE:
-            if a.get("runner") and a["runner"] not in runners:
-                out.append(f"{a['action']}: runner {a['runner']} is not in codemode.runners")
-            elif not a.get("runner") and len(runners) > 1:
-                out.append(f"{a['action']}: codemode.runners lists several; name its runner")
-    return out
 
 
 def _manifest_names(manifest: Mapping[str, Any]) -> list[tuple[str, Any]]:
@@ -601,7 +596,8 @@ class BrokerService(
     _FleetMixin,
     _RunsMixin,
     _DecoysMixin,
-    _RecordsRelayMixin,
+    _RecallMixin,
+    _RecordsReadMixin,
     _PreconditionsMixin,
 ):
     """See the module doc.  One instance per process.  Any number may share ``state_dir`` for
@@ -689,6 +685,8 @@ class BrokerService(
         self.runs_retention_days = float(retention.get("runs_days", DEFAULT_RUNS_RETENTION_DAYS))
         audit_days = retention.get("audit_days", DEFAULT_AUDIT_RETENTION_DAYS)
         self.audit_retention_days = None if audit_days is None else float(audit_days)
+        #: recall.status: the digest of the last answer put on record, by caller
+        self._read_seen: dict[str, str] = {}
         self._retention_pruned = float("-inf")
         self._prune_lock = threading.Lock()  # one prune at a time, its pacing checked under it
         self._prune_thread: threading.Thread | None = None  # the background prune, once started
@@ -821,6 +819,10 @@ class BrokerService(
             return None
         if entry["handler"] == STOP_HANDLER and name == STOP_ACTION:
             return _Action(name, "fleet")
+        if entry["handler"] == RECALL_STATUS_HANDLER:
+            return _Action(name, "recall")
+        if entry["handler"] == RECORDS_HANDLER:
+            return _Action(name, "records", READ_DOCS.get(name))
         if entry.get("lane"):
             return _Action(name, "lane", self._lanes.get(entry["lane"]))
         return _Action(name, "exec", self._docs.get(name))
@@ -996,6 +998,9 @@ class BrokerService(
                 return
         if act.kind == "fleet":
             self._check_stop_args(args)
+        elif act.kind == "recall":
+            if args:
+                raise _Refused("invalid", "invalid-params", f"{act.name} takes no params")
         elif act.kind == "callable":
             problems = arg_problems(act.spec, args)
             if problems:
@@ -1004,6 +1009,7 @@ class BrokerService(
             if act.handler is None:
                 raise _Refused("denied", "handler-missing", f"{act.name}: lane not declared")
             try:
+                _lanes.check_action(act.name, act.handler, args)
                 _lanes.check_params(act.handler, caller, args, now, key=self._name_key())
             except _lanes.LaneError as exc:
                 raise _Refused(exc.outcome, exc.reason, str(exc)) from None
@@ -1218,8 +1224,12 @@ class BrokerService(
             if failed:  # raised outside the except block: no __context__ leaks the handler's error
                 raise _Refused("error", "handler-failed", f"{act.name} failed")
             return result
+        if act.kind == "records":
+            return self._read_records(act.name, request["actor"], args)
         if act.kind == "fleet":
             return self._run_stop(request)
+        if act.kind == "recall":
+            return self._recall_status(request["actor"])
         if act.kind == "lane":
             try:
                 written = self._write_lane(act.handler, request, args)
@@ -1247,20 +1257,6 @@ class BrokerService(
                         )  # fmt: skip
             return written
         return self._run_exec(act, request, args)
-
-    def _proposal_created(self, request: Mapping[str, Any], note: Mapping[str, Any], path: str):
-        data = {
-            "proposal_id": Path(path).stem,
-            "note": path,
-            "requesting_agent": request["actor"],
-            "risk": note["risk"],
-            "summary": str(note.get("title", ""))[:300],
-        }
-        if note.get("affects"):
-            data["affects"] = list(note["affects"])
-        self._emit(
-            "homelabnext.proposal.created", data, request["request_id"], key=f"proposal:{path}"
-        )
 
     def _run_exec(self, act: _Action, request: Mapping[str, Any], args: Mapping[str, Any]):
         from homelabnext.runs import run_dir
@@ -1358,6 +1354,8 @@ class BrokerService(
 
     def _run_audited(self, caller, act, request, args, operation, *, started=False) -> Any:
         extra = {"request_id": request["request_id"], "request_digest": request["digest"]}
+        if act.kind == "recall" and request["actor"] not in self._addressed():
+            return self._read_recorded_on_change(caller, act, request, args, operation, extra)
         if not started:
             # read again right before anything runs: a stop set since admission holds it
             self.refuse_if_stopped(caller, operation, act.name, request["request_id"])

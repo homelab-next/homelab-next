@@ -198,6 +198,7 @@ func checkCallerResubmit(j, parent *Job, check *ResubmitCheck) error {
 	j.SubmittedBy = parent.SubmittedBy
 	j.ProfileID = parent.ProfileID
 	j.Shadow = parent.Shadow
+	j.Routine = parent.Routine
 	return nil
 }
 

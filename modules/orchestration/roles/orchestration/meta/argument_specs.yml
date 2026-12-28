@@ -468,6 +468,18 @@ argument_specs:
         type: str
         description: 'secret: reference of the gateway''s telemetry reader key the backstop reads with (used when its URL is set).'
         default: ''
+      orchestration_recall_broker_socket:
+        type: str
+        description: 'Incident recalls: the broker''s socket on this host, an absolute path. Empty: the controller reads no recall.'
+        default: ''
+      orchestration_recall_broker_group:
+        type: str
+        description: The group that may connect to that socket; the service gets it as a supplementary group.
+        default: hnx-broker-clients
+      orchestration_recall_tick_seconds:
+        type: int
+        description: How often the recalls are read, 1 to 60.
+        default: 10
       orchestration_allow_plain_http:
         type: bool
         description: Opt in to a forwarder or gateway without TLS (the token or key then travels in clear on the LAN).

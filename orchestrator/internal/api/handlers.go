@@ -45,6 +45,9 @@ type SubmitRequest struct {
 	TaskDescription string `json:"task_description"`
 	IdempotencyKey  string `json:"idempotency_key"`
 	Shadow          bool   `json:"shadow"`
+	// Routine says a schedule or the coordinator's queue starts this run, not a request for its
+	// task: during an incident recall a recall run takes its place.
+	Routine bool `json:"routine,omitempty"`
 	// RetryOfRunID makes this the one resubmit of a failed run (store.CreateResubmit): it must
 	// be the caller's, of the same agent key, failed with a retryable class, not a retry itself
 	// and not retried already. It replays its parent's task, profile and lane, so
@@ -76,6 +79,9 @@ type SubmitError struct {
 
 // JobResponse is GET /jobs/{id}'s body.
 type JobResponse struct {
+	// Recall is the incident recall the run belongs to.
+	Recall            string     `json:"recall,omitempty"`
+	Routine           bool       `json:"routine,omitempty"`
 	RunID             string     `json:"run_id"`
 	AgentKey          string     `json:"agent_key"`
 	State             string     `json:"state"`
@@ -161,6 +167,7 @@ const maxProfileIDLen = 128
 var submitFields = map[string]bool{
 	"agent_key": true, "profile_id": true, "priority": true, "task_description": true, "idempotency_key": true,
 	"shadow": true, "retry_of_run_id": true, "reason": true, "input": true, "request_body": true,
+	"routine": true,
 }
 
 // errNotStrict is a body that is not exactly one JSON object of SubmitRequest's keys.
@@ -294,7 +301,7 @@ func handleSubmit(s *store.Store, agentKnown func(string) bool, limits store.Sub
 			RunID: newRunID(), AgentKey: req.AgentKey, ProfileID: req.ProfileID, Priority: req.Priority,
 			State: store.StateQueued, Shadow: req.Shadow, IdempotencyKey: req.IdempotencyKey,
 			CreatedAt: time.Now().UTC(), TaskDescription: req.TaskDescription,
-			SubmittedBy: CallerFrom(ctx), RetryOfRunID: req.RetryOfRunID,
+			SubmittedBy: CallerFrom(ctx), RetryOfRunID: req.RetryOfRunID, Routine: req.Routine,
 		}
 		create := func() {
 			if req.RetryOfRunID != "" {
@@ -406,6 +413,7 @@ func handleGetJob(s *store.Store) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, JobResponse{
+			Recall: j.Recall, Routine: j.Routine,
 			RunID: j.RunID, AgentKey: j.AgentKey, State: string(j.State), Priority: j.Priority, Shadow: j.Shadow,
 			TaskDescription: j.TaskDescription, CloudFallbackUsed: j.CloudFallbackUsed, LocalFailedReason: j.LocalFailedReason,
 			CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt, Attempts: j.Attempts,

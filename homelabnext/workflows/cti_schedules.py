@@ -203,6 +203,7 @@ steps:
       agent_key: {agent}
       idempotency_key: $event.id
       priority: {priority}
+      routine: true
 {shadow}      task_description: "{sid}: scheduled run, {cron} UTC, lane {lane}"
 fixtures:
   - name: {sid}-fired-queues-one-job
@@ -221,6 +222,7 @@ fixtures:
             agent_key: {agent}
             idempotency_key: evt-{rid}-1
             priority: {priority}
+            routine: true
 {shadow.replace("      ", "            ", 1) if shadow else ""}            task_description: "{sid}: scheduled run, {cron} UTC, lane {lane}"
           result: executed
   - name: another-schedule-ignored

@@ -109,6 +109,8 @@ def run_span(event: Mapping[str, Any], tlp: str) -> dict[str, Any] | None:
         parent_trace_id=data.get("parent_trace_id"),
         span_id=_derived("run", trace),
         kind="run",
+        # a run of an incident recall says so on its root span (ADR-0047 decision 12)
+        name=f"recall:{data['recall']}" if data.get("recall") else None,
         component=event["source"],
         profile=data["profile"],
         run_id=data["run_id"],

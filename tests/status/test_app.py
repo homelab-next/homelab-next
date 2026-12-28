@@ -96,6 +96,7 @@ class Rig:
             self.broker, SETTINGS, front_door(tmp_path), clock=clock, key=KEY
         )
         self.lab.site.waiting = self.approvals.waiting
+        self.lab.site.apart = self.approvals.waiting_apart
         self.briefs = tmp_path / "briefs"
         self.brief = BriefSite(self.briefs, clock=clock)
         self.registers_dir = tmp_path / "registers"
@@ -930,3 +931,13 @@ def test_the_cli_builds_the_app_only_for_a_hub_with_the_signed_in_home_page(tmp_
     site = cli._app_site(lab.site, None, None, {"app": {"name": "Orchard hub"}})
     assert isinstance(site, AppSite) and site.hud is lab.site
     assert site.names.name == "Orchard hub" and site.features == ()
+
+
+def test_the_notes_that_wait_are_said_beside_the_requests(rig):
+    hub = rig()
+    pending = hub.broker.pending
+    hub.broker.waiting_counts = lambda: (pending(), 3)
+    home, listed = hub.get(HOME), hub.get(REQUESTS)
+    assert home["requests"] == listed["waiting"] == 1
+    assert home["notes"] == listed["notes"] == 3
+    assert home["notes_said"] == listed["notes_said"] == "1 request, 3 notes on the website"

@@ -22,6 +22,8 @@ CONTROLLER_EXAMPLE = "agent.job.finished.controller.json"
 DOTTED_EXAMPLE = "agent.job.finished.dotted-backend.json"
 #: a run with its trace and its parent's (1.3)
 TRACED_EXAMPLE = "agent.job.finished.traced.json"
+#: a run of an incident recall (1.4)
+RECALL_EXAMPLE = "agent.job.finished.recall.json"
 #: well after every example job finished (the last at 03:00)
 T0 = parse_iso("2026-01-01T06:00:00Z")
 #: a neutral turn record with every value unknown (``BLANK | {...}`` fills a test's turn)
@@ -113,11 +115,11 @@ def turn_source(gw: FakeUsage, **kw):
 def examples() -> list[dict]:
     """The four triage ``agent.job.finished`` examples (completed, failed, no usage, shadow), in
     file order; ``controller`` (the controller's own test event), ``dotted-backend`` and
-    ``traced`` are checked on their own."""
+    ``traced`` are checked on their own, and ``recall`` by the agent-ops tests."""
     return [
         json.loads(p.read_text(encoding="utf-8"))
         for p in sorted(EXAMPLES.glob("agent.job.finished.*.json"))
-        if p.name not in (CONTROLLER_EXAMPLE, DOTTED_EXAMPLE, TRACED_EXAMPLE)
+        if p.name not in (CONTROLLER_EXAMPLE, DOTTED_EXAMPLE, TRACED_EXAMPLE, RECALL_EXAMPLE)
     ]
 
 

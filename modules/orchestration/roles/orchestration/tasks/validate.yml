@@ -271,6 +271,20 @@
   when: orchestration_run_usage_gateway_url != '' or orchestration_run_usage_key_ref != ''
   tags: [readiness, health, backup, restore, export, upgrade]
 
+- name: The recall setting is a socket's clean path, a group and a tick of 1 to 60 seconds
+  ansible.builtin.assert:
+    that:
+      - orchestration_recall_broker_socket is match('^(/[A-Za-z0-9._-]+)+\Z')
+      - orchestration_recall_broker_socket is not search('/\.\.?(/|$)')
+      - orchestration_recall_broker_group is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - orchestration_recall_tick_seconds | int >= 1
+      - orchestration_recall_tick_seconds | int <= 60
+    fail_msg: >-
+      orchestration: orchestration_recall_broker_socket is empty (no recalls are read) or the broker's socket as a clean absolute
+      path, orchestration_recall_broker_group its clients' group and orchestration_recall_tick_seconds 1 to 60
+  when: orchestration_recall_broker_socket != ''
+  tags: [readiness, health, backup, restore, export, upgrade]
+
 - name: Refuse a forwarder or a gateway that is plain http without the opt-in, and an address as a host
   ansible.builtin.assert:
     that:

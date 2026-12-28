@@ -135,6 +135,7 @@ from typing import Any
 from conformance.protocols.broker import BrokerError, Denied, InvalidArguments
 
 from . import approval_note_max
+from .records_relay import AUDITED_AS as _RECORDS_AUDITED_AS
 from .records_relay import RECORDS_RELAY_OPS
 from .service import TRANSPORT_PEER, BrokerService, ManifestError
 from .tokens import BEARER_PREFIX as _TOKEN_PREFIX
@@ -271,7 +272,12 @@ _AUDIT_OPS = frozenset(
     }
 )
 #: a transport refusal of a token op is audited as the operation it carries
-_AUDITED_AS = {"token-call": "call", "token-submit": "submit", "token-run": "run"}
+_AUDITED_AS = {
+    "token-call": "call",
+    "token-submit": "submit",
+    "token-run": "run",
+    **_RECORDS_AUDITED_AS,
+}
 _MAX_NAME = 64
 
 log = logging.getLogger("homelabnext.broker.server")
@@ -569,6 +575,17 @@ def _refuse_stopped(
     return None  # started between the two reads
 
 
+def _name_recall(
+    svc: BrokerService, who: Identity | None, bearer: str | None, response: dict[str, Any]
+) -> None:
+    """While a recall is active, every answer to an addressed agent names it."""
+    if who is None or who.role not in ("caller", "sandbox"):
+        return
+    actor = str(who.profile) if who.role == "caller" else svc.token_actor(bearer)
+    if name := svc.recall_for(actor):
+        response["recall"] = name
+
+
 def handle_request(
     svc: BrokerService,
     peers: PeerMap,
@@ -594,6 +611,7 @@ def handle_request(
         # before anything else is checked or counted: an agent's request while stopped
         stopped = _refuse_stopped(svc, who, uid, raw, bearer)
         if stopped is not None:
+            _name_recall(svc, who, bearer, stopped)
             return stopped
         # relays (a person's decisions) and the Code Mode runner (it acts for every agent: one
         # program's refusals must not lock the others out) are exempt
@@ -605,9 +623,14 @@ def handle_request(
             over, first = limited.check(key)
             if over:
                 message = "too many refused requests from this peer; try again later"
-                if first:  # coalesced: one audit record per peer and window
-                    return _refuse(svc, who, uid, None, "denied", RATE_LIMITED, message)
-                return _error(RATE_LIMITED, message)
+                response = (
+                    # coalesced: one audit record per peer and window
+                    _refuse(svc, who, uid, None, "denied", RATE_LIMITED, message)
+                    if first
+                    else _error(RATE_LIMITED, message)
+                )
+                _name_recall(svc, who, bearer, response)
+                return response
         if who is None:
             response = _refuse(
                 svc, None, uid, None, "denied", "unknown-caller", "this peer is not a broker caller"
@@ -618,6 +641,7 @@ def handle_request(
         # (and is another program's business on a shared pool uid): only refusals before
         # admission, an unknown token above all, count against the peer
         admitted = bool(response.pop("_admitted", False))
+        _name_recall(svc, who, bearer, response)
         # every refusal counts, whatever its class: not-pending is a plain BrokerError, and an
         # agent looping run on a finished request must not write one audit record per try
         if (
@@ -777,7 +801,10 @@ def _rid(body: Mapping[str, Any]) -> str:
 def _caller_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any]) -> Any:
     caller = str(who.profile)
     if op == "actions":
-        return {"caller": caller, "actions": svc.actions_for(caller)}
+        answer = {"caller": caller, "actions": svc.actions_for(caller)}
+        if svc._records is not None:  # the MCP front then registers the records tools
+            answer["records"] = True
+        return answer
     if op == "pending-for-me":
         return {"requests": svc.pending_for(caller)}
     if op == "approvals-waiting":
@@ -869,7 +896,9 @@ def _relay_op(svc: BrokerService, who: Identity, op: str, body: Mapping[str, Any
     if op == "fleet-start":
         return svc.fleet_start(_approver(who, body))
     if op == "pending":
-        return {"requests": svc.pending()}
+        # the notes' number goes with the requests, for one count of what waits for a person
+        notes = svc.notes_waiting()
+        return {"requests": svc.pending()} | ({} if notes is None else {"notes": notes})
     if op == "audit":
         match = {}
         for k in ("action", "caller", "outcome", "operation", "request_id"):

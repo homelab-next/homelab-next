@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# The checks of the broker's records tree as a module (README.md beside this file; ADR-0044, checklist
+# G-14 to G-16): contribution only. It has no guest, no service, no data and no role: its criteria read
+# the broker's own files where the site runs them. Off until a site selects it.
+manifest_version: "1.0"
+id: records-checks
+kind: feature
+title: Records checks
+description: Contributes the criteria that say records decisions came through a relay from a person,
+  every finished run filed a finding, and no records directory is nearly full.
+owner: platform-team
+author: agent:claude
+status: draft
+state: git
+version: 0.1.0
+origin: {kind: in-tree}
+requires: {}
+egress: none
+contributes:
+  invariants:
+    - file: criteria/criteria.yml
+  docs:
+    - file: README.md

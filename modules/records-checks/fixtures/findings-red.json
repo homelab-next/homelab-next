@@ -1,0 +1,42 @@
+{
+  "manifest": {
+    "lanes": [
+      {
+        "name": "records-findings",
+        "kind": "records",
+        "root": "records",
+        "dir": "findings",
+        "note_types": [
+          "finding"
+        ],
+        "max_bytes": 65536
+      }
+    ],
+    "approvers": [
+      {
+        "issuer": "sso",
+        "subject": "operator-one"
+      }
+    ],
+    "callers": [
+      {
+        "uid": 1001,
+        "profile": "profile:triage"
+      }
+    ]
+  },
+  "now": "2026-01-16T10:00:00Z",
+  "files": {
+    "records/.served": "",
+    "records/inbox/.keep": ""
+  },
+  "jobs": [
+    {
+      "run_id": "run-1",
+      "agent_key": "triage",
+      "started_at": "2026-01-15T09:00:00Z",
+      "finished_at": "2026-01-15T09:10:00Z",
+      "created_at": "2026-01-15T09:00:00Z"
+    }
+  ]
+}

@@ -749,6 +749,26 @@ rows:
     adr:
       - '0047'
     revisit: '2027-12-20'
+  - id: recall-wake
+    paths:
+      - orchestrator/internal/recall
+    does: Reads the active recalls from the broker and submits the runs that wake the addressed agents.
+    owner: '@PeteSampras'
+    why: Which runs the controller starts for a recall, and how often, is its own contract with the broker.
+    alternative:
+      name: none-known
+      looked_at: ADR-0047 decision 12, which names the broker's record and the controller and no product
+    entrypoints:
+      - orchestrator/internal/recall/broker.go:parse
+    fuzz:
+      - target: orchestrator/internal/recall:FuzzParse
+        covers:
+          - orchestrator/internal/recall/broker.go:parse
+    vectors: []
+    waived: []
+    adr:
+      - '0047'
+    revisit: '2027-12-20'
   - id: go-test-helpers
     paths:
       - orchestrator/internal/errtext

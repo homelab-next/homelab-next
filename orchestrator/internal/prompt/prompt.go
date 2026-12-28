@@ -58,6 +58,8 @@ type Input struct {
 	// FullRunbooks is how many of the best matched runbooks render in full, as numbered steps
 	// with their verify lines; the others keep title and summary. 0 = none.
 	FullRunbooks int
+	// Recall, when set, adds the recall's record to the prompt as fenced data.
+	Recall *Recall
 	// ReferenceFactsFile is the reference facts file (lessons.LoadFacts), read for each prompt: the
 	// facts that share a system with Systems, one for each system first and then the best matches to
 	// the task, follow the register block, at most MaxFacts of them in at most MaxFactChars
@@ -153,6 +155,9 @@ func Build(ctx context.Context, in Input) (string, Meta, error) {
 			timeout = time.Duration(pc.FactsTimeoutS) * time.Second
 		}
 		add(Facts(ctx, pc.FactsCommand, pc.FactsPreamble, timeout))
+	}
+	if in.Recall != nil {
+		add(recallBlock(*in.Recall))
 	}
 	if pc.OwnState || p.InjectOwnState {
 		add(OwnState(pc.ResolvedStateFile(), pc.Label(), p.AgentKey))

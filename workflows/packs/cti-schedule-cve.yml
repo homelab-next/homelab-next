@@ -22,6 +22,7 @@ steps:
       agent_key: cti-cve
       idempotency_key: $event.id
       priority: 60
+      routine: true
       task_description: "cti-cve: scheduled run, 30 9 * * * UTC, lane real"
 fixtures:
   - name: cti-cve-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-cve
             idempotency_key: evt-c04-1
             priority: 60
+            routine: true
             task_description: "cti-cve: scheduled run, 30 9 * * * UTC, lane real"
           result: executed
   - name: another-schedule-ignored

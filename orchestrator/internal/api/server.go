@@ -59,6 +59,8 @@ type Config struct {
 	// Fleet is the fleet stop (ADR-0047 decision 11): /health, /admin/fleet and its stop and start
 	// routes, and the refusal of every submit while stopped. nil: no fleet stop.
 	Fleet Fleet
+	// Recall says in /health whether the incident recalls are known; nil: none are read.
+	Recall RecallHealth
 	// CancelRun stops a cancelled job's live session (the scheduler's CancelRun); nil: a cancel
 	// only moves the row.
 	CancelRun func(runID string) bool
@@ -181,7 +183,7 @@ func newMux(cfg Config) *http.ServeMux {
 	handle("POST /jobs", handleSubmit(s, cfg.AgentKnown, limits, cfg.Fleet))
 	if cfg.Fleet != nil {
 		authOff := cfg.Auth == nil
-		handle("GET /health", handleHealth(cfg.Fleet))
+		handle("GET /health", handleHealth(cfg.Fleet, cfg.Recall))
 		handle("GET /admin/fleet", handleFleetStatus(cfg.Fleet))
 		handle("POST /admin/fleet/stop", handleFleetStop(cfg.Fleet, authOff))
 		handle("POST /admin/fleet/start", handleFleetStart(cfg.Fleet, authOff))

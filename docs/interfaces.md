@@ -526,7 +526,7 @@ change until its ADR is accepted):
 | `broker/auto_decide` | 1.0 | `schemas/broker/auto_decide.schema.json` | draft |
 | `broker/decision` | 1.2 | `schemas/broker/decision.schema.json` | stable |
 | `broker/handler` | 1.3 | `schemas/broker/handler.schema.json` | stable |
-| `broker/manifest` | 1.14 | `schemas/broker/manifest.schema.json` | stable |
+| `broker/manifest` | 1.15 | `schemas/broker/manifest.schema.json` | stable |
 | `broker/request` | 1.3 | `schemas/broker/request.schema.json` | stable |
 | `broker/risk_policy` | 1.0 | `schemas/broker/risk_policy.schema.json` | draft |
 | `codemode/execution_request` | 1.0 | `schemas/codemode/execution_request.schema.json` | draft |
@@ -541,7 +541,7 @@ change until its ADR is accepted):
 | `events/agent.honeytoken.seen` | 1.1 | `schemas/events/agent.honeytoken.seen.schema.json` | stable |
 | `events/agent.job.accepted` | 1.0 | `schemas/events/agent.job.accepted.schema.json` | stable |
 | `events/agent.job.failed` | 1.5 | `schemas/events/agent.job.failed.schema.json` | stable |
-| `events/agent.job.finished` | 1.3 | `schemas/events/agent.job.finished.schema.json` | stable |
+| `events/agent.job.finished` | 1.4 | `schemas/events/agent.job.finished.schema.json` | stable |
 | `events/agent.job.rejected` | 1.0 | `schemas/events/agent.job.rejected.schema.json` | stable |
 | `events/agent.job.started` | 1.0 | `schemas/events/agent.job.started.schema.json` | stable |
 | `events/agent.memory.consolidated` | 1.0 | `schemas/events/agent.memory.consolidated.schema.json` | draft |
@@ -601,7 +601,7 @@ change until its ADR is accepted):
 | `platform/slot` | 1.0 | `schemas/platform/slot.schema.json` | draft |
 | `platform/swap_record` | 1.2 | `schemas/platform/swap_record.schema.json` | stable |
 | `records/cti-research-match` | 1.0 | `schemas/records/cti_research_match.schema.json` | stable |
-| `records/note` | 1.5 | `schemas/records/note.schema.json` | stable |
+| `records/note` | 1.6 | `schemas/records/note.schema.json` | stable |
 | `records/record_event` | 1.0 | `schemas/records/record_event.schema.json` | stable |
 | `registers/adr_index` | 1.0 | `schemas/registers/adr_index.schema.json` | draft |
 | `registers/agent_roster` | 1.0 | `schemas/registers/agent_roster.schema.json` | draft |
@@ -633,7 +633,7 @@ change until its ADR is accepted):
 | `status/fleet_record` | 1.0 | `schemas/status/fleet_record.schema.json` | draft |
 | `status/last_run` | 1.0 | `schemas/status/last_run.schema.json` | stable |
 | `status/observation` | 1.0 | `schemas/status/observation.schema.json` | stable |
-| `status/orchestration_export` | 1.3 | `schemas/status/orchestration_export.schema.json` | stable |
+| `status/orchestration_export` | 1.4 | `schemas/status/orchestration_export.schema.json` | stable |
 | `status/roster` | 1.0 | `schemas/status/roster.schema.json` | stable |
 | `status/views` | 1.29 | `schemas/status/views.schema.json` | stable |
 | `strategy/doctrine` | 1.1 | `schemas/strategy/doctrine.schema.json` | stable |

@@ -14,6 +14,8 @@
     "website",
     "requests",
     "requests_said",
+    "notes",
+    "notes_said",
     "requests_last_read",
     "sections",
     "lanes",
@@ -93,6 +95,22 @@
         "null"
       ],
       "minLength": 1
+    },
+    "notes": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Notes that wait for a decision, not in requests; null: not measured."
+    },
+    "notes_said": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The line about the notes, which are decided on the website; null: no note waits, or not measured."
     },
     "requests_last_read": {
       "type": [
@@ -581,6 +599,12 @@
         "type": "null"
       },
       "requests_said": {
+        "type": "null"
+      },
+      "notes": {
+        "type": "null"
+      },
+      "notes_said": {
         "type": "null"
       },
       "sections": {

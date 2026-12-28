@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What a person does with the records through an approval relay (ADR-0044 decisions 2, 5, 6 and
-9): read the inbox, approve, deny or complete a note, place or release a hold, raise or resolve a
-recall.
+9): read the inbox, approve, deny or complete a note, read what is held and called, place or release
+a hold, raise or resolve a recall.
 
 A part of the broker service, and the one place in it that runs the decider.  Every operation
 takes ``approver`` (``issuer:subject``, as the relay authenticated the person).  An agent is
@@ -41,7 +41,7 @@ from homelabnext.records.notes import (
 from . import _profile_name, approver_kind, approver_refusal, normalize_identity
 from . import lanes as _lanes
 from .common import TRANSPORT_PEER, _reasoned, _reasoned_invalid, _stamp, log
-from .preconditions import exemption, printable
+from .preconditions import EXEMPT_ACTIONS, exemption, printable
 from .records_state import StateUnavailable, _RecordsMixin
 
 if TYPE_CHECKING:  # loaded only for a relay operation: importing the broker does not load it
@@ -55,11 +55,17 @@ APPROVED, _, COMPLETED = DECIDED_LANES
 RECORDS_RELAY_OPS: dict[str, frozenset[str]] = {
     "records-pending": frozenset({"ceiling", "name"}),
     "records-decide": frozenset({"ceiling", "name", "decision", "sha256", "note"}),
+    "records-open": frozenset({"ceiling"}),
     "hold-place": frozenset({"target", "title", "reason", "until"}),
     "hold-release": frozenset({"name", "note"}),
     "recall-raise": frozenset({"title", "parts", "drill", "exercise_id", "body"}),
     "recall-resolve": frozenset({"name", "note"}),
 }
+#: the reads: answered ones are not audited
+_READS = frozenset({"records-pending", "records-open"})
+#: the audit schema has no operation of its own for ``records-open``: a refusal is recorded as a
+#: read of the records, which says which read
+AUDITED_AS = {"records-open": "records-pending"}
 #: note types whose approval is applied by another decider, which reads the inbox
 DECIDED_ELSEWHERE = frozenset({"register-transition", "strategy-transition", "strategy-rfi"})
 #: who files a note a person writes through a relay: a note names a profile, ``placed_by`` the person
@@ -111,6 +117,11 @@ def _not_utf8(value: Any) -> bool:
     return isinstance(value, (list, tuple)) and any(map(_not_utf8, value))
 
 
+def _plain_time(value: Any) -> str:
+    """A note's time (YAML reads it as a date) as the text a page shows."""
+    return value if isinstance(value, str) else _stamp(value) if value else ""
+
+
 def _ceiling(fields: Mapping[str, Any]) -> tlp.Label:
     try:
         return tlp.parse(fields.get("ceiling"))
@@ -159,6 +170,7 @@ class _RecordsRelayMixin(_RecordsMixin):
         audited."""
         work: dict[str, Callable] = {
             "records-pending": self._records_pending,
+            "records-open": self._records_open,
             "records-decide": self._records_decide,
             "hold-place": self._hold_place,
             "hold-release": self._hold_release,
@@ -170,6 +182,9 @@ class _RecordsRelayMixin(_RecordsMixin):
             for k in ("name", "decision", "target", "sha256")
             if isinstance(fields.get(k), str) and len(fields[k]) <= 300
         }
+        kept = AUDITED_AS.get(op, op)
+        if kept != op:
+            said["read"] = op
         try:
             if _not_utf8((op, approver, fields)):
                 raise _invalid("every text is valid UTF-8")
@@ -181,23 +196,25 @@ class _RecordsRelayMixin(_RecordsMixin):
             with self._records.lock:
                 result = work[op](approver, fields)
         except Denied as exc:
-            self._audit(printable(approver), "", op, "denied", reason=exc.reason, args=said)
+            self._audit(printable(approver), "", kept, "denied", reason=exc.reason, args=said)
             raise
         except BrokerError as exc:
             reason = getattr(exc, "reason", "request-invalid")
-            self._audit(printable(approver), "", printable(op), "invalid", reason=reason, args=said)
+            self._audit(
+                printable(approver), "", printable(kept), "invalid", reason=reason, args=said
+            )
             raise
         except (StateUnavailable, OSError) as exc:
             reason = "records-write-failed"
             if isinstance(exc, StateUnavailable):
                 reason = "records-state-unavailable"
-            self._audit(approver, "", op, "invalid", reason=reason, args=said)
+            self._audit(approver, "", kept, "invalid", reason=reason, args=said)
             log.error("records: %s by %s failed: %s", op, approver, exc)
             raise _reasoned(f"{op}: {reason}; see the broker's log", reason) from None
         except Exception:  # whatever it is, it leaves a record before it goes up
-            self._audit(approver, "", op, "error", reason="internal-error", args=said)
+            self._audit(approver, "", kept, "error", reason="internal-error", args=said)
             raise
-        if op != "records-pending":
+        if op not in _READS:
             said |= {"name": result["name"]} if "name" in result else {}
             self._audit(approver, "", op, "ok", args=said)
         return result
@@ -222,34 +239,61 @@ class _RecordsRelayMixin(_RecordsMixin):
 
     # ---------------------------------------------------------------- reading
     def _records_pending(self, approver: str, fields: Mapping[str, Any]) -> dict[str, Any]:
-        ceiling, whole = _ceiling(fields), fields.get("name") is not None
+        ceiling, named = _ceiling(fields), fields.get("name") is not None
         inbox_dir = self._records.path / AGENT_LANE
-        if whole:
+        if named:
             names = [_note_name(fields)]
             if not os.path.lexists(inbox_dir / names[0]):
                 raise _reasoned(f"there is no {names[0]} in the inbox", "record-not-found")
         else:
-            names = sorted(p.name for p in inbox_dir.glob("*.md") if not p.name.startswith("."))
+            names = self._inbox_names()
         from homelabnext.records.decider import Decider
 
         with Decider(self._records.path, decided_by=approver) as d:
-            notes = [self._shown(d, AGENT_LANE, n, ceiling, whole) for n in names]
+            notes = [self._shown(d, AGENT_LANE, n, ceiling, named, named) for n in names]
             for entry, name in zip(notes, names, strict=True):
                 if entry.get("type") == "completion-request":
-                    named = d.read(AGENT_LANE, name).frontmatter.get("related", [])
-                    entry["related"] = [self._related(d, str(r), ceiling, whole) for r in named]
+                    listed = d.read(AGENT_LANE, name).frontmatter.get("related", [])
+                    entry["related"] = [self._related(d, str(r), ceiling, named) for r in listed]
         return {"notes": notes}
+
+    def _inbox_names(self) -> list[str]:
+        """The notes that wait for a decision."""
+        inbox_dir = self._records.path / AGENT_LANE
+        return sorted(p.name for p in inbox_dir.glob("*.md") if not p.name.startswith("."))
+
+    def notes_waiting(self) -> int | None:
+        """How many notes wait for a decision, for the relay's count beside the waiting requests;
+        None without a ``records`` lane.  A number only: no person, name or text."""
+        if self._records is None:
+            return None
+        return len(self._inbox_names())
 
     def _related(self, d: Decider, entry: str, ceiling, whole: bool) -> dict[str, Any]:
         name = entry.rsplit("/", 1)[-1]
         lane = APPROVED if os.path.lexists(self._records.path / APPROVED / name) else COMPLETED
-        shown = self._shown(d, lane, name, ceiling, False)
+        shown = self._shown(d, lane, name, ceiling, False, False)
         if shown.get("hidden"):
             return shown  # its path is its name, and its name is its title
-        return {"related": entry, **self._shown(d, lane, name, ceiling, whole)}
+        out = {"related": entry, **self._shown(d, lane, name, ceiling, False, whole)}
+        if lane == APPROVED:
+            out |= self._approved_at(name)
+        return out
 
-    def _shown(self, d: Decider, lane: str, name: str, ceiling, whole: bool) -> dict[str, Any]:
-        """One note as ``ceiling`` may see it; its text only when asked for by name."""
+    def _approved_at(self, name: str) -> dict[str, str]:
+        """When the approved note ``name`` was approved, as its decision sidecar says."""
+        sidecar = self._records.path / APPROVED / f"{name}.decision.json"
+        try:
+            at = json.loads(sidecar.read_text(encoding="utf-8"))["decided_at"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+        return {"approved_at": str(at)}
+
+    def _shown(
+        self, d: Decider, lane: str, name: str, ceiling, named: bool, whole: bool
+    ) -> dict[str, Any]:
+        """One note as ``ceiling`` may see it; ``named``: the viewer asked for it by name;
+        ``whole``: with its front matter and text."""
         try:
             note = d.read(lane, name)
         except (NoteError, OSError) as exc:
@@ -258,7 +302,7 @@ class _RecordsRelayMixin(_RecordsMixin):
             # its label cannot be read either, so it is red
             if tlp.allows(ceiling, tlp.read(None).value):
                 return {"name": name, **problem}
-            return {**({"name": name} if whole else {}), **problem, "hidden": True}
+            return {**({"name": name} if named else {}), **problem, "hidden": True}
         front = note.frontmatter
         label = tlp.read(front.get("tlp"))
         out = {
@@ -270,7 +314,7 @@ class _RecordsRelayMixin(_RecordsMixin):
         if not tlp.allows(ceiling, label.value):
             out["date"] = str(front.get("created", ""))[:10]
             # a name asked for is the viewer's own words; no other name is given
-            return {**({"name": name} if whole else {}), **out, "hidden": True}
+            return {**({"name": name} if named else {}), **out, "hidden": True}
         out = {"name": name, **out}
         out["title"] = str(front.get("title", ""))
         if whole:
@@ -284,6 +328,110 @@ class _RecordsRelayMixin(_RecordsMixin):
             out["frontmatter"] = shown
             out["body"] = note.body
         return out
+
+    # ---------------------------------------------------------------- what is held and called
+    def _records_open(self, approver: str, fields: Mapping[str, Any]) -> dict[str, Any]:
+        """The open holds and the active recalls as ``ceiling`` may see them, the addressed
+        profiles, and what a new hold may name (``holdable``)."""
+        self._judge_person(approver, ("",))
+        ceiling, records, now = _ceiling(fields), self._records, self._now()
+        root = records.path / APPROVED
+        approved = sorted(p.name for p in root.glob("*.md") if not p.name.startswith("."))
+        folded = records.fold(approved, now=now)
+        holds = [
+            r for r in folded.records.values() if r.type == "hold" and r.state == "open"
+        ]  # fmt: skip
+        targets = [records.held_thing(str(r.frontmatter.get("target", ""))) for r in holds]
+        folded = records.fold([*approved, *(t for t in targets if t)], now=now)
+        out = [self._open_hold(folded, r, t, ceiling) for r, t in zip(holds, targets, strict=True)]
+        shown = {f"holds/{r.name}" for r in holds}
+        out += [self._unread(b, "it holds everything", ceiling) for b in folded.blockers
+                if b not in shown]  # fmt: skip
+        recalls = []
+        addressed = self._addressed()
+        for name in folded.active_recalls:
+            record = folded.records.get(name)
+            if record is None or record.type != "recall" or record.problems:
+                recalls.append(self._unread(name, "it counts as an active call", ceiling))
+                continue
+            front = record.frontmatter
+            entry = self._entry_of(name, front)
+            entry |= {
+                "drill": front["drill"],
+                "acked": sorted(record.acked_by),
+                "waiting": [p for p in addressed if p not in record.acked_by],
+            }
+            if tlp.allows(ceiling, tlp.read(front.get("tlp")).value):
+                entry |= {"name": name, "title": str(front["title"])}
+                entry["parts"] = [{"role": k, "part": v} for k, v in front["parts"].items()]
+            else:
+                entry["hidden"] = True
+            recalls.append(entry)
+        items, above = [], 0
+        for name in approved:
+            record = folded.records.get(name)
+            if record is None or record.state != "approved" or record.problems:
+                continue
+            if tlp.allows(ceiling, tlp.read(record.frontmatter.get("tlp")).value):
+                items.append({"name": name, "title": str(record.frontmatter.get("title", ""))})
+            else:
+                above += 1  # said as a number: its name holds its title
+        actions = sorted(
+            a["action"] for a in self._view()["actions"]
+            if a["action"] not in EXEMPT_ACTIONS and not exemption(a)
+        )  # fmt: skip
+        return {
+            "holds": sorted(out, key=lambda h: h.get("since", "")),
+            "recalls": sorted(recalls, key=lambda r: r.get("since", "")),
+            "addressed": addressed,
+            "holdable": {"actions": actions, "approved": items, "hidden": above},
+        }
+
+    @staticmethod
+    def _entry_of(name: str, front: Mapping[str, Any]) -> dict[str, Any]:
+        """Who made a hold or a recall and since when: told at every ceiling."""
+        who = str(front.get("placed_by") or front.get("requesting_agent", ""))
+        return {
+            "who": who.removeprefix("human:"),
+            "since": _plain_time(front.get("created")),
+            "tlp": tlp.read(front.get("tlp")).value,
+        }
+
+    @staticmethod
+    def _unread(path: str, effect: str, ceiling) -> dict[str, Any]:
+        """A file that cannot be read and stops something: its label is unknown, so red."""
+        out: dict[str, Any] = {"problem": f"it cannot be read; {effect}"}
+        if tlp.allows(ceiling, tlp.read(None).value):
+            out["path"] = path
+        else:
+            out["hidden"] = True
+        return out
+
+    def _open_hold(self, folded, record, real: str | None, ceiling) -> dict[str, Any]:
+        front = record.frontmatter
+        entry = self._entry_of(record.name, front)
+        if until := front.get("until"):
+            entry["until"] = _plain_time(until)
+        if f"holds/{record.name}" in folded.blockers:
+            entry["everything"] = True
+        target = real or str(front.get("target", ""))
+        kind, label, more = "action", tlp.read(front.get("tlp")), {}
+        if held := folded.records.get(target):
+            # the record's name holds its title: its own label counts too
+            kind, theirs = "record", tlp.read(held.frontmatter.get("tlp"))
+            label = theirs if tlp.allows(label, theirs.value) else label
+            more = {"title": str(held.frontmatter.get("title", "")), "state": held.state}
+        elif stored := self.state.get_request(target):
+            kind, asked = "request", stored["request"]
+            more = {"action": asked["action"], "on": str(asked.get("target") or "")}
+        if not tlp.allows(ceiling, label.value):
+            return entry | {"hidden": True}
+        return entry | {
+            "name": record.name,
+            "target": {"kind": kind, "value": target, **more},
+            "title": str(front.get("title", "")),
+            "reason": str(front.get("reason", "")),
+        }
 
     # ---------------------------------------------------------------- deciding
     def _records_decide(self, approver: str, fields: Mapping[str, Any]) -> dict[str, Any]:

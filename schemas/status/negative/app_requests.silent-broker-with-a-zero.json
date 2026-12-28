@@ -5,5 +5,7 @@
   "can_decide": true,
   "waiting": 0,
   "unread": null,
+  "notes": null,
+  "notes_said": null,
   "requests": null
 }

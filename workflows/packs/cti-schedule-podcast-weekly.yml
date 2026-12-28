@@ -22,6 +22,7 @@ steps:
       agent_key: cti-podcast-weekly
       idempotency_key: $event.id
       priority: 80
+      routine: true
       task_description: "cti-podcast-weekly: scheduled run, 0 0 * * 1 UTC, lane real"
 fixtures:
   - name: cti-podcast-weekly-fired-queues-one-job
@@ -40,6 +41,7 @@ fixtures:
             agent_key: cti-podcast-weekly
             idempotency_key: evt-c18-1
             priority: 80
+            routine: true
             task_description: "cti-podcast-weekly: scheduled run, 0 0 * * 1 UTC, lane real"
           result: executed
   - name: another-schedule-ignored

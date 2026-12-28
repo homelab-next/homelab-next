@@ -21,13 +21,14 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from homelabnext import tlp
 from homelabnext.records import state
-from homelabnext.records.notes import parse_note
+from homelabnext.records.notes import DECIDED_LANES, parse_note
 
 from . import grant_for
 from . import lanes as _lanes
@@ -102,6 +103,19 @@ def _names(path: Path) -> frozenset[str]:
 _ENDED = frozenset({"denied", "completed", "released", "resolved", "closed", "expired"})
 
 
+@dataclass(frozen=True)
+class Summary:
+    """What a list asks of a record, good from ``since`` to ``until``."""
+
+    dirs: tuple[str, ...]
+    state: str
+    label: tlp.Label
+    blind: frozenset[str] | None  # who filed it, while it is a blind entry that is not closed
+    since: datetime
+    until: datetime | None
+    recall: bool  # a recall or an ack of one: its title and name are words of the incident
+
+
 class KeptRecords:
     """The records tree ``path``.  ``known`` gives the action names and request ids a hold may
     name; ``may_hold`` says whether an agent may hold the action or request of that name,
@@ -115,15 +129,23 @@ class KeptRecords:
         known: Callable[[], Iterable[str]],
         may_hold: Callable[[str, str], bool],
         hold_spent: Callable[[str], tuple[str, str] | None],
+        graders: Callable[[], Iterable[str]] = tuple,
+        assignees: Callable[[], Iterable[str]] = tuple,
     ):
         self.path = Path(path)
         self.known = known
         self.may_hold = may_hold
         self.hold_spent = hold_spent
+        self.graders = graders
+        self.assignees = assignees
         self.lock = threading.RLock()
         self.builds = 0
         self._parsed: dict[Any, Any] = {}
+        self._runs: dict[Any, tuple] = {}  # a source -> (type, requesting agent, run id)
         self._built = False
+        #: one :class:`Summary` a record, kept while its files and its time allow it
+        self._summaries: dict[str, Summary] = {}
+        self._by_key: dict[str, str] = {}
 
     # ---------------------------------------------------------------- building
     def _top(self) -> dict[Path, tuple[int, ...] | None]:
@@ -158,6 +180,15 @@ class KeptRecords:
             notes.setdefault(src.name, []).append(src)
         for event in tree.events:
             events.setdefault(event.record, []).append(event)
+        if tree.unreadable or any(record not in notes for record in events):
+            self._summaries = {}  # a stray may bear on any record
+        elif self._summaries:
+            self._summaries = {
+                name: summary
+                for name, summary in self._summaries.items()
+                if notes.get(name) == self._notes.get(name)
+                and events.get(name) == self._events.get(name)
+            }
         was, parsed = self._parsed, {}
         for src in (*tree.notes, *tree.events):
             if src in was:
@@ -166,6 +197,7 @@ class KeptRecords:
         self._unreadable = tree.unreadable
         self._notes, self._events, self._parsed = notes, events, parsed
         self._keys = Counter(state.target_key(n) for n in notes)
+        self._by_key = {state.target_key(n): n for n in notes}
         self._always: set[str] = set()
         for name in notes:
             self._classify(name)
@@ -239,6 +271,8 @@ class KeptRecords:
         notes = [s for s in self._notes.get(name, []) if s.dir != d] + fresh
         if name not in self._notes and notes:
             self._keys[state.target_key(name)] += 1
+            self._by_key[state.target_key(name)] = name
+        self._summaries.pop(name, None)
         self._notes[name] = notes
         self._events[name] = [e for e in self._events.get(name, []) if e.dir != d] + events
         if not self._events[name]:
@@ -312,6 +346,71 @@ class KeptRecords:
             for record in (folded.records[name] for name in names)
         )
 
+    def fresh(self, keys: set[str], *, now: datetime) -> dict[str, Summary]:
+        """The summaries of the records whose :func:`~homelabnext.records.state.target_key` is
+        in ``keys``, their files looked at first: one changed by hand is read again."""
+        with self.lock:
+            names = [self._by_key[k] for k in self._by_key.keys() & keys]
+            self._current(names)
+            return self.summaries(names, now=now)
+
+    def summaries(self, names: Iterable[str], *, now: datetime) -> dict[str, Summary]:
+        """The :class:`Summary` of each of ``names`` that is there, as of the last fold; only
+        those not kept, or whose state has moved with the time, are folded.  Under
+        :attr:`lock`, after :meth:`fold`."""
+        out, stale = {}, []
+        for name in names:
+            kept = self._summaries.get(name)
+            if kept is not None and kept.since <= now and (kept.until is None or now < kept.until):
+                out[name] = kept
+            elif name in self._notes:
+                stale.append(name)
+        if stale:
+            records = self._fold(stale, now).records
+            for name in stale:
+                out[name] = self._summaries[name] = self._summarise(records[name], now)
+        return out
+
+    def _summarise(self, record: state.Record, now: datetime) -> Summary:
+        fronts = self.fronts(record.name)
+        # a copy that cannot be read has no label, so it is the strictest one
+        label = tlp.strictest(
+            tlp.read(None if why else fm.get("tlp")).value for _, fm, why in fronts
+        )
+        blind: frozenset[str] | None = None
+        authors = {
+            str(fm.get("requesting_agent", ""))
+            for d, fm, _ in fronts
+            if (d == "deconfliction" or fm.get("type") == "deconfliction")
+            and fm.get("blind") is not False
+        }
+        if authors and record.state != "closed":
+            blind = frozenset(authors)
+        said = [v for _, fm, _ in fronts for v in fm.values()]
+        said += [e.data.get("at") for e in self.events(record.name)]
+        times = [t for t in map(state._time, said) if t is not None and t >= now]
+        dirs = tuple(record.dirs)
+        recall = "incidents" in dirs or any(
+            fm.get("type") in ("recall", "recall-ack") for _, fm, _ in fronts
+        )
+        return Summary(dirs, record.state, label, blind, now, min(times, default=None), recall)
+
+    def sources(self) -> Mapping[str, list[state.Source]]:
+        """Each record's files, as of the last fold.  Read under :attr:`lock`."""
+        return self._notes
+
+    def fronts(self, name: str) -> list[tuple[str, dict[str, Any], str]]:
+        """(directory, front matter, why it is not valid or "") of each copy of ``name``."""
+        return [
+            (s.dir, *(self._parsed.get(s) or state._read_note(s)))
+            for s in self._notes.get(name, ())
+        ]
+
+    def events(self, name: str) -> list[Any]:
+        """The record's events that can be read."""
+        read = (self._parsed.get(s) or state._read_event(s) for s in self._events.get(name, ()))
+        return [e for e in read if not isinstance(e, str)]
+
     # ---------------------------------------------------------------- writing
     def changed(self) -> None:
         """Files were moved: build again at the next question."""
@@ -361,6 +460,20 @@ class KeptRecords:
             when = datetime.fromisoformat(now)
             text = data.decode("utf-8")
             fm = parse_note(text)[0]
+            to = fm.get("assigned_to")
+            if fm["type"] == "task" and f"profile:{to}" not in set(self.assignees()):
+                raise _lanes.LaneError(
+                    "task-assignee-unknown",
+                    f"assigned_to: the manifest maps no profile:{to}",
+                    "invalid",
+                )
+            blind = fm["type"] == "deconfliction" and fm.get("blind") is not False
+            if blind and not self._tasked(actor, fm, when):
+                raise _lanes.LaneError(
+                    "deconfliction-blind-untasked",
+                    "a blind entry names, in related, an open task that is assigned to you, covers "
+                    "its targets and is a grader's or approved by a person",
+                )
             if fm["type"] == "hold":
                 real = self.held_thing(str(fm["target"]))
                 if real is None:
@@ -393,6 +506,34 @@ class KeptRecords:
             self._refresh(d, name)
             return written
 
+    def _tasked(self, actor: str, entry: Mapping[str, Any], now: datetime) -> bool:
+        """``entry`` names in ``related`` a task that asks ``actor`` for it (ADR-0044 decision
+        9): assigned to ``actor``, not over, every target of the entry among its ``targets``,
+        and either a grader's own open task or one a person approved."""
+        names = [str(r).rsplit("/", 1)[-1] for r in entry.get("related") or ()]
+        self._current(names)
+        records = self._fold(names, now).records
+        graders = set(self.graders())
+        for got in filter(None, map(records.get, names)):
+            fm = got.frontmatter
+            if got.type != "task" or got.problems:
+                continue
+            if "decided/approved" in got.dirs:
+                asked = got.state == "approved"
+            else:
+                asked = got.state == "open" and fm.get("requesting_agent") in graders
+            expires, targets = state._time(fm.get("expires")), fm.get("targets")
+            if (
+                asked
+                and f"profile:{fm.get('assigned_to')}" == actor
+                and expires is not None
+                and now < expires
+                and isinstance(targets, list)
+                and all(t in targets for t in entry.get("targets") or ())
+            ):
+                return True
+        return False
+
     def held_thing(self, target: str) -> str | None:
         """The one thing ``target`` names, folded as the fold compares targets, in its own
         spelling: a record, else an action or a request id.  None when there is none."""
@@ -418,6 +559,34 @@ class KeptRecords:
         if was in _ENDED:
             return "records-hold-spent", f"a hold would stop nothing: {real} is {was}"
         return None
+
+    def run_has_finding(self, actor: str, run_id: str) -> bool:
+        """Whether a finding of ``actor``'s run ``run_id`` is in the tree, wherever a person
+        has moved it since.  Raises :class:`StateUnavailable` when a file that may be it cannot
+        be read."""
+        slug = f"-{actor.removeprefix('profile:')}-"
+        unknown = "cannot be read: whether this run has filed its finding is not known"
+        with self.lock:
+            self._current(())
+            for odd in self._unreadable:
+                if odd.dir not in ("findings", "inbox", *DECIDED_LANES):
+                    continue
+                if odd.path == odd.dir or Path(odd.path).name[10:].startswith(slug):
+                    raise StateUnavailable(f"{odd.path} {unknown}")
+            for name, sources in self._notes.items():
+                if not name[10:].startswith(slug):
+                    continue
+                for src in sources:
+                    got = self._runs.get(src)
+                    if got is None:
+                        front, problem = self._parsed.get(src) or state._read_note(src)
+                        if problem and not front.get("type"):
+                            raise StateUnavailable(f"{src.dir}/{name} {unknown}")
+                        keys = ("type", "requesting_agent", "run_id")
+                        got = self._runs[src] = tuple(front.get(k) for k in keys)
+                    if got == ("finding", actor, run_id):
+                        return True
+        return False
 
     def _agent_may_hold(self, actor: str, target: str) -> bool:
         """Whether the agent ``actor`` may hold ``target``: a record it wrote or is assigned, its
@@ -551,6 +720,8 @@ class _RecordsMixin:
             known=self._hold_targets,
             may_hold=self._may_hold,
             hold_spent=self._hold_spent,
+            graders=lambda: (self._view().get("deconfliction") or {}).get("graders", ()),
+            assignees=self._mapped_profiles,
         )
         #: the request ids, listed again when their directory changes
         self._request_ids: tuple[int, tuple[str, ...]] = (-1, ())
@@ -561,10 +732,22 @@ class _RecordsMixin:
         try:
             for line in recover_claims(records.path):
                 log.warning("records: %s", line)
+            # the whole tree is read and summed here, before anything is served
             records.fold(now=self._now())
+            with records.lock:
+                records.summaries(records.sources(), now=self._now())
         except Exception as exc:  # the broker starts; what cannot be read is refused when asked
             log.error("records: %s; gated requests and records writes are refused", exc)
         return records
+
+    def _mapped_profiles(self) -> set[str]:
+        """The profiles an agent answers to: those the manifest maps a caller to, and with
+        ``dev_identity`` every granted one, which the command line may then act as."""
+        view = self._view()
+        known = {c["profile"] for c in view.get("callers", ())}
+        if view.get("dev_identity"):
+            known |= {g["profile"] for g in view.get("grants", ())}
+        return known
 
     def _may_hold(self, actor: str, target: str) -> bool:
         """An agent's hold on an action or a request (ADR-0044 decision 6): its own request, or
@@ -607,6 +790,28 @@ class _RecordsMixin:
             self._request_ids = (-1 if fresh else changed, found)
         return {*self._known_actions, *self._request_ids[1]}
 
+    def _proposal_created(self, request: Mapping[str, Any], note: Mapping[str, Any], path: str):
+        data = {
+            "proposal_id": Path(path).stem,
+            "note": path,
+            "requesting_agent": request["actor"],
+            "risk": note["risk"],
+            "summary": str(note.get("title", ""))[:300],
+        }
+        if note.get("affects"):
+            data["affects"] = list(note["affects"])
+        self._emit(
+            "homelabnext.proposal.created", data, request["request_id"], key=f"proposal:{path}"
+        )
+
+    def _file_note(
+        self, lane: _lanes.Lane, request: Mapping[str, Any], args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        at = self._now()
+        kw = {"at": at.timestamp(), "ledger": self._ledger(), "key": self._name_key()}
+        actor, created = request["actor"], request["created"]
+        return self._records.write_note(lane, self.data_root, actor, args, created, **kw)
+
     def _write_lane(
         self, lane: _lanes.Lane, request: Mapping[str, Any], args: Mapping[str, Any]
     ) -> dict[str, Any]:
@@ -616,7 +821,5 @@ class _RecordsMixin:
             # an event is dated when it lands, not when its request was made
             return self._records.write_event(lane, self.data_root, actor, args, _stamp(at), **kw)
         if self._records is not None and lane.record_dir:
-            return self._records.write_note(
-                lane, self.data_root, actor, args, request["created"], **kw
-            )
+            return self._write_gated(lane, request, args)
         return _lanes.write(lane, self.data_root, actor, args, request["created"], **kw)

@@ -23,6 +23,7 @@ type JobSummary struct {
 	State             string     `json:"state"`
 	Priority          int        `json:"priority"`
 	Shadow            bool       `json:"shadow"`
+	Routine           bool       `json:"routine,omitempty"`
 	Attempts          int        `json:"attempts"`
 	CreatedAt         time.Time  `json:"created_at"`
 	StartedAt         *time.Time `json:"started_at,omitempty"`
@@ -37,7 +38,9 @@ type JobSummary struct {
 	FailureClass      string     `json:"failure_class,omitempty"`
 	// TraceID is the run's trace and APICalls its model calls, as GET /jobs/{id} has them, so
 	// a reader of many runs needs no detail call (ADR-0047 step 8).
-	TraceID  string `json:"trace_id,omitempty"`
+	TraceID string `json:"trace_id,omitempty"`
+	// Recall is the incident recall the run belongs to.
+	Recall   string `json:"recall,omitempty"`
 	APICalls int    `json:"api_calls,omitempty"`
 	// ToolCalls is how many tool calls the runner reported; GET /jobs/{id}/tool-calls lists them.
 	ToolCalls int `json:"tool_calls,omitempty"`
@@ -127,12 +130,12 @@ func handleListJobs(s *store.Store, loaded func(string) (string, string)) http.H
 		for _, j := range jobs {
 			out.Jobs = append(out.Jobs, JobSummary{
 				RunID: j.RunID, Seq: j.Seq, AgentKey: j.AgentKey, State: string(j.State), Priority: j.Priority,
-				Shadow: j.Shadow, Attempts: j.Attempts, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt,
+				Shadow: j.Shadow, Routine: j.Routine, Attempts: j.Attempts, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt,
 				FinishedAt: j.FinishedAt, CloudFallbackUsed: j.CloudFallbackUsed, LocalBackendUsed: j.LocalBackendUsed,
 				SessionID: j.SessionID, LegacySessionID: j.SessionID,
 				RetryOfRunID: j.RetryOfRunID, RetriedByRunID: j.RetriedByRunID, Resubmits: j.Resubmits,
 				FailureClass: j.FailureReason(), ProfileRevisionDrift: j.ProfileRevisionDrift(),
-				TraceID: j.TraceID, APICalls: j.APICalls, ToolCalls: j.ToolCalls, ToolCallsRefused: j.ToolCallsRefused,
+				TraceID: j.TraceID, APICalls: j.APICalls, ToolCalls: j.ToolCalls, ToolCallsRefused: j.ToolCallsRefused, Recall: j.Recall,
 			})
 			if loaded != nil && j.ProfileRevision != "" {
 				if rev, file := loaded(j.AgentKey); rev == j.ProfileRevision {
