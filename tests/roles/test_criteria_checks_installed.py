@@ -98,6 +98,9 @@ def test_a_units_command_runs_the_installed_check_from_anywhere(tmp_path, form):
     _install(tmp_path, "checks", checks)
     assert _files(checks) == {
         "manifests/checks.manifest",
+        "modules/core-recovery/checks/end-of-life.py",
+        "modules/core-recovery/data/end-of-life.yml",
+        "modules/core-recovery/data/pins.json",
         "modules/core-recovery/checks/recovery-drills.py",
         "modules/core-recovery/checks/recovery-dumps.py",
     }
@@ -169,6 +172,7 @@ def _role(tmp: Path, checks: Path, role: str, *modules: str) -> Path:
 
 UPS = "modules/ups/checks/ups-criteria.py"
 DRILLS = "modules/core-recovery/checks/recovery-drills.py"
+PINS = "modules/core-recovery/data/pins.json"
 
 
 @pytest.mark.parametrize("order", [("one", "two"), ("two", "one")])
@@ -209,20 +213,33 @@ def test_an_older_render_is_refused_before_anything_is_written(tmp_path):
     assert first["ansible.builtin.include_tasks"] == "validate.yml"
 
 
-def test_a_check_that_reads_the_source_tree_is_in_the_results_as_not_run(tmp_path):
-    _, r = _render(tmp_path, tmp_path / "installed", "core-recovery")
-    assert "core-recovery/engines-supported: not run on hosts" in r.stderr
-    assert not list((tmp_path / "out").rglob("end-of-life*"))
+def test_end_of_life_runs_on_a_host_from_the_pins_read_at_render(tmp_path):
+    checks = tmp_path / "installed"
+    _, r = _render(tmp_path, checks, "core-recovery")
+    assert "not run on hosts" not in r.stderr
+    _install(tmp_path, "checks", checks)
+    assert {"modules/core-recovery/checks/end-of-life.py", PINS} <= _files(checks)
     unit = (tmp_path / "out" / "checks" / "hnx-inv-core-recovery-weekly.service").read_text()
-    (line,) = [ln for ln in unit.splitlines() if ln.startswith("ExecStart=")]
-    argv = shlex.split(line.removeprefix("ExecStart="))[1:]
-    (tmp_path / "installed").mkdir()
-    (tmp_path / "results").mkdir()
-    r = _hnx(*argv, cwd=tmp_path)
-    assert r.returncode == 0, r.stdout + r.stderr
-    doc = json.loads((tmp_path / "results" / "core-recovery.weekly.json").read_text())
-    got = doc["results"]["core-recovery/engines-supported"]
-    assert got["status"] == "skip" and "not run on hosts" in got["evidence"]
+    assert "--not-on-host" not in unit
+    r = _hnx("scripts", "run", "core-recovery/end-of-life", cwd=checks)
+    assert "judging the pins of the whole tree as read " in r.stdout, r.stdout + r.stderr
+    if not (ROOT / "build" / "pin-freshness.json").is_file():
+        # no report was made for this tree: never a pass, whatever the pins say
+        assert r.returncode in (1, 100) and "pin-freshness report" in r.stdout
+
+
+def test_a_check_that_reads_the_source_tree_has_nothing_to_install(tmp_path):
+    top = _module(tmp_path, "#   source_tree: true\n")
+    assert modsel.check_files(_criterion("m/one"), [top]) is None
+    got = modsel.check_files(_criterion("m/one"), [top], {"m/one": lambda d: {"data/x": b"1"}})
+    assert sorted(got) == ["modules/m/checks/one.py", "modules/m/data/x"]
+
+
+@pytest.mark.parametrize("name", ["../outside", "/etc/outside", "data/../../outside"])
+def test_a_made_file_stays_inside_its_module(tmp_path, name):
+    top = _module(tmp_path, "#   source_tree: true\n")
+    with pytest.raises(modsel.CadenceError, match="outside the module"):
+        modsel.check_files(_criterion("m/one"), [top], {"m/one": lambda d: {name: b"1"}})
 
 
 def test_end_of_life_without_pins_could_not_measure(tmp_path):
@@ -232,7 +249,7 @@ def test_end_of_life_without_pins_could_not_measure(tmp_path):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "modules" / "core-recovery" / rel, dest)
     r = _hnx("scripts", "run", "core-recovery/end-of-life", cwd=tmp_path)
-    assert r.returncode == 100 and "no image pin found" in r.stderr, r.stdout + r.stderr
+    assert r.returncode == 100 and "pins.json" in r.stderr, r.stdout + r.stderr
 
 
 def _module(top: Path, extra: str = "") -> Path:

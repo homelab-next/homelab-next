@@ -2,8 +2,8 @@
 """``modules/source-census``: the daily census as a module (ADR-0049 decisions 8 and 9).
 
 * The public tree loads clean with it, and it names slots and no product.
-* Its two criteria are well-formed contributed criteria whose observables are the very command the
-  unit runs, with arguments the command accepts; its unit is least-privilege and pages only through
+* Its two criteria are well-formed contributed criteria whose script runs the very census the
+  unit runs, with arguments it accepts, and never pages; its unit is least-privilege and pages only through
   the notify slot's pair.
 * The settings path, the state path and the credential names agree across the manifest, the unit,
   the criteria and the role.
@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import runpy
 import shlex
 from pathlib import Path
 
@@ -67,17 +68,21 @@ def test_the_criteria_are_the_modules_own_and_well_formed():
         assert cr["evidence"] == "auto" and cr["timeout"] >= 60
 
 
-def test_the_criteria_run_the_command_the_unit_runs_and_never_page():
+def test_the_criteria_run_the_census_the_unit_runs_and_never_page(monkeypatch):
     (unit,) = fleet_units.validate(UNITS)
     unit_argv = shlex.split(unit["exec"])
     assert unit_argv[1:3] == ["lake", "source-census"] and unit_argv[3:5] == ["--config", SETTINGS]
+    script = runpy.run_path(str(MODULE / "checks" / "census-criteria.py"))
+    ran = []
+    monkeypatch.setattr(census_cli, "main", lambda argv: ran.append(argv) or 0)
     for cr in CRITERIA:
         argv = shlex.split(cr["observable"])
-        assert argv[:5] == unit_argv[:5], "the criterion and the unit run one command"
-        assert "--no-notify" in argv, "an ad-hoc run never pages or touches the paging state"
-        want = cr["id"].split("/")[1]
-        ns = census_cli._parser().parse_args(argv[2:])  # the command accepts its own arguments
-        assert ns.criterion == want and ns.no_notify and ns.config == SETTINGS
+        assert argv[:4] == [unit_argv[0], "scripts", "run", "source-census/census-criteria"]
+        assert script["main"](argv[4:]) == 0
+        assert ran[-1][0] == unit_argv[2], "the criterion and the unit run one command"
+        ns = census_cli._parser().parse_args(ran[-1])  # the command accepts its own arguments
+        assert ns.no_notify, "an ad-hoc run never pages or touches the paging state"
+        assert ns.criterion == cr["id"].split("/")[1] and ns.config == SETTINGS
 
 
 def test_the_unit_is_least_privilege_and_pages_only_through_notify():
