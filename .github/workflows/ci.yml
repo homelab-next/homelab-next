@@ -746,7 +746,7 @@ jobs:
         env:
           HNX_PR_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HNX_PUSH_BEFORE: ${{ github.event.before }}
-          RECOVERY_PATHS: 'tests/roles/(test_secret_store_lab|test_secret_store_recovery|test_secret_store_restore|test_secret_store_drill|secret_store_support)\.py|compose/lab-in-a-box/(server_secrets\.py|server-secrets\.yml|config/secret-store/server\.hcl)|homelabnext/secretseed/.*|tests/suite_policy\.py|docs/recovery\.md|\.github/workflows/ci\.yml'
+          RECOVERY_PATHS: 'tests/roles/(test_secret_store_lab|test_secret_store_recovery|test_secret_store_rehearsal|test_secret_store_restore|test_secret_store_drill|secret_store_support)\.py|compose/lab-in-a-box/(server_secrets\.py|server-secrets\.yml|config/secret-store/server\.hcl)|homelabnext/secretseed/.*|tests/suite_policy\.py|docs/recovery\.md|\.github/workflows/ci\.yml'
         run: |
           set -euo pipefail
           base=$(python3 -m homelabnext.gitbase)
@@ -795,6 +795,7 @@ jobs:
           HNX_REQUIRE_TOOLS: bao
           RECOVERY_TESTS: >-
             tests/roles/test_secret_store_lab.py
+            tests/roles/test_secret_store_rehearsal.py
             tests/roles/test_secret_store_recovery.py
             tests/roles/test_secret_store_restore.py
             tests/roles/test_secret_store_drill.py

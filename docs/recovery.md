@@ -45,8 +45,9 @@ The secret store starts sealed. It does not unseal itself, by design.
 2. Collect `T` holders, or their shares, at one console.
 3. Enter one share per command: `bao operator unseal`. The prompt hides the value.
 4. After the last one, `bao status` shows `Sealed false`. Stop; do not continue past `T` shares.
-5. If a share is refused, check it was typed whole and belongs to this store. A wrong share does
-   not harm the count; try the next holder.
+5. If a share is refused, check it was typed whole and belongs to this store. A wrong share of
+   the right form is counted like a good one; the refusal then comes at the `T`-th share, and the
+   count starts again from nothing. Enter `T` shares again, with another holder's in its place.
 6. Clear the terminal history of the session and close it.
 
 Services that need secrets wait for this step; `hnx recovery order` shows it as a manual gate.
@@ -57,8 +58,9 @@ Services that need secrets wait for this step; `hnx recovery order` shows it as 
 share leaves it sealed, and revokes the initial root token. The nightly cold-start and power-cut
 runs use it, so the restart has to unseal before the next tier starts and read back what was
 written. The shares stay in that process's memory, so a lab left up with `--keep` cannot be
-unsealed after a restart: remove its volume. It does not test a root token from the shares or a
-snapshot restore; the rehearsals in `tests/roles/` do.
+unsealed after a restart: remove its volume. These runs test no root token from the shares and no
+snapshot restore; one rehearsal does all of it with this profile's configuration and code, without
+containers (`tests/roles/test_secret_store_rehearsal.py`).
 
 ## When the power fails: the UPS plan
 

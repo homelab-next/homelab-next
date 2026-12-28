@@ -9,7 +9,7 @@ criteria:
     runs_on: collector
     statement: Every finished run has a run span, a run with model calls has a model-call span, a run whose runtime reported tool calls has a tool-call span, every agent's gateway call and broker request names a trace a run has, and from run_binding_required_from on none lacks a trace.
     evidence: auto
-    observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion trace-complete
+    observable: /opt/hnx/bin/hnx scripts run agent-ops/agent-run-criteria --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion trace-complete
     positive_control: {fixture: modules/agent-ops/fixtures/no-run-span.json}
     expected: exit 0
     timeout: 900
@@ -23,7 +23,7 @@ criteria:
     runs_on: collector
     statement: No finished run's recorded usage is past its profile's budgets by more than the controller's allowance for the replies in flight.
     evidence: auto
-    observable: /opt/hnx/bin/hnx agent-ops check --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion within-budget
+    observable: /opt/hnx/bin/hnx scripts run agent-ops/agent-run-criteria --config /etc/hnx-modules/agent-ops/agent-ops.yml --criterion within-budget
     positive_control: {fixture: modules/agent-ops/fixtures/overrun.json}
     expected: exit 0
     timeout: 900

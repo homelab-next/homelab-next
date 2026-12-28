@@ -111,7 +111,7 @@
       }
     },
     "source_tree": {
-      "description": "The check reads the source tree at large, so it runs from a checkout; a host unit records its criterion as not run (kind: check only). Since 1.3.",
+      "description": "The check reads the source tree at large, so it runs from a checkout; a host unit records its criterion as not run unless `hnx invariants units` makes its input from the tree (kind: check only). Since 1.3.",
       "const": true
     },
     "installs_to": {

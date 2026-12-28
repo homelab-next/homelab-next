@@ -600,9 +600,18 @@ def parse_yaml(text: str) -> Any:
         raise Unreadable("nested too deeply") from None
 
 
-def load_input(path: str | Path, budget: Budget | None = None) -> Any:
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        twice = sorted({k for k, _ in pairs if sum(k == other for other, _ in pairs) > 1})
+        raise Unreadable(f"not valid JSON (duplicate key {twice[0]!r})")
+    return out
+
+
+def load_input(path: str | Path, budget: Budget | None = None, *, unique_keys: bool = False) -> Any:
     """A site input (the selection, the inventory, the role table, the registry, the lock, the
-    slot registry): JSON by its suffix, else YAML, read safely and charged to the run's budget."""
+    slot registry): JSON by its suffix, else YAML, read safely and charged to the run's budget.
+    YAML always refuses a duplicate key; JSON does with ``unique_keys`` (a swap record)."""
     data = read_bytes(path)
     if budget is not None:
         budget.charge("inputs", len(data))
@@ -610,7 +619,9 @@ def load_input(path: str | Path, budget: Budget | None = None) -> Any:
     if Path(path).suffix != ".json":
         return parse_yaml(text)
     try:
-        return json.loads(text)
+        return json.loads(text, object_pairs_hook=_unique if unique_keys else None)
+    except Unreadable:  # a duplicate key, said as such
+        raise
     except ValueError as exc:
         raise Unreadable(f"not valid JSON ({exc.__class__.__name__})") from None
     except RecursionError:

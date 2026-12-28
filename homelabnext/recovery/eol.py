@@ -16,6 +16,9 @@ against the end-of-life table (``schemas/platform/end_of_life.schema.json``).  A
   :data:`ROLLING_DAYS` ago, or an ended line is ``accepted`` until a later day;
 * **ok** otherwise.
 
+A host has no tree: :func:`host_files` reads the pins at deploy time (``hnx invariants units``)
+into the files installed beside the check, and :func:`load_site_data` reads them there.
+
 The date is the caller's: nothing here reads a clock.
 """
 
@@ -23,7 +26,9 @@ from __future__ import annotations
 
 import datetime
 import importlib.util
+import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -258,8 +263,6 @@ def pins(root: Path, modules: set[str] | None = None) -> Pins:
 
 def load(path: Path) -> dict[str, Any]:
     """The table, refused (``ValueError``) when it does not fit the schema or repeats a row."""
-    import json
-
     import jsonschema
 
     doc = load_unique(path, ValueError)
@@ -292,8 +295,6 @@ def load_freshness(path: Path, today: datetime.date) -> list[dict[str, Any]]:
     """The pins of the pin-freshness report at ``path``; ``ValueError`` or ``OSError`` when it is
     missing, does not fit ``platform/pin_freshness``, is older than :data:`REPORT_MAX_AGE_DAYS`,
     is dated after ``today`` or compared no pin."""
-    import json
-
     import jsonschema
 
     with path.open("rb") as fh:
@@ -375,12 +376,24 @@ def _undecided(row: Mapping[str, Any], root: Path) -> str | None:
     return None
 
 
-def _judged(row: Mapping[str, Any], today: datetime.date, root: Path) -> tuple[str, str]:
+def _key(row: Mapping[str, Any]) -> str:
+    return f"{row['product']} {row['line']}"
+
+
+def _judged(
+    row: Mapping[str, Any],
+    today: datetime.date,
+    root: Path | None,
+    decided: Mapping[str, str | None] | None,
+) -> tuple[str, str]:
     state, why = _state(row, today)
     accepted = row.get("accepted")
     if not accepted:
         return state, why
-    refused = _undecided(row, root)
+    if decided is None:
+        refused = _undecided(row, root)
+    else:
+        refused = decided.get(_key(row), "accepted: not checked when the pins were read")
     if refused:
         return "fail", f"{refused}; {why}"
     if state != "fail":
@@ -397,12 +410,14 @@ def judge(
     table: Mapping[str, Any],
     pinned: Pins,
     today: datetime.date,
-    root: Path,
+    root: Path | None,
+    decided: Mapping[str, str | None] | None = None,
 ) -> list[tuple[str, str, str]]:
     """``[(item, state, why)]``: one per pinned engine line, per image nobody classified and per
     image that could not be put together.  A release archive is judged only when a row names it.
 
-    ``root`` is the tree an ``accepted`` row's decision file is read from."""
+    ``root`` is the tree an ``accepted`` row's decision file is read from; without a tree,
+    ``decided`` is what :func:`host_files` found when it read them."""
     used: dict[tuple[str, str], tuple[str, str]] = {}
     out: list[tuple[str, str, str]] = [(where, "unknown", why) for where, why in pinned.unread]
     named = {image for r in table["engines"] for image in r["images"]}
@@ -417,6 +432,110 @@ def judge(
             if not rows:
                 out.append((f"{image}:{tag}", "fail", "pinned, and no row or not_engines names it"))
             for row in rows:
-                used[row["product"], row["line"]] = _judged(row, today, root)
+                used[row["product"], row["line"]] = _judged(row, today, root, decided)
     out += [(f"{p} {line}", state, why) for (p, line), (state, why) in sorted(used.items())]
     return out
+
+
+def selected(root: Path, path: Path) -> tuple[set[str], list[tuple[str, str]]]:
+    """The modules of the selection ``path`` (as ``hnx modules`` reads it) and every core module of
+    the tree; with them, each selected module the tree does not hold."""
+    from ..modules import loader as ld
+
+    site = ld.load_yaml(path)
+    errors = ld._errors(ld._schema("platform", "module_selection.schema.json"), site)
+    if errors:
+        raise ValueError(f"site selection {path}: schema: {errors[0]}")
+    names = {c["provider"] for v in site["slots"].values() if isinstance(v, list) for c in v}
+    names |= set(site.get("features", {})) | set(site.get("core", {}))
+    for manifest in root.glob("modules/*/module.yml"):
+        if ld.load_yaml(manifest).get("kind") == "core":
+            names.add(manifest.parent.name)
+    missing = sorted(n for n in names if not (root / "modules" / n).is_dir())
+    return names, [
+        (f"module {n}", "selected, not in this tree: its pins are unread") for n in missing
+    ]
+
+
+#: the files :func:`host_files` makes, beside the check's table
+SITE_DATA = "data/pins.json"
+SITE_FRESHNESS = "data/pin-freshness.json"
+_SITE_SCHEMA = "hnx.end-of-life-pins/1"
+#: the pins a host holds are those of the last deploy that rendered its units
+DATA_MAX_AGE_DAYS = 35
+
+
+def _commit(root: Path) -> dict[str, str] | None:
+    """``{id, date}`` of the commit the tree ``root`` is checked out at, None when it is no git
+    checkout or git cannot say."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "log", "-1", "--no-show-signature", "--format=%H %cs"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    name, day = done.stdout.split()
+    return {"id": name, "date": day}
+
+
+def host_files(
+    root: Path,
+    table: Path,
+    today: datetime.date,
+    *,
+    site: Path | None = None,
+    freshness: Path | None = None,
+) -> dict[str, bytes]:
+    """``{module-relative path: content}`` of what a host needs in place of the tree ``root``: the
+    pins (``site``'s modules only, when given) with the day they were read, and the pin-freshness
+    report if there is one (``freshness``, default ``<root>/build/pin-freshness.json``)."""
+    modules, absent = selected(root, site) if site else (None, [])
+    pinned = pins(root, modules)
+    accepted = [r for r in load(table)["engines"] if r.get("accepted")]
+    doc = {
+        "schema": _SITE_SCHEMA,
+        "made": today.isoformat(),
+        "commit": _commit(root),
+        "selection": site is not None,
+        "images": {name: sorted(tags) for name, tags in sorted(pinned.images.items())},
+        "releases": {name: sorted(tags) for name, tags in sorted(pinned.releases.items())},
+        "unread": sorted([*pinned.unread, *absent]),
+        "accepted": {_key(r): _undecided(r, root) for r in accepted},
+    }
+    out = {SITE_DATA: (json.dumps(doc, indent=1) + "\n").encode()}
+    report = freshness or root / "build" / "pin-freshness.json"
+    if freshness or report.is_file():
+        out[SITE_FRESHNESS] = report.read_bytes()
+    return out
+
+
+def load_site_data(path: Path, today: datetime.date) -> tuple[Pins, dict[str, str | None], str]:
+    """``(pins, accepted rows as judged, what they are)`` of a :func:`host_files` pins file;
+    ``ValueError`` or ``OSError`` when it is missing, unreadable, dated after ``today`` or older
+    than :data:`DATA_MAX_AGE_DAYS`."""
+    doc = json.loads(path.read_bytes())
+    if not isinstance(doc, dict) or doc.get("schema") != _SITE_SCHEMA:
+        raise ValueError(f"{path}: not {_SITE_SCHEMA}")
+    made = datetime.date.fromisoformat(doc["made"])
+    age = (today - made).days
+    if not 0 <= age <= DATA_MAX_AGE_DAYS:
+        raise ValueError(
+            f"{path}: the pins were read {made}, {age} d ago (limit {DATA_MAX_AGE_DAYS} d): "
+            "render and install the criterion units again"
+        )
+    pinned = Pins(
+        images={name: set(tags) for name, tags in doc["images"].items()},
+        releases={name: set(tags) for name, tags in doc["releases"].items()},
+        unread=[(where, why) for where, why in doc["unread"]],
+    )
+    scope = "the site's modules" if doc["selection"] else "the whole tree"
+    source = f"the pins of {scope} as read {made}"
+    if commit := doc.get("commit"):
+        source += f" from commit {commit['id'][:12]} of {commit['date']}"
+    return pinned, doc["accepted"], source

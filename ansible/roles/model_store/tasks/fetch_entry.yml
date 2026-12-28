@@ -53,7 +53,8 @@
 - name: Verify the staged files by sha256, then rename them into the store
   ansible.builtin.script:
     cmd: "promote_entry.py {{ model_store_promote | to_json | quote }}"
-    executable: "{{ ansible_python_interpreter | default(ansible_playbook_python) }}"
+    # the managed host's own Python: ansible_playbook_python is the control machine's path
+    executable: "{{ ansible_python_interpreter | default(ansible_facts.python.executable | default('python3')) }}"
   vars:
     model_store_promote:
       format: "{{ model_store_entry.value.format }}"

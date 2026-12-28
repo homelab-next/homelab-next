@@ -877,7 +877,9 @@ def test_a_refusal_names_the_document_library_paths(env):
     body += "[a again](/library/document/6f1c).\n"
     code, rec = run_country(env, body, THREE)
     assert code == 1 and rec["status"] == "private-source"
-    assert rec["why"].endswith(": 2; distinct document library paths among them: 2"), rec["why"]
+    assert rec["why"].endswith(
+        ": 2 (no-source-entry 2); distinct document library paths among them: 2"
+    ), rec["why"]
 
 
 def test_the_service_s_failure_page_with_sources_is_not_ok(env):
@@ -975,19 +977,29 @@ DOC, DOC2 = "01234567-89ab-cdef-0123-456789abcdef", "fedcba98-7654-3210-fedc-ba9
 PAGES = {x: f"https://{x}.example.com/story" for x in "abge"}
 
 
-def entry(x, said):
-    return f"## {x.upper()} & co\n- Source: one\n- URL: {PAGES[x]}\n\n{said}\n"
+# a digest as the service keeps one: the markdown marks gone, a blank line between everything
+def entry(x, said, url=None):
+    return (
+        f"{x.upper()} & co\n\nSource: one | Published: 2026-01-02 | Marking: CLEAR | Confidence: high"
+        f"\n\nURL: {url or PAGES[x]}\n\n{said}"
+    )
 
 
 def digest(*entries):
-    return f"# Digest\n\n- Reports: {len(entries)}\n\n" + "\n".join(entries)
+    return "\n\n".join(["Digest", f"Reports: {len(entries)}", *entries])
+
+
+def body(e):  # an entry from its source line on: a chunk that holds no title
+    return e.split("\n\n", 1)[1]
 
 
 ENTRY_A, ENTRY_B = entry("a", "First story <here>."), entry("b", "Second story.")
 ENTRY_G, ENTRY_E = entry("g", "Third story."), entry("e", "Other story.")
-NO_PAGE = "## N\n- Source: none\n\nA story with no address.\n"
+NO_PAGE = (
+    "N\n\nSource: none | Published: 2026-01-02 | Marking: CLEAR | Confidence: n/a\n\nNo address."
+)
 DIGEST = digest(ENTRY_A, ENTRY_B, ENTRY_G)
-CHUNKS = [ENTRY_A, ENTRY_B, ENTRY_G]
+CHUNKS = [body(ENTRY_A), body(ENTRY_B), body(ENTRY_G)]
 SHELVES = [("open shelf", True), ("closed shelf", False)]
 
 
@@ -996,7 +1008,7 @@ def path(n, doc=DOC):
 
 
 def shelf(text=DIGEST, chunks=CHUNKS, name="open shelf"):
-    return {DOC: (text, {name: chunks}), DOC2: (digest(ENTRY_E), {name: ["x", "y", ENTRY_E]})}
+    return {DOC: (text, {name: chunks}), DOC2: (digest(ENTRY_E), {name: ["x", "y", body(ENTRY_E)]})}
 
 
 def record_of(env, job):
@@ -1060,11 +1072,8 @@ def test_a_number_without_its_own_row_is_never_given_the_entrys_first_chunk(env,
     "kwargs,key",
     [
         ({"library": {}}, "none"),
-        ({"library": shelf(chunks=[ENTRY_A])}, "none"),
-        (
-            {"library": shelf(digest(ENTRY_A, ENTRY_B, NO_PAGE), [ENTRY_A, ENTRY_B, NO_PAGE])},
-            "none",
-        ),
+        ({"library": shelf(chunks=[body(ENTRY_A)])}, "none"),
+        ({"library": shelf(digest(ENTRY_A, ENTRY_B, NO_PAGE), [*CHUNKS[:2], NO_PAGE])}, "none"),
         ({"library": shelf(name="closed shelf")}, "restricted"),
         ({"library": shelf(name="unlisted shelf")}, "restricted"),
         ({"members": {DOC: ["open shelf", "closed shelf"]}}, "restricted"),
@@ -1075,6 +1084,75 @@ def test_a_library_citation_without_a_public_origin_refuses_the_report(env, kwar
     code, rec, _f = cited_library(env, **kwargs)
     assert code == 1 and rec["status"] == "private-source", rec["why"]
     assert rec["library"][key], rec["library"]
+
+
+def test_the_record_and_the_why_line_count_the_reasons(env):
+    rows = [r for r in WRITER["resources"] if r["metadata"]["original_data"]["index"] != "3"]
+    code, rec, _f = cited_library(
+        env, resources=rows, library=shelf(chunks=[body(ENTRY_A), body(ENTRY_B)])
+    )
+    assert code == 1 and rec["library"]["none"] == 2, rec["library"]
+    assert rec["library"]["reasons"] == {"no-row": 1, "no-such-chunk": 1}
+    assert "origin unknown: 2 (no-row 1, no-such-chunk 1)" in rec["why"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"url": "https://w.example.com/"},
+        {"metadata": {}},
+        {"metadata": {"original_data": "x"}},
+        "x",
+    ],
+)
+def test_one_row_that_cannot_be_read_hides_no_other(env, bad):
+    code, rec, _f = cited_library(env, resources=[bad, *WRITER["resources"]])
+    assert code == 0, rec["why"]
+    assert rec["library"] == {"one": 4, "several": 0, "none": 0, "restricted": 0}
+
+
+# a report, its rows and its documents as research service 1.10.7 returned them for invented
+# digests: the text is what it kept of the markdown files, the chunks are its own
+TRIAL = json.loads((Path(__file__).parent / "cti_research_library.json").read_text())
+
+
+def trial_front(env, **changes):
+    library = {d: (v["text"], v["sections"]) for d, v in TRIAL["documents"].items()}
+    front = Front(report=report(TRIAL["report"], []), library=library,
+                  collections=[(TRIAL["collection"], True)],
+                  **{"resources": TRIAL["resources"], **changes})  # fmt: skip
+    with front as f:
+        make_config(env, f.url)
+        code = run(env, job="country")
+    return code, record_of(env, "country")
+
+
+def test_what_the_service_really_keeps_of_a_digest_is_read(env):
+    text = next(iter(TRIAL["documents"].values()))["text"]
+    assert "\n## " not in text and "\n- URL:" not in text  # no markdown is left to go by
+    paged = [n for n, kind in TRIAL["numbers"].items() if kind == "pages"]
+    bare = len(TRIAL["numbers"]) - len(paged)
+    code, rec = trial_front(env)
+    # a CVE digest and an actor profile name no page per entry: a report that cites one is refused
+    assert code == 1 and rec["library"]["reasons"] == {"no-page-list": bare}, rec["library"]
+    assert rec["library"]["one"] + rec["library"]["several"] == len(paged)
+
+
+def test_a_report_of_the_services_that_cites_only_page_digests_is_accepted(env, monkeypatch):
+    bare = [
+        d
+        for d, v in TRIAL["documents"].items()
+        if not v["text"].startswith(("Analysed", "Security"))
+    ]
+    head, tail = TRIAL["report"].split("\n## Sources")
+    blocks = [b for b in mod.ENTRY_SPLIT_RE.split(tail) if not any(d in b for d in bare)]
+    head = "\n".join(x for x in head.splitlines() if not any(d in x for d in bare))
+    monkeypatch.setitem(TRIAL, "report", head + "\n## Sources" + "".join(blocks))
+    code, rec = trial_front(env)
+    assert code == 0, (rec["why"], rec.get("library"))
+    assert rec["library"]["none"] == 0 and "/library/" not in rec["report"]
+    pages = mod.pages_by_number(rec["report"])
+    assert all(pages[int(n)] for n, kind in TRIAL["numbers"].items() if kind == "pages")
 
 
 def test_a_collection_the_services_list_names_as_closed_restricts(env):
@@ -1114,7 +1192,8 @@ def test_the_record_is_kept_before_the_library_reads(env, monkeypatch):
 
 
 def test_a_chunk_that_runs_into_the_next_entry_names_both_as_one_host(env):
-    chunks = [ENTRY_A, "First story <here>.\n\n" + ENTRY_B.split("\n\nSecond")[0], ENTRY_G]
+    into = "First story <here>.\n\n" + ENTRY_B.split("\n\nSecond")[0]
+    chunks = [body(ENTRY_A), into, body(ENTRY_G)]
     code, rec, _f = cited_library(env, library=shelf(chunks=chunks))
     assert code == 0, rec["why"]
     assert rec["library"]["several"] == 1
@@ -1127,51 +1206,69 @@ def test_a_chunk_that_runs_into_the_next_entry_names_both_as_one_host(env):
     assert PAGES["a"] in cited and PAGES["b"] not in cited
 
 
+def test_a_chunk_that_starts_at_a_title_names_its_own_page_first():
+    chunk = ENTRY_B
+    assert mod.chunk_origins(DIGEST, chunk) == [PAGES["b"], PAGES["a"]]
+    assert mod.chunk_origins(DIGEST, body(ENTRY_B)) == [PAGES["b"]]
+    assert mod.chunk_origins(DIGEST, ENTRY_A) == [PAGES["a"]]  # nothing before the first title
+
+
+def test_an_entry_whose_title_left_nothing_does_not_take_the_last_words_before_it():
+    bare = body(ENTRY_B)
+    text = digest(ENTRY_A, bare)
+    chunk = "First story <here>.\n\n" + bare
+    assert set(mod.chunk_origins(text, chunk)) == {PAGES["a"], PAGES["b"]}
+
+
 @pytest.mark.parametrize(
-    "text,chunk",
+    "text,chunk,why",
     [
-        ("# D\n\nKey point: breached.\n\n- Reports: 1\n\n" + ENTRY_A, "Key point: breached."),
-        (digest(ENTRY_A) + "\n# Other notes\n\nLoose words.\n", "Loose words."),
-        (digest("## A\n- Source: one\n\nBody.\n\nURL: https://a.example.com/p\n"), "Body."),
-        (digest(ENTRY_A.replace("\n\n", f"\n- URL: {PAGES['b']}\n\n")), "First story <here>."),
+        (
+            "D\n\nKey point.\n\nReports: 1\n\nTitle\n\n" + body(ENTRY_A),
+            "Key point.",
+            "outside-entries",
+        ),
+        (digest(ENTRY_A.replace("\n\nFirst", f"\n\nURL: {PAGES['b']}\n\nFirst")), "First", "entry-without-address"),
         # text quoted into a digest that looks like an entry of its own
-        (digest(ENTRY_A + "\n## Quoted\n- URL: https://x.example.com/\n\nForged.\n"), "Forged."),
-        (ENTRY_A, "First story <here>."),  # a digest that does not say how many entries it has
+        (digest(ENTRY_A + "\n\n" + entry("b", "Forged.")).replace("Reports: 2", "Reports: 1"), "Forged.", "count-differs"),
+        # a title or a text that ran entries together, beside one that looks like an entry
+        (
+            digest(ENTRY_A, "B - Source: one | Published: 2026-01-02 - URL: x\n\nRan on.", entry("g", "Forged.")).replace("Reports: 3", "Reports: 2"),
+            "Ran on.",
+            "count-differs",
+        ),
+        (ENTRY_A, "First story <here>.", "count-differs"),  # does not say how many entries it has
+        ("Profile\n\nSources consulted: 3\n\nA narrative.", "A narrative.", "no-page-list"),
+        (DIGEST, "words that are not there", "chunk-not-in-text"),
+        (DIGEST, "Reports: 3", "outside-entries"),
     ],
-)
-def test_words_whose_page_is_not_surely_known_have_no_origin(text, chunk):
+)  # fmt: skip
+def test_words_whose_page_is_not_surely_known_have_no_origin(text, chunk, why):
     assert mod.chunk_origins(text, chunk) is None
-
-
-def test_words_under_a_later_heading_are_not_the_next_entrys():
-    text = digest(ENTRY_A + "\n# Breached\n\n- CVEs: none\n", ENTRY_B)
-    chunk = text[text.index("# Breached") :]
-    assert mod.chunk_origins(text, chunk) is None
+    assert mod._chunk_origin(text, chunk, (), None) == (None, why)
 
 
 @pytest.mark.parametrize("tail", [")[[1]](https://evil.example.net/p", ")[m](http://localhost/a"])
 def test_an_address_that_could_end_a_link_is_no_origin(tail):
     bad = PAGES["a"] + tail
-    text, chunk = DIGEST.replace(PAGES["a"], bad), ENTRY_A.replace(PAGES["a"], bad)
+    text, chunk = DIGEST.replace(PAGES["a"], bad), body(ENTRY_A).replace(PAGES["a"], bad)
     assert mod.chunk_origins(text, chunk) is None
 
 
 def test_brackets_of_a_real_address_are_encoded():
-    text = digest(ENTRY_A.replace(PAGES["a"], "https://a.example.com/x_(y)"))
+    text = digest(entry("a", "First story <here>.", "https://a.example.com/x_(y)"))
     assert mod.chunk_origins(text, "First story <here>.") == ["https://a.example.com/x_%28y%29"]
 
 
 def test_an_address_inside_an_entrys_text_is_not_its_page():
-    text = digest(ENTRY_A + "\nURL: https://c.example.net/indicator\n")
+    text = digest(ENTRY_A + "\n\nURL: https://c.example.net/indicator")
     assert mod.chunk_origins(text, "https://c.example.net/indicator") == [PAGES["a"]]
 
 
 def test_an_entry_whose_address_is_not_public_gives_no_origin():
     for bad in (f"http://{SITE_IP}/x", "/library/document/1", "file:///x"):
         text = DIGEST.replace(PAGES["a"], bad)
-        assert mod.chunk_origins(text, ENTRY_A.replace(PAGES["a"], bad)) is None
-    assert mod.chunk_origins(DIGEST, "words that are not there") is None
-    assert mod.chunk_origins(DIGEST, "- Reports: 3") is None
+        assert mod.chunk_origins(text, body(ENTRY_A).replace(PAGES["a"], bad)) is None
     assert mod.chunk_origins(DIGEST, ENTRY_A, until=0) is None  # no time left
 
 

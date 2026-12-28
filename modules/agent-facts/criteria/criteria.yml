@@ -7,10 +7,12 @@ criteria:
     runs_on: server
     statement: Every tool the facts server grants can read all of its sources (the vault snapshot's folders, the repository ref, the controller).
     evidence: auto
-    observable: /opt/hnx/bin/hnx facts mcp --config /etc/hnx-modules/agent-facts/facts.yml --check
+    observable: /opt/hnx/bin/hnx scripts run agent-facts/facts-sources --config /etc/hnx-modules/agent-facts/facts.yml
+    positive_control: {fixture: modules/agent-facts/fixtures/stale-record}
     expected: exit 0; one ok line per granted tool
     timeout: 300
     remediation: >-
       The line names the source: a folder missing from the vault snapshot (no vault lane reads it, or the sync stopped), a
       repository mirror that no longer resolves, or a controller that does not answer or refuses the token. Until it is fixed the
-      agents that use the tool report it as not measured.
+      agents that use the tool report it as not measured. Red (exit 1) is a source that answered with a fact missing or too
+      old; 100 is one that could not be asked.

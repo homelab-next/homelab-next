@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A throwaway secret store server of the role's pinned release, shared by the two rehearsals
-(test_secret_store_recovery.py, test_secret_store_restore.py).
+"""A throwaway secret store server of the role's pinned release, shared by the rehearsals
+(test_secret_store_*.py).
 
 A server is a child of the test: raft storage, a loopback TCP listener and a root-only unix
 listener, all under a pytest tmp_path, stopped by the test.  It never reads or writes a real host,
@@ -24,7 +24,9 @@ import subprocess
 import time
 from pathlib import Path
 
+import jinja2
 import pytest
+import yaml
 
 from tests.suite_policy import require_tool, required_tools
 
@@ -36,6 +38,7 @@ ROLE_DEFAULTS = next(  # the secret store's role: the one whose defaults carry t
 ROLE = ROLE_DEFAULTS.parent.parent
 PINNED = re.search(r'^\w+_version: "(\d+\.\d+\.\d+)"', ROLE_DEFAULTS.read_text(), re.M).group(1)
 SHARES, THRESHOLD = 3, 2
+SEAL_WAIT_S = 30.0
 
 
 class Hidden(str):
@@ -198,6 +201,62 @@ def typed(command: list[str], env: dict, answer: str) -> tuple[int, str]:
         os.close(main)
 
 
+def documented_policy(readme: str, name: str) -> str:
+    """The policy the README has the operator write, as written there."""
+    body = re.search(rf"bao policy write {name} - <<'EOF'\n(.*?)\n\s*EOF", readme, re.S)
+    return body.group(1).strip()
+
+
+def documented_approle(readme: str, address: str) -> dict:
+    """The snapshot principal's AppRole settings, bound to ``address`` instead of the store's."""
+    text = re.search(r"bao write auth/approle/role/hnx-snapshot ((?:.*\\\n)*.*)", readme).group(1)
+    text = re.sub(r"<[^>]*>", address, text.replace("\\\n", " "))  # <the store's own address>
+    return dict(word.split("=", 1) for word in text.split())
+
+
+def role_request(tasks: str, method: str, *, force: bool = False) -> str:
+    """The API path of the raft snapshot request the role's ``tasks`` file sends."""
+
+    def walk(items):
+        for task in items:
+            yield task
+            for key in ("block", "rescue", "always"):
+                yield from walk(task.get(key, []))
+
+    (uri,) = [
+        t["ansible.builtin.uri"]
+        for t in walk(yaml.safe_load((ROLE / "tasks" / tasks).read_text()))
+        if "sys/storage/raft" in t.get("ansible.builtin.uri", {}).get("url", "")
+    ]
+    assert uri["method"] == method
+    env = jinja2.Environment(
+        autoescape=jinja2.select_autoescape(default_for_string=False),  # a URL, no HTML
+        undefined=jinja2.StrictUndefined,
+    )
+    env.filters["bool"] = bool
+    variables = {f"{ROLE.name}_api_addr": "", f"{ROLE.name}_restore_force": force}
+    url = env.from_string(uri["url"]).render(variables)
+    return url.removeprefix("/v1/")
+
+
+def login(server, role_id: str, secret_id: str) -> str:
+    said = ok(server.tcp, "POST", "auth/approle/login",
+              {"role_id": role_id, "secret_id": secret_id})  # fmt: skip
+    return Hidden(said["auth"]["client_token"])
+
+
+def wait_sealed(sock: str) -> None:
+    """A restore of another cluster's snapshot answers first and seals a moment later: a share
+    entered in between is thrown away, and ``sys/health`` still says all is well."""
+    deadline = (
+        time.monotonic() + SEAL_WAIT_S
+    )  # hermetic: allow a bounded wait for the child to seal
+    while not ok(sock, "GET", "sys/seal-status")["sealed"]:
+        if time.monotonic() > deadline:
+            pytest.fail("the restored server did not seal itself")
+        time.sleep(0.05)
+
+
 class Server:
     """One server process over the storage in ``dir``."""
 
@@ -239,22 +298,34 @@ class Server:
         self.start()
 
 
+def admin_socket_block(path: str) -> str:
+    """The root-only unix listener that still starts a root generation (the role's admin socket)."""
+    return (
+        f'listener "unix" {{\n  address = "{path}"\n  socket_mode = "0600"\n'
+        "  disable_unauthed_generate_root_endpoints = false\n}\n"
+    )
+
+
 @contextlib.contextmanager
-def running_server(binary: str, d: Path, sock: Path, node_id: str):
+def running_server(binary: str, d: Path, sock: Path | None, node_id: str, config=None):
     """A new, uninitialised server with its storage under ``d``, stopped on the way out."""
     (d / "raft").mkdir(parents=True)
-    sock = str(sock)
     api, cluster = free_port(), free_port()
     host = socket.gethostbyname("localhost")  # numeric: the AppRole is bound to an address
-    (d / "c.hcl").write_text(
-        f'storage "raft" {{\n  path = "{d}/raft"\n  node_id = "{node_id}"\n}}\n'
-        f'listener "tcp" {{\n  address = "{host}:{api}"\n  cluster_address = "{host}:{cluster}"\n'
-        "  tls_disable = true\n}\n"
-        f'listener "unix" {{\n  address = "{sock}"\n  socket_mode = "0600"\n'
-        "  disable_unauthed_generate_root_endpoints = false\n}\n"
-        f'api_addr = "http://{host}:{api}"\ncluster_addr = "http://{host}:{cluster}"\n'
-        "disable_mlock = true\n"
-    )
+    if config:  # another configuration file, moved here: no unix socket unless it has one
+        sock = (host, api)
+        text = config(d, host, api, cluster)
+    else:
+        sock = str(sock)
+        text = (
+            f'storage "raft" {{\n  path = "{d}/raft"\n  node_id = "{node_id}"\n}}\n'
+            f'listener "tcp" {{\n  address = "{host}:{api}"\n  cluster_address = "{host}:{cluster}"\n'
+            "  tls_disable = true\n}\n"
+            f"{admin_socket_block(sock)}"
+            f'api_addr = "http://{host}:{api}"\ncluster_addr = "http://{host}:{cluster}"\n'
+            "disable_mlock = true\n"
+        )
+    (d / "c.hcl").write_text(text)
     server = Server(binary, sock, (host, api), d)
     try:
         server.start()

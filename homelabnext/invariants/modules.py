@@ -20,11 +20,12 @@ from __future__ import annotations
 import datetime as dt
 import pathlib
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import yaml
 
+from homelabnext import _paths
 from homelabnext._yaml import safe_load
 
 from ..generators import fleet_units
@@ -154,12 +155,16 @@ def dump(doc: dict) -> str:
 
 
 def check_files(
-    criterion: dict, module_dirs: Sequence[pathlib.Path]
-) -> dict[str, pathlib.Path] | None:
+    criterion: dict,
+    module_dirs: Sequence[pathlib.Path],
+    host_data: Mapping[str, Callable[[pathlib.Path], dict[str, bytes]]] | None = None,
+) -> dict[str, pathlib.Path | bytes] | None:
     """``{modules/<id>/<path>: source file}`` a host needs to run the criterion's observable:
     the check it names and the data files that check's header names.  Empty for an observable
     that is no ``hnx scripts run``; None for a check that reads the source tree (no host runs
-    it).  A script or a data file the module does not have is refused."""
+    it).  A script or a data file the module does not have is refused.  ``host_data`` makes, for a
+    check by its ``<module>/<script id>``, the files a host needs in place of the tree: given the
+    module's directory it returns ``{module-relative path: content}``, and the check runs."""
     if criterion.get("evidence") != "auto":
         return {}
     parsed = scripts_run.parse_observable(str(criterion.get("observable", "")))
@@ -177,9 +182,14 @@ def check_files(
     entry = checks.get(script)
     if entry is None:
         raise CadenceError(f"{cid}: {parsed[0]}: the module has no such check")
-    if entry.get("source_tree"):
+    make = (host_data or {}).get(parsed[0])
+    if entry.get("source_tree") and not make:
         return None
-    out = {}
+    out: dict[str, pathlib.Path | bytes] = {}
+    for rel, content in (make(mdir) if make else {}).items():
+        if _paths.escape(mdir, rel, links=_paths.NO_LINKS):
+            raise CadenceError(f"{cid}: {parsed[0]} makes {rel}, which is outside the module")
+        out[f"modules/{module}/{rel}"] = content
     for rel in (entry["path"], *entry.get("data", [])):
         src = mdir / rel
         if (
@@ -192,7 +202,7 @@ def check_files(
     return out
 
 
-def write_checks(files: dict[str, pathlib.Path], out_dir: pathlib.Path) -> None:
+def write_checks(files: dict[str, pathlib.Path | bytes], out_dir: pathlib.Path) -> None:
     """The files at their paths under ``out_dir``, and :data:`CHECKS_MANIFEST` naming them.  Two
     checks of one script id are refused: ``scripts run`` would run neither."""
     out_dir = pathlib.Path(out_dir)
@@ -200,7 +210,7 @@ def write_checks(files: dict[str, pathlib.Path], out_dir: pathlib.Path) -> None:
     for rel, src in sorted(files.items()):
         dest = out_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(src.read_bytes())
+        dest.write_bytes(src if isinstance(src, bytes) else src.read_bytes())
     twice = [p for p in script_catalog.build(out_dir, sorted(files)).problems if "duplicate" in p]
     if twice:
         raise CadenceError("; ".join(twice))

@@ -86,7 +86,7 @@ A YAML block in comments, introduced by the exact line `# hnx-script:` within th
 | `fixture_arg` | no, checks only | the option through which the check takes a fixture instead of the live source, for example `--input` |
 | `input_args` | no, checks only | its other options that make it judge chosen data or rules instead of the live ones; see "Recorded inputs" below |
 | `data` | no, checks only | files of its module the check reads beside itself, as module-relative paths; `hnx invariants units` installs them with it on a host |
-| `source_tree` | no, checks only | `true`: the check reads the source tree at large, so a host's unit records a criterion that runs it as `skip`, "not run on hosts" |
+| `source_tree` | no, checks only | `true`: the check reads the source tree at large, so a host's unit records a criterion that runs it as `skip`, "not run on hosts". One exception: for `core-recovery/end-of-life`, `hnx invariants units` reads what it needs from the tree and installs that beside it |
 | `installs_to` | no | the absolute path a role installs it at, so a unit's `ExecStart` resolves to it |
 
 ## Triggers: callers are discovered, never declared

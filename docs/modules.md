@@ -220,7 +220,7 @@ on one of these pages.
 | [the apply path](modules/apply.md) | From a selection to Ansible; Running it in an overlay |
 | [what the census gathers](modules/census.md) | What the census gathers |
 | [labelled objects](modules/census-labelled.md) | The readers of SSO clients, DNS records, firewall rules and secret names |
-| [how a swap works](modules/swap-flow.md) | How a swap works, end to end; Swap record 1.2 (draft: `platform/module_swap` 1.0) |
+| [how a swap works](modules/swap-flow.md) | How a swap works, end to end; Swap record 1.2 (draft: `platform/module_swap` 1.1) |
 | [removing a module](modules/remove.md) | `hnx modules remove`: steps, record file, approvals, when it is finished |
 | [replacing a module](modules/replace.md) | `hnx modules replace`: record, evidence, switch, rollback, close, where it stops |
 | [the product-name lint](modules/name-lint.md) | The product-name lint (rule 1) |
