@@ -49,7 +49,7 @@ SUITE = Suite(
     "inference",
     "OpenAI-compatible /v1 chat, streaming and embeddings behind a role alias",
     "conformance.protocols.inference:InferenceClient",
-    version="1.1.1",
+    version="1.1.2",
 )
 
 #: the schemas the contract exchanges, by ``$id`` name and major (ADR-0041 decision 8)
