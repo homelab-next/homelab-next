@@ -13,6 +13,7 @@ approves it (``MemoryAdmin.review``).
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,8 @@ from .compiler import CONSOLIDATION_SCOPE
 #: the platform keys a pass's batch writes in :data:`~.compiler.CONSOLIDATION_SCOPE`: the newest
 #: run rendered, and (once) when existing entries started their clocks
 CURSOR_KEY, MIGRATED_KEY = "through", "migrated"
+#: the platform key of the stuck counter, and the runs it remembers as counted
+STUCK_KEY, STUCK_RUNS = "stuck", 8
 #: the most closure identifiers of an index entry
 INDEX_MAX_CLOSURE = 32
 #: the most characters of a topic's summary line (ADR-0032's level 0)
@@ -74,6 +77,18 @@ def after_pass(state: Stuck, window: str | None, applied: bool) -> tuple[Stuck, 
     if state.refusals >= STUCK_AFTER and state.window != window:  # only an apply moves it
         return Stuck(window, count), "recover"
     return Stuck(window, count), "page" if count == STUCK_AFTER else None
+
+
+def read_stuck(entries: Mapping[str, Any]) -> tuple[Stuck, dict[str, Any]]:
+    """The stored counter of ``entries``, and the whole record beside it: ``runs`` counted
+    already, ``seen`` (the newest pass ``--due`` looked at) and ``applied_at``."""
+    found = (entries.get(CONSOLIDATION_SCOPE) or {}).get(STUCK_KEY)
+    doc = json.loads(found["value"]) if found and found.get("value") else {}
+    return Stuck(doc.get("window"), doc.get("refusals", 0)), {
+        "runs": list(doc.get("runs") or ()),
+        "seen": doc.get("seen"),
+        "applied_at": doc.get("applied_at"),
+    }
 
 
 class Refusal(Exception):

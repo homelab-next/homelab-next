@@ -35,7 +35,7 @@ func handleToolCalls(s *store.Store) http.HandlerFunc {
 		if err == nil {
 			p, _ := principalFrom(r.Context())
 			byRead := p.read && (p.actor == "" || p.actor == j.OnBehalfOf)
-			if !byRead && !mayAccessJob(r.Context(), j.SubmittedBy, j.OnBehalfOf) {
+			if !byRead && !mayReadJob(r.Context(), j) {
 				err = store.ErrNotFound
 			}
 		}

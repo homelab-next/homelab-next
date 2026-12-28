@@ -1651,11 +1651,17 @@ controller served, with the HTTP passthrough gone and these defaults made refusa
   `idempotency_key_mismatch` when the key was used for another. A resubmit is stored under its
   parent's owner, so its replay is looked up there once the caller may see the parent (an admin
   replaying its resubmit of a caller's run gets the child, not a conflict).
-- **`purpose`** (`consolidate`, a memory pass) is taken from a token with scope `admin` without
-  `names_actors` that names no actor, and 403 from every other request, so from all of them with
-  authentication off. A pass takes no `task_description` (400) and no `shadow` (400: it writes
-  memory), is refused (422 `pack_off`) for a profile whose runs get no pack, and only such a token
-  may resubmit it; a resubmit keeps its parent's purpose.
+- **`purpose`** (`consolidate`, a memory pass) is taken from a token with scope `admin` or
+  `consolidate` without `names_actors` that names no actor, and 403 from every other request, so
+  from all of them with authentication off. A pass takes no `task_description` (400) and no `shadow` (400: it writes
+  memory), is refused (422 `pack_off`) for a profile whose runs get no pack, and only a token
+  with scope `admin` may resubmit it; a resubmit keeps its parent's purpose.
+- **Scope `consolidate`**, for the timer that starts passes, stands alone in its token: a tokens
+  file that gives it beside another scope is refused. It submits `agent_key` with `purpose` (and an
+  `idempotency_key`) and nothing else (403 `passes_only`: an ordinary job, a resubmit,
+  `profile_id`, `priority`, `routine`), lists passes only, reads a pass and its tool calls, gets
+  404 for every other run id, and can cancel nothing (403). A controller from before it refuses the
+  whole tokens file: install the binary first.
 - **Size caps.** A submit body is at most `api.MaxSubmitBytes` (512 KiB) before it is decoded and
   a task at most `api.MaxTaskBytes` (256 KiB), each over its cap a 413; an idempotency key at most
   128 bytes. Every response is bounded too: a job's answer is cut when the scheduler stores it

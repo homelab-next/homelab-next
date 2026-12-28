@@ -53,7 +53,7 @@ from .memory import (
     secret_problems,
 )
 from .memory_index import IndexFiles
-from .pack import pack_profile
+from .pack import PURPOSE_CONSOLIDATE, pack_profile
 from .report import validate_report
 from .run_pack import (
     _LEFTOVER,
@@ -262,6 +262,40 @@ def _apply(
     return report, seen
 
 
+def _count_pass(
+    run_id: str,
+    *,
+    records: str,
+    now: Callable[[], datetime],
+    profiles: Sequence[str],
+    policy: str,
+    lock: str,
+    state: str,
+    deny: str,
+    **_: Any,
+) -> None:
+    """A memory pass goes to its stuck counter (before the outcome file, which a killed call
+    has not written).  It succeeded when the cursor has reached the newest run it was shown:
+    only an ``ok`` report moves it there, whatever this call's outcome is.  Any other run, and
+    a pass whose record or profile cannot be read, counts nothing."""
+    try:
+        pack_bytes = read_record(records, run_id)[1]
+        pack = json.loads(pack_bytes) if pack_bytes else {}
+        if pack.get("purpose") != PURPOSE_CONSOLIDATE:
+            return
+        bound = pack_profile(pack)
+        if bound is None:
+            return
+        profile = _profile(bound[0].removeprefix("profile:"), profiles, policy, lock)
+        through = max((t["finished_at"] for t in pack.get("transcripts") or ()), default="")
+    except (Refused, AgentError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return
+    store = MemoryStore(FileBackend(state, deny_path=deny, quarantine=False), now=now)
+    cursor = store.pass_cursor(profile)
+    applied = bool(through and cursor and cursor >= through)
+    store.count_pass(profile, run_id, applied=applied)
+
+
 def _complete(report: dict[str, Any], pack_id: str, profile_id: str) -> dict[str, Any]:
     """The hand-in as a ``report_result``: the platform's fields added where absent, and a secret
     anywhere refuses it."""
@@ -333,6 +367,8 @@ def report_run(
             outcome.update(state="applied", **seen)
             if report is not None:
                 _write(folder / REPORT, canonical_json(report), gid)
+        if request["state"] != "cancelled":
+            _count_pass(run_id, records=records, now=now, **inputs)
         _create(folder / OUTCOME, canonical_json(outcome), gid)
         return outcome
 

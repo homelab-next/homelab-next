@@ -1309,7 +1309,7 @@ A pass report is applied with `MemoryStore.apply_report` like any other. Its pac
 for each transcript, that run's pack hash and what it had rendered
 (`assemble_pack(..., transcripts=)`). Only a report with status `ok` moves the pass's cursor.
 
-**What a pass is given** (ADR-0050 plan step 6; nothing is dispatched yet):
+**What a pass is given** (ADR-0050 plan step 6):
 
 ```
 hnx agent memory consolidate COMPILED.json --dry-run --policy P --lock L --state memory.json \
@@ -1356,6 +1356,37 @@ among the rows of the request, the agent's own finished runs: one shared with a 
 going, or with another agent's, is not seen as shared. A profile it does not name gets no pass, nor does one
 whose `memory_consolidation.model_role` is not its `model_role` (`profile`). The result carries
 `pass.budgets`, the run budgets of the pass.
+
+**Starting a pass.** Without `--dry-run` the command submits a job with `purpose: consolidate` to
+the controller:
+
+```
+hnx agent memory consolidate COMPILED.json... --due --config consolidate.yml --sources sources.json \
+    --policy P --lock L --state memory.json --deny memory-deny.json
+```
+
+It prints one line per profile: `submitted`, `not due`, `waiting` or `off` (no
+`memory_consolidation`, not in the sources file, or no pack for it; a `null` source is in the
+file). A repeated submit answered with a run that is over is an error, and so is a full job list
+with no pass in it (a token wider than `consolidate` sees every job). With `--due` a pass is submitted when the last one, read from the job API, ended `every` or
+more ago; none is submitted while one is queued or running, and one queued for longer than `every`
+reads `waiting since` that time. Without `--due` the profiles named are submitted, due or not.
+The token has the scope `consolidate`; the settings file is described in the module
+(`homelabnext/agent/consolidate_due.py`).
+
+**A stuck window.** A pass succeeds when the cursor reaches the newest run it was shown, which
+takes a report with status `ok`: one with no update and at least one cite says "read, nothing to
+suggest", and the pass's task asks for it. The report helper counts, in the platform scope
+`memory-consolidation`, how often in a row the pass at the present cursor did not succeed, a
+`partial` or `deferred` report included; a cancelled pass counts nothing. `--due` counts the passes
+since its last look that failed before they had a pack (on its first look, the newest alone). Of
+those, `deferred` (no finished run to show) counts nothing either way; a pass whose pack cannot be
+assembled, its task not fitting its budget, is `over-bound`, not `deferred`; `unit-failed`, `timeout`, `profile`, `deny-file`, `grants`,
+`over-bound`, `mismatch` and a failure with no notice count. The third in a row pages once
+(`AGENT_MEMORY_CONSOLIDATION_STUCK`), with one recovery when a pass succeeds or the cursor moves.
+The page names the profile alone. Passes go on being submitted; there is no way to skip a window.
+
+No deploy role runs this on a timer yet.
 
 ## Prompt templates (G-01)
 

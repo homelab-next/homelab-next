@@ -291,7 +291,8 @@ orchestration_broker_names_actors: true
 # Rendered only while the token names actors.
 orchestration_broker_resubmit_actors: [profile:workflow-agents]
 # further callers: [{name, secret, scopes}]. A page that shows only the queue's counts needs no more
-# than scopes: [status] (a controller older than that scope refuses the tokens file)
+# than scopes: [status] (a controller older than that scope refuses the tokens file). consolidate (memory
+# passes: submit one, read them, nothing else) stands alone in its entry, and needs the newer binary first too
 orchestration_extra_callers: []
 
 # --- telemetry -------------------------------------------------------------------------------------

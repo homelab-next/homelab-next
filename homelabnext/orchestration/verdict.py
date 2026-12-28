@@ -207,6 +207,17 @@ def load_settings(path: str | Path) -> Settings:
     )
 
 
+def token_opener(settings: Any, opener: Any = None) -> Any:
+    """What opens a request that carries a token to ``settings.controller_url``."""
+    try:
+        check_plaintext(
+            settings.controller_url, credentials=True, allow_plaintext=settings.allow_plaintext
+        )
+    except ValueError as exc:
+        raise SettingsError(str(exc)) from None
+    return opener or credential_opener(settings.ca_file).open
+
+
 class Controller:
     """The two reads of the controller's job API this command makes: the list of an agent's
     newest jobs and one job's record. A GET only; the token is read from its file for each call."""
@@ -214,13 +225,7 @@ class Controller:
     def __init__(self, settings: Settings, opener: Any = None, timeout: float = 20.0) -> None:
         self.s = settings
         self.timeout = timeout
-        try:
-            check_plaintext(
-                settings.controller_url, credentials=True, allow_plaintext=settings.allow_plaintext
-            )
-        except ValueError as exc:
-            raise SettingsError(str(exc)) from None
-        self._open = opener or credential_opener(settings.ca_file).open
+        self._open = token_opener(settings, opener)
 
     def _get(self, path: str, params: Mapping[str, str] | None = None) -> Any:
         try:

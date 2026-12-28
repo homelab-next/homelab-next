@@ -550,9 +550,11 @@ def test_the_dry_run_says_when_every_run_has_no_pack(
     assert ("every run was left out (no-pack)" in got.err) is said
 
 
-def test_without_dry_run_nothing_is_dispatched(world, tmp_path, monkeypatch, capsys):
+def test_without_dry_run_a_pass_needs_the_controller_and_the_sources(
+    world, tmp_path, monkeypatch, capsys
+):
     assert cli(world, tmp_path, monkeypatch) == 2
-    assert "only --dry-run" in capsys.readouterr().err
+    assert "--config and --sources" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("changes", [1, 3], ids=["once", "every time"])

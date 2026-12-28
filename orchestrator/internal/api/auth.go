@@ -43,6 +43,9 @@ import (
 //     be given to automation that must not restart the fleet (ADR-0047 decision 11).
 //   - admin: everything above for every caller's jobs, plus /admin/* and /debug/pprof/* (when
 //     served at all).
+//   - consolidate: the memory passes' timer (ADR-0050): POST /jobs for a pass and nothing else,
+//     GET /jobs listing passes only, and GET /jobs/{id} with its tool calls for a pass; any other
+//     run id is a 404. No cancel, no resubmit. A token holds it alone.
 //
 // Actors (ADR-0045 decision 9): a token with names_actors, the broker's, says in the
 // On-Behalf-Of header which actor a request is for. The job it submits is recorded for that
@@ -63,6 +66,8 @@ const (
 	ScopeRead    Scope = "read"
 	ScopeStatus  Scope = "status"
 	ScopeStop    Scope = "stop"
+	// ScopeConsolidate stands alone in a token: beside another scope it could only widen it.
+	ScopeConsolidate Scope = "consolidate"
 )
 
 // scopeOpen marks a route that needs no token.
@@ -181,11 +186,14 @@ func parseTokensFile(path string) ([]credential, error) {
 		scopes := map[Scope]bool{}
 		for _, s := range t.Scopes {
 			switch Scope(s) {
-			case ScopeJobs, ScopeMetrics, ScopeAdmin, ScopeRead, ScopeStatus, ScopeStop:
+			case ScopeJobs, ScopeMetrics, ScopeAdmin, ScopeRead, ScopeStatus, ScopeStop, ScopeConsolidate:
 				scopes[Scope(s)] = true
 			default:
-				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, status, metrics, stop or admin)", path, t.Caller, s)
+				return nil, fmt.Errorf("api tokens file %s: caller %q: unknown scope %q (want jobs, read, status, metrics, stop, consolidate or admin)", path, t.Caller, s)
 			}
+		}
+		if scopes[ScopeConsolidate] && len(scopes) > 1 {
+			return nil, fmt.Errorf("api tokens file %s: caller %q: the consolidate scope stands alone", path, t.Caller)
 		}
 		if t.NamesActors && !scopes[ScopeJobs] && !scopes[ScopeAdmin] {
 			return nil, fmt.Errorf("api tokens file %s: caller %q: names_actors needs the jobs or admin scope", path, t.Caller)
@@ -265,7 +273,7 @@ func (a *Authenticator) authenticate(token string) *credential {
 }
 
 func (c *credential) principal() principal {
-	return principal{caller: c.caller, admin: c.scopes[ScopeAdmin], read: c.scopes[ScopeRead], mayName: c.namesActors, resubmitActors: c.resubmitActors}
+	return principal{caller: c.caller, admin: c.scopes[ScopeAdmin], read: c.scopes[ScopeRead], passesOnly: c.scopes[ScopeConsolidate], mayName: c.namesActors, resubmitActors: c.resubmitActors}
 }
 
 func (c *credential) allows(s Scope) bool { return c.scopes[ScopeAdmin] || c.scopes[s] }
@@ -303,6 +311,21 @@ func (c *credential) allowsReadOnly(method, path string) bool {
 	return false
 }
 
+// allowsPasses reports whether the consolidate scope lets the credential call the route; which
+// jobs it then reaches is the handlers' rule.
+func (c *credential) allowsPasses(method, path string) bool {
+	if !c.scopes[ScopeConsolidate] {
+		return false
+	}
+	switch path {
+	case "/jobs":
+		return method == http.MethodGet || method == http.MethodHead || method == http.MethodPost
+	case "/jobs/{id}", "/jobs/{id}/tool-calls":
+		return method == http.MethodGet || method == http.MethodHead
+	}
+	return false
+}
+
 type callerKey struct{}
 
 // principal is the authenticated identity a request carries.
@@ -313,6 +336,8 @@ type principal struct {
 	authOff bool   // the API is served without authentication: every job is every request's
 	mayName bool   // the token may name an actor
 	actor   string // the actor this request is for, "" for none
+	// passesOnly: scope consolidate: memory passes, and no other job.
+	passesOnly bool
 	// resubmitActors: named as the actor, these may resubmit any run of the caller's.
 	resubmitActors []string
 }
@@ -377,10 +402,20 @@ func principalFrom(ctx context.Context) (principal, bool) {
 // nothing.
 func mayAccessJob(ctx context.Context, submittedBy, onBehalfOf string) bool {
 	p, ok := principalFrom(ctx)
-	if !ok || (p.actor != "" && p.actor != onBehalfOf) {
+	// a passes-only token is judged by the job's purpose (mayReadJob), never by who submitted it
+	if !ok || p.passesOnly || (p.actor != "" && p.actor != onBehalfOf) {
 		return false
 	}
 	return p.authOff || p.admin || (p.caller != "" && p.caller == submittedBy && p.actor == onBehalfOf)
+}
+
+// mayReadJob reports whether the request may read j: mayAccessJob's rule, and for a passes-only
+// token every memory pass and no other job.
+func mayReadJob(ctx context.Context, j *store.Job) bool {
+	if p, ok := principalFrom(ctx); ok && p.passesOnly {
+		return p.actor == "" && j.Purpose != ""
+	}
+	return mayAccessJob(ctx, j.SubmittedBy, j.OnBehalfOf)
 }
 
 // mayResubmit reports whether the request may resubmit such a job: one it may access, or any
@@ -400,6 +435,10 @@ func listFilter(ctx context.Context, f *store.ListFilter) bool {
 	p, ok := principalFrom(ctx)
 	if !ok {
 		return false
+	}
+	if p.passesOnly {
+		f.PassesOnly = true
+		return true
 	}
 	if p.actor != "" {
 		f.OnBehalfOf = &p.actor
@@ -458,7 +497,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "invalid bearer token", http.StatusUnauthorized)
 			return
 		}
-		if !c.allows(need) && !c.allowsReadOnly(r.Method, route) {
+		if !c.allows(need) && !c.allowsReadOnly(r.Method, route) && !c.allowsPasses(r.Method, route) {
 			log.Printf("api: caller %q lacks scope %s for %q %q", c.caller, need, r.Method, r.URL.Path)
 			http.Error(w, fmt.Sprintf("the token lacks the %s scope", need), http.StatusForbidden)
 			return
