@@ -102,7 +102,9 @@ with its paths and listen address, is the private overlay's (ADR-0026 decision 3
   `secret`, `api_key`, `token`, `access_key`, `private_key` or `authorization` (JSON, YAML,
   `key=value`, HTTP headers), secrets recognisable by shape (JWTs, private key blocks, AWS access key
   ids, GitHub, Slack and provider keys, bearer tokens) and the password in `scheme://user:pass@host`
-  become `[redacted credential]`; keys and structure stay. So that a pasted sudo or audit log
+  become `[redacted credential]`; keys and structure stay. One exception (`keep_matches` in the same
+  file): after the sudo tag `NOPASSWD:` (this word, in upper case) a command path, `ALL` or another
+  sudo tag is left as it is, so a sudo rule can be read. So that a pasted sudo or audit log
   line does not carry a rollout task's `environment:`, the assignments after Ansible's `BECOME-SUCCESS-`
   marker are masked as one value, a hex run that holds the marker is masked whole, and the value of a
   shell assignment (`NAME=value`; the name in upper case, ending in `PW`, `PWD`, `_KEY`, `_SPEC` or

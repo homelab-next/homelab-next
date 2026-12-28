@@ -93,3 +93,9 @@ def test_large_innocent_text_is_quick():
     t = time.monotonic()
     assert cm.mask_text(text)[1] == 0
     assert time.monotonic() - t < 20
+
+
+def test_json_value_keeps_the_command_of_a_sudo_rule():
+    rule = "a ALL=(root) NOPASSWD: /usr/bin/true\npassword="
+    got, n = cm.mask_value({"content": rule + "fake-pw-0001"})
+    assert (got, n) == ({"content": rule + "[redacted credential]"}, 1)
