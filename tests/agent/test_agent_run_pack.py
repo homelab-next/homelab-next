@@ -788,8 +788,8 @@ def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(sit
         "HNX_RUNPACK_HELPER": json.dumps({"command": command, "records": str(site.records)}),
     }
     done = subprocess.run(
-        ["go", "test", "-count=1", "-v", "-run", "TestRunPack_ReadsWhatTheRealHelperWrote",
-         "./internal/runpack/"],
+        ["go", "test", "-tags=realhelper", "-count=1", "-v", "-run",
+         "TestRunPack_ReadsWhatTheRealHelperWrote", "./internal/runpack/"],
         cwd=REPO / "orchestrator", env=env, capture_output=True, text=True, timeout=100, check=False,
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr

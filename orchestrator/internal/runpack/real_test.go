@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build realhelper
+
 package runpack
 
 import (
@@ -13,11 +15,11 @@ import (
 
 // The two halves joined: the real `hnx agent run pack` answers the reader's own request and the
 // reader takes what it stored. tests/agent/test_agent_run_pack.py makes the helper's files and
-// runs this; without them it is skipped.
+// runs this with the build tag realhelper; an ordinary run does not have it.
 func TestRunPack_ReadsWhatTheRealHelperWrote(t *testing.T) {
 	raw := os.Getenv("HNX_RUNPACK_HELPER")
 	if raw == "" {
-		t.Skip("HNX_RUNPACK_HELPER is not set: run from tests/agent/test_agent_run_pack.py")
+		t.Fatal("HNX_RUNPACK_HELPER is not set: run from tests/agent/test_agent_run_pack.py")
 	}
 	var helper struct {
 		Command []string

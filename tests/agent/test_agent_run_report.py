@@ -806,8 +806,8 @@ def test_the_controllers_halves_join_both_commands(tmp_path):
         ),
     }
     done = subprocess.run(
-        ["go", "test", "-count=1", "-v", "-run", "TestRunReport_JoinsTheRealHelpers",
-         "./internal/runpack/"],
+        ["go", "test", "-tags=realhelper", "-count=1", "-v", "-run",
+         "TestRunReport_JoinsTheRealHelpers", "./internal/runpack/"],
         cwd=REPO / "orchestrator", env=env, capture_output=True, text=True, timeout=100, check=False,
     )  # fmt: skip
     assert done.returncode == 0, done.stdout + done.stderr
