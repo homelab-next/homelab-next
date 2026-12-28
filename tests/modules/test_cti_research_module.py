@@ -584,6 +584,7 @@ def test_the_matcher_unit_has_no_network_and_no_credential():
     unit = _render("match.service.j2", ctx, "real")
     lines = set(unit.splitlines())
     assert {"PrivateNetwork=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_UNIX"} <= lines
+    assert "PrivatePIDs=yes" in lines  # the lane's job, same user, has network and a login
     assert "User=hnx-cti-research-real" in lines and "LoadCredential" not in unit
     assert "ReadWritePaths=/var/lib/hnx-modules/cti-research/real" in lines
     assert "/pages/real/got" in _render("match.path.j2", ctx, "real")
