@@ -60,7 +60,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -334,7 +334,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -596,7 +596,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -858,7 +858,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1120,7 +1120,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1382,7 +1382,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1648,7 +1648,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).
@@ -1910,7 +1910,7 @@ argument_specs:
       media_automation_tdarr_image:
         type: str
         description: repository:tag@sha256:<digest> of the tdarr image.
-        default: ghcr.io/haveagitgat/tdarr:3.04.00@sha256:0ea9217f69f40e49977dbcbc0319224e625c90d808d39bf075483fe45e9612f1
+        default: ghcr.io/haveagitgat/tdarr:3.13.00@sha256:2a77b7a641e1d9b10e59d51b6cd3d118529f821328be4cefeb08b496704e19fc
       media_automation_bind:
         type: str
         description: The guest's own IPv4 address every port is published on (never all interfaces).

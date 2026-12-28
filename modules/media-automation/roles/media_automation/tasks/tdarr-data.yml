@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+# The transcode server keeps its database (libraries, accounts, flows, settings) in /app/server. A
+# container made without that directory mounted from the data root holds the only copy itself, and the
+# converge that adds the mount replaces the container. So before the new compose file is written: have
+# the new image, stop that container and copy the directory out. As long as that container exists it
+# holds the truth: a run that stops part way leaves it in place, and the next run copies again (the
+# copy names the container it came from, so it is told from a database somebody else put there).
+- name: Find the transcode container the stack already has
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - -a
+      - -q
+      - --filter
+      - label=com.docker.compose.project=media-automation
+      - --filter
+      - label=com.docker.compose.service=tdarr
+  register: media_automation_tdarr_found
+  changed_when: false
+  # a render without a start, or a dry run, may come before docker is installed (the module's own
+  # answer then: 2, "no such file", and no error text); a docker that is there and does not answer
+  # says nothing about the container, so that stops the run
+  failed_when: >-
+    media_automation_tdarr_found.rc | default(1) != 0
+    and (media_automation_start | bool and not ansible_check_mode
+         or media_automation_tdarr_found.rc | default(1) != 2
+         or media_automation_tdarr_found.stderr | default('') != '')
+  check_mode: false
+
+- name: Read what the transcode container has mounted
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{% raw %}{{range .Mounts}}{{println .Type .Destination}}{{end}}{% endraw %}", "{{ item }}"]
+  loop: "{{ media_automation_tdarr_found.stdout_lines | default([]) }}"
+  register: media_automation_tdarr_mounts
+  changed_when: false
+  check_mode: false
+
+- name: Carry the database out of a container that has no mount for it
+  when:
+    - media_automation_tdarr_found.stdout_lines | default([]) | length > 0
+    - media_automation_tdarr_mounts.results | rejectattr('stdout_lines', 'contains', 'bind /app/server') | list | length > 0
+  vars:
+    media_automation_tdarr_server: "{{ media_automation_data_root }}/config/tdarr/server"
+    media_automation_tdarr_container: "{{ media_automation_tdarr_found.stdout_lines[0] | trim }}"
+  block:
+    - name: Refuse to write a compose file that would cost the database later
+      ansible.builtin.assert:
+        that:
+          - media_automation_start | bool
+          - media_automation_tdarr_found.stdout_lines | length == 1
+        fail_msg: >-
+          media-automation: the transcode container holds the only copy of its database, and the next start
+          with the new compose file would replace it. Nothing was changed: run once with
+          media_automation_start true and exactly one transcode container (found
+          {{ media_automation_tdarr_found.stdout_lines | length }}), which copies the database out first.
+    - name: Look for files already in the database directory
+      ansible.builtin.find:
+        paths: "{{ media_automation_tdarr_server }}"
+        file_type: any
+        hidden: true
+      register: media_automation_tdarr_present
+    - name: Read which container an earlier copy came from
+      ansible.builtin.slurp:
+        src: "{{ media_automation_tdarr_server }}.from"
+      register: media_automation_tdarr_from
+      failed_when: false
+    - name: Refuse to choose between two databases
+      ansible.builtin.assert:
+        that: >-
+          media_automation_tdarr_present.matched == 0 or
+          media_automation_tdarr_from.content | default('') | b64decode | trim == media_automation_tdarr_container
+        fail_msg: >-
+          media-automation: {{ media_automation_tdarr_server }} holds files, and the transcode container
+          {{ media_automation_tdarr_container }} has no mount for them, so it holds a database of its own.
+          Nothing was changed. To take the container's, empty the directory; to keep the directory's, remove
+          the container. Then run again.
+    - name: Look for the new image
+      ansible.builtin.command:
+        argv: [docker, image, inspect, --format, ok, "{{ media_automation_tdarr_image }}"]
+      register: media_automation_tdarr_image_here
+      changed_when: false
+      failed_when: false
+      check_mode: false
+    - name: Pull it while the old container still runs
+      ansible.builtin.command:
+        argv: [docker, pull, --quiet, "{{ media_automation_tdarr_image }}"]
+      changed_when: true
+      when: media_automation_tdarr_image_here.rc | default(0) != 0
+    - name: Stop the transcode container
+      ansible.builtin.command:
+        argv: [docker, stop, "{{ media_automation_tdarr_container }}"]
+      changed_when: true
+    - name: Remove the copy an earlier run left part way
+      ansible.builtin.file:
+        path: "{{ media_automation_tdarr_server }}.carry"
+        state: absent
+    - name: Copy the database out of the container
+      ansible.builtin.command:
+        argv: [docker, cp, "{{ media_automation_tdarr_container }}:/app/server", "{{ media_automation_tdarr_server }}.carry"]
+      changed_when: true
+    - name: Give the copy to the apps' user
+      ansible.builtin.command:
+        argv: [chown, -R, "{{ media_automation_uid | int }}:{{ media_automation_gid | int }}", "{{ media_automation_tdarr_server }}.carry"]
+      changed_when: true
+    - name: Name the container the copy comes from
+      ansible.builtin.copy:
+        content: "{{ media_automation_tdarr_container }}\n"
+        dest: "{{ media_automation_tdarr_server }}.from"
+        owner: "{{ media_automation_uid | int }}"
+        group: "{{ media_automation_gid | int }}"
+        mode: "0600"
+    - name: Remove the earlier copy of the same container
+      ansible.builtin.file:
+        path: "{{ media_automation_tdarr_server }}"
+        state: absent
+      when: media_automation_tdarr_present.matched > 0
+    - name: Move the copy into place
+      ansible.builtin.command:
+        argv: [mv, -T, "{{ media_automation_tdarr_server }}.carry", "{{ media_automation_tdarr_server }}"]
+      changed_when: true

@@ -84,7 +84,7 @@ def test_the_browser_starts_on_a_blank_page():
 
 
 def test_the_derived_reference_is_accepted_and_rendered(tmp_path):
-    r = run_role(tmp_path, ROLE, "main", mv(tmp_path, **{VAR: DERIVED}), env=SECRETS)
+    r = run_role(tmp_path, ROLE, "main", mv(tmp_path, **{VAR: DERIVED}), env=docker(tmp_path, ""))
     assert r.returncode == 0, r.stdout + r.stderr
     assert compose(tmp_path)["flaresolverr"]["image"] == DERIVED
 
@@ -136,10 +136,11 @@ def test_an_archive_without_its_sha256_or_the_reverse_is_refused(tmp_path, half)
     assert r.returncode != 0 and not (tmp_path / "app").exists(), r.stdout
 
 
-def test_with_the_upstream_pin_the_daemon_is_asked_nothing_even_with_an_archive(tmp_path):
+def test_with_the_upstream_pin_the_daemon_is_asked_for_no_image_even_with_an_archive(tmp_path):
     env = docker(tmp_path, "")
     v = archive_vars(tmp_path)
     v[VAR] = UPSTREAM
     r = run_role(tmp_path, ROLE, "main", v, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert calls(tmp_path) == [] and compose(tmp_path)["flaresolverr"]["image"] == UPSTREAM
+    asked = [c for c in calls(tmp_path) if not c.startswith("ps ")]  # ps: the transcode container
+    assert asked == [] and compose(tmp_path)["flaresolverr"]["image"] == UPSTREAM
