@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 from forge_front import LOOPBACK
-from rolerun import fake, first_run, run_role
+from rolerun import fake, first_run, run_role, tree
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = str(ROOT / "modules" / "intel-ingest" / "roles" / "intel_ingest")
@@ -370,3 +370,15 @@ def test_a_bad_hosts_entry_is_refused(tmp_path):
     v[P + "cloudinit_hosts_template"] = ""
     assert run_role(tmp_path, ROLE, "main", v, env=SECRETS).returncode != 0
     assert not (tmp_path / "hosts").exists()
+
+
+def test_a_dry_run_of_health_reads_the_timer(tmp_path):
+    v = _installed(tmp_path, state_seed_file=str(_seed(tmp_path)))
+    before = tree(tmp_path / "data")
+    env = {**SECRETS, **_systemctl(tmp_path)}
+    r = run_role(tmp_path, ROLE, "health", v, env=env, check=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    off = {**SECRETS, **_systemctl(tmp_path, active=False)}
+    bad = run_role(tmp_path, ROLE, "health", v, env=off, check=True)
+    assert bad.returncode != 0 and "is not active" in bad.stdout
+    assert tree(tmp_path / "data") == before

@@ -8,6 +8,7 @@
   register: ntfy_run_uid
   changed_when: false
   tags: [backup, export]
+  check_mode: false  # read-only: it runs in --check too
 
 - name: Copy both databases and list them
   ansible.builtin.command:

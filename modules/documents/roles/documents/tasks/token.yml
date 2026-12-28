@@ -18,12 +18,21 @@
   no_log: true
   tags: [restore]
 
+- name: Say that a dry run seeds no token
+  ansible.builtin.debug:
+    msg: >-
+      documents (dry run): the API tokens were not seeded or checked
+  when: ansible_check_mode
+  tags: [restore]
+
 - name: Say that the service account does not exist yet
   ansible.builtin.debug:
     msg: >-
       documents: no account named {{ documents_api_user }} yet, so the API token was not seeded.
       Import the library (or create the account) and run the role again; health fails until it is seeded.
-  when: "'HNX-TOKEN no-user' in documents_token.stdout"
+  when:
+    - not ansible_check_mode
+    - "'HNX-TOKEN no-user' in documents_token.stdout"
   tags: [restore]
 
 # The agents' account: created (without a password, so it cannot sign in to the web UI), neither staff
@@ -53,5 +62,7 @@
     msg: >-
       documents: the agents' account {{ documents_agent_user }} was not created: the administrator
       {{ documents_api_user }} does not exist yet. Import the library and run the role again.
-  when: documents_agent_user | length > 0 and 'HNX-AGENT deferred' in documents_agent.stdout
+  when:
+    - not ansible_check_mode
+    - documents_agent_user | length > 0 and 'HNX-AGENT deferred' in documents_agent.stdout
   tags: [restore]

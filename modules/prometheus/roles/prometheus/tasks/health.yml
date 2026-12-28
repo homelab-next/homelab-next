@@ -32,6 +32,7 @@
       loop: [status/runtimeinfo, rules, targets]
       register: prometheus_api
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: Read the rule names and the retention that are loaded
       ansible.builtin.set_fact:
         prometheus_runtime: "{{ prometheus_api.results[0].json.data }}"
@@ -59,7 +60,8 @@
           {{ prometheus_runtime.reloadConfigSuccess }}; retention {{ prometheus_runtime.storageRetention | default('?') }},
           wanted {{ prometheus_retention_time }}; missing rules
           {{ (prometheus_rule_names + prometheus_extra_rule_names) | difference(prometheus_loaded_rules) }}; rules not ok {{ prometheus_loaded_rule_health }};
-          jobs {{ prometheus_active_jobs }}); check the container's log for the reload error
+          jobs {{ prometheus_active_jobs }}); {{ 'in a dry run this is also what a setting that is not installed yet looks like'
+          if ansible_check_mode else "check the container's log for the reload error" }}
     - name: Look for the alert forwarder's last send record
       ansible.builtin.slurp:
         src: "{{ prometheus_state_dir }}/send-status.json"

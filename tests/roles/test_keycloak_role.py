@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from rolerun import fake, run_role
+from rolerun import fake, run_role, tree
 
 from homelabnext.generators import generate
 from homelabnext.registry import load
@@ -578,3 +578,19 @@ def test_creating_the_exempt_flow_sets_every_requirement_and_the_conditions_conf
         (2, "step", "conditional-user-role", "REQUIRED"),
         (2, "step", "webauthn-authenticator", "REQUIRED"),
     ]
+
+
+def test_dry_runs_of_health_and_export_sign_in_nowhere_and_write_nothing(tmp_path, pki):
+    with StandIn(tmp_path, ADMIN, pki=pki) as kc:
+        env = {**secrets_env(pki), **_docker(tmp_path)}
+        v = _live(tmp_path, kc, keycloak_start=True)
+        assert run_role(tmp_path, ROLE, "main", v, env=env).returncode == 0
+        assert run_role(tmp_path, ROLE, "export", v, env=env).returncode == 0
+        before = tree(tmp_path / "data")
+        (tmp_path / "docker.log").write_text("")
+        for hook in ("health", "export", "main"):
+            r = run_role(tmp_path, ROLE, hook, v, env=env, check=True)
+            assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+            assert "the admin API was not asked" in r.stdout
+        assert tree(tmp_path / "data") == before
+        assert "pg_dump" not in (tmp_path / "docker.log").read_text()

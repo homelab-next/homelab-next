@@ -13,15 +13,25 @@
       HNX_API_USER: "{{ intelowl_api_user }}"
       HNX_API_TOKEN: "{{ lookup('hnx_secret', intelowl_api_login_ref) }}"
 
+- name: Say that a dry run seeds no token
+  ansible.builtin.debug:
+    msg: >-
+      intelowl (dry run): the API token was not seeded or checked
+  when: ansible_check_mode
+
 - name: Say that the API account does not exist yet
   ansible.builtin.debug:
     msg: >-
       intelowl: no account named {{ intelowl_api_user }} yet, so the API token was not seeded.
       Restore the database (or bootstrap the administrator) and run the role again.
-  when: "'HNX-TOKEN no-user' in intelowl_exec_out.stdout"
+  when:
+    - not ansible_check_mode
+    - "'HNX-TOKEN no-user' in intelowl_exec_out.stdout"
 
 - name: Report that the token was written
   ansible.builtin.debug:
     msg: "intelowl: the API token was {{ 'created' if 'HNX-TOKEN created' in intelowl_exec_out.stdout else 'replaced' }}"
   changed_when: true
-  when: "'HNX-TOKEN created' in intelowl_exec_out.stdout or 'HNX-TOKEN replaced' in intelowl_exec_out.stdout"
+  when:
+    - not ansible_check_mode
+    - "'HNX-TOKEN created' in intelowl_exec_out.stdout or 'HNX-TOKEN replaced' in intelowl_exec_out.stdout"

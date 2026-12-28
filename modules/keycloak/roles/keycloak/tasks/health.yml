@@ -37,11 +37,14 @@
       ansible.builtin.assert:
         that: keycloak_api_result.problems | length == 0
         fail_msg: "keycloak: {{ keycloak_api_result.problems | join('; ') }}"
+      when: not ansible_check_mode
     - name: Approvers who have not signed in yet are a named state, not a failure
       ansible.builtin.debug:
         msg: >-
           keycloak: {{ keycloak_api_result.pending_first_login | length }} approvers have no passkey yet
           (pending first login: {{ keycloak_api_result.pending_first_login | join(', ') }}); the
           webauthn-register action is still pending for each, so the first sign-in registers it
-      when: keycloak_api_result.pending_first_login | default([]) | length > 0
+      when:
+        - not ansible_check_mode
+        - keycloak_api_result.pending_first_login | default([]) | length > 0
   tags: [health]

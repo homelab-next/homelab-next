@@ -29,6 +29,7 @@
       register: caddy_cert_days
       changed_when: false
       failed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: Fail when renewal has not kept the certificate ahead of its expiry
       ansible.builtin.assert:
         that: caddy_cert_days.rc == 0
@@ -57,6 +58,7 @@
                wget, -q, -T, "5", -O, -, "http://127.0.0.1:2019/config/"]  # no-raw-endpoint: allow the admin API on the container's own loopback
       register: caddy_live_config
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: Probe the edge on its own address
       ansible.builtin.command:
         argv:
@@ -73,6 +75,7 @@
         stdin: "{{ caddy_live_config.stdout }}"
       register: caddy_probe
       changed_when: false
+      check_mode: false  # read-only: it runs in --check too
     - name: Read the probe's findings
       ansible.builtin.set_fact:
         caddy_found: "{{ caddy_probe.stdout | from_json }}"

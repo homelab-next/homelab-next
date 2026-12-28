@@ -31,6 +31,12 @@
   no_log: true
   failed_when: false
 
+- name: Say what a dry run did not ask ({{ keycloak_api_mode }})
+  ansible.builtin.debug:
+    msg: >-
+      keycloak (dry run): the admin API was not asked ({{ keycloak_api_mode }}: it needs a sign-in), so nothing it reports was looked at
+  when: ansible_check_mode
+
 - name: The IdP's admin API answered ({{ keycloak_api_mode }})
   when: not ansible_check_mode
   ansible.builtin.assert:
@@ -40,3 +46,4 @@
 - name: Keep the result ({{ keycloak_api_mode }})
   ansible.builtin.set_fact:
     keycloak_api_result: "{{ keycloak_api_run.stdout | from_json }}"
+  when: not ansible_check_mode

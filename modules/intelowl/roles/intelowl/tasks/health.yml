@@ -44,6 +44,7 @@
       ansible.builtin.include_tasks: exec.yml
       vars:
         intelowl_exec_label: STATE
+        intelowl_exec_reads: true
         intelowl_exec_hide: false
         intelowl_exec_code: "{{ intelowl_state_code }}"
         intelowl_exec_env:
@@ -52,6 +53,7 @@
       ansible.builtin.set_fact:
         intelowl_state: >-
           {{ (intelowl_exec_out.stdout_lines | select('match', '^HNX-STATE ') | first | regex_replace('^HNX-STATE ', '')) | from_json }}
+      when: intelowl_exec_out is not skipped
     - name: Every requested analyzer exists, is enabled and every class is covered
       ansible.builtin.assert:
         that:
