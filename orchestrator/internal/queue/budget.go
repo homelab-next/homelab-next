@@ -74,17 +74,17 @@ func sessionBudgets(p *profile.Profile) runner.Budgets {
 }
 
 // runLimit is how long this admission's attempts may take: the job deadline, and for a profile
-// with budgets what is left of max_runtime_s. store records the budgeted end on the row; it is
+// with a max_runtime_s, its own or its budgets', what is left of it. store records the budgeted end on the row; it is
 // called as a session starts, so a run that did no work starts a new one at its next admission
 // and every later admission keeps the first session's. A stored end further off than a whole
 // budget (a clock set back) is cut to one.
 func (sch *Scheduler) runLimit(job *store.Job, prof *profile.Profile) (limit time.Duration, started func()) {
 	limit = sch.jobDeadline()
-	if prof.Budgets == nil {
+	runtime, bounded := prof.RuntimeBound()
+	if !bounded {
 		return limit, nil
 	}
 	now := time.Now()
-	runtime := time.Duration(prof.Budgets.MaxRuntimeS) * time.Second
 	end := now.Add(runtime)
 	if job.Deadline != nil && job.Deadline.Before(end) {
 		end = *job.Deadline
