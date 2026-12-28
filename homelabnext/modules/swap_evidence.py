@@ -49,6 +49,7 @@ installed ones and read from the base like all evidence; it cannot reuse the nam
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import shutil
@@ -277,19 +278,24 @@ def from_git(
     extra_reports: Sequence[Path] = (),
     require_live: bool = True,
     workdir: Path | None = None,
+    today: dt.date | None = None,
 ) -> ModelEvidence:
     """The evidence for a swap from ``base`` to the working tree of ``root`` (see the module
     docstring).  ``store=None`` gives no store, which live evidence then refuses.  The base's
     suites are written under ``workdir`` (a private temporary directory, removed with the
-    evidence, when None), since the report check reads them by path. With ``suites=None``,
+    evidence, when None), since the report check reads them by path. ``today`` bounds an owner
+    acceptance's date; without it none holds. With ``suites=None``,
     ``extra_suites`` names a directory of the base whose ``*.yml`` suites run beside the
     installed ones."""
     sha = resolve_base(root, base)
-    before = _table(read_base(root, sha, roles), f"{roles} at {sha[:12]}")
+    old = read_base(root, sha, roles)
+    before = _table(old, f"{roles} at {sha[:12]}")
     head = read_head(root, roles)
     if head is None:
         raise EvidenceError(f"{roles}: not in the working tree")
     after = _table(head, roles)
+    before_rows = _json(old, f"{roles} at {sha[:12]}")["roles"]
+    after_rows = _json(head, roles)["roles"]
     model_store = None
     if store is not None:
         try:
@@ -335,6 +341,9 @@ def from_git(
         reports=found,
         store=model_store,
         require_live=require_live,
+        before_rows=before_rows,
+        after_rows=after_rows,
+        today=today,
         **given,
     )
     if owned:
@@ -579,7 +588,13 @@ def removed_role_consumers(
 
 
 def gate(
-    root: Path, base: str, *, roles: str | None = None, layout: Layout = REPO
+    root: Path,
+    base: str,
+    *,
+    roles: str | None = None,
+    layout: Layout = REPO,
+    today: dt.date | None = None,
+    used: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], str]:
     """(the problems, what was decided).  A role table that is the base's passes; a changed one
     needs at least one swap record added or changed under :data:`SWAPS`, and every such record
@@ -589,7 +604,9 @@ def gate(
     names it in ``model_role_changes`` (every name there must be such a role); a record that
     rebinds, or names, other roles covers nothing for it.  Module, site and migration checks are
     ``swap-check``'s.  ``layout`` says where the inputs are (:data:`REPO`, or :data:`OVERLAY`);
-    ``roles`` overrides its role table."""
+    ``roles`` overrides its role table.  ``today`` bounds an owner acceptance's date (without
+    it none holds), and each acceptance a record's check used is appended to ``used``, with the
+    record's path."""
     from homelabnext.modules import swap as ms
 
     roles = roles or layout.roles
@@ -616,6 +633,7 @@ def gate(
             suites=layout.suites,
             extra_suites=layout.extra_suites,
             workdir=Path(tmp),
+            today=today,
         )
         trust = _trust_changes(_json(old, roles), _json(head, roles)) if old and head else {}
         changed = sorted(set(_roles_changed(ev.before, ev.after)) | set(trust))
@@ -638,14 +656,17 @@ def gate(
                 problems.append(f"{rel}: a symbolic link on its path")
                 continue
             try:
-                record = ld.load_input(root / rel, budget)
+                record = ld.load_input(root / rel, budget, unique_keys=True)
             except ld.Unreadable as exc:
                 raise EvidenceError(f"{rel}: {exc}") from None
             errs = ld._errors(schema, record)
             if errs:
                 problems += [f"{rel}: record: {e}" for e in errs]
                 continue
-            problems += [f"{rel}: {p}" for p in ms.model_role_problems(record, ev)]
+            mine: list[dict[str, Any]] = []
+            problems += [f"{rel}: {p}" for p in ms.model_role_problems(record, ev, used=mine)]
+            if used is not None:
+                used += [{**item, "record": rel} for item in mine]
             problems += [f"{rel}: {p}" for p in _extend_leaves_lab(record, old, head, roles)]
             for alias in record.get("model_role_changes", []):
                 role = alias.removeprefix("mdl:")

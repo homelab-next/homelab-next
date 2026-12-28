@@ -151,9 +151,11 @@ def _root(arg: Path | None) -> Path:
     return root
 
 
-def _read(path: Path, what: str, budget: ld.Budget | None = None) -> Any:
+def _read(
+    path: Path, what: str, budget: ld.Budget | None = None, *, unique_keys: bool = False
+) -> Any:
     try:
-        return ld.load_input(path, budget)
+        return ld.load_input(path, budget, unique_keys=unique_keys)
     except ld.Unreadable as exc:
         raise ld.LoaderError(f"{what} {path}: {exc}") from None
 
@@ -667,6 +669,17 @@ def _swap_licences(record: Any, mods: dict[str, Any]) -> dict[str, Any] | None:
     return out
 
 
+def _accepted(used: list[dict]) -> list[dict]:
+    """The owner acceptances a run honoured, for ``--json``."""
+    keys = ("role", "accepted_by", "date", "reason", "pins", "record")
+    return [{k: a[k] for k in keys} for a in used]
+
+
+def _print_accepted(used: list[dict]) -> None:
+    for a in used:
+        print(f"accepted: the egress canary of {a['role']}, by {a['accepted_by']}, {a['date']}")
+
+
 def _swap_check(args: argparse.Namespace) -> int:
     """The record's problems with the repository's evidence: 1 when it does not hold, 2 when an
     input (the record, the role table at either end, the store, a report) cannot be read."""
@@ -688,7 +701,7 @@ def _swap_check(args: argparse.Namespace) -> int:
     if args.record.is_symlink():
         raise ld.LoaderError(f"record {args.record}: a symbolic link")
     budget = ld.Budget()
-    record = _read(args.record, "record", budget)
+    record = _read(args.record, "record", budget, unique_keys=True)
     problems = [
         f"record: {e}"
         for e in ld._errors(ld._schema("platform", "module_swap.schema.json"), record)
@@ -711,14 +724,19 @@ def _swap_check(args: argparse.Namespace) -> int:
                 roles=args.roles or se.ROLES,
                 extra_reports=args.report,
                 workdir=Path(tmp),
+                today=dt.datetime.now(dt.UTC).date(),  # hermetic: allow CLI edge: an acceptance
             )
+        used: list[dict] = []
         if not problems:
-            problems = ms.module_swap_problems(record, tree.mods, site, models=models)
+            problems = ms.module_swap_problems(record, tree.mods, site, models=models, used=used)
+    used = [{**item, "record": str(args.record)} for item in used]
     licence = _swap_licences(record, tree.mods)
     if args.json:
         doc = {"problems": problems, "base": base, "evidence": models is not None}
         if licence:
             doc["licence"] = licence
+        if used:
+            doc["accepted"] = _accepted(used)
         print(json.dumps(doc, indent=2))
     else:
         for p in problems:
@@ -729,6 +747,7 @@ def _swap_check(args: argparse.Namespace) -> int:
                 f"licence: {frm['module']} {frm['text']} -> {to['module']} {to['text']}"
                 + ("" if frm["text"] == to["text"] else " (the licence changes)")
             )
+        _print_accepted(used)
         what = "with model evidence from the base" if models else "no model evidence needed"
         print(f"hnx modules swap-check: {len(problems)} problem(s) ({what}, base {base})")
     return 1 if problems else 0
@@ -759,12 +778,20 @@ def _swap_gate(args: argparse.Namespace) -> int:
     else:
         root = _root(args.root)
     base = _ci_base(root, "swap-gate") if args.ci_base else args.base
-    problems, what = se.gate(root, base or "", roles=args.roles, layout=layout)
+    used: list[dict] = []
+    today = dt.datetime.now(dt.UTC).date()  # hermetic: allow CLI edge: an acceptance's date
+    problems, what = se.gate(
+        root, base or "", roles=args.roles, layout=layout, today=today, used=used
+    )
     if args.json:
-        print(json.dumps({"problems": problems, "decided": what}, indent=2))
+        doc = {"problems": problems, "decided": what}
+        if used:
+            doc["accepted"] = _accepted(used)
+        print(json.dumps(doc, indent=2))
     else:
         for p in problems:
             print(p)
+        _print_accepted(used)
         print(f"hnx modules swap-gate: {len(problems)} problem(s) ({what})")
     return 1 if problems else 0
 
