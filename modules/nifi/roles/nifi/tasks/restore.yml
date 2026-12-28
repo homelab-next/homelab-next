@@ -10,7 +10,8 @@
 # (the stored flow's sensitive values are encrypted with it).
 #
 # flows: the portable flow definitions in flows/, each checked against the listing, are imported by name
-# into the running service when no process group of that name exists (nothing is replaced).
+# into the running service when no process group of that name exists. An existing group is replaced only
+# when nifi_flow_update names it and its definition differs.
 - block:
     - name: Validate the inputs
       ansible.builtin.include_tasks: validate.yml

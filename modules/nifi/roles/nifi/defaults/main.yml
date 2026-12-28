@@ -125,3 +125,6 @@ nifi_restore_mode: state
 # controller services are ENABLED); absent or false leaves it as it is (stopped when new). The context
 # (nifi_parameter_context) and the services are converged for every named flow either way.
 nifi_flow_run: {}
+# flows mode, names from the listing whose existing group has its contents replaced when it differs from the
+# definition (changes made to it in the service are lost; refused while it holds queued data); others are left
+nifi_flow_update: []
