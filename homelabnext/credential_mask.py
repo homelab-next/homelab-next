@@ -5,7 +5,8 @@ The list is data, ``credential_patterns.json`` beside this module: values of key
 ``password``, ``token`` or ``authorization`` (JSON, YAML, ``key=value``, HTTP headers), secrets that
 are recognisable by shape (JWTs, private key blocks, AWS access key ids, GitHub, Slack and provider
 keys, bearer tokens) and the password in ``scheme://user:password@host``. A credential becomes
-``[redacted credential]``; keys and structure stay. The result is the masked text and a count: the
+``[redacted credential]``; keys and structure stay. The list's ``keep_matches`` are the exceptions: a
+command path after the sudo tag ``NOPASSWD:`` is not a password. The result is the masked text and a count: the
 count is the only thing to log, never a value.
 
 The gateway (``orchestrator/internal/credmask``, the one point every agent model call passes)
@@ -53,6 +54,10 @@ class Masker:
         names = "(?:" + "|".join(doc["key_names"]) + ")"
         self._key_re = re.compile(rf"(?i)^{_KEY_PREFIX}{names}$")
         self._keep = {v.lower() for v in doc.get("keep_values", [])}
+        # whole matches that are no credential (a sudo tag and its command); "next" is what the match
+        # holds of a following line written as an escape, and must name no key
+        self._keep_matches = tuple(re.compile(r) for r in doc.get("keep_matches", []))
+        self._names_re = re.compile("(?i)" + names)
         self._patterns = tuple(
             _Pattern(
                 p["id"],
@@ -66,6 +71,13 @@ class Masker:
         trimmed = value.strip().strip("\"'")
         return not trimmed or trimmed.lower() in self._keep or self.replacement in value
 
+    def _keep_match(self, matched: str) -> bool:
+        for r in self._keep_matches:
+            m = r.fullmatch(matched)
+            if m and not self._names_re.search(m.groupdict().get("next") or ""):
+                return True
+        return False
+
     def text(self, s: str) -> tuple[str, int]:
         """``s`` with every credential replaced, and how many were."""
         count = 0
@@ -74,7 +86,7 @@ class Masker:
             last = 0
             for m in p.regex.finditer(s):
                 lo, hi = m.span(p.group)
-                if lo < 0 or self._leave_alone(s[lo:hi]):
+                if lo < 0 or self._leave_alone(s[lo:hi]) or self._keep_match(m.group(0)):
                     continue
                 out.append(s[last:lo])
                 out.append(self.replacement)

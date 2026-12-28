@@ -37,6 +37,8 @@ type Masker struct {
 	replacement string
 	keyRe       *regexp.Regexp
 	keep        map[string]bool
+	keepMatches []*regexp.Regexp
+	namesRe     *regexp.Regexp
 	patterns    []pattern
 }
 
@@ -45,6 +47,7 @@ type file struct {
 	Replacement string   `json:"replacement"`
 	KeyNames    []string `json:"key_names"`
 	KeepValues  []string `json:"keep_values"`
+	KeepMatches []string `json:"keep_matches"`
 	Patterns    []struct {
 		ID    string `json:"id"`
 		Regex string `json:"regex"`
@@ -69,6 +72,16 @@ func New(data []byte) (*Masker, error) {
 	}
 	for _, v := range f.KeepValues {
 		m.keep[strings.ToLower(v)] = true
+	}
+	if m.namesRe, err = regexp.Compile(`(?i)` + names); err != nil {
+		return nil, fmt.Errorf("credmask: key names: %w", err)
+	}
+	for _, k := range f.KeepMatches {
+		re, err := regexp.Compile(k)
+		if err != nil {
+			return nil, fmt.Errorf("credmask: keep_matches: %w", err)
+		}
+		m.keepMatches = append(m.keepMatches, re)
 	}
 	for _, p := range f.Patterns {
 		re, err := regexp.Compile(strings.ReplaceAll(p.Regex, "{key}", keyPrefix+names))
@@ -110,6 +123,21 @@ func (m *Masker) leaveAlone(v string) bool {
 	return t == "" || m.keep[strings.ToLower(t)] || strings.Contains(v, m.replacement)
 }
 
+// keepMatch: a whole match that is no credential (a sudo tag and its command). The group "next" is
+// what the match holds of a following line written as an escape, and must name no key.
+func (m *Masker) keepMatch(matched string) bool {
+	for _, re := range m.keepMatches {
+		g := re.FindStringSubmatch(matched)
+		if g == nil {
+			continue
+		}
+		if i := re.SubexpIndex("next"); i < 0 || !m.namesRe.MatchString(g[i]) {
+			return true
+		}
+	}
+	return false
+}
+
 // Text masks s and returns the result and the number of values masked.
 func (m *Masker) Text(s string) (string, int) {
 	n := 0
@@ -122,7 +150,7 @@ func (m *Masker) Text(s string) (string, int) {
 		last := 0
 		for _, loc := range locs {
 			lo, hi := loc[2*p.group], loc[2*p.group+1]
-			if lo < 0 || m.leaveAlone(s[lo:hi]) {
+			if lo < 0 || m.leaveAlone(s[lo:hi]) || m.keepMatch(s[loc[0]:loc[1]]) {
 				continue
 			}
 			b.WriteString(s[last:lo])
