@@ -160,7 +160,9 @@ the request and emits `homelabnext.decision.requested`, and the run ends `held`.
 the held request in the runner's state file (`homelabnext.submitted.<keyed hash of the broker's request id>`, kept
 7 days): its pack, step, action and a fingerprint of what it asks for. Once a person approves it,
 the [approved-run rule](#running-an-approved-request-a03) runs it. Any other action is
-a `call`, and the broker decides it as usual (`executed` or `denied`). The approval and its digest
+a `call`, and the broker decides it as usual. When it answers that an approval is needed (its
+[risk gate](broker.md#risk-gate) holds the action), the step files the request after all, and it ends
+`held` like a risky one ([ADR-0054](adr/0054-the-broker-scores-each-actions-risk-and-holds-risky-ones.md) decision 14). The approval and its digest
 binding are the broker's ([ADR-0017](adr/0017-broker-service.md)). StackStorm inquiries
 (`core.ask`) are not used.
 
@@ -169,12 +171,11 @@ What a live step ends as, by what the broker answers:
 | The broker answers | default (`on_hold: submit`), risky | default, any other action | `on_hold: drop`, any action |
 |---|---|---|---|
 | it may run | `submitted`: filed, nothing to wait for | `executed` | `executed` |
-| it needs an approval | `held`: filed, waits for a person, A03 runs it | `denied`, reason `approval-required`: **nothing is filed** | `dropped`, reason `approval-required`: nothing is filed |
+| it needs an approval | `held`: filed, waits for a person, A03 runs it | `held`: filed after the refused call, waits for a person, A03 runs it | `dropped`, reason `approval-required`: nothing is filed |
 | `risk-operator-only` or any other refusal | `denied` | `denied` | `denied` |
 
-None of them fails the execution; a broker that cannot be reached does. The middle column matters
-once the broker's [risk gate](broker.md#risk-gate) enforces: an action the manifest does not call
-risky, and the gate holds, is refused and not put before a person.
+None of them fails the execution; a broker that cannot be reached does. A request the broker will not
+keep (too many of this caller wait already) ends `denied` with that reason.
 
 ## The automations
 

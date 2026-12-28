@@ -1227,12 +1227,19 @@ def test_on_hold_submit_is_the_default_and_files_a_risky_action(tmp_path, keys):
 
 
 @pytest.mark.parametrize("keys", [{}, {"on_hold": "submit"}])
-def test_on_hold_submit_does_not_file_a_call_the_broker_holds(tmp_path, keys):
-    """An action the manifest does not call risky is called; held there, it ends denied."""
+def test_on_hold_submit_files_a_call_the_broker_holds(tmp_path, keys):
+    """An action the manifest does not call risky is called; held there, it waits for a person."""
     broker = NotingClient(broker_service(tmp_path), "profile:triage")
-    assert _restart(broker, risky=False, **keys) == ("denied", "approval-required")
-    assert broker.used == ("call",)
-    assert broker.svc.pending() == []
+    assert _restart(broker, risky=False, **keys) == ("held", "awaiting-approval")
+    assert broker.used == ("call", "submit")
+    assert len(broker.svc.pending()) == 1
+
+
+def test_a_held_call_the_broker_will_not_file_ends_denied(tmp_path):
+    broker = NotingClient(broker_service(tmp_path), "profile:triage")
+    broker.svc.pending_per_actor = 0
+    assert _restart(broker, risky=False) == ("denied", "too-many-pending")
+    assert broker.used == ("call", "submit") and broker.svc.pending() == []
 
 
 @pytest.mark.parametrize("keys", [{}, {"on_hold": "drop"}])
@@ -1589,12 +1596,14 @@ def _pin(pdir, doc: dict, mode: str, risky: dict) -> None:
     (pdir / (st2.st2_name(doc["pack"]) + ".json")).write_text(json.dumps(pin))
 
 
-def approved_run_dir(tmp_path, run_mode="live", pack_mode="live", actor="profile:triage"):
+def approved_run_dir(
+    tmp_path, run_mode="live", pack_mode="live", actor="profile:triage", risky=True
+):
     """A ``pinned/`` directory as the renderer writes it: a live pack with one risky step, and
     the built-in approved-run pack (both for ``actor``)."""
     pdir = tmp_path / "pinned"
     pdir.mkdir(parents=True, exist_ok=True)
-    _pin(pdir, dict(RESTART, actor=actor), pack_mode, {"restart": True})
+    _pin(pdir, dict(RESTART, actor=actor), pack_mode, {"restart": risky})
     _pin(pdir, st2_runtime.approved_run_pack(actor), run_mode, {"run": False})
     return pdir
 
@@ -1731,6 +1740,28 @@ def test_an_approved_request_the_engine_submitted_runs_exactly_once(tmp_path):
     assert again["reason"] == "duplicate"
     rec = _run(pdir, kv, returned, client)
     assert (rec["result"], rec["reason"], client.runs) == ("refused", "not-pending", 1)
+
+
+def test_a_call_the_gate_held_runs_once_after_the_yes(tmp_path):
+    svc, kv = broker_service(tmp_path), KV()
+    pdir = approved_run_dir(tmp_path, risky=False)
+    rid = _held(svc, pdir, kv, 1)
+    client = ServiceAsClient(svc, "profile:triage")
+    rec = _run(pdir, kv, _returned(rid), client)
+    assert (rec["result"], rec["reason"]) == ("refused", "not-approved")
+    svc.approve(rid, "sso:operator-one")
+    rec = _run(pdir, kv, _returned(rid), client)
+    assert (rec["result"], rec["reason"], client.runs) == ("executed", "approved", 1)
+    assert svc.state.state_of(rid) == "done"
+
+
+def test_a_request_filed_as_risky_does_not_run_once_the_step_is_not(tmp_path):
+    svc, kv = broker_service(tmp_path), KV()
+    rid = _held(svc, approved_run_dir(tmp_path), kv, 1)
+    svc.approve(rid, "sso:operator-one")
+    pdir = approved_run_dir(tmp_path, risky=False)
+    rec = _run(pdir, kv, _returned(rid), NoBroker())
+    assert (rec["result"], rec["reason"]) == ("refused", "step-not-bound")
 
 
 def test_a_forged_accept_runs_nothing_and_is_refused_with_a_reason(tmp_path, caplog):

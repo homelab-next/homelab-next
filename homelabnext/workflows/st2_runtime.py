@@ -48,9 +48,10 @@ may run the pack's actions at all is StackStorm RBAC's (``docs/stackstorm.md``).
   a risky action (the broker manifest's ``execute``/``privileged`` tier or ``requires_approval``)
   is *submitted* - the broker holds it and emits ``homelabnext.decision.requested`` - and any other
   action is *called*.  StackStorm holds no credential for any target; the broker decides, runs the
-  pinned handler and audits.  A call the broker refuses ends the step ``denied`` with the broker's
-  reason and the execution goes on: also ``approval-required``, when the broker (its risk gate)
-  holds an action the manifest does not call risky.  Nothing is filed for it.
+  pinned handler and audits.  A call it answers ``approval-required`` (its risk gate holds an
+  action the manifest does not call risky) is submitted after all and held (ADR-0054 decision
+  14).  Any other refusal ends the step ``denied`` with the broker's reason and the execution
+  goes on.
 * an action with ``on_hold: drop`` is always *called*, whatever its risk, and ``approval-required``
   ends it ``dropped``: a result the pack asked for, with nothing filed and nobody told.
 * a held request is recorded in the runner state file (:func:`submitted_name`) with its pack, step and
@@ -417,7 +418,7 @@ def run_step(
     tables: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run ``step`` for ``event``; returns ``{steps, calls, skipped}`` with this step's output
-    added to ``steps`` and, for an action, its call record appended to ``calls``.  A risky action
+    added to ``steps`` and, for an action, its call record appended to ``calls``.  An action
     the broker holds is recorded in the datastore (``kv``, :func:`submitted_name`) with its pack,
     step and request fingerprint: the approved-run rule runs nothing else.  A ``lookup`` reads
     its table from ``tables`` (the pinned declarations, :func:`read_table`)."""
@@ -466,7 +467,18 @@ def run_step(
         raise ValueError("live mode needs a broker")
     else:
         try:
-            if risky and not drops(step):
+            file, gate_held = risky and not drops(step), False
+            if not file:
+                try:
+                    got = broker.call(req["action"], req["params"], target=req.get("target"))
+                except Denied as exc:
+                    if drops(step) or getattr(exc, "reason", None) != "approval-required":
+                        raise
+                    file = gate_held = True
+                else:
+                    answer = got.get("output") if isinstance(got, Mapping) else None
+                    rec.update(result="executed", reason="allowed")
+            if file:
                 got = broker.submit(req["action"], req["params"], target=req.get("target"))
                 rec["broker_request_id"] = got.get("request_id")
                 held = bool(got.get("awaiting_approval"))
@@ -477,6 +489,7 @@ def run_step(
                         "action": req["action"],
                         "fingerprint": fingerprint(req),
                         "event_id": event.get("id"),
+                        "gate_held": gate_held,
                     }
                     kv.set(submitted_name(got["request_id"]), encode(record), SUBMITTED_TTL_S)
                     rec["recorded"] = True
@@ -484,10 +497,6 @@ def run_step(
                     result="held" if held else "submitted",
                     reason="awaiting-approval" if held else str(got.get("state", "submitted")),
                 )
-            else:
-                got = broker.call(req["action"], req["params"], target=req.get("target"))
-                answer = got.get("output") if isinstance(got, Mapping) else None
-                rec.update(result="executed", reason="allowed")
         except Denied as exc:
             reason = str(getattr(exc, "reason", "denied"))
             dropped = drops(step) and reason == "approval-required"
@@ -584,7 +593,8 @@ def run_approved(
         or step is None
         or step["kind"] != "action"
         or step["action"] != sub.get("action")
-        or not pin["risky"].get(sid)
+        # filed because the manifest calls the action risky, or because the risk gate held its call
+        or not (pin["risky"].get(sid) or sub.get("gate_held") is True)
     ):
         return refuse("step-not-bound")
     rec.update(pack=pack, pack_step=sid, run_action=step["action"])
