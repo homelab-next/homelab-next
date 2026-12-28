@@ -62,6 +62,15 @@ func TestRunPackCheck_RefusesACloudProfileTheExecRunnerAndAShortKeepDays(t *test
 	}
 }
 
+// A profile with a memory index and no pack is noted, not refused: a pass of it would be.
+func TestRunPackCheck_NotesAProfileThatMayBeGivenAPassAndHasNoPack(t *testing.T) {
+	p := &profile.Profile{AgentKey: "reader", PromptContext: profile.PromptContext{MemoryIndex: &profile.MemoryIndex{}}}
+	problems, notes := packProblems(&site{}, []*profile.Profile{p, {AgentKey: "plain"}})
+	if len(problems) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "reader") || !strings.Contains(notes[0], "pack-off") {
+		t.Fatalf("problems = %v, notes = %v", problems, notes)
+	}
+}
+
 // packSite is unitSite with a run_pack block.
 func packSite(t *testing.T) string {
 	t.Helper()

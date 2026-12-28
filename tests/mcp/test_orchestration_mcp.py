@@ -273,6 +273,13 @@ def test_recent_failures_keep_and_drop_rows_on_finished_at(tmp_path, ctl):
     assert one["total"] == 3 and len(one["failures"]) == 1
 
 
+def test_a_memory_pass_is_marked_and_counts_for_no_agent(tmp_path, ctl):
+    Fake.jobs = {"failed": [job(1, "failed", finished_at=ago(5), purpose="consolidate")]}
+    _, out = call(store(tmp_path, ctl), "orch_recent_failures")
+    assert out["total"] == 1 and out["by_agent"] == {}
+    assert out["failures"][0]["purpose"] == "consolidate"
+
+
 def _many(n, last_minutes_ago):
     """n failed rows newest-created first; the last one finished ``last_minutes_ago`` ago."""
     rows = [job(1000 - i, "failed", finished_at=ago(1)) for i in range(n - 1)]

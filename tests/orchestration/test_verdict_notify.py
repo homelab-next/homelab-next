@@ -190,7 +190,7 @@ def test_done_page_is_a_page_and_carries_the_answer(servers, tmp_path):
     assert (j.state, j.verdict, j.run_id) == ("page", "PAGE", "r2")
     assert "on battery" in j.answer
     assert FakeController.auth[0] == "Bearer tok-1234567890"
-    assert FakeController.queries[0] == {"agent": "example-agent", "limit": "20"}
+    assert FakeController.queries[0] == {"agent": "example-agent", "limit": "100"}
 
 
 def test_done_no_page_is_ok(servers, tmp_path):
@@ -227,6 +227,13 @@ def test_shadow_and_cancelled_jobs_are_looked_past(servers, tmp_path):
     jobs = [job("r4", shadow=True), job("r3", "cancelled"), job("r2")]
     j = run_judge(servers, tmp_path, jobs, {"r4": "VERDICT: PAGE", "r2": "VERDICT: NO PAGE"})
     assert (j.state, j.run_id) == ("ok", "r2")
+
+
+@pytest.mark.parametrize("state", ["running", "done", "failed"])
+def test_a_newer_memory_pass_leaves_the_last_judgement(servers, tmp_path, state):
+    jobs = [{**job("p1", state), "purpose": "consolidate"}, job("r2")]
+    j = run_judge(servers, tmp_path, jobs, {"p1": "VERDICT: NO PAGE", "r2": "VERDICT: PAGE"})
+    assert (j.state, j.run_id) == ("page", "r2")
 
 
 def test_no_run_at_all_is_unmeasured(servers, tmp_path):

@@ -785,17 +785,37 @@ def test_a_setgid_records_folder_needs_no_chown_and_no_chmod(site, monkeypatch):
     assert {stat.S_IMODE((folder / n).stat().st_mode) for n in ("pack.json", "prompt")} == {0o640}
 
 
-def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(site):
-    """Both halves joined: the Go reader writes the request, this command answers it, and the
-    reader takes the pack (internal/runpack)."""
+def run_go_test(name: str, package: str, env: dict[str, str]) -> None:
+    """Run one Go test that needs the real helper; it exists with the tag ``realhelper`` only."""
     require_tool(
         "go",
         available=lambda: subprocess.run(
-            ["go", "list", "-deps", "./internal/runpack"],
+            ["go", "list", "-deps", package],
             cwd=REPO / "orchestrator", env=OFFLINE, capture_output=True, check=False,
         ).returncode == 0,
         unusable="the orchestrator module is not available offline",
     )  # fmt: skip
+    done = subprocess.run(
+        ["go", "test", "-tags=realhelper", "-count=1", "-v", "-run", f"^{name}$", package],
+        cwd=REPO / "orchestrator", env={**OFFLINE, **env}, capture_output=True, text=True,
+        timeout=100, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"--- PASS: {name}" in done.stdout, done.stdout
+
+
+def test_the_controller_runs_a_pass_from_the_pack_this_command_built():
+    """The scheduler asks this command for a pass's pack and starts the session with it."""
+    run_go_test(
+        "TestPass_EndToEndWithTheRealHelper",
+        "./internal/queue/",
+        {"HNX_RUNPACK_PYTHON": sys.executable},
+    )
+
+
+def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(site):
+    """Both halves joined: the Go reader writes the request, this command answers it, and the
+    reader takes the pack (internal/runpack)."""
     argv = site.argv(request())
     # as conftest does in this process: one uid plays the operator and the runtime here
     start = (
@@ -804,18 +824,14 @@ def test_the_controllers_reader_takes_what_the_command_wrote_for_its_request(sit
     )
     # the reader appends --records and its own request file
     command = [sys.executable, "-c", start, *argv[:3], *argv[4:-2]]
-    env = {
-        **OFFLINE,
-        "PYTHONPATH": str(REPO),
-        "HNX_RUNPACK_HELPER": json.dumps({"command": command, "records": str(site.records)}),
-    }
-    done = subprocess.run(
-        ["go", "test", "-tags=realhelper", "-count=1", "-v", "-run",
-         "TestRunPack_ReadsWhatTheRealHelperWrote", "./internal/runpack/"],
-        cwd=REPO / "orchestrator", env=env, capture_output=True, text=True, timeout=100, check=False,
-    )  # fmt: skip
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "--- PASS: TestRunPack_ReadsWhatTheRealHelperWrote" in done.stdout, done.stdout
+    run_go_test(
+        "TestRunPack_ReadsWhatTheRealHelperWrote",
+        "./internal/runpack/",
+        {
+            "PYTHONPATH": str(REPO),
+            "HNX_RUNPACK_HELPER": json.dumps({"command": command, "records": str(site.records)}),
+        },
+    )
 
 
 def test_a_pass_from_request_rows_is_the_pass_the_job_database_gives(tmp_path):

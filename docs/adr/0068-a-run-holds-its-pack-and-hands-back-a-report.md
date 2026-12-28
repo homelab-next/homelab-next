@@ -2,7 +2,7 @@
 summary: For a profile that opts in, a run's prompt is its recorded pack, and a checked report at its end writes memory; two short helpers per run, no new service.
 summary_of: outline:sha256:703612a771830d23
 build: partly
-build_done: 4
+build_done: 5
 build_total: 8
 ---
 # ADR-0068: A run holds its pack and hands back a report
@@ -547,7 +547,7 @@ release. Steps 6 and 7 wait until something needs them.
 | 2. The pack command | Built |
 | 3. The controller holds the pack | Built |
 | 4. The report | Built |
-| 5. Grants and the pass at dispatch | Not built |
+| 5. Grants and the pass at dispatch | Built. Only an operator's request starts a pass; the timer is ADR-0050's step 6, part c |
 | 6. Contract 1.1 | Not built |
 | 7. `dispatch` in parts | Not built |
 | 8. Docs | Not built: each step brings its own part |
@@ -565,6 +565,14 @@ Where steps 3 and 4 differ from the text above:
 - **A folder that is gone** gives the class `no-record` once.
 - **A new site.** The deploy makes the memory's state and deny files (`hnx agent memory init`) as root: the
   deny file is root's, the state file its directory's owner's.
+
+Where step 5 differs from the text above:
+
+- **The pass's row** is stored under the agent key `pass.<key>`, which can name no profile. A controller
+  from before this step therefore fails a queued pass instead of running it with the profile's tools.
+- **Bounds.** A pass is given at most 4999 finished runs and 1 MiB of them. Over that it fails with
+  `pack-over-bound` and says the number: a part of the runs would skip the rest for good.
+- **What a pass may read** is in ADR-0050, "Where step 6, part b, differs".
 
 ### Operator decisions
 

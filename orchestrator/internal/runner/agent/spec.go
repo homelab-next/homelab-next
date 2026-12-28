@@ -164,6 +164,10 @@ func (r *Runner) buildSpec(s runner.Session, ceiling time.Duration) (*spec, erro
 		}
 	}
 	toolsets := slices.Compact(slices.Sorted(slices.Values(s.Toolsets)))
+	// a memory pass holds nothing: no toolset, and the empty server set, never the runner's own
+	if s.Purpose != "" && (!slices.Equal(toolsets, []string{runner.NoTools}) || s.Servers == nil || len(s.Servers) > 0) {
+		return nil, refuse("a session with a purpose takes the toolset %q alone and an empty server set", runner.NoTools)
+	}
 	// the explicit "no tools" (runner.NoTools) is no toolset: the spec carries none, and the body
 	// then enables none and starts no server
 	if i := slices.Index(toolsets, runner.NoTools); i >= 0 {

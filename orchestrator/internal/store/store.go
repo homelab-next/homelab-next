@@ -451,16 +451,16 @@ func insertJobTx(tx *sql.Tx, j *Job, check *ResubmitCheck, lim *SubmitLimits) er
 			session_id, idempotency_key, created_at, started_at, deadline,
 			finished_at, result_path, evidence_refs, task_description, response_body,
 			retry_of_run_id, submitted_by, resubmits, parent_profile_revision, task_sha256, trace_id, parent_trace_id,
-			routine, on_behalf_of
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.RunID, j.AgentKey, j.ProfileID, j.ProfileRevision, j.Priority, j.Seq, string(j.State),
+			routine, on_behalf_of, purpose
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.RunID, keyColumn(j.AgentKey, j.Purpose), j.ProfileID, j.ProfileRevision, j.Priority, j.Seq, string(j.State),
 		boolToInt(j.Shadow), j.LocalAttempts, boolToInt(j.CloudFallbackUsed), j.LocalFailedReason,
 		j.SessionID, nullIfEmpty(storedKey(j.OnBehalfOf, j.IdempotencyKey)), j.CreatedAt.Format(time.RFC3339Nano),
 		timePtrToString(j.StartedAt), timePtrToString(j.Deadline), timePtrToString(j.FinishedAt),
 		j.ResultPath, j.EvidenceRefs, j.TaskDescription, nullIfEmpty(j.ResponseBody),
 		nullIfEmpty(j.RetryOfRunID), nullIfEmpty(j.SubmittedBy), j.Resubmits, nullIfEmpty(j.ParentProfileRevision),
 		taskDigest(j.TaskDescription), nullIfEmpty(j.TraceID), nullIfEmpty(j.ParentTraceID),
-		boolToInt(j.Routine), nullIfEmpty(j.OnBehalfOf),
+		boolToInt(j.Routine), nullIfEmpty(j.OnBehalfOf), nullIfEmpty(j.Purpose),
 	)
 	if err != nil {
 		if j.IdempotencyKey != "" && strings.Contains(err.Error(), "idempotency") {
@@ -651,6 +651,57 @@ var summaryColumns = strings.NewReplacer(
 	"task_description,", "NULL,",
 ).Replace(jobColumns)
 
+// passKeyPrefix marks a memory pass's row in the agent_key column. A controller from before
+// jobs.purpose would run a queued pass as an ordinary run with the profile's tools; a key with a
+// "." can name no profile, so that one fails the row instead, and starts no session. In Go the
+// job's AgentKey is the plain key.
+const passKeyPrefix = "pass."
+
+// keyColumn is the agent_key column of a job.
+func keyColumn(agentKey, purpose string) string {
+	if purpose != "" {
+		return passKeyPrefix + agentKey
+	}
+	return agentKey
+}
+
+// FinishedRun is one finished job row as a memory pass reads it; FinishedAt is as stored.
+type FinishedRun struct {
+	RunID, SessionID, FinishedAt string
+	State                        State
+	Shadow                       bool
+}
+
+// FinishedRuns are at most limit finished runs of agentKey that ended at or after since, oldest
+// first. Times are compared as instants: RFC3339Nano text does not sort.
+func (s *Store) FinishedRuns(agentKey string, since time.Time, limit int) ([]FinishedRun, error) {
+	rows, err := s.db.Query(`WITH shared AS (
+			SELECT session_id FROM jobs WHERE session_id != '' GROUP BY session_id HAVING count(*) > 1
+		)
+		SELECT run_id, CASE WHEN session_id IN (SELECT session_id FROM shared) THEN '' ELSE COALESCE(session_id, '') END,
+			state, shadow, finished_at FROM jobs
+		WHERE agent_key = ? AND pack_id != '' AND state IN (?, ?, ?, ?) AND julianday(finished_at) >= julianday(?)
+		ORDER BY julianday(finished_at), seq LIMIT ?`,
+		agentKey, string(StateDone), string(StateFailed), string(StateBudgetKilled), string(StateCancelled),
+		since.UTC().Format(time.RFC3339Nano), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list finished runs: %w", err)
+	}
+	defer rows.Close()
+	var out []FinishedRun
+	for rows.Next() {
+		var r FinishedRun
+		if err := rows.Scan(&r.RunID, &r.SessionID, &r.State, &r.Shadow, &r.FinishedAt); err != nil {
+			return nil, fmt.Errorf("list finished runs: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list finished runs: %w", err)
+	}
+	return out, nil
+}
+
 // ListForAdmission is ListByState with admissionColumns: what a scheduler pass and its executors
 // read of the queue, without the text they never use.
 func (s *Store) ListForAdmission(state State) ([]*Job, error) {
@@ -696,7 +747,7 @@ const jobColumns = `run_id, agent_key, profile_id, profile_revision, priority, s
 		completed, failed, turn_exit_reason, cost_usd, cache_read_tokens, aux_by_task,
 		injected_lessons, injected_runbooks, prompt_sha256, prompt_bytes, attempts, submitted_by,
 		failure_class, resubmits, parent_profile_revision, model, task_sha256, acceptance, injected_facts, facts_notice,
-		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice, on_behalf_of, pack_id, pack_notice, report_state, report_class,
+		trace_id, parent_trace_id, budget_exhausted, tool_calls, tool_calls_refused, routine, memory_index_digest, memory_block_sha256, memory_index_notice, on_behalf_of, pack_id, pack_notice, report_state, report_class, purpose,
 		(SELECT c.run_id FROM jobs c WHERE c.retry_of_run_id = jobs.run_id ORDER BY c.seq ASC LIMIT 1)`
 
 // MaxListLimit bounds one ListJobs page.
@@ -710,6 +761,8 @@ type ListFilter struct {
 	SubmittedBy string
 	// OnBehalfOf, when not nil, keeps only the jobs submitted for that actor; "" those for none.
 	OnBehalfOf *string
+	// OwnRuns, with AgentKey, leaves out the key's memory passes: the agent's own runs alone.
+	OwnRuns bool
 	// SessionID, when not empty, keeps only the jobs whose runner session had that id.
 	SessionID string
 	// BeforeSeq, when > 0, keeps only jobs with seq < BeforeSeq: the cursor of the next, older
@@ -731,8 +784,12 @@ func (s *Store) ListJobs(f ListFilter) ([]*Job, error) {
 		args = append(args, string(f.State))
 	}
 	if f.AgentKey != "" {
-		q += ` AND agent_key = ?`
-		args = append(args, f.AgentKey)
+		passes := passKeyPrefix + f.AgentKey
+		if f.OwnRuns {
+			passes = f.AgentKey
+		}
+		q += ` AND agent_key IN (?, ?)`
+		args = append(args, f.AgentKey, passes)
 	}
 	if f.SubmittedBy != "" {
 		q += ` AND submitted_by = ?`
@@ -922,8 +979,9 @@ func (s *Store) QueueSummary() (*QueueSummary, error) {
 	}
 	rows.Close()
 
-	rows, err = s.db.Query(`SELECT agent_key, state, count(*) FROM jobs WHERE state IN (?, ?) GROUP BY agent_key, state`,
-		string(StateQueued), string(StateRunning))
+	rows, err = s.db.Query(`SELECT CASE WHEN COALESCE(purpose, '') != '' THEN substr(agent_key, ?) ELSE agent_key END AS k,
+			state, count(*) FROM jobs WHERE state IN (?, ?) GROUP BY k, state`,
+		len(passKeyPrefix)+1, string(StateQueued), string(StateRunning))
 	if err != nil {
 		return nil, fmt.Errorf("queue summary: active: %w", err)
 	}
@@ -1347,7 +1405,7 @@ func scanJob(row scannable) (*Job, error) {
 	var completed, failed, cacheReadTokens, promptBytes, attempts sql.NullInt64
 	var turnExitReason, auxByTask, injLessons, injRunbooks, injFacts, factsNotice, promptSHA sql.NullString
 	var costUSD sql.NullFloat64
-	var onBehalfOf, packID, packNotice, reportState, reportClass sql.NullString
+	var onBehalfOf, packID, packNotice, reportState, reportClass, purpose sql.NullString
 	var submittedBy, failureClass, retriedBy, parentProfileRevision, model, taskSHA, acceptance sql.NullString
 	var resubmits sql.NullInt64
 	var traceID, parentTraceID, budgetExhausted sql.NullString
@@ -1363,7 +1421,7 @@ func scanJob(row scannable) (*Job, error) {
 		&completed, &failed, &turnExitReason, &costUSD, &cacheReadTokens, &auxByTask,
 		&injLessons, &injRunbooks, &promptSHA, &promptBytes, &attempts, &submittedBy,
 		&failureClass, &resubmits, &parentProfileRevision, &model, &taskSHA, &acceptance, &injFacts, &factsNotice,
-		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &onBehalfOf, &packID, &packNotice, &reportState, &reportClass, &retriedBy,
+		&traceID, &parentTraceID, &budgetExhausted, &toolCalls, &toolRefused, &routine, &memDigest, &memBlock, &memNotice, &onBehalfOf, &packID, &packNotice, &reportState, &reportClass, &purpose, &retriedBy,
 	); err != nil {
 		return nil, err
 	}
@@ -1423,6 +1481,10 @@ func scanJob(row scannable) (*Job, error) {
 	j.MemoryIndexDigest, j.MemoryBlockSHA256, j.MemoryIndexNotice = memDigest.String, memBlock.String, memNotice.String
 	j.PackID, j.PackNotice = packID.String, packNotice.String
 	j.ReportState, j.ReportClass = reportState.String, reportClass.String
+	j.Purpose = purpose.String
+	if j.Purpose != "" {
+		j.AgentKey = strings.TrimPrefix(j.AgentKey, passKeyPrefix)
+	}
 	j.PromptSHA256 = promptSHA.String
 	j.PromptBytes = int(promptBytes.Int64)
 	j.Attempts = int(attempts.Int64)

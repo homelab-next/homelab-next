@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // v1Rows are rows as the first schema held them: one with every optional text column NULL, as
@@ -142,8 +143,8 @@ func TestMigrate_FromTheLastSchemaBeforeTheRename(t *testing.T) {
 		`INSERT INTO event_outbox (event_id, body, created_at) VALUES ('evt-1', '{}', '2026-10-01T00:00:00Z')`,
 	)
 	steps, err := PendingMigrations(path)
-	if want := "[rename column jobs.hermes_session_id to session_id add column jobs.task_sha256 add column jobs.acceptance add column jobs.injected_facts add column jobs.facts_notice add column jobs.trace_id add column jobs.parent_trace_id add column jobs.budget_exhausted add column jobs.tool_calls add column jobs.tool_entries add column jobs.tool_calls_refused add column jobs.routine add column jobs.memory_index_digest add column jobs.memory_block_sha256 add column jobs.memory_index_notice add column jobs.on_behalf_of add column jobs.pack_id add column jobs.pack_notice add column jobs.report_state add column jobs.report_class create table fleet_stop drop index idx_jobs_idempotency create index idx_jobs_idempotency_owner create index idx_jobs_submitter_created_jd create index idx_jobs_submitter_state]"; err != nil || fmt.Sprint(steps) != want {
-		t.Fatalf("pending = %v, %v; want the rename, the task digest, the acceptance record, the reference facts, the trace and spent budget, the tool calls, the routine mark, the memory index's record, the actor, the run pack, the stop flag, the key index's replacement and the submitter indexes alone", steps, err)
+	if want := "[rename column jobs.hermes_session_id to session_id add column jobs.task_sha256 add column jobs.acceptance add column jobs.injected_facts add column jobs.facts_notice add column jobs.trace_id add column jobs.parent_trace_id add column jobs.budget_exhausted add column jobs.tool_calls add column jobs.tool_entries add column jobs.tool_calls_refused add column jobs.routine add column jobs.memory_index_digest add column jobs.memory_block_sha256 add column jobs.memory_index_notice add column jobs.on_behalf_of add column jobs.pack_id add column jobs.pack_notice add column jobs.report_state add column jobs.report_class add column jobs.purpose create table fleet_stop drop index idx_jobs_idempotency create index idx_jobs_idempotency_owner create index idx_jobs_submitter_created_jd create index idx_jobs_submitter_state]"; err != nil || fmt.Sprint(steps) != want {
+		t.Fatalf("pending = %v, %v; want the rename, the task digest, the acceptance record, the reference facts, the trace and spent budget, the tool calls, the routine mark, the memory index's record, the actor, the run pack, the purpose, the stop flag, the key index's replacement and the submitter indexes alone", steps, err)
 	}
 	s, _ := migrateWithBackup(t, path)
 	j, err := s.GetJob("r1")
@@ -287,14 +288,14 @@ func TestMigrate_AddsTheReportColumns(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE jobs SET state = ?`, StateDone); err != nil {
 		t.Fatal(err)
 	}
-	for _, column := range []string{"report_state", "report_class"} {
+	for _, column := range []string{"report_state", "report_class", "purpose"} {
 		if _, err := s.db.Exec(`ALTER TABLE jobs DROP COLUMN ` + column); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.Close()
 	steps, err := PendingMigrations(path)
-	if want := "[add column jobs.report_state add column jobs.report_class]"; err != nil || fmt.Sprint(steps) != want {
+	if want := "[add column jobs.report_state add column jobs.report_class add column jobs.purpose]"; err != nil || fmt.Sprint(steps) != want {
 		t.Fatalf("pending = %v, %v; want %s", steps, err, want)
 	}
 	m, _ := migrateWithBackup(t, path)
@@ -304,5 +305,87 @@ func TestMigrate_AddsTheReportColumns(t *testing.T) {
 	}
 	if ids, err := m.ReportsPending(10, false); err != nil || len(ids) != 1 {
 		t.Fatalf("pending reports = %v, %v", ids, err)
+	}
+}
+
+// A database of the report columns' release reads its rows as no purpose.
+func TestMigrate_AddsThePurposeColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "orch.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateJob(queued("old-run", "watcher")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE jobs DROP COLUMN purpose`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	steps, err := PendingMigrations(path)
+	if want := "[add column jobs.purpose]"; err != nil || fmt.Sprint(steps) != want {
+		t.Fatalf("pending = %v, %v; want %s", steps, err, want)
+	}
+	m, _ := migrateWithBackup(t, path)
+	j, err := m.GetJob("old-run")
+	if err != nil || j.Purpose != "" {
+		t.Fatalf("migrated row = %+v, %v", j, err)
+	}
+}
+
+// Stored times drop trailing zeros, so their text does not sort: the rows come by instant.
+func TestFinishedRuns_AreOrderedAndCutOffByInstant(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "orch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	base := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
+	for id, at := range map[string]time.Time{"half": base.Add(500 * time.Millisecond), "whole": base, "before": base.Add(-time.Second)} {
+		j := queued(id, "watcher")
+		j.State, j.FinishedAt = StateDone, &at
+		j.IdempotencyKey = id
+		if err := s.CreateJob(j); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdatePackRecord(id, PackRecord{PackID: "sha256:" + id, SHA256: id, Bytes: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.FinishedRuns("watcher", base, 10)
+	if err != nil || len(got) != 2 || got[0].RunID != "whole" || got[1].RunID != "half" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+}
+
+// The column holds a pass's key so that a controller from before jobs.purpose finds no profile
+// for it; everything this one reads has the plain key.
+func TestCreateJob_APassIsStoredUnderAKeyNoProfileCanHave(t *testing.T) {
+	s := openTest(t)
+	j := queued("pass-1", "watcher")
+	j.Purpose = "consolidate"
+	if err := s.CreateJob(j); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := s.db.QueryRow(`SELECT agent_key FROM jobs WHERE run_id = 'pass-1'`).Scan(&stored); err != nil || stored != "pass.watcher" {
+		t.Fatalf("stored key %q, %v", stored, err)
+	}
+	got, err := s.GetJob("pass-1")
+	if err != nil || got.AgentKey != "watcher" || j.AgentKey != "watcher" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	listed, err := s.ListJobs(ListFilter{AgentKey: "watcher", Limit: 10})
+	if err != nil || len(listed) != 1 || listed[0].AgentKey != "watcher" {
+		t.Errorf("listed by its key: %d, %v", len(listed), err)
+	}
+	mkJob(t, s, "plain-1", "watcher", StateQueued)
+	own, err := s.ListJobs(ListFilter{AgentKey: "watcher", OwnRuns: true, Limit: 10})
+	if err != nil || len(own) != 1 || own[0].RunID != "plain-1" {
+		t.Errorf("own runs: %d, %v", len(own), err)
+	}
+	sum, err := s.QueueSummary()
+	if err != nil || len(sum.Active) != 1 || sum.Active[0].AgentKey != "watcher" || sum.Active[0].Count != 2 {
+		t.Errorf("summary = %+v, %v", sum, err)
 	}
 }

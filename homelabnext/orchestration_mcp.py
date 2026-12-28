@@ -243,6 +243,11 @@ def _only(args: Mapping[str, Any], allowed: set[str]) -> None:
         raise ToolError(f"unknown argument(s): {', '.join(extra)}")
 
 
+def _purpose(row: Mapping[str, Any]) -> dict[str, str]:
+    """``purpose`` of a row that is a memory pass, nothing for an agent's own run."""
+    return {"purpose": "consolidate"} if row.get("purpose") == "consolidate" else {}
+
+
 def _word(value: Any) -> str | None:
     """Untrusted text as a short word: printable characters only, capped."""
     if not isinstance(value, str) or not value:
@@ -425,6 +430,7 @@ class OrchestrationStore:
                     "attempts": attempts
                     if type(attempts) is int and 0 <= attempts < 10**6
                     else None,
+                    **_purpose(r),
                 }
             )
         return {"running": jobs, "shown": len(jobs), "truncated": len(rows) > limit}
@@ -454,7 +460,8 @@ class OrchestrationStore:
         for _, _, r in kept:
             agent = _word(r.get("agent_key")) or "unknown"
             cls = _word(r.get("failure_class")) or "unknown"
-            by_agent[agent] = by_agent.get(agent, 0) + 1
+            if not r.get("purpose"):  # a failed memory pass is no failure of the agent's
+                by_agent[agent] = by_agent.get(agent, 0) + 1
             by_class[cls] = by_class.get(cls, 0) + 1
 
         def attempts(r: Mapping[str, Any]) -> int | None:
@@ -472,6 +479,7 @@ class OrchestrationStore:
                     "finished": _iso(t),
                     "failure_class": _word(r.get("failure_class")) or "unknown",
                     "attempts": attempts(r),
+                    **_purpose(r),
                 }
                 for t, state, r in kept[:limit]
             ],

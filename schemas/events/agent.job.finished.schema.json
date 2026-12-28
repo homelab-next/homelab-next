@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.example.internal/homelabnext/events/agent.job.finished/1.4",
+  "$id": "https://schemas.example.internal/homelabnext/events/agent.job.finished/1.5",
   "title": "Event homelabnext.agent.job.finished",
-  "description": "The usage record of one agent job (one run in the orchestration controller's queue) that reached a terminal state: completed, failed, cancelled or timed out. Published by the controller (source: the orchestration controller's service id; the status hub's consumer pins it by configuration and refuses any other source) through its durable outbox in the same transaction as the terminal transition, once per run; agent.job.failed is still emitted for failures (finished is the usage record of every outcome). The id derives from the run id, so a re-sent record is a duplicate. data holds names, counts, sizes and times only, NEVER prompt text, task text, tool input or output or model output (the same rule as agent.activity's summary tier): every object is closed (additionalProperties false), so a text field cannot ride along, subject, when sent, is the run id, and the status hub's consumer refuses an envelope attribute the envelope schema does not declare (a CloudEvents extension), so no free text rides on the envelope either. gateway_tag is the tag every model request of the job carries at the LLM gateway, which joins the gateway's per-turn records to the job (docs/orchestration-telemetry.md). Evolve additively. 1.3 adds (ADR-0047 decision 3; all optional) trace_id, parent_trace_id and budget. 1.4 adds (ADR-0047 decision 12; optional) recall, the incident recall a run belongs to.",
+  "description": "The usage record of one agent job (one run in the orchestration controller's queue) that reached a terminal state: completed, failed, cancelled or timed out. Published by the controller (source: the orchestration controller's service id; the status hub's consumer pins it by configuration and refuses any other source) through its durable outbox in the same transaction as the terminal transition, once per run; agent.job.failed is still emitted for failures (finished is the usage record of every outcome). The id derives from the run id, so a re-sent record is a duplicate. data holds names, counts, sizes and times only, NEVER prompt text, task text, tool input or output or model output (the same rule as agent.activity's summary tier): every object is closed (additionalProperties false), so a text field cannot ride along, subject, when sent, is the run id, and the status hub's consumer refuses an envelope attribute the envelope schema does not declare (a CloudEvents extension), so no free text rides on the envelope either. gateway_tag is the tag every model request of the job carries at the LLM gateway, which joins the gateway's per-turn records to the job (docs/orchestration-telemetry.md). Evolve additively. 1.3 adds (ADR-0047 decision 3; all optional) trace_id, parent_trace_id and budget. 1.4 adds (ADR-0047 decision 12; optional) recall, the incident recall a run belongs to. 1.5 adds (ADR-0068; optional) purpose, set on a run that is not a job of the agent's own.",
   "allOf": [
     {
       "$ref": "https://schemas.example.internal/homelabnext/events/envelope/1.2"
@@ -154,6 +154,10 @@
               "maxLength": 120,
               "pattern": "^\\d{4}-\\d{2}-\\d{2}-[a-z][a-z0-9-]*\\.md$(?!\\n)",
               "description": "the incident recall record the run belongs to; absent for any other run"
+            },
+            "purpose": {
+              "enum": ["consolidate"],
+              "description": "consolidate: a memory-consolidation pass, whose answer is the pass's report and no answer of the agent's; absent for any other run"
             },
             "gateway_tag": {
               "type": "string",

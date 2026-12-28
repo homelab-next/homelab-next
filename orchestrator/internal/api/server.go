@@ -35,6 +35,9 @@ type Config struct {
 	// HasProfile). A job naming an unknown agent key is refused (404) before anything is stored,
 	// a resubmit included.
 	AgentKnown func(agentKey string) bool
+	// PassReady reports whether a memory pass of the agent key would get its pack
+	// (queue.Scheduler.PassReady); nil = no pass can, and a submit of one is refused.
+	PassReady func(agentKey string) bool
 	// Auth checks every route's bearer token. Required unless Unauthenticated.
 	Auth *Authenticator
 	// Unauthenticated serves every route with no token. It must be set explicitly, and NewServer
@@ -180,7 +183,7 @@ func newMux(cfg Config) *http.ServeMux {
 	if limits.Window == 0 {
 		limits.Window = DefaultSubmitWindow
 	}
-	handle("POST /jobs", handleSubmit(s, cfg.AgentKnown, limits, cfg.Fleet))
+	handle("POST /jobs", handleSubmit(s, cfg.AgentKnown, cfg.PassReady, limits, cfg.Fleet))
 	if cfg.Fleet != nil {
 		authOff := cfg.Auth == nil
 		handle("GET /health", handleHealth(cfg.Fleet, cfg.Recall))

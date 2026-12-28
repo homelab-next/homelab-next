@@ -378,3 +378,29 @@ func TestUnit_RunPreparedRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A session marked as a memory pass that carries a toolset or a server, or leaves the runner its
+// own server set, starts nothing.
+func TestRun_APassWithAToolsetOrAServerIsRefused(t *testing.T) {
+	pass := func(toolsets []string, servers map[string]runner.Server) runner.Session {
+		s := session()
+		s.Purpose, s.Toolsets, s.Servers = "consolidate", toolsets, servers
+		return s
+	}
+	r := withBody(newRunner(t, nil), "answer")
+	none := []string{runner.NoTools}
+	for name, s := range map[string]runner.Session{
+		"a toolset":            pass([]string{"notes"}, map[string]runner.Server{}),
+		"no toolset named":     pass(nil, map[string]runner.Server{}),
+		"a server":             pass(none, map[string]runner.Server{"notes": {Command: "/bin/true"}}),
+		"the runner's servers": pass(none, nil),
+	} {
+		res, err := r.Run(context.Background(), s)
+		if err == nil || runner.ClassOf(err) != runner.Internal || res.Response != "" {
+			t.Errorf("%s: %v %q", name, err, res.Response)
+		}
+	}
+	if res, err := r.Run(context.Background(), pass(none, map[string]runner.Server{})); err != nil || res.Response != "forty-two" {
+		t.Errorf("a pass with nothing: %v", err)
+	}
+}

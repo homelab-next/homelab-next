@@ -120,7 +120,7 @@ func TestRunPack_TheRequestIsNotEscapedAndBounded(t *testing.T) {
 	if !strings.Contains(string(seen), "a <b> & c") {
 		t.Errorf("request = %s", seen)
 	}
-	pack, notice := b.Pack(context.Background(), Request{RunID: testRun, Dispatch: &Dispatch{Text: strings.Repeat("x", maxRequestBytes)}})
+	pack, notice := b.Pack(context.Background(), Request{RunID: testRun, Dispatch: &Dispatch{Text: strings.Repeat("x", MaxRequestBytes)}})
 	if pack != nil || notice != OverBound || started != 1 {
 		t.Errorf("pack %v, notice %q, %d starts", pack, notice, started)
 	}

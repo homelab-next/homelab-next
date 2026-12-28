@@ -77,6 +77,10 @@ func (h *scripted) launch(_ context.Context, runID, path string) (int, error) {
 	if req.Dispatch != nil {
 		f.result["dispatch_sha256"] = req.Dispatch.SHA256
 	}
+	if req.Purpose == runpack.PurposeConsolidate {
+		f.result["pass"] = map[string]any{"budgets": map[string]any{
+			"max_input_tokens": 100000, "max_output_tokens": 8000, "max_runtime_s": 900, "max_tool_calls": 0}}
+	}
 	if h.edit != nil {
 		h.edit(req, f)
 	}
@@ -307,8 +311,8 @@ func TestRunPack_EveryFailureFallsBackToThePlainPrompt(t *testing.T) {
 func TestRunPack_APassWithNoPackFailsBeforeAnyAttempt(t *testing.T) {
 	h := &scripted{}
 	failed("deferred")(h)
-	r := packRig(t, h, func(c *Config) { c.Purpose = func(*store.Job) string { return runpack.PurposeConsolidate } })
-	r.submit(goldenRunID, defaultProfile)
+	r := packRig(t, h, nil)
+	r.submitPass(goldenRunID, defaultProfile)
 	r.tick()
 	j := r.job(goldenRunID)
 	if n := len(r.run.(*runnertest.Runner).Sessions()); n != 0 || j.State != store.StateFailed || j.Attempts != 0 ||
@@ -451,11 +455,12 @@ func TestRunPack_ACancelWhileThePackIsBuiltIsACancel(t *testing.T) {
 			}
 			r := goldenRig(t, packOn, func(cfg *Config) {
 				cfg.Packs = b
-				if c.pass {
-					cfg.Purpose = func(*store.Job) string { return runpack.PurposeConsolidate }
-				}
 			})
-			r.submit(goldenRunID, defaultProfile)
+			if c.pass {
+				r.submitPass(goldenRunID, defaultProfile)
+			} else {
+				r.submit(goldenRunID, defaultProfile)
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := r.tickAsync(ctx)
@@ -483,9 +488,11 @@ func TestRunPack_APassHoldsNoToolsetAndNoServer(t *testing.T) {
 	h := &scripted{edit: func(_ runpack.Request, f *packFiles) {
 		f.result["grants"] = runpack.GrantSet{Toolsets: []string{"notes", "web"}, Servers: []runpack.Server{{ID: "notes", Kind: "notes"}}}
 	}}
-	r := packRig(t, h, func(c *Config) { c.Purpose = func(*store.Job) string { return runpack.PurposeConsolidate } })
-	got := r.dispatched(t)
-	s := r.run.(*runnertest.Runner).Sessions()[0]
+	r := packRig(t, h, nil)
+	r.submitPass(goldenRunID, defaultProfile)
+	r.tick()
+	got := r.run.(*runnertest.Runner).Sessions()[0]
+	s := got
 	if got.Prompt != packText || !slices.Equal(s.Toolsets, []string{runner.NoTools}) || s.Servers == nil || len(s.Servers) != 0 {
 		t.Fatalf("session = %q %v %v", got.Prompt, s.Toolsets, s.Servers)
 	}

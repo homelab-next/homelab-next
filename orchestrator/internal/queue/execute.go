@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-next/homelab-next/orchestrator/internal/profile"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/prompt"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/runner"
+	"github.com/homelab-next/homelab-next/orchestrator/internal/runpack"
 	"github.com/homelab-next/homelab-next/orchestrator/internal/store"
 )
 
@@ -126,6 +127,19 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		sch.cancelForStop(runID)
 		return
 	}
+	// A memory pass's budgets, its runtime with them, are known only from its pack, so its pack is
+	// built first, inside the controller's own deadline.
+	pass := job.Purpose == runpack.PurposeConsolidate
+	if pass {
+		held, done := context.WithTimeout(ctx, sch.jobDeadline())
+		reason := sch.holdPack(held, d)
+		done()
+		if reason != "" {
+			sch.failRunning(runID, reason)
+			return
+		}
+		prof = d.prof
+	}
 	// The job's deadline bounds its whole attempt chain, every max_attempts retry included: it
 	// goes on the context once, here, so a retry gets no fresh budget.
 	limit, started := sch.runLimit(job, prof)
@@ -135,9 +149,11 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 		ctx = backends.WithStarted(ctx, started)
 	}
 	// The pack is built before anything of the session starts, inside the job's deadline.
-	if reason := sch.holdPack(ctx, d); reason != "" {
-		sch.failRunning(runID, reason)
-		return
+	if !pass {
+		if reason := sch.holdPack(ctx, d); reason != "" {
+			sch.failRunning(runID, reason)
+			return
+		}
 	}
 	if sch.stopped() {
 		sch.cancelForStop(runID)
@@ -196,6 +212,14 @@ func (sch *Scheduler) execute(ctx context.Context, job *store.Job, reserved stri
 	sch.checkCovered(entry, res)
 	if err != nil {
 		sch.fail(ctx, d, res, err, class, attempt)
+		return
+	}
+	// A pass has no tool, so it writes no finding and its answer is not the profile's work: its
+	// acceptance contract and the findings check are for the profile's ordinary runs.
+	if pass {
+		if uerr := sch.cfg.Store.UpdateState(runID, store.StateRunning, store.StateDone); uerr != nil {
+			sch.logf("queue: run=%s cannot mark done: %v", runID, uerr)
+		}
 		return
 	}
 	reason, verified := sch.verifyAcceptance(job, prof, res, d.start)
@@ -264,6 +288,12 @@ const recallTask = "An incident recall is active; its name and your part in it a
 func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile.Profile) (*dispatch, string) {
 	runID := job.RunID
 	start := time.Now()
+	// A pass never runs without its pack: it would run with its profile's tools.
+	pass := job.Purpose == runpack.PurposeConsolidate
+	wantPack := sch.wantsPack(prof)
+	if job.Purpose != "" && (!pass || !wantPack) {
+		return nil, "pack-off"
+	}
 	lane := runner.LaneReal
 	if job.Shadow {
 		lane = runner.LaneShadow
@@ -278,7 +308,7 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 		}
 	}
 	var recalled *prompt.Recall
-	if sch.cfg.Recall != nil {
+	if sch.cfg.Recall != nil && !pass {
 		if name, part, drill, ok := sch.cfg.Recall.For(job.AgentKey); ok {
 			recalled = &prompt.Recall{Name: name, Part: part, Drill: drill}
 			sch.cfg.Recall.Note(runID, name)
@@ -288,7 +318,7 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			}
 		}
 	}
-	if task == "" {
+	if task == "" && !pass {
 		return nil, job.AgentKey + " needs a task_description: its profile has no default_task_description"
 	}
 	// One tag per run: every attempt's session carries it, and the job's finished record derives
@@ -302,54 +332,53 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 	if only := sch.cfg.ReferenceFactsAgents; len(only) > 0 && !slices.Contains(only, prof.AgentKey) {
 		factsFile = ""
 	}
-	purpose := ""
-	if sch.cfg.Purpose != nil {
-		purpose = sch.cfg.Purpose(job)
-	}
-	wantPack := sch.wantsPack(prof)
-	text, meta, err := prompt.Build(ctx, prompt.Input{
-		ForPack:   wantPack,
-		Profile:   *prof,
-		Index:     sch.cfg.Lessons,
-		Task:      task,
-		Lane:      lane,
-		Contracts: sch.cfg.Contracts,
+	// A pass's prompt is its pack's alone, so none is built for it here.
+	var text string
+	var meta prompt.Meta
+	if !pass {
+		if text, meta, err = prompt.Build(ctx, prompt.Input{
+			ForPack:   wantPack,
+			Profile:   *prof,
+			Index:     sch.cfg.Lessons,
+			Task:      task,
+			Lane:      lane,
+			Contracts: sch.cfg.Contracts,
 
-		KeyringDir: sch.cfg.KeyringDir,
+			KeyringDir: sch.cfg.KeyringDir,
 
-		MemoryIndexDir: sch.cfg.MemoryIndexDir,
-		MemoryIndexUID: sch.cfg.MemoryIndexUID,
-		Systems:        sch.cfg.ProfileSystems[prof.AgentKey],
-		FullRunbooks:   sch.cfg.RunbooksFull,
-		Recall:         recalled,
-		Logf:           sch.logf,
+			MemoryIndexDir: sch.cfg.MemoryIndexDir,
+			MemoryIndexUID: sch.cfg.MemoryIndexUID,
+			Systems:        sch.cfg.ProfileSystems[prof.AgentKey],
+			FullRunbooks:   sch.cfg.RunbooksFull,
+			Recall:         recalled,
+			Logf:           sch.logf,
 
-		ReferenceFactsFile: factsFile,
-		MaxFacts:           sch.cfg.MaxFacts,
-		MaxFactChars:       sch.cfg.MaxFactChars,
-	})
-	if err != nil {
-		return nil, fmt.Sprintf("the prompt cannot be built: %v", err)
-	}
-	if meta.MemoryNotice != "" {
-		sch.counters.memoryLeftOutOf(job.AgentKey, meta.MemoryNotice)
-	}
-	memory := prompt.MemoryIndexRef{}
-	if meta.MemoryIndex != nil {
-		memory = *meta.MemoryIndex
-	}
-	// The memory index changes under a queued job, so its record follows the prompt that was
-	// built for this dispatch.
-	if uerr := sch.cfg.Store.UpdateMemoryProvenance(runID, memory.Digest, memory.BlockSHA256, meta.MemoryNotice); uerr != nil {
-		sch.logf("queue: run=%s cannot record the memory index's provenance: %v", runID, uerr)
-	}
-	// A job requeued and admitted again keeps the rest of the provenance of its first dispatch.
-	if job.PromptSHA256 == "" {
-		if uerr := sch.cfg.Store.UpdatePromptProvenance(runID, store.PromptProvenance{
-			LessonIDs: meta.LessonUIDs, RunbookIDs: meta.RunbookUIDs, FactIDs: meta.FactIDs, FactsNotice: meta.FactsNotice,
-			SHA256: meta.SHA256, Bytes: meta.Bytes,
-		}); uerr != nil {
-			sch.logf("queue: run=%s cannot record the prompt's provenance: %v", runID, uerr)
+			ReferenceFactsFile: factsFile,
+			MaxFacts:           sch.cfg.MaxFacts,
+			MaxFactChars:       sch.cfg.MaxFactChars,
+		}); err != nil {
+			return nil, fmt.Sprintf("the prompt cannot be built: %v", err)
+		}
+		if meta.MemoryNotice != "" {
+			sch.counters.memoryLeftOutOf(job.AgentKey, meta.MemoryNotice)
+		}
+		memory := prompt.MemoryIndexRef{}
+		if meta.MemoryIndex != nil {
+			memory = *meta.MemoryIndex
+		}
+		// The memory index changes under a queued job, so its record follows the prompt that was
+		// built for this dispatch.
+		if uerr := sch.cfg.Store.UpdateMemoryProvenance(runID, memory.Digest, memory.BlockSHA256, meta.MemoryNotice); uerr != nil {
+			sch.logf("queue: run=%s cannot record the memory index's provenance: %v", runID, uerr)
+		}
+		// A job requeued and admitted again keeps the rest of the provenance of its first dispatch.
+		if job.PromptSHA256 == "" {
+			if uerr := sch.cfg.Store.UpdatePromptProvenance(runID, store.PromptProvenance{
+				LessonIDs: meta.LessonUIDs, RunbookIDs: meta.RunbookUIDs, FactIDs: meta.FactIDs, FactsNotice: meta.FactsNotice,
+				SHA256: meta.SHA256, Bytes: meta.Bytes,
+			}); uerr != nil {
+				sch.logf("queue: run=%s cannot record the prompt's provenance: %v", runID, uerr)
+			}
 		}
 	}
 	// A profile with no grants block runs with the runner's own server set (nil); one with grants
@@ -368,7 +397,7 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 	if err != nil {
 		return nil, fmt.Sprintf("%s toolsets: %v", job.AgentKey, err)
 	}
-	if len(toolsets) == 0 {
+	if len(toolsets) == 0 && !pass {
 		return nil, fmt.Sprintf("%s has no toolsets for the %s lane", job.AgentKey, lane)
 	}
 	if uerr := sch.cfg.Store.UpdateProfileRevision(runID, prof.Revision); uerr != nil {
@@ -396,10 +425,11 @@ func (sch *Scheduler) prepare(ctx context.Context, job *store.Job, prof *profile
 			Servers:    servers,
 			GatewayTag: tag,
 			Budgets:    sessionBudgets(prof),
+			Purpose:    job.Purpose,
 		},
 		wantPack: wantPack,
 		packText: meta.Dispatch,
-		purpose:  purpose,
+		purpose:  job.Purpose,
 		usage:    usage,
 		affinity: backends.AffinityOf(prof.BackendAffinity),
 		locality: backends.LocalityOf(prof.LocalOnly),
@@ -696,6 +726,7 @@ func retryOf(job *store.Job) *store.Job {
 		Shadow:          job.Shadow,
 		CreatedAt:       time.Now().UTC(),
 		TaskDescription: job.TaskDescription,
+		Purpose:         job.Purpose,
 		Routine:         job.Routine,
 		RetryOfRunID:    job.RunID,
 		SubmittedBy:     job.SubmittedBy,

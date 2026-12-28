@@ -212,6 +212,18 @@ def test_one_finding_covers_one_run(tmp_path, capsys, jobs, made, code, said):
     assert got == code and said in out.out, out.out
 
 
+def test_a_memory_pass_owes_no_finding(tmp_path, capsys):
+    def change(doc):
+        doc["jobs"] = [
+            job("a", "09:00", "09:30"),
+            {**job("p", "10:00", "10:30"), "purpose": "consolidate"},
+        ]
+        doc["files"].update(dict([finding("f", "2026-01-15T09:15:00Z")]))
+
+    got, out = run(tmp_path, capsys, "findings", change)
+    assert got == 0 and "1 finished runs judged, 0 without" in out.out, out.out
+
+
 # ---------------------------------------------------------------- G-16
 @pytest.mark.parametrize(("size", "code"), [(79, 0), (80, 1)])
 def test_a_directory_warns_at_80_percent(tmp_path, capsys, size, code):

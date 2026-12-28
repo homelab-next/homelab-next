@@ -572,6 +572,14 @@ def fold(
         if entries.get(f"cursor-{name}") != feed.cursor:
             cursors[name] = feed.cursor
         for record in feed.records:
+            # a memory pass is no run of the agent's: neither its end nor its answer is taken
+            if (
+                name in ("jobs", "reports")
+                and isinstance(record, Mapping)
+                and record.get("purpose")
+            ):
+                nothing += 1
+                continue
             # a record no reader can take is counted: it must never stop the other sources
             try:
                 if read is None:

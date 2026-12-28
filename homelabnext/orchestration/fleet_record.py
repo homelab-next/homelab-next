@@ -368,7 +368,9 @@ def read_jobs(db: str | Path, since: str) -> list[dict[str, Any]]:
         con.text_factory = lambda raw: raw.decode("utf-8", "replace")
         got = con.execute(
             f"SELECT {', '.join(_JOB_COLUMNS)} FROM jobs"
-            " WHERE finished_at IS NULL OR finished_at = '' OR finished_at >= ?"
+            " WHERE (finished_at IS NULL OR finished_at = '' OR finished_at >= ?)"
+            # a memory pass is stored under "pass.<key>": no run of the agent's
+            " AND substr(agent_key, 1, 5) != 'pass.'"
             " ORDER BY seq DESC LIMIT ?",
             (since, JOBS_MAX + 1),
         ).fetchall()

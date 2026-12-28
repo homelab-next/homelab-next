@@ -126,6 +126,13 @@ func TestAgentLastCallPromptP90(t *testing.T) {
 	mkJob(t, s, "other", "agent-y", StateDone)
 	_ = s.UpdateCallSizing("other", CallSizing{LastCallPromptTokens: intp(888888)})
 	mkJob(t, s, "unrecorded", "agent-x", StateDone)
+	// a memory pass's prompt is its pack, no ordinary run's
+	pass := queued("pass", "agent-x")
+	pass.State, pass.Purpose = StateDone, "consolidate"
+	if err := s.CreateJob(pass); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.UpdateCallSizing("pass", CallSizing{LastCallPromptTokens: intp(777777)})
 	p, n, err := s.AgentLastCallPromptP90("agent-x", 200)
 	if err != nil || n != 10 || p != 90000 {
 		t.Errorf("p90, n = %d, %d (%v); want 90000, 10", p, n, err)

@@ -68,6 +68,7 @@ type Store interface {
 	EnsureTrace(runID string) (string, error)
 	SetBudgetExhausted(runID, budget string) error
 	Requeue(runID string, from store.State, attempts int) error
+	FinishedRuns(agentKey string, since time.Time, limit int) ([]store.FinishedRun, error)
 	EmitDeferredFinished(runID string) error
 	DeferredFinishedPending() ([]string, error)
 }
@@ -100,9 +101,9 @@ type Config struct {
 	PackAgent func(agentKey string) bool
 	// Reports handles the report of a finished run that had a pack (ADR-0068); nil = none.
 	Reports *Reporting
-	// Purpose is a job's purpose (runpack.PurposeConsolidate for a memory pass). nil, as long as
-	// no job has one: ADR-0050's dispatch of a pass sets it.
-	Purpose func(*store.Job) string
+	// PackKeepDays is how long a run's records are kept (run_pack.keep_days): a memory pass is
+	// given the runs finished within it. 0 is config.DefaultKeepDays.
+	PackKeepDays int
 	// ProfileSystems maps an agent key to the canonical systems it works on; a record sharing one
 	// scores a bonus in the matcher. nil = none.
 	ProfileSystems map[string][]string
@@ -222,6 +223,9 @@ type runExec struct {
 	byStop atomic.Bool
 	// watch is what the backstop judges the run by, set once by the executor; nil: nothing.
 	watch atomic.Pointer[watched]
+	// agent and pass are the run's agent key and whether it is a memory pass (excluded).
+	agent string
+	pass  bool
 }
 
 // New checks cfg and returns its scheduler.
@@ -406,8 +410,8 @@ func (sch *Scheduler) free() int {
 // texts. A row with no digest (queued before the store kept one) is its own key: it is never taken
 // for a duplicate of another job.
 type heldKey struct {
-	agent, task, submitter string
-	shadow, routine        bool
+	agent, task, submitter, purpose string
+	shadow, routine                 bool
 }
 
 func keyOf(j *store.Job) heldKey {
@@ -415,7 +419,7 @@ func keyOf(j *store.Job) heldKey {
 	if j.TaskSHA256 == "" {
 		task = "run:" + j.RunID
 	}
-	return heldKey{agent: j.AgentKey, task: task, submitter: j.SubmittedBy, shadow: j.Shadow, routine: j.Routine}
+	return heldKey{agent: j.AgentKey, task: task, submitter: j.SubmittedBy, purpose: j.Purpose, shadow: j.Shadow, routine: j.Routine}
 }
 
 // admit is one pass's admission, under admitMu; each admitted job's goroutine is added to wg.
@@ -474,6 +478,10 @@ func (sch *Scheduler) admitOne(ctx context.Context, wg *sync.WaitGroup, job *sto
 	if !store.CanTransition(job.State, store.StateAdmitted) || sch.cfg.Pool.HoldsReservation(job.RunID) {
 		return nil
 	}
+	// left queued before a backend is asked for: it holds none while it waits
+	if sch.excluded(job) {
+		return nil
+	}
 	prof, perr := sch.resolve(job.AgentKey)
 	reserved, ok := "", true
 	if perr == nil {
@@ -499,7 +507,7 @@ func (sch *Scheduler) admitOne(ctx context.Context, wg *sync.WaitGroup, job *sto
 		}
 		sch.counters.admit()
 		jobCtx, cancel = context.WithCancelCause(ctx)
-		entry = &runExec{cancel: cancel}
+		entry = &runExec{cancel: cancel, agent: job.AgentKey, pass: job.Purpose != ""}
 		// The one place running grows, and only under admitMu: that, and the free() check above
 		// under mu, is what makes Concurrency a hard cap. A second increment site would break it.
 		sch.mu.Lock()
@@ -548,6 +556,21 @@ func (sch *Scheduler) admitOne(ctx context.Context, wg *sync.WaitGroup, job *sto
 	return nil
 }
 
+// excluded is one-at-a-time, both ways (ADR-0050 decision 2): a memory pass waits while a run of
+// its agent key runs, and a run waits while its key's pass runs. A waiting pass holds back nothing:
+// runs are admitted past it, so it starts when its key has no run live at a pass of admission, and
+// stays queued as long as that never happens. Only an admission adds to execs, under admitMu.
+func (sch *Scheduler) excluded(job *store.Job) bool {
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	for id, e := range sch.execs {
+		if id != job.RunID && e.agent == job.AgentKey && (e.pass || job.Purpose != "") {
+			return true
+		}
+	}
+	return false
+}
+
 // refreshExclusiveDrains keeps a queued exclusive job's drain alive while all scheduler slots are
 // occupied. ReserveExclusive cannot run until a slot opens, but its drain still has to be refreshed
 // independently or it can lapse and restart forever under sustained queue pressure. It takes the
@@ -559,7 +582,8 @@ func (sch *Scheduler) refreshExclusiveDrains(queued []*store.Job) {
 	}
 	for _, job := range queued {
 		prof, err := sch.resolve(job.AgentKey)
-		if err == nil && prof.BackendAffinity.Exclusive {
+		// a job held back by excluded lets its drain lapse: it holds no backend while it waits
+		if err == nil && prof.BackendAffinity.Exclusive && !sch.excluded(job) {
 			refresher.RefreshExclusiveDrain(job.RunID)
 		}
 	}
@@ -861,7 +885,8 @@ func (c *counters) admit() {
 }
 
 // record counts one outcome; keepLast leaves the agent's latest outcome as it was (a run the
-// fleet stop ended says nothing about the agent, and must not hide an earlier failure).
+// fleet stop ended says nothing about the agent, and must not hide an earlier failure). agent ""
+// (a memory pass) counts in the totals alone.
 func (c *counters) record(agent string, s store.State, attempts int, keepLast bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -872,10 +897,10 @@ func (c *counters) record(agent string, s store.State, attempts int, keepLast bo
 	if c.last == nil {
 		c.last = map[string]LastFinish{}
 	}
-	if !keepLast {
+	if !keepLast && agent != "" {
 		c.last[agent] = LastFinish{Failed: s == store.StateFailed, At: time.Now().UTC()}
 	}
-	if s == store.StateFailed {
+	if s == store.StateFailed && agent != "" {
 		if c.failed == nil {
 			c.failed = map[string]uint64{}
 		}

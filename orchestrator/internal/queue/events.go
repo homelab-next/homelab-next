@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -144,6 +145,9 @@ func (sch *Scheduler) EventBuilder(source string) store.EventBuilder {
 	return eventBuilder(source, sch.cfg.GatewayTagPrefix, sch.logf)
 }
 
+// eventBuilder builds a job's events. A memory pass gets agent.job.finished alone, which names its
+// purpose and states how it ended: started and failed are read as the agent's own run (a failed one
+// is resubmitted, paged and escalated; a started one opens a run in the fleet ledger).
 func eventBuilder(source, gatewayTagPrefix string, logf func(format string, args ...any)) store.EventBuilder {
 	return func(j *store.Job) []store.OutboxEvent {
 		types := []string{EventJobStarted}
@@ -153,6 +157,9 @@ func eventBuilder(source, gatewayTagPrefix string, logf func(format string, args
 				return nil
 			}
 			types = t
+		}
+		if j.Purpose != "" {
+			types = slices.DeleteFunc(slices.Clone(types), func(t string) bool { return t != EventJobFinished })
 		}
 		acc, hasAcc := acceptanceEvent(source, j, time.Now().UTC())
 		at := time.Now().UTC()
@@ -248,6 +255,8 @@ type JobFinishedData struct {
 	Budget        string  `json:"budget,omitempty"`
 	// Recall (1.4) is the incident recall the run belongs to.
 	Recall string `json:"recall,omitempty"`
+	// Purpose is "consolidate" for a memory pass, absent for an agent's run.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // JobUsageData is the usage counters, summed over the run's sessions; nil is unknown.
@@ -327,6 +336,7 @@ func JobFinishedEvent(source, gatewayTagPrefix string, j *store.Job, at time.Tim
 		InputBytes:         len(j.TaskDescription),
 		TurnExitReason:     orNull(TurnExitToken(j.TurnExitReason), func(s string) bool { return s != "" }),
 		GatewayTag:         JobGatewayTag(gatewayTagPrefix, j.RunID),
+		Purpose:            j.Purpose,
 	}
 	if outcome != OutcomeCompleted {
 		fc := j.FailureReason()

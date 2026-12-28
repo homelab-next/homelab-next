@@ -397,6 +397,8 @@ def db(tmp_path):
         job(4, "budget_killed", acceptance="not json"),
         job(5, finished_at="2026-12-31T06:00:00Z"),
         job(6, "queued", started_at=None, created_at="2026-12-01T00:00:00Z"),
+        # a memory pass, as the controller stores it: no run of the agent's
+        job(7, "failed", agent_key="pass.example-agent"),
     ]
     for n, row in enumerate(rows):
         con.execute(

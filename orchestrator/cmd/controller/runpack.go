@@ -33,6 +33,10 @@ func packProblems(s *site, profiles []*profile.Profile) (problems []error, notes
 	agents := agentProfiles(s.cfg, profiles)
 	for _, p := range profiles {
 		if !p.PromptContext.RunPack {
+			// a memory index is what consolidation maintains: such a profile may be given a pass
+			if p.PromptContext.MemoryIndex != nil {
+				notes = append(notes, "profile "+p.AgentKey+" has a memory index and no prompt_context.run_pack: a memory pass of it would be refused (pack-off)")
+			}
 			continue
 		}
 		if !p.LocalOnly {
@@ -155,6 +159,14 @@ func report(args []string, stdout, stderr io.Writer) int {
 		return exitProblem
 	}
 	return exitOK
+}
+
+// packKeepDays is run_pack.keep_days, 0 without the block.
+func packKeepDays(cfg config.Config) int {
+	if cfg.RunPack == nil {
+		return 0
+	}
+	return cfg.RunPack.Keep()
 }
 
 // newPacks builds the scheduler's pack builder, nil without a run_pack block, and says which

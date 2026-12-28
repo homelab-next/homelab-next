@@ -86,6 +86,11 @@ off until a site configures them.
 - **Recalls.** `agent.job.finished` 1.4 may carry `recall`, the incident recall the run belongs to; the run span's name is then
   `recall:<name>` (ADR-0047 decision 12). An export with it is `orchestration_export` 1.4: update a deployed consumer of 1.3
   before recalls are switched on.
+- **Memory passes.** `agent.job.finished` 1.5 may carry `purpose: consolidate`: the run was a memory pass, so its answer is
+  no answer of the agent's. Its usage counts as any run's. An export with it is `orchestration_export` 1.5. A consumer of 1.4
+  refuses the record: update it before a pass is started. The controller publishes no `agent.job.started` and no `agent.job.failed` for a pass:
+  their readers take them for the agent's own run, so a failed pass is neither resubmitted nor paged. Its finished record states
+  the failure.
 - **Records.** `agent.job.finished` 1.3 may carry `trace_id`, `parent_trace_id` and `budget` (the
   budget that was spent). A turn record may carry `trace_id`, `span_id`, `parent_span_id`,
   `trace_verified` and `tool_calls`, all five or none. A span row is

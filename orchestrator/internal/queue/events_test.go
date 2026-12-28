@@ -176,6 +176,18 @@ func TestJobFinished_LaneSizesModelTagAndRetry(t *testing.T) {
 	}
 }
 
+// A memory pass's record says so: its answer is no answer of the agent's.
+func TestJobFinished_APassNamesItsPurpose(t *testing.T) {
+	if v, ok := finishedData(t, doneJob())["purpose"]; ok {
+		t.Errorf("an ordinary run names a purpose: %v", v)
+	}
+	j := doneJob()
+	j.Purpose, j.TaskDescription = "consolidate", ""
+	if d := finishedData(t, j); d["purpose"] != "consolidate" || d["profile"] != "profile:watcher" {
+		t.Errorf("data = %v", d)
+	}
+}
+
 // No text field rides along: not the task, not the answer, not a failure's text.
 func TestJobFinished_NoTextLeaks(t *testing.T) {
 	j := doneJob()

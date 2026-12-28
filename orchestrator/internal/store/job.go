@@ -190,6 +190,8 @@ type Job struct {
 	// ReportState is what became of the run's report (ADR-0068 decision 8), ReportClass why;
 	// "" until it was handled.
 	ReportState, ReportClass string
+	// Purpose is "consolidate" for a memory pass (ADR-0050 decision 2), "" for every other job.
+	Purpose string
 
 	// Usage is the usage counters as stored, nil meaning unknown (no report, or the report
 	// lacked the key) and never zero. The job.finished usage record reads these.
