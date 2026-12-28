@@ -16,11 +16,8 @@ from __future__ import annotations
 
 import re
 import shutil
-import time
 
-import jinja2
 import pytest
-import yaml
 from secret_store_support import (
     ROLE,
     ROOT,
@@ -28,13 +25,18 @@ from secret_store_support import (
     THRESHOLD,
     Hidden,
     call,
+    documented_approle,
+    documented_policy,
     errors,
     init,
+    login,
     ok,
     pinned_binary,
+    role_request,
     root_from_shares,
     running_server,
     unseal,
+    wait_sealed,
     wait_versioned,
 )
 
@@ -54,22 +56,9 @@ KEPT = "secret/data/" + re.search(
 NO_SNAPSHOT = b"not a snapshot"
 
 
-def documented_policy(name: str) -> str:
-    """The policy the README has the operator write, as written there."""
-    body = re.search(rf"bao policy write {name} - <<'EOF'\n(.*?)\n\s*EOF", README, re.S)
-    return body.group(1).strip()
-
-
 def force_addition() -> str:
     """The line the README adds to the restore policy for another cluster's snapshot."""
     return re.search(r'#\s+(path "sys/storage/raft/snapshot-force" \{[^}]*\})', README).group(1)
-
-
-def documented_approle(address: str) -> dict:
-    """The snapshot principal's AppRole settings, bound to ``address`` instead of the store's."""
-    text = re.search(r"bao write auth/approle/role/hnx-snapshot ((?:.*\\\n)*.*)", README).group(1)
-    text = re.sub(r"<[^>]*>", address, text.replace("\\\n", " "))  # <the store's own address>
-    return dict(word.split("=", 1) for word in text.split())
 
 
 def documented_restore_token() -> dict:
@@ -77,47 +66,6 @@ def documented_restore_token() -> dict:
     found = re.search(r"bao token create -policy=hnx-restore -ttl=(\w+) -orphan -use-limit=(\d+)",
                       README)  # fmt: skip
     return {"policies": ["hnx-restore"], "ttl": found.group(1), "num_uses": int(found.group(2))}
-
-
-def role_request(tasks: str, method: str, *, force: bool = False) -> str:
-    """The API path of the raft snapshot request the role's ``tasks`` file sends."""
-
-    def walk(items):
-        for task in items:
-            yield task
-            for key in ("block", "rescue", "always"):
-                yield from walk(task.get(key, []))
-
-    (uri,) = [
-        t["ansible.builtin.uri"]
-        for t in walk(yaml.safe_load((ROLE / "tasks" / tasks).read_text()))
-        if "sys/storage/raft" in t.get("ansible.builtin.uri", {}).get("url", "")
-    ]
-    assert uri["method"] == method
-    env = jinja2.Environment(
-        autoescape=jinja2.select_autoescape(default_for_string=False),  # a URL, no HTML
-        undefined=jinja2.StrictUndefined,
-    )
-    env.filters["bool"] = bool
-    variables = {f"{ROLE.name}_api_addr": "", f"{ROLE.name}_restore_force": force}
-    url = env.from_string(uri["url"]).render(variables)
-    return url.removeprefix("/v1/")
-
-
-def login(server, role_id: str, secret_id: str) -> str:
-    said = ok(server.tcp, "POST", "auth/approle/login",
-              {"role_id": role_id, "secret_id": secret_id})  # fmt: skip
-    return Hidden(said["auth"]["client_token"])
-
-
-def wait_sealed(sock: str) -> None:
-    """A restore of another cluster's snapshot answers first and seals a moment later: a share
-    entered in between is thrown away, and ``sys/health`` still says all is well."""
-    deadline = time.monotonic() + 30  # hermetic: allow a bounded wait for the child to seal
-    while not ok(sock, "GET", "sys/seal-status")["sealed"]:
-        if time.monotonic() > deadline:
-            pytest.fail("the restored server did not seal itself")
-        time.sleep(0.05)
 
 
 def numbers(server) -> tuple[int, int]:
@@ -164,9 +112,9 @@ def populate(a, root: str) -> tuple[str, str]:
         put(f"secret/data/{path}", {"data": value})
     put("sys/policies/acl/app-read", {"policy": APP_POLICY}, "PUT")
     for name in ("hnx-snapshot", "hnx-restore"):
-        put(f"sys/policies/acl/{name}", {"policy": documented_policy(name)}, "PUT")
+        put(f"sys/policies/acl/{name}", {"policy": documented_policy(README, name)}, "PUT")
     put("sys/auth/approle", {"type": "approle"})
-    put("auth/approle/role/hnx-snapshot", documented_approle(a.tcp[0]))
+    put("auth/approle/role/hnx-snapshot", documented_approle(README, a.tcp[0]))
     role = ok(a.sock, "GET", "auth/approle/role/hnx-snapshot/role-id", token=root)
     secret = put("auth/approle/role/hnx-snapshot/secret-id", {})
     secret_id = Hidden(secret["data"]["secret_id"])
@@ -244,8 +192,8 @@ def test_the_secret_store_comes_back_from_its_snapshot_on_a_rebuilt_server(serve
         ok(b.sock, "POST", "only-b/marker", {"value": "b"}, b_root)
         # the throwaway cluster's two principals (README, the rollback's step 3)
         for name, policy in (
-            ("hnx-snapshot", documented_policy("hnx-snapshot")),
-            ("hnx-restore", documented_policy("hnx-restore") + "\n" + force_addition()),
+            ("hnx-snapshot", documented_policy(README, "hnx-snapshot")),
+            ("hnx-restore", documented_policy(README, "hnx-restore") + "\n" + force_addition()),
         ):
             ok(b.sock, "PUT", f"sys/policies/acl/{name}", {"policy": policy}, b_root)
 
