@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1071,6 +1072,31 @@ def test_unattended_upgrades_health_reads_the_stamp(first):
 ALL_ITEMS = ["sysctl", "filesystems", "services", "file_modes", "core_dumps"]
 
 
+# systemctl for systemd-resolved: <tmp>/no-unit takes the unit away, <tmp>/inactive stops it;
+# only a restart is logged.
+RESOLVED_SYSTEMCTL = r"""
+import os, sys
+args = sys.argv[1:]
+if args[0] == "cat":
+    sys.exit(1 if os.path.exists(TMP + "/no-unit") else 0)
+if args[0] == "is-active":
+    sys.exit(3 if os.path.exists(TMP + "/inactive") else 0)
+open(TMP + "/calls.log", "a").write("systemctl " + " ".join(args) + "\n")
+"""
+RESTART = "systemctl restart systemd-resolved.service"
+
+
+def resolved_systemctl(tmp_path):
+    return fake(tmp_path / "systemctl", RESOLVED_SYSTEMCTL.replace("TMP", repr(str(tmp_path))))
+
+
+def osh_modules(tmp_path, loaded="", builtin=""):
+    (tmp_path / "proc-modules").write_text(loaded)
+    release = tmp_path / "lib-modules" / os.uname().release
+    release.mkdir(parents=True, exist_ok=True)
+    (release / "modules.builtin").write_text(builtin)
+
+
 def osh_vars(tmp_path, **kw):
     secret = tmp_path / "shadow"
     secret.write_text("x\n")
@@ -1086,6 +1112,11 @@ def osh_vars(tmp_path, **kw):
         "os_hardening_modprobe_file": str(tmp_path / "modprobe.conf"),
         "os_hardening_limits_file": str(tmp_path / "limits.conf"),
         "os_hardening_sysctl_cli": logging_fake(tmp_path, "sysctl"),
+        "os_hardening_resolved_file": str(tmp_path / "resolved.conf.d" / "60-hardening.conf"),
+        "os_hardening_systemctl_cli": resolved_systemctl(tmp_path),
+        "os_hardening_resolvectl_cli": fake(tmp_path / "resolvectl", "print('Global: no')\n"),
+        "os_hardening_proc_modules_file": str(tmp_path / "proc-modules"),
+        "os_hardening_modules_dir": str(tmp_path / "lib-modules"),
     }
     d.update(kw)
     return d
@@ -1171,6 +1202,137 @@ def test_os_hardening_health_compares_the_live_settings(first, live, ok):
     (tmp_path / "shadow").chmod(0o644)
     r = run_role(tmp_path, "os_hardening", "health", {**v, "os_hardening_items": ["file_modes"]})
     assert r.returncode != 0 and "has mode 0644, not 0640" in r.stdout
+
+
+OSH_BOTH = {"os_hardening_llmnr_off": True, "os_hardening_kernel_modules": ["usb-storage", "dccp"]}
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path)
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_os_hardening_llmnr_and_modules_off_by_default_and_taken_back(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    modprobe, dropin = tmp_path / "modprobe.conf", Path(v["os_hardening_resolved_file"])
+    before = modprobe.read_text()
+    # nothing of either switch: the file is the filesystem items alone, no drop-in, no restart
+    assert before.splitlines()[1:] == [
+        line
+        for fs in ("cramfs", "freevxfs", "hfs", "hfsplus", "jffs2", "udf")
+        for line in (f"install {fs} /bin/false", f"blacklist {fs}")
+    ]
+    assert not dropin.parent.exists() and RESTART not in calls(tmp_path)
+    dry = run_role(tmp_path, "os_hardening", "config", {**v, **OSH_BOTH}, check=True)
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    assert not dropin.parent.exists() and modprobe.read_text() == before
+    assert RESTART not in calls(tmp_path)
+    on = run_role(tmp_path, "os_hardening", "config", {**v, **OSH_BOTH})
+    assert on.returncode == 0, on.stdout + on.stderr
+    assert dropin.read_text() == "[Resolve]\nLLMNR=no\n"
+    assert modprobe.read_text() == before + (
+        "# os_hardening_kernel_modules\n"
+        "install usb-storage /bin/false\nblacklist usb-storage\n"
+        "install dccp /bin/false\nblacklist dccp\n"
+    )
+    assert calls(tmp_path).count(RESTART) == 1
+    assert run_role(tmp_path, "os_hardening", "config", {**v, **OSH_BOTH}).returncode == 0
+    assert calls(tmp_path).count(RESTART) == 1  # unchanged: not restarted again
+    off = run_role(tmp_path, "os_hardening", "config", v)
+    assert off.returncode == 0, off.stdout + off.stderr
+    assert not dropin.exists() and modprobe.read_text() == before
+    assert calls(tmp_path).count(RESTART) == 2
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path, os_hardening_items=["core_dumps"], **OSH_BOTH)
+    (tmp_path / "inactive").touch()
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_os_hardening_module_list_and_llmnr_stand_without_items(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    modprobe = tmp_path / "modprobe.conf"
+    assert "install dccp /bin/false" in modprobe.read_text()
+    assert "cramfs" not in modprobe.read_text()
+    assert Path(v["os_hardening_resolved_file"]).exists()
+    assert calls(tmp_path) == []  # written, but a stopped resolver is not started
+    r = run_role(tmp_path, "os_hardening", "config", {**v, "os_hardening_kernel_modules": []})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "dccp" not in modprobe.read_text()
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path, os_hardening_llmnr_off=True)
+    (tmp_path / "no-unit").touch()
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v}
+
+
+@first_run(_first)
+def test_os_hardening_leaves_llmnr_where_there_is_no_resolved(first):
+    r, tmp_path = first
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "nothing written for LLMNR" in r.stdout
+    assert not (tmp_path / "resolved.conf.d").exists() and RESTART not in calls(tmp_path)
+
+
+def _first(tmp_path):
+    osh_modules(
+        tmp_path,
+        loaded="usb_storage 90112 0 - Live 0x0\n",
+        builtin="kernel/fs/ext4/ext4.ko\nkernel/drivers/x/nvme-core.ko\n",
+    )
+    return {
+        "runner": run_cases,
+        "role": "os_hardening",
+        "tasks_from": "config",
+        "base_vars": osh_vars(tmp_path),
+        "overrides": [
+            {"os_hardening_kernel_modules": ["dccp", "usb-storage"]},
+            {"os_hardening_kernel_modules": ["nvme_core"]},
+            {"os_hardening_kernel_modules": ["dccp /bin/true"]},
+            {"os_hardening_kernel_modules": ["dccp\ninstall x /bin/sh"]},
+        ],
+    }
+
+
+@first_run(_first)
+def test_os_hardening_refuses_a_loaded_builtin_or_malformed_module(first):
+    results, tmp_path = first
+    assert all(failed for failed, _ in results), results
+    assert "kernel module usb-storage is loaded now" in results[0][1]
+    assert "kernel module nvme_core is builtin" in results[1][1]
+    assert all("os_hardening: items among" in m for _, m in results[2:]), results
+    assert not list(tmp_path.glob("*.conf"))
+
+
+def _first(tmp_path):
+    v = osh_vars(tmp_path, os_hardening_items=["core_dumps"], **OSH_BOTH)
+    return {"role": "os_hardening", "tasks_from": "config", "extra_vars": v, "setup": {"v": v}}
+
+
+@first_run(_first)
+def test_os_hardening_health_checks_llmnr_and_the_module_list(first):
+    r, tmp_path = first
+    v = first.setup["v"]
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = run_role(tmp_path, "os_hardening", "health", v)
+    assert r.returncode == 0, r.stdout + r.stderr
+    on = {**v, "os_hardening_resolvectl_cli": fake(tmp_path / "rc-on", "print('Global: yes')\n")}
+    r = run_role(tmp_path, "os_hardening", "health", on)
+    assert r.returncode != 0 and "still has LLMNR on" in r.stdout
+    more = {**v, "os_hardening_kernel_modules": ["dccp", "sctp"]}
+    r = run_role(tmp_path, "os_hardening", "health", more)
+    assert r.returncode != 0 and "does not refuse kernel module sctp" in r.stdout
+    Path(v["os_hardening_resolved_file"]).unlink()
+    r = run_role(tmp_path, "os_hardening", "health", v)
+    assert r.returncode != 0 and "is missing or does not turn LLMNR off" in r.stdout
 
 
 # ---------------------------------------------------------------- ssh_hardening
@@ -3053,6 +3215,9 @@ def scanner_vars(tmp_path, role, **kw):
             trivy_intake_script=str(tmp_path / "bin" / "intake-send"),
             trivy_intake_config=str(tmp_path / "etc" / "trivy-intake.conf"),
         )
+    if role == "clamav":
+        # no known files means the role removes the file that holds them: the default is a real machine's own
+        d["clamav_database_dir"] = str(tmp_path / "clamav-db")
     (tmp_path / "units").mkdir(exist_ok=True)
     d.update(kw)
     return d

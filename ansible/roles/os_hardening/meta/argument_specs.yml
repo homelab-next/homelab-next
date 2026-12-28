@@ -34,6 +34,15 @@ argument_specs:
         elements: str
         description: Filesystem modules refused by modprobe (install <name> /bin/false) and blacklisted.
         default: [cramfs, freevxfs, hfs, hfsplus, jffs2, udf]
+      os_hardening_kernel_modules: &kmods
+        type: list
+        elements: str
+        description: Kernel modules refused like the filesystem ones; a loaded or builtin module fails validation; nothing is unloaded.
+        default: []
+      os_hardening_llmnr_off: &llmnr
+        type: bool
+        description: Turn LLMNR off in systemd-resolved (one drop-in, removed again when false; skipped where the unit is absent).
+        default: false
       os_hardening_services:
         type: list
         elements: str
@@ -62,16 +71,36 @@ argument_specs:
         type: path
         description: The role's limits.d file (no core dumps).
         default: /etc/security/limits.d/60-homelabnext-hardening.conf
+      os_hardening_resolved_file: &resolved_file
+        type: path
+        description: The role's systemd-resolved drop-in.
+        default: /etc/systemd/resolved.conf.d/60-homelabnext-hardening.conf
       os_hardening_sysctl_cli: &cli
         type: str
         description: The sysctl command (applies the file and reads live values).
         default: sysctl
+      os_hardening_systemctl_cli: &systemctl
+        type: str
+        description: The systemctl command (finds and restarts systemd-resolved).
+        default: systemctl
+      os_hardening_resolvectl_cli: &resolvectl
+        type: str
+        description: The resolvectl command (reads the live LLMNR value).
+        default: resolvectl
+      os_hardening_proc_modules_file: &proc_modules
+        type: path
+        description: The list of loaded kernel modules.
+        default: /proc/modules
+      os_hardening_modules_dir: &modules_dir
+        type: path
+        description: Holds <release>/modules.builtin.
+        default: /lib/modules
       os_hardening_state_dir: &state
         type: path
         description: Where the hooks write their records.
         default: /var/lib/homelabnext/os-hardening
   config:
-    short_description: Write and apply the file-based items (sysctl, filesystems, file modes, core dumps).
+    short_description: Write and apply the file-based items (sysctl, filesystems, file modes, core dumps), the module list and LLMNR.
     options:
       os_hardening_items: *items
       os_hardening_sysctl: *sysctl
@@ -81,13 +110,28 @@ argument_specs:
       os_hardening_modprobe_file: *modprobe
       os_hardening_limits_file: *limits
       os_hardening_sysctl_cli: *cli
+      os_hardening_kernel_modules: *kmods
+      os_hardening_llmnr_off: *llmnr
+      os_hardening_resolved_file: *resolved_file
+      os_hardening_systemctl_cli: *systemctl
+      os_hardening_proc_modules_file: *proc_modules
+      os_hardening_modules_dir: *modules_dir
   health:
-    short_description: Fail unless every chosen kernel setting is live and every chosen file mode holds.
+    short_description: Fail unless the chosen kernel settings, file modes, refused modules and LLMNR setting hold.
     options:
       os_hardening_items: *items
       os_hardening_sysctl: *sysctl
       os_hardening_file_modes: *modes
       os_hardening_sysctl_cli: *cli
+      os_hardening_filesystems: *fs
+      os_hardening_modprobe_file: *modprobe
+      os_hardening_kernel_modules: *kmods
+      os_hardening_llmnr_off: *llmnr
+      os_hardening_resolved_file: *resolved_file
+      os_hardening_systemctl_cli: *systemctl
+      os_hardening_resolvectl_cli: *resolvectl
+      os_hardening_proc_modules_file: *proc_modules
+      os_hardening_modules_dir: *modules_dir
   readiness:
     short_description: No dependency; succeeds.
     options: {}
