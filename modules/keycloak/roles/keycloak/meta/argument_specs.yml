@@ -96,6 +96,10 @@ argument_specs:
         type: str
         description: "secret:<name> of the database role's password."
         default: secret:keycloak/db-password
+      keycloak_client_secret_refs: &cref
+        type: dict
+        description: "Client id -> secret:<name>, for single clients whose entry is not idp/clients/<client>."
+        default: {}
       keycloak_tls_cert_ref: &cert
         type: str
         description: "secret:<name> of the server certificate (PEM) the lab CA issued for keycloak_tls_server_name."
@@ -169,6 +173,7 @@ argument_specs:
       keycloak_admin_user: *admin
       keycloak_admin_login_ref: *adminpw
       keycloak_db_login_ref: *dbpw
+      keycloak_client_secret_refs: *cref
       keycloak_tls_cert_ref: *cert
       keycloak_tls_key_ref: *key
       keycloak_ca_ref: *ca
@@ -182,6 +187,7 @@ argument_specs:
       keycloak_realm_file: *realmfile
       keycloak_admin_login_ref: *adminpw
       keycloak_db_login_ref: *dbpw
+      keycloak_client_secret_refs: *cref
       keycloak_tls_cert_ref: *cert
       keycloak_tls_key_ref: *key
       keycloak_ca_ref: *ca
