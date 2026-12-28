@@ -317,8 +317,8 @@ def test_the_suite_passes_through_the_modules_target_on_the_repositorys_controll
         results = claimed_checks(
             MODULE / "conformance" / "target.yml", "orchestration", factory, only=wanted
         )
-    failed = sorted(r.check for r in results if r.status not in ("pass", "skip", "waived"))
-    assert failed == [], failed
+    failed = {r.check: r.evidence for r in results if r.status not in ("pass", "skip", "waived")}
+    assert failed == {}, failed
     assert any(r.status == "pass" for r in results)
 
 

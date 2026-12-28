@@ -185,6 +185,24 @@ def test_unknown_controller_state_is_an_orchestration_error(tmp_path):
         api.close()
 
 
+def test_a_wait_without_a_timeout_outlasts_three_attempts_and_a_read_stays_a_read(tmp_path):
+    """The controller admits once a second: three attempts on a busy machine take over 5 s."""
+    now = [0.0]
+    api = FakeJobAPI(job=lambda doc: {**doc, "state": "done" if now[0] > 20 else "running"})
+    o = lo.Controller(
+        api.url, profiles_dir=tmp_path, wait_floor=0, clock=lambda: now[0],
+        sleep=lambda s: now.__setitem__(0, now[0] + s),
+    )  # fmt: skip
+    try:
+        o.define("j", lambda p: 1)
+        rid = o.submit("j", {}, idempotency_key="k")
+        assert o.wait(rid, timeout=0).state == "running" and now[0] == 0
+        assert o.wait(rid).state == "succeeded" and 20 < now[0] < 21
+    finally:
+        o.close()
+        api.close()
+
+
 def test_one_subject_builds_one_opener(monkeypatch, tmp_path):
     """Building an opener loads the CA bundle (tens of ms of CPU); the capacity checks poll the
     controller many times a second, so a subject builds one and reuses it."""
